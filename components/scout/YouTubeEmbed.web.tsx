@@ -26,7 +26,7 @@ export function YouTubeEmbed({ videoId, reloadKey, onReady, onError }: YouTubeEm
         title: 'YouTube video player',
         allow:
           'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen',
-        sandbox: 'allow-scripts allow-same-origin allow-presentation allow-popups',
+        sandbox: 'allow-scripts allow-presentation allow-popups',
         allowFullScreen: true,
         referrerPolicy: 'strict-origin-when-cross-origin',
         onLoad: onReady,
