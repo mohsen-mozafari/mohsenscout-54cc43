@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PressableFeedback, Spinner } from 'heroui-native';
-import { ImageOff } from 'lucide-react-native';
+import { ImageOff, Maximize2 } from 'lucide-react-native';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { httpUrl } from '@/lib/scout/feed';
 import {
@@ -86,9 +86,22 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
             onError={() => setIndex(index + 1)}
           />
         )}
-        {best && <LinearGradient pointerEvents="none" colors={['transparent', ink.panelFade]} style={ui.imageFade} />}
+        {best && (
+          <>
+            <LinearGradient pointerEvents="none" colors={['transparent', ink.panelFade]} style={ui.imageFade} />
+            <View pointerEvents="none" style={styles.zoomHint}>
+              <Maximize2 size={12} color={ink.text} strokeWidth={2} />
+            </View>
+          </>
+        )}
         {!exhausted && !best && (
           <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
+            <LinearGradient
+              colors={[ink.raised, ink.panel]}
+              start={{ x: 0, y: 0 }}
+              end={{ x: 1, y: 1 }}
+              style={StyleSheet.absoluteFill}
+            />
             <Spinner size="sm" color={ink.accent} />
           </View>
         )}
@@ -99,9 +112,22 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
 }
 
 const styles = StyleSheet.create({
-  preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.bg },
+  preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.raised },
   image: { width: '100%', height: '100%' },
   probe: { ...StyleSheet.absoluteFill, opacity: 0 },
   loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  zoomHint: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: 'rgba(5, 7, 12, 0.64)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   placeholder: { backgroundColor: ink.raised, alignItems: 'center', justifyContent: 'center', gap: 8 },
 });

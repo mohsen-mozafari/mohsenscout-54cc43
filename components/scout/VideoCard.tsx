@@ -2,12 +2,12 @@ import { useState } from 'react';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
 import { Card, PressableFeedback } from 'heroui-native';
-import { ArrowUpRight, Bookmark, FileText, Play } from 'lucide-react-native';
+import { ArrowUpRight, Bookmark, Check, Copy, Play } from 'lucide-react-native';
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { type Video } from '@/lib/scout/youtube';
 import { launchYouTube } from '@/lib/scout/youtube-links';
 import { ink } from '@/lib/scout/theme';
-import { Action, ErrorText, prettyDate, StoryImage, ui } from './DeskUI';
+import { Action, ErrorText, IconAction, prettyDate, StoryImage, ui } from './DeskUI';
 import { formatVideoBrief } from './VideoPlayerModal';
 
 export function VideoCard({
@@ -73,42 +73,57 @@ export function VideoCard({
             {video.description}
           </Text>
         )}
-        <View style={ui.wrap}>
-          <Action
-            title="Watch"
-            primary
-            icon={<Play size={14} color={ink.black} fill={ink.black} strokeWidth={1.85} />}
-            onPress={() => onPlay(video)}
-          />
-          {onToggleSave && (
+        <View style={styles.actionBar}>
+          <View style={styles.primaryActions}>
             <Action
-              title={saved ? 'Saved' : 'Save'}
-              icon={
-                <Bookmark
-                  size={14}
-                  color={ink.accent}
-                  fill={saved ? ink.accent : 'transparent'}
-                  strokeWidth={1.85}
-                />
-              }
-              onPress={() => onToggleSave(video)}
+              title="Watch"
+              primary
+              icon={<Play size={14} color={ink.black} fill={ink.black} strokeWidth={1.85} />}
+              onPress={() => onPlay(video)}
             />
-          )}
-          <Action
-            title={copiedBrief ? 'Brief copied' : 'Copy Brief'}
-            icon={<FileText size={14} color={ink.secondary} strokeWidth={1.8} />}
-            onPress={() => void copyBrief()}
-          />
-          <Action
-            title="Open in YouTube"
-            icon={<ArrowUpRight size={15} color={ink.accent} strokeWidth={1.8} />}
-            onPress={() => {
-              setError('');
-              void launchYouTube(video.id, (url) => Linking.openURL(url), Platform.OS === 'android').catch(
-                () => setError('Could not open YouTube. Open video details to copy the link.'),
-              );
-            }}
-          />
+            {onToggleSave && (
+              <Action
+                title={saved ? 'Saved' : 'Save'}
+                active={saved}
+                icon={
+                  <Bookmark
+                    size={14}
+                    color={ink.accent}
+                    fill={saved ? ink.accent : 'transparent'}
+                    strokeWidth={1.85}
+                  />
+                }
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onToggleSave(video);
+                }}
+              />
+            )}
+          </View>
+          <View style={styles.utilityActions}>
+            <IconAction
+              label={copiedBrief ? 'Brief copied' : 'Copy video brief'}
+              active={copiedBrief}
+              icon={
+                copiedBrief ? (
+                  <Check size={14} color={ink.live} strokeWidth={2} />
+                ) : (
+                  <Copy size={14} color={ink.secondary} strokeWidth={1.85} />
+                )
+              }
+              onPress={() => void copyBrief()}
+            />
+            <IconAction
+              label="Open in YouTube"
+              icon={<ArrowUpRight size={15} color={ink.accent} strokeWidth={1.85} />}
+              onPress={() => {
+                setError('');
+                void launchYouTube(video.id, (url) => Linking.openURL(url), Platform.OS === 'android').catch(
+                  () => setError('Could not open YouTube. Open video details to copy the link.'),
+                );
+              }}
+            />
+          </View>
         </View>
         {!!error && <ErrorText>{error}</ErrorText>}
       </Card.Body>
@@ -180,4 +195,26 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   stat: { color: ink.accent, fontSize: 12, fontWeight: '600' },
+  actionBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    marginTop: 4,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+  },
+  primaryActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    alignItems: 'center',
+  },
+  utilityActions: {
+    flexDirection: 'row',
+    gap: 6,
+    alignItems: 'center',
+  },
 });

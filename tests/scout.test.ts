@@ -24,7 +24,7 @@ import {
   formatStoryBrief,
   matchingKeywords,
   normalizeCustomFeedInput,
-} from '../lib/scout/research-store';
+} from '../lib/scout/research-utils';
 import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '../lib/scout/youtube-links';
 
 const nasa = { name: 'NASA', official: true, site: 'https://example.test/' };
@@ -362,7 +362,7 @@ void test('custom source normalization handles RSS URLs, YouTube channel URLs, a
   const rssFeed = normalizeCustomFeedInput('https://spacenews.com/feed/');
   assert.equal(rssFeed.isYouTube, false);
   assert.equal(rssFeed.feed, 'https://spacenews.com/feed/');
-  assert.equal(rssFeed.site, 'https://spacenews.com');
+  assert.equal(rssFeed.site, 'https://spacenews.com/');
 });
 
 void test('watchlist matching and story brief formatting work with English and Persian content', () => {

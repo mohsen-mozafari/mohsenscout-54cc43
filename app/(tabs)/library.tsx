@@ -76,13 +76,32 @@ function Panel({
   heading,
   icon,
   badge,
+  tone = 'accent',
   children,
 }: {
   heading: string;
   icon: ReactNode;
   badge?: string;
+  tone?: 'accent' | 'live' | 'amber' | 'neutral';
   children: ReactNode;
 }) {
+  const pillStyle =
+    tone === 'live'
+      ? styles.statusPillLive
+      : tone === 'amber'
+        ? styles.statusPillAmber
+        : tone === 'neutral'
+          ? styles.statusPillNeutral
+          : styles.statusPill;
+  const textStyle =
+    tone === 'live'
+      ? styles.statusTextLive
+      : tone === 'amber'
+        ? styles.statusTextAmber
+        : tone === 'neutral'
+          ? styles.statusTextNeutral
+          : styles.statusText;
+
   return (
     <View style={ui.panel}>
       <View style={styles.panelHeader}>
@@ -93,8 +112,8 @@ function Panel({
           </Text>
         </View>
         {!!badge && (
-          <View style={styles.statusPill}>
-            <Text accessibilityLiveRegion="polite" numberOfLines={1} style={styles.statusText}>
+          <View style={pillStyle}>
+            <Text accessibilityLiveRegion="polite" numberOfLines={1} style={textStyle}>
               {badge}
             </Text>
           </View>
@@ -341,9 +360,18 @@ export default function Library() {
           ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListHeaderComponent={
             <>
-              <DeskHeader title="Library" />
+              <DeskHeader
+                title="Library"
+                right={
+                  <View style={styles.summaryPill}>
+                    <Text numberOfLines={1} style={styles.summaryPillText}>
+                      {items.length + savedVideos.length} saved
+                    </Text>
+                  </View>
+                }
+              />
               <View style={styles.sectionTitle}>
-                <Bookmark color={ink.accent} size={19} strokeWidth={1.8} />
+                <Bookmark color={ink.accent} size={18} strokeWidth={1.85} />
                 <Text style={ui.heading}>
                   Research Workbench ({items.length + savedVideos.length})
                 </Text>
@@ -356,6 +384,7 @@ export default function Library() {
                     placeholder="Search saved stories, videos & notes"
                   />
                   <Choices
+                    scrollable
                     choices={[
                       { label: `All (${items.length + savedVideos.length})`, value: 'all' },
                       { label: `Stories (${items.length})`, value: 'stories' },
@@ -365,9 +394,10 @@ export default function Library() {
                     onChange={setLibTab}
                   />
                   <View style={{ marginTop: 8 }}>
-                    <Choices
+                    <Choices<'' | ProductionTag>
+                      scrollable
                       choices={[
-                        { label: 'All tags', value: '' as '' | ProductionTag },
+                        { label: 'All tags', value: '' },
                         ...PRODUCTION_TAGS.map((tag) => ({
                           label: tag,
                           value: tag,
@@ -414,6 +444,7 @@ export default function Library() {
               <Panel
                 heading="Persian Translation"
                 badge={translationBadge}
+                tone={status === 'Ready' ? 'live' : status === 'Error' ? 'amber' : 'accent'}
                 icon={<Languages color={ink.accent} size={18} strokeWidth={1.8} />}
               >
                 <Choices
@@ -513,6 +544,13 @@ export default function Library() {
               <Panel
                 heading="API Connections"
                 badge={connection}
+                tone={
+                  connection === 'Connected'
+                    ? 'live'
+                    : connection === 'Invalid'
+                      ? 'amber'
+                      : 'neutral'
+                }
                 icon={<KeyRound color={ink.accent} size={18} strokeWidth={1.8} />}
               >
                 <TextField>
@@ -644,7 +682,49 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 4,
   },
+  statusPillLive: {
+    backgroundColor: ink.liveSoft,
+    borderWidth: 1,
+    borderColor: ink.liveBorder,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  statusPillAmber: {
+    backgroundColor: ink.amberSoft,
+    borderWidth: 1,
+    borderColor: ink.amberBorder,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  statusPillNeutral: {
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
   statusText: { color: ink.accent, fontSize: 11, fontWeight: '700' },
+  statusTextLive: { color: ink.live, fontSize: 11, fontWeight: '700' },
+  statusTextAmber: { color: ink.amber, fontSize: 11, fontWeight: '700' },
+  statusTextNeutral: { color: ink.secondary, fontSize: 11, fontWeight: '700' },
+  summaryPill: {
+    height: 30,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  summaryPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: ink.secondary,
+  },
   keyInput: {
     minHeight: 44,
     backgroundColor: ink.raised,

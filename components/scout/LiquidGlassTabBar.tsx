@@ -1,5 +1,6 @@
 import { useRouter, type Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
+import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Bookmark, CirclePlay, Search, Telescope } from 'lucide-react-native';
 import { useEffect, useState, type ComponentProps } from 'react';
@@ -110,6 +111,7 @@ export function LiquidGlassTabBar({ state, descriptors }: TabBarProps) {
 
               const onPress = () => {
                 if (!isFocused) {
+                  void Haptics.selectionAsync();
                   const href =
                     route.name === 'index'
                       ? '/'

@@ -11,7 +11,8 @@ import {
   X,
 } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
-import { Linking, StyleSheet, Text, View } from 'react-native';
+import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { ink } from '@/lib/scout/theme';
 import { httpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
@@ -71,39 +72,44 @@ export function DeskHeader({
   title,
   refresh,
   busy,
+  right,
 }: {
   title: string;
   refresh?: () => void;
   busy?: boolean;
+  right?: ReactNode;
 }) {
   return (
     <View style={ui.header}>
       <View style={ui.topline}>
         <View style={ui.brand}>
           <View style={ui.mark}>
-            <Radar size={18} color={ink.accent} strokeWidth={1.85} />
+            <Radar size={16} color={ink.accent} strokeWidth={1.85} />
           </View>
           <Text style={ui.wordmark}>
             MOHSEN <Text style={{ color: ink.accent }}>SCOUT</Text>
           </Text>
         </View>
-        {refresh && (
-          <Button
-            isIconOnly
-            variant="secondary"
-            size="sm"
-            accessibilityLabel="Refresh news"
-            onPress={refresh}
-            isDisabled={busy}
-            style={ui.icon}
-          >
-            {busy ? (
-              <Spinner size="sm" color={ink.accent} />
-            ) : (
-              <RefreshCw size={16} color={ink.accent} strokeWidth={1.85} />
-            )}
-          </Button>
-        )}
+        <View style={ui.headerActions}>
+          {right}
+          {refresh && (
+            <Button
+              isIconOnly
+              variant="secondary"
+              size="sm"
+              accessibilityLabel="Refresh news"
+              onPress={refresh}
+              isDisabled={busy}
+              style={ui.icon}
+            >
+              {busy ? (
+                <Spinner size="sm" color={ink.accent} />
+              ) : (
+                <RefreshCw size={15} color={ink.accent} strokeWidth={1.85} />
+              )}
+            </Button>
+          )}
+        </View>
       </View>
       <Text accessibilityRole="header" style={ui.title}>
         {title}
@@ -117,6 +123,8 @@ export function SearchBar({
   onChange,
   placeholder,
   submit,
+  submitBusy,
+  showSubmitButton,
   filters,
   expanded,
   hasActiveFilters,
@@ -125,6 +133,8 @@ export function SearchBar({
   onChange: (value: string) => void;
   placeholder: string;
   submit?: () => void;
+  submitBusy?: boolean;
+  showSubmitButton?: boolean;
   filters?: () => void;
   expanded?: boolean;
   hasActiveFilters?: boolean;
@@ -132,7 +142,7 @@ export function SearchBar({
   return (
     <View style={ui.searchRow}>
       <View style={ui.searchBox}>
-        <Search size={17} strokeWidth={1.8} color={ink.quiet} />
+        <Search size={16} strokeWidth={1.85} color={ink.quiet} />
         <Input
           aria-label={placeholder}
           value={value}
@@ -151,7 +161,22 @@ export function SearchBar({
             accessibilityLabel="Clear search"
             style={ui.clearBtn}
           >
-            <X size={15} strokeWidth={1.9} color={ink.secondary} />
+            <X size={14} strokeWidth={2} color={ink.secondary} />
+          </PressableFeedback>
+        )}
+        {showSubmitButton && submit && (
+          <PressableFeedback
+            onPress={submit}
+            isDisabled={submitBusy}
+            accessibilityRole="button"
+            accessibilityLabel="Run search"
+            style={ui.inlineSearchBtn}
+          >
+            {submitBusy ? (
+              <Spinner size="sm" color={ink.black} />
+            ) : (
+              <Text style={ui.inlineSearchText}>Go</Text>
+            )}
           </PressableFeedback>
         )}
       </View>
@@ -165,7 +190,7 @@ export function SearchBar({
             accessibilityState={{ expanded }}
             style={[ui.filterButton, expanded || hasActiveFilters ? ui.filterButtonActive : null]}
           >
-            <SlidersHorizontal size={18} color={ink.accent} strokeWidth={1.8} />
+            <SlidersHorizontal size={17} color={ink.accent} strokeWidth={1.85} />
           </Button>
           {hasActiveFilters && <View pointerEvents="none" style={ui.filterDot} />}
         </View>
@@ -181,35 +206,50 @@ export function Choices<T extends string | number>({
   choices,
   value,
   onChange,
+  scrollable = false,
 }: {
   label?: string;
   choices: Choice<T>[];
   value: T;
   onChange: (v: T) => void;
+  scrollable?: boolean;
 }) {
+  const chips = choices.map((option) => {
+    const active = option.value === value;
+    return (
+      <PressableFeedback
+        key={option.value}
+        onPress={() => {
+          if (!active) {
+            void Haptics.selectionAsync();
+            onChange(option.value);
+          }
+        }}
+        accessibilityRole="button"
+        accessibilityState={{ selected: active }}
+        style={[ui.chip, active ? ui.chipActive : null]}
+      >
+        <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
+          {option.label}
+        </Text>
+      </PressableFeedback>
+    );
+  });
+
   return (
     <View style={ui.choicesGroup}>
       {label && <Text style={ui.label}>{label}</Text>}
-      <View style={ui.wrap}>
-        {choices.map((option) => {
-          const active = option.value === value;
-          return (
-            <PressableFeedback
-              key={option.value}
-              onPress={() => {
-                if (!active) onChange(option.value);
-              }}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active }}
-              style={[ui.chip, active ? ui.chipActive : null]}
-            >
-              <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
-                {option.label}
-              </Text>
-            </PressableFeedback>
-          );
-        })}
-      </View>
+      {scrollable ? (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={ui.horizontalRow}
+        >
+          {chips}
+        </ScrollView>
+      ) : (
+        <View style={ui.wrap}>{chips}</View>
+      )}
     </View>
   );
 }
@@ -249,6 +289,7 @@ export function Action({
   busy,
   disabled,
   primary,
+  active,
   icon,
 }: {
   title: string;
@@ -256,6 +297,7 @@ export function Action({
   busy?: boolean;
   disabled?: boolean;
   primary?: boolean;
+  active?: boolean;
   icon?: ReactNode;
 }) {
   return (
@@ -264,13 +306,44 @@ export function Action({
       variant={primary ? 'primary' : 'secondary'}
       isDisabled={busy || disabled}
       onPress={onPress}
-      style={primary ? ui.primary : ui.action}
+      style={primary ? ui.primary : active ? ui.actionActive : ui.action}
     >
       {busy ? <Spinner size="sm" color={primary ? ink.black : ink.accent} /> : icon}
-      <Button.Label style={[ui.actionLabel, { color: primary ? ink.black : ink.text }]}>
+      <Button.Label
+        style={[
+          ui.actionLabel,
+          { color: primary ? ink.black : active ? ink.accent : ink.text },
+        ]}
+      >
         {title}
       </Button.Label>
     </Button>
+  );
+}
+
+export function IconAction({
+  label,
+  onPress,
+  active,
+  disabled,
+  icon,
+}: {
+  label: string;
+  onPress?: () => void;
+  active?: boolean;
+  disabled?: boolean;
+  icon: ReactNode;
+}) {
+  return (
+    <PressableFeedback
+      onPress={onPress}
+      isDisabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      style={[ui.iconAction, active ? ui.iconActionActive : null]}
+    >
+      {icon}
+    </PressableFeedback>
   );
 }
 
@@ -314,61 +387,79 @@ export const ui = StyleSheet.create({
     paddingHorizontal: 18,
     paddingBottom: 112,
   },
-  header: { gap: 14, paddingTop: 14, paddingBottom: 16 },
+  header: { gap: 10, paddingTop: 10, paddingBottom: 12 },
   topline: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    minHeight: 40,
+    minHeight: 36,
   },
-  brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
   mark: {
-    width: 34,
-    height: 34,
-    borderRadius: 12,
+    width: 30,
+    height: 30,
+    borderRadius: 10,
     borderColor: ink.accentBorder,
     borderWidth: 1,
     backgroundColor: ink.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  wordmark: { fontSize: 12, letterSpacing: 1.6, color: ink.text, fontWeight: '800' },
+  wordmark: { fontSize: 11.5, letterSpacing: 1.5, color: ink.text, fontWeight: '800' },
   title: {
-    fontSize: 34,
-    letterSpacing: -1.1,
-    lineHeight: 40,
+    fontSize: 30,
+    letterSpacing: -0.9,
+    lineHeight: 36,
     color: ink.text,
     fontWeight: '800',
   },
   icon: {
-    width: 40,
-    height: 40,
+    width: 36,
+    height: 36,
     borderRadius: 999,
     backgroundColor: ink.glass,
     borderColor: ink.lineStrong,
     borderWidth: 1,
   },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
   searchBox: {
     flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 14,
-    paddingRight: 8,
+    paddingLeft: 13,
+    paddingRight: 7,
     gap: 6,
-    backgroundColor: ink.glass,
-    borderRadius: 18,
+    backgroundColor: ink.panel,
+    borderRadius: 16,
     borderColor: ink.lineStrong,
     borderWidth: 1,
   },
   clearBtn: {
-    width: 30,
-    height: 30,
+    width: 28,
+    height: 28,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    backgroundColor: ink.surfaceSoft,
+  },
+  inlineSearchBtn: {
+    height: 32,
+    paddingHorizontal: 14,
+    borderRadius: 11,
+    backgroundColor: ink.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  inlineSearchText: {
+    color: ink.black,
+    fontSize: 12.5,
+    fontWeight: '800',
   },
   input: {
     flex: 1,
@@ -377,14 +468,14 @@ export const ui = StyleSheet.create({
     backgroundColor: 'transparent',
     borderWidth: 0,
     fontSize: 14,
-    minHeight: 46,
+    minHeight: 44,
     paddingHorizontal: 6,
   },
   filterButton: {
-    width: 48,
-    height: 48,
-    borderRadius: 18,
-    backgroundColor: ink.glass,
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    backgroundColor: ink.panel,
     borderColor: ink.lineStrong,
     borderWidth: 1,
   },
@@ -394,24 +485,25 @@ export const ui = StyleSheet.create({
   },
   filterDot: {
     position: 'absolute',
-    top: 8,
-    right: 8,
-    width: 8,
-    height: 8,
+    top: 7,
+    right: 7,
+    width: 7,
+    height: 7,
     borderRadius: 999,
     backgroundColor: ink.accent,
   },
   choicesGroup: { gap: 8 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, alignItems: 'center' },
+  horizontalRow: { flexDirection: 'row', gap: 7, alignItems: 'center', paddingRight: 6 },
   chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    minHeight: 36,
+    paddingHorizontal: 13,
+    paddingVertical: 7,
+    minHeight: 33,
     justifyContent: 'center',
     borderColor: ink.line,
     borderWidth: 1,
     borderRadius: 999,
-    backgroundColor: ink.glass,
+    backgroundColor: ink.panel,
   },
   chipActive: { borderColor: ink.accentBorder, backgroundColor: ink.accentSoft },
   chipText: { fontSize: 12, color: ink.secondary, fontWeight: '600' },
@@ -421,34 +513,56 @@ export const ui = StyleSheet.create({
     backgroundColor: ink.panel,
     borderColor: ink.line,
     borderWidth: 1,
-    borderRadius: 24,
-    padding: 18,
-    gap: 14,
+    borderRadius: 22,
+    padding: 16,
+    gap: 13,
   },
   empty: {
     borderWidth: 1,
     borderColor: ink.line,
-    borderRadius: 24,
+    borderRadius: 22,
     backgroundColor: ink.panel,
-    padding: 28,
+    padding: 26,
     gap: 12,
     alignItems: 'center',
   },
   emptyText: { fontSize: 14, color: ink.secondary, textAlign: 'center', lineHeight: 20 },
   action: {
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: ink.surfaceSoft,
     borderColor: ink.lineStrong,
     borderWidth: 1,
     borderRadius: 999,
-    minHeight: 36,
-    paddingHorizontal: 13,
+    minHeight: 34,
+    paddingHorizontal: 12,
+  },
+  actionActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+    borderWidth: 1,
+    borderRadius: 999,
+    minHeight: 34,
+    paddingHorizontal: 12,
+  },
+  iconAction: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: ink.surfaceSoft,
+    borderColor: ink.line,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconActionActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
   },
   actionLabel: { fontSize: 12, fontWeight: '700' },
   primary: {
     backgroundColor: ink.accent,
     borderRadius: 999,
-    minHeight: 38,
-    paddingHorizontal: 16,
+    minHeight: 36,
+    paddingHorizontal: 15,
   },
   imageFade: {
     position: 'absolute',

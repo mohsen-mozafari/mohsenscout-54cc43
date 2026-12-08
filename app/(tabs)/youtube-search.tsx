@@ -1,6 +1,6 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bookmark, Clock, Pin, Search, X } from 'lucide-react-native';
+import { Bookmark, Clock, Pin, X } from 'lucide-react-native';
 import {
   FlatList,
   Keyboard,
@@ -262,18 +262,43 @@ function SearchScreen() {
           ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListHeaderComponent={
             <>
-              <DeskHeader title="YouTube Search" />
+              <DeskHeader
+                title="YouTube Search"
+                right={
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityLabel="API key settings"
+                    onPress={() => router.navigate('/library')}
+                    style={[styles.apiBadge, configured ? styles.apiBadgeLive : null]}
+                  >
+                    <View
+                      style={[
+                        styles.apiDot,
+                        { backgroundColor: configured ? ink.live : ink.amber },
+                      ]}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.apiBadgeText, configured ? styles.apiBadgeTextLive : null]}
+                    >
+                      {configured ? 'API Ready' : 'Set API Key'}
+                    </Text>
+                  </PressableFeedback>
+                }
+              />
               <SearchBar
                 value={query}
                 onChange={setQuery}
                 placeholder="Search public videos"
                 submit={() => void run()}
+                submitBusy={busy}
+                showSubmitButton
                 filters={() => setFilters(!filters)}
                 expanded={filters}
                 hasActiveFilters={activeFilters.length > 0}
               />
               {activeFilters.length > 0 && !filters && (
-                <View style={[ui.wrap, { marginBottom: 12 }]}>
+                <View style={[ui.wrap, { marginBottom: 10 }]}>
                   {activeFilters.map((label) => (
                     <View key={label} style={[ui.chip, ui.chipActive]}>
                       <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
@@ -285,7 +310,7 @@ function SearchScreen() {
                 </View>
               )}
               {filters && (
-                <View style={[ui.panel, { marginBottom: 14 }]}>
+                <View style={[ui.panel, { marginBottom: 12 }]}>
                   <Choices
                     label="Sort by"
                     choices={orders}
@@ -312,22 +337,15 @@ function SearchScreen() {
                   />
                 </View>
               )}
-              <View style={ui.wrap}>
-                <Action
-                  title="Search"
-                  onPress={() => void run()}
-                  busy={busy}
-                  primary
-                  icon={<Search color={ink.black} size={15} strokeWidth={1.85} />}
-                />
-                {!!query.trim() && (
+              {!!query.trim() && (
+                <View style={ui.wrap}>
                   <Action
                     title="Pin search"
                     onPress={() => saveSearch(query, options)}
-                    icon={<Pin color={ink.accent} size={14} strokeWidth={1.8} />}
+                    icon={<Pin color={ink.accent} size={14} strokeWidth={1.85} />}
                   />
-                )}
-              </View>
+                </View>
+              )}
 
               {savedSearches.length > 0 && (
                 <View style={styles.historyBlock}>
@@ -470,6 +488,34 @@ function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  apiBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    backgroundColor: ink.amberSoft,
+    borderWidth: 1,
+    borderColor: ink.amberBorder,
+  },
+  apiBadgeLive: {
+    backgroundColor: ink.liveSoft,
+    borderColor: ink.liveBorder,
+  },
+  apiDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+  },
+  apiBadgeText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: ink.amber,
+  },
+  apiBadgeTextLive: {
+    color: ink.live,
+  },
   historyBlock: {
     marginTop: 14,
     gap: 8,

@@ -19,12 +19,14 @@ import {
   KeyboardAvoidingView,
   Platform,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Switch,
   Text,
   TextInput,
   View,
 } from 'react-native';
+import * as Haptics from 'expo-haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useNews, useSaved } from '@/lib/scout/news-store';
@@ -240,26 +242,54 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         title={isSpace ? 'Space News' : 'YouTube News'}
         refresh={() => void refresh(desk, true)}
         busy={state.pending}
+        right={
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Toggle sources status"
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setShowSources(!showSources);
+            }}
+            style={styles.livePill}
+          >
+            <View style={[styles.dot, { backgroundColor: dotColor }]} />
+            <Text numberOfLines={1} style={styles.livePillText}>
+              {state.pending ? 'Syncing' : active ? `${active} live` : errors ? 'Offline' : 'Sources'}
+            </Text>
+          </PressableFeedback>
+        }
       />
       <SearchBar
         value={filters.query}
         onChange={(value) => set('query', value)}
         placeholder={isSpace ? 'Search space news' : 'Search YouTube news'}
-        filters={() => setShowFilters(!showFilters)}
+        filters={() => {
+          void Haptics.selectionAsync();
+          setShowFilters(!showFilters);
+        }}
         expanded={showFilters}
         hasActiveFilters={hasDrawerFilters || activeFilterLabels.length > 0}
       />
       <Choices
+        scrollable
         choices={isSpace ? spaceQuick : kinds}
         value={isSpace ? filters.publisher : filters.kind}
         onChange={(value) => set(isSpace ? 'publisher' : 'kind', value)}
       />
 
-      <View style={styles.researchBar}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.researchScroll}
+        contentContainerStyle={styles.researchBar}
+      >
         <PressableFeedback
           accessibilityRole="button"
           accessibilityState={{ selected: unreadOnly }}
-          onPress={() => setUnreadOnly((v) => !v)}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setUnreadOnly((v) => !v);
+          }}
           style={[ui.chip, unreadOnly && ui.chipActive]}
         >
           <Text numberOfLines={1} style={[ui.chipText, unreadOnly && ui.chipTextActive]}>
@@ -271,21 +301,25 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           accessibilityRole="button"
           accessibilityState={{ selected: watchlistOnly }}
           onPress={() => {
+            void Haptics.selectionAsync();
             if (!watchlist.length) {
               setShowWatchlist(true);
             } else {
               setWatchlistOnly((v) => !v);
             }
           }}
-          style={[ui.chip, watchlistOnly && ui.chipActive]}
+          style={[ui.chip, watchlistOnly && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
             <Sparkles
               size={12}
-              color={watchlistOnly ? ink.accent : ink.secondary}
+              color={watchlistOnly ? ink.amber : ink.secondary}
               strokeWidth={1.85}
             />
-            <Text numberOfLines={1} style={[ui.chipText, watchlistOnly && ui.chipTextActive]}>
+            <Text
+              numberOfLines={1}
+              style={[ui.chipText, watchlistOnly && styles.watchChipTextActive]}
+            >
               Watchlist{watchlist.length ? ` (${watchlistCount})` : ''}
             </Text>
           </View>
@@ -293,10 +327,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
         <PressableFeedback
           accessibilityRole="button"
-          onPress={() => setShowWatchlist((v) => !v)}
-          style={ui.chip}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setShowWatchlist((v) => !v);
+          }}
+          style={[ui.chip, showWatchlist && ui.chipActive]}
         >
-          <Text numberOfLines={1} style={ui.chipText}>
+          <Text numberOfLines={1} style={[ui.chipText, showWatchlist && ui.chipTextActive]}>
             {showWatchlist ? 'Hide keywords' : 'Keywords'}
           </Text>
         </PressableFeedback>
@@ -304,7 +341,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         {unreadCount > 0 && (
           <PressableFeedback
             accessibilityRole="button"
-            onPress={() => markAllRead(items.map((s) => s.id))}
+            onPress={() => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+              markAllRead(items.map((s) => s.id));
+            }}
             style={ui.chip}
           >
             <View style={styles.chipInner}>
@@ -315,7 +355,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             </View>
           </PressableFeedback>
         )}
-      </View>
+      </ScrollView>
 
       {showWatchlist && (
         <View style={[ui.panel, styles.controls]}>
@@ -632,12 +672,39 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 }
 
 const styles = StyleSheet.create({
-  controls: { marginTop: 12 },
+  controls: { marginTop: 10 },
+  livePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 32,
+    paddingHorizontal: 11,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
+  livePillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: ink.secondary,
+  },
+  researchScroll: {
+    marginTop: 8,
+  },
   researchBar: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 10,
+    gap: 7,
+    alignItems: 'center',
+    paddingRight: 6,
+  },
+  watchChipActive: {
+    borderColor: ink.amberBorder,
+    backgroundColor: ink.amberSoft,
+  },
+  watchChipTextActive: {
+    color: ink.amber,
+    fontWeight: '700',
   },
   chipInner: {
     flexDirection: 'row',
@@ -672,26 +739,26 @@ const styles = StyleSheet.create({
     color: ink.quiet,
   },
   status: {
-    marginTop: 16,
+    marginTop: 10,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingHorizontal: 15,
-    minHeight: 46,
+    paddingHorizontal: 14,
+    minHeight: 40,
     borderWidth: 1,
     borderColor: ink.line,
-    borderRadius: 18,
-    backgroundColor: ink.glass,
+    borderRadius: 14,
+    backgroundColor: ink.panel,
   },
   statusStart: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
   statusEnd: { flexDirection: 'row', gap: 7, alignItems: 'center', flexShrink: 1 },
   dot: { width: 7, height: 7, borderRadius: 999 },
-  statusLabel: { fontSize: 13, color: ink.text, fontWeight: '600' },
+  statusLabel: { fontSize: 12.5, color: ink.text, fontWeight: '600' },
   sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sourceOpen: {
     borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: ink.surfaceSoft,
     borderWidth: 1,
     borderColor: ink.lineStrong,
   },
@@ -699,12 +766,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 7,
     alignItems: 'center',
-    marginTop: 10,
+    marginTop: 8,
     paddingHorizontal: 4,
   },
   section: {
-    marginTop: 22,
-    marginBottom: 12,
+    marginTop: 16,
+    marginBottom: 10,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',

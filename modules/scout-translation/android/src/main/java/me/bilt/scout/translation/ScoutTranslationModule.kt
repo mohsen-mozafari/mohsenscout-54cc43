@@ -80,7 +80,7 @@ class ScoutTranslationModule : Module() {
         "MLKIT_UNAVAILABLE" to "Google ML Kit model server could not be reached. Check your connection or VPN, or use Auto / Online translation."
       MlKitException.DEADLINE_EXCEEDED ->
         "MLKIT_TIMEOUT" to "The offline Persian pack download timed out. Try again on a faster connection, or use Auto / Online translation."
-      MlKitException.NETWORK_ISSUE ->
+      17 ->
         "MLKIT_NETWORK" to "Network error while downloading the offline Persian pack from Google. Try with VPN or use Auto / Online translation."
       else ->
         "MLKIT_${error.errorCode}" to "$fallback (ML Kit code ${error.errorCode})."
