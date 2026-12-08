@@ -1,14 +1,40 @@
 import { useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { Card, PressableFeedback } from 'heroui-native';
-import { ArrowUpRight, Play } from 'lucide-react-native';
+import { ArrowUpRight, Bookmark, FileText, Play } from 'lucide-react-native';
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { type Video } from '@/lib/scout/youtube';
 import { launchYouTube } from '@/lib/scout/youtube-links';
 import { ink } from '@/lib/scout/theme';
 import { Action, ErrorText, prettyDate, StoryImage, ui } from './DeskUI';
+import { formatVideoBrief } from './VideoPlayerModal';
 
-export function VideoCard({ video, onPlay }: { video: Video; onPlay: (video: Video) => void }) {
+export function VideoCard({
+  video,
+  onPlay,
+  saved,
+  onToggleSave,
+}: {
+  video: Video;
+  onPlay: (video: Video) => void;
+  saved?: boolean;
+  onToggleSave?: (video: Video) => void;
+}) {
   const [error, setError] = useState('');
+  const [copiedBrief, setCopiedBrief] = useState(false);
+
+  const copyBrief = async () => {
+    setError('');
+    try {
+      if (!(await Clipboard.setStringAsync(formatVideoBrief(video)))) throw new Error();
+      setCopiedBrief(true);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch {
+      setError('Could not copy video brief.');
+    }
+  };
+
   return (
     <Card style={styles.card}>
       <PressableFeedback
@@ -53,6 +79,25 @@ export function VideoCard({ video, onPlay }: { video: Video; onPlay: (video: Vid
             primary
             icon={<Play size={14} color={ink.black} fill={ink.black} strokeWidth={1.85} />}
             onPress={() => onPlay(video)}
+          />
+          {onToggleSave && (
+            <Action
+              title={saved ? 'Saved' : 'Save'}
+              icon={
+                <Bookmark
+                  size={14}
+                  color={ink.accent}
+                  fill={saved ? ink.accent : 'transparent'}
+                  strokeWidth={1.85}
+                />
+              }
+              onPress={() => onToggleSave(video)}
+            />
+          )}
+          <Action
+            title={copiedBrief ? 'Brief copied' : 'Copy Brief'}
+            icon={<FileText size={14} color={ink.secondary} strokeWidth={1.8} />}
+            onPress={() => void copyBrief()}
           />
           <Action
             title="Open in YouTube"

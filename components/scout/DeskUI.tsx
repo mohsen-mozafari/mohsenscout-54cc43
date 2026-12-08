@@ -14,6 +14,7 @@ import { useState, type ReactNode } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
 import { httpUrl } from '@/lib/scout/feed';
+import { getCustomTrustedHosts } from '@/lib/scout/research-store';
 import { sources } from '@/lib/scout/sources';
 import { URL } from '@/lib/scout/urls';
 
@@ -48,12 +49,13 @@ export async function openLink(url: string) {
   const target = new URL(safe);
   const scheme = target.protocol;
   const host = target.hostname;
+  const allTrustedHosts = [...trustedHosts, ...getCustomTrustedHosts()];
   if (
     (scheme !== 'https:' && scheme !== 'http:') ||
     target.port ||
     target.username ||
     target.password ||
-    !trustedHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
+    !allTrustedHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
   ) {
     throw new Error('This link is outside the supported publisher sites.');
   }

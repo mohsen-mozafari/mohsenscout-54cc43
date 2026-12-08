@@ -2,11 +2,16 @@ import { Button, PressableFeedback, Skeleton } from 'heroui-native';
 import {
   Activity,
   ArrowUpRight,
+  CheckCheck,
   ChevronDown,
   ChevronUp,
   CircleAlert,
   Globe2,
+  Plus,
   Radio,
+  Sparkles,
+  Trash2,
+  X,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
 import {
@@ -15,13 +20,21 @@ import {
   Platform,
   RefreshControl,
   StyleSheet,
+  Switch,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useNews, useSaved } from '@/lib/scout/news-store';
-import { matches, type Filters } from '@/lib/scout/feed';
+import { matches, parseFeed, type Filters } from '@/lib/scout/feed';
+import { feedProblem, feedText } from '@/lib/scout/network';
+import {
+  matchingKeywords,
+  normalizeCustomFeedInput,
+  useResearch,
+} from '@/lib/scout/research-store';
 import { sources, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
@@ -61,39 +74,148 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const state = useNews((s) => s[desk]);
   const refresh = useNews((s) => s.refresh);
   const loadSaved = useSaved((s) => s.load);
+  const loadResearch = useResearch((s) => s.load);
+  const readIds = useResearch((s) => s.readIds);
+  const markAllRead = useResearch((s) => s.markAllRead);
+  const disabledList = useResearch((s) => s.disabledSources[desk]);
+  const customList = useResearch((s) => s.customSources[desk]);
+  const toggleSourceEnabled = useResearch((s) => s.toggleSourceEnabled);
+  const addCustomSource = useResearch((s) => s.addCustomSource);
+  const removeCustomSource = useResearch((s) => s.removeCustomSource);
+  const watchlist = useResearch((s) => s.watchlist);
+  const addKeyword = useResearch((s) => s.addKeyword);
+  const removeKeyword = useResearch((s) => s.removeKeyword);
+
   const [filters, setFilters] = useState(defaults);
+  const [unreadOnly, setUnreadOnly] = useState(false);
+  const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showSources, setShowSources] = useState(false);
+  const [showWatchlist, setShowWatchlist] = useState(false);
+  const [keywordDraft, setKeywordDraft] = useState('');
+  const [newSourceName, setNewSourceName] = useState('');
+  const [newSourceUrl, setNewSourceUrl] = useState('');
+  const [addingSource, setAddingSource] = useState(false);
+  const [sourceFormError, setSourceFormError] = useState('');
   const [linkError, setLinkError] = useState('');
 
   useFocusEffect(
     useCallback(() => {
-      void refresh(desk);
+      void loadResearch().then(() => refresh(desk));
       void loadSaved();
-    }, [desk, refresh, loadSaved]),
+    }, [desk, refresh, loadSaved, loadResearch]),
   );
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }));
 
+  const allDeskSources = useMemo(() => [...sources[desk], ...customList], [desk, customList]);
+  const disabledSet = useMemo(() => new Set(disabledList), [disabledList]);
+  const readSet = useMemo(() => new Set(readIds), [readIds]);
+
+  const baseList = useMemo(
+    () => (!state.items.length && isSpace ? [webbArchive] : state.items),
+    [state.items, isSpace],
+  );
+
+  const unreadCount = useMemo(
+    () => baseList.filter((story) => !readSet.has(story.id)).length,
+    [baseList, readSet],
+  );
+
+  const watchlistCount = useMemo(
+    () =>
+      watchlist.length
+        ? baseList.filter((story) => matchingKeywords(story, watchlist).length > 0).length
+        : 0,
+    [baseList, watchlist],
+  );
+
   const items = useMemo(() => {
     const topic = topics[filters.topic];
-    const list = !state.items.length && isSpace ? [webbArchive] : state.items;
-    return list.filter((story) => matches(story, filters, topic));
-  }, [filters, state.items, isSpace]);
+    return baseList.filter((story) => {
+      if (unreadOnly && readSet.has(story.id)) return false;
+      if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
+      return matches(story, filters, topic);
+    });
+  }, [filters, baseList, unreadOnly, readSet, watchlistOnly, watchlist]);
 
-  const availability = sources[desk].filter((source) => source.feed);
+  const availability = allDeskSources.filter(
+    (source) => source.feed && !disabledSet.has(source.name),
+  );
   const errors = availability.filter((source) => !!state.snapshots[source.name]?.problem).length;
   const active = availability.filter(
     (source) => state.snapshots[source.name]?.updated && !state.snapshots[source.name]?.problem,
   ).length;
+
   const filtered = !!(
     filters.query.trim() ||
     filters.days ||
     filters.kind ||
     filters.publisher ||
-    filters.topic
+    filters.topic ||
+    unreadOnly ||
+    watchlistOnly
   );
+
+  const clearAllFilters = () => {
+    setFilters(defaults);
+    setUnreadOnly(false);
+    setWatchlistOnly(false);
+  };
+
+  const handleAddSource = async () => {
+    if (addingSource) return;
+    setSourceFormError('');
+    const name = newSourceName.trim();
+    if (!name) {
+      setSourceFormError('Enter a name for the source.');
+      return;
+    }
+    if (allDeskSources.some((s) => s.name.toLowerCase() === name.toLowerCase())) {
+      setSourceFormError('A source with this name already exists.');
+      return;
+    }
+
+    let normalized: { feed: string; site: string; isYouTube: boolean };
+    try {
+      normalized = normalizeCustomFeedInput(newSourceUrl);
+    } catch (e) {
+      setSourceFormError(e instanceof Error ? e.message : 'Invalid feed URL.');
+      return;
+    }
+
+    setAddingSource(true);
+    try {
+      const candidate = {
+        name,
+        official: false,
+        site: normalized.site,
+        feed: normalized.feed,
+      };
+      const xml = await feedText(candidate.feed);
+      const parsed = parseFeed(xml, candidate);
+      if (!parsed.length) {
+        setSourceFormError('Feed responded, but no stories were found.');
+        return;
+      }
+      addCustomSource(desk, candidate);
+      setNewSourceName('');
+      setNewSourceUrl('');
+      void refresh(desk, true);
+    } catch (e) {
+      setSourceFormError(feedProblem(e));
+    } finally {
+      setAddingSource(false);
+    }
+  };
+
+  const handleAddKeyword = () => {
+    const clean = keywordDraft.trim();
+    if (!clean) return;
+    addKeyword(clean);
+    setKeywordDraft('');
+  };
 
   const activeFilterLabels: string[] = [];
   if (filters.publisher && (!isSpace || !spaceQuick.some((q) => q.value === filters.publisher))) {
@@ -132,6 +254,116 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         value={isSpace ? filters.publisher : filters.kind}
         onChange={(value) => set(isSpace ? 'publisher' : 'kind', value)}
       />
+
+      <View style={styles.researchBar}>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ selected: unreadOnly }}
+          onPress={() => setUnreadOnly((v) => !v)}
+          style={[ui.chip, unreadOnly && ui.chipActive]}
+        >
+          <Text numberOfLines={1} style={[ui.chipText, unreadOnly && ui.chipTextActive]}>
+            Unread ({unreadCount})
+          </Text>
+        </PressableFeedback>
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ selected: watchlistOnly }}
+          onPress={() => {
+            if (!watchlist.length) {
+              setShowWatchlist(true);
+            } else {
+              setWatchlistOnly((v) => !v);
+            }
+          }}
+          style={[ui.chip, watchlistOnly && ui.chipActive]}
+        >
+          <View style={styles.chipInner}>
+            <Sparkles
+              size={12}
+              color={watchlistOnly ? ink.accent : ink.secondary}
+              strokeWidth={1.85}
+            />
+            <Text numberOfLines={1} style={[ui.chipText, watchlistOnly && ui.chipTextActive]}>
+              Watchlist{watchlist.length ? ` (${watchlistCount})` : ''}
+            </Text>
+          </View>
+        </PressableFeedback>
+
+        <PressableFeedback
+          accessibilityRole="button"
+          onPress={() => setShowWatchlist((v) => !v)}
+          style={ui.chip}
+        >
+          <Text numberOfLines={1} style={ui.chipText}>
+            {showWatchlist ? 'Hide keywords' : 'Keywords'}
+          </Text>
+        </PressableFeedback>
+
+        {unreadCount > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            onPress={() => markAllRead(items.map((s) => s.id))}
+            style={ui.chip}
+          >
+            <View style={styles.chipInner}>
+              <CheckCheck size={13} color={ink.secondary} strokeWidth={1.8} />
+              <Text numberOfLines={1} style={ui.chipText}>
+                Mark all read
+              </Text>
+            </View>
+          </PressableFeedback>
+        )}
+      </View>
+
+      {showWatchlist && (
+        <View style={[ui.panel, styles.controls]}>
+          <Text style={ui.label}>Watchlist keywords</Text>
+          <View style={styles.inlineForm}>
+            <TextInput
+              value={keywordDraft}
+              onChangeText={setKeywordDraft}
+              placeholder="e.g. Starship, JWST, Shorts, Monetization"
+              placeholderTextColor={ink.quiet}
+              style={styles.textInput}
+              returnKeyType="done"
+              onSubmitEditing={handleAddKeyword}
+            />
+            <Action
+              title="Add"
+              primary
+              onPress={handleAddKeyword}
+              icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+            />
+          </View>
+          {watchlist.length > 0 ? (
+            <View style={ui.wrap}>
+              {watchlist.map((word) => (
+                <PressableFeedback
+                  key={word}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove keyword ${word}`}
+                  onPress={() => removeKeyword(word)}
+                  style={[ui.chip, ui.chipActive]}
+                >
+                  <View style={styles.chipInner}>
+                    <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                      {word}
+                    </Text>
+                    <X size={12} color={ink.accent} strokeWidth={2} />
+                  </View>
+                </PressableFeedback>
+              ))}
+            </View>
+          ) : (
+            <Text style={ui.small}>
+              Add topics you track. Matching stories are highlighted automatically.
+            </Text>
+          )}
+        </View>
+      )}
+
       {activeFilterLabels.length > 0 && !showFilters && (
         <View style={[ui.wrap, { marginTop: 10 }]}>
           {activeFilterLabels.map((label) => (
@@ -141,9 +373,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               </Text>
             </View>
           ))}
-          <Action title="Reset" onPress={() => setFilters(defaults)} />
+          <Action title="Reset" onPress={clearAllFilters} />
         </View>
       )}
+
       {showFilters && (
         <View style={[ui.panel, styles.controls]}>
           <Choices
@@ -172,9 +405,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               onChange={(value) => set('topic', value)}
             />
           )}
-          <Action title="Clear filters" onPress={() => setFilters(defaults)} />
+          <Action title="Clear filters" onPress={clearAllFilters} />
         </View>
       )}
+
       <PressableFeedback
         accessibilityRole="button"
         accessibilityState={{ expanded: showSources }}
@@ -183,7 +417,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       >
         <View style={styles.statusStart}>
           <Activity size={16} strokeWidth={1.8} color={ink.accent} />
-          <Text style={styles.statusLabel}>Source status</Text>
+          <Text style={styles.statusLabel}>Sources ({availability.length} active)</Text>
         </View>
         <View style={styles.statusEnd}>
           <View style={[styles.dot, { backgroundColor: dotColor }]} />
@@ -203,11 +437,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           )}
         </View>
       </PressableFeedback>
+
       {showSources && (
         <View style={[ui.panel, { marginTop: 10 }]}>
-          {sources[desk].map((source) => {
+          {allDeskSources.map((source) => {
+            const isCustom = customList.some((c) => c.name === source.name);
+            const enabled = !disabledSet.has(source.name);
             const snap = state.snapshots[source.name];
-            const sourceDot = !source.feed
+            const sourceDot = !source.feed || !enabled
               ? ink.quiet
               : snap?.problem
                 ? ink.danger
@@ -219,20 +456,45 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={styles.statusStart}>
                     <View style={[styles.dot, { backgroundColor: sourceDot }]} />
-                    <Text style={ui.label}>{source.name}</Text>
+                    <Text style={[ui.label, !enabled && styles.disabledLabel]}>
+                      {source.name}
+                      {isCustom ? ' · Custom' : ''}
+                    </Text>
                   </View>
                   <Text style={ui.small}>
-                    {source.feed
-                      ? (snap?.problem ??
-                        (snap?.updated
-                          ? (() => {
-                              const count = snap.stories.length;
-                              return count === 1 ? '1 story' : `${count} stories`;
-                            })()
-                          : 'Not checked yet'))
-                      : 'Official page · no feed configured'}
+                    {!enabled
+                      ? 'Disabled'
+                      : source.feed
+                        ? (snap?.problem ??
+                          (snap?.updated
+                            ? (() => {
+                                const count = snap.stories.length;
+                                return count === 1 ? '1 story' : `${count} stories`;
+                              })()
+                            : 'Not checked yet'))
+                        : 'Official page · no feed configured'}
                   </Text>
                 </View>
+                {source.feed && (
+                  <Switch
+                    value={enabled}
+                    onValueChange={() => toggleSourceEnabled(desk, source.name)}
+                    trackColor={{ false: ink.lineStrong, true: ink.accentBorder }}
+                    thumbColor={enabled ? ink.accent : ink.quiet}
+                  />
+                )}
+                {isCustom && (
+                  <Button
+                    accessibilityLabel={`Remove ${source.name}`}
+                    variant="secondary"
+                    size="sm"
+                    isIconOnly
+                    style={styles.sourceOpen}
+                    onPress={() => removeCustomSource(desk, source.name)}
+                  >
+                    <Trash2 size={15} strokeWidth={1.8} color={ink.danger} />
+                  </Button>
+                )}
                 <Button
                   accessibilityLabel={`Open ${source.name}`}
                   variant="secondary"
@@ -251,9 +513,41 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               </View>
             );
           })}
+
+          <View style={styles.addSourceBox}>
+            <Text style={ui.label}>Add RSS feed or YouTube channel</Text>
+            <TextInput
+              value={newSourceName}
+              onChangeText={setNewSourceName}
+              placeholder="Source name (e.g. Everyday Astronaut)"
+              placeholderTextColor={ink.quiet}
+              style={styles.textInput}
+            />
+            <TextInput
+              value={newSourceUrl}
+              onChangeText={setNewSourceUrl}
+              placeholder="RSS URL or YouTube channel URL / UC... ID"
+              placeholderTextColor={ink.quiet}
+              autoCapitalize="none"
+              autoCorrect={false}
+              style={styles.textInput}
+            />
+            {!!sourceFormError && <ErrorText>{sourceFormError}</ErrorText>}
+            <View style={ui.wrap}>
+              <Action
+                title="Test & Add Source"
+                primary
+                busy={addingSource}
+                onPress={() => void handleAddSource()}
+                icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+              />
+            </View>
+          </View>
+
           {!!linkError && <ErrorText>{linkError}</ErrorText>}
         </View>
       )}
+
       {state.storageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
       {!state.pending && errors > 0 && (
         <View style={styles.notice}>
@@ -326,7 +620,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                       : 'No stories are available yet.'
                 }
                 action={filtered ? 'Clear filters' : 'Refresh'}
-                onPress={filtered ? () => setFilters(defaults) : () => void refresh(desk, true)}
+                onPress={filtered ? clearAllFilters : () => void refresh(desk, true)}
                 error={!filtered && !!errors}
               />
             )
@@ -339,6 +633,44 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
 const styles = StyleSheet.create({
   controls: { marginTop: 12 },
+  researchBar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginTop: 10,
+  },
+  chipInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  inlineForm: {
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  textInput: {
+    flex: 1,
+    minHeight: 40,
+    backgroundColor: ink.raised,
+    borderColor: ink.lineStrong,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    color: ink.text,
+    fontSize: 13,
+  },
+  addSourceBox: {
+    marginTop: 8,
+    paddingTop: 12,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+    gap: 8,
+  },
+  disabledLabel: {
+    color: ink.quiet,
+  },
   status: {
     marginTop: 16,
     flexDirection: 'row',
@@ -356,7 +688,7 @@ const styles = StyleSheet.create({
   statusEnd: { flexDirection: 'row', gap: 7, alignItems: 'center', flexShrink: 1 },
   dot: { width: 7, height: 7, borderRadius: 999 },
   statusLabel: { fontSize: 13, color: ink.text, fontWeight: '600' },
-  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   sourceOpen: {
     borderRadius: 999,
     backgroundColor: 'rgba(255, 255, 255, 0.05)',

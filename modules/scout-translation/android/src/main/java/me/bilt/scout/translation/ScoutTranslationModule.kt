@@ -6,6 +6,8 @@ import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.common.model.DownloadConditions
@@ -22,8 +24,8 @@ import expo.modules.kotlin.modules.ModuleDefinition
 class ScoutTranslationModule : Module() {
   private enum class Operation(val code: String, val message: String) {
     CHECK("MODEL_STATUS", "Could not check the Persian language pack. Try checking again."),
-    DOWNLOAD("MODEL_DOWNLOAD", "Could not prepare the Persian language pack. Check your internet connection and try again."),
-    TRANSLATE("TRANSLATE_FAILED", "Could not translate this story. Check or reinstall the Persian language pack in Library.")
+    DOWNLOAD("MODEL_DOWNLOAD", "Could not download the offline Persian pack from Google ML Kit. Online translation is still available automatically."),
+    TRANSLATE("TRANSLATE_FAILED", "Could not translate this story offline. Try Auto or Online mode, or reinstall the Persian pack in Library.")
   }
 
   private class OperationError(val code: String, message: String) : Exception(message)
@@ -52,6 +54,38 @@ class ScoutTranslationModule : Module() {
   private fun hasPersian(models: Set<TranslateRemoteModel>): Boolean =
     models.any { it.language == TranslateLanguage.PERSIAN }
 
+  private fun hasInternet(context: Context): Boolean {
+    val network = context.getSystemService(ConnectivityManager::class.java) ?: return false
+    val caps = network.getNetworkCapabilities(network.activeNetwork) ?: return false
+    // Use NET_CAPABILITY_INTERNET rather than NET_CAPABILITY_VALIDATED so VPNs and
+    // networks that block Google's captive-portal probe are not falsely marked offline.
+    return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+  }
+
+  private fun checkPlayServices(context: Context) {
+    val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+    if (status != ConnectionResult.SUCCESS) {
+      throw OperationError(
+        "PLAY_SERVICES_UNAVAILABLE",
+        "Google Play Services is unavailable or outdated on this device (code $status). Update Play Services for offline packs, or use Auto / Online translation."
+      )
+    }
+  }
+
+  private fun describeMlKitError(error: MlKitException, fallback: String): Pair<String, String> =
+    when (error.errorCode) {
+      MlKitException.NOT_ENOUGH_SPACE ->
+        "NO_SPACE" to "Not enough free storage on this device for the offline Persian pack (~35 MB needed)."
+      MlKitException.UNAVAILABLE ->
+        "MLKIT_UNAVAILABLE" to "Google ML Kit model server could not be reached. Check your connection or VPN, or use Auto / Online translation."
+      MlKitException.DEADLINE_EXCEEDED ->
+        "MLKIT_TIMEOUT" to "The offline Persian pack download timed out. Try again on a faster connection, or use Auto / Online translation."
+      MlKitException.NETWORK_ISSUE ->
+        "MLKIT_NETWORK" to "Network error while downloading the offline Persian pack from Google. Try with VPN or use Auto / Online translation."
+      else ->
+        "MLKIT_${error.errorCode}" to "$fallback (ML Kit code ${error.errorCode})."
+    }
+
   private fun fail(current: Job, error: Exception) {
     if (job !== current) return
     job = null
@@ -59,10 +93,13 @@ class ScoutTranslationModule : Module() {
       current.promise.reject(error.code, error.message ?: current.operation.message, null)
     } else {
       Log.e("ScoutTranslation", "${current.operation.code} in ML Kit", error)
-      if (error is MlKitException && error.errorCode == MlKitException.NOT_ENOUGH_SPACE) {
-        current.promise.reject("NO_SPACE", "Not enough free storage for the Persian language pack.", null)
+      if (error is MlKitException) {
+        val (code, detail) = describeMlKitError(error, current.operation.message)
+        current.promise.reject(code, detail, null)
       } else {
-        current.promise.reject(current.operation.code, current.operation.message, null)
+        val detail = error.localizedMessage?.takeIf { it.isNotBlank() }
+        val msg = if (detail != null) "${current.operation.message} ($detail)" else current.operation.message
+        current.promise.reject(current.operation.code, msg, null)
       }
     }
   }
@@ -104,29 +141,47 @@ class ScoutTranslationModule : Module() {
   }
 
   private fun changeModel(current: Job, context: Context, repair: Boolean) {
+    checkPlayServices(context)
     val manager = RemoteModelManager.getInstance()
     await(current, installed(manager)) { result ->
       val ready = hasPersian(result.result)
       if (ready && !repair) {
         resolve(current, true)
       } else {
-        val network = context.getSystemService(ConnectivityManager::class.java)
-        val connected = network?.getNetworkCapabilities(network.activeNetwork)
-          ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
-        if (!connected) throw OperationError("OFFLINE", "Connect to the internet to download or repair the Persian language pack.")
+        if (!hasInternet(context)) {
+          throw OperationError("OFFLINE", "Connect to the internet to download or repair the offline Persian pack.")
+        }
+
+        val conditions = DownloadConditions.Builder().build()
+        val persianModel = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
+
+        fun verifyInstalled() {
+          await(current, installed(manager)) { status ->
+            if (!hasPersian(status.result)) {
+              throw OperationError("MODEL_MISSING", "The Persian language pack did not finish installing. Try again or use Auto / Online mode.")
+            }
+            resolve(current, true)
+          }
+        }
 
         fun download() {
-          await(current, translator().downloadModelIfNeeded(DownloadConditions.Builder().build())) {
-            await(current, installed(manager)) { status ->
-              if (!hasPersian(status.result)) throw OperationError("MODEL_MISSING", "The Persian language pack was not installed. Try downloading it again.")
-              resolve(current, true)
+          // Download via translator first; if that fails, retry directly via RemoteModelManager.
+          translator().downloadModelIfNeeded(conditions).addOnCompleteListener { firstAttempt ->
+            if (job !== current) return@addOnCompleteListener
+            if (firstAttempt.isSuccessful) {
+              verifyInstalled()
+            } else {
+              Log.w("ScoutTranslation", "downloadModelIfNeeded failed, retrying RemoteModelManager.download", firstAttempt.exception)
+              await(current, manager.download(persianModel, conditions)) {
+                verifyInstalled()
+              }
             }
           }
         }
+
         if (ready) {
           closeTranslator()
-          val model = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
-          await(current, manager.deleteDownloadedModel(model)) { download() }
+          await(current, manager.deleteDownloadedModel(persianModel)) { download() }
         } else {
           download()
         }
@@ -136,7 +191,9 @@ class ScoutTranslationModule : Module() {
 
   private fun translateParts(current: Job, parts: List<String>) {
     await(current, installed(RemoteModelManager.getInstance())) { status ->
-      if (!hasPersian(status.result)) throw OperationError("MODEL_MISSING", "Download the Persian language pack in Library while online.")
+      if (!hasPersian(status.result)) {
+        throw OperationError("MODEL_MISSING", "Offline Persian pack is not installed yet.")
+      }
       val translator = translator()
       val output = ArrayList<String>(parts.size)
       fun next() {

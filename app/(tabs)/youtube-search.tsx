@@ -1,9 +1,17 @@
 import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Search } from 'lucide-react-native';
-import { FlatList, Keyboard, KeyboardAvoidingView, Platform, Text, View } from 'react-native';
+import { Bookmark, Clock, Pin, Search, X } from 'lucide-react-native';
+import {
+  FlatList,
+  Keyboard,
+  KeyboardAvoidingView,
+  Platform,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Skeleton } from 'heroui-native';
+import { PressableFeedback, Skeleton } from 'heroui-native';
 import {
   Action,
   Choices,
@@ -16,6 +24,7 @@ import {
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { getKey, useConnection } from '@/lib/scout/connection';
+import { useResearch } from '@/lib/scout/research-store';
 import {
   apiProblem,
   defaultOptions,
@@ -56,6 +65,19 @@ function SearchScreen() {
   const configured = useConnection((s) => s.configured);
   const mark = useConnection((s) => s.mark);
   const init = useConnection((s) => s.initialize);
+
+  const loadResearch = useResearch((s) => s.load);
+  const searchHistory = useResearch((s) => s.searchHistory);
+  const savedSearches = useResearch((s) => s.savedSearches);
+  const savedVideos = useResearch((s) => s.savedVideos);
+  const pushSearchHistory = useResearch((s) => s.pushSearchHistory);
+  const removeSearchHistory = useResearch((s) => s.removeSearchHistory);
+  const clearSearchHistory = useResearch((s) => s.clearSearchHistory);
+  const saveSearch = useResearch((s) => s.saveSearch);
+  const removeSavedSearch = useResearch((s) => s.removeSavedSearch);
+  const setLastSearch = useResearch((s) => s.setLastSearch);
+  const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
+
   const [query, setQuery] = useState('');
   const [options, setOptions] = useState(defaultOptions);
   const [filters, setFilters] = useState(false);
@@ -66,11 +88,29 @@ function SearchScreen() {
   const [error, setError] = useState('');
   const [searched, setSearched] = useState(false);
   const [checking, setChecking] = useState(true);
+  const restoredRef = useRef(false);
   const active = useRef<AbortController | null>(null);
   const submitted = useRef<{ query: string; options: Options; date: number } | null>(null);
 
   useFocusEffect(
     useCallback(() => {
+      void loadResearch().then(() => {
+        if (restoredRef.current) return;
+        restoredRef.current = true;
+        const saved = useResearch.getState().lastSearch;
+        if (saved && saved.items.length > 0) {
+          setQuery(saved.query);
+          setOptions(saved.options);
+          setItems(saved.items);
+          setNext(saved.next);
+          setSearched(true);
+          submitted.current = {
+            query: saved.query,
+            options: saved.options,
+            date: saved.savedAt,
+          };
+        }
+      });
       void init()
         .catch(() => {
           setError('Could not read the saved key. Check Library.');
@@ -81,13 +121,15 @@ function SearchScreen() {
         active.current = null;
         setBusy(false);
       };
-    }, [init]),
+    }, [init, loadResearch]),
   );
 
-  const run = async (more = false) => {
+  const run = async (more = false, override?: { query: string; options?: Options }) => {
     if (active.current) return;
-    const term = query.trim();
-    if (!term && !more) {
+    const activeQuery = (override?.query ?? query).trim();
+    const activeOptions = override?.options ?? options;
+
+    if (!activeQuery && !more) {
       setError('Enter a search term.');
       return;
     }
@@ -95,8 +137,16 @@ function SearchScreen() {
       setError('Add a YouTube API key in Library first.');
       return;
     }
-    const params = more ? submitted.current : { query: term, options, date: Date.now() };
+    const params = more
+      ? submitted.current
+      : { query: activeQuery, options: activeOptions, date: Date.now() };
     if (!params || (more && !next)) return;
+
+    if (override) {
+      setQuery(override.query);
+      if (override.options) setOptions(override.options);
+    }
+
     Keyboard.dismiss();
     setBusy(true);
     setError('');
@@ -133,13 +183,28 @@ function SearchScreen() {
       if (controller.signal.aborted) return;
       mark('Connected');
       submitted.current = params;
+      if (!more) pushSearchHistory(params.query);
+
+      let mergedItems: Video[] = page.items;
       setItems((previous) => {
-        if (!more) return page.items;
+        if (!more) {
+          mergedItems = page.items;
+          return page.items;
+        }
         const ids = new Set(previous.map((v) => v.id));
-        return [...previous, ...page.items.filter((v) => !ids.has(v.id))];
+        mergedItems = [...previous, ...page.items.filter((v) => !ids.has(v.id))];
+        return mergedItems;
       });
+      const nextToken = page.next === next && more ? undefined : page.next;
       setSearched(true);
-      setNext(page.next === next && more ? undefined : page.next);
+      setNext(nextToken);
+      setLastSearch({
+        query: params.query,
+        options: params.options,
+        items: mergedItems.slice(0, 50),
+        next: nextToken,
+        savedAt: params.date,
+      });
     } catch (issue) {
       if (!controller.signal.aborted) {
         if (invalidKey(issue)) mark('Invalid');
@@ -173,6 +238,8 @@ function SearchScreen() {
     activeFilters.push(`${options.count} per page`);
   }
 
+  const savedIds = new Set(savedVideos.map((v) => v.id));
+
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
       <KeyboardAvoidingView
@@ -182,7 +249,14 @@ function SearchScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <VideoCard video={item} onPlay={setPlaying} />}
+          renderItem={({ item }) => (
+            <VideoCard
+              video={item}
+              onPlay={setPlaying}
+              saved={savedIds.has(item.id)}
+              onToggleSave={toggleSavedVideo}
+            />
+          )}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={ui.frame}
           ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
@@ -246,7 +320,84 @@ function SearchScreen() {
                   primary
                   icon={<Search color={ink.black} size={15} strokeWidth={1.85} />}
                 />
+                {!!query.trim() && (
+                  <Action
+                    title="Pin search"
+                    onPress={() => saveSearch(query, options)}
+                    icon={<Pin color={ink.accent} size={14} strokeWidth={1.8} />}
+                  />
+                )}
               </View>
+
+              {savedSearches.length > 0 && (
+                <View style={styles.historyBlock}>
+                  <View style={styles.historyHeader}>
+                    <Bookmark size={13} color={ink.accent} strokeWidth={1.8} />
+                    <Text style={ui.small}>Pinned searches</Text>
+                  </View>
+                  <View style={ui.wrap}>
+                    {savedSearches.map((saved) => (
+                      <View key={saved.id} style={[ui.chip, ui.chipActive, styles.chipWithRemove]}>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() =>
+                            void run(false, { query: saved.query, options: saved.options })
+                          }
+                        >
+                          <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                            {saved.query}
+                          </Text>
+                        </PressableFeedback>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove pinned search ${saved.query}`}
+                          onPress={() => removeSavedSearch(saved.id)}
+                          hitSlop={6}
+                        >
+                          <X size={12} color={ink.accent} strokeWidth={2} />
+                        </PressableFeedback>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
+
+              {searchHistory.length > 0 && (
+                <View style={styles.historyBlock}>
+                  <View style={styles.historyHeaderRow}>
+                    <View style={styles.historyHeader}>
+                      <Clock size={13} color={ink.quiet} strokeWidth={1.8} />
+                      <Text style={ui.small}>Recent</Text>
+                    </View>
+                    <PressableFeedback accessibilityRole="button" onPress={clearSearchHistory}>
+                      <Text style={styles.clearLink}>Clear</Text>
+                    </PressableFeedback>
+                  </View>
+                  <View style={ui.wrap}>
+                    {searchHistory.map((term) => (
+                      <View key={term} style={[ui.chip, styles.chipWithRemove]}>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void run(false, { query: term })}
+                        >
+                          <Text numberOfLines={1} style={ui.chipText}>
+                            {term}
+                          </Text>
+                        </PressableFeedback>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${term} from history`}
+                          onPress={() => removeSearchHistory(term)}
+                          hitSlop={6}
+                        >
+                          <X size={12} color={ink.quiet} strokeWidth={2} />
+                        </PressableFeedback>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
+
               {!!error && (items.length > 0 || !configured) && (
                 <View style={{ marginTop: 14 }}>
                   <ErrorText>{error}</ErrorText>
@@ -280,7 +431,9 @@ function SearchScreen() {
                     setQuery('');
                     setSearched(false);
                     setNext(undefined);
+                    setItems([]);
                     setOptions(defaultOptions);
+                    setLastSearch(null);
                   }}
                 />
               ) : error ? (
@@ -298,7 +451,7 @@ function SearchScreen() {
           ListFooterComponent={
             next ? (
               <View style={{ marginTop: 14 }}>
-                <Action title="Load next page" busy={busy} onPress={() => void run(true)} />
+                <Action title="Load more" onPress={() => void run(true)} busy={busy} />
               </View>
             ) : undefined
           }
@@ -307,9 +460,38 @@ function SearchScreen() {
       <VideoPlayerModal
         video={playing}
         queue={items}
-        onClose={() => setPlaying(null)}
         onSelect={setPlaying}
+        onClose={() => setPlaying(null)}
+        saved={playing ? savedIds.has(playing.id) : false}
+        onToggleSave={toggleSavedVideo}
       />
     </SafeAreaView>
   );
 }
+
+const styles = StyleSheet.create({
+  historyBlock: {
+    marginTop: 14,
+    gap: 8,
+  },
+  historyHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  clearLink: {
+    color: ink.accent,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  chipWithRemove: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+});

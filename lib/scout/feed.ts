@@ -1,6 +1,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { decodeHTML } from 'entities';
 import { z } from 'zod';
+import { expandHighResCandidates } from './photo-quality';
 import type { Source } from './sources';
 import { URL } from './urls';
 
@@ -177,10 +178,11 @@ function storyImages(item: Node, base: string, html: string) {
       add(attributes.get('src') ?? '', 460, width, height);
     }
   }
-  return [...candidates.values()]
+  const ranked = [...candidates.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
     .map(({ uri }) => uri);
+  return expandHighResCandidates(ranked).slice(0, 4);
 }
 
 export function parseFeed(xml: string, source: Source): Story[] {

@@ -14,7 +14,17 @@ import {
   testKey,
 } from '../lib/scout/youtube';
 import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
-import { photoQuality, preferPhoto, shouldDismissPhoto } from '../lib/scout/photo-quality';
+import {
+  expandHighResCandidates,
+  photoQuality,
+  preferPhoto,
+  shouldDismissPhoto,
+} from '../lib/scout/photo-quality';
+import {
+  formatStoryBrief,
+  matchingKeywords,
+  normalizeCustomFeedInput,
+} from '../lib/scout/research-store';
 import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '../lib/scout/youtube-links';
 
 const nasa = { name: 'NASA', official: true, site: 'https://example.test/' };
@@ -303,4 +313,77 @@ void test('photo dismissal accepts a long or fast downward drag, but not horizon
 void test('Android release script builds only the arm64-v8a native architecture', async () => {
   const script = await readFile(new URL('../scripts/android-release.sh', import.meta.url), 'utf8');
   assert.match(script, /\.\/gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a/);
+});
+
+void test('Phys.org and WordPress thumbnail URLs expand to high-resolution candidates with original fallback', () => {
+  const physThumb = 'https://scx1.b-cdn.net/csz/news/tmb/2026/space-galaxy.jpg';
+  const physExpanded = expandHighResCandidates([physThumb]);
+  assert.equal(physExpanded[0], 'https://scx2.b-cdn.net/gfx/news/hires/2026/space-galaxy.jpg');
+  assert.equal(physExpanded[1], 'https://scx1.b-cdn.net/csz/news/800a/2026/space-galaxy.jpg');
+  assert.equal(physExpanded.at(-1), physThumb);
+
+  const wpThumb = 'https://example.test/wp-content/uploads/2026/12/rocket-300x169.jpg';
+  const wpExpanded = expandHighResCandidates([wpThumb]);
+  assert.equal(wpExpanded[0], 'https://example.test/wp-content/uploads/2026/12/rocket.jpg');
+  assert.equal(wpExpanded.at(-1), wpThumb);
+});
+
+void test('parseFeed upgrades Phys.org thumbnail enclosures while preserving original fallback', () => {
+  const physSource = { name: 'Phys.org', official: false, site: 'https://phys.org/space-news/' };
+  const [story] = parseFeed(
+    `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><item>
+      <title>New exoplanet found</title>
+      <link>https://phys.org/news/2026-12-exoplanet.html</link>
+      <description>Summary text</description>
+      <media:thumbnail url="https://scx1.b-cdn.net/csz/news/tmb/2026/exoplanet.jpg" />
+    </item></channel></rss>`,
+    physSource,
+  );
+  assert.equal(story.image, 'https://scx2.b-cdn.net/gfx/news/hires/2026/exoplanet.jpg');
+  assert.ok(story.imageAlternatives?.includes('https://scx1.b-cdn.net/csz/news/800a/2026/exoplanet.jpg'));
+  assert.ok(story.imageAlternatives?.includes('https://scx1.b-cdn.net/csz/news/tmb/2026/exoplanet.jpg'));
+});
+
+void test('custom source normalization handles RSS URLs, YouTube channel URLs, and raw UC IDs', () => {
+  const ytFromId = normalizeCustomFeedInput('UC1234567890abcdefghijkl');
+  assert.equal(ytFromId.isYouTube, true);
+  assert.equal(
+    ytFromId.feed,
+    'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdefghijkl',
+  );
+
+  const ytFromUrl = normalizeCustomFeedInput('https://www.youtube.com/channel/UC1234567890abcdefghijkl');
+  assert.equal(ytFromUrl.isYouTube, true);
+  assert.equal(
+    ytFromUrl.feed,
+    'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdefghijkl',
+  );
+
+  const rssFeed = normalizeCustomFeedInput('https://spacenews.com/feed/');
+  assert.equal(rssFeed.isYouTube, false);
+  assert.equal(rssFeed.feed, 'https://spacenews.com/feed/');
+  assert.equal(rssFeed.site, 'https://spacenews.com');
+});
+
+void test('watchlist matching and story brief formatting work with English and Persian content', () => {
+  const story = {
+    id: 'test-1',
+    title: 'Starship reaches orbital velocity',
+    summary: 'Flight test completed.',
+    body: 'Flight test completed.',
+    source: 'NASA',
+    publisher: 'NASA',
+    official: true,
+    url: 'https://example.test/starship',
+    date: Date.UTC(2026, 11, 8),
+  };
+  assert.deepEqual(matchingKeywords(story, ['starship', 'JWST']), ['starship']);
+  const brief = formatStoryBrief(story, {
+    title: 'استارشیپ به سرعت مداری رسید',
+    summary: 'آزمایش پروازی تکمیل شد.',
+    body: 'آزمایش پروازی تکمیل شد.',
+  });
+  assert.match(brief, /Starship reaches orbital velocity/);
+  assert.match(brief, /استارشیپ به سرعت مداری رسید/);
+  assert.match(brief, /https:\/\/example\.test\/starship/);
 });

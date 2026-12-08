@@ -5,7 +5,12 @@ import { PressableFeedback, Spinner } from 'heroui-native';
 import { ImageOff } from 'lucide-react-native';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { httpUrl } from '@/lib/scout/feed';
-import { type LoadedPhoto, photoQuality, preferPhoto } from '@/lib/scout/photo-quality';
+import {
+  expandHighResCandidates,
+  type LoadedPhoto,
+  photoQuality,
+  preferPhoto,
+} from '@/lib/scout/photo-quality';
 import { ink } from '@/lib/scout/theme';
 import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
@@ -15,9 +20,10 @@ export function NewsStoryImage({ uri, alternatives, featured }: {
   alternatives?: string[];
   featured: boolean;
 }) {
-  const candidates = [...new Set(
+  const raw = [...new Set(
     [uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])),
   )];
+  const candidates = expandHighResCandidates(raw);
   if (!candidates.length) return null;
   return <Photo key={JSON.stringify(candidates)} candidates={candidates} featured={featured} />;
 }

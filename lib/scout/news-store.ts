@@ -3,7 +3,8 @@ import { create } from 'zustand';
 import { z } from 'zod';
 import { parseFeed, rankStories, storySchema, type Story } from './feed';
 import { feedProblem, feedText } from './network';
-import { sources, type Desk } from './sources';
+import { useResearch } from './research-store';
+import { type Desk } from './sources';
 
 const snapshotSchema = z.object({
   stories: z.array(storySchema),
@@ -96,8 +97,13 @@ export const useNews = create<{
       const current = get()[desk];
       if (!manual && current.updated && Date.now() - current.updated < cacheMs) return;
       update({ pending: true });
-      const queue = sources[desk].filter((source) => source.feed);
-      const snapshots = { ...current.snapshots };
+      await useResearch.getState().load();
+      const queue = useResearch.getState().getActiveSources(desk);
+      const activeNames = new Set(queue.map((source) => source.name));
+      const snapshots: Record<string, Snapshot> = {};
+      for (const [name, snap] of Object.entries(current.snapshots)) {
+        if (activeNames.has(name)) snapshots[name] = snap;
+      }
       const worker = async () => {
         while (queue.length && !controller.signal.aborted) {
           const source = queue.shift();
@@ -148,6 +154,7 @@ type SavedState = {
   error: boolean;
   load: () => Promise<void>;
   toggle: (story: Story) => Promise<void>;
+  merge: (stories: Story[]) => Promise<void>;
 };
 let savedJob: Promise<void> | undefined;
 let writes = Promise.resolve();
@@ -177,6 +184,20 @@ export const useSaved = create<SavedState>((set, get) => ({
       const next = items.some((s) => s.id === story.id)
         ? items.filter((s) => s.id !== story.id)
         : [story, ...items];
+      await AsyncStorage.setItem(savedKey, JSON.stringify(next));
+      set({ items: next });
+    });
+    writes = operation.catch(() => undefined);
+    return operation;
+  },
+  merge(incoming) {
+    const operation = writes.then(async () => {
+      await get().load();
+      const { items } = get();
+      const existing = new Set(items.map((s) => s.id));
+      const added = incoming.filter((s) => !existing.has(s.id));
+      if (!added.length) return;
+      const next = [...added, ...items];
       await AsyncStorage.setItem(savedKey, JSON.stringify(next));
       set({ items: next });
     });
