@@ -4,12 +4,12 @@ import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { z } from 'zod';
 import { storySchema, type Story } from './feed';
-import { splitForTranslation } from './translation-text';
+import { translateFields } from './translation-text';
 
 type Translator = {
   isReady(): Promise<boolean>;
   download(repair: boolean): Promise<boolean>;
-  translate(text: string): Promise<string>;
+  translateParts(parts: string[]): Promise<string[]>;
 };
 const bridge =
   Platform.OS === 'android' ? requireOptionalNativeModule<Translator>('ScoutTranslation') : null;
@@ -29,7 +29,15 @@ const prefix = 'scout:fa:v1:';
 const cacheKey = (s: Story) => `${prefix}${s.id}`;
 const fingerprint = (s: Story) => JSON.stringify([s.title, s.summary, s.body]);
 const inFlight = new Map<string, Promise<Translated>>();
-let translateQueue = Promise.resolve();
+let operationQueue = Promise.resolve();
+function queueOperation<T>(operation: () => Promise<T>) {
+  const next = operationQueue.then(operation);
+  operationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 let modelJob: Promise<void> | undefined;
 export const useModel = create<{
   status: ModelStatus;
@@ -43,8 +51,8 @@ export const useModel = create<{
     if (modelJob) return modelJob;
     if (!bridge) return Promise.resolve();
     set({ status: 'Checking', problem: '' });
-    modelJob = bridge
-      .isReady()
+    const native = bridge;
+    modelJob = queueOperation(() => native.isReady())
       .then((ready) => set({ status: ready ? 'Ready' : 'Not Downloaded', problem: '' }))
       .catch((error: unknown) => set({ status: 'Error', problem: message(error) }))
       .finally(() => {
@@ -56,9 +64,12 @@ export const useModel = create<{
     if (modelJob) return modelJob;
     if (!bridge) return Promise.resolve();
     set({ status: 'Downloading', problem: '' });
-    modelJob = bridge
-      .download(repair)
-      .then(() => set({ status: 'Ready', problem: '' }))
+    const native = bridge;
+    modelJob = queueOperation(() => native.download(repair))
+      .then((ready) => {
+        if (!ready) throw new Error('The Persian language pack was not installed.');
+        set({ status: 'Ready', problem: '' });
+      })
       .catch((error: unknown) => {
         set({ status: 'Error', problem: message(error) });
         throw new Error(message(error));
@@ -88,38 +99,22 @@ export function translateStory(story: Story) {
   const jobKey = `${story.id}\n${content}`;
   const existing = inFlight.get(jobKey);
   if (existing) return existing;
-  const job = translateQueue
-    .then(async () => {
-      const cached = await cachedTranslation(story);
-      if (cached) return cached;
-      if (!bridge) throw new Error(unavailable);
-      if (!(await bridge.isReady()))
-        throw new Error('Download the Persian language pack in Library while online.');
-      const translate = async (text: string) => {
-        const output: string[] = [];
-        for (const part of splitForTranslation(text))
-          output.push(/^\s*$/.test(part) ? part : await bridge.translate(part));
-        return output.join('');
-      };
-      const title = await translate(story.title);
-      const summary = await translate(story.summary);
-      const body = story.body === story.summary ? summary : await translate(story.body);
-      const translation = { title, summary, body };
-      await AsyncStorage.setItem(cacheKey(story), JSON.stringify({ content, translation })).catch(
-        () => undefined,
-      );
-      return translation;
-    })
-    .finally(() => inFlight.delete(jobKey));
+  const job = queueOperation(async () => {
+    const cached = await cachedTranslation(story).catch(() => undefined);
+    if (cached) return cached;
+    if (!bridge) throw new Error(unavailable);
+    const native = bridge;
+    const translation = await translateFields(story, (parts) => native.translateParts(parts));
+    await AsyncStorage.setItem(cacheKey(story), JSON.stringify({ content, translation })).catch(
+      () => undefined,
+    );
+    return translation;
+  }).finally(() => inFlight.delete(jobKey));
   inFlight.set(jobKey, job);
-  translateQueue = job.then(
-    () => undefined,
-    () => undefined,
-  );
   return job;
 }
 export async function clearTranslationCache(saved: Story[]) {
-  await translateQueue;
+  await operationQueue;
   const keep = new Set(saved.map(cacheKey));
   const remove = (await AsyncStorage.getAllKeys()).filter(
     (key) => key.startsWith(prefix) && !keep.has(key),

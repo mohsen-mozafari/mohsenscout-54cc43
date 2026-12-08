@@ -13,7 +13,7 @@ import {
   searchVideos,
   testKey,
 } from '../lib/scout/youtube';
-import { splitForTranslation } from '../lib/scout/translation-text';
+import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
 
 const nasa = { name: 'NASA', official: true, site: 'https://example.test/' };
 const rss = `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Webb &amp; Hubble</title><link>https://example.test/story?ref=abc%20def&amp;utm_source=feed</link><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate><description><![CDATA[<p>A summary.</p>]]></description><content:encoded><![CDATA[<p>First paragraph.</p><p>Second paragraph.</p>]]></content:encoded><media:thumbnail url="https://example.test/photo.jpg"/></item><item><title>Missing content</title><link>/short</link><pubDate>Unknown</pubDate></item><item><title>Skip unsafe link</title><link>javascript:alert(1)</link></item></channel></rss>`;
@@ -210,14 +210,75 @@ void test('YouTube web iframe sandbox keeps scripts but not same-origin access',
   assert.ok(sandbox, 'YouTube iframe must remain sandboxed');
   const tokens = sandbox[1].split(/\s+/);
   assert.ok(tokens.includes('allow-scripts'), 'YouTube playback scripts must remain enabled');
-  assert.ok(!tokens.includes('allow-same-origin'), 'YouTube iframe must not retain same-origin access');
+  assert.ok(
+    !tokens.includes('allow-same-origin'),
+    'YouTube iframe must not retain same-origin access',
+  );
+});
+
+void test('feed media picks the highest measured resolution, preserves signed URLs and retains fallbacks and credit', () => {
+  const [story] = parseFeed(
+    `<rss xmlns:media="http://search.yahoo.com/mrss/"><channel><item>
+    <title>Webb observes a nebula</title><link>/webb</link>
+    <media:thumbnail url="/thumb.jpg" width="160" height="90" />
+    <media:content url="/video.mp4" medium="video" width="4096" />
+    <media:content url="/image.jpg?sig=Ab%2BC&amp;utm_source=do-not-strip" type="image/jpeg" width="1800" height="1200" />
+    <enclosure url="/backup.jpg" type="image/jpeg" width="900" height="600" />
+    <media:credit>NASA &amp; ESA</media:credit>
+    <description><![CDATA[<img src="/pixel.png" width="1" height="1"><img src="/small.jpg" srcset="/mid.jpg 640w, /large.jpg?crop=1,2&amp;token=xyz 2400w">]]></description>
+  </item></channel></rss>`,
+    nasa,
+  );
+  assert.equal(story.image, 'https://example.test/large.jpg?crop=1,2&token=xyz');
+  assert.equal(
+    story.imageAlternatives?.[0],
+    'https://example.test/image.jpg?sig=Ab%2BC&utm_source=do-not-strip',
+  );
+  assert.equal(story.imageAlternatives?.[1], 'https://example.test/backup.jpg');
+  assert.equal(story.credit, 'NASA & ESA');
+});
+
+void test('Atom enclosure beats an unmeasured thumbnail without touching the story link', () => {
+  const [story] = parseFeed(
+    `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><entry>
+    <title>Space image</title><link rel="enclosure" type="image/webp" href="/original.webp" />
+    <link rel="alternate" href="/article"/><media:thumbnail url="/thumbnail.jpg" />
+  </entry></feed>`,
+    nasa,
+  );
+  assert.equal(story.url, 'https://example.test/article');
+  assert.equal(story.image, 'https://example.test/original.webp');
+  assert.deepEqual(story.imageAlternatives, ['https://example.test/thumbnail.jpg']);
+});
+
+void test('translation sends one batch for all fields, preserving separators and refusing incomplete results', async () => {
+  const source = { title: ' Title ', summary: 'Summary', body: 'Part 1\n\n  Part 2' };
+  let calls = 0;
+  const result = await translateFields(source, async (parts) => {
+    calls++;
+    assert.deepEqual(parts, ['Title', 'Summary', 'Part 1', 'Part 2']);
+    return ['عنوان', 'خلاصه', 'بخش اول', 'بخش دوم'];
+  });
+  assert.equal(calls, 1);
+  assert.deepEqual(result, { title: ' عنوان ', summary: 'خلاصه', body: 'بخش اول\n\n  بخش دوم' });
+  await assert.rejects(() => translateFields(source, async () => ['عنوان']), /whole story/);
+  await assert.rejects(
+    () => translateFields(source, async () => ['عنوان', '', 'بخش اول', 'بخش دوم']),
+    /whole story/,
+  );
+});
+
+void test('native YouTube embed identifies the installed app instead of the YouTube host', async () => {
+  const source = await readFile(
+    new URL('../components/scout/YouTubeEmbed.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(source, /Referer:\s*['"]https:\/\/me\.bilt\.mohsenscout\.standalone\/['"]/);
+  assert.doesNotMatch(source, /Referer:\s*['"]https:\/\/www\.youtube\.com/);
 });
 
 // Regression: release builds must compile only the target device ABI, not every Android ABI.
 void test('Android release script builds only the arm64-v8a native architecture', async () => {
   const script = await readFile(new URL('../scripts/android-release.sh', import.meta.url), 'utf8');
-  assert.match(
-    script,
-    /\.\/gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a/,
-  );
+  assert.match(script, /\.\/gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a/);
 });

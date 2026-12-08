@@ -11,6 +11,7 @@ export const storySchema = z.object({
   body: z.string(),
   date: z.number().nullable(),
   image: z.string().optional(),
+  imageAlternatives: z.array(z.string()).max(3).optional(),
   credit: z.string().optional(),
   source: z.string(),
   official: z.boolean(),
@@ -90,6 +91,98 @@ const decoded = (x: unknown) => {
       ? text
       : decodeHTML(text);
 };
+type ImageCandidate = { uri: string; score: number };
+
+function size(value: unknown) {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) && parsed > 0 ? Math.min(16000, parsed) : 0;
+}
+
+function storyImages(item: Node, base: string, html: string) {
+  const candidates = new Map<string, ImageCandidate>();
+  function add(raw: string, priority: number, width = 0, height = 0) {
+    if ((width && width <= 2) || (height && height <= 2)) return;
+    const uri = httpUrl(decodeHTML(raw), base);
+    if (!uri) return;
+    const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
+    // Prefer source renditions over unknown-size thumbnails; measured resolution can override that order.
+    const score = (resolution || priority) + priority / 1000;
+    if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
+  }
+  function media(value: unknown, priority: number) {
+    const entry = node(value);
+    const type = str(entry['@_type']).toLowerCase();
+    const medium = str(entry['@_medium']).toLowerCase();
+    if ((type && !type.startsWith('image/')) || (medium && medium !== 'image')) return;
+    const raw = str(entry['@_url']) || str(entry['@_href']);
+    if (!type && /\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)/i.test(raw)) return;
+    add(raw, priority, size(entry['@_width']), size(entry['@_height']));
+  }
+  const groups = array(item['media:group']).map(node);
+  const contents = [item, ...groups].flatMap((group) => array(group['media:content']));
+  for (const content of contents) media(content, 680);
+  for (const enclosure of [
+    ...array(item.enclosure),
+    ...array(item.link),
+    ...array(item['atom:link']),
+  ]) {
+    if (array(item.enclosure).includes(enclosure) || node(enclosure)['@_rel'] === 'enclosure') {
+      media(enclosure, 650);
+    }
+  }
+  for (const parent of [item, ...groups, ...contents.map(node)]) {
+    for (const thumb of array(parent['media:thumbnail'])) media(thumb, 180);
+  }
+  for (const value of array(item.image)) {
+    const entry = node(value);
+    add(
+      str(entry.url) || str(entry['@_href']) || str(value),
+      520,
+      size(entry.width),
+      size(entry.height),
+    );
+  }
+  for (const value of array(item['itunes:image'])) add(str(node(value)['@_href']), 420);
+
+  const markup = html.replace(/<!--[^]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
+  for (const tag of markup.matchAll(/<(img|source)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    const attributes = new Map<string, string>();
+    for (const [, name, double, single, bare] of tag[2].matchAll(
+      /([^\s=/'"<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g,
+    )) {
+      attributes.set(name.toLowerCase(), double ?? single ?? bare ?? '');
+    }
+    const width = size(attributes.get('width'));
+    const height = size(attributes.get('height'));
+    if ((width && width <= 2) || (height && height <= 2)) continue;
+    for (const key of ['data-srcset', 'srcset']) {
+      // Keep commas inside URL tokens (for example signed query parameters).
+      for (const candidate of (attributes.get(key) ?? '').matchAll(
+        /(?:^|[\s,])([^\s]+?)(?:\s+([\d.]+)([wx])(?=\s|,|$)|(?=,\s|\s|$))/g,
+      )) {
+        const [, raw, value, unit] = candidate;
+        const scaledWidth =
+          unit === 'w' ? size(value) : unit === 'x' && width ? size(width * Number(value)) : width;
+        const scaledHeight = width && height && scaledWidth ? (height * scaledWidth) / width : 0;
+        add(
+          raw.replace(/,+$/, ''),
+          520 + (unit === 'x' && !width ? Math.min(5, size(value)) * 20 : 0),
+          scaledWidth,
+          scaledHeight,
+        );
+      }
+    }
+    if (tag[1].toLowerCase() === 'img') {
+      add(attributes.get('data-src') ?? '', 510, width, height);
+      add(attributes.get('src') ?? '', 460, width, height);
+    }
+  }
+  return [...candidates.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 4)
+    .map(({ uri }) => uri);
+}
+
 export function parseFeed(xml: string, source: Source): Story[] {
   xml = xml.replace(/^\uFEFF/, '').trim();
   if (
@@ -143,33 +236,12 @@ export function parseFeed(xml: string, source: Source): Story[] {
           ))
       )
         return [];
-      const media = node(item['media:group']);
-      const mediaContent = [...array(item['media:content']), ...array(media['media:content'])];
-      const image =
-        [
-          ...array(item['media:thumbnail']),
-          ...array(media['media:thumbnail']),
-          ...mediaContent.flatMap((m) => array(node(m)['media:thumbnail'])),
-          ...mediaContent,
-          ...array(item.enclosure),
-        ]
-          .flatMap((m) => {
-            const o = node(m),
-              raw = str(o['@_url']),
-              type = str(o['@_type']);
-            if ((type && !type.startsWith('image/')) || o['@_medium'] === 'video') return [];
-            return [httpUrl(decodeHTML(raw), url)];
-          })
-          .find(Boolean) ??
-        httpUrl(
-          decodeHTML(
-            str(node(item.image).url) ||
-              str(node(item['itunes:image'])['@_href']) ||
-              (bodyHtml + summaryHtml).match(/<img\b[^>]*\b(?:src|data-src)=["']([^"']+)/i)?.[1] ||
-              '',
-          ),
-          url,
-        );
+      const [image, ...alternatives] = storyImages(item, url, `${bodyHtml}\n${summaryHtml}`);
+      const imageAlternatives = alternatives.length ? alternatives : undefined;
+      const credit = [item, ...array(item['media:group']).map(node)]
+        .flatMap((parent) => array(parent['media:credit']))
+        .map((value) => plain(decoded(value)))
+        .find(Boolean);
       const timestamp = Date.parse(
         str(item.pubDate ?? item.published ?? item['dc:date'] ?? item.updated),
       );
@@ -181,6 +253,8 @@ export function parseFeed(xml: string, source: Source): Story[] {
           body,
           date: Number.isFinite(timestamp) ? timestamp : null,
           image,
+          imageAlternatives,
+          credit,
           source: source.name,
           official: source.official,
           url,

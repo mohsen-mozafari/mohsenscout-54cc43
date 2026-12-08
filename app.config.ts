@@ -1,4 +1,6 @@
 import type { ConfigContext, ExpoConfig } from '@expo/config';
+// Native launch color mirrors ink.bg; Expo evaluates this file before bundling app code.
+const splash = { backgroundColor: '#000000' };
 
 type ExpoPlugins = NonNullable<ExpoConfig['plugins']>;
 
@@ -12,9 +14,9 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     ...config,
     name: 'MOHSEN SCOUT',
     icon: './public/icons/scout-1024.png',
-    backgroundColor: '#060911',
+    backgroundColor: splash.backgroundColor,
     slug: 'mohsenscout-standalone',
-    version: process.env.BILT_APP_VERSION ?? '1.0.0',
+    version: process.env.BILT_APP_VERSION ?? '1.0.1',
     orientation: 'portrait',
     userInterfaceStyle: 'dark',
     scheme: 'mohsenscoutstandalone',
@@ -52,7 +54,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       package: process.env.BILT_ANDROID_PACKAGE ?? 'me.bilt.mohsenscout.standalone',
-      versionCode: 1,
+      versionCode: 2,
       icon: './public/icons/scout-1024.png',
       adaptiveIcon: {
         foregroundImage: './public/icons/scout-foreground.png',
@@ -72,6 +74,8 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     plugins: [
       'expo-router',
+      ['expo-splash-screen', { ...splash, dark: splash }],
+      ['expo-status-bar', { style: 'light' }],
       'expo-secure-store',
       'expo-image',
       [

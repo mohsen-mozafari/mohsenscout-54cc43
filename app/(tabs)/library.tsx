@@ -14,7 +14,6 @@ import {
   ErrorText,
   openLink,
   prettyDate,
-  ScreenBackdrop,
   ui,
 } from '@/components/scout/DeskUI';
 import { NewsCard } from '@/components/scout/NewsCard';
@@ -146,7 +145,6 @@ export default function Library() {
 
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
-      <ScreenBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -203,7 +201,8 @@ export default function Library() {
                 ) : (
                   status !== 'Ready' && (
                     <Text style={ui.text}>
-                      The first download requires internet. Wi‑Fi and mobile data both work.
+                      The first download needs internet and uses about 30 MB. After that,
+                      translation works offline.
                     </Text>
                   )
                 )}
@@ -285,7 +284,7 @@ export default function Library() {
                 heading="App settings"
                 icon={<Database color={ink.accent} size={18} strokeWidth={1.8} />}
               >
-                <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.0'}</Text>
+                <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.1'}</Text>
                 <Text style={ui.small}>
                   Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                   {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}

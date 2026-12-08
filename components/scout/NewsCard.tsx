@@ -19,7 +19,8 @@ import {
   translationAvailable,
   type Translated,
 } from '@/lib/scout/translation';
-import { Action, ErrorText, openLink, prettyDate, StoryImage, ui } from './DeskUI';
+import { Action, ErrorText, openLink, prettyDate, ui } from './DeskUI';
+import { NewsStoryImage } from './NewsStoryImage';
 import { Link } from 'expo-router';
 
 // React Native Text omits the standard HTML lang prop from its shared type;
@@ -66,14 +67,9 @@ export function NewsCard({
     void cachedTranslation(story)
       .then((t) => {
         if (!live) return;
-        setTranslated(t);
-        if (!t) setPersian(false);
+        if (t) setTranslated((current) => current ?? t);
       })
-      .catch(() => {
-        if (!live) return;
-        setTranslated(undefined);
-        setPersian(false);
-      });
+      .catch(() => undefined);
     return () => {
       live = false;
     };
@@ -128,7 +124,11 @@ export function NewsCard({
 
   return (
     <Card style={styles.card}>
-      <StoryImage uri={story.image} featured={featured} />
+      <NewsStoryImage
+        uri={story.image}
+        alternatives={story.imageAlternatives}
+        featured={featured}
+      />
       <Card.Body style={styles.body}>
         <View style={styles.meta}>
           <Text

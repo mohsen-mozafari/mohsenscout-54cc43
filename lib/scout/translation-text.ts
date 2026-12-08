@@ -26,3 +26,27 @@ export function splitForTranslation(text: string): string[] {
     return out;
   });
 }
+
+export async function translateFields(
+  { title, summary, body }: { title: string; summary: string; body: string },
+  translate: (parts: string[]) => Promise<string[]>,
+) {
+  const inputs: string[] = [];
+  const fields = [title, summary, body === summary ? '' : body].map((field) =>
+    splitForTranslation(field).map((part) => {
+      if (!part.trim()) return () => part;
+      const before = part.match(/^\s*/)?.[0] ?? '';
+      const after = part.match(/\s*$/)?.[0] ?? '';
+      const index = inputs.push(part.trim()) - 1;
+      return (output: string[]) => before + output[index].trim() + after;
+    }),
+  );
+  const output = inputs.length ? await translate(inputs) : [];
+  if (output.length !== inputs.length || output.some((text) => !text?.trim())) {
+    throw new Error('Could not translate the whole story. Try again.');
+  }
+  const [newTitle, newSummary, newBody] = fields.map((parts) =>
+    parts.map((part) => part(output)).join(''),
+  );
+  return { title: newTitle, summary: newSummary, body: body === summary ? newSummary : newBody };
+}

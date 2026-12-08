@@ -25,17 +25,7 @@ import { matches, type Filters } from '@/lib/scout/feed';
 import { sources, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
-import {
-  Action,
-  Choices,
-  DeskHeader,
-  Empty,
-  ErrorText,
-  openLink,
-  ScreenBackdrop,
-  SearchBar,
-  ui,
-} from './DeskUI';
+import { Action, Choices, DeskHeader, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
 import { NewsCard } from './NewsCard';
 
 const defaults: Filters = { query: '', publisher: '', kind: '', days: 0, topic: '' };
@@ -296,7 +286,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
-      <ScreenBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}

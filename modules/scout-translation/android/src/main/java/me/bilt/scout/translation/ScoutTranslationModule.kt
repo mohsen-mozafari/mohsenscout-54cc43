@@ -1,7 +1,12 @@
 package me.bilt.scout.translation
 
-import com.google.android.gms.common.ConnectionResult
-import com.google.android.gms.common.GoogleApiAvailability
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import com.google.android.gms.tasks.Task
 import com.google.mlkit.common.MlKitException
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.common.model.RemoteModelManager
@@ -15,103 +20,165 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 
 class ScoutTranslationModule : Module() {
-  private val manager get() = RemoteModelManager.getInstance()
-  private val model = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
-  private val lock = Any()
-  private var client: Translator? = null
+  private enum class Operation(val code: String, val message: String) {
+    CHECK("MODEL_STATUS", "Could not check the Persian language pack. Try checking again."),
+    DOWNLOAD("MODEL_DOWNLOAD", "Could not prepare the Persian language pack. Check your internet connection and try again."),
+    TRANSLATE("TRANSLATE_FAILED", "Could not translate this story. Check or reinstall the Persian language pack in Library.")
+  }
+
+  private class OperationError(val code: String, message: String) : Exception(message)
+  private class Job(val operation: Operation, val promise: Promise)
+
+  // ML Kit starts, task completions and teardown all share one executor.
+  private val main = Handler(Looper.getMainLooper())
+  private var job: Job? = null
   private var destroyed = false
-  private var active = 0
-  private var changing = false
+  private var client: Translator? = null
 
-  private fun translator(): Translator = synchronized(lock) {
-    check(!destroyed)
-    client ?: Translation.getClient(
-      TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
-        .setTargetLanguage(TranslateLanguage.PERSIAN).build()
-    ).also { client = it }
+  private fun translator(): Translator = client ?: Translation.getClient(
+    TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
+      .setTargetLanguage(TranslateLanguage.PERSIAN).build()
+  ).also { client = it }
+
+  private fun closeTranslator() {
+    val current = client
+    client = null
+    current?.close()
   }
 
-  private fun reject(promise: Promise, code: String, message: String, error: Exception) {
-    if (error is MlKitException && error.errorCode == MlKitException.NOT_ENOUGH_SPACE) {
-      promise.reject("NO_SPACE", "Not enough free storage for the Persian language pack.", null)
+  private fun installed(manager: RemoteModelManager): Task<Set<TranslateRemoteModel>> =
+    manager.getDownloadedModels(TranslateRemoteModel::class.java)
+
+  private fun hasPersian(models: Set<TranslateRemoteModel>): Boolean =
+    models.any { it.language == TranslateLanguage.PERSIAN }
+
+  private fun fail(current: Job, error: Exception) {
+    if (job !== current) return
+    job = null
+    if (error is OperationError) {
+      current.promise.reject(error.code, error.message ?: current.operation.message, null)
     } else {
-      promise.reject(code, message, null)
+      Log.e("ScoutTranslation", "${current.operation.code} in ML Kit", error)
+      if (error is MlKitException && error.errorCode == MlKitException.NOT_ENOUGH_SPACE) {
+        current.promise.reject("NO_SPACE", "Not enough free storage for the Persian language pack.", null)
+      } else {
+        current.promise.reject(current.operation.code, current.operation.message, null)
+      }
     }
   }
 
-  private fun changeModel(repair: Boolean, promise: Promise) {
-    val context = appContext.reactContext
-    if (context == null || GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) != ConnectionResult.SUCCESS) {
-      promise.reject("PLAY_SERVICES", "Install or update Google Play services before downloading the Persian language pack.", null)
-      return
+  private fun resolve(current: Job, result: Any) {
+    if (job !== current) return
+    job = null
+    current.promise.resolve(result)
+  }
+
+  private fun start(operation: Operation, promise: Promise, run: (Job, Context) -> Unit) {
+    main.post {
+      if (destroyed) {
+        promise.reject("MODULE_CLOSED", "Offline translation has closed. Reopen the app and try again.", null)
+      } else if (job != null) {
+        promise.reject("MODEL_BUSY", "Wait for the current language pack operation or translation to finish.", null)
+      } else {
+        val current = Job(operation, promise)
+        job = current
+        try {
+          val context = appContext.reactContext?.applicationContext
+            ?: throw OperationError("MODULE_NOT_READY", "Offline translation is starting. Try again in a moment.")
+          run(current, context)
+        } catch (error: Exception) { fail(current, error) }
+      }
     }
-    val allowed = synchronized(lock) {
-      if (destroyed || changing || active > 0) false else { changing = true; true }
+  }
+
+  private fun <T> await(current: Job, task: Task<T>, success: (Task<T>) -> Unit) {
+    task.addOnCompleteListener { completed ->
+      if (job === current) {
+        try {
+          if (completed.isCanceled) throw OperationError("CANCELLED", "Offline translation was interrupted. Try again.")
+          if (!completed.isSuccessful) throw (completed.exception ?: IllegalStateException("ML Kit task failed"))
+          success(completed)
+        } catch (error: Exception) { fail(current, error) }
+      }
     }
-    if (!allowed) {
-      promise.reject("MODEL_BUSY", "Wait for the current translation or download to finish.", null)
-      return
-    }
-    fun finish() { synchronized(lock) { changing = false } }
-    fun fail(error: Exception) {
-      finish()
-      reject(promise, "MODEL_DOWNLOAD", "Could not prepare the Persian language pack. Check your internet connection and try again.", error)
-    }
-    fun download() {
-      try {
-        translator().downloadModelIfNeeded(DownloadConditions.Builder().build())
-          .continueWithTask { task ->
-            if (!task.isSuccessful) throw (task.exception ?: IllegalStateException())
-            manager.isModelDownloaded(model)
+  }
+
+  private fun changeModel(current: Job, context: Context, repair: Boolean) {
+    val manager = RemoteModelManager.getInstance()
+    await(current, installed(manager)) { result ->
+      val ready = hasPersian(result.result)
+      if (ready && !repair) {
+        resolve(current, true)
+      } else {
+        val network = context.getSystemService(ConnectivityManager::class.java)
+        val connected = network?.getNetworkCapabilities(network.activeNetwork)
+          ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        if (!connected) throw OperationError("OFFLINE", "Connect to the internet to download or repair the Persian language pack.")
+
+        fun download() {
+          await(current, translator().downloadModelIfNeeded(DownloadConditions.Builder().build())) {
+            await(current, installed(manager)) { status ->
+              if (!hasPersian(status.result)) throw OperationError("MODEL_MISSING", "The Persian language pack was not installed. Try downloading it again.")
+              resolve(current, true)
+            }
           }
-          .addOnSuccessListener { installed ->
-            finish()
-            if (installed) promise.resolve(true)
-            else promise.reject("MODEL_MISSING", "The Persian language pack is not installed. Try the download again.", null)
-          }
-          .addOnFailureListener(::fail)
-      } catch (error: Exception) { fail(error) }
+        }
+        if (ready) {
+          closeTranslator()
+          val model = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
+          await(current, manager.deleteDownloadedModel(model)) { download() }
+        } else {
+          download()
+        }
+      }
     }
-    if (!repair) { download(); return }
-    synchronized(lock) { client?.close(); client = null }
-    manager.isModelDownloaded(model).addOnSuccessListener { installed ->
-      if (!installed) download() else manager.deleteDownloadedModel(model)
-        .addOnSuccessListener { download() }.addOnFailureListener(::fail)
-    }.addOnFailureListener(::fail)
+  }
+
+  private fun translateParts(current: Job, parts: List<String>) {
+    await(current, installed(RemoteModelManager.getInstance())) { status ->
+      if (!hasPersian(status.result)) throw OperationError("MODEL_MISSING", "Download the Persian language pack in Library while online.")
+      val translator = translator()
+      val output = ArrayList<String>(parts.size)
+      fun next() {
+        val index = output.size
+        if (index == parts.size) {
+          resolve(current, output)
+        } else {
+          await(current, translator.translate(parts[index])) { result ->
+            val translated = result.result
+            if (translated.isNullOrBlank()) throw IllegalStateException("ML Kit returned empty text")
+            output.add(translated)
+            next()
+          }
+        }
+      }
+      next()
+    }
   }
 
   override fun definition() = ModuleDefinition {
     Name("ScoutTranslation")
     AsyncFunction("isReady") { promise: Promise ->
-      manager.isModelDownloaded(model).addOnSuccessListener { promise.resolve(it) }
-        .addOnFailureListener { reject(promise, "MODEL_STATUS", "Could not verify the installed language pack.", it) }
-    }
-    AsyncFunction("download") { repair: Boolean, promise: Promise -> changeModel(repair, promise) }
-    AsyncFunction("translate") { text: String, promise: Promise ->
-      val allowed = synchronized(lock) {
-        if (destroyed || changing) false else { active++; true }
-      }
-      if (!allowed) {
-        promise.reject("MODEL_BUSY", "Wait for the language pack to finish updating.", null)
-        return@AsyncFunction
-      }
-      fun finish() { synchronized(lock) { active-- } }
-      fun fail(error: Exception) {
-        finish()
-        reject(promise, "TRANSLATE_FAILED", "Could not translate this text. Check or reinstall the pack in Library.", error)
-      }
-      manager.isModelDownloaded(model).addOnSuccessListener { ready ->
-        if (!ready) {
-          finish()
-          promise.reject("MODEL_MISSING", "Download the Persian language pack in Library while online.", null)
-        } else {
-          try {
-            translator().translate(text).addOnSuccessListener { finish(); promise.resolve(it) }
-              .addOnFailureListener(::fail)
-          } catch (error: Exception) { fail(error) }
+      start(Operation.CHECK, promise) { current, _ ->
+        await(current, installed(RemoteModelManager.getInstance())) { status ->
+          resolve(current, hasPersian(status.result))
         }
-      }.addOnFailureListener(::fail)
+      }
     }
-    OnDestroy { synchronized(lock) { destroyed = true; client?.close(); client = null } }
+    AsyncFunction("download") { repair: Boolean, promise: Promise ->
+      start(Operation.DOWNLOAD, promise) { current, context -> changeModel(current, context, repair) }
+    }
+    AsyncFunction("translateParts") { parts: List<String>, promise: Promise ->
+      start(Operation.TRANSLATE, promise) { current, _ -> translateParts(current, parts) }
+    }
+    OnDestroy {
+      main.post {
+        destroyed = true
+        job?.let { fail(it, OperationError("MODULE_CLOSED", "Offline translation has closed. Try again.")) }
+        try { closeTranslator() } catch (error: Exception) {
+          Log.e("ScoutTranslation", "Could not close the ML Kit translator", error)
+        }
+      }
+    }
   }
 }

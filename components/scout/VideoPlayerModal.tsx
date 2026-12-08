@@ -16,7 +16,7 @@ import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-nativ
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ink } from '@/lib/scout/theme';
 import { type Video } from '@/lib/scout/youtube';
-import { Action, ErrorText, openLink, prettyDate, ScreenBackdrop, ui } from './DeskUI';
+import { Action, ErrorText, openLink, prettyDate, ui } from './DeskUI';
 import { YouTubeEmbed } from './YouTubeEmbed';
 
 type VideoPlayerModalProps = {
@@ -35,6 +35,7 @@ export function VideoPlayerModal({ video, queue, onClose, onSelect }: VideoPlaye
       animationType="slide"
       presentationStyle={Platform.OS === 'ios' ? 'pageSheet' : 'fullScreen'}
       statusBarTranslucent
+      navigationBarTranslucent
       onRequestClose={onClose}
     >
       <VideoPlayerBody
@@ -92,8 +93,6 @@ function VideoPlayerBody({
 
   return (
     <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.root}>
-      <ScreenBackdrop />
-
       <View style={styles.topBar}>
         <View style={styles.topLeft}>
           <View style={styles.liveBadge}>
@@ -355,7 +354,7 @@ const styles = StyleSheet.create({
     aspectRatio: 16 / 9,
     borderRadius: 20,
     overflow: 'hidden',
-    backgroundColor: '#020408',
+    backgroundColor: ink.bg,
     borderWidth: 1,
     borderColor: ink.lineStrong,
   },

@@ -65,19 +65,6 @@ export async function openLink(url: string) {
   }
 }
 
-export function ScreenBackdrop() {
-  return (
-    <LinearGradient
-      pointerEvents="none"
-      colors={[ink.bgGlow, ink.bg, ink.bg]}
-      locations={[0, 0.36, 1]}
-      start={{ x: 0.5, y: 0 }}
-      end={{ x: 0.5, y: 1 }}
-      style={StyleSheet.absoluteFill}
-    />
-  );
-}
-
 export function DeskHeader({
   title,
   refresh,
@@ -301,7 +288,7 @@ export function StoryImage({ uri, featured = false }: { uri?: string; featured?:
       />
       <LinearGradient
         pointerEvents="none"
-        colors={['transparent', 'rgba(14, 21, 36, 0.85)']}
+        colors={['transparent', ink.panelFade]}
         style={ui.imageFade}
       />
     </View>

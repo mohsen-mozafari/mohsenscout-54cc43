@@ -24,6 +24,12 @@ import { registerColorTokens } from '@/lib/registerColorTokens';
 import { registerServiceWorker } from '@/lib/registerServiceWorker';
 import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
+import { ink } from '@/lib/scout/theme';
+
+const scoutTheme = {
+  ...DarkTheme,
+  colors: { ...DarkTheme.colors, background: ink.bg, card: ink.panel },
+};
 
 /**
  * Custom ErrorBoundary that reports React render errors to the parent window (Bilt preview iframe)
@@ -97,10 +103,10 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: ink.bg }}>
       <KeyboardProvider>
         <HeroUINativeProvider>
-          <ThemeProvider value={theme === 'dark' ? DarkTheme : DefaultTheme}>
+          <ThemeProvider value={theme === 'dark' ? scoutTheme : DefaultTheme}>
             <Stack>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
             </Stack>

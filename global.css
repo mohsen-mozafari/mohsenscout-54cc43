@@ -53,9 +53,9 @@
       --focus: var(--accent);
     }
     @variant dark {
-      --background: oklch(0.13 0.018 262);
+      --background: oklch(0 0 0);
       --foreground: oklch(0.97 0.012 253);
-      --surface: oklch(0.185 0.028 260);
+      --surface: oklch(0.173 0 0);
       --surface-foreground: var(--foreground);
       --accent: oklch(0.86 0.105 208);
       --accent-foreground: oklch(0.17 0.025 226);

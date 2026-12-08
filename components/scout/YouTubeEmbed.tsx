@@ -50,7 +50,8 @@ export function YouTubeEmbed({ videoId, reloadKey, onReady, onError }: YouTubeEm
     return {
       uri: `https://www.youtube.com/embed/${validId}?autoplay=1&playsinline=1&rel=0&modestbranding=1&fs=1`,
       headers: {
-        Referer: 'https://www.youtube.com/',
+        // YouTube requires the installed application ID as the Referer host.
+        Referer: 'https://me.bilt.mohsenscout.standalone/',
       },
     };
   }, [validId]);
@@ -75,7 +76,7 @@ export function YouTubeEmbed({ videoId, reloadKey, onReady, onError }: YouTubeEm
       overScrollMode="never"
       mixedContentMode="compatibility"
       startInLoadingState={false}
-      onLoadEnd={onReady}
+      onLoad={onReady}
       onError={onError}
       onHttpError={(event) => {
         const { statusCode, url } = event.nativeEvent;
