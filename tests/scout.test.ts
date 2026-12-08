@@ -190,3 +190,25 @@ void test('all generated launcher layers are PNGs at the canonical dimensions', 
     assert.equal(png.readUInt32BE(20), size);
   }
 });
+
+// Regression: Expo autolinking requires a declared Gradle project version for local modules.
+void test('Android translation module declares its Gradle project version', async () => {
+  const gradle = await readFile(
+    new URL('../modules/scout-translation/android/build.gradle', import.meta.url),
+    'utf8',
+  );
+  assert.match(gradle, /^version\s*=\s*['"]1\.0\.0['"]\s*$/m);
+});
+
+// Regression: a sandboxed third-party player must not receive same-origin privileges.
+void test('YouTube web iframe sandbox keeps scripts but not same-origin access', async () => {
+  const source = await readFile(
+    new URL('../components/scout/YouTubeEmbed.web.tsx', import.meta.url),
+    'utf8',
+  );
+  const sandbox = source.match(/sandbox:\s*['"]([^'"]+)['"]/);
+  assert.ok(sandbox, 'YouTube iframe must remain sandboxed');
+  const tokens = sandbox[1].split(/\s+/);
+  assert.ok(tokens.includes('allow-scripts'), 'YouTube playback scripts must remain enabled');
+  assert.ok(!tokens.includes('allow-same-origin'), 'YouTube iframe must not retain same-origin access');
+});
