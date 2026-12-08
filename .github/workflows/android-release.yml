@@ -37,12 +37,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sdkmanager --install \
-            "platforms;android-37" \
-            "build-tools;37.0.0" \
-            "ndk;27.1.12297006" \
-            "cmake;3.22.1" \
-            --channel=3
+          package_list="$RUNNER_TEMP/android-sdk-packages.txt"
+          android sdk list --all --canary | tee "$package_list"
+          grep -Fq "platforms/android-37" "$package_list" || {
+            echo "::error::Android SDK Platform 37 is not available in the configured Android SDK channels."
+            exit 1
+          }
+          android sdk install --canary \
+            platforms/android-37 \
+            build-tools/37.0.0 \
+            ndk/27.1.12297006 \
+            cmake/3.22.1
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk_root"
           {
