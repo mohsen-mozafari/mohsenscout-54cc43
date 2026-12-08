@@ -1,19 +1,29 @@
 import { useState } from 'react';
-import { Card } from 'heroui-native';
-import { ArrowUpRight } from 'lucide-react-native';
+import { Card, PressableFeedback } from 'heroui-native';
+import { ArrowUpRight, Play } from 'lucide-react-native';
 import { StyleSheet, Text, View } from 'react-native';
 import { type Video } from '@/lib/scout/youtube';
 import { ink } from '@/lib/scout/theme';
 import { Action, ErrorText, openLink, prettyDate, StoryImage, ui } from './DeskUI';
 
-export function VideoCard({ video }: { video: Video }) {
+export function VideoCard({ video, onPlay }: { video: Video; onPlay: (video: Video) => void }) {
   const [error, setError] = useState('');
   return (
     <Card style={styles.card}>
-      <View>
+      <PressableFeedback
+        onPress={() => onPlay(video)}
+        accessibilityRole="button"
+        accessibilityLabel={`Play ${video.title}`}
+        style={styles.thumbWrap}
+      >
         <StoryImage uri={video.image} />
+        <View pointerEvents="none" style={styles.playOverlay}>
+          <View style={styles.playCircle}>
+            <Play size={22} color={ink.text} fill={ink.text} strokeWidth={1.8} />
+          </View>
+        </View>
         {video.duration && <Text style={styles.duration}>{video.duration}</Text>}
-      </View>
+      </PressableFeedback>
       <Card.Body style={styles.body}>
         <Text style={ui.heading}>{video.title}</Text>
         <Text style={ui.small}>
@@ -23,7 +33,7 @@ export function VideoCard({ video }: { video: Video }) {
           <View style={ui.wrap}>
             {video.stats.map(({ count, label }) => (
               <View key={label} style={styles.statPill}>
-                <Text style={styles.stat}>
+                <Text numberOfLines={1} style={styles.stat}>
                   {count.replace(/\B(?=(\d{3})+(?!\d))/g, ',')}{' '}
                   {count === '1' ? label.slice(0, -1) : label}
                 </Text>
@@ -37,6 +47,12 @@ export function VideoCard({ video }: { video: Video }) {
           </Text>
         )}
         <View style={ui.wrap}>
+          <Action
+            title="Watch"
+            primary
+            icon={<Play size={14} color={ink.black} fill={ink.black} strokeWidth={1.85} />}
+            onPress={() => onPlay(video)}
+          />
           <Action
             title="Open in YouTube"
             icon={<ArrowUpRight size={15} color={ink.accent} strokeWidth={1.8} />}
@@ -63,6 +79,30 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ink.line,
     overflow: 'hidden',
+  },
+  thumbWrap: {
+    position: 'relative',
+  },
+  playOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(6, 9, 17, 0.18)',
+  },
+  playCircle: {
+    width: 54,
+    height: 54,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingLeft: 3,
+    backgroundColor: 'rgba(6, 9, 17, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.24)',
   },
   body: { padding: 18, gap: 10 },
   duration: {

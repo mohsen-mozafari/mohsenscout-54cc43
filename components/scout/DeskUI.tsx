@@ -8,6 +8,7 @@ import {
   Search,
   SlidersHorizontal,
   Telescope,
+  X,
 } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
@@ -129,6 +130,16 @@ export function SearchBar({
           autoCorrect={false}
           style={ui.input}
         />
+        {value.length > 0 && (
+          <PressableFeedback
+            onPress={() => onChange('')}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search"
+            style={ui.clearBtn}
+          >
+            <X size={15} strokeWidth={1.9} color={ink.secondary} />
+          </PressableFeedback>
+        )}
       </View>
       {filters && (
         <Button
@@ -327,11 +338,20 @@ export const ui = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingLeft: 14,
+    paddingRight: 8,
     gap: 6,
     backgroundColor: ink.glass,
     borderRadius: 18,
     borderColor: ink.lineStrong,
     borderWidth: 1,
+  },
+  clearBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
   },
   input: {
     flex: 1,

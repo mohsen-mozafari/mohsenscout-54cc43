@@ -15,6 +15,7 @@ import {
   ui,
 } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
+import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
   apiProblem,
@@ -60,6 +61,7 @@ function SearchScreen() {
   const [options, setOptions] = useState(defaultOptions);
   const [filters, setFilters] = useState(false);
   const [items, setItems] = useState<Video[]>([]);
+  const [playing, setPlaying] = useState<Video | null>(null);
   const [next, setNext] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -155,6 +157,23 @@ function SearchScreen() {
   const set = <K extends keyof Options>(field: K, value: Options[K]) =>
     setOptions((old) => ({ ...old, [field]: value }));
 
+  const activeFilters: string[] = [];
+  if (options.order !== defaultOptions.order) {
+    const label = orders.find((o) => o.value === options.order)?.label;
+    if (label) activeFilters.push(label);
+  }
+  if (options.duration !== defaultOptions.duration) {
+    const label = durations.find((d) => d.value === options.duration)?.label;
+    if (label) activeFilters.push(label);
+  }
+  if (options.days !== defaultOptions.days) {
+    const label = dates.find((d) => d.value === options.days)?.label;
+    if (label) activeFilters.push(label);
+  }
+  if (options.count !== defaultOptions.count) {
+    activeFilters.push(`${options.count} per page`);
+  }
+
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
       <ScreenBackdrop />
@@ -165,7 +184,7 @@ function SearchScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          renderItem={({ item }) => <VideoCard video={item} />}
+          renderItem={({ item }) => <VideoCard video={item} onPlay={setPlaying} />}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={ui.frame}
           ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
@@ -180,6 +199,18 @@ function SearchScreen() {
                 filters={() => setFilters(!filters)}
                 expanded={filters}
               />
+              {activeFilters.length > 0 && !filters && (
+                <View style={[ui.wrap, { marginBottom: 12 }]}>
+                  {activeFilters.map((label) => (
+                    <View key={label} style={[ui.chip, ui.chipActive]}>
+                      <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                        {label}
+                      </Text>
+                    </View>
+                  ))}
+                  <Action title="Reset" onPress={() => setOptions(defaultOptions)} />
+                </View>
+              )}
               {filters && (
                 <View style={[ui.panel, { marginBottom: 14 }]}>
                   <Choices
@@ -223,7 +254,9 @@ function SearchScreen() {
                 </View>
               )}
               {items.length > 0 && (
-                <Text style={[ui.heading, { marginTop: 22, marginBottom: 12 }]}>Video results</Text>
+                <Text style={[ui.heading, { marginTop: 22, marginBottom: 12 }]}>
+                  {items.length === 1 ? '1 video' : `${items.length} videos`}
+                </Text>
               )}
             </>
           }
@@ -272,6 +305,12 @@ function SearchScreen() {
           }
         />
       </KeyboardAvoidingView>
+      <VideoPlayerModal
+        video={playing}
+        queue={items}
+        onClose={() => setPlaying(null)}
+        onSelect={setPlaying}
+      />
     </SafeAreaView>
   );
 }
