@@ -16,7 +16,7 @@ export function VideoCard({ video, onPlay }: { video: Video; onPlay: (video: Vid
         accessibilityLabel={`Play ${video.title}`}
         style={styles.thumbWrap}
       >
-        <StoryImage uri={video.image} />
+        {video.image ? <StoryImage uri={video.image} /> : <View style={styles.thumbFallback} />}
         <View pointerEvents="none" style={styles.playOverlay}>
           <View style={styles.playCircle}>
             <Play size={22} color={ink.text} fill={ink.text} strokeWidth={1.8} />
@@ -82,6 +82,13 @@ const styles = StyleSheet.create({
   },
   thumbWrap: {
     position: 'relative',
+    minHeight: 172,
+    backgroundColor: ink.raised,
+  },
+  thumbFallback: {
+    width: '100%',
+    height: 172,
+    backgroundColor: ink.raised,
   },
   playOverlay: {
     position: 'absolute',

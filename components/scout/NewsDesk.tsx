@@ -3,12 +3,21 @@ import {
   Activity,
   ArrowUpRight,
   ChevronDown,
+  ChevronUp,
   CircleAlert,
   Globe2,
   Radio,
 } from 'lucide-react-native';
 import { useCallback, useMemo, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
+import {
+  FlatList,
+  KeyboardAvoidingView,
+  Platform,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { useNews, useSaved } from '@/lib/scout/news-store';
@@ -96,6 +105,21 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     filters.topic
   );
 
+  const activeFilterLabels: string[] = [];
+  if (filters.publisher && (!isSpace || !spaceQuick.some((q) => q.value === filters.publisher))) {
+    activeFilterLabels.push(filters.publisher);
+  }
+  if (filters.days) {
+    const label = dateOptions.find((d) => d.value === filters.days)?.label;
+    if (label) activeFilterLabels.push(label);
+  }
+  if (filters.topic) {
+    activeFilterLabels.push(filters.topic);
+  }
+  const hasDrawerFilters = Boolean(
+    filters.days || filters.topic || (filters.publisher && !isSpace),
+  );
+
   const dotColor = state.pending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
 
   const sections = (
@@ -111,12 +135,25 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         placeholder={isSpace ? 'Search space news' : 'Search YouTube news'}
         filters={() => setShowFilters(!showFilters)}
         expanded={showFilters}
+        hasActiveFilters={hasDrawerFilters || activeFilterLabels.length > 0}
       />
       <Choices
         choices={isSpace ? spaceQuick : kinds}
         value={isSpace ? filters.publisher : filters.kind}
         onChange={(value) => set(isSpace ? 'publisher' : 'kind', value)}
       />
+      {activeFilterLabels.length > 0 && !showFilters && (
+        <View style={[ui.wrap, { marginTop: 10 }]}>
+          {activeFilterLabels.map((label) => (
+            <View key={label} style={[ui.chip, ui.chipActive]}>
+              <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                {label}
+              </Text>
+            </View>
+          ))}
+          <Action title="Reset" onPress={() => setFilters(defaults)} />
+        </View>
+      )}
       {showFilters && (
         <View style={[ui.panel, styles.controls]}>
           <Choices
@@ -169,44 +206,61 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   ? 'Feeds unavailable'
                   : 'Not synced'}
           </Text>
-          <ChevronDown size={15} strokeWidth={1.8} color={ink.quiet} />
+          {showSources ? (
+            <ChevronUp size={15} strokeWidth={1.8} color={ink.quiet} />
+          ) : (
+            <ChevronDown size={15} strokeWidth={1.8} color={ink.quiet} />
+          )}
         </View>
       </PressableFeedback>
       {showSources && (
         <View style={[ui.panel, { marginTop: 10 }]}>
-          {sources[desk].map((source) => (
-            <View key={source.name} style={styles.sourceRow}>
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text style={ui.label}>{source.name}</Text>
-                <Text style={ui.small}>
-                  {source.feed
-                    ? (state.snapshots[source.name]?.problem ??
-                      (state.snapshots[source.name]?.updated
-                        ? (() => {
-                            const count = state.snapshots[source.name]?.stories.length ?? 0;
-                            return count === 1 ? '1 story' : `${count} stories`;
-                          })()
-                        : 'Not checked yet'))
-                    : 'Official page · no feed configured'}
-                </Text>
+          {sources[desk].map((source) => {
+            const snap = state.snapshots[source.name];
+            const sourceDot = !source.feed
+              ? ink.quiet
+              : snap?.problem
+                ? ink.danger
+                : snap?.updated
+                  ? ink.live
+                  : ink.quiet;
+            return (
+              <View key={source.name} style={styles.sourceRow}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <View style={styles.statusStart}>
+                    <View style={[styles.dot, { backgroundColor: sourceDot }]} />
+                    <Text style={ui.label}>{source.name}</Text>
+                  </View>
+                  <Text style={ui.small}>
+                    {source.feed
+                      ? (snap?.problem ??
+                        (snap?.updated
+                          ? (() => {
+                              const count = snap.stories.length;
+                              return count === 1 ? '1 story' : `${count} stories`;
+                            })()
+                          : 'Not checked yet'))
+                      : 'Official page · no feed configured'}
+                  </Text>
+                </View>
+                <Button
+                  accessibilityLabel={`Open ${source.name}`}
+                  variant="secondary"
+                  size="sm"
+                  isIconOnly
+                  style={styles.sourceOpen}
+                  onPress={() => {
+                    setLinkError('');
+                    void openLink(source.site).catch(() => {
+                      setLinkError('Could not open this source.');
+                    });
+                  }}
+                >
+                  <ArrowUpRight size={16} strokeWidth={1.8} color={ink.accent} />
+                </Button>
               </View>
-              <Button
-                accessibilityLabel={`Open ${source.name}`}
-                variant="secondary"
-                size="sm"
-                isIconOnly
-                style={styles.sourceOpen}
-                onPress={() => {
-                  setLinkError('');
-                  void openLink(source.site).catch(() => {
-                    setLinkError('Could not open this source.');
-                  });
-                }}
-              >
-                <ArrowUpRight size={16} strokeWidth={1.8} color={ink.accent} />
-              </Button>
-            </View>
-          ))}
+            );
+          })}
           {!!linkError && <ErrorText>{linkError}</ErrorText>}
         </View>
       )}
@@ -249,13 +303,22 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       >
         <FlatList
           data={items}
-          keyExtractor={(item) => `${item.id}:${item.title}:${item.body.length}`}
+          keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => <NewsCard story={item} featured={index === 0} />}
           ListHeaderComponent={sections}
           contentContainerStyle={ui.frame}
           keyboardShouldPersistTaps="handled"
           initialNumToRender={5}
           windowSize={7}
+          refreshControl={
+            <RefreshControl
+              refreshing={state.pending && state.items.length > 0}
+              onRefresh={() => void refresh(desk, true)}
+              tintColor={ink.accent}
+              colors={[ink.accent]}
+              progressBackgroundColor={ink.panel}
+            />
+          }
           ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListEmptyComponent={
             state.pending || !state.hydrated ? (

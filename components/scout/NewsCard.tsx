@@ -3,6 +3,7 @@ import {
   Bookmark,
   BookmarkCheck,
   ChevronDown,
+  ChevronUp,
   Languages,
   ShieldCheck,
 } from 'lucide-react-native';
@@ -43,9 +44,15 @@ export function NewsCard({
     let live = true;
     void cachedTranslation(story)
       .then((t) => {
-        if (live && t) setTranslated(t);
+        if (!live) return;
+        setTranslated(t);
+        if (!t) setPersian(false);
       })
-      .catch(() => undefined);
+      .catch(() => {
+        if (!live) return;
+        setTranslated(undefined);
+        setPersian(false);
+      });
     return () => {
       live = false;
     };
@@ -176,7 +183,13 @@ export function NewsCard({
           <Action
             title={expanded ? 'Hide' : 'Details'}
             onPress={() => setExpanded(!expanded)}
-            icon={<ChevronDown size={15} color={ink.secondary} strokeWidth={1.8} />}
+            icon={
+              expanded ? (
+                <ChevronUp size={15} color={ink.secondary} strokeWidth={1.8} />
+              ) : (
+                <ChevronDown size={15} color={ink.secondary} strokeWidth={1.8} />
+              )
+            }
           />
         </View>
         {!!error && (

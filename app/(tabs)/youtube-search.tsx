@@ -198,6 +198,7 @@ function SearchScreen() {
                 submit={() => void run()}
                 filters={() => setFilters(!filters)}
                 expanded={filters}
+                hasActiveFilters={activeFilters.length > 0}
               />
               {activeFilters.length > 0 && !filters && (
                 <View style={[ui.wrap, { marginBottom: 12 }]}>
@@ -248,7 +249,7 @@ function SearchScreen() {
                   icon={<Search color={ink.black} size={15} strokeWidth={1.85} />}
                 />
               </View>
-              {!!error && (
+              {!!error && (items.length > 0 || !configured) && (
                 <View style={{ marginTop: 14 }}>
                   <ErrorText>{error}</ErrorText>
                 </View>
@@ -286,9 +287,9 @@ function SearchScreen() {
                 />
               ) : error ? (
                 <Empty
-                  text="Search did not complete."
-                  action="Retry"
-                  onPress={() => void run()}
+                  text={error}
+                  action={query.trim() ? 'Retry' : undefined}
+                  onPress={query.trim() ? () => void run() : undefined}
                   error
                 />
               ) : (

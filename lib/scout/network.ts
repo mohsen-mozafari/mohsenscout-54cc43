@@ -33,6 +33,38 @@ export async function request<T>(
     upstream?.removeEventListener('abort', abort);
   }
 }
+const MAX_FEED_BYTES = 5_000_000;
+
+async function readLimitedText(res: Response): Promise<string> {
+  if (Number(res.headers.get('content-length')) > MAX_FEED_BYTES) {
+    throw new Error('Feed is too large');
+  }
+  const reader = res.body?.getReader?.();
+  if (!reader) {
+    const text = await res.text();
+    if (text.length > MAX_FEED_BYTES) throw new Error('Feed is too large');
+    return text;
+  }
+  const decoder = new TextDecoder();
+  let total = 0;
+  let result = '';
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > MAX_FEED_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw new Error('Feed is too large');
+      }
+      result += decoder.decode(value, { stream: true });
+    }
+    return result + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 export async function feedText(url: string, signal?: AbortSignal) {
   const headers: Record<string, string> = {
     Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
@@ -46,9 +78,7 @@ export async function feedText(url: string, signal?: AbortSignal) {
         url,
         async (res) => {
           if (!res.ok) throw new HttpError(res.status);
-          if (Number(res.headers.get('content-length')) > 5_000_000)
-            throw new Error('Feed is too large');
-          return res.text();
+          return readLimitedText(res);
         },
         { signal, headers },
       );

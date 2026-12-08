@@ -130,6 +130,7 @@ export function SearchBar({
   submit,
   filters,
   expanded,
+  hasActiveFilters,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -137,6 +138,7 @@ export function SearchBar({
   submit?: () => void;
   filters?: () => void;
   expanded?: boolean;
+  hasActiveFilters?: boolean;
 }) {
   return (
     <View style={ui.searchRow}>
@@ -165,16 +167,19 @@ export function SearchBar({
         )}
       </View>
       {filters && (
-        <Button
-          isIconOnly
-          variant="secondary"
-          onPress={filters}
-          accessibilityLabel="Filters"
-          accessibilityState={{ expanded }}
-          style={[ui.filterButton, expanded ? ui.filterButtonActive : null]}
-        >
-          <SlidersHorizontal size={18} color={ink.accent} strokeWidth={1.8} />
-        </Button>
+        <View style={{ position: 'relative' }}>
+          <Button
+            isIconOnly
+            variant="secondary"
+            onPress={filters}
+            accessibilityLabel="Filters"
+            accessibilityState={{ expanded }}
+            style={[ui.filterButton, expanded || hasActiveFilters ? ui.filterButtonActive : null]}
+          >
+            <SlidersHorizontal size={18} color={ink.accent} strokeWidth={1.8} />
+          </Button>
+          {hasActiveFilters && <View pointerEvents="none" style={ui.filterDot} />}
+        </View>
       )}
     </View>
   );
@@ -397,6 +402,15 @@ export const ui = StyleSheet.create({
   filterButtonActive: {
     borderColor: ink.accentBorder,
     backgroundColor: ink.accentSoft,
+  },
+  filterDot: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    width: 8,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: ink.accent,
   },
   choicesGroup: { gap: 8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
