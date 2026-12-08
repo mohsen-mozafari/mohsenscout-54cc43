@@ -41,7 +41,8 @@ jobs:
             "platforms;android-37" \
             "build-tools;37.0.0" \
             "ndk;27.1.12297006" \
-            "cmake;3.22.1"
+            "cmake;3.22.1" \
+            --channel=3
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk_root"
           {
