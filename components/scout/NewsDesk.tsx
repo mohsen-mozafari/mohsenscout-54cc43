@@ -181,7 +181,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <Text style={ui.small}>
                   {source.feed
                     ? (state.snapshots[source.name]?.problem ??
-                      (state.snapshots[source.name]?.updated ? 'Feed checked' : 'Not checked yet'))
+                      (state.snapshots[source.name]?.updated
+                        ? (() => {
+                            const count = state.snapshots[source.name]?.stories.length ?? 0;
+                            return count === 1 ? '1 story' : `${count} stories`;
+                          })()
+                        : 'Not checked yet'))
                     : 'Official page · no feed configured'}
                 </Text>
               </View>

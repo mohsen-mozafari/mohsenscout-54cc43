@@ -43,6 +43,16 @@ void test('Atom resolves alternate URLs, paragraph markup and escaped text', () 
   assert.equal(story.body, 'One\n\nTwo & three');
 });
 
+void test('Atom category term relevance and nested media thumbnails preserve imaged and imageless stories', () => {
+  const stories = parseFeed(
+    `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><entry><title>Creator payout update</title><category term="YouTube" /><link rel="alternate" href="/payout"/><media:content medium="video" url="https://example.test/video.mp4"><media:thumbnail url="https://example.test/thumb.jpg"/></media:content></entry><entry><title>Creator economy insights</title><link rel="alternate" href="/no-image"/></entry></feed>`,
+    { ...nasa, relevance: true },
+  );
+  assert.equal(stories.length, 2);
+  assert.equal(stories[0].image, 'https://example.test/thumb.jpg');
+  assert.equal(stories[1].image, undefined);
+});
+
 void test('invalid XML, HTML and DTD documents are rejected', () => {
   for (const xml of [
     '<rss><channel></rss>',

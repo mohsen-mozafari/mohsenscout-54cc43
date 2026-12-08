@@ -11,7 +11,7 @@ export async function request<T>(
   url: string,
   read: (response: Response) => Promise<T>,
   init: RequestInit = {},
-  timeout = 11000,
+  timeout = 14000,
 ): Promise<T> {
   const controller = new AbortController();
   const abort = () => controller.abort();
@@ -34,6 +34,12 @@ export async function request<T>(
   }
 }
 export async function feedText(url: string, signal?: AbortSignal) {
+  const headers: Record<string, string> = {
+    Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+  };
+  if (typeof document === 'undefined') {
+    headers['User-Agent'] = 'MOHSEN-SCOUT/1.0 (Android RSS Reader)';
+  }
   for (let attempt = 0; ; attempt++) {
     try {
       return await request(
@@ -44,7 +50,7 @@ export async function feedText(url: string, signal?: AbortSignal) {
             throw new Error('Feed is too large');
           return res.text();
         },
-        { signal },
+        { signal, headers },
       );
     } catch (error) {
       const retry =

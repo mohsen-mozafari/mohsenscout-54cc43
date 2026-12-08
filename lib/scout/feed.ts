@@ -103,14 +103,24 @@ export function parseFeed(xml: string, source: Source): Story[] {
   const rdf = node(root['rdf:RDF']);
   if (!rss.channel && !('feed' in root) && !rdf.channel) throw new Error('Not an RSS or Atom feed');
   return array(node(rss.channel).item ?? node(root.feed).entry ?? rdf.item)
-    .slice(0, 60)
+    .slice(0, 120)
     .flatMap((entry) => {
       const item = node(entry);
       const link = array(item.link).find(
         (l) => typeof l === 'string' || !node(l)['@_rel'] || node(l)['@_rel'] === 'alternate',
       );
+      const atomLink = array(item['atom:link']).find(
+        (l) => typeof l === 'string' || !node(l)['@_rel'] || node(l)['@_rel'] === 'alternate',
+      );
       const url = httpUrl(
-        decodeHTML(str(link) || str(node(link)['@_href']) || str(item.guid)),
+        decodeHTML(
+          str(link) ||
+            str(node(link)['@_href']) ||
+            str(atomLink) ||
+            str(node(atomLink)['@_href']) ||
+            str(item.guid) ||
+            str(item.id),
+        ),
         source.site,
         true,
       );
@@ -121,22 +131,26 @@ export function parseFeed(xml: string, source: Source): Story[] {
       const bodyHtml = decoded(item['content:encoded'] ?? item.content);
       const body = plain(bodyHtml);
       const summary = plain(summaryHtml);
+      const categories = array(item.category)
+        .map((c) => str(c) || str(node(c)['@_term']) || str(node(c)['@_label']))
+        .join(' ');
       if (
         !url ||
         !title ||
         (source.relevance &&
           !/\byoutube\b|\byoutubers?\b|creator economy/i.test(
-            `${title} ${summary} ${array(item.category).map(str).join(' ')}`,
+            `${title} ${summary} ${body} ${categories}`,
           ))
       )
         return [];
       const media = node(item['media:group']);
+      const mediaContent = [...array(item['media:content']), ...array(media['media:content'])];
       const image =
         [
           ...array(item['media:thumbnail']),
           ...array(media['media:thumbnail']),
-          ...array(item['media:content']),
-          ...array(media['media:content']),
+          ...mediaContent.flatMap((m) => array(node(m)['media:thumbnail'])),
+          ...mediaContent,
           ...array(item.enclosure),
         ]
           .flatMap((m) => {
@@ -148,7 +162,12 @@ export function parseFeed(xml: string, source: Source): Story[] {
           })
           .find(Boolean) ??
         httpUrl(
-          decodeHTML((bodyHtml + summaryHtml).match(/<img\b[^>]*\bsrc=["']([^"']+)/i)?.[1] ?? ''),
+          decodeHTML(
+            str(node(item.image).url) ||
+              str(node(item['itunes:image'])['@_href']) ||
+              (bodyHtml + summaryHtml).match(/<img\b[^>]*\b(?:src|data-src)=["']([^"']+)/i)?.[1] ||
+              '',
+          ),
           url,
         );
       const timestamp = Date.parse(

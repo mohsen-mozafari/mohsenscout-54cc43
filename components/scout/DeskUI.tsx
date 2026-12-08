@@ -17,12 +17,29 @@ import { httpUrl } from '@/lib/scout/feed';
 import { sources } from '@/lib/scout/sources';
 import { URL } from '@/lib/scout/urls';
 
+const companionHosts = [
+  'youtu.be',
+  'google.com',
+  'doi.org',
+  'springernature.com',
+  'rdcu.be',
+  'feedproxy.google.com',
+  'feeds.feedburner.com',
+  'hubblesite.org',
+  'stsci.edu',
+];
+
 const trustedHosts = [
-  ...new Set(
-    Object.values(sources)
+  ...new Set([
+    ...Object.values(sources)
       .flat()
-      .map(({ site }) => new URL(site).hostname.replace(/^www\./, '')),
-  ),
+      .flatMap(({ site, feed }) =>
+        [site, feed]
+          .filter((entry): entry is string => Boolean(entry))
+          .map((entry) => new URL(entry).hostname.replace(/^www\./, '').toLowerCase()),
+      ),
+    ...companionHosts,
+  ]),
 ];
 
 export async function openLink(url: string) {
