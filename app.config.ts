@@ -10,11 +10,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
 
   return {
     ...config,
-    name: 'MohsenScout',
+    name: 'MOHSEN SCOUT',
+    icon: './public/icons/scout-1024.png',
+    backgroundColor: '#080e1a',
     slug: 'mohsenscout',
     version: process.env.BILT_APP_VERSION ?? '1.0.0',
     orientation: 'portrait',
-    userInterfaceStyle: 'automatic',
+    userInterfaceStyle: 'dark',
     scheme: 'mohsenscout',
     runtimeVersion: {
       policy: 'appVersion',
@@ -30,19 +32,28 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       package: process.env.BILT_ANDROID_PACKAGE ?? 'me.bilt.mohsenscout',
+      versionCode: 1,
+      icon: './public/icons/scout-1024.png',
+      adaptiveIcon: {
+        foregroundImage: './public/icons/scout-foreground.png',
+        backgroundColor: '#080e1a',
+        monochromeImage: './public/icons/scout-monochrome.png',
+      },
     },
     web: {
       bundler: 'metro',
       // 'single' = SPA export: one index.html + client routing, so edge serving
       // needs only a single 404→index.html fallback rule.
       output: 'single',
-      favicon: './public/icons/icon-192.png',
+      favicon: './public/icons/scout-512.png',
     },
     extra: {
       appStoreAppId: process.env.BILT_APP_STORE_APP_ID,
     },
     plugins: [
       'expo-router',
+      'expo-secure-store',
+      'expo-image',
       [
         'expo-build-properties',
         {

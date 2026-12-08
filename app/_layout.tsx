@@ -21,7 +21,6 @@ import {
 
 import { patchExpoGoAssetUrls } from '@/lib/expoGoAssets';
 import { registerColorTokens } from '@/lib/registerColorTokens';
-import { initPostHog } from '@/lib/posthog';
 import { registerServiceWorker } from '@/lib/registerServiceWorker';
 import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
@@ -46,8 +45,7 @@ export { ErrorBoundary };
 patchExpoGoAssetUrls();
 registerColorTokens();
 
-// Starter is light-only by default. Remove this when implementing requested dark mode.
-Uniwind.setTheme('light');
+Uniwind.setTheme('dark');
 
 void SplashScreen.preventAutoHideAsync();
 
@@ -88,12 +86,6 @@ export default function RootLayout() {
       return () => clearTimeout(timer);
     }
     return undefined;
-  }, []);
-
-  useEffect(() => {
-    if (Platform.OS === 'web') {
-      initPostHog();
-    }
   }, []);
 
   useEffect(() => {

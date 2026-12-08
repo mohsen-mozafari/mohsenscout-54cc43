@@ -1,0 +1,181 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { readFile } from 'node:fs/promises';
+import { DAY, httpUrl, matches, parseFeed, rankStories } from '../lib/scout/feed';
+import { HttpError, request, TimeoutError } from '../lib/scout/network';
+import {
+  apiProblem,
+  clearVideoCache,
+  defaultOptions,
+  formatDuration,
+  invalidKey,
+  mapVideos,
+  searchVideos,
+  testKey,
+} from '../lib/scout/youtube';
+import { splitForTranslation } from '../lib/scout/translation-text';
+
+const nasa = { name: 'NASA', official: true, site: 'https://example.test/' };
+const rss = `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Webb &amp; Hubble</title><link>https://example.test/story?ref=abc%20def&amp;utm_source=feed</link><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate><description><![CDATA[<p>A summary.</p>]]></description><content:encoded><![CDATA[<p>First paragraph.</p><p>Second paragraph.</p>]]></content:encoded><media:thumbnail url="https://example.test/photo.jpg"/></item><item><title>Missing content</title><link>/short</link><pubDate>Unknown</pubDate></item><item><title>Skip unsafe link</title><link>javascript:alert(1)</link></item></channel></rss>`;
+
+void test('RSS preserves article paragraphs, important URL parameters, dates and optional media', () => {
+  const stories = parseFeed(rss, nasa);
+  assert.equal(stories.length, 2);
+  const [first, second] = stories;
+  assert.equal(first.title, 'Webb & Hubble');
+  assert.equal(first.url, 'https://example.test/story?ref=abc%20def');
+  assert.equal(first.body, 'First paragraph.\n\nSecond paragraph.');
+  assert.equal(first.summary, 'A summary.');
+  assert.equal(first.image, 'https://example.test/photo.jpg');
+  assert.equal(first.official, true);
+  assert.equal(first.date, Date.UTC(2026, 11, 3, 10));
+  assert.equal(second.date, null);
+  assert.equal(second.image, undefined);
+  assert.equal(second.summary, '');
+});
+
+void test('Atom resolves alternate URLs, paragraph markup and escaped text', () => {
+  const [story] = parseFeed(
+    `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>YouTube rolls out captions</title><link rel="self" href="/self" /><link rel="alternate" href="/article"/><published>2026-12-01T01:02:03Z</published><content type="xhtml"><div xmlns="http://www.w3.org/1999/xhtml"><p>One</p><p>Two &amp; three</p></div></content></entry></feed>`,
+    { ...nasa, relevance: true },
+  );
+  assert.equal(story.url, 'https://example.test/article');
+  assert.equal(story.body, 'One\n\nTwo & three');
+});
+
+void test('invalid XML, HTML and DTD documents are rejected', () => {
+  for (const xml of [
+    '<rss><channel></rss>',
+    '<html>Publisher blocked this.</html>',
+    '<!DOCTYPE rss [<!ENTITY a "foo">]><rss><channel>&a;</channel></rss>',
+  ])
+    assert.throws(() => parseFeed(xml, nasa));
+  assert.equal(httpUrl('https://name:pass@example.test'), undefined);
+});
+
+void test('news relevance, duplicate selection, publication order and date filters', () => {
+  const [first, second] = parseFeed(rss, nasa);
+  assert.equal(parseFeed(rss, { ...nasa, relevance: true }).length, 0);
+  const dated = {
+    ...first,
+    title: 'Webb Telescope Reveals Hidden Stars Inside Eagle Nebula',
+    date: Date.UTC(2026, 11, 3),
+  };
+  const duplicate = {
+    ...dated,
+    id: 'duplicate',
+    url: 'https://independent.test/story',
+    title: 'Webb Telescope Reveals the Hidden Stars Inside the Eagle Nebula',
+    official: false,
+    body: '',
+    source: 'Independent',
+  };
+  const newer = { ...second, date: Date.UTC(2026, 11, 4) };
+  assert.deepEqual(
+    rankStories([duplicate, dated, newer]).map((x) => x.id),
+    [newer.id, dated.id],
+  );
+  const filters = { query: 'webb', publisher: 'NASA', kind: 'official', days: 1, topic: '' };
+  assert.equal(matches(dated, filters, undefined, (dated.date ?? 0) + DAY), true);
+  assert.equal(matches(dated, filters, undefined, (dated.date ?? 0) + DAY + 1), false);
+  assert.equal(matches(second, { ...filters, query: '' }), false);
+});
+
+void test('network timeouts abort a request', async (t) => {
+  t.mock.method(
+    globalThis,
+    'fetch',
+    (_: RequestInfo | URL, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      }),
+  );
+  await assert.rejects(
+    request('https://example.test', (res) => res.text(), {}, 15),
+    TimeoutError,
+  );
+});
+
+void test('YouTube details join by ID without invented counts', () => {
+  const ids = ['aBcDeFGhij1', 'aBcDeFGhij2'];
+  const [first, second] = mapVideos(
+    [...ids, ids[0]].map((id) => ({ id: { videoId: id }, snippet: { title: 'Example' } })),
+    [
+      { id: ids[1], statistics: { viewCount: '0' }, contentDetails: { duration: 'PT1H3M8S' } },
+      { id: ids[0], statistics: { likeCount: '23' } },
+    ],
+  );
+  assert.deepEqual(first.stats, [{ label: 'likes', count: '23' }]);
+  assert.deepEqual(second.stats, [{ label: 'views', count: '0' }]);
+  assert.equal(second.duration, '1:03:08');
+  assert.equal(first.duration, undefined);
+  assert.equal(formatDuration('PT15S'), '0:15');
+});
+
+void test('YouTube calls both endpoints, follows the page token, caches and identifies error classes', async (t) => {
+  clearVideoCache();
+  const seen: string[] = [];
+  const id = 'aBcDeFGhij1';
+  t.mock.method(globalThis, 'fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
+    );
+    assert.equal(url.searchParams.has('key'), false);
+    const key = new Headers(init?.headers).get('x-goog-api-key');
+    seen.push(`${url.pathname}?${url.searchParams.toString()}`);
+    if (key === 'invalid')
+      return Promise.resolve(
+        Response.json({ error: { details: [{ reason: 'API_KEY_INVALID' }] } }, { status: 400 }),
+      );
+    if (key === 'quota')
+      return Promise.resolve(
+        Response.json({ error: { errors: [{ reason: 'quotaExceeded' }] } }, { status: 403 }),
+      );
+    if (url.pathname.endsWith('/videos'))
+      return Promise.resolve(Response.json({ items: [{ id, statistics: { viewCount: '55' } }] }));
+    if (url.searchParams.has('pageToken')) return Promise.resolve(Response.json({ items: [] }));
+    return Promise.resolve(
+      Response.json({
+        items: [{ id: { videoId: id }, snippet: { title: 'NASA webcast' } }],
+        nextPageToken: 'next-token',
+      }),
+    );
+  });
+  const page = await searchVideos('webb', defaultOptions, 'fixture');
+  assert.equal(page.items[0].stats[0].count, '55');
+  assert.equal(page.next, 'next-token');
+  assert.equal(await searchVideos('webb', defaultOptions, 'fixture'), page);
+  assert.equal(seen.length, 2);
+  assert.deepEqual((await searchVideos('webb', defaultOptions, 'fixture', page.next)).items, []);
+  assert.match(seen[2], /pageToken=next-token/);
+  await assert.rejects(testKey('invalid'), (error) => invalidKey(error));
+  await assert.rejects(
+    testKey('quota'),
+    (error) => !invalidKey(error) && /quota/i.test(apiProblem(error)),
+  );
+  assert.match(apiProblem(new HttpError(429)), /rate limiting/);
+});
+
+void test('translation chunks preserve paragraph separators and Unicode exactly', () => {
+  const text = `Webb observed the nebula. ${'A separate sentence describing the view. '.repeat(35)}\n\n${'🌌'.repeat(400)}\nLast paragraph.`;
+  const parts = splitForTranslation(text);
+  assert.equal(parts.join(''), text);
+  assert.ok(parts.includes('\n\n'));
+  assert.ok(parts.every((p) => p.length <= 750 && !/[\uD800-\uDBFF]$/.test(p)));
+  assert.equal(splitForTranslation('').join(''), '');
+});
+
+void test('all generated launcher layers are PNGs at the canonical dimensions', async () => {
+  for (const [name, size] of [
+    ['1024', 1024],
+    ['foreground', 1024],
+    ['monochrome', 1024],
+    ['512', 512],
+    ['180', 180],
+  ] as const) {
+    const png = await readFile(new URL(`../public/icons/scout-${name}.png`, import.meta.url));
+    assert.equal(png.subarray(1, 4).toString(), 'PNG');
+    assert.equal(png.readUInt32BE(16), size);
+    assert.equal(png.readUInt32BE(20), size);
+  }
+});

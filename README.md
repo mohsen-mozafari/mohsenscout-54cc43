@@ -1,165 +1,66 @@
-# Welcome to your Bilt project
+# MOHSEN SCOUT
 
-[![Built with Bilt](https://img.shields.io/endpoint?url=https%3A%2F%2Fapp.bilt.me%2Fapi%2Fbadge)](https://bilt.me)
+An Android-first personal reader for space news and YouTube updates, with public YouTube video search and offline English-to-Persian translation. The interface is in English. News translated on Android is shown in Persian right-to-left, without replacing the original.
 
-## Project info
+## Features
 
-**Project URL**: https://app.bilt.me/agent/54cc43d7-ff13-4712-81df-546213dd534e
+- **Space News**: publisher RSS/Atom, chronological feeds, publisher/date filters, search, source health, cached results and a labeled NASA archive story when no live stories are available.
+- **YouTube News**: official and independent sources, topic and date filters, and a relevance filter for broader publications.
+- **YouTube Search**: public search via `search.list` and enrichment via `videos.list`, including duration and public statistics when available. Search supports ordering, publication window, duration, results per page and pagination.
+- **Library**: saved stories, cached Persian translations, language pack management, API key management and separate cache clearing.
 
-**Project ID**: `54cc43d7-ff13-4712-81df-546213dd534e`
+News is shown as received from the feeds. “Available feed text” is not a guarantee of a complete article. The source panel includes official reference pages where no reliable syndication endpoint is configured. Some publishers do not allow browser RSS requests; Android uses the publisher feeds directly. No website is embedded in a WebView.
 
-## How can I edit this app?
+## Setup
 
-There are several ways of editing your application.
-
-**Use Bilt**
-
-Simply visit your [Bilt Project](https://app.bilt.me/agent/54cc43d7-ff13-4712-81df-546213dd534e) and start sending messages. Describe what you want to change, add, or fix in natural language.
-
-Changes made via Bilt are instant - just send a message and your app updates.
-
-**Use your preferred IDE**
-
-If you want to work locally using your own IDE, you can export the source code from Bilt and make changes directly.
-
-The only requirement is having Node.js & npm installed - [install with nvm](https://github.com/nvm-sh/nvm#installing-and-updating)
-
-Follow these steps:
+Use Node.js 22+, npm, JDK 17, and the Android SDK/NDK versions selected by the generated Gradle project. Use a Google Play-enabled Android device or emulator for language pack download. Install the Android SDK platform-tools and current build-tools (including `zipalign` and `apksigner`).
 
 ```sh
-# Step 1: Export and clone your Bilt project.
-# (Download source from Bilt or connect to your git repo)
-git clone <YOUR_GIT_URL>
-
-# Step 2: Navigate to the project directory.
-cd <YOUR_PROJECT_NAME>
-
-# Step 3: Install the necessary dependencies.
-npm install
-
-# Step 4: Start the Expo development server.
-npx expo start
+npm ci
+npm test
+npm run lint
+npm run lint:css
+npm run expo-check
+npx expo run:android
 ```
 
-Scan the QR code with Expo Go on your phone to see your app running locally.
+Expo Go and the web preview do not include the custom translation module. A local Android build is required. The native module is in `modules/scout-translation` and is discovered by Expo autolinking. `android/` is generated; the local module within `modules/` is source and must be committed.
 
-**Edit a file directly in GitHub**
+## YouTube API key
 
-- Navigate to the desired file(s).
-- Click the "Edit" button (pencil icon) at the top right of the file view.
-- Make your changes and commit the changes.
+Enable **YouTube Data API v3** in Google Cloud and create a key restricted to that API. Enter it only in the app at **Library → API Connections**, then select **Test connection**. The Android key is stored via SecureStore and sent only to Google's YouTube API in an HTTPS request header. Protect the project’s quota, and rotate the key if exposed. A client-held key is not a backend secret. A browser key is session-only. News and saved stories work without a key; no `.env` key is required.
 
-**Use GitHub Codespaces**
+## Persian translation
 
-- Navigate to the main page of your repository.
-- Click on the "Code" button (green button) near the top right.
-- Select the "Codespaces" tab.
-- Click on "New codespace" to launch a new Codespace environment.
-- Edit files directly within the Codespace and commit and push your changes once you're done.
+On Android, go to **Library → Offline Persian Translation** and select **Download Persian Language Pack** with Wi-Fi or mobile data. Wait for **Ready**. Then select **Translate to Persian** on a story. **Show Original** and **Show Persian** switch between the two. A repair reinstalls the pack and requires internet. No news text goes to a translation service.
 
-## What technologies are used for this project?
+## Signed Android APK
 
-This project is built with:
+The default application ID is `me.bilt.mohsenscout`; the initial version is `1.0.0` with Android `versionCode` 1. Increase `versionCode` in `app.config.ts` for each subsequent standalone release and set the version through Bilt or the config. The same application ID does **not** guarantee upgrade compatibility. Before release, use the previous APK and `apksigner verify --print-certs` to compare certificate SHA-256 digests, and set a version code above the old release. For Google Play, compare against the Play **app signing** certificate, not just its upload certificate. Different certificates under the same application ID cannot be installed side by side or used to upgrade; keep the same signing certificate or choose a new application ID for a separate install. Do not publish a keystore, password, account token or signing credential.
 
-- React Native
-- Expo
-- TypeScript
-- AsyncStorage (local data persistence)
-- Expo Router (navigation)
-
-All generated automatically by Bilt from your natural language instructions.
-
-## How can I test this project?
-
-**Option 1: Preview in Bilt (Recommended)**
-
-Open your [Bilt Project](https://app.bilt.me/agent/54cc43d7-ff13-4712-81df-546213dd534e) and use the built-in preview.
-
-Open **Deploy & Share** to create a revocable preview link or build the app on your iPhone.
-
-**Option 2: Run Locally**
+On a machine with the Android build toolchain, set `ANDROID_SDK_ROOT`, `ANDROID_BUILD_TOOLS`, `SCOUT_SIGNING_KEYSTORE` (absolute local path), `SCOUT_SIGNING_ALIAS`, `SCOUT_STORE_PASSWORD` and `SCOUT_KEY_PASSWORD` from your environment or local secret store. From a clean release checkout:
 
 ```sh
-npm install
-npx expo start
+npm ci
+bash scripts/android-release.sh
+adb install dist/android/MOHSEN-SCOUT-release.apk
 ```
 
-Then scan the QR code with Expo Go.
+The script generates Android resources, runs the fixture checks, compiles the release, signs it using the supplied key and verifies the signature. The final upload candidate is `dist/android/MOHSEN-SCOUT-release.apk`. Bilt's Android download is an AAB, not a directly installable APK. Do not attach a debug APK to a release.
 
-## How can I deploy this project?
+## Verification and release gates
 
-Open your [Bilt Project](https://app.bilt.me/agent/54cc43d7-ff13-4712-81df-546213dd534e), select **Deploy & Share**, then choose **Publish to web**, **Release on App Store**, or **Release on Play Store**.
+1. **Launcher**: after clean prebuild, inspect `android/app/src/main/res/mipmap*` and the generated launcher XML. Run `apkanalyzer manifest print` and `apkanalyzer files list` on the signed APK, extract the packaged launcher PNGs and inspect their foreground, background and monochrome variants. Compare them with `public/icons/scout.svg`. Fresh-install and inspect normal/themed launcher icons on Android (themed icons require a compatible launcher). Generated PNGs are derived from the single SVG during `npm ci` and `npm run icons`.
+2. **Native offline**: download the pack and verify **Ready**. Save two English stories. Translate the first, show original and Persian, stop the app, enable airplane mode with Wi-Fi off, reopen, check **Ready**, and translate the second story for the first time. Confirm Persian body, paragraph order and absence of crashes. Also test download with unavailable Play services, no network and repair.
+3. **Feeds and storage**: refresh both desks on-device; compare healthy publishers with their originals; block one feed without blocking the others; check timestamps and date filters, RSS/Atom text and optional images. Save/remove stories, force-stop, restart, and clear cache without losing saved stories, their translations or the language pack.
+4. **YouTube**: on-device, test a valid restricted key, invalid key, wrong API restrictions, quota exhaustion, no network, no results, and pagination. Compare public statistics by video ID and verify omitted metrics are absent.
+5. **Repository**: connect through Bilt Settings → GitHub → Accounts and create a new private `MOHSEN-SCOUT` mirror from the Repository tab. Build from the exact checked-out SHA to be tagged. Pass the checks, then attach the signed APK to the GitHub Release, verify repository access and asset download, and record the tag, commit SHA and APK checksum.
 
-### Deploy with Bilt
+The fixture suite covers parser inputs, deduplication, filters, a simulated request timeout, API merge/error/paging cases, translation segmentation and generated PNG dimensions. A web preview or fixture check is not evidence of successful offline translation, APK contents or release readiness.
 
-Publishing to web creates a public, installable web app at its own URL. Bilt also guides you through preparing native releases for the App Store and Play Store.
+### Workspace verification status
 
-## How can I make changes to my app?
-
-**Via Bilt (Easiest)**
-
-Visit your [Bilt Project](https://app.bilt.me/agent/54cc43d7-ff13-4712-81df-546213dd534e) and send a message describing what you want:
-
-- "Add a dark mode toggle"
-- "Change the button color to blue"
-- "Add a new screen for user settings"
-- "Fix the navigation bar spacing"
-
-Bilt understands natural language and updates your app automatically.
-
-**Via Code**
-
-Export the source, make changes in your IDE, and test locally with `npx expo start`.
-
-## Can I use this with the MCP protocol?
-
-Yes! Bilt is available as a remote MCP server at `https://mcp.bilt.me/mcp`.
-
-Connect any MCP-compatible AI agent (Claude Desktop, OpenClaw, etc.) to programmatically build and modify mobile apps.
-
-**Example MCP integration:**
-
-```json
-{
-  "mcpServers": {
-    "bilt": {
-      "transport": {
-        "type": "sse",
-        "url": "https://mcp.bilt.me/mcp/sse",
-        "headers": {
-          "Authorization": "Bearer YOUR_API_KEY"
-        }
-      }
-    }
-  }
-}
-```
-
-Read more:
-
-- [Bilt MCP Documentation](https://bilt.me/docs)
-- [MCP Registry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.buildingapplications%2Fmcp/versions/latest)
-
-## Need help?
-
-- 📚 [Bilt Documentation](https://bilt.me/docs)
-- 💬 [Discord Community](https://discord.gg/3FqNgmSYdZ)
-- 🐦 [Twitter Updates](https://twitter.com/biltmeanapp)
-- 📧 Email: support@bilt.me
-
----
-
-<div align="center">
-
-**Built by AI. No code required.** ✨
-
-[Try Bilt](https://bilt.me) • [View Docs](https://bilt.me/docs) • [Docs MCP Server](https://bilt.me/docs/mcp)
-
-</div>
-
-## Dependency patches
-
-HeroUI Native is pinned because its web dialog defaults and Switch thumb positioning are
-patched in `patches/`. Installation fails if a patch no longer applies. When upgrading HeroUI,
-update the patch as needed. `patch-package` is a runtime dependency so production-only installs
-apply the same fixes.
+- Lint and TypeScript: passed. Expo Doctor: 20/20 checks passed; Expo dependency compatibility passed.
+- Browser: visual checks covered all four tabs, including narrow Library and Search layouts. YouTube News rendered live stories; some publisher feeds were blocked by browser CORS. A Bilt security scan flagged opening runtime URLs for manual review; the app checks for HTTP(S), rejects embedded credentials and verifies the publisher host against the source allowlist before opening.
+- Icon: canonical SVG and generated color and monochrome PNGs inspected. Generated native mipmaps and packaged APK resources have not been inspected.
+- Not executed in this workspace: `npm test`, Android release build and fresh install, live authenticated YouTube Search, and native ML Kit translation in airplane mode. GitHub repository, tag, release and APK links have not been created or verified.

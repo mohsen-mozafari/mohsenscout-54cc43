@@ -30,7 +30,15 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
+*.keystore
+*.apk
+*.aab
+signing.properties
+/public/icons/scout-*.png
+/public/icons/.scout-icon-stamp
 
 # typescript
 *.tsbuildinfo
@@ -41,8 +49,10 @@ yarn-error.*
 expo-env.d.ts
 # @end expo-cli
 
-android
-ios
+/android/
+/ios/
+**/.gradle/
+/modules/**/android/build/
 notes.txt
 
 # Bun
