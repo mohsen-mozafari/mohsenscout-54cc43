@@ -2,21 +2,24 @@ import {
   ArrowUpRight,
   Bookmark,
   BookmarkCheck,
+  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
   Circle,
   CircleCheck,
   Copy,
+  Flame,
+  FolderPlus,
   Languages,
   ShieldCheck,
   Sparkles,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Platform, StyleSheet, Text, View, type TextProps } from 'react-native';
 import { Card } from 'heroui-native';
+import { Link } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
 import { ink } from '@/lib/scout/theme';
 import { useSaved } from '@/lib/scout/news-store';
@@ -32,15 +35,17 @@ import {
   type Translated,
 } from '@/lib/scout/translation';
 import { AnnotationEditor } from './AnnotationEditor';
+import { ArticleReaderModal } from './ArticleReaderModal';
 import { Action, ErrorText, IconAction, openLink, prettyDate, ui } from './DeskUI';
 import { NewsStoryImage } from './NewsStoryImage';
-import { Link } from 'expo-router';
+import { ProjectPickerModal } from './ProjectPickerModal';
 
 // React Native Text omits the standard HTML lang prop from its shared type;
 // preserve it for React Native Web without changing native rendering.
 const TextWithLanguage = Text as ComponentType<TextProps & { lang?: string }>;
 
-type LangView = 'en' | 'fa' | 'both';
+// Two modes only: English ('en') and Bilingual ('both')
+type LangView = 'en' | 'both';
 
 const displayFa = (text: string) =>
   Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
@@ -49,12 +54,16 @@ export function NewsCard({
   story,
   featured = false,
   library = false,
+  trendingSources = 0,
 }: {
   story: Story;
   featured?: boolean;
   library?: boolean;
+  trendingSources?: number;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [readerOpen, setReaderOpen] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
   const [translated, setTranslated] = useState<Translated>();
   const [langView, setLangView] = useState<LangView>('en');
   const [busy, setBusy] = useState(false);
@@ -111,7 +120,7 @@ export function NewsCard({
   const translate = async () => {
     setError('');
     if (translated) {
-      setLangView((current) => (current === 'en' ? 'fa' : current === 'fa' ? 'both' : 'en'));
+      setLangView((current) => (current === 'en' ? 'both' : 'en'));
       return;
     }
     if (busy) return;
@@ -121,7 +130,7 @@ export function NewsCard({
       const output = await translateStory(story);
       if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setTranslated(output);
-      setLangView('fa');
+      setLangView('both');
     } catch (e) {
       if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setError(e instanceof Error ? e.message : 'Could not translate this story.');
@@ -165,60 +174,60 @@ export function NewsCard({
     if (next) markRead(story.id);
   };
 
-  const showEn = langView === 'en' || langView === 'both' || !translated;
-  const showFa = (langView === 'fa' || langView === 'both') && Boolean(translated);
-
-  const translateLabel = !translated
-    ? 'Translate'
-    : langView === 'en'
-      ? 'Persian'
-      : langView === 'fa'
-        ? 'EN + FA'
-        : 'English';
+  const showFa = langView === 'both' && Boolean(translated);
+  const translateLabel = showFa ? 'EN + FA' : 'Bilingual';
 
   return (
-    <Card style={[styles.card, isRead && !library && styles.cardRead]}>
-      <NewsStoryImage
-        uri={story.image}
-        alternatives={story.imageAlternatives}
-        featured={featured}
-      />
-      <Card.Body style={styles.body}>
-        <View style={styles.meta}>
-          {!isRead && !library && <View style={styles.unreadDot} />}
-          <Text
-            onPress={() => source(story.publisher)}
-            accessibilityRole="link"
-            style={styles.publisher}
-          >
-            {story.source}
-          </Text>
-          <View style={[styles.badge, !story.official && styles.badgeIndependent]}>
-            {story.official && <ShieldCheck size={12} color={ink.accent} strokeWidth={1.85} />}
+    <>
+      <Card style={[styles.card, isRead && !library && styles.cardRead]}>
+        <NewsStoryImage
+          uri={story.image}
+          alternatives={story.imageAlternatives}
+          featured={featured}
+        />
+        <Card.Body style={styles.body}>
+          <View style={styles.meta}>
+            {!isRead && !library && <View style={styles.unreadDot} />}
             <Text
-              numberOfLines={1}
-              style={[styles.badgeText, { color: story.official ? ink.accent : ink.secondary }]}
+              onPress={() => source(story.publisher)}
+              accessibilityRole="link"
+              style={styles.publisher}
             >
-              {story.official ? 'Official' : 'Independent'}
+              {story.source}
             </Text>
-          </View>
-          <Text style={ui.small}>{prettyDate(story.date)}</Text>
-        </View>
-
-        {matchedWords.length > 0 && (
-          <View style={styles.watchlistRow}>
-            <Sparkles size={12} color={ink.amber} strokeWidth={1.85} />
-            {matchedWords.slice(0, 4).map((word) => (
-              <View key={word} style={styles.watchBadge}>
-                <Text numberOfLines={1} style={styles.watchBadgeText}>
-                  {word}
+            <View style={[styles.badge, !story.official && styles.badgeIndependent]}>
+              {story.official && <ShieldCheck size={12} color={ink.accent} strokeWidth={1.85} />}
+              <Text
+                numberOfLines={1}
+                style={[styles.badgeText, { color: story.official ? ink.accent : ink.secondary }]}
+              >
+                {story.official ? 'Official' : 'Independent'}
+              </Text>
+            </View>
+            {trendingSources >= 2 && (
+              <View style={styles.trendingBadge}>
+                <Flame size={11} color={ink.amber} strokeWidth={2} />
+                <Text numberOfLines={1} style={styles.trendingText}>
+                  {trendingSources} sources
                 </Text>
               </View>
-            ))}
+            )}
+            <Text style={ui.small}>{prettyDate(story.date)}</Text>
           </View>
-        )}
 
-        {showEn && (
+          {matchedWords.length > 0 && (
+            <View style={styles.watchlistRow}>
+              <Sparkles size={12} color={ink.amber} strokeWidth={1.85} />
+              {matchedWords.slice(0, 4).map((word) => (
+                <View key={word} style={styles.watchBadge}>
+                  <Text numberOfLines={1} style={styles.watchBadgeText}>
+                    {word}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          )}
+
           <TextWithLanguage
             accessibilityRole="header"
             lang={Platform.OS === 'web' ? 'en' : undefined}
@@ -226,161 +235,177 @@ export function NewsCard({
           >
             {story.title}
           </TextWithLanguage>
-        )}
 
-        {showEn && !!story.summary && (
-          <TextWithLanguage
-            lang={Platform.OS === 'web' ? 'en' : undefined}
-            numberOfLines={expanded ? undefined : featured ? 3 : 2}
-            style={[ui.text, styles.en]}
-          >
-            {story.summary}
-          </TextWithLanguage>
-        )}
-
-        {showFa && translated && (
-          <View style={showEn ? styles.faPanel : undefined}>
+          {!!story.summary && (
             <TextWithLanguage
-              accessibilityRole={showEn ? undefined : 'header'}
-              lang={Platform.OS === 'web' ? 'fa' : undefined}
-              style={[
-                styles.title,
-                featured && !showEn && styles.featureTitle,
-                showEn && styles.bilingualTitle,
-                styles.fa,
-              ]}
+              lang={Platform.OS === 'web' ? 'en' : undefined}
+              numberOfLines={expanded ? undefined : featured ? 3 : 2}
+              style={[ui.text, styles.en]}
             >
-              {displayFa(translated.title)}
+              {story.summary}
             </TextWithLanguage>
-            {!!translated.summary && (
+          )}
+
+          {showFa && translated && (
+            <View style={styles.faPanel}>
               <TextWithLanguage
                 lang={Platform.OS === 'web' ? 'fa' : undefined}
-                numberOfLines={expanded ? undefined : featured ? 3 : 2}
-                style={[ui.text, styles.fa, showEn && styles.bilingualSummary]}
+                style={[styles.title, styles.bilingualTitle, styles.fa]}
               >
-                {displayFa(translated.summary)}
+                {displayFa(translated.title)}
               </TextWithLanguage>
-            )}
-          </View>
-        )}
+              {!!translated.summary && (
+                <TextWithLanguage
+                  lang={Platform.OS === 'web' ? 'fa' : undefined}
+                  numberOfLines={expanded ? undefined : featured ? 3 : 2}
+                  style={[ui.text, styles.fa, styles.bilingualSummary]}
+                >
+                  {displayFa(translated.summary)}
+                </TextWithLanguage>
+              )}
+            </View>
+          )}
 
-        {expanded && !!story.body && story.body !== story.summary && (
-          <>
-            <Text style={styles.publisher}>
-              {story.archive ? 'Available excerpt' : 'Available feed text'}
-            </Text>
-            {showEn && (
+          {expanded && !!story.body && story.body !== story.summary && (
+            <>
+              <Text style={styles.publisher}>
+                {story.archive ? 'Available excerpt' : 'Available feed text'}
+              </Text>
               <TextWithLanguage
                 lang={Platform.OS === 'web' ? 'en' : undefined}
                 style={[ui.text, styles.en]}
               >
                 {story.body}
               </TextWithLanguage>
-            )}
-            {showFa && translated && !!translated.body && (
-              <View style={showEn ? styles.faPanel : undefined}>
-                <TextWithLanguage
-                  lang={Platform.OS === 'web' ? 'fa' : undefined}
-                  style={[ui.text, styles.fa]}
-                >
-                  {displayFa(translated.body)}
-                </TextWithLanguage>
-              </View>
-            )}
-          </>
-        )}
+              {showFa && translated && !!translated.body && (
+                <View style={styles.faPanel}>
+                  <TextWithLanguage
+                    lang={Platform.OS === 'web' ? 'fa' : undefined}
+                    style={[ui.text, styles.fa]}
+                  >
+                    {displayFa(translated.body)}
+                  </TextWithLanguage>
+                </View>
+              )}
+            </>
+          )}
 
-        {expanded && !story.body && (
-          <Text style={ui.small}>The publisher supplied a summary only.</Text>
-        )}
-        {!!story.credit && expanded && <Text style={ui.small}>Image: {story.credit}</Text>}
+          {expanded && !story.body && (
+            <Text style={ui.small}>The publisher supplied a summary only.</Text>
+          )}
+          {!!story.credit && expanded && <Text style={ui.small}>Image: {story.credit}</Text>}
 
-        <View style={styles.actionBar}>
-          <View style={styles.primaryActions}>
-            <Action
-              title={translateLabel}
-              active={showFa}
-              onPress={() => void translate()}
-              busy={busy}
-              icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
-            />
-            <Action
-              title={library ? 'Remove' : saved ? 'Saved' : 'Save'}
-              active={saved && !library}
-              onPress={() => void save()}
-              busy={saving}
-              icon={
-                saved ? (
-                  <BookmarkCheck size={14} color={ink.accent} strokeWidth={1.85} />
-                ) : (
-                  <Bookmark size={14} color={ink.secondary} strokeWidth={1.85} />
-                )
-              }
-            />
-            <Action
-              title={expanded ? 'Hide' : 'Details'}
-              onPress={toggleExpand}
-              icon={
-                expanded ? (
-                  <ChevronUp size={14} color={ink.secondary} strokeWidth={1.85} />
-                ) : (
-                  <ChevronDown size={14} color={ink.secondary} strokeWidth={1.85} />
-                )
-              }
-            />
-          </View>
-          <View style={styles.utilityActions}>
-            <IconAction
-              label={copiedBrief ? 'Brief copied' : 'Copy research brief'}
-              active={copiedBrief}
-              onPress={() => void copyBrief()}
-              icon={
-                copiedBrief ? (
-                  <Check size={14} color={ink.live} strokeWidth={2} />
-                ) : (
-                  <Copy size={14} color={ink.secondary} strokeWidth={1.85} />
-                )
-              }
-            />
-            {!library && (
-              <IconAction
-                label={isRead ? 'Mark as unread' : 'Mark as read'}
-                active={!isRead}
+          <View style={styles.actionBar}>
+            <View style={styles.primaryActions}>
+              <Action
+                title={translateLabel}
+                active={showFa}
+                onPress={() => void translate()}
+                busy={busy}
+                icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
+              />
+              <Action
+                title="Reader"
                 onPress={() => {
-                  void Haptics.selectionAsync();
-                  toggleRead(story.id);
+                  markRead(story.id);
+                  setReaderOpen(true);
                 }}
+                icon={<BookOpen size={14} color={ink.nebula} strokeWidth={1.85} />}
+              />
+              <Action
+                title={library ? 'Remove' : saved ? 'Saved' : 'Save'}
+                active={saved && !library}
+                onPress={() => void save()}
+                busy={saving}
                 icon={
-                  isRead ? (
-                    <CircleCheck size={14} color={ink.quiet} strokeWidth={1.85} />
+                  saved ? (
+                    <BookmarkCheck size={14} color={ink.accent} strokeWidth={1.85} />
                   ) : (
-                    <Circle size={14} color={ink.accent} strokeWidth={1.85} />
+                    <Bookmark size={14} color={ink.secondary} strokeWidth={1.85} />
                   )
                 }
               />
-            )}
-            <IconAction
-              label="Open original source"
-              onPress={() => source(story.url)}
-              icon={<ArrowUpRight size={15} color={ink.secondary} strokeWidth={1.85} />}
-            />
+              <Action
+                title={expanded ? 'Hide' : 'Details'}
+                onPress={toggleExpand}
+                icon={
+                  expanded ? (
+                    <ChevronUp size={14} color={ink.secondary} strokeWidth={1.85} />
+                  ) : (
+                    <ChevronDown size={14} color={ink.secondary} strokeWidth={1.85} />
+                  )
+                }
+              />
+            </View>
+            <View style={styles.utilityActions}>
+              <IconAction
+                label="Add to project"
+                onPress={() => setProjectOpen(true)}
+                icon={<FolderPlus size={14} color={ink.nebula} strokeWidth={1.85} />}
+              />
+              <IconAction
+                label={copiedBrief ? 'Brief copied' : 'Copy research brief'}
+                active={copiedBrief}
+                onPress={() => void copyBrief()}
+                icon={
+                  copiedBrief ? (
+                    <Check size={14} color={ink.live} strokeWidth={2} />
+                  ) : (
+                    <Copy size={14} color={ink.secondary} strokeWidth={1.85} />
+                  )
+                }
+              />
+              {!library && (
+                <IconAction
+                  label={isRead ? 'Mark as unread' : 'Mark as read'}
+                  active={!isRead}
+                  onPress={() => toggleRead(story.id)}
+                  icon={
+                    isRead ? (
+                      <CircleCheck size={14} color={ink.quiet} strokeWidth={1.85} />
+                    ) : (
+                      <Circle size={14} color={ink.accent} strokeWidth={1.85} />
+                    )
+                  }
+                />
+              )}
+              <IconAction
+                label="Open original source"
+                onPress={() => source(story.url)}
+                icon={<ArrowUpRight size={15} color={ink.secondary} strokeWidth={1.85} />}
+              />
+            </View>
           </View>
-        </View>
 
-        {library && <AnnotationEditor itemKey={`story:${story.id}`} />}
+          {library && <AnnotationEditor itemKey={`story:${story.id}`} />}
 
-        {!!error && (
-          <>
-            <ErrorText>{error}</ErrorText>
-            {translationAvailable && /pack/i.test(error) && (
-              <Link href="/library" style={styles.publisher}>
-                Go to Library
-              </Link>
-            )}
-          </>
-        )}
-      </Card.Body>
-    </Card>
+          {!!error && (
+            <>
+              <ErrorText>{error}</ErrorText>
+              {translationAvailable && /pack/i.test(error) && (
+                <Link href="/library" style={styles.publisher}>
+                  Go to Library
+                </Link>
+              )}
+            </>
+          )}
+        </Card.Body>
+      </Card>
+
+      <ArticleReaderModal
+        visible={readerOpen}
+        story={story}
+        onClose={() => setReaderOpen(false)}
+      />
+
+      <ProjectPickerModal
+        visible={projectOpen}
+        kind="story"
+        itemId={story.id}
+        itemTitle={story.title}
+        onClose={() => setProjectOpen(false)}
+      />
+    </>
   );
 }
 
@@ -422,6 +447,22 @@ const styles = StyleSheet.create({
     borderColor: ink.line,
   },
   badgeText: { fontSize: 11, fontWeight: '700' },
+  trendingBadge: {
+    backgroundColor: ink.amberSoft,
+    borderWidth: 1,
+    borderColor: ink.amberBorder,
+    borderRadius: 999,
+    flexDirection: 'row',
+    gap: 4,
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  trendingText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: ink.amber,
+  },
   watchlistRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',

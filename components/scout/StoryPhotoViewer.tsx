@@ -1,17 +1,20 @@
 import { useState } from 'react';
-import { Action } from './DeskUI';
 import { Image } from 'expo-image';
 import { Spinner } from 'heroui-native';
 import { Download, ZoomIn, ZoomOut } from 'lucide-react-native';
 import { Modal, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
-import * as Haptics from 'expo-haptics';
-import { scheduleOnRN } from 'react-native-worklets';
-import { shouldDismissPhoto, type LoadedPhoto, type PhotoSize as Size } from '@/lib/scout/photo-quality';
-import { isPhotoSaved, savePhoto } from '@/lib/scout/save-photo';
-import { GestureHandlerRootView, Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { scheduleOnRN } from 'react-native-worklets';
+import {
+  shouldDismissPhoto,
+  type LoadedPhoto,
+  type PhotoSize as Size,
+} from '@/lib/scout/photo-quality';
+import { isPhotoSaved, savePhoto } from '@/lib/scout/save-photo';
 import { ink } from '@/lib/scout/theme';
+import { Action } from './DeskUI';
 
 const maxZoom = 4;
 const controlsHeight = 56;
@@ -24,11 +27,47 @@ function clamp(value: number, image: number, area: number, zoom: number) {
   return Math.max(-limit, Math.min(limit, value));
 }
 
+export type StoryPhotoViewerProps = {
+  photo?: LoadedPhoto;
+  uri?: string;
+  visible?: boolean;
+  title?: string;
+  credit?: string;
+  onClose: () => void;
+};
+
 export function StoryPhotoViewer({
   photo,
+  uri: rawUri,
+  visible = true,
+  title,
+  credit,
+  onClose,
+}: StoryPhotoViewerProps) {
+  const resolvedPhoto: LoadedPhoto | undefined =
+    photo ?? (rawUri ? { uri: rawUri, width: 1280, height: 720 } : undefined);
+
+  if (!visible || !resolvedPhoto) return null;
+
+  return (
+    <StoryPhotoViewerInner
+      photo={resolvedPhoto}
+      title={title}
+      credit={credit}
+      onClose={onClose}
+    />
+  );
+}
+
+function StoryPhotoViewerInner({
+  photo,
+  title,
+  credit,
   onClose,
 }: {
   photo: LoadedPhoto;
+  title?: string;
+  credit?: string;
   onClose: () => void;
 }) {
   const { uri } = photo;
@@ -48,14 +87,16 @@ export function StoryPhotoViewer({
     try {
       await savePhoto(displayed, setProgress);
       setSaveState('saved');
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (error) {
       setSaveState('error');
-      setSaveError(error instanceof Error && error.message.startsWith('Allow photo saving')
-        ? error.message : 'Could not save the photo. Try again.');
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setSaveError(
+        error instanceof Error && error.message.startsWith('Allow photo saving')
+          ? error.message
+          : 'Could not save the photo. Try again.',
+      );
     }
   };
+
   return (
     <Modal
       visible
@@ -68,16 +109,41 @@ export function StoryPhotoViewer({
       <GestureHandlerRootView style={styles.root}>
         <SafeAreaView className="px-safe" style={styles.root}>
           <View style={styles.header}>
-            {Platform.OS === 'android' && <Action
-              title={saveState === 'saving' ? (progress === null ? 'Saving photo' : `Saving ${progress}%`)
-                : saveState === 'saved' ? 'Photo saved' : saveState === 'error' ? 'Retry save' : 'Save photo'}
-              busy={saveState === 'saving'}
-              disabled={!displayed || saveState === 'saved'}
-              onPress={() => void handleSave()}
-              icon={<Download size={15} color={ink.accent} strokeWidth={1.8} />}
-            />}
+            {Platform.OS === 'android' && (
+              <Action
+                title={
+                  saveState === 'saving'
+                    ? progress === null
+                      ? 'Saving photo'
+                      : `Saving ${progress}%`
+                    : saveState === 'saved'
+                      ? 'Photo saved'
+                      : saveState === 'error'
+                        ? 'Retry save'
+                        : 'Save photo'
+                }
+                busy={saveState === 'saving'}
+                disabled={!displayed || saveState === 'saved'}
+                onPress={() => void handleSave()}
+                icon={<Download size={15} color={ink.accent} strokeWidth={1.8} />}
+              />
+            )}
             <Action title="Close photo" onPress={onClose} />
           </View>
+          {(!!title || !!credit) && (
+            <View style={styles.captionBar}>
+              {!!title && (
+                <Text numberOfLines={1} style={styles.captionTitle}>
+                  {title}
+                </Text>
+              )}
+              {!!credit && (
+                <Text numberOfLines={1} style={styles.captionCredit}>
+                  {credit}
+                </Text>
+              )}
+            </View>
+          )}
           <View
             style={styles.root}
             onLayout={({
@@ -96,7 +162,11 @@ export function StoryPhotoViewer({
                 onLoad={setDisplayed}
               />
             )}
-            {saveError !== '' && <Text accessibilityRole="alert" style={styles.saveError}>{saveError}</Text>}
+            {saveError !== '' && (
+              <Text accessibilityRole="alert" style={styles.saveError}>
+                {saveError}
+              </Text>
+            )}
           </View>
         </SafeAreaView>
       </GestureHandlerRootView>
@@ -140,7 +210,11 @@ function ZoomablePhoto({
   };
   const ratio =
     intrinsic.width > 0 && intrinsic.height > 0 ? intrinsic.width / intrinsic.height : 1;
-  const width = Math.min(drawingArea.width, drawingArea.height * ratio, intrinsic.width / PixelRatio.get());
+  const width = Math.min(
+    drawingArea.width,
+    drawingArea.height * ratio,
+    intrinsic.width / PixelRatio.get(),
+  );
   const height = width / ratio;
   const halfWidth = drawingArea.width / 2;
   const halfHeight = drawingArea.height / 2;
@@ -166,8 +240,15 @@ function ZoomablePhoto({
     })
     .onEnd((event, success) => {
       'worklet';
-      if (!success || !canDismiss.value || pinching.value || scale.value !== 1 || closing.value ||
-          !shouldDismissPhoto(event.translationY, event.translationX, event.velocityY)) return;
+      if (
+        !success ||
+        !canDismiss.value ||
+        pinching.value ||
+        scale.value !== 1 ||
+        closing.value ||
+        !shouldDismissPhoto(event.translationY, event.translationX, event.velocityY)
+      )
+        return;
       closing.value = true;
       drag.value = withTiming(drawingArea.height + height, { duration: 170 }, (finished) => {
         if (finished) scheduleOnRN(onClose);
@@ -236,7 +317,11 @@ function ZoomablePhoto({
       if (success) zoomTo(scale.value > 1 ? 1 : 2.5, event.x - halfWidth, event.y - halfHeight);
     });
   const animated = useAnimatedStyle(() => ({
-    transform: [{ translateX: x.value }, { translateY: y.value + drag.value }, { scale: scale.value }],
+    transform: [
+      { translateX: x.value },
+      { translateY: y.value + drag.value },
+      { scale: scale.value },
+    ],
   }));
 
   return (
@@ -307,24 +392,48 @@ function ZoomablePhoto({
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: ink.bg },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
-  saveError: { position: 'absolute', bottom: controlsHeight, left: 16, right: 16, backgroundColor: ink.raised, color: ink.text, padding: 8, textAlign: 'center' },
+  root: { flex: 1, backgroundColor: ink.black },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+  },
+  captionBar: {
+    paddingHorizontal: 18,
+    paddingBottom: 6,
+    gap: 2,
+  },
+  captionTitle: {
+    color: ink.text,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  captionCredit: {
+    color: ink.quiet,
+    fontSize: 12,
+  },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
   image: { width: '100%', height: '100%' },
   hidden: { opacity: 0 },
-  center: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  error: { color: ink.text, fontSize: 14 },
+  center: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', gap: 12 },
   controls: {
     height: controlsHeight,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    flexDirection: 'row',
-    gap: 8,
+    gap: 12,
+    paddingHorizontal: 16,
+  },
+  error: { color: ink.danger, fontSize: 14, textAlign: 'center', paddingHorizontal: 24 },
+  saveError: {
+    position: 'absolute',
+    left: 24,
+    right: 24,
+    bottom: controlsHeight + 10,
+    color: ink.danger,
+    fontSize: 13,
+    textAlign: 'center',
   },
 });

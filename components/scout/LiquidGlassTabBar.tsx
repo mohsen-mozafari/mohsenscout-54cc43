@@ -1,6 +1,5 @@
 import { useRouter, type Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
-import * as Haptics from 'expo-haptics';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Bookmark, CirclePlay, Search, Telescope } from 'lucide-react-native';
 import { useEffect, useState, type ComponentProps } from 'react';
@@ -72,11 +71,11 @@ export function LiquidGlassTabBar({ state, descriptors }: TabBarProps) {
           )}
           <LinearGradient
             colors={[
-              'rgba(255, 255, 255, 0.14)',
-              'rgba(14, 22, 38, 0.62)',
-              'rgba(105, 223, 239, 0.08)',
+              'rgba(180, 210, 255, 0.14)',
+              'rgba(12, 18, 36, 0.70)',
+              'rgba(155, 140, 255, 0.09)',
             ]}
-            locations={[0, 0.45, 1]}
+            locations={[0, 0.48, 1]}
             start={{ x: 0.5, y: 0 }}
             end={{ x: 0.5, y: 1 }}
             style={StyleSheet.absoluteFill}
@@ -89,7 +88,7 @@ export function LiquidGlassTabBar({ state, descriptors }: TabBarProps) {
               style={[styles.activeLens, { width: slotWidth, left: PADDING }, indicatorStyle]}
             >
               <LinearGradient
-                colors={['rgba(125, 236, 250, 0.24)', 'rgba(255, 255, 255, 0.07)']}
+                colors={['rgba(114, 230, 255, 0.24)', 'rgba(155, 140, 255, 0.09)']}
                 start={{ x: 0.5, y: 0 }}
                 end={{ x: 0.5, y: 1 }}
                 style={StyleSheet.absoluteFill}
@@ -111,7 +110,6 @@ export function LiquidGlassTabBar({ state, descriptors }: TabBarProps) {
 
               const onPress = () => {
                 if (!isFocused) {
-                  void Haptics.selectionAsync();
                   const href =
                     route.name === 'index'
                       ? '/'
@@ -168,17 +166,17 @@ const styles = StyleSheet.create({
     borderRadius: 32,
     shadowColor: '#000000',
     shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.52,
-    shadowRadius: 26,
+    shadowOpacity: 0.56,
+    shadowRadius: 28,
     elevation: 18,
   },
   glassCapsule: {
     width: '100%',
     borderRadius: 32,
     overflow: 'hidden',
-    backgroundColor: Platform.OS === 'web' ? 'rgba(13, 21, 36, 0.72)' : 'rgba(12, 20, 34, 0.45)',
+    backgroundColor: Platform.OS === 'web' ? 'rgba(11, 17, 34, 0.78)' : 'rgba(10, 16, 30, 0.52)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.17)',
+    borderColor: 'rgba(176, 208, 255, 0.19)',
     padding: PADDING,
   },
   topSpecular: {
@@ -187,7 +185,7 @@ const styles = StyleSheet.create({
     left: 24,
     right: 24,
     height: 1,
-    backgroundColor: 'rgba(255, 255, 255, 0.28)',
+    backgroundColor: 'rgba(210, 232, 255, 0.28)',
   },
   activeLens: {
     position: 'absolute',
@@ -196,7 +194,7 @@ const styles = StyleSheet.create({
     borderRadius: 27,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(133, 236, 250, 0.34)',
+    borderColor: 'rgba(114, 230, 255, 0.36)',
     backgroundColor: 'rgba(255, 255, 255, 0.08)',
   },
   row: {

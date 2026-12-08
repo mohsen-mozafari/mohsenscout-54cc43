@@ -3,8 +3,7 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
   AlertCircle,
-  Radar,
-  RefreshCw,
+  Orbit,
   Search,
   SlidersHorizontal,
   Telescope,
@@ -12,7 +11,6 @@ import {
 } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { ink } from '@/lib/scout/theme';
 import { httpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
@@ -70,13 +68,9 @@ export async function openLink(url: string) {
 
 export function DeskHeader({
   title,
-  refresh,
-  busy,
   right,
 }: {
   title: string;
-  refresh?: () => void;
-  busy?: boolean;
   right?: ReactNode;
 }) {
   return (
@@ -84,32 +78,13 @@ export function DeskHeader({
       <View style={ui.topline}>
         <View style={ui.brand}>
           <View style={ui.mark}>
-            <Radar size={16} color={ink.accent} strokeWidth={1.85} />
+            <Orbit size={16} color={ink.accent} strokeWidth={1.85} />
           </View>
           <Text style={ui.wordmark}>
             MOHSEN <Text style={{ color: ink.accent }}>SCOUT</Text>
           </Text>
         </View>
-        <View style={ui.headerActions}>
-          {right}
-          {refresh && (
-            <Button
-              isIconOnly
-              variant="secondary"
-              size="sm"
-              accessibilityLabel="Refresh news"
-              onPress={refresh}
-              isDisabled={busy}
-              style={ui.icon}
-            >
-              {busy ? (
-                <Spinner size="sm" color={ink.accent} />
-              ) : (
-                <RefreshCw size={15} color={ink.accent} strokeWidth={1.85} />
-              )}
-            </Button>
-          )}
-        </View>
+        {!!right && <View style={ui.headerActions}>{right}</View>}
       </View>
       <Text accessibilityRole="header" style={ui.title}>
         {title}
@@ -221,7 +196,6 @@ export function Choices<T extends string | number>({
         key={option.value}
         onPress={() => {
           if (!active) {
-            void Haptics.selectionAsync();
             onChange(option.value);
           }
         }}
@@ -410,21 +384,13 @@ export const ui = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  wordmark: { fontSize: 11.5, letterSpacing: 1.5, color: ink.text, fontWeight: '800' },
+  wordmark: { fontSize: 11.5, letterSpacing: 1.6, color: ink.text, fontWeight: '800' },
   title: {
     fontSize: 30,
     letterSpacing: -0.9,
     lineHeight: 36,
     color: ink.text,
     fontWeight: '800',
-  },
-  icon: {
-    width: 36,
-    height: 36,
-    borderRadius: 999,
-    backgroundColor: ink.glass,
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
   },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 10 },
   searchBox: {
@@ -435,7 +401,7 @@ export const ui = StyleSheet.create({
     paddingLeft: 13,
     paddingRight: 7,
     gap: 6,
-    backgroundColor: ink.panel,
+    backgroundColor: ink.glass,
     borderRadius: 16,
     borderColor: ink.lineStrong,
     borderWidth: 1,
@@ -475,7 +441,7 @@ export const ui = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 16,
-    backgroundColor: ink.panel,
+    backgroundColor: ink.glass,
     borderColor: ink.lineStrong,
     borderWidth: 1,
   },
@@ -503,7 +469,7 @@ export const ui = StyleSheet.create({
     borderColor: ink.line,
     borderWidth: 1,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: ink.glass,
   },
   chipActive: { borderColor: ink.accentBorder, backgroundColor: ink.accentSoft },
   chipText: { fontSize: 12, color: ink.secondary, fontWeight: '600' },

@@ -1,0 +1,374 @@
+import * as Clipboard from 'expo-clipboard';
+import { Button, Spinner } from 'heroui-native';
+import {
+  ArrowUpRight,
+  BookOpen,
+  Check,
+  Copy,
+  Languages,
+  Minus,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react-native';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  I18nManager,
+  Modal,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
+import { Action, ErrorText, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
+import { fetchFullArticle } from '@/lib/scout/article-reader';
+import type { Story } from '@/lib/scout/feed';
+import { ink } from '@/lib/scout/theme';
+import { translateArticleText } from '@/lib/scout/translation';
+
+const displayFa = (text: string) =>
+  Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
+
+export function ArticleReaderModal({
+  visible,
+  story,
+  onClose,
+}: {
+  visible: boolean;
+  story: Story;
+  onClose: () => void;
+}) {
+  const [paragraphs, setParagraphs] = useState<string[]>([]);
+  const [faParagraphs, setFaParagraphs] = useState<string[] | null>(null);
+  const [faTitle, setFaTitle] = useState('');
+  const [bilingual, setBilingual] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [error, setError] = useState('');
+  const [fontSize, setFontSize] = useState(16);
+  const [copied, setCopied] = useState(false);
+
+  const loadArticle = useCallback(
+    async (force = false) => {
+      setLoading(true);
+      setError('');
+      try {
+        const result = await fetchFullArticle(story, force);
+        setParagraphs(result.paragraphs);
+      } catch (err) {
+        const fallback = [story.body || story.summary].filter(Boolean);
+        setParagraphs(fallback);
+        setError(
+          err instanceof Error
+            ? `${err.message} Showing feed text instead.`
+            : 'Could not extract full article. Showing feed text instead.',
+        );
+      } finally {
+        setLoading(false);
+      }
+    },
+    [story],
+  );
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    let active = true;
+    void fetchFullArticle(story, false)
+      .then((result) => {
+        if (!active) return;
+        setParagraphs(result.paragraphs);
+        setError('');
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        const fallback = [story.body || story.summary].filter(Boolean);
+        setParagraphs(fallback);
+        setError(
+          err instanceof Error
+            ? `${err.message} Showing feed text instead.`
+            : 'Could not extract full article. Showing feed text instead.',
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, [visible, story]);
+
+  const handleToggleBilingual = async () => {
+    if (bilingual) {
+      setBilingual(false);
+      return;
+    }
+    if (faParagraphs && faParagraphs.length > 0) {
+      setBilingual(true);
+      return;
+    }
+    setTranslating(true);
+    setError('');
+    try {
+      const translated = await translateArticleText(
+        story.id,
+        story.title,
+        paragraphs.slice(0, 20),
+      );
+      setFaTitle(translated.title);
+      setFaParagraphs(translated.paragraphs);
+      setBilingual(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not translate article.');
+    } finally {
+      setTranslating(false);
+    }
+  };
+
+  const handleCopyAll = async () => {
+    const content = [
+      `# ${story.title}`,
+      bilingual && faTitle ? faTitle : '',
+      `${story.source} · ${prettyDate(story.date)}`,
+      '',
+      ...paragraphs.map((p, idx) =>
+        bilingual && faParagraphs?.[idx] ? `${p}\n\n${faParagraphs[idx]}` : p,
+      ),
+      '',
+      `Source: ${story.url}`,
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    await Clipboard.setStringAsync(content);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="fullScreen"
+      statusBarTranslucent={Platform.OS === 'android'}
+      onRequestClose={onClose}
+    >
+      <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
+        <View style={styles.topBar}>
+          <View style={styles.topLeft}>
+            <BookOpen size={16} color={ink.accent} strokeWidth={1.9} />
+            <Text numberOfLines={1} style={styles.topTitle}>
+              Reader · {story.source}
+            </Text>
+          </View>
+          <Button
+            isIconOnly
+            variant="secondary"
+            size="sm"
+            onPress={onClose}
+            accessibilityLabel="Close article reader"
+            style={styles.closeBtn}
+          >
+            <X size={18} color={ink.text} strokeWidth={2} />
+          </Button>
+        </View>
+
+        <View style={styles.toolbar}>
+          <Action
+            title={bilingual ? 'EN + FA' : 'Bilingual'}
+            active={bilingual}
+            busy={translating}
+            onPress={() => void handleToggleBilingual()}
+            icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
+          />
+          <Action
+            title="A-"
+            onPress={() => setFontSize((s) => Math.max(13, s - 1.5))}
+            icon={<Minus size={13} color={ink.secondary} strokeWidth={2} />}
+          />
+          <Action
+            title="A+"
+            onPress={() => setFontSize((s) => Math.min(24, s + 1.5))}
+            icon={<Plus size={13} color={ink.secondary} strokeWidth={2} />}
+          />
+          <Action
+            title={copied ? 'Copied' : 'Copy'}
+            active={copied}
+            onPress={() => void handleCopyAll()}
+            icon={
+              copied ? (
+                <Check size={14} color={ink.live} strokeWidth={2} />
+              ) : (
+                <Copy size={14} color={ink.secondary} strokeWidth={1.85} />
+              )
+            }
+          />
+          <Action
+            title="Refetch"
+            onPress={() => void loadArticle(true)}
+            busy={loading}
+            icon={<RefreshCw size={13} color={ink.secondary} strokeWidth={1.85} />}
+          />
+          <Action
+            title="Web"
+            onPress={() => void openLink(story.url)}
+            icon={<ArrowUpRight size={14} color={ink.secondary} strokeWidth={1.85} />}
+          />
+        </View>
+
+        <ScrollView
+          style={{ flex: 1 }}
+          contentContainerStyle={styles.content}
+          showsVerticalScrollIndicator={false}
+        >
+          <Text style={styles.meta}>
+            {story.source} · {prettyDate(story.date)}
+          </Text>
+          <Text style={[styles.articleTitle, { fontSize: fontSize + 6, lineHeight: fontSize + 13 }]}>
+            {story.title}
+          </Text>
+          {bilingual && !!faTitle && (
+            <Text style={[styles.faTitle, { fontSize: fontSize + 3, lineHeight: fontSize + 11 }]}>
+              {displayFa(faTitle)}
+            </Text>
+          )}
+
+          {!!error && <ErrorText>{error}</ErrorText>}
+
+          {loading ? (
+            <View style={styles.loadingBox}>
+              <Spinner size="md" color={ink.accent} />
+              <Text style={ui.small}>Extracting clean article text…</Text>
+            </View>
+          ) : (
+            <View style={styles.paragraphs}>
+              {paragraphs.map((p, idx) => (
+                <View key={p.slice(0, 64)} style={styles.paraBlock}>
+                  <Text
+                    selectable
+                    style={[
+                      styles.paraText,
+                      { fontSize, lineHeight: Math.round(fontSize * 1.62) },
+                    ]}
+                  >
+                    {p}
+                  </Text>
+                  {bilingual && !!faParagraphs?.[idx] && (
+                    <View style={styles.faBox}>
+                      <Text
+                        selectable
+                        style={[
+                          styles.faPara,
+                          { fontSize: fontSize - 0.5, lineHeight: Math.round(fontSize * 1.72) },
+                        ]}
+                      >
+                        {displayFa(faParagraphs[idx])}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              ))}
+            </View>
+          )}
+        </ScrollView>
+      </SafeAreaView>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  root: {
+    flex: 1,
+    backgroundColor: ink.bg,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    borderBottomColor: ink.line,
+  },
+  topLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minWidth: 0,
+  },
+  topTitle: {
+    color: ink.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  closeBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
+  toolbar: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    backgroundColor: ink.panel,
+    borderBottomWidth: 1,
+    borderBottomColor: ink.line,
+  },
+  content: {
+    paddingHorizontal: 20,
+    paddingTop: 20,
+    paddingBottom: 48,
+    gap: 14,
+    maxWidth: 720,
+    width: '100%',
+    alignSelf: 'center',
+  },
+  meta: {
+    color: ink.accent,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  articleTitle: {
+    color: ink.text,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  faTitle: {
+    color: ink.accent,
+    fontWeight: '700',
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+  },
+  loadingBox: {
+    paddingVertical: 40,
+    alignItems: 'center',
+    gap: 12,
+  },
+  paragraphs: {
+    gap: 16,
+    marginTop: 6,
+  },
+  paraBlock: {
+    gap: 10,
+  },
+  paraText: {
+    color: ink.text,
+    writingDirection: 'ltr',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'right' : 'left',
+  },
+  faBox: {
+    padding: 13,
+    borderRadius: 14,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  faPara: {
+    color: ink.secondary,
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+  },
+});

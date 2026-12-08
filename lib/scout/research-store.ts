@@ -6,21 +6,47 @@ import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
 import {
+  DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
+  todayKey,
+  type GlossaryEntry,
   type ItemAnnotation,
   type LastSearchSession,
+  type ResearchProject,
+  type ThemeMode,
+  type TimestampNote,
 } from './research-utils';
 
 export {
+  DAILY_YOUTUBE_QUOTA_LIMIT,
+  DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
+  buildDailyBriefing,
+  clusterStories,
+  computeViewVelocity,
+  extractArticleFromHtml,
+  formatProjectMarkdown,
   formatStoryBrief,
+  formatTimestamp,
   formatVideoBrief,
   matchingKeywords,
   normalizeCustomFeedInput,
+  parseTimestampInput,
+  protectGlossaryTerms,
+  restoreGlossaryTerms,
+  todayKey,
+  type ClusteredStory,
+  type DailyBriefing,
+  type GlossaryEntry,
   type ItemAnnotation,
   type LastSearchSession,
   type ProductionTag,
+  type QuotaTracker,
+  type ResearchProject,
   type SavedSearch,
+  type ThemeMode,
+  type TimestampNote,
+  type ViewVelocity,
 } from './research-utils';
 
 function mergeUniqueStrings(a: string[], b: string[], limit?: number) {
@@ -68,6 +94,34 @@ const annotationSchema = z.object({
   note: z.string().optional(),
 });
 
+const projectSchema = z.object({
+  id: z.string(),
+  name: z.string().min(1),
+  description: z.string().optional(),
+  storyIds: z.array(z.string()).default([]),
+  videoIds: z.array(z.string()).default([]),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+const glossarySchema = z.object({
+  id: z.string(),
+  source: z.string().min(1),
+  target: z.string().min(1),
+});
+
+const timestampNoteSchema = z.object({
+  id: z.string(),
+  seconds: z.number(),
+  text: z.string(),
+  createdAt: z.number(),
+});
+
+const quotaSchema = z.object({
+  date: z.string(),
+  used: z.number(),
+});
+
 const persistedSchema = z.object({
   readIds: z.array(z.string()).default([]),
   disabledSources: z
@@ -105,6 +159,11 @@ const persistedSchema = z.object({
     .default(null),
   savedVideos: z.array(videoSchema).default([]),
   annotations: z.record(z.string(), annotationSchema).default({}),
+  projects: z.array(projectSchema).default([]),
+  glossary: z.array(glossarySchema).default(DEFAULT_GLOSSARY),
+  timestampNotes: z.record(z.string(), z.array(timestampNoteSchema)).default({}),
+  quota: quotaSchema.default({ date: todayKey(), used: 0 }),
+  themeMode: z.enum(['cosmic', 'obsidian']).default('cosmic'),
 });
 
 type Persisted = z.infer<typeof persistedSchema>;
@@ -119,6 +178,11 @@ const emptyPersisted: Persisted = {
   lastSearch: null,
   savedVideos: [],
   annotations: {},
+  projects: [],
+  glossary: DEFAULT_GLOSSARY,
+  timestampNotes: {},
+  quota: { date: todayKey(), used: 0 },
+  themeMode: 'cosmic',
 };
 
 const backupSchema = persistedSchema.extend({
@@ -148,6 +212,16 @@ type ResearchStore = Persisted & {
   setLastSearch: (session: LastSearchSession | null) => void;
   toggleSavedVideo: (video: Video) => void;
   setAnnotation: (key: string, patch: ItemAnnotation) => void;
+  createProject: (name: string, description?: string) => ResearchProject;
+  deleteProject: (projectId: string) => void;
+  toggleItemInProject: (projectId: string, kind: 'story' | 'video', itemId: string) => void;
+  addGlossaryEntry: (source: string, target: string) => void;
+  removeGlossaryEntry: (id: string) => void;
+  resetGlossary: () => void;
+  addTimestampNote: (videoId: string, seconds: number, text: string) => void;
+  removeTimestampNote: (videoId: string, noteId: string) => void;
+  recordQuotaUsage: (units: number) => void;
+  setThemeMode: (mode: ThemeMode) => void;
   exportBackup: (savedStories: Story[]) => string;
   importBackup: (raw: string) => Promise<Story[]>;
 };
@@ -165,6 +239,11 @@ function persist(state: Persisted) {
     lastSearch: state.lastSearch,
     savedVideos: state.savedVideos,
     annotations: state.annotations,
+    projects: state.projects,
+    glossary: state.glossary,
+    timestampNotes: state.timestampNotes,
+    quota: state.quota,
+    themeMode: state.themeMode,
   };
   void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload)).catch(() => undefined);
 }
@@ -180,7 +259,9 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         const json = await AsyncStorage.getItem(STORAGE_KEY);
         if (json) {
           const parsed = persistedSchema.parse(JSON.parse(json));
-          set({ ...parsed, ready: true });
+          const today = todayKey();
+          const quota = parsed.quota.date === today ? parsed.quota : { date: today, used: 0 };
+          set({ ...parsed, quota, ready: true });
         } else {
           set({ ready: true });
         }
@@ -350,6 +431,111 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     persist(get());
   },
 
+  createProject(name, description) {
+    const now = Date.now();
+    const project: ResearchProject = {
+      id: `proj_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      name: name.trim(),
+      description: description?.trim() || undefined,
+      storyIds: [],
+      videoIds: [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    set({ projects: [project, ...get().projects] });
+    persist(get());
+    return project;
+  },
+
+  deleteProject(projectId) {
+    set({ projects: get().projects.filter((p) => p.id !== projectId) });
+    persist(get());
+  },
+
+  toggleItemInProject(projectId, kind, itemId) {
+    const next = get().projects.map((p) => {
+      if (p.id !== projectId) return p;
+      const listKey = kind === 'story' ? 'storyIds' : 'videoIds';
+      const exists = p[listKey].includes(itemId);
+      return {
+        ...p,
+        [listKey]: exists ? p[listKey].filter((id) => id !== itemId) : [itemId, ...p[listKey]],
+        updatedAt: Date.now(),
+      };
+    });
+    set({ projects: next });
+    persist(get());
+  },
+
+  addGlossaryEntry(source, target) {
+    const cleanSource = source.trim();
+    const cleanTarget = target.trim();
+    if (!cleanSource || !cleanTarget) return;
+    const existing = get().glossary.filter(
+      (g) => g.source.toLowerCase() !== cleanSource.toLowerCase(),
+    );
+    const entry: GlossaryEntry = {
+      id: `gloss_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      source: cleanSource,
+      target: cleanTarget,
+    };
+    set({ glossary: [entry, ...existing].slice(0, 80) });
+    persist(get());
+  },
+
+  removeGlossaryEntry(id) {
+    set({ glossary: get().glossary.filter((g) => g.id !== id) });
+    persist(get());
+  },
+
+  resetGlossary() {
+    set({ glossary: DEFAULT_GLOSSARY });
+    persist(get());
+  },
+
+  addTimestampNote(videoId, seconds, text) {
+    const clean = text.trim();
+    if (!clean) return;
+    const note: TimestampNote = {
+      id: `ts_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      seconds: Math.max(0, Math.floor(seconds)),
+      text: clean,
+      createdAt: Date.now(),
+    };
+    const existing = get().timestampNotes[videoId] ?? [];
+    const sorted = [...existing, note].sort((a, b) => a.seconds - b.seconds);
+    set({
+      timestampNotes: {
+        ...get().timestampNotes,
+        [videoId]: sorted,
+      },
+    });
+    persist(get());
+  },
+
+  removeTimestampNote(videoId, noteId) {
+    const existing = get().timestampNotes[videoId] ?? [];
+    const filtered = existing.filter((n) => n.id !== noteId);
+    const next = { ...get().timestampNotes };
+    if (filtered.length) next[videoId] = filtered;
+    else delete next[videoId];
+    set({ timestampNotes: next });
+    persist(get());
+  },
+
+  recordQuotaUsage(units) {
+    const today = todayKey();
+    const current = get().quota;
+    const used = (current.date === today ? current.used : 0) + Math.max(0, Math.round(units));
+    set({ quota: { date: today, used } });
+    persist(get());
+  },
+
+  setThemeMode(themeMode) {
+    set({ themeMode });
+    persist(get());
+  },
+
   exportBackup(savedStories) {
     const state = get();
     return JSON.stringify(
@@ -366,6 +552,9 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         searchHistory: state.searchHistory,
         readIds: state.readIds,
         lastSearch: state.lastSearch,
+        projects: state.projects,
+        glossary: state.glossary,
+        timestampNotes: state.timestampNotes,
       },
       null,
       2,
@@ -392,6 +581,23 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       ...current.savedSearches,
       ...parsed.savedSearches.filter((s) => !searchIds.has(s.id)),
     ];
+    const projectIds = new Set(current.projects.map((p) => p.id));
+    const mergedProjects = [
+      ...current.projects,
+      ...parsed.projects.filter((p) => !projectIds.has(p.id)),
+    ];
+    const glossSources = new Set(current.glossary.map((g) => g.source.toLowerCase()));
+    const mergedGlossary = [
+      ...current.glossary,
+      ...parsed.glossary.filter((g) => !glossSources.has(g.source.toLowerCase())),
+    ];
+    const mergedNotes: Record<string, TimestampNote[]> = { ...parsed.timestampNotes };
+    for (const [vid, notes] of Object.entries(current.timestampNotes)) {
+      const existingIds = new Set((mergedNotes[vid] ?? []).map((n) => n.id));
+      mergedNotes[vid] = [...(mergedNotes[vid] ?? []), ...notes.filter((n) => !existingIds.has(n.id))].sort(
+        (a, b) => a.seconds - b.seconds,
+      );
+    }
 
     set({
       readIds: mergeUniqueStrings(parsed.readIds, current.readIds, MAX_READ_IDS),
@@ -408,6 +614,9 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       savedSearches: mergedSavedSearches,
       savedVideos: mergedVideos,
       annotations: { ...parsed.annotations, ...current.annotations },
+      projects: mergedProjects,
+      glossary: mergedGlossary,
+      timestampNotes: mergedNotes,
     });
     persist(get());
     return parsed.savedStories;

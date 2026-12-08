@@ -1,46 +1,35 @@
-import { createElement } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
+import type { YouTubeEmbedProps } from './YouTubeEmbed';
 
-export type PlayerMode = 'embed' | 'web';
+export type { PlayerMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
 export function YouTubeEmbed({
   videoId,
-  mode,
-  reloadKey,
-  onLoaded,
-}: {
-  videoId: string;
-  mode: PlayerMode;
-  reloadKey: number;
-  onLoaded?: () => void;
-  onError?: (message: string) => void;
-  onSignInRequired?: () => void;
-  onEmbedRestricted?: () => void;
-}) {
-  const src =
-    mode === 'embed'
-      ? `https://www.youtube.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0&modestbranding=1`
-      : `https://www.youtube-nocookie.com/embed/${videoId}?autoplay=1&playsinline=1&rel=0`;
+  seekRequest,
+  onLoadEnd,
+}: YouTubeEmbedProps) {
+  const startParam = seekRequest ? `&start=${Math.max(0, Math.floor(seekRequest.seconds))}` : '';
+  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1${startParam}`;
 
   return (
     <View style={styles.container}>
-      {createElement('iframe', {
-        key: `${videoId}:${mode}:${reloadKey}`,
-        src,
-        title: 'YouTube video player',
-        allow:
-          'accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen',
-        allowFullScreen: true,
-        sandbox: 'allow-scripts allow-presentation allow-popups allow-forms',
-        onLoad: () => onLoaded?.(),
-        style: {
+      <iframe
+        key={`${videoId}:${seekRequest?.key ?? 0}`}
+        src={src}
+        title="YouTube video player"
+        sandbox="allow-scripts allow-presentation allow-popups"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        allowFullScreen
+        referrerPolicy="strict-origin-when-cross-origin"
+        onLoad={() => onLoadEnd?.()}
+        style={{
           width: '100%',
           height: '100%',
           border: 'none',
-          backgroundColor: '#000000',
-        },
-      })}
+          backgroundColor: ink.black,
+        }}
+      />
     </View>
   );
 }
@@ -48,8 +37,6 @@ export function YouTubeEmbed({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    width: '100%',
-    height: '100%',
     backgroundColor: ink.black,
   },
 });

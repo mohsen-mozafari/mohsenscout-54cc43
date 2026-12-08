@@ -1,17 +1,10 @@
-import { useCallback, useRef, useState } from 'react';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { Bookmark, Clock, Pin, X } from 'lucide-react-native';
-import {
-  FlatList,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { PressableFeedback, Skeleton } from 'heroui-native';
+import { Bookmark, Clock, Gauge, Pin, X } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
+import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import {
   Action,
   Choices,
@@ -20,56 +13,65 @@ import {
   ErrorText,
   SearchBar,
   ui,
+  type Choice,
 } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
-import { getKey, useConnection } from '@/lib/scout/connection';
-import { useResearch } from '@/lib/scout/research-store';
+import { getKey } from '@/lib/scout/connection';
+import {
+  DAILY_YOUTUBE_QUOTA_LIMIT,
+  useResearch,
+} from '@/lib/scout/research-store';
+import { ink } from '@/lib/scout/theme';
 import {
   apiProblem,
   defaultOptions,
-  invalidKey,
   searchVideos,
   type Options,
   type Video,
 } from '@/lib/scout/youtube';
-import { ink } from '@/lib/scout/theme';
 
-const orders: { label: string; value: Options['order'] }[] = [
+const orders: Choice<Options['order']>[] = [
   { label: 'Relevance', value: 'relevance' },
-  { label: 'Most Recent', value: 'date' },
-  { label: 'Most Viewed', value: 'viewCount' },
+  { label: 'Newest', value: 'date' },
+  { label: 'Most viewed', value: 'viewCount' },
 ];
-const durations: { label: string; value: Options['duration'] }[] = [
-  { label: 'Any length', value: 'any' },
-  { label: 'Short', value: 'short' },
-  { label: 'Medium', value: 'medium' },
-  { label: 'Long', value: 'long' },
+const durations: Choice<Options['duration']>[] = [
+  { label: 'Any', value: 'any' },
+  { label: 'Under 4 min', value: 'short' },
+  { label: '4 to 20 min', value: 'medium' },
+  { label: 'Over 20 min', value: 'long' },
 ];
-const dates = [
-  { label: 'Any Time', value: 0 },
-  { label: 'Last 24 Hours', value: 1 },
-  { label: 'Last Week', value: 7 },
-  { label: 'Last Month', value: 30 },
-  { label: 'Last 3 Months', value: 90 },
-  { label: 'Last Year', value: 365 },
+const dates: Choice<number>[] = [
+  { label: 'Any time', value: 0 },
+  { label: 'Today', value: 1 },
+  { label: 'Week', value: 7 },
+  { label: 'Month', value: 30 },
+  { label: 'Year', value: 365 },
 ];
 
 export default function YouTubeSearch() {
-  const revision = useConnection((s) => s.revision);
-  return <SearchScreen key={revision} />;
-}
-
-function SearchScreen() {
   const router = useRouter();
-  const configured = useConnection((s) => s.configured);
-  const mark = useConnection((s) => s.mark);
-  const init = useConnection((s) => s.initialize);
+  const [key, setKey] = useState('');
+  const [checking, setChecking] = useState(true);
+  const [query, setQuery] = useState('');
+  const [options, setOptions] = useState<Options>(defaultOptions);
+  const [filters, setFilters] = useState(false);
+  const [items, setItems] = useState<Video[]>([]);
+  const [next, setNext] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const [searched, setSearched] = useState(false);
+  const [error, setError] = useState('');
+  const [playing, setPlaying] = useState<Video | null>(null);
+  const hydrated = useRef(false);
+  const runId = useRef(0);
+  const loadingMore = useRef(false);
 
   const loadResearch = useResearch((s) => s.load);
   const searchHistory = useResearch((s) => s.searchHistory);
   const savedSearches = useResearch((s) => s.savedSearches);
   const savedVideos = useResearch((s) => s.savedVideos);
+  const quota = useResearch((s) => s.quota);
   const pushSearchHistory = useResearch((s) => s.pushSearchHistory);
   const removeSearchHistory = useResearch((s) => s.removeSearchHistory);
   const clearSearchHistory = useResearch((s) => s.clearSearchHistory);
@@ -77,171 +79,113 @@ function SearchScreen() {
   const removeSavedSearch = useResearch((s) => s.removeSavedSearch);
   const setLastSearch = useResearch((s) => s.setLastSearch);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
+  const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
 
-  const [query, setQuery] = useState('');
-  const [options, setOptions] = useState(defaultOptions);
-  const [filters, setFilters] = useState(false);
-  const [items, setItems] = useState<Video[]>([]);
-  const [playing, setPlaying] = useState<Video | null>(null);
-  const [next, setNext] = useState<string>();
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [searched, setSearched] = useState(false);
-  const [checking, setChecking] = useState(true);
-  const restoredRef = useRef(false);
-  const active = useRef<AbortController | null>(null);
-  const submitted = useRef<{ query: string; options: Options; date: number } | null>(null);
+  useEffect(() => {
+    void loadResearch().then(() => {
+      if (hydrated.current) return;
+      hydrated.current = true;
+      const savedSession = useResearch.getState().lastSearch;
+      if (savedSession) {
+        setQuery(savedSession.query);
+        setOptions(savedSession.options);
+        setItems(savedSession.items);
+        setNext(savedSession.next);
+        setSearched(savedSession.items.length > 0);
+      }
+    });
+  }, [loadResearch]);
+
+  const savedIds = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
+  const quotaPct = Math.min(100, Math.round((quota.used / DAILY_YOUTUBE_QUOTA_LIMIT) * 100));
 
   useFocusEffect(
     useCallback(() => {
-      void loadResearch().then(() => {
-        if (restoredRef.current) return;
-        restoredRef.current = true;
-        const saved = useResearch.getState().lastSearch;
-        if (saved && saved.items.length > 0) {
-          setQuery(saved.query);
-          setOptions(saved.options);
-          setItems(saved.items);
-          setNext(saved.next);
-          setSearched(true);
-          submitted.current = {
-            query: saved.query,
-            options: saved.options,
-            date: saved.savedAt,
-          };
-        }
-      });
-      void init()
-        .catch(() => {
-          setError('Could not read the saved key. Check Library.');
+      let active = true;
+      void getKey()
+        .then((saved: string) => {
+          if (active) setKey(saved);
         })
-        .finally(() => setChecking(false));
+        .catch(() => {
+          if (active) setError('Could not read the saved YouTube API key.');
+        })
+        .finally(() => {
+          if (active) setChecking(false);
+        });
       return () => {
-        active.current?.abort();
-        active.current = null;
-        setBusy(false);
+        active = false;
       };
-    }, [init, loadResearch]),
+    }, []),
   );
 
-  const run = async (more = false, override?: { query: string; options?: Options }) => {
-    if (active.current) return;
+  const configured = !!key;
+
+  const activeFilters = [
+    options.order !== 'relevance'
+      ? orders.find((o) => o.value === options.order)?.label
+      : undefined,
+    options.duration !== 'any'
+      ? durations.find((d) => d.value === options.duration)?.label
+      : undefined,
+    options.days !== 0 ? dates.find((d) => d.value === options.days)?.label : undefined,
+    options.count !== defaultOptions.count ? `${options.count} per page` : undefined,
+  ].filter((x): x is string => Boolean(x));
+
+  const run = async (more = false, override?: { query?: string; options?: Options }) => {
     const activeQuery = (override?.query ?? query).trim();
     const activeOptions = override?.options ?? options;
-
-    if (!activeQuery && !more) {
-      setError('Enter a search term.');
-      return;
-    }
-    if (!configured) {
-      setError('Add a YouTube API key in Library first.');
-      return;
-    }
-    const params = more
-      ? submitted.current
-      : { query: activeQuery, options: activeOptions, date: Date.now() };
-    if (!params || (more && !next)) return;
-
-    if (override) {
-      setQuery(override.query);
-      if (override.options) setOptions(override.options);
-    }
-
-    Keyboard.dismiss();
+    if (override?.query !== undefined) setQuery(override.query);
+    if (override?.options !== undefined) setOptions(override.options);
+    if (!configured || !activeQuery) return;
+    if (more && loadingMore.current) return;
+    const id = ++runId.current;
+    loadingMore.current = more;
     setBusy(true);
     setError('');
-    const controller = new AbortController();
-    active.current = controller;
-    if (!more) {
-      setNext(undefined);
-      setSearched(false);
-    }
     try {
-      let key: string;
-      try {
-        key = await getKey();
-      } catch {
-        if (!controller.signal.aborted) {
-          setError('Could not read the saved key. Check Library.');
-        }
-        return;
-      }
-      if (!key) {
-        if (!controller.signal.aborted) {
-          setError('Add a YouTube API key in Library first.');
-        }
-        return;
-      }
       const page = await searchVideos(
-        params.query,
-        params.options,
+        activeQuery,
+        activeOptions,
         key,
         more ? next : undefined,
-        controller.signal,
-        params.date,
       );
-      if (controller.signal.aborted) return;
-      mark('Connected');
-      submitted.current = params;
-      if (!more) pushSearchHistory(params.query);
-
-      let mergedItems: Video[] = page.items;
-      setItems((previous) => {
-        if (!more) {
-          mergedItems = page.items;
-          return page.items;
-        }
-        const ids = new Set(previous.map((v) => v.id));
-        mergedItems = [...previous, ...page.items.filter((v) => !ids.has(v.id))];
-        return mergedItems;
-      });
-      const nextToken = page.next === next && more ? undefined : page.next;
+      if (id !== runId.current) return;
+      // YouTube Data API search.list = 100 units, videos.list = 1 unit
+      recordQuotaUsage(101);
+      const nextItems = more
+        ? [...items, ...page.items.filter((v) => !items.some((x) => x.id === v.id))]
+        : page.items;
+      setItems(nextItems);
+      setNext(page.next);
       setSearched(true);
-      setNext(nextToken);
-      setLastSearch({
-        query: params.query,
-        options: params.options,
-        items: mergedItems.slice(0, 50),
-        next: nextToken,
-        savedAt: params.date,
-      });
-    } catch (issue) {
-      if (!controller.signal.aborted) {
-        if (invalidKey(issue)) mark('Invalid');
-        setError(apiProblem(issue));
+      if (!more) {
+        pushSearchHistory(activeQuery);
       }
+      setLastSearch({
+        query: activeQuery,
+        options: activeOptions,
+        items: nextItems,
+        next: page.next,
+        savedAt: Date.now(),
+      });
+    } catch (e) {
+      if (id !== runId.current) return;
+      setError(apiProblem(e));
     } finally {
-      if (active.current === controller) {
-        active.current = null;
+      if (id === runId.current) {
+        loadingMore.current = false;
         setBusy(false);
       }
     }
   };
 
-  const set = <K extends keyof Options>(field: K, value: Options[K]) =>
-    setOptions((old) => ({ ...old, [field]: value }));
-
-  const activeFilters: string[] = [];
-  if (options.order !== defaultOptions.order) {
-    const label = orders.find((o) => o.value === options.order)?.label;
-    if (label) activeFilters.push(label);
-  }
-  if (options.duration !== defaultOptions.duration) {
-    const label = durations.find((d) => d.value === options.duration)?.label;
-    if (label) activeFilters.push(label);
-  }
-  if (options.days !== defaultOptions.days) {
-    const label = dates.find((d) => d.value === options.days)?.label;
-    if (label) activeFilters.push(label);
-  }
-  if (options.count !== defaultOptions.count) {
-    activeFilters.push(`${options.count} per page`);
-  }
-
-  const savedIds = new Set(savedVideos.map((v) => v.id));
+  const set = <K extends keyof Options>(field: K, value: Options[K]) => {
+    setOptions((prev) => ({ ...prev, [field]: value }));
+  };
 
   return (
-    <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
+    <SafeAreaView style={ui.root} edges={['top', 'left', 'right']}>
+      <CosmicBackdrop />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
@@ -249,51 +193,75 @@ function SearchScreen() {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
+          contentContainerStyle={ui.frame}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           renderItem={({ item }) => (
             <VideoCard
               video={item}
-              onPlay={setPlaying}
+              onPlay={() => setPlaying(item)}
               saved={savedIds.has(item.id)}
-              onToggleSave={toggleSavedVideo}
+              onToggleSave={() => toggleSavedVideo(item)}
             />
           )}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={ui.frame}
-          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListHeaderComponent={
             <>
               <DeskHeader
                 title="YouTube Search"
                 right={
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    accessibilityLabel="API key settings"
-                    onPress={() => router.navigate('/library')}
-                    style={[styles.apiBadge, configured ? styles.apiBadgeLive : null]}
-                  >
-                    <View
-                      style={[
-                        styles.apiDot,
-                        { backgroundColor: configured ? ink.live : ink.amber },
-                      ]}
-                    />
-                    <Text
-                      numberOfLines={1}
-                      style={[styles.apiBadgeText, configured ? styles.apiBadgeTextLive : null]}
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                    {configured && (
+                      <View
+                        style={[
+                          styles.quotaBadge,
+                          quotaPct >= 80 ? styles.quotaBadgeHigh : null,
+                        ]}
+                      >
+                        <Gauge
+                          size={12}
+                          color={quotaPct >= 80 ? ink.amber : ink.accent}
+                          strokeWidth={2}
+                        />
+                        <Text
+                          style={[
+                            styles.quotaText,
+                            quotaPct >= 80 ? { color: ink.amber } : null,
+                          ]}
+                        >
+                          {quotaPct}%
+                        </Text>
+                      </View>
+                    )}
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => router.navigate('/library')}
+                      style={[styles.apiBadge, configured ? styles.apiBadgeLive : null]}
                     >
-                      {configured ? 'API Ready' : 'Set API Key'}
-                    </Text>
-                  </PressableFeedback>
+                      <View
+                        style={[
+                          styles.apiDot,
+                          { backgroundColor: configured ? ink.live : ink.amber },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.apiBadgeText, configured ? styles.apiBadgeTextLive : null]}
+                      >
+                        {checking ? 'Checking' : configured ? 'API Ready' : 'Add Key'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
                 }
               />
               <SearchBar
                 value={query}
                 onChange={setQuery}
-                placeholder="Search public videos"
+                placeholder="Search YouTube videos"
                 submit={() => void run()}
                 submitBusy={busy}
-                showSubmitButton
-                filters={() => setFilters(!filters)}
+                showSubmitButton={configured && query.trim().length > 0}
+                filters={() => setFilters((v) => !v)}
                 expanded={filters}
                 hasActiveFilters={activeFilters.length > 0}
               />
@@ -488,6 +456,27 @@ function SearchScreen() {
 }
 
 const styles = StyleSheet.create({
+  quotaBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 32,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  quotaBadgeHigh: {
+    backgroundColor: ink.amberSoft,
+    borderColor: ink.amberBorder,
+  },
+  quotaText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: ink.accent,
+    fontVariant: ['tabular-nums'],
+  },
   apiBadge: {
     flexDirection: 'row',
     alignItems: 'center',

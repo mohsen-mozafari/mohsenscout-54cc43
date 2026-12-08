@@ -21,9 +21,16 @@ import {
   shouldDismissPhoto,
 } from '../lib/scout/photo-quality';
 import {
+  buildDailyBriefing,
+  clusterStories,
+  computeViewVelocity,
+  extractArticleFromHtml,
+  formatProjectMarkdown,
   formatStoryBrief,
   matchingKeywords,
   normalizeCustomFeedInput,
+  protectGlossaryTerms,
+  restoreGlossaryTerms,
 } from '../lib/scout/research-utils';
 import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '../lib/scout/youtube-links';
 
@@ -386,4 +393,151 @@ void test('watchlist matching and story brief formatting work with English and P
   assert.match(brief, /Starship reaches orbital velocity/);
   assert.match(brief, /استارشیپ به سرعت مداری رسید/);
   assert.match(brief, /https:\/\/example\.test\/starship/);
+});
+
+void test('Custom glossary protects and restores specialized terms around translation', () => {
+  const glossary = [
+    { id: '1', source: 'Exoplanet', target: 'سیاره فراخورشیدی' },
+    { id: '2', source: 'Starship', target: 'استارشیپ' },
+  ];
+  const { parts, tokens } = protectGlossaryTerms(
+    ['New Exoplanet observed while Starship launches.'],
+    glossary,
+  );
+  assert.doesNotMatch(parts[0], /Exoplanet/);
+  const restored = restoreGlossaryTerms(parts, tokens);
+  assert.equal(restored[0], 'New سیاره فراخورشیدی observed while استارشیپ launches.');
+});
+
+void test('Trending radar clusters stories about the same topic across multiple sources', () => {
+  const now = Date.UTC(2026, 11, 8, 12);
+  const stories = [
+    {
+      id: '1',
+      title: 'James Webb discovers distant exoplanet atmosphere signals',
+      summary: 'NASA scientists report new spectroscopy.',
+      body: 'Details.',
+      source: 'NASA',
+      publisher: 'NASA',
+      official: true,
+      url: 'https://nasa.gov/1',
+      date: now,
+    },
+    {
+      id: '2',
+      title: 'James Webb telescope reveals distant exoplanet atmosphere data',
+      summary: 'ESA astronomers confirm findings.',
+      body: 'Details.',
+      source: 'ESA',
+      publisher: 'ESA',
+      official: true,
+      url: 'https://esa.int/2',
+      date: now - 1000,
+    },
+    {
+      id: '3',
+      title: 'Mars rover drills rock sample in Jezero crater',
+      summary: 'Perseverance collects core.',
+      body: 'Details.',
+      source: 'Phys.org',
+      publisher: 'Phys.org',
+      official: false,
+      url: 'https://phys.org/3',
+      date: now - 2000,
+    },
+  ];
+  const clusters = clusterStories(stories).filter((c) => c.related.length > 0);
+  assert.equal(clusters.length, 1);
+  assert.equal(clusters[0].related.length, 1);
+});
+
+void test('View velocity computes growth rate and daily briefing summarizes unread/watchlist/trending', () => {
+  const now = Date.UTC(2026, 11, 8, 12);
+  const v = computeViewVelocity(
+    {
+      id: 'abc12345678',
+      title: 'Starship Flight Test',
+      description: 'Test flight',
+      channel: 'SpaceX',
+      date: new Date(now - 24 * 3600 * 1000).toISOString(),
+      stats: [{ label: 'views', count: '48000' }],
+    },
+    now,
+  );
+  assert.equal(v?.trending, true);
+  assert.equal(v?.label, '2.0K/hr');
+
+  const brief = buildDailyBriefing(
+    [
+      {
+        id: '1',
+        title: 'Starship Orbital Launch Success',
+        summary: 'Launch reached orbit.',
+        body: 'Launch reached orbit.',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        url: 'https://nasa.gov/launch',
+        date: now,
+      },
+    ],
+    [],
+    ['starship'],
+    now,
+  );
+  assert.equal(brief.recentUnreadCount, 1);
+  assert.equal(brief.watchlistHitCount, 1);
+});
+
+void test('Project Markdown export combines stories, videos, notes and timestamps', () => {
+  const md = formatProjectMarkdown({
+    project: {
+      id: 'p1',
+      name: 'JWST Report',
+      createdAt: 1,
+      updatedAt: 1,
+      storyIds: ['s1'],
+      videoIds: ['v1'],
+    },
+    stories: [
+      {
+        id: 's1',
+        title: 'Webb Image',
+        summary: 'Deep field.',
+        body: 'Deep field.',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        url: 'https://nasa.gov/webb',
+        date: null,
+      },
+    ],
+    videos: [
+      {
+        id: 'v1',
+        title: 'Webb Breakdown',
+        description: '',
+        channel: 'Space Lab',
+        stats: [],
+      },
+    ],
+    annotations: {
+      'story:s1': { tag: 'Script', note: 'Use in intro' },
+    },
+    timestampNotes: {
+      v1: [{ id: 't1', seconds: 75, text: 'Great chart', createdAt: 1 }],
+    },
+  });
+  assert.match(md, /# JWST Report/);
+  assert.match(md, /Use in intro/);
+  assert.match(md, /01:15/);
+  assert.match(md, /Great chart/);
+});
+
+void test('Full Article Reader extracts clean article paragraphs from HTML', () => {
+  const html = `<html><head><title>Space Mission</title></head><body><nav>Home Menu</nav><article><h1>Space Mission</h1><p>First long paragraph about the space mission launching toward Jupiter moons.</p><p>Second long paragraph detailing the scientific instruments aboard the spacecraft.</p><script>alert(1)</script></article></body></html>`;
+  const extracted = extractArticleFromHtml(html);
+  assert.equal(extracted.paragraphs.length, 2);
+  assert.match(extracted.paragraphs[0], /Jupiter moons/);
+  assert.ok(!extracted.paragraphs.join(' ').includes('alert(1)'));
 });

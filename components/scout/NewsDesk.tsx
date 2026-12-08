@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   CircleAlert,
+  Flame,
   Globe2,
   Plus,
   Radio,
@@ -26,13 +27,15 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
+import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { matches, parseFeed, type Filters } from '@/lib/scout/feed';
 import { feedProblem, feedText } from '@/lib/scout/network';
 import {
+  buildDailyBriefing,
+  clusterStories,
   matchingKeywords,
   normalizeCustomFeedInput,
   useResearch,
@@ -87,13 +90,16 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const watchlist = useResearch((s) => s.watchlist);
   const addKeyword = useResearch((s) => s.addKeyword);
   const removeKeyword = useResearch((s) => s.removeKeyword);
+  const [briefingDismissed, setBriefingDismissed] = useState(false);
 
   const [filters, setFilters] = useState(defaults);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [watchlistOnly, setWatchlistOnly] = useState(false);
+  const [trendingOnly, setTrendingOnly] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [showWatchlist, setShowWatchlist] = useState(false);
+  const [showRadar, setShowRadar] = useState(false);
   const [keywordDraft, setKeywordDraft] = useState('');
   const [newSourceName, setNewSourceName] = useState('');
   const [newSourceUrl, setNewSourceUrl] = useState('');
@@ -120,6 +126,38 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     [state.items, isSpace],
   );
 
+  const trendingClusters = useMemo(
+    () =>
+      clusterStories(baseList)
+        .filter((c) => c.related.length > 0)
+        .map((c) => {
+          const stories = [c.story, ...c.related];
+          const sourceNames = [...new Set(stories.map((s) => s.source))];
+          return {
+            id: c.story.id,
+            headline: c.story.title,
+            stories,
+            sources: sourceNames,
+          };
+        }),
+    [baseList],
+  );
+  const trendingMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const cluster of trendingClusters) {
+      for (const story of cluster.stories) {
+        map.set(story.id, Math.max(map.get(story.id) ?? 0, cluster.sources.length));
+      }
+    }
+    return map;
+  }, [trendingClusters]);
+
+  const briefing = useMemo(
+    () => buildDailyBriefing(baseList, readIds, watchlist),
+    [baseList, readIds, watchlist],
+  );
+  const showBriefing = baseList.length > 0 && !baseList[0]?.archive && !briefingDismissed;
+
   const unreadCount = useMemo(
     () => baseList.filter((story) => !readSet.has(story.id)).length,
     [baseList, readSet],
@@ -138,9 +176,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     return baseList.filter((story) => {
       if (unreadOnly && readSet.has(story.id)) return false;
       if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
+      if (trendingOnly && !trendingMap.has(story.id)) return false;
       return matches(story, filters, topic);
     });
-  }, [filters, baseList, unreadOnly, readSet, watchlistOnly, watchlist]);
+  }, [filters, baseList, unreadOnly, readSet, watchlistOnly, watchlist, trendingOnly, trendingMap]);
 
   const availability = allDeskSources.filter(
     (source) => source.feed && !disabledSet.has(source.name),
@@ -157,13 +196,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     filters.publisher ||
     filters.topic ||
     unreadOnly ||
-    watchlistOnly
+    watchlistOnly ||
+    trendingOnly
   );
 
   const clearAllFilters = () => {
     setFilters(defaults);
     setUnreadOnly(false);
     setWatchlistOnly(false);
+    setTrendingOnly(false);
   };
 
   const handleAddSource = async () => {
@@ -240,16 +281,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     <>
       <DeskHeader
         title={isSpace ? 'Space News' : 'YouTube News'}
-        refresh={() => void refresh(desk, true)}
-        busy={state.pending}
         right={
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Toggle sources status"
-            onPress={() => {
-              void Haptics.selectionAsync();
-              setShowSources(!showSources);
-            }}
+            onPress={() => setShowSources(!showSources)}
             style={styles.livePill}
           >
             <View style={[styles.dot, { backgroundColor: dotColor }]} />
@@ -259,14 +295,66 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           </PressableFeedback>
         }
       />
+
+      {showBriefing && (
+        <View style={styles.briefingCard}>
+          <View style={styles.briefingHeader}>
+            <View style={styles.statusStart}>
+              <Radio size={14} color={ink.accent} strokeWidth={2} />
+              <Text style={styles.briefingTitle}>Daily Briefing</Text>
+            </View>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss daily briefing"
+              onPress={() => setBriefingDismissed(true)}
+              hitSlop={8}
+            >
+              <X size={14} color={ink.quiet} strokeWidth={2} />
+            </PressableFeedback>
+          </View>
+          <View style={styles.briefingMetrics}>
+            <View style={styles.briefingStat}>
+              <Text style={styles.briefingNum}>{briefing.recentUnreadCount}</Text>
+              <Text style={styles.briefingLabel}>24h unread</Text>
+            </View>
+            <View style={styles.briefingStat}>
+              <Text style={styles.briefingNum}>{unreadCount}</Text>
+              <Text style={styles.briefingLabel}>Total unread</Text>
+            </View>
+            <View style={styles.briefingStat}>
+              <Text style={[styles.briefingNum, { color: ink.amber }]}>
+                {briefing.watchlistHitCount}
+              </Text>
+              <Text style={styles.briefingLabel}>Watchlist</Text>
+            </View>
+            <View style={styles.briefingStat}>
+              <Text style={[styles.briefingNum, { color: ink.nebula }]}>
+                {briefing.trendingClusterCount}
+              </Text>
+              <Text style={styles.briefingLabel}>Trending</Text>
+            </View>
+          </View>
+          {trendingClusters[0] && (
+            <PressableFeedback
+              accessibilityRole="button"
+              onPress={() => setTrendingOnly((v) => !v)}
+              style={styles.briefingHighlight}
+            >
+              <Flame size={13} color={ink.amber} strokeWidth={2} />
+              <Text numberOfLines={1} style={styles.briefingHighlightText}>
+                Top cluster ({trendingClusters[0].sources.length} sources):{' '}
+                {trendingClusters[0].headline}
+              </Text>
+            </PressableFeedback>
+          )}
+        </View>
+      )}
+
       <SearchBar
         value={filters.query}
         onChange={(value) => set('query', value)}
         placeholder={isSpace ? 'Search space news' : 'Search YouTube news'}
-        filters={() => {
-          void Haptics.selectionAsync();
-          setShowFilters(!showFilters);
-        }}
+        filters={() => setShowFilters(!showFilters)}
         expanded={showFilters}
         hasActiveFilters={hasDrawerFilters || activeFilterLabels.length > 0}
       />
@@ -286,10 +374,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityState={{ selected: unreadOnly }}
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setUnreadOnly((v) => !v);
-          }}
+          onPress={() => setUnreadOnly((v) => !v)}
           style={[ui.chip, unreadOnly && ui.chipActive]}
         >
           <Text numberOfLines={1} style={[ui.chipText, unreadOnly && ui.chipTextActive]}>
@@ -297,11 +382,45 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           </Text>
         </PressableFeedback>
 
+        {trendingClusters.length > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ selected: trendingOnly }}
+            onPress={() => setTrendingOnly((v) => !v)}
+            style={[ui.chip, trendingOnly && styles.watchChipActive]}
+          >
+            <View style={styles.chipInner}>
+              <Flame
+                size={12}
+                color={trendingOnly ? ink.amber : ink.secondary}
+                strokeWidth={1.9}
+              />
+              <Text
+                numberOfLines={1}
+                style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
+              >
+                Trending ({trendingClusters.length})
+              </Text>
+            </View>
+          </PressableFeedback>
+        )}
+
+        {trendingClusters.length > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            onPress={() => setShowRadar((v) => !v)}
+            style={[ui.chip, showRadar && ui.chipActive]}
+          >
+            <Text numberOfLines={1} style={[ui.chipText, showRadar && ui.chipTextActive]}>
+              {showRadar ? 'Hide radar' : 'Radar'}
+            </Text>
+          </PressableFeedback>
+        )}
+
         <PressableFeedback
           accessibilityRole="button"
           accessibilityState={{ selected: watchlistOnly }}
           onPress={() => {
-            void Haptics.selectionAsync();
             if (!watchlist.length) {
               setShowWatchlist(true);
             } else {
@@ -327,10 +446,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
         <PressableFeedback
           accessibilityRole="button"
-          onPress={() => {
-            void Haptics.selectionAsync();
-            setShowWatchlist((v) => !v);
-          }}
+          onPress={() => setShowWatchlist((v) => !v)}
           style={[ui.chip, showWatchlist && ui.chipActive]}
         >
           <Text numberOfLines={1} style={[ui.chipText, showWatchlist && ui.chipTextActive]}>
@@ -341,10 +457,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         {unreadCount > 0 && (
           <PressableFeedback
             accessibilityRole="button"
-            onPress={() => {
-              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-              markAllRead(items.map((s) => s.id));
-            }}
+            onPress={() => markAllRead(items.map((s) => s.id))}
             style={ui.chip}
           >
             <View style={styles.chipInner}>
@@ -356,6 +469,33 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           </PressableFeedback>
         )}
       </ScrollView>
+
+      {showRadar && trendingClusters.length > 0 && (
+        <View style={[ui.panel, styles.controls]}>
+          <View style={styles.statusStart}>
+            <Flame size={15} color={ink.amber} strokeWidth={2} />
+            <Text style={ui.label}>Trending Radar · Multi-source stories</Text>
+          </View>
+          {trendingClusters.slice(0, 5).map((cluster) => (
+            <PressableFeedback
+              key={cluster.id}
+              accessibilityRole="button"
+              onPress={() => {
+                set('query', cluster.headline.split(/\s+/).slice(0, 3).join(' '));
+                setShowRadar(false);
+              }}
+              style={styles.radarRow}
+            >
+              <Text numberOfLines={2} style={styles.radarHeadline}>
+                {cluster.headline}
+              </Text>
+              <Text numberOfLines={1} style={styles.radarSources}>
+                {cluster.sources.length} sources: {cluster.sources.join(' · ')}
+              </Text>
+            </PressableFeedback>
+          ))}
+        </View>
+      )}
 
       {showWatchlist && (
         <View style={[ui.panel, styles.controls]}>
@@ -594,7 +734,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           <CircleAlert size={14} color={ink.quiet} strokeWidth={1.8} />
           <Text style={[ui.small, { flex: 1 }]}>
             {errors === 1 ? '1 feed is unavailable.' : `${errors} feeds are unavailable.`}{' '}
-            {active ? 'Other sources are still shown.' : 'Check your connection and refresh.'}
+            {active ? 'Other sources are still shown.' : 'Pull down to refresh.'}
           </Text>
         </View>
       )}
@@ -620,6 +760,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
+      <CosmicBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -627,7 +768,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
-          renderItem={({ item, index }) => <NewsCard story={item} featured={index === 0} />}
+          renderItem={({ item, index }) => (
+            <NewsCard
+              story={item}
+              featured={index === 0}
+              trendingSources={trendingMap.get(item.id) ?? 0}
+            />
+          )}
           ListHeaderComponent={sections}
           contentContainerStyle={ui.frame}
           keyboardShouldPersistTaps="handled"
@@ -688,6 +835,88 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: ink.secondary,
+  },
+  briefingCard: {
+    marginBottom: 12,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+    gap: 10,
+  },
+  briefingHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  briefingTitle: {
+    color: ink.accent,
+    fontSize: 12.5,
+    fontWeight: '800',
+    letterSpacing: 0.2,
+  },
+  briefingMetrics: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  briefingStat: {
+    flex: 1,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
+    borderRadius: 12,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.line,
+    alignItems: 'center',
+    gap: 2,
+  },
+  briefingNum: {
+    color: ink.text,
+    fontSize: 16,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  briefingLabel: {
+    color: ink.quiet,
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
+  briefingHighlight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 11,
+    backgroundColor: ink.amberSoft,
+    borderWidth: 1,
+    borderColor: ink.amberBorder,
+  },
+  briefingHighlightText: {
+    flex: 1,
+    color: ink.amber,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  radarRow: {
+    padding: 11,
+    borderRadius: 12,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 4,
+  },
+  radarHeadline: {
+    color: ink.text,
+    fontSize: 13.5,
+    fontWeight: '700',
+    lineHeight: 18.5,
+  },
+  radarSources: {
+    color: ink.amber,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   researchScroll: {
     marginTop: 8,
