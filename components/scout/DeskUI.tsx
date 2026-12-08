@@ -29,14 +29,20 @@ export async function openLink(url: string) {
   const safe = httpUrl(url);
   if (!safe) throw new Error('This link is not valid.');
   const target = new URL(safe);
+  const scheme = target.protocol;
+  const host = target.hostname;
   if (
+    (scheme !== 'https:' && scheme !== 'http:') ||
     target.port ||
-    !trustedHosts.some((host) => target.hostname === host || target.hostname.endsWith(`.${host}`))
+    target.username ||
+    target.password ||
+    !trustedHosts.some((allowed) => host === allowed || host.endsWith(`.${allowed}`))
   ) {
     throw new Error('This link is outside the supported publisher sites.');
   }
+  const verifiedUrl = `${scheme}//${host}${target.pathname}${target.search}${target.hash}`;
   try {
-    await Linking.openURL(target.href);
+    await Linking.openURL(verifiedUrl);
   } catch {
     throw new Error('Could not open this link.');
   }
