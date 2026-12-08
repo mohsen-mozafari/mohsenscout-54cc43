@@ -212,3 +212,12 @@ void test('YouTube web iframe sandbox keeps scripts but not same-origin access',
   assert.ok(tokens.includes('allow-scripts'), 'YouTube playback scripts must remain enabled');
   assert.ok(!tokens.includes('allow-same-origin'), 'YouTube iframe must not retain same-origin access');
 });
+
+// Regression: release builds must compile only the target device ABI, not every Android ABI.
+void test('Android release script builds only the arm64-v8a native architecture', async () => {
+  const script = await readFile(new URL('../scripts/android-release.sh', import.meta.url), 'utf8');
+  assert.match(
+    script,
+    /\.\/gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a/,
+  );
+});

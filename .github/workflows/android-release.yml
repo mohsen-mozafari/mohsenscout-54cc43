@@ -103,7 +103,7 @@ jobs:
           echo "SCOUT_SIGNING_KEYSTORE=$keystore" >> "$GITHUB_ENV"
           echo "Release keystore and certificate fingerprint verified."
 
-      - name: Build, align, sign and verify the Release APK
+      - name: Build, align, sign and verify the ARM64 Release APK
         shell: bash
         env:
           SCOUT_SIGNING_ALIAS: ${{ secrets.SCOUT_SIGNING_ALIAS }}
@@ -130,6 +130,12 @@ jobs:
           grep -Fq "versionCode='1'" <<< "$package_info"
           grep -Fq "versionName='1.0.0'" <<< "$package_info"
 
+          apk_abis="$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 { print $2 }' | sort -u)"
+          if [[ "$apk_abis" != "arm64-v8a" ]]; then
+            echo "::error::Expected an ARM64-only APK; found ABI directories: ${apk_abis:-none}"
+            exit 1
+          fi
+
           "$ANDROID_SDK_ROOT/build-tools/37.0.0/apksigner" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apk-signature.txt"
           grep -Fq "f0907312e5e874dd69c6d142b7160dd2ffac739e332203929776a0feb485f24a" "$RUNNER_TEMP/apk-signature.txt"
 
@@ -138,7 +144,7 @@ jobs:
             echo "- Source commit: $GITHUB_SHA"
             echo "- Package: me.bilt.mohsenscout.standalone"
             echo "- Version: 1.0.0 (versionCode 1)"
-            echo "- Build: signed Release APK only"
+            echo "- Build: signed ARM64 Release APK only"
             echo "- SHA-256:"
             echo '  ```'
             sha256sum "$apk"
