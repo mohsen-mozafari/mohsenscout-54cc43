@@ -36,7 +36,7 @@ On Android, go to **Library → Offline Persian Translation** and select **Downl
 
 ## Signed Android APK
 
-The default application ID is `me.bilt.mohsenscout`; the initial version is `1.0.0` with Android `versionCode` 1. Increase `versionCode` in `app.config.ts` for each subsequent standalone release and set the version through Bilt or the config. The same application ID does **not** guarantee upgrade compatibility. Before release, use the previous APK and `apksigner verify --print-certs` to compare certificate SHA-256 digests, and set a version code above the old release. For Google Play, compare against the Play **app signing** certificate, not just its upload certificate. Different certificates under the same application ID cannot be installed side by side or used to upgrade; keep the same signing certificate or choose a new application ID for a separate install. Do not publish a keystore, password, account token or signing credential.
+This project is an independent standalone application with no link to any previous MOHSEN SCOUT repository or release. The default application ID is `me.bilt.mohsenscout.standalone`; the initial version is `1.0.0` with Android `versionCode` 1. Increase `versionCode` in `app.config.ts` for each subsequent release and set the version through Bilt or the config. Do not publish a keystore, password, account token or signing credential.
 
 On a machine with the Android build toolchain, set `ANDROID_SDK_ROOT`, `ANDROID_BUILD_TOOLS`, `SCOUT_SIGNING_KEYSTORE` (absolute local path), `SCOUT_SIGNING_ALIAS`, `SCOUT_STORE_PASSWORD` and `SCOUT_KEY_PASSWORD` from your environment or local secret store. From a clean release checkout:
 

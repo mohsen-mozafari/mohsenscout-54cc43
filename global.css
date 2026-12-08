@@ -53,14 +53,14 @@
       --focus: var(--accent);
     }
     @variant dark {
-      --background: oklch(0.149 0.016 262);
-      --foreground: oklch(0.97 0.013 253);
-      --surface: oklch(0.193 0.027 260);
+      --background: oklch(0.13 0.018 262);
+      --foreground: oklch(0.97 0.012 253);
+      --surface: oklch(0.185 0.028 260);
       --surface-foreground: var(--foreground);
-      --accent: oklch(0.84 0.105 210);
-      --accent-foreground: oklch(0.18 0.024 226);
-      --muted: oklch(0.78 0.039 258);
-      --border: oklch(0.31 0.04 259);
+      --accent: oklch(0.86 0.105 208);
+      --accent-foreground: oklch(0.17 0.025 226);
+      --muted: oklch(0.76 0.04 258);
+      --border: oklch(0.29 0.036 259);
       --focus: var(--accent);
     }
   }

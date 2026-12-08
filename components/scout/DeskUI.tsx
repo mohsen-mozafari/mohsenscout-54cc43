@@ -1,5 +1,6 @@
 import { Button, Input, PressableFeedback, Spinner } from 'heroui-native';
 import { Image } from 'expo-image';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   AlertCircle,
   Radar,
@@ -10,21 +11,11 @@ import {
 } from 'lucide-react-native';
 import { useState, type ReactNode } from 'react';
 import { Linking, StyleSheet, Text, View } from 'react-native';
-import * as Haptics from 'expo-haptics';
 import { ink } from '@/lib/scout/theme';
 import { httpUrl } from '@/lib/scout/feed';
 import { sources } from '@/lib/scout/sources';
 import { URL } from '@/lib/scout/urls';
 
-export const selection = () => {
-  void Haptics.selectionAsync();
-};
-export const success = () => {
-  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-};
-export const failure = () => {
-  void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-};
 const trustedHosts = [
   ...new Set(
     Object.values(sources)
@@ -32,6 +23,7 @@ const trustedHosts = [
       .map(({ site }) => new URL(site).hostname.replace(/^www\./, '')),
   ),
 ];
+
 export async function openLink(url: string) {
   const safe = httpUrl(url);
   if (!safe) throw new Error('This link is not valid.');
@@ -48,6 +40,20 @@ export async function openLink(url: string) {
     throw new Error('Could not open this link.');
   }
 }
+
+export function ScreenBackdrop() {
+  return (
+    <LinearGradient
+      pointerEvents="none"
+      colors={[ink.bgGlow, ink.bg, ink.bg]}
+      locations={[0, 0.36, 1]}
+      start={{ x: 0.5, y: 0 }}
+      end={{ x: 0.5, y: 1 }}
+      style={StyleSheet.absoluteFill}
+    />
+  );
+}
+
 export function DeskHeader({
   title,
   refresh,
@@ -62,7 +68,7 @@ export function DeskHeader({
       <View style={ui.topline}>
         <View style={ui.brand}>
           <View style={ui.mark}>
-            <Radar size={20} color={ink.accent} strokeWidth={1.75} />
+            <Radar size={18} color={ink.accent} strokeWidth={1.85} />
           </View>
           <Text style={ui.wordmark}>
             MOHSEN <Text style={{ color: ink.accent }}>SCOUT</Text>
@@ -81,7 +87,7 @@ export function DeskHeader({
             {busy ? (
               <Spinner size="sm" color={ink.accent} />
             ) : (
-              <RefreshCw size={17} color={ink.accent} strokeWidth={1.75} />
+              <RefreshCw size={16} color={ink.accent} strokeWidth={1.85} />
             )}
           </Button>
         )}
@@ -92,6 +98,7 @@ export function DeskHeader({
     </View>
   );
 }
+
 export function SearchBar({
   value,
   onChange,
@@ -110,7 +117,7 @@ export function SearchBar({
   return (
     <View style={ui.searchRow}>
       <View style={ui.searchBox}>
-        <Search size={18} strokeWidth={1.75} color={ink.quiet} />
+        <Search size={17} strokeWidth={1.8} color={ink.quiet} />
         <Input
           aria-label={placeholder}
           value={value}
@@ -130,15 +137,17 @@ export function SearchBar({
           onPress={filters}
           accessibilityLabel="Filters"
           accessibilityState={{ expanded }}
-          style={[ui.filterButton, expanded ? { borderColor: ink.accent } : null]}
+          style={[ui.filterButton, expanded ? ui.filterButtonActive : null]}
         >
-          <SlidersHorizontal size={19} color={ink.accent} strokeWidth={1.75} />
+          <SlidersHorizontal size={18} color={ink.accent} strokeWidth={1.8} />
         </Button>
       )}
     </View>
   );
 }
+
 export type Choice<T> = { label: string; value: T };
+
 export function Choices<T extends string | number>({
   label,
   choices,
@@ -154,31 +163,29 @@ export function Choices<T extends string | number>({
     <View style={ui.choicesGroup}>
       {label && <Text style={ui.label}>{label}</Text>}
       <View style={ui.wrap}>
-        {choices.map((option) => (
-          <PressableFeedback
-            key={option.value}
-            onPress={() => {
-              if (option.value !== value) {
-                selection();
-                onChange(option.value);
-              }
-            }}
-            accessibilityRole="button"
-            accessibilityState={{ selected: option.value === value }}
-            style={[ui.chip, option.value === value ? ui.chipActive : null]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[ui.chipText, option.value === value ? { color: ink.accent } : null]}
+        {choices.map((option) => {
+          const active = option.value === value;
+          return (
+            <PressableFeedback
+              key={option.value}
+              onPress={() => {
+                if (!active) onChange(option.value);
+              }}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active }}
+              style={[ui.chip, active ? ui.chipActive : null]}
             >
-              {option.label}
-            </Text>
-          </PressableFeedback>
-        ))}
+              <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
+                {option.label}
+              </Text>
+            </PressableFeedback>
+          );
+        })}
       </View>
     </View>
   );
 }
+
 export function Empty({
   text,
   action,
@@ -193,12 +200,13 @@ export function Empty({
   const Icon = error ? AlertCircle : Telescope;
   return (
     <View style={ui.empty}>
-      <Icon size={24} strokeWidth={1.75} color={error ? ink.danger : ink.accent} />
+      <Icon size={24} strokeWidth={1.8} color={error ? ink.danger : ink.accent} />
       <Text style={ui.emptyText}>{text}</Text>
       {action && <Action title={action} onPress={onPress} />}
     </View>
   );
 }
+
 export function ErrorText({ children }: { children: ReactNode }) {
   return (
     <Text accessibilityRole="alert" style={ui.error}>
@@ -206,6 +214,7 @@ export function ErrorText({ children }: { children: ReactNode }) {
     </Text>
   );
 }
+
 export function Action({
   title,
   onPress,
@@ -236,21 +245,30 @@ export function Action({
     </Button>
   );
 }
+
 export function StoryImage({ uri, featured = false }: { uri?: string; featured?: boolean }) {
   const [broken, setBroken] = useState('');
   if (!uri || broken === uri) return null;
   return (
-    <Image
-      source={{ uri }}
-      cachePolicy="memory-disk"
-      recyclingKey={uri}
-      onError={() => setBroken(uri)}
-      contentFit="cover"
-      contentPosition={featured ? { top: '47%', left: '50%' } : 'center'}
-      style={{ width: '100%', height: featured ? 232 : 170, backgroundColor: ink.raised }}
-    />
+    <View style={{ position: 'relative' }}>
+      <Image
+        source={{ uri }}
+        cachePolicy="memory-disk"
+        recyclingKey={uri}
+        onError={() => setBroken(uri)}
+        contentFit="cover"
+        contentPosition={featured ? { top: '47%', left: '50%' } : 'center'}
+        style={{ width: '100%', height: featured ? 228 : 172, backgroundColor: ink.raised }}
+      />
+      <LinearGradient
+        pointerEvents="none"
+        colors={['transparent', 'rgba(14, 21, 36, 0.85)']}
+        style={ui.imageFade}
+      />
+    </View>
   );
 }
+
 export function prettyDate(date: number | null | undefined) {
   return date && Number.isFinite(date)
     ? new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(
@@ -258,54 +276,61 @@ export function prettyDate(date: number | null | undefined) {
       )
     : 'Date unavailable';
 }
+
 export const ui = StyleSheet.create({
   root: { flex: 1, backgroundColor: ink.bg },
   frame: {
     width: '100%',
     maxWidth: 740,
     alignSelf: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 28,
+    paddingHorizontal: 18,
+    paddingBottom: 112,
   },
-  header: { gap: 19, paddingTop: 18, paddingBottom: 17 },
+  header: { gap: 14, paddingTop: 14, paddingBottom: 16 },
   topline: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    minHeight: 42,
+    minHeight: 40,
   },
   brand: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   mark: {
-    width: 36,
-    height: 36,
-    borderRadius: 11,
-    borderColor: '#2b5267',
+    width: 34,
+    height: 34,
+    borderRadius: 12,
+    borderColor: ink.accentBorder,
     borderWidth: 1,
-    backgroundColor: '#10212e',
+    backgroundColor: ink.accentSoft,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  wordmark: { fontSize: 13, letterSpacing: 1.5, color: ink.text, fontWeight: '800' },
-  title: { fontSize: 38, letterSpacing: -1.6, lineHeight: 45, color: ink.text, fontWeight: '800' },
+  wordmark: { fontSize: 12, letterSpacing: 1.6, color: ink.text, fontWeight: '800' },
+  title: {
+    fontSize: 34,
+    letterSpacing: -1.1,
+    lineHeight: 40,
+    color: ink.text,
+    fontWeight: '800',
+  },
   icon: {
     width: 40,
     height: 40,
-    borderRadius: 12,
-    backgroundColor: ink.panel,
-    borderColor: ink.line,
+    borderRadius: 999,
+    backgroundColor: ink.glass,
+    borderColor: ink.lineStrong,
     borderWidth: 1,
   },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: 13 },
+  searchRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
   searchBox: {
     flex: 1,
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 13,
-    gap: 5,
-    backgroundColor: ink.panel,
-    borderRadius: 13,
-    borderColor: ink.line,
+    paddingLeft: 14,
+    gap: 6,
+    backgroundColor: ink.glass,
+    borderRadius: 18,
+    borderColor: ink.lineStrong,
     borderWidth: 1,
   },
   input: {
@@ -316,62 +341,79 @@ export const ui = StyleSheet.create({
     borderWidth: 0,
     fontSize: 14,
     minHeight: 46,
-    paddingHorizontal: 7,
+    paddingHorizontal: 6,
   },
   filterButton: {
     width: 48,
     height: 48,
-    borderRadius: 13,
-    backgroundColor: ink.panel,
-    borderColor: ink.line,
+    borderRadius: 18,
+    backgroundColor: ink.glass,
+    borderColor: ink.lineStrong,
     borderWidth: 1,
   },
-  choicesGroup: { gap: 7 },
-  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, alignItems: 'center' },
+  filterButtonActive: {
+    borderColor: ink.accentBorder,
+    backgroundColor: ink.accentSoft,
+  },
+  choicesGroup: { gap: 8 },
+  wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   chip: {
-    paddingHorizontal: 13,
+    paddingHorizontal: 14,
     paddingVertical: 8,
-    minHeight: 35,
+    minHeight: 36,
     justifyContent: 'center',
     borderColor: ink.line,
     borderWidth: 1,
-    borderRadius: 9,
-    backgroundColor: ink.panel,
+    borderRadius: 999,
+    backgroundColor: ink.glass,
   },
-  chipActive: { borderColor: '#34617b', backgroundColor: '#13283a' },
+  chipActive: { borderColor: ink.accentBorder, backgroundColor: ink.accentSoft },
   chipText: { fontSize: 12, color: ink.secondary, fontWeight: '600' },
+  chipTextActive: { color: ink.accent, fontWeight: '700' },
   label: { fontSize: 13, fontWeight: '700', color: ink.text },
   panel: {
     backgroundColor: ink.panel,
     borderColor: ink.line,
     borderWidth: 1,
-    borderRadius: 16,
-    padding: 15,
-    gap: 13,
+    borderRadius: 24,
+    padding: 18,
+    gap: 14,
   },
   empty: {
     borderWidth: 1,
     borderColor: ink.line,
-    borderRadius: 16,
+    borderRadius: 24,
     backgroundColor: ink.panel,
-    padding: 24,
+    padding: 28,
     gap: 12,
     alignItems: 'center',
   },
-  emptyText: { fontSize: 14, color: ink.secondary, textAlign: 'center' },
+  emptyText: { fontSize: 14, color: ink.secondary, textAlign: 'center', lineHeight: 20 },
   action: {
-    backgroundColor: ink.raised,
-    borderColor: ink.line,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: ink.lineStrong,
     borderWidth: 1,
-    borderRadius: 9,
-    minHeight: 37,
-    paddingHorizontal: 10,
+    borderRadius: 999,
+    minHeight: 36,
+    paddingHorizontal: 13,
   },
   actionLabel: { fontSize: 12, fontWeight: '700' },
-  primary: { backgroundColor: ink.accent, borderRadius: 10, minHeight: 39, paddingHorizontal: 14 },
+  primary: {
+    backgroundColor: ink.accent,
+    borderRadius: 999,
+    minHeight: 38,
+    paddingHorizontal: 16,
+  },
+  imageFade: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: 44,
+  },
   error: { color: ink.danger, fontSize: 13, lineHeight: 19 },
   small: { color: ink.secondary, fontSize: 12, lineHeight: 17 },
   text: { color: ink.secondary, fontSize: 14, lineHeight: 21 },
-  heading: { color: ink.text, fontSize: 21, fontWeight: '700', letterSpacing: -0.35 },
+  heading: { color: ink.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },
   divider: { height: 1, backgroundColor: ink.line },
 });

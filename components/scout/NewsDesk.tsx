@@ -7,7 +7,7 @@ import {
   Globe2,
   Radio,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
@@ -22,10 +22,9 @@ import {
   DeskHeader,
   Empty,
   ErrorText,
-  failure,
   openLink,
+  ScreenBackdrop,
   SearchBar,
-  selection,
   ui,
 } from './DeskUI';
 import { NewsCard } from './NewsCard';
@@ -49,6 +48,7 @@ const kinds = [
   { label: 'Official', value: 'official' },
   { label: 'Independent Media', value: 'independent' },
 ];
+
 const latestTime = (time: number) =>
   new Intl.DateTimeFormat('en', {
     month: 'short',
@@ -56,6 +56,7 @@ const latestTime = (time: number) =>
     hour: 'numeric',
     minute: '2-digit',
   }).format(time);
+
 export function NewsDesk({ desk }: { desk: Desk }) {
   const isSpace = desk === 'space';
   const state = useNews((s) => s[desk]);
@@ -65,19 +66,23 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const [showFilters, setShowFilters] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [linkError, setLinkError] = useState('');
+
   useFocusEffect(
     useCallback(() => {
       void refresh(desk);
       void loadSaved();
     }, [desk, refresh, loadSaved]),
   );
+
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
     setFilters((f) => ({ ...f, [key]: value }));
+
   const items = useMemo(() => {
     const topic = topics[filters.topic];
     const list = !state.items.length && isSpace ? [webbArchive] : state.items;
     return list.filter((story) => matches(story, filters, topic));
   }, [filters, state.items, isSpace]);
+
   const availability = sources[desk].filter((source) => source.feed);
   const errors = availability.filter((source) => !!state.snapshots[source.name]?.problem).length;
   const active = availability.filter(
@@ -90,9 +95,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     filters.publisher ||
     filters.topic
   );
-  useEffect(() => {
-    if ((!state.pending && errors > 0 && !active) || state.storageError) failure();
-  }, [state.pending, errors, active, state.storageError]);
+
+  const dotColor = state.pending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
+
   const sections = (
     <>
       <DeskHeader
@@ -104,10 +109,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         value={filters.query}
         onChange={(value) => set('query', value)}
         placeholder={isSpace ? 'Search space news' : 'Search YouTube news'}
-        filters={() => {
-          selection();
-          setShowFilters(!showFilters);
-        }}
+        filters={() => setShowFilters(!showFilters)}
         expanded={showFilters}
       />
       <Choices
@@ -149,17 +151,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       <PressableFeedback
         accessibilityRole="button"
         accessibilityState={{ expanded: showSources }}
-        onPress={() => {
-          selection();
-          setShowSources(!showSources);
-        }}
+        onPress={() => setShowSources(!showSources)}
         style={styles.status}
       >
         <View style={styles.statusStart}>
-          <Activity size={16} strokeWidth={1.75} color={ink.accent} />
+          <Activity size={16} strokeWidth={1.8} color={ink.accent} />
           <Text style={styles.statusLabel}>Source status</Text>
         </View>
         <View style={styles.statusEnd}>
+          <View style={[styles.dot, { backgroundColor: dotColor }]} />
           <Text numberOfLines={1} style={ui.small}>
             {state.pending
               ? 'Updating…'
@@ -169,11 +169,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   ? 'Feeds unavailable'
                   : 'Not synced'}
           </Text>
-          <ChevronDown size={15} strokeWidth={1.75} color={ink.quiet} />
+          <ChevronDown size={15} strokeWidth={1.8} color={ink.quiet} />
         </View>
       </PressableFeedback>
       {showSources && (
-        <View style={ui.panel}>
+        <View style={[ui.panel, { marginTop: 10 }]}>
           {sources[desk].map((source) => (
             <View key={source.name} style={styles.sourceRow}>
               <View style={{ flex: 1, gap: 2 }}>
@@ -190,15 +190,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 variant="secondary"
                 size="sm"
                 isIconOnly
+                style={styles.sourceOpen}
                 onPress={() => {
                   setLinkError('');
                   void openLink(source.site).catch(() => {
                     setLinkError('Could not open this source.');
-                    failure();
                   });
                 }}
               >
-                <ArrowUpRight size={17} strokeWidth={1.75} color={ink.accent} />
+                <ArrowUpRight size={16} strokeWidth={1.8} color={ink.accent} />
               </Button>
             </View>
           ))}
@@ -208,7 +208,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       {state.storageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
       {!state.pending && errors > 0 && (
         <View style={styles.notice}>
-          <CircleAlert size={14} color={ink.quiet} strokeWidth={1.75} />
+          <CircleAlert size={14} color={ink.quiet} strokeWidth={1.8} />
           <Text style={[ui.small, { flex: 1 }]}>
             {errors === 1 ? '1 feed is unavailable.' : `${errors} feeds are unavailable.`}{' '}
             {active ? 'Other sources are still shown.' : 'Check your connection and refresh.'}
@@ -218,9 +218,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       <View style={styles.section}>
         <View style={styles.statusStart}>
           {items[0]?.archive ? (
-            <Globe2 size={17} strokeWidth={1.75} color={ink.accent} />
+            <Globe2 size={17} strokeWidth={1.8} color={ink.accent} />
           ) : (
-            <Radio size={17} strokeWidth={1.75} color={ink.accent} />
+            <Radio size={17} strokeWidth={1.8} color={ink.accent} />
           )}
           <Text style={ui.heading}>
             {items[0]?.archive ? 'From the archive' : 'Latest stories'}
@@ -234,8 +234,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       </View>
     </>
   );
+
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
+      <ScreenBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -249,11 +251,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           keyboardShouldPersistTaps="handled"
           initialNumToRender={5}
           windowSize={7}
-          ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
+          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListEmptyComponent={
             state.pending || !state.hydrated ? (
               <View style={styles.skeleton}>
-                <Skeleton className="h-40 w-full rounded-2xl" />
+                <Skeleton className="h-44 w-full rounded-3xl" />
                 <Skeleton className="h-6 w-4/5 rounded-md" />
                 <Skeleton className="h-4 w-2/3 rounded-md" />
               </View>
@@ -277,6 +279,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     </SafeAreaView>
   );
 }
+
 const styles = StyleSheet.create({
   controls: { marginTop: 12 },
   status: {
@@ -285,26 +288,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingHorizontal: 12,
-    minHeight: 44,
+    paddingHorizontal: 15,
+    minHeight: 46,
     borderWidth: 1,
     borderColor: ink.line,
-    borderRadius: 12,
-    backgroundColor: ink.panel,
+    borderRadius: 18,
+    backgroundColor: ink.glass,
   },
   statusStart: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  statusEnd: { flexDirection: 'row', gap: 6, alignItems: 'center', flexShrink: 1 },
+  statusEnd: { flexDirection: 'row', gap: 7, alignItems: 'center', flexShrink: 1 },
+  dot: { width: 7, height: 7, borderRadius: 999 },
   statusLabel: { fontSize: 13, color: ink.text, fontWeight: '600' },
-  notice: { flexDirection: 'row', gap: 7, alignItems: 'center', marginTop: 9 },
+  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sourceOpen: {
+    borderRadius: 999,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
+  notice: {
+    flexDirection: 'row',
+    gap: 7,
+    alignItems: 'center',
+    marginTop: 10,
+    paddingHorizontal: 4,
+  },
   section: {
     marginTop: 22,
-    marginBottom: 11,
+    marginBottom: 12,
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
+    alignItems: 'center',
     gap: 8,
   },
-  time: { fontSize: 11, color: ink.secondary, textAlign: 'right', flexShrink: 1 },
-  sourceRow: { flexDirection: 'row', gap: 12, alignItems: 'center' },
-  skeleton: { gap: 13, paddingBottom: 12 },
+  time: { fontSize: 12, color: ink.quiet, textAlign: 'right', flexShrink: 1 },
+  skeleton: { gap: 12, marginTop: 10 },
 });

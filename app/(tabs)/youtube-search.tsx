@@ -10,9 +10,8 @@ import {
   DeskHeader,
   Empty,
   ErrorText,
-  failure,
+  ScreenBackdrop,
   SearchBar,
-  selection,
   ui,
 } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
@@ -46,10 +45,12 @@ const dates = [
   { label: 'Last 3 Months', value: 90 },
   { label: 'Last Year', value: 365 },
 ];
+
 export default function YouTubeSearch() {
   const revision = useConnection((s) => s.revision);
   return <SearchScreen key={revision} />;
 }
+
 function SearchScreen() {
   const router = useRouter();
   const configured = useConnection((s) => s.configured);
@@ -66,12 +67,12 @@ function SearchScreen() {
   const [checking, setChecking] = useState(true);
   const active = useRef<AbortController | null>(null);
   const submitted = useRef<{ query: string; options: Options; date: number } | null>(null);
+
   useFocusEffect(
     useCallback(() => {
       void init()
         .catch(() => {
           setError('Could not read the saved key. Check Library.');
-          failure();
         })
         .finally(() => setChecking(false));
       return () => {
@@ -81,17 +82,16 @@ function SearchScreen() {
       };
     }, [init]),
   );
+
   const run = async (more = false) => {
     if (active.current) return;
     const term = query.trim();
     if (!term && !more) {
       setError('Enter a search term.');
-      failure();
       return;
     }
     if (!configured) {
       setError('Add a YouTube API key in Library first.');
-      failure();
       return;
     }
     const params = more ? submitted.current : { query: term, options, date: Date.now() };
@@ -112,14 +112,12 @@ function SearchScreen() {
       } catch {
         if (!controller.signal.aborted) {
           setError('Could not read the saved key. Check Library.');
-          failure();
         }
         return;
       }
       if (!key) {
         if (!controller.signal.aborted) {
           setError('Add a YouTube API key in Library first.');
-          failure();
         }
         return;
       }
@@ -145,7 +143,6 @@ function SearchScreen() {
       if (!controller.signal.aborted) {
         if (invalidKey(issue)) mark('Invalid');
         setError(apiProblem(issue));
-        failure();
       }
     } finally {
       if (active.current === controller) {
@@ -154,10 +151,13 @@ function SearchScreen() {
       }
     }
   };
+
   const set = <K extends keyof Options>(field: K, value: Options[K]) =>
     setOptions((old) => ({ ...old, [field]: value }));
+
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
+      <ScreenBackdrop />
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={{ flex: 1 }}
@@ -168,7 +168,7 @@ function SearchScreen() {
           renderItem={({ item }) => <VideoCard video={item} />}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={ui.frame}
-          ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
+          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListHeaderComponent={
             <>
               <DeskHeader title="YouTube Search" />
@@ -177,14 +177,11 @@ function SearchScreen() {
                 onChange={setQuery}
                 placeholder="Search public videos"
                 submit={() => void run()}
-                filters={() => {
-                  selection();
-                  setFilters(!filters);
-                }}
+                filters={() => setFilters(!filters)}
                 expanded={filters}
               />
               {filters && (
-                <View style={[ui.panel, { marginBottom: 12 }]}>
+                <View style={[ui.panel, { marginBottom: 14 }]}>
                   <Choices
                     label="Sort by"
                     choices={orders}
@@ -217,16 +214,16 @@ function SearchScreen() {
                   onPress={() => void run()}
                   busy={busy}
                   primary
-                  icon={<Search color={ink.black} size={15} strokeWidth={1.75} />}
+                  icon={<Search color={ink.black} size={15} strokeWidth={1.85} />}
                 />
               </View>
               {!!error && (
-                <View style={{ marginTop: 13 }}>
+                <View style={{ marginTop: 14 }}>
                   <ErrorText>{error}</ErrorText>
                 </View>
               )}
               {items.length > 0 && (
-                <Text style={[ui.heading, { marginTop: 22, marginBottom: 10 }]}>Video results</Text>
+                <Text style={[ui.heading, { marginTop: 22, marginBottom: 12 }]}>Video results</Text>
               )}
             </>
           }
@@ -234,7 +231,7 @@ function SearchScreen() {
             <View style={{ marginTop: 18 }}>
               {busy || checking ? (
                 <View style={{ gap: 12 }}>
-                  <Skeleton className="h-40 w-full rounded-2xl" />
+                  <Skeleton className="h-44 w-full rounded-3xl" />
                   <Skeleton className="h-5 w-4/5 rounded-md" />
                 </View>
               ) : !configured ? (
@@ -268,7 +265,7 @@ function SearchScreen() {
           }
           ListFooterComponent={
             next ? (
-              <View style={{ marginTop: 13 }}>
+              <View style={{ marginTop: 14 }}>
                 <Action title="Load next page" busy={busy} onPress={() => void run(true)} />
               </View>
             ) : undefined

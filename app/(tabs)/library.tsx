@@ -12,10 +12,9 @@ import {
   DeskHeader,
   Empty,
   ErrorText,
-  failure,
   openLink,
   prettyDate,
-  success,
+  ScreenBackdrop,
   ui,
 } from '@/components/scout/DeskUI';
 import { NewsCard } from '@/components/scout/NewsCard';
@@ -28,24 +27,36 @@ import { ink } from '@/lib/scout/theme';
 function Panel({
   heading,
   icon,
+  badge,
   children,
 }: {
   heading: string;
   icon: ReactNode;
+  badge?: string;
   children: ReactNode;
 }) {
   return (
     <View style={ui.panel}>
-      <View style={styles.heading}>
-        {icon}
-        <Text accessibilityRole="header" style={[ui.heading, { flex: 1 }]}>
-          {heading}
-        </Text>
+      <View style={styles.panelHeader}>
+        <View style={styles.heading}>
+          {icon}
+          <Text accessibilityRole="header" style={[ui.heading, { flex: 1 }]}>
+            {heading}
+          </Text>
+        </View>
+        {!!badge && (
+          <View style={styles.statusPill}>
+            <Text accessibilityLiveRegion="polite" numberOfLines={1} style={styles.statusText}>
+              {badge}
+            </Text>
+          </View>
+        )}
       </View>
       {children}
     </View>
   );
 }
+
 export default function Library() {
   const router = useRouter();
   const { items, ready, error: savedError, load } = useSaved();
@@ -59,21 +70,22 @@ export default function Library() {
   const [keyError, setKeyError] = useState('');
   const [cacheState, setCacheState] = useState('');
   const [cacheBusy, setCacheBusy] = useState(false);
+  const [resourcesError, setResourcesError] = useState('');
+
   useFocusEffect(
     useCallback(() => {
       void load();
-      void check().then(() => {
-        if (useModel.getState().status === 'Error') failure();
-      });
+      void check();
       void initialize().catch(() => {
         setKeyError('Could not read the saved key.');
-        failure();
       });
     }, [load, check, initialize]),
   );
+
   const doDownload = (repair = false) => {
-    void download(repair).then(success).catch(failure);
+    void download(repair).catch(() => undefined);
   };
+
   const keyAction = async (action: 'save' | 'test' | 'remove') => {
     if (keyBusy) return;
     setKeyBusy(action);
@@ -82,40 +94,34 @@ export default function Library() {
       if (action === 'save') {
         if (!key.trim() || /\s/.test(key.trim())) {
           setKeyError('Enter a valid API key without spaces.');
-          failure();
           return;
         }
         await replace(key.trim());
         setKey('');
-        success();
       } else if (action === 'remove') {
         await remove();
         setKey('');
-        success();
       } else {
         const current = await getKey();
         if (!current) {
           setKeyError('Save a key first.');
-          failure();
           return;
         }
         try {
           await testKey(current);
           mark('Connected');
-          success();
         } catch (e) {
           if (invalidKey(e)) mark('Invalid');
           setKeyError(apiProblem(e));
-          failure();
         }
       }
     } catch {
       setKeyError('Could not access the saved API key. Try again.');
-      failure();
     } finally {
       setKeyBusy('');
     }
   };
+
   const clearCache = async () => {
     if (cacheBusy) return;
     setCacheBusy(true);
@@ -131,17 +137,16 @@ export default function Library() {
         await Image.clearMemoryCache();
       }
       setCacheState('Cache cleared.');
-      success();
     } catch {
       setCacheState('Could not clear all cached data. Try again.');
-      failure();
     } finally {
       setCacheBusy(false);
     }
   };
-  const [resourcesError, setResourcesError] = useState('');
+
   return (
     <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
+      <ScreenBackdrop />
       <KeyboardAvoidingView
         style={{ flex: 1 }}
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -156,12 +161,12 @@ export default function Library() {
           )}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={ui.frame}
-          ItemSeparatorComponent={() => <View style={{ height: 12 }} />}
+          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
           ListHeaderComponent={
             <>
               <DeskHeader title="Library" />
-              <View style={styles.heading}>
-                <Bookmark color={ink.accent} size={20} strokeWidth={1.75} />
+              <View style={styles.sectionTitle}>
+                <Bookmark color={ink.accent} size={19} strokeWidth={1.8} />
                 <Text style={ui.heading}>Saved Stories</Text>
               </View>
             </>
@@ -175,7 +180,7 @@ export default function Library() {
                 error
               />
             ) : !ready ? (
-              <Skeleton className="h-24 w-full rounded-2xl" />
+              <Skeleton className="h-28 w-full rounded-3xl" />
             ) : (
               <Empty
                 text="Stories you save will appear here."
@@ -188,11 +193,9 @@ export default function Library() {
             <View style={styles.sections}>
               <Panel
                 heading="Offline Persian Translation"
-                icon={<Languages color={ink.accent} size={19} strokeWidth={1.75} />}
+                badge={status}
+                icon={<Languages color={ink.accent} size={18} strokeWidth={1.8} />}
               >
-                <Text accessibilityLiveRegion="polite" style={styles.status}>
-                  {status}
-                </Text>
                 {status === 'Unavailable' ? (
                   <Text style={ui.text}>{problem}</Text>
                 ) : status === 'Error' ? (
@@ -219,11 +222,7 @@ export default function Library() {
                     )}
                     <Action
                       title="Check installation"
-                      onPress={() =>
-                        void check().then(() => {
-                          if (useModel.getState().status === 'Error') failure();
-                        })
-                      }
+                      onPress={() => void check()}
                       disabled={status === 'Downloading' || status === 'Checking'}
                     />
                     {(status === 'Ready' || status === 'Error') && (
@@ -234,7 +233,8 @@ export default function Library() {
               </Panel>
               <Panel
                 heading="API Connections"
-                icon={<KeyRound color={ink.accent} size={19} strokeWidth={1.75} />}
+                badge={connection}
+                icon={<KeyRound color={ink.accent} size={18} strokeWidth={1.8} />}
               >
                 <TextField>
                   <Label>
@@ -251,9 +251,6 @@ export default function Library() {
                     autoCapitalize="none"
                   />
                 </TextField>
-                <Text accessibilityLiveRegion="polite" style={styles.status}>
-                  {connection}
-                </Text>
                 {webSession && (
                   <Text style={ui.small}>
                     The browser keeps your key only until you close or reload the app.
@@ -286,7 +283,7 @@ export default function Library() {
               </Panel>
               <Panel
                 heading="App settings"
-                icon={<Database color={ink.accent} size={19} strokeWidth={1.75} />}
+                icon={<Database color={ink.accent} size={18} strokeWidth={1.8} />}
               >
                 <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.0'}</Text>
                 <Text style={ui.small}>
@@ -303,11 +300,10 @@ export default function Library() {
                   <Action title="Clear cache" onPress={() => void clearCache()} busy={cacheBusy} />
                   <Action
                     title="YouTube Help"
-                    icon={<ExternalLink color={ink.accent} size={15} strokeWidth={1.75} />}
+                    icon={<ExternalLink color={ink.accent} size={15} strokeWidth={1.8} />}
                     onPress={() =>
                       void openLink('https://support.google.com/youtube/').catch(() => {
                         setResourcesError('Could not open YouTube Help.');
-                        failure();
                       })
                     }
                   />
@@ -320,16 +316,35 @@ export default function Library() {
     </SafeAreaView>
   );
 }
+
 const styles = StyleSheet.create({
-  heading: { flexDirection: 'row', gap: 9, alignItems: 'center', marginBottom: 7 },
+  sectionTitle: { flexDirection: 'row', gap: 9, alignItems: 'center', marginBottom: 12 },
+  panelHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    flexWrap: 'wrap',
+  },
+  heading: { flexDirection: 'row', gap: 9, alignItems: 'center', flex: 1, minWidth: 160 },
+  statusPill: {
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  statusText: { color: ink.accent, fontWeight: '700', fontSize: 11 },
   sections: { gap: 14, marginTop: 18 },
-  status: { color: ink.accent, fontWeight: '700', fontSize: 13 },
   keyInput: {
     backgroundColor: ink.raised,
-    borderColor: ink.line,
+    borderColor: ink.lineStrong,
     borderWidth: 1,
+    borderRadius: 16,
     color: ink.text,
-    minHeight: 45,
+    minHeight: 46,
     marginTop: 6,
+    paddingHorizontal: 14,
   },
 });

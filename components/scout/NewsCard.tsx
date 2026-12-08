@@ -18,17 +18,7 @@ import {
   translationAvailable,
   type Translated,
 } from '@/lib/scout/translation';
-import {
-  Action,
-  ErrorText,
-  failure,
-  openLink,
-  prettyDate,
-  selection,
-  StoryImage,
-  success,
-  ui,
-} from './DeskUI';
+import { Action, ErrorText, openLink, prettyDate, StoryImage, ui } from './DeskUI';
 import { Link } from 'expo-router';
 
 export function NewsCard({
@@ -48,6 +38,7 @@ export function NewsCard({
   const [error, setError] = useState('');
   const saved = useSaved((state) => state.items.some((item) => item.id === story.id));
   const store = useSaved((state) => state.toggle);
+
   useEffect(() => {
     let live = true;
     void cachedTranslation(story)
@@ -59,18 +50,15 @@ export function NewsCard({
       live = false;
     };
   }, [story]);
-  const fail = (text: string) => {
-    setError(text);
-    failure();
-  };
+
   const source = (url: string) => {
     setError('');
-    void openLink(url).catch((e: Error) => fail(e.message));
+    void openLink(url).catch((e: Error) => setError(e.message));
   };
+
   const translate = async () => {
     setError('');
     if (persian || translated) {
-      selection();
       setPersian(!persian);
       return;
     }
@@ -80,30 +68,31 @@ export function NewsCard({
       const output = await translateStory(story);
       setTranslated(output);
       setPersian(true);
-      success();
     } catch (e) {
-      fail(e instanceof Error ? e.message : 'Could not translate this story.');
+      setError(e instanceof Error ? e.message : 'Could not translate this story.');
     } finally {
       setBusy(false);
     }
   };
+
   const save = async () => {
     if (saving) return;
     setSaving(true);
     setError('');
     try {
       await store(story);
-      success();
     } catch {
-      fail('Could not change saved stories. Try again.');
+      setError('Could not change saved stories. Try again.');
     } finally {
       setSaving(false);
     }
   };
+
   const current = persian && translated ? translated : story;
   const direction = persian ? styles.fa : styles.en;
   const display = (text: string) =>
     persian && Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
+
   return (
     <Card style={styles.card}>
       <StoryImage uri={story.image} featured={featured} />
@@ -116,13 +105,13 @@ export function NewsCard({
           >
             {story.source}
           </Text>
-          <View style={[styles.badge, !story.official && { backgroundColor: ink.raised }]}>
-            {story.official && <ShieldCheck size={13} color={ink.accent} strokeWidth={1.75} />}
+          <View style={[styles.badge, !story.official && styles.badgeIndependent]}>
+            {story.official && <ShieldCheck size={12} color={ink.accent} strokeWidth={1.85} />}
             <Text
               numberOfLines={1}
               style={[styles.badgeText, { color: story.official ? ink.accent : ink.secondary }]}
             >
-              {story.official ? 'Official' : 'Independent Publisher'}
+              {story.official ? 'Official' : 'Independent'}
             </Text>
           </View>
           <Text style={ui.small}>{prettyDate(story.date)}</Text>
@@ -162,10 +151,10 @@ export function NewsCard({
         {!!story.credit && expanded && <Text style={ui.small}>Image: {story.credit}</Text>}
         <View style={styles.actions}>
           <Action
-            title={persian ? 'Show Original' : translated ? 'Show Persian' : 'Translate to Persian'}
+            title={persian ? 'Show Original' : translated ? 'Show Persian' : 'Translate'}
             onPress={() => void translate()}
             busy={busy}
-            icon={<Languages size={15} color={ink.accent} strokeWidth={1.75} />}
+            icon={<Languages size={15} color={ink.accent} strokeWidth={1.8} />}
           />
           <Action
             title={library ? 'Remove' : saved ? 'Saved' : 'Save'}
@@ -173,24 +162,21 @@ export function NewsCard({
             busy={saving}
             icon={
               saved ? (
-                <BookmarkCheck size={15} color={ink.accent} strokeWidth={1.75} />
+                <BookmarkCheck size={15} color={ink.accent} strokeWidth={1.8} />
               ) : (
-                <Bookmark size={15} color={ink.secondary} strokeWidth={1.75} />
+                <Bookmark size={15} color={ink.secondary} strokeWidth={1.8} />
               )
             }
           />
           <Action
-            title="Open Source"
+            title="Source"
             onPress={() => source(story.url)}
-            icon={<ArrowUpRight size={15} color={ink.secondary} strokeWidth={1.75} />}
+            icon={<ArrowUpRight size={15} color={ink.secondary} strokeWidth={1.8} />}
           />
           <Action
-            title={expanded ? 'Hide details' : 'Read details'}
-            onPress={() => {
-              selection();
-              setExpanded(!expanded);
-            }}
-            icon={<ChevronDown size={15} color={ink.secondary} strokeWidth={1.75} />}
+            title={expanded ? 'Hide' : 'Details'}
+            onPress={() => setExpanded(!expanded)}
+            icon={<ChevronDown size={15} color={ink.secondary} strokeWidth={1.8} />}
           />
         </View>
         {!!error && (
@@ -207,32 +193,45 @@ export function NewsCard({
     </Card>
   );
 }
+
 const styles = StyleSheet.create({
   card: {
     backgroundColor: ink.panel,
     padding: 0,
     gap: 0,
-    borderRadius: 18,
+    borderRadius: 24,
     borderWidth: 1,
     borderColor: ink.line,
     overflow: 'hidden',
   },
-  body: { padding: 15, gap: 10 },
+  body: { padding: 18, gap: 11 },
   meta: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
   publisher: { fontSize: 12, fontWeight: '700', color: ink.accent },
   badge: {
-    backgroundColor: '#102b37',
-    borderRadius: 6,
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+    borderRadius: 999,
     flexDirection: 'row',
     gap: 4,
     alignItems: 'center',
-    paddingHorizontal: 6,
+    paddingHorizontal: 8,
     paddingVertical: 3,
   },
+  badgeIndependent: {
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    borderColor: ink.line,
+  },
   badgeText: { fontSize: 11, fontWeight: '700' },
-  title: { color: ink.text, fontSize: 20, lineHeight: 27, fontWeight: '700', letterSpacing: -0.35 },
-  featureTitle: { fontSize: 24, lineHeight: 30 },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 3 },
+  title: {
+    color: ink.text,
+    fontSize: 19,
+    lineHeight: 26,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  featureTitle: { fontSize: 22, lineHeight: 29 },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, marginTop: 4 },
   fa: {
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
