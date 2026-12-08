@@ -1,10 +1,11 @@
 import { useState } from 'react';
 import { Card, PressableFeedback } from 'heroui-native';
 import { ArrowUpRight, Play } from 'lucide-react-native';
-import { StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, StyleSheet, Text, View } from 'react-native';
 import { type Video } from '@/lib/scout/youtube';
+import { launchYouTube } from '@/lib/scout/youtube-links';
 import { ink } from '@/lib/scout/theme';
-import { Action, ErrorText, openLink, prettyDate, StoryImage, ui } from './DeskUI';
+import { Action, ErrorText, prettyDate, StoryImage, ui } from './DeskUI';
 
 export function VideoCard({ video, onPlay }: { video: Video; onPlay: (video: Video) => void }) {
   const [error, setError] = useState('');
@@ -58,9 +59,9 @@ export function VideoCard({ video, onPlay }: { video: Video; onPlay: (video: Vid
             icon={<ArrowUpRight size={15} color={ink.accent} strokeWidth={1.8} />}
             onPress={() => {
               setError('');
-              void openLink(`https://www.youtube.com/watch?v=${video.id}`).catch(() => {
-                setError('Could not open YouTube.');
-              });
+              void launchYouTube(video.id, (url) => Linking.openURL(url), Platform.OS === 'android').catch(
+                () => setError('Could not open YouTube. Open video details to copy the link.'),
+              );
             }}
           />
         </View>

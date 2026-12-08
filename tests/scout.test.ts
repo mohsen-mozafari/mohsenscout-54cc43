@@ -14,6 +14,8 @@ import {
   testKey,
 } from '../lib/scout/youtube';
 import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
+import { photoQuality, preferPhoto, shouldDismissPhoto } from '../lib/scout/photo-quality';
+import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '../lib/scout/youtube-links';
 
 const nasa = { name: 'NASA', official: true, site: 'https://example.test/' };
 const rss = `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel><item><title>Webb &amp; Hubble</title><link>https://example.test/story?ref=abc%20def&amp;utm_source=feed</link><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate><description><![CDATA[<p>A summary.</p>]]></description><content:encoded><![CDATA[<p>First paragraph.</p><p>Second paragraph.</p>]]></content:encoded><media:thumbnail url="https://example.test/photo.jpg"/></item><item><title>Missing content</title><link>/short</link><pubDate>Unknown</pubDate></item><item><title>Skip unsafe link</title><link>javascript:alert(1)</link></item></channel></rss>`;
@@ -200,20 +202,27 @@ void test('Android translation module declares its Gradle project version', asyn
   assert.match(gradle, /^version\s*=\s*['"]1\.0\.0['"]\s*$/m);
 });
 
-// Regression: a sandboxed third-party player must not receive same-origin privileges.
-void test('YouTube web iframe sandbox keeps scripts but not same-origin access', async () => {
-  const source = await readFile(
-    new URL('../components/scout/YouTubeEmbed.web.tsx', import.meta.url),
-    'utf8',
-  );
-  const sandbox = source.match(/sandbox:\s*['"]([^'"]+)['"]/);
-  assert.ok(sandbox, 'YouTube iframe must remain sandboxed');
-  const tokens = sandbox[1].split(/\s+/);
-  assert.ok(tokens.includes('allow-scripts'), 'YouTube playback scripts must remain enabled');
-  assert.ok(
-    !tokens.includes('allow-same-origin'),
-    'YouTube iframe must not retain same-origin access',
-  );
+void test('YouTube tries the Android app first and falls back to the exact HTTPS watch URL', async () => {
+  const id = 'dQw4w9WgXcQ';
+  const watch = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+  const app = 'vnd.youtube:dQw4w9WgXcQ';
+  const opened: string[] = [];
+  await launchYouTube(id, async (url) => { opened.push(url); }, true);
+  assert.deepEqual(opened.splice(0), [app]);
+  await launchYouTube(id, async (url) => {
+    opened.push(url);
+    if (url === app) throw new Error('No app');
+  }, true);
+  assert.deepEqual(opened.splice(0), [app, watch]);
+  await launchYouTube(id, async (url) => { opened.push(url); }, false);
+  assert.deepEqual(opened.splice(0), [watch]);
+  await assert.rejects(launchYouTube(id, async () => { throw new Error('No handler'); }, true), /Copy the link/);
+  await assert.rejects(launchYouTube('foo&bar', async (url) => { opened.push(url); }, true), /invalid/i);
+  assert.deepEqual(opened, []);
+  assert.equal(youtubeWatchUrl(id), watch);
+  assert.deepEqual(youtubeThumbnails(id).map(({ uri }) => uri.split('/').pop()), [
+    'maxresdefault.jpg', 'sddefault.jpg', 'hqdefault.jpg', 'mqdefault.jpg',
+  ]);
 });
 
 void test('feed media picks the highest measured resolution, preserves signed URLs and retains fallbacks and credit', () => {
@@ -268,13 +277,26 @@ void test('translation sends one batch for all fields, preserving separators and
   );
 });
 
-void test('native YouTube embed identifies the installed app instead of the YouTube host', async () => {
-  const source = await readFile(
-    new URL('../components/scout/YouTubeEmbed.tsx', import.meta.url),
-    'utf8',
-  );
-  assert.match(source, /Referer:\s*['"]https:\/\/me\.bilt\.mohsenscout\.standalone\/['"]/);
-  assert.doesNotMatch(source, /Referer:\s*['"]https:\/\/www\.youtube\.com/);
+void test('image selection replaces a successful low-resolution load and rejects corrupt dimensions', () => {
+  const card = { width: 1080, height: 516 };
+  const viewer = { width: 1080, height: 2200 };
+  const small = { uri: 'small', width: 320, height: 180 };
+  const large = { uri: 'large', width: 1800, height: 1000 };
+  const corrupt = { uri: 'corrupt', width: 0, height: 0 };
+  assert.ok(photoQuality(small, card, viewer) < 1);
+  assert.ok(photoQuality(large, card, viewer) >= 1);
+  assert.equal(preferPhoto(undefined, small, card, viewer), small);
+  assert.equal(preferPhoto(small, large, card, viewer), large);
+  assert.equal(preferPhoto(small, corrupt, card, viewer), small);
+  assert.equal(preferPhoto(undefined, corrupt, card, viewer), undefined);
+});
+
+void test('photo dismissal accepts a long or fast downward drag, but not horizontal or upward motion', () => {
+  assert.equal(shouldDismissPhoto(120, 12, 100), true);
+  assert.equal(shouldDismissPhoto(38, 8, 900), true);
+  assert.equal(shouldDismissPhoto(23, 4, 1500), false);
+  assert.equal(shouldDismissPhoto(70, 130, 900), false);
+  assert.equal(shouldDismissPhoto(-120, 0, 900), false);
 });
 
 // Regression: release builds must compile only the target device ABI, not every Android ABI.

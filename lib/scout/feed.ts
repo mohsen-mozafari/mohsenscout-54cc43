@@ -136,7 +136,7 @@ function storyImages(item: Node, base: string, html: string) {
   for (const value of array(item.image)) {
     const entry = node(value);
     add(
-      str(entry.url) || str(entry['@_href']) || str(value),
+      str(entry.url) || str(entry['@_url']) || str(entry['@_href']) || str(value),
       520,
       size(entry.width),
       size(entry.height),

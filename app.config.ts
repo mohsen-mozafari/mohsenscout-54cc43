@@ -55,6 +55,13 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     android: {
       package: process.env.BILT_ANDROID_PACKAGE ?? 'me.bilt.mohsenscout.standalone',
       versionCode: 2,
+      blockedPermissions: [
+        'android.permission.READ_EXTERNAL_STORAGE',
+        'android.permission.READ_MEDIA_IMAGES',
+        'android.permission.READ_MEDIA_VIDEO',
+        'android.permission.READ_MEDIA_AUDIO',
+        'android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+      ],
       icon: './public/icons/scout-1024.png',
       adaptiveIcon: {
         foregroundImage: './public/icons/scout-foreground.png',
@@ -78,6 +85,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ['expo-status-bar', { style: 'light' }],
       'expo-secure-store',
       'expo-image',
+      ['expo-media-library', { granularPermissions: [] }],
       [
         'expo-build-properties',
         {

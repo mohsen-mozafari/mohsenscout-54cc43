@@ -1,23 +1,23 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
+import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
 import { Button, PressableFeedback, Spinner } from 'heroui-native';
 import {
-  AlertCircle,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
+  Copy,
   Play,
-  RotateCcw,
   SkipBack,
   SkipForward,
   X,
 } from 'lucide-react-native';
-import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { ink } from '@/lib/scout/theme';
 import { type Video } from '@/lib/scout/youtube';
-import { Action, ErrorText, openLink, prettyDate, ui } from './DeskUI';
-import { YouTubeEmbed } from './YouTubeEmbed';
+import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '@/lib/scout/youtube-links';
+import { Action, ErrorText, prettyDate, ui } from './DeskUI';
 
 type VideoPlayerModalProps = {
   video: Video | null;
@@ -60,11 +60,13 @@ function VideoPlayerBody({
   onClose: () => void;
   onSelect: (video: Video) => void;
 }) {
-  const [loading, setLoading] = useState(true);
-  const [embedError, setEmbedError] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [linkError, setLinkError] = useState('');
+  const [copied, setCopied] = useState(false);
+  const [thumbnailIndex, setThumbnailIndex] = useState(0);
+  const [thumbnailReady, setThumbnailReady] = useState(false);
+  const thumbnail = youtubeThumbnails(video.id)[thumbnailIndex];
+  const watchUrl = youtubeWatchUrl(video.id);
 
   const currentIndex = queue.findIndex((item) => item.id === video.id);
   const prevVideo = currentIndex > 0 ? queue[currentIndex - 1] : undefined;
@@ -72,23 +74,22 @@ function VideoPlayerBody({
     currentIndex >= 0 && currentIndex < queue.length - 1 ? queue[currentIndex + 1] : undefined;
   const upNext = queue.filter((item) => item.id !== video.id).slice(0, 15);
 
-  const handleReady = useCallback(() => setLoading(false), []);
-  const handleEmbedError = useCallback(() => {
-    setLoading(false);
-    setEmbedError(true);
-  }, []);
-
-  const handleReload = () => {
-    setLoading(true);
-    setEmbedError(false);
-    setReloadKey((k) => k + 1);
-  };
-
   const handleOpenExternal = () => {
     setLinkError('');
-    void openLink(`https://www.youtube.com/watch?v=${video.id}`).catch(() => {
-      setLinkError('Could not open YouTube.');
-    });
+    void launchYouTube(video.id, (url) => Linking.openURL(url), Platform.OS === 'android').catch(
+      (error: Error) => setLinkError(error.message),
+    );
+  };
+
+  const copyLink = async () => {
+    if (!watchUrl) return;
+    setLinkError('');
+    try {
+      if (!(await Clipboard.setStringAsync(watchUrl))) throw new Error();
+      setCopied(true);
+    } catch {
+      setLinkError('Could not copy the video link.');
+    }
   };
 
   return (
@@ -98,7 +99,7 @@ function VideoPlayerBody({
           <View style={styles.liveBadge}>
             <Play size={11} color={ink.accent} fill={ink.accent} strokeWidth={1.8} />
             <Text numberOfLines={1} style={styles.liveText}>
-              In-app player
+              YouTube
             </Text>
           </View>
           {!!video.channel && (
@@ -120,44 +121,38 @@ function VideoPlayerBody({
       </View>
 
       <View style={styles.stageWrap}>
-        <View style={styles.stage}>
-          {embedError ? (
-            <View style={styles.stageOverlay}>
-              <AlertCircle size={26} color={ink.danger} strokeWidth={1.8} />
-              <Text style={styles.errorTitle}>Video could not play here</Text>
-              <Text style={styles.errorSub}>
-                Some creators restrict embedded playback outside YouTube.
-              </Text>
-              <View style={ui.wrap}>
-                <Action
-                  title="Retry"
-                  onPress={handleReload}
-                  icon={<RotateCcw size={14} color={ink.accent} strokeWidth={1.8} />}
-                />
-                <Action
-                  title="Open in YouTube"
-                  primary
-                  onPress={handleOpenExternal}
-                  icon={<ArrowUpRight size={14} color={ink.black} strokeWidth={1.9} />}
-                />
-              </View>
-            </View>
-          ) : (
-            <>
-              <YouTubeEmbed
-                videoId={video.id}
-                reloadKey={reloadKey}
-                onReady={handleReady}
-                onError={handleEmbedError}
-              />
-              {loading && (
-                <View pointerEvents="none" style={styles.loadingOverlay}>
-                  <Spinner size="md" color={ink.accent} />
-                </View>
-              )}
-            </>
+        <PressableFeedback
+          style={styles.stage}
+          accessibilityRole="button"
+          accessibilityLabel="Play in YouTube"
+          onPress={handleOpenExternal}
+        >
+          {thumbnail && (
+            <Image
+              key={thumbnail.uri}
+              source={{ uri: thumbnail.uri }}
+              cachePolicy="memory-disk"
+              allowDownscaling={false}
+              contentFit="cover"
+              style={[StyleSheet.absoluteFill, !thumbnailReady && { opacity: 0 }]}
+              onLoad={({ source }) => {
+                if (source.width < thumbnail.minWidth || source.height < 160) {
+                  setThumbnailIndex(thumbnailIndex + 1);
+                } else {
+                  setThumbnailReady(true);
+                }
+              }}
+              onError={() => setThumbnailIndex(thumbnailIndex + 1)}
+            />
           )}
-        </View>
+          <View pointerEvents="none" style={styles.playOverlay}>
+            <View style={styles.playCircle}>
+              <Play size={25} fill={ink.accent} color={ink.accent} strokeWidth={1.8} />
+            </View>
+            {thumbnail && !thumbnailReady && <Spinner size="sm" color={ink.accent} />}
+            {!thumbnail && <Text style={ui.small}>Thumbnail unavailable</Text>}
+          </View>
+        </PressableFeedback>
       </View>
 
       <ScrollView
@@ -208,17 +203,21 @@ function VideoPlayerBody({
               />
             )}
             <Action
-              title="Reload"
-              onPress={handleReload}
-              icon={<RotateCcw size={14} color={ink.accent} strokeWidth={1.8} />}
-            />
-            <Action
               title="Open in YouTube"
               onPress={handleOpenExternal}
               icon={<ArrowUpRight size={14} color={ink.secondary} strokeWidth={1.8} />}
             />
           </View>
           {!!linkError && <ErrorText>{linkError}</ErrorText>}
+          {watchUrl && (
+            <View style={ui.wrap}>
+              <Action
+                title={copied ? 'Link copied' : 'Copy link'}
+                onPress={() => void copyLink()}
+                icon={<Copy size={14} color={ink.accent} strokeWidth={1.8} />}
+              />
+            </View>
+          )}
 
           {!!video.description && (
             <View style={styles.descBox}>
@@ -358,36 +357,21 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ink.lineStrong,
   },
-  loadingOverlay: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(6, 9, 17, 0.72)',
+  playOverlay: {
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
   },
-  stageOverlay: {
-    flex: 1,
+  playCircle: {
+    width: 56,
+    height: 56,
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
-    gap: 10,
-    backgroundColor: ink.panel,
-  },
-  errorTitle: {
-    color: ink.text,
-    fontSize: 16,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  errorSub: {
-    color: ink.secondary,
-    fontSize: 13,
-    lineHeight: 19,
-    textAlign: 'center',
-    maxWidth: 300,
+    borderRadius: 28,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+    backgroundColor: ink.bg,
   },
   scroll: {
     flex: 1,
