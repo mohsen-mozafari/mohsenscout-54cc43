@@ -7,8 +7,8 @@ import {
   Languages,
   ShieldCheck,
 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
-import { I18nManager, StyleSheet, Text, View, Platform } from 'react-native';
+import { type ComponentType, useEffect, useRef, useState } from 'react';
+import { I18nManager, Platform, StyleSheet, Text, View, type TextProps } from 'react-native';
 import { Card } from 'heroui-native';
 import { type Story } from '@/lib/scout/feed';
 import { ink } from '@/lib/scout/theme';
@@ -21,6 +21,10 @@ import {
 } from '@/lib/scout/translation';
 import { Action, ErrorText, openLink, prettyDate, StoryImage, ui } from './DeskUI';
 import { Link } from 'expo-router';
+
+// React Native Text omits the standard HTML lang prop from its shared type;
+// preserve it for React Native Web without changing native rendering.
+const TextWithLanguage = Text as ComponentType<TextProps & { lang?: string }>;
 
 export function NewsCard({
   story,
@@ -145,7 +149,7 @@ export function NewsCard({
           </View>
           <Text style={ui.small}>{prettyDate(story.date)}</Text>
         </View>
-        <Text
+        <TextWithLanguage
           accessibilityRole="header"
           lang={Platform.OS === 'web' ? (persian ? 'fa' : 'en') : undefined}
           style={[styles.title, featured && styles.featureTitle, direction]}
@@ -153,7 +157,7 @@ export function NewsCard({
           {display(current.title)}
         </Text>
         {!!current.summary && (
-          <Text
+          <TextWithLanguage
             lang={Platform.OS === 'web' ? (persian ? 'fa' : 'en') : undefined}
             numberOfLines={expanded ? undefined : featured ? 3 : 2}
             style={[ui.text, direction]}
@@ -166,7 +170,7 @@ export function NewsCard({
             <Text style={styles.publisher}>
               {story.archive ? 'Available excerpt' : 'Available feed text'}
             </Text>
-            <Text
+            <TextWithLanguage
               lang={Platform.OS === 'web' ? (persian ? 'fa' : 'en') : undefined}
               style={[ui.text, direction]}
             >
