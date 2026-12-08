@@ -42,6 +42,7 @@ export const useModel = create<{
   check() {
     if (modelJob) return modelJob;
     if (!bridge) return Promise.resolve();
+    set({ status: 'Checking', problem: '' });
     modelJob = bridge
       .isReady()
       .then((ready) => set({ status: ready ? 'Ready' : 'Not Downloaded', problem: '' }))
@@ -104,7 +105,9 @@ export function translateStory(story: Story) {
       const summary = await translate(story.summary);
       const body = story.body === story.summary ? summary : await translate(story.body);
       const translation = { title, summary, body };
-      await AsyncStorage.setItem(cacheKey(story), JSON.stringify({ content, translation }));
+      await AsyncStorage.setItem(cacheKey(story), JSON.stringify({ content, translation })).catch(
+        () => undefined,
+      );
       return translation;
     })
     .finally(() => inFlight.delete(jobKey));

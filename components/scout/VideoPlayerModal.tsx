@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { Image } from 'expo-image';
 import { Button, PressableFeedback, Spinner } from 'heroui-native';
 import {
@@ -8,6 +8,8 @@ import {
   ChevronUp,
   Play,
   RotateCcw,
+  SkipBack,
+  SkipForward,
   X,
 } from 'lucide-react-native';
 import { Modal, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -63,7 +65,17 @@ function VideoPlayerBody({
   const [expandedDesc, setExpandedDesc] = useState(false);
   const [linkError, setLinkError] = useState('');
 
-  const upNext = queue.filter((item) => item.id !== video.id).slice(0, 8);
+  const currentIndex = queue.findIndex((item) => item.id === video.id);
+  const prevVideo = currentIndex > 0 ? queue[currentIndex - 1] : undefined;
+  const nextVideo =
+    currentIndex >= 0 && currentIndex < queue.length - 1 ? queue[currentIndex + 1] : undefined;
+  const upNext = queue.filter((item) => item.id !== video.id).slice(0, 15);
+
+  const handleReady = useCallback(() => setLoading(false), []);
+  const handleEmbedError = useCallback(() => {
+    setLoading(false);
+    setEmbedError(true);
+  }, []);
 
   const handleReload = () => {
     setLoading(true);
@@ -136,11 +148,8 @@ function VideoPlayerBody({
               <YouTubeEmbed
                 videoId={video.id}
                 reloadKey={reloadKey}
-                onReady={() => setLoading(false)}
-                onError={() => {
-                  setLoading(false);
-                  setEmbedError(true);
-                }}
+                onReady={handleReady}
+                onError={handleEmbedError}
               />
               {loading && (
                 <View pointerEvents="none" style={styles.loadingOverlay}>
@@ -185,6 +194,20 @@ function VideoPlayerBody({
           )}
 
           <View style={styles.actionsRow}>
+            {prevVideo && (
+              <Action
+                title="Previous"
+                onPress={() => onSelect(prevVideo)}
+                icon={<SkipBack size={14} color={ink.secondary} strokeWidth={1.8} />}
+              />
+            )}
+            {nextVideo && (
+              <Action
+                title="Next"
+                onPress={() => onSelect(nextVideo)}
+                icon={<SkipForward size={14} color={ink.accent} strokeWidth={1.8} />}
+              />
+            )}
             <Action
               title="Reload"
               onPress={handleReload}

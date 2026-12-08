@@ -1,4 +1,4 @@
-import { createElement } from 'react';
+import { createElement, useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
 import type { YouTubeEmbedProps } from './YouTubeEmbed';
@@ -7,6 +7,10 @@ const VALID_VIDEO_ID = /^[\w-]{11}$/;
 
 export function YouTubeEmbed({ videoId, reloadKey, onReady, onError }: YouTubeEmbedProps) {
   const validId = VALID_VIDEO_ID.test(videoId) ? videoId : null;
+
+  useEffect(() => {
+    if (!validId) onError();
+  }, [validId, onError]);
 
   if (!validId) {
     return <View style={styles.fill} />;

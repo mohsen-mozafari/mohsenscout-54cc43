@@ -1,28 +1,31 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, type ComponentProps } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { WebView as RNWebView, type WebViewNavigation } from 'react-native-webview';
+import { WebView as RNWebView } from 'react-native-webview';
 import { ink } from '@/lib/scout/theme';
 
 const VALID_VIDEO_ID = /^[\w-]{11}$/;
-const ALLOWED_HOSTS = [
+const EMBED_HOSTS = [
   'youtube.com',
   'www.youtube.com',
-  'm.youtube.com',
   'youtube-nocookie.com',
   'www.youtube-nocookie.com',
-  'accounts.google.com',
-  'google.com',
-  'www.google.com',
 ];
 
-function isAllowedEmbedUrl(rawUrl: string) {
+type LoadRequest = Parameters<
+  NonNullable<ComponentProps<typeof RNWebView>['onShouldStartLoadWithRequest']>
+>[0];
+
+function isAllowedEmbedNavigation(request: LoadRequest) {
+  const rawUrl = request.url;
   if (rawUrl === 'about:blank') return true;
   try {
     const parsed = new URL(rawUrl);
     if (parsed.protocol !== 'https:') return false;
-    return ALLOWED_HOSTS.some(
+    const isEmbedHost = EMBED_HOSTS.some(
       (host) => parsed.hostname === host || parsed.hostname.endsWith(`.${host}`),
     );
+    if ('isTopFrame' in request && !request.isTopFrame) return true;
+    return isEmbedHost && parsed.pathname.startsWith('/embed/');
   } catch {
     return false;
   }
@@ -37,6 +40,10 @@ export type YouTubeEmbedProps = {
 
 export function YouTubeEmbed({ videoId, reloadKey, onReady, onError }: YouTubeEmbedProps) {
   const validId = VALID_VIDEO_ID.test(videoId) ? videoId : null;
+
+  useEffect(() => {
+    if (!validId) onError();
+  }, [validId, onError]);
 
   const source = useMemo(() => {
     if (!validId) return null;
@@ -64,11 +71,19 @@ export function YouTubeEmbed({ videoId, reloadKey, onReady, onError }: YouTubeEm
       allowsInlineMediaPlayback
       mediaPlaybackRequiresUserAction={false}
       setSupportMultipleWindows={false}
+      setBuiltInZoomControls={false}
+      overScrollMode="never"
+      mixedContentMode="compatibility"
       startInLoadingState={false}
       onLoadEnd={onReady}
       onError={onError}
-      onHttpError={onError}
-      onShouldStartLoadWithRequest={(request: WebViewNavigation) => isAllowedEmbedUrl(request.url)}
+      onHttpError={(event) => {
+        const { statusCode, url } = event.nativeEvent;
+        if (statusCode >= 400 && url.includes(`/embed/${validId}`)) {
+          onError();
+        }
+      }}
+      onShouldStartLoadWithRequest={isAllowedEmbedNavigation}
     />
   );
 }

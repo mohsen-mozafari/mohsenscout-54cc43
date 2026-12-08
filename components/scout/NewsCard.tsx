@@ -7,7 +7,7 @@ import {
   Languages,
   ShieldCheck,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { I18nManager, StyleSheet, Text, View, Platform } from 'react-native';
 import { Card } from 'heroui-native';
 import { type Story } from '@/lib/scout/feed';
@@ -39,9 +39,26 @@ export function NewsCard({
   const [error, setError] = useState('');
   const saved = useSaved((state) => state.items.some((item) => item.id === story.id));
   const store = useSaved((state) => state.toggle);
+  const storyKey = `${story.id}\n${story.title}\n${story.summary}\n${story.body}`;
+  const activeKeyRef = useRef(storyKey);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let live = true;
+    if (activeKeyRef.current !== storyKey) {
+      activeKeyRef.current = storyKey;
+      setTranslated(undefined);
+      setPersian(false);
+      setError('');
+      setBusy(false);
+    }
     void cachedTranslation(story)
       .then((t) => {
         if (!live) return;
@@ -56,7 +73,7 @@ export function NewsCard({
     return () => {
       live = false;
     };
-  }, [story]);
+  }, [story, storyKey]);
 
   const source = (url: string) => {
     setError('');
@@ -70,15 +87,20 @@ export function NewsCard({
       return;
     }
     if (busy) return;
+    const requestedKey = storyKey;
     setBusy(true);
     try {
       const output = await translateStory(story);
+      if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setTranslated(output);
       setPersian(true);
     } catch (e) {
+      if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setError(e instanceof Error ? e.message : 'Could not translate this story.');
     } finally {
-      setBusy(false);
+      if (mountedRef.current && activeKeyRef.current === requestedKey) {
+        setBusy(false);
+      }
     }
   };
 

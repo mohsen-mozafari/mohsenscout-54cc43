@@ -120,6 +120,7 @@ void test('YouTube details join by ID without invented counts', () => {
   assert.equal(second.duration, '1:03:08');
   assert.equal(first.duration, undefined);
   assert.equal(formatDuration('PT15S'), '0:15');
+  assert.equal(formatDuration('P0D'), 'LIVE');
 });
 
 void test('YouTube calls both endpoints, follows the page token, caches and identifies error classes', async (t) => {

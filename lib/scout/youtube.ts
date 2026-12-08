@@ -144,6 +144,7 @@ export function mapVideos(hits: Hit[], details: Details[]): Video[] {
   });
 }
 export function formatDuration(duration?: string) {
+  if (duration === 'P0D') return 'LIVE';
   const match = duration?.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
   if (!match || !match.slice(1).some(Boolean)) return undefined;
   const hours = Number(match[1] ?? 0) * 24 + Number(match[2] ?? 0);
