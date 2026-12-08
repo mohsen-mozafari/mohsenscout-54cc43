@@ -155,7 +155,7 @@ export function NewsCard({
           style={[styles.title, featured && styles.featureTitle, direction]}
         >
           {display(current.title)}
-        </Text>
+        </TextWithLanguage>
         {!!current.summary && (
           <TextWithLanguage
             lang={Platform.OS === 'web' ? (persian ? 'fa' : 'en') : undefined}
@@ -163,7 +163,7 @@ export function NewsCard({
             style={[ui.text, direction]}
           >
             {display(current.summary)}
-          </Text>
+          </TextWithLanguage>
         )}
         {expanded && !!current.body && current.body !== current.summary && (
           <>
@@ -175,7 +175,7 @@ export function NewsCard({
               style={[ui.text, direction]}
             >
               {display(current.body)}
-            </Text>
+            </TextWithLanguage>
           </>
         )}
         {expanded && !current.body && (
