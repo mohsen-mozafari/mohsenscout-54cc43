@@ -19,6 +19,7 @@ export function YouTubeEmbed({
         key={`${videoId}:${seekRequest?.key ?? 0}`}
         src={src}
         title="YouTube video player"
+        // oxlint-disable-next-line react/iframe-missing-sandbox -- YouTube embed requires scripts and same-origin inside its own cross-origin frame
         sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
         allowFullScreen

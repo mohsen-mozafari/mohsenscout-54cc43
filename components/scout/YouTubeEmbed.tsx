@@ -243,7 +243,8 @@ export function YouTubeEmbed({
   onCaptionsChange,
 }: YouTubeEmbedProps) {
   const webRef = useRef<ComponentRef<typeof WebView>>(null);
-  const loadedOnceRef = useRef(false);
+  const loadedKeyRef = useRef<string | null>(null);
+  const currentKey = `${videoId}:${mode}`;
 
   useEffect(() => {
     if (!seekRequest) return;
@@ -367,22 +368,22 @@ export function YouTubeEmbed({
       injectedJavaScriptBeforeContentLoaded={mode === 'watch' ? CINEMA_ISOLATION_JS : ''}
       injectedJavaScript={mode === 'watch' ? CINEMA_ISOLATION_JS : EMBED_WATCH_JS}
       onLoadStart={() => {
-        if (!loadedOnceRef.current) {
+        if (loadedKeyRef.current !== currentKey) {
           onLoadStart?.();
         }
       }}
       onLoadProgress={(event) => {
         if (event.nativeEvent.progress >= 0.85) {
-          loadedOnceRef.current = true;
+          loadedKeyRef.current = currentKey;
           onReady?.();
         }
       }}
       onLoad={() => {
-        loadedOnceRef.current = true;
+        loadedKeyRef.current = currentKey;
         onLoadEnd?.();
       }}
       onLoadEnd={() => {
-        loadedOnceRef.current = true;
+        loadedKeyRef.current = currentKey;
         onLoadEnd?.();
       }}
       onError={() => onError?.()}
@@ -400,18 +401,18 @@ export function YouTubeEmbed({
           const playing = 'playing' in parsed ? parsed.playing : undefined;
           const enabled = 'enabled' in parsed ? parsed.enabled : undefined;
           if (type === 'ready') {
-            loadedOnceRef.current = true;
+            loadedKeyRef.current = currentKey;
             onReady?.();
           } else if (type === 'signin_required') {
-            loadedOnceRef.current = true;
+            loadedKeyRef.current = currentKey;
             onSignInRequired?.();
           } else if (type === 'embed_restricted') {
             onEmbedRestricted?.();
           } else if (type === 'time' && typeof seconds === 'number') {
-            loadedOnceRef.current = true;
+            loadedKeyRef.current = currentKey;
             onTimeUpdate?.(seconds);
           } else if (type === 'playback' && typeof playing === 'boolean') {
-            loadedOnceRef.current = true;
+            loadedKeyRef.current = currentKey;
             onPlaybackChange?.(playing);
           } else if (type === 'captions' && typeof enabled === 'boolean') {
             onCaptionsChange?.(enabled);
