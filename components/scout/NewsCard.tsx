@@ -15,7 +15,7 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
-import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
+import { type ComponentType, memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
   Platform,
@@ -58,12 +58,14 @@ type LangView = 'en' | 'both';
 const displayFa = (text: string) =>
   Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
 
-export function NewsCard({
+const EMPTY_STORIES: Story[] = [];
+
+export const NewsCard = memo(function NewsCard({
   story,
   featured = false,
   library = false,
   trendingSources = 0,
-  relatedStories = [],
+  relatedStories = EMPTY_STORIES,
 }: {
   story: Story;
   featured?: boolean;
@@ -104,7 +106,6 @@ export function NewsCard({
   }, []);
 
   useEffect(() => {
-    let live = true;
     if (activeKeyRef.current !== storyKey) {
       activeKeyRef.current = storyKey;
       setTranslated(undefined);
@@ -112,16 +113,7 @@ export function NewsCard({
       setError('');
       setBusy(false);
     }
-    void cachedTranslation(story)
-      .then((t) => {
-        if (!live) return;
-        if (t) setTranslated((current) => current ?? t);
-      })
-      .catch(() => undefined);
-    return () => {
-      live = false;
-    };
-  }, [story, storyKey]);
+  }, [storyKey]);
 
   const openSource = (url: string) => {
     setError('');
@@ -174,7 +166,9 @@ export function NewsCard({
   const copyBrief = async () => {
     setError('');
     try {
-      const text = formatStoryBrief(story, translated);
+      const currentTranslation =
+        translated ?? (await cachedTranslation(story).catch(() => undefined));
+      const text = formatStoryBrief(story, currentTranslation);
       await Clipboard.setStringAsync(text);
       setCopiedBrief(true);
       setTimeout(() => {
@@ -467,22 +461,26 @@ export function NewsCard({
         </View>
       </View>
 
-      <ArticleReaderModal
-        visible={readerOpen}
-        story={story}
-        onClose={() => setReaderOpen(false)}
-      />
+      {readerOpen && (
+        <ArticleReaderModal
+          visible={readerOpen}
+          story={story}
+          onClose={() => setReaderOpen(false)}
+        />
+      )}
 
-      <ProjectPickerModal
-        visible={projectOpen}
-        kind="story"
-        itemId={story.id}
-        itemTitle={story.title}
-        onClose={() => setProjectOpen(false)}
-      />
+      {projectOpen && (
+        <ProjectPickerModal
+          visible={projectOpen}
+          kind="story"
+          itemId={story.id}
+          itemTitle={story.title}
+          onClose={() => setProjectOpen(false)}
+        />
+      )}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

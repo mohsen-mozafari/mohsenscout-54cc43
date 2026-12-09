@@ -1,22 +1,20 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ImageOff } from 'lucide-react-native';
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, Text, View } from 'react-native';
 import { httpUrl } from '@/lib/scout/feed';
 import {
   dedupeGalleryUris,
   expandHighResCandidates,
   type LoadedPhoto,
-  photoQuality,
-  preferPhoto,
 } from '@/lib/scout/photo-quality';
 import { ink } from '@/lib/scout/theme';
 import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
 
-export function NewsStoryImage({
+export const NewsStoryImage = memo(function NewsStoryImage({
   uri,
   alternatives,
   featured,
@@ -25,32 +23,31 @@ export function NewsStoryImage({
   alternatives?: string[];
   featured: boolean;
 }) {
-  const raw = [
-    ...new Set(
-      [uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])),
-    ),
-  ];
-  const candidates = expandHighResCandidates(raw);
+  const candidates = useMemo(() => {
+    const raw = [
+      ...new Set(
+        [uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])),
+      ),
+    ];
+    return expandHighResCandidates(raw);
+  }, [uri, alternatives]);
+
   if (!candidates.length) return null;
-  return <Photo key={JSON.stringify(candidates)} candidates={candidates} featured={featured} />;
-}
+  return <Photo key={candidates[0]} candidates={candidates} featured={featured} />;
+});
 
 function Photo({ candidates, featured }: { candidates: string[]; featured: boolean }) {
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState(0);
-  const [best, setBest] = useState<LoadedPhoto>();
-  const [settled, setSettled] = useState(false);
+  const [loaded, setLoaded] = useState<LoadedPhoto>();
   const [viewerOpen, setViewerOpen] = useState(false);
-  const [cardWidth, setCardWidth] = useState(0);
-  const window = useWindowDimensions();
-  const uri = settled ? undefined : candidates[index];
+
+  const uri = candidates[index];
   const height = featured ? 264 : 214;
-  const card = { width: cardWidth * window.scale, height: height * window.scale };
-  const viewer = { width: window.width * window.scale, height: window.height * window.scale };
   const contentPosition = featured ? ({ top: '47%', left: '50%' } as const) : 'center';
   const exhausted = !uri;
 
-  if (exhausted && !best) {
+  if (exhausted && !loaded) {
     return (
       <View style={[styles.placeholder, { height }]}>
         <ImageOff size={22} color={ink.quiet} strokeWidth={1.8} />
@@ -58,8 +55,8 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
         <Action
           title="Retry image"
           onPress={() => {
-            setAttempt(attempt + 1);
-            setSettled(false);
+            setAttempt((a) => a + 1);
+            setLoaded(undefined);
             setIndex(0);
           }}
         />
@@ -72,43 +69,35 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
       <PressableFeedback
         accessibilityRole="button"
         accessibilityLabel="Open news photo"
-        isDisabled={!exhausted || !best}
+        isDisabled={!loaded}
         onPress={() => setViewerOpen(true)}
-        onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)}
         style={[styles.preview, { height }]}
       >
-        {best && (
-          <Image
-            source={{ uri: best.uri }}
-            cachePolicy="memory-disk"
-            contentFit="cover"
-            contentPosition={contentPosition}
-            style={styles.image}
-          />
-        )}
-        {uri && cardWidth > 0 && (
+        {uri && (
           <Image
             key={`${attempt}:${index}`}
             source={{ uri }}
-            cachePolicy="disk"
-            allowDownscaling={false}
+            recyclingKey={uri}
+            cachePolicy="memory-disk"
             contentFit="cover"
-            style={[styles.image, styles.probe]}
+            contentPosition={contentPosition}
+            transition={0}
+            style={styles.image}
             onLoad={({ source }) => {
-              const candidate = {
+              setLoaded({
                 uri,
                 width: source.width,
                 height: source.height,
                 mimeType: source.mediaType ?? undefined,
-              };
-              setBest((previous) => preferPhoto(previous, candidate, card, viewer));
-              if (photoQuality(candidate, card, viewer) >= 1) setSettled(true);
-              else setIndex(index + 1);
+              });
             }}
-            onError={() => setIndex(index + 1)}
+            onError={() => {
+              setLoaded(undefined);
+              setIndex((prev) => prev + 1);
+            }}
           />
         )}
-        {!exhausted && !best && (
+        {!loaded && !exhausted && (
           <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
             <LinearGradient
               colors={[ink.raised, ink.panel]}
@@ -120,10 +109,10 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
           </View>
         )}
       </PressableFeedback>
-      {viewerOpen && best && (
+      {viewerOpen && loaded && (
         <StoryPhotoViewer
-          photo={best}
-          uris={dedupeGalleryUris(best.uri, candidates)}
+          photo={loaded}
+          uris={dedupeGalleryUris(loaded.uri, candidates)}
           onClose={() => setViewerOpen(false)}
         />
       )}
@@ -134,7 +123,6 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
 const styles = StyleSheet.create({
   preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.raised },
   image: { width: '100%', height: '100%' },
-  probe: { ...StyleSheet.absoluteFill, opacity: 0 },
   loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   placeholder: {
     backgroundColor: ink.raised,

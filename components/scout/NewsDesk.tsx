@@ -61,13 +61,16 @@ const kinds = [
   { label: 'Independent', value: 'independent' },
 ];
 
-const latestTime = (time: number) =>
-  new Intl.DateTimeFormat('en', {
-    month: 'short',
-    day: 'numeric',
-    hour: 'numeric',
-    minute: '2-digit',
-  }).format(time);
+const latestTimeFormatter = new Intl.DateTimeFormat('en', {
+  month: 'short',
+  day: 'numeric',
+  hour: 'numeric',
+  minute: '2-digit',
+});
+
+const latestTime = (time: number) => latestTimeFormatter.format(time);
+
+const storyKeyExtractor = (entry: { story: { id: string } }) => entry.story.id;
 
 function ListGap() {
   return <View style={{ height: 14 }} />;
@@ -937,6 +940,18 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     </View>
   );
 
+  const renderStoryItem = useCallback(
+    ({ item: entry, index }: { item: (typeof visibleItems)[number]; index: number }) => (
+      <NewsCard
+        story={entry.story}
+        featured={index === 0}
+        trendingSources={trendingMap.get(entry.story.id) ?? 0}
+        relatedStories={entry.related}
+      />
+    ),
+    [trendingMap],
+  );
+
   return (
     <View style={styles.screen}>
       <CosmicBackdrop />
@@ -948,15 +963,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           <FlatList
             ref={listRef}
             data={visibleItems}
-            keyExtractor={(entry) => entry.story.id}
-            renderItem={({ item: entry, index }) => (
-              <NewsCard
-                story={entry.story}
-                featured={index === 0}
-                trendingSources={trendingMap.get(entry.story.id) ?? 0}
-                relatedStories={entry.related}
-              />
-            )}
+            keyExtractor={storyKeyExtractor}
+            renderItem={renderStoryItem}
             ListHeaderComponent={header}
             ListFooterComponent={
               remainingCount > 0 ? (
@@ -980,10 +988,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-            initialNumToRender={5}
-            maxToRenderPerBatch={6}
-            windowSize={7}
-            removeClippedSubviews={Platform.OS === 'android'}
+            initialNumToRender={4}
+            maxToRenderPerBatch={4}
+            updateCellsBatchingPeriod={50}
+            windowSize={5}
             refreshControl={
               <RefreshControl
                 refreshing={state.pending && state.items.length > 0}

@@ -8,8 +8,8 @@ import {
   Telescope,
   X,
 } from 'lucide-react-native';
-import { useState, type ReactNode } from 'react';
-import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { memo, useState, type ReactNode } from 'react';
+import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
 import { httpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
@@ -256,7 +256,7 @@ export function ErrorText({ children }: { children: ReactNode }) {
   );
 }
 
-export function Action({
+export const Action = memo(function Action({
   title,
   onPress,
   busy,
@@ -273,26 +273,33 @@ export function Action({
   active?: boolean;
   icon?: ReactNode;
 }) {
+  const isDisabled = Boolean(busy || disabled);
   return (
-    <Button
-      size="sm"
-      variant={primary ? 'primary' : 'secondary'}
-      isDisabled={busy || disabled}
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ disabled: isDisabled, selected: Boolean(active) }}
+      disabled={isDisabled}
       onPress={onPress}
-      style={primary ? ui.primary : active ? ui.actionActive : ui.action}
+      style={({ pressed }) => [
+        ui.actionBase,
+        primary ? ui.primary : active ? ui.actionActive : ui.action,
+        pressed && !isDisabled ? ui.actionPressed : null,
+        isDisabled ? ui.actionDisabled : null,
+      ]}
     >
       {busy ? <Spinner size="sm" color={primary ? ink.black : ink.accent} /> : icon}
-      <Button.Label
+      <Text
+        numberOfLines={1}
         style={[
           ui.actionLabel,
           { color: primary ? ink.black : active ? ink.accent : ink.text },
         ]}
       >
         {title}
-      </Button.Label>
-    </Button>
+      </Text>
+    </Pressable>
   );
-}
+});
 
 export function IconAction({
   label,
@@ -338,12 +345,14 @@ export function StoryImage({ uri, featured = false }: { uri?: string; featured?:
   );
 }
 
+const dateFormatter = new Intl.DateTimeFormat('en', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
 export function prettyDate(date: number | null | undefined) {
-  return date && Number.isFinite(date)
-    ? new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric' }).format(
-        date,
-      )
-    : 'Date unavailable';
+  return date && Number.isFinite(date) ? dateFormatter.format(date) : 'Date unavailable';
 }
 
 export const ui = StyleSheet.create({
@@ -489,6 +498,18 @@ export const ui = StyleSheet.create({
     alignItems: 'center',
   },
   emptyText: { fontSize: 14, color: ink.secondary, textAlign: 'center', lineHeight: 20 },
+  actionBase: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+  },
+  actionPressed: {
+    opacity: 0.72,
+  },
+  actionDisabled: {
+    opacity: 0.45,
+  },
   action: {
     backgroundColor: ink.surfaceSoft,
     borderColor: ink.lineStrong,

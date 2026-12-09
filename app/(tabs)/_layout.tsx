@@ -16,11 +16,11 @@ const views = [
 
 function createTabSwipeGesture(onDelta: (delta: number) => void) {
   return Gesture.Pan()
-    .activeOffsetX([-34, 34])
-    .failOffsetY([-18, 18])
+    .activeOffsetX([-42, 42])
+    .failOffsetY([-10, 10])
     .onEnd((event) => {
       'worklet';
-      if (Math.abs(event.translationY) > Math.abs(event.translationX) * 0.85) return;
+      if (Math.abs(event.translationY) > Math.abs(event.translationX) * 0.75) return;
       if (event.translationX <= -56 || event.velocityX <= -520) {
         scheduleOnRN(onDelta, 1);
       } else if (event.translationX >= 56 || event.velocityX >= 520) {

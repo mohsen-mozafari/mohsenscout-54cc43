@@ -9,7 +9,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { Action, Choices, ErrorText, ui } from '@/components/scout/DeskUI';
@@ -656,13 +656,13 @@ export default function YouTubeSearchScreen() {
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <FlatList
           data={items}
-          keyExtractor={(item) => item.id}
+          keyExtractor={videoKeyExtractor}
           renderItem={renderVideo}
           ListHeaderComponent={header}
-          initialNumToRender={5}
-          maxToRenderPerBatch={6}
-          windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={4}
+          maxToRenderPerBatch={4}
+          updateCellsBatchingPeriod={50}
+          windowSize={5}
           contentContainerStyle={[
             styles.list,
             { paddingBottom: Math.max(insets.bottom, 16) + 92 },
@@ -706,6 +706,10 @@ export default function YouTubeSearchScreen() {
       </SafeAreaView>
     </View>
   );
+}
+
+function videoKeyExtractor(item: Video) {
+  return item.id;
 }
 
 function ListGap() {

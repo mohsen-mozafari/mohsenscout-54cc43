@@ -21,7 +21,11 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
   }
 
   return (
-    <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.base]}>
+    <View
+      pointerEvents="none"
+      renderToHardwareTextureAndroid
+      style={[StyleSheet.absoluteFill, styles.base]}
+    >
       {/* Minimal abstract deep-space atmospheric zenith — smooth dithered dark tones, non-photographic */}
       <Image
         source={COSMIC_SKY_ASSET}

@@ -12,7 +12,7 @@ import {
   Play,
   TrendingUp,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
@@ -24,7 +24,6 @@ import {
 } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
 import {
-  cachedVideoTranslation,
   translateVideo,
   type TranslatedVideo,
 } from '@/lib/scout/translation';
@@ -33,7 +32,7 @@ import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
 
 const EMPTY_NOTES: never[] = [];
 
-export function VideoCard({
+export const VideoCard = memo(function VideoCard({
   video,
   saved,
   onPlay,
@@ -68,16 +67,6 @@ export function VideoCard({
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
     };
   }, []);
-
-  useEffect(() => {
-    let active = true;
-    void cachedVideoTranslation(video).then((cached) => {
-      if (active) setTranslation(cached);
-    });
-    return () => {
-      active = false;
-    };
-  }, [video]);
 
   const handleToggleBilingual = useCallback(async () => {
     if (bilingual) {
@@ -132,8 +121,10 @@ export function VideoCard({
           {video.image ? (
             <Image
               source={{ uri: video.image }}
+              recyclingKey={video.image}
+              cachePolicy="memory-disk"
               contentFit="cover"
-              transition={150}
+              transition={0}
               style={styles.thumbImage}
             />
           ) : (
@@ -275,7 +266,7 @@ export function VideoCard({
         {!!linkError && <ErrorText>{linkError}</ErrorText>}
       </View>
 
-      {!!hdThumbUri && (
+      {thumbOpen && !!hdThumbUri && (
         <StoryPhotoViewer
           visible={thumbOpen}
           uri={hdThumbUri}
@@ -286,16 +277,18 @@ export function VideoCard({
         />
       )}
 
-      <ProjectPickerModal
-        visible={projectOpen}
-        kind="video"
-        itemId={video.id}
-        itemTitle={video.title}
-        onClose={() => setProjectOpen(false)}
-      />
+      {projectOpen && (
+        <ProjectPickerModal
+          visible={projectOpen}
+          kind="video"
+          itemId={video.id}
+          itemTitle={video.title}
+          onClose={() => setProjectOpen(false)}
+        />
+      )}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

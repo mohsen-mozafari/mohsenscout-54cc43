@@ -37,7 +37,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
@@ -98,6 +98,8 @@ const translationModes: { label: string; value: TranslationMode }[] = [
   { label: 'Online', value: 'online' },
   ...(nativeOfflineAvailable ? [{ label: 'Offline only', value: 'offline' as const }] : []),
 ];
+
+const libraryKeyExtractor = (entry: LibraryEntry) => entry.key;
 
 function ListGap() {
   return <View style={{ height: 14 }} />;
@@ -637,6 +639,57 @@ export default function Library() {
     </View>
   );
 
+  const renderLibraryItem = useCallback(
+    ({ item }: { item: LibraryEntry }) =>
+      item.kind === 'story' ? (
+        <NewsCard story={item.story} library />
+      ) : (
+        <View style={styles.videoWrap}>
+          <VideoCard
+            video={item.video}
+            onPlay={setPlayingVideo}
+            saved
+            onToggleSave={toggleSavedVideo}
+          />
+          <View style={styles.videoMetaBox}>
+            <View style={ui.wrap}>
+              <Action
+                title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy brief'}
+                onPress={() => {
+                  void Clipboard.setStringAsync(formatVideoBrief(item.video))
+                    .then(() => {
+                      setCopiedVideoId(item.video.id);
+                      setTimeout(() => setCopiedVideoId(''), 2000);
+                    })
+                    .catch(() => undefined);
+                }}
+                icon={
+                  copiedVideoId === item.video.id ? (
+                    <Check size={13} color={ink.live} strokeWidth={2} />
+                  ) : (
+                    <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
+                  )
+                }
+              />
+              <Action
+                title="Project"
+                onPress={() =>
+                  setProjectPickerItem({
+                    kind: 'video',
+                    itemId: item.video.id,
+                    itemTitle: item.video.title,
+                  })
+                }
+                icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+              />
+            </View>
+            <AnnotationEditor itemKey={item.key} />
+          </View>
+        </View>
+      ),
+    [copiedVideoId, toggleSavedVideo],
+  );
+
   return (
     <View style={styles.screen}>
       <CosmicBackdrop />
@@ -649,65 +702,16 @@ export default function Library() {
             <FlatList
               ref={listRef}
               data={entries}
-              keyExtractor={(entry) => entry.key}
-              renderItem={({ item }) => (
-                <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
-                  {item.kind === 'story' ? (
-                    <NewsCard story={item.story} library />
-                  ) : (
-                    <View style={styles.videoWrap}>
-                      <VideoCard
-                        video={item.video}
-                        onPlay={() => setPlayingVideo(item.video)}
-                        saved
-                        onToggleSave={() => toggleSavedVideo(item.video)}
-                      />
-                      <View style={styles.videoMetaBox}>
-                        <View style={ui.wrap}>
-                          <Action
-                            title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy brief'}
-                            onPress={() => {
-                              void Clipboard.setStringAsync(formatVideoBrief(item.video))
-                                .then(() => {
-                                  setCopiedVideoId(item.video.id);
-                                  setTimeout(() => setCopiedVideoId(''), 2000);
-                                })
-                                .catch(() => undefined);
-                            }}
-                            icon={
-                              copiedVideoId === item.video.id ? (
-                                <Check size={13} color={ink.live} strokeWidth={2} />
-                              ) : (
-                                <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
-                              )
-                            }
-                          />
-                          <Action
-                            title="Project"
-                            onPress={() =>
-                              setProjectPickerItem({
-                                kind: 'video',
-                                itemId: item.video.id,
-                                itemTitle: item.video.title,
-                              })
-                            }
-                            icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
-                          />
-                        </View>
-                        <AnnotationEditor itemKey={item.key} />
-                      </View>
-                    </View>
-                  )}
-                </Animated.View>
-              )}
+              keyExtractor={libraryKeyExtractor}
+              renderItem={renderLibraryItem}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
               contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
               ItemSeparatorComponent={ListGap}
-              initialNumToRender={5}
-              maxToRenderPerBatch={6}
-              windowSize={7}
-              removeClippedSubviews={Platform.OS === 'android'}
+              initialNumToRender={4}
+              maxToRenderPerBatch={4}
+              updateCellsBatchingPeriod={50}
+              windowSize={5}
               ListHeaderComponent={
                 <View style={styles.savedHeader}>
                   {topChrome}
