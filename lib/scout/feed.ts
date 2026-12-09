@@ -284,14 +284,22 @@ export function parseFeedDate(raw: string | number): number | null {
     return cleaned.length <= 10 ? num * 1000 : num;
   }
 
-  // Normalize space-separated ISO dates like "2026-12-03 10:00:00"
+  // Handle date-only ISO strings like "2026-12-03" or "2026/12/03"
+  const dateOnly = cleaned.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
+  if (dateOnly) {
+    const parsed = Date.parse(`${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}T00:00:00Z`);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+
+  // Normalize space-separated ISO or slash dates like "2026-12-03 10:00:00" or "2026/12/03 10:00:00 +0000"
   const isoSpace = cleaned.match(
-    /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:\s*(Z|[+-]\d{2}:?\d{2}))?$/i,
+    /^(\d{4})[-/](\d{2})[-/](\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:\s*(Z|[+-]\d{2}:?\d{2}|[A-Z]{2,4}))?$/i,
   );
   if (isoSpace) {
-    const [, datePart, timePart, tz] = isoSpace;
-    const normalizedTz = tz ? tz.toUpperCase() : 'Z';
-    const parsed = Date.parse(`${datePart}T${timePart}${normalizedTz}`);
+    const [, y, m, d, timePart, tz] = isoSpace;
+    const rawTz = tz ? tz.toUpperCase() : 'Z';
+    const normalizedTz = TZ_OFFSETS[rawTz] ?? rawTz;
+    const parsed = Date.parse(`${y}-${m}-${d}T${timePart}${normalizedTz}`);
     if (Number.isFinite(parsed)) return parsed;
   }
 
@@ -460,12 +468,16 @@ function escapeBareAmpersands(xml: string): string {
 
 function protectStopNodeContent(xml: string): string {
   // Wrap unescaped HTML inside description/summary/content tags in CDATA so XMLValidator and XMLParser
-  // tolerate unclosed tags like <br>, <img>, <hr> that many real-world RSS feeds emit.
+  // tolerate unclosed tags like <br>, <img>, <hr> that many real-world RSS feeds (including Google/YouTube blogs) emit.
   return xml.replace(
-    /<((?:atom:)?(?:description|summary|content)|content:encoded)(\b[^>]*)>([\s\S]*?)<\/\1\s*>/gi,
+    /<((?:atom:)?(?:description|summary|content|subtitle)|content:encoded|media:description|itunes:summary|dc:description)(\b[^>]*)>([\s\S]*?)<\/\1\s*>/gi,
     (full, tag: string, attrs: string, inner: string) => {
-      if (!inner || inner.includes('<![CDATA[') || !inner.includes('<')) return full;
-      const safeInner = inner.replace(/\]\]>/g, ']]]]><![CDATA[>');
+      if (!inner || !inner.includes('<')) return full;
+      if (inner.trimStart().startsWith('<![CDATA[') && inner.trimEnd().endsWith(']]>')) {
+        return full;
+      }
+      const unwrapped = inner.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1');
+      const safeInner = unwrapped.replace(/\]\]>/g, ']]]]><![CDATA[>');
       return `<${tag}${attrs}><![CDATA[${safeInner}]]></${tag}>`;
     },
   );
@@ -553,6 +565,12 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
     return rel !== 'self' && rel !== 'enclosure' && rel !== 'replies' && rel !== 'hub';
   });
 
+  const ytVideoId = str(pick(item, 'yt:videoId', 'videoId')).trim();
+  const ytWatch =
+    ytVideoId && /^[\w-]{6,20}$/.test(ytVideoId)
+      ? `https://www.youtube.com/watch?v=${ytVideoId}`
+      : '';
+
   const rawCandidates = [
     str(preferredLink),
     str(node(preferredLink)['@_href']),
@@ -560,6 +578,7 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
     str(node(fallbackLink)['@_href']),
     str(pick(item, 'feedburner:origLink', 'origLink')),
     str(pick(item, 'url')),
+    ytWatch,
     str(pick(item, 'guid')),
     str(pick(item, 'id')),
     str(item['@_rdf:about']),
@@ -624,6 +643,113 @@ export function discoverFeedUrl(html: string, baseUrl: string): string | undefin
   return undefined;
 }
 
+function extractLooseTag(block: string, tags: string[]): string {
+  for (const tag of tags) {
+    const escaped = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const match = block.match(new RegExp(`<${escaped}\\b[^>]*>([\\s\\S]*?)<\\/${escaped}\\s*>`, 'i'));
+    if (match?.[1]?.trim()) return match[1].trim();
+  }
+  return '';
+}
+
+function parseLooseXmlFeed(xml: string, source: Source): Story[] {
+  if (!/<(?:rss|rss:rss|feed|atom:feed|rdf:rdf)\b/i.test(xml)) return [];
+  const blocks = [
+    ...xml.matchAll(/<(item|entry|atom:entry|rss:item)\b[^>]*>([\s\S]*?)<\/\1\s*>/gi),
+  ].slice(0, 120);
+  if (!blocks.length) return [];
+
+  return blocks.flatMap(([, , block]) => {
+    const title = plain(
+      decoded(extractLooseTag(block, ['title', 'atom:title', 'dc:title', 'media:title'])),
+    );
+    const linkTag = extractLooseTag(block, ['link', 'feedburner:origLink', 'origLink', 'guid', 'id']);
+    const hrefMatch =
+      block.match(/<(?:atom:)?link\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i) ??
+      block.match(/<(?:atom:)?link\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["']/i) ??
+      block.match(/<(?:atom:)?link\b[^>]*href=["']([^"']+)["']/i);
+    const ytMatch = block.match(/<yt:videoId\b[^>]*>([\w-]{6,20})<\/yt:videoId>/i);
+    const rawUrl =
+      hrefMatch?.[1] ||
+      decoded(linkTag) ||
+      (ytMatch ? `https://www.youtube.com/watch?v=${ytMatch[1]}` : '');
+    const url = httpUrl(decodeHTML(rawUrl), source.site, true);
+
+    const summaryHtml = decoded(
+      extractLooseTag(block, [
+        'description',
+        'summary',
+        'atom:summary',
+        'media:description',
+        'dc:description',
+        'itunes:summary',
+      ]),
+    );
+    const bodyHtml = decoded(extractLooseTag(block, ['content:encoded', 'content', 'atom:content']));
+    const body = plain(bodyHtml);
+    const summary = plain(summaryHtml);
+
+    if (
+      !url ||
+      !title ||
+      (source.relevance && !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body}`))
+    ) {
+      return [];
+    }
+
+    const candidates = new Map<string, ImageCandidate>();
+    function add(raw: string, priority: number, width = 0, height = 0) {
+      if ((width && width <= 2) || (height && height <= 2)) return;
+      const uri = httpUrl(decodeHTML(raw), url);
+      if (!uri) return;
+      const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
+      const score = (resolution || priority) + priority / 1000;
+      if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
+    }
+    for (const m of block.matchAll(
+      /<(?:media:content|media:thumbnail|enclosure)\b[^>]*\burl=["']([^"']+)["'][^>]*>/gi,
+    )) {
+      add(m[1], 560);
+    }
+    addHtmlImages(`${bodyHtml}\n${summaryHtml}`, add);
+    const ranked = [...candidates.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map(({ uri }) => uri);
+    const [image, ...alternatives] = expandHighResCandidates(ranked).slice(0, 4);
+
+    const dateRaw = decoded(
+      extractLooseTag(block, [
+        'pubDate',
+        'published',
+        'atom:published',
+        'dc:date',
+        'updated',
+        'atom:updated',
+        'dcterms:created',
+        'date',
+      ]),
+    );
+    const date = parseFeedDate(dateRaw);
+
+    return [
+      {
+        id: url,
+        title,
+        summary: summary || body.split(/\n+/)[0] || '',
+        body,
+        date,
+        image,
+        imageAlternatives: alternatives.length ? alternatives : undefined,
+        source: source.name,
+        official: source.official,
+        url,
+        publisher: source.site,
+      },
+    ];
+  });
+}
+
 export function parseFeed(raw: string, source: Source): Story[] {
   const trimmed = raw.replace(/^\uFEFF/, '').trim();
   if (!trimmed || trimmed.length > 5_000_000) {
@@ -659,22 +785,28 @@ export function parseFeed(raw: string, source: Source): Story[] {
     }
   }
 
-  let parsedRoot: Node;
+  let parsedRoot: Node | undefined;
   try {
     parsedRoot = node(parser.parse(xml));
   } catch {
+    const loose = parseLooseXmlFeed(xml, source);
+    if (loose.length > 0) return loose;
     throw new Error('Invalid feed');
   }
 
   const { foundRoot, entries } = findFeedEntries(parsedRoot);
   if (!foundRoot) {
+    const loose = parseLooseXmlFeed(xml, source);
+    if (loose.length > 0) return loose;
     throw new Error('Not an RSS or Atom feed');
   }
   if (!isValidXml && entries.length === 0) {
+    const loose = parseLooseXmlFeed(xml, source);
+    if (loose.length > 0) return loose;
     throw new Error('Invalid feed');
   }
 
-  return entries
+  const stories = entries
     .slice(0, 120)
     .flatMap((entry) => {
       const item = node(entry);
@@ -725,10 +857,12 @@ export function parseFeed(raw: string, source: Source): Story[] {
             item,
             'pubDate',
             'published',
+            'atom:published',
             'dc:date',
             'dcterms:created',
             'dcterms:modified',
             'updated',
+            'atom:updated',
             'modified',
             'issued',
             'a10:updated',
@@ -754,6 +888,11 @@ export function parseFeed(raw: string, source: Source): Story[] {
         },
       ];
     });
+  if (stories.length === 0 && !isValidXml) {
+    const loose = parseLooseXmlFeed(xml, source);
+    if (loose.length > 0) return loose;
+  }
+  return stories;
 }
 const stop = new Set([
   'the',

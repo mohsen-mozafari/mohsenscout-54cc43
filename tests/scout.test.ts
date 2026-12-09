@@ -10,7 +10,7 @@ import {
   parseFeedDate,
   rankStories,
 } from '../lib/scout/feed';
-import { HttpError, request, TimeoutError } from '../lib/scout/network';
+import { fetchAndParseFeed, HttpError, request, TimeoutError } from '../lib/scout/network';
 import { sources } from '../lib/scout/sources';
 import {
   apiProblem,
@@ -691,6 +691,112 @@ void test('All built-in Space and YouTube sources have valid unique URLs', () =>
       if (source.feed) {
         assert.ok(httpUrl(source.feed), `Invalid feed URL for ${source.name}`);
       }
+      for (const fallback of source.fallbackFeeds ?? []) {
+        assert.ok(httpUrl(fallback), `Invalid fallback feed URL for ${source.name}`);
+      }
     }
   }
+});
+
+void test('parseFeed parses official YouTube blog RSS with unescaped img tags and YouTube Atom yt:videoId', () => {
+  const ytBlog = {
+    name: 'YouTube Official Blog',
+    official: true,
+    site: 'https://blog.youtube/',
+  };
+  const blogXml = `<?xml version="1.0" encoding="utf-8"?>
+    <rss version="2.0"><channel><title>YouTube Insider</title>
+      <item>
+        <title>YouTube Recap 2026 is here</title>
+        <link>https://blog.youtube/news-and-events/youtube-recap-2026/</link>
+        <description><img src="https://storage.googleapis.com/yt/recap.webp">Explore your 2026 YouTube Recap.</description>
+        <pubDate>Tue, 01 Dec 2026 14:00:00 +0000</pubDate>
+        <author><name>The YouTube Team</name><department/><company/></author>
+      </item>
+    </channel></rss>`;
+  const blogStories = parseFeed(blogXml, ytBlog);
+  assert.equal(blogStories.length, 1);
+  assert.equal(blogStories[0].title, 'YouTube Recap 2026 is here');
+  assert.equal(blogStories[0].image, 'https://storage.googleapis.com/yt/recap.webp');
+  assert.equal(blogStories[0].date, Date.UTC(2026, 11, 1, 14, 0, 0));
+
+  const ytChannel = {
+    name: 'Creator Insider',
+    official: true,
+    site: 'https://www.youtube.com/@CreatorInsider',
+  };
+  const atomXml = `<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <yt:videoId>abc123XYZ89</yt:videoId>
+        <title>Studio Update</title>
+        <published>2026-12-07T18:00:00+00:00</published>
+        <media:group>
+          <media:thumbnail url="https://i.ytimg.com/vi/abc123XYZ89/hqdefault.jpg" width="480" height="360" />
+          <media:description>Latest YouTube Studio creator tools.</media:description>
+        </media:group>
+      </entry>
+    </feed>`;
+  const channelStories = parseFeed(atomXml, ytChannel);
+  assert.equal(channelStories.length, 1);
+  assert.equal(channelStories[0].url, 'https://www.youtube.com/watch?v=abc123XYZ89');
+  assert.equal(channelStories[0].date, Date.UTC(2026, 11, 7, 18, 0, 0));
+  assert.match(channelStories[0].summary, /YouTube Studio/);
+});
+
+void test('fetchAndParseFeed falls back from YouTube channel_id to uploads playlist_id', async (t) => {
+  const seen: string[] = [];
+  t.mock.method(globalThis, 'fetch', (input: RequestInfo | URL) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    seen.push(url);
+    if (url.includes('channel_id=')) {
+      return Promise.resolve(new Response('Not found', { status: 404 }));
+    }
+    return Promise.resolve(
+      new Response(
+        `<feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Creator Update</title><link rel="alternate" href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"/><published>2026-12-08T10:00:00Z</published></entry></feed>`,
+        { status: 200 },
+      ),
+    );
+  });
+  const source = {
+    name: 'Creator Insider',
+    official: true,
+    site: 'https://www.youtube.com/@CreatorInsider',
+    feed: 'https://www.youtube.com/feeds/videos.xml?channel_id=UC_0CVCfC_3iuHqmyClu59Uw',
+  };
+  const result = await fetchAndParseFeed(source, source.feed);
+  assert.equal(result.stories.length, 1);
+  assert.match(result.resolvedUrl, /playlist_id=UU_0CVCfC_3iuHqmyClu59Uw/);
+  assert.equal(seen.length, 2);
+});
+
+void test('clusterStories always orders clusters newest first regardless of input order', () => {
+  const older = {
+    id: 'old',
+    title: 'Older mission update on Mars',
+    summary: '',
+    body: '',
+    source: 'NASA',
+    publisher: 'https://nasa.gov/',
+    official: true,
+    url: 'https://nasa.gov/old',
+    date: Date.UTC(2026, 11, 1),
+  };
+  const newer = {
+    id: 'new',
+    title: 'Newer rocket launch from Florida',
+    summary: '',
+    body: '',
+    source: 'SpaceNews',
+    publisher: 'https://spacenews.com/',
+    official: false,
+    url: 'https://spacenews.com/new',
+    date: Date.UTC(2026, 11, 8),
+  };
+  const clusters = clusterStories([older, newer]);
+  assert.deepEqual(
+    clusters.map((c) => c.story.id),
+    ['new', 'old'],
+  );
 });

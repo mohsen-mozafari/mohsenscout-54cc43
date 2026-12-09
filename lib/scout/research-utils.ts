@@ -1,5 +1,5 @@
 import { decodeHTML } from 'entities';
-import { DAY, httpUrl, type Story } from './feed';
+import { compareStories, DAY, httpUrl, type Story } from './feed';
 import { URL } from './urls';
 import type { Options, Video } from './youtube';
 
@@ -412,9 +412,10 @@ export type ClusteredStory = {
 };
 
 export function clusterStories(stories: Story[]): ClusteredStory[] {
+  const ordered = [...stories].sort(compareStories);
   const clusters: { primary: Story; tokens: Set<string>; related: Story[] }[] = [];
 
-  for (const story of stories) {
+  for (const story of ordered) {
     const tokens = headlineTokens(story.title);
     let matchedCluster: (typeof clusters)[number] | undefined;
 
@@ -448,7 +449,9 @@ export function clusterStories(stories: Story[]): ClusteredStory[] {
     }
   }
 
-  return clusters.map((c) => ({ story: c.primary, related: c.related }));
+  return clusters
+    .map((c) => ({ story: c.primary, related: c.related.sort(compareStories) }))
+    .sort((a, b) => compareStories(a.story, b.story));
 }
 
 export type ViewVelocity = {
@@ -499,6 +502,7 @@ export function buildDailyBriefing(
   readIds: string[],
   watchlist: string[],
   now = Date.now(),
+  precomputedClusters?: ClusteredStory[],
 ): DailyBriefing {
   const readSet = new Set(readIds);
   const cutoff = now - DAY;
@@ -508,7 +512,7 @@ export function buildDailyBriefing(
   const watchlistHits = recentUnread.filter(
     (s) => matchingKeywords(s, watchlist).length > 0,
   );
-  const clusters = clusterStories(stories);
+  const clusters = precomputedClusters ?? clusterStories(stories);
   const trendingClusters = clusters.filter((c) => c.related.length > 0);
   const topHeadline =
     watchlistHits[0]?.title ?? trendingClusters[0]?.story.title ?? recentUnread[0]?.title;

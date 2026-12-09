@@ -46,7 +46,7 @@ import { ink } from '@/lib/scout/theme';
 import { Action, Choices, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
 import { NewsCard } from './NewsCard';
 
-const PAGE_SIZE = 30;
+const PAGE_SIZE = 15;
 const defaults: Filters = { query: '', publisher: '', kind: '', days: 0, topic: '' };
 const dateOptions = [
   { value: 0, label: 'Any Time' },
@@ -137,9 +137,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     return [...raw].sort(compareStories);
   }, [state.items, isSpace]);
 
+  const baseClusters = useMemo(() => clusterStories(baseList), [baseList]);
+
   const trendingClusters = useMemo(
     () =>
-      clusterStories(baseList)
+      baseClusters
         .filter((c) => c.related.length > 0)
         .map((c) => {
           const stories = [c.story, ...c.related];
@@ -151,7 +153,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             sources: sourceNames,
           };
         }),
-    [baseList],
+    [baseClusters],
   );
   const trendingMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -164,8 +166,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   }, [trendingClusters]);
 
   const briefing = useMemo(
-    () => buildDailyBriefing(baseList, readIds, watchlist),
-    [baseList, readIds, watchlist],
+    () => buildDailyBriefing(baseList, readIds, watchlist, undefined, baseClusters),
+    [baseList, readIds, watchlist, baseClusters],
   );
   const hasBriefing = baseList.length > 0 && !baseList[0]?.archive;
 
@@ -184,7 +186,19 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   const deskTopics = isSpace ? spaceTopics : topics;
 
+  const filtered = !!(
+    filters.query.trim() ||
+    filters.days ||
+    filters.kind ||
+    filters.publisher ||
+    filters.topic ||
+    unreadOnly ||
+    watchlistOnly ||
+    trendingOnly
+  );
+
   const items = useMemo(() => {
+    if (!filtered) return baseList;
     const topic = deskTopics[filters.topic];
     return baseList
       .filter((story) => {
@@ -195,6 +209,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       })
       .sort(compareStories);
   }, [
+    filtered,
     deskTopics,
     filters,
     baseList,
@@ -207,11 +222,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   ]);
 
   const clusteredItems = useMemo(() => {
+    if (!filtered) return baseClusters;
     if (filters.publisher || filters.query.trim()) {
       return items.map((story) => ({ story, related: [] as typeof items }));
     }
     return clusterStories(items);
-  }, [items, filters.publisher, filters.query]);
+  }, [filtered, baseClusters, items, filters.publisher, filters.query]);
 
   const pageKey = `${desk}|${JSON.stringify(filters)}|${unreadOnly}|${watchlistOnly}|${trendingOnly}`;
   const [pageState, setPageState] = useState({ key: pageKey, count: PAGE_SIZE });
@@ -230,17 +246,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const active = availability.filter(
     (source) => state.snapshots[source.name]?.updated && !state.snapshots[source.name]?.problem,
   ).length;
-
-  const filtered = !!(
-    filters.query.trim() ||
-    filters.days ||
-    filters.kind ||
-    filters.publisher ||
-    filters.topic ||
-    unreadOnly ||
-    watchlistOnly ||
-    trendingOnly
-  );
 
   const clearAllFilters = () => {
     setFilters(defaults);

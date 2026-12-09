@@ -3,22 +3,29 @@ export type Source = {
   name: string;
   site: string;
   feed?: string;
+  fallbackFeeds?: string[];
   official: boolean;
   relevance?: boolean;
 };
 const channel = (id: string) => `https://www.youtube.com/feeds/videos.xml?channel_id=${id}`;
+const uploads = (id: string) =>
+  id.startsWith('UC')
+    ? `https://www.youtube.com/feeds/videos.xml?playlist_id=UU${id.slice(2)}`
+    : channel(id);
 export const sources: Record<Desk, Source[]> = {
   space: [
     {
       name: 'NASA',
       site: 'https://www.nasa.gov/',
       feed: 'https://www.nasa.gov/news-release/feed/',
+      fallbackFeeds: ['https://www.nasa.gov/feed/'],
       official: true,
     },
     {
       name: 'NASA — All News',
       site: 'https://www.nasa.gov/news/all-news/',
       feed: 'https://www.nasa.gov/feed/',
+      fallbackFeeds: ['https://www.nasa.gov/news-release/feed/'],
       official: true,
     },
     {
@@ -31,18 +38,21 @@ export const sources: Record<Desk, Source[]> = {
       name: 'NASA JPL',
       site: 'https://www.jpl.nasa.gov/news/',
       feed: 'https://www.jpl.nasa.gov/feeds/news/',
+      fallbackFeeds: ['https://www.jpl.nasa.gov/feeds/news'],
       official: true,
     },
     {
       name: 'ESA',
       site: 'https://www.esa.int/',
       feed: 'https://www.esa.int/rssfeed/Our_Activities',
+      fallbackFeeds: ['https://www.esa.int/rssfeed/TopNews'],
       official: true,
     },
     {
       name: 'ESA Science',
       site: 'https://www.esa.int/Science_Exploration/Space_Science',
-      feed: 'https://www.esa.int/rssfeed/Space_Science',
+      feed: 'https://www.esa.int/rssfeed/Our_Activities/Space_Science',
+      fallbackFeeds: ['https://www.esa.int/rssfeed/Space_Science'],
       official: true,
     },
     {
@@ -56,6 +66,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Space.com',
       site: 'https://www.space.com/',
       feed: 'https://www.space.com/feeds/all',
+      fallbackFeeds: ['https://www.space.com/feeds.xml'],
       official: false,
     },
     {
@@ -67,7 +78,8 @@ export const sources: Record<Desk, Source[]> = {
     {
       name: 'Universe Today',
       site: 'https://www.universetoday.com/',
-      feed: 'https://www.universetoday.com/feed',
+      feed: 'https://www.universetoday.com/feed/',
+      fallbackFeeds: ['https://www.universetoday.com/feed'],
       official: false,
     },
     {
@@ -110,6 +122,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Ars Technica — Space',
       site: 'https://arstechnica.com/space/',
       feed: 'https://arstechnica.com/space/feed/',
+      fallbackFeeds: ['https://feeds.arstechnica.com/arstechnica/science'],
       official: false,
     },
     {
@@ -154,30 +167,35 @@ export const sources: Record<Desk, Source[]> = {
       name: 'YouTube Official Blog',
       site: 'https://blog.youtube/',
       feed: 'https://blog.youtube/rss/',
+      fallbackFeeds: ['https://blog.youtube/news-and-events/rss/'],
       official: true,
     },
     {
       name: 'Google — YouTube',
-      site: 'https://blog.google/products/youtube/',
-      feed: 'https://blog.google/products/youtube/rss/',
+      site: 'https://blog.google/products-and-platforms/products/youtube/',
+      feed: 'https://blog.google/products-and-platforms/products/youtube/rss/',
+      fallbackFeeds: ['https://blog.google/products/youtube/rss/'],
       official: true,
     },
     {
       name: 'Creator Insider',
       site: 'https://www.youtube.com/@CreatorInsider',
-      feed: channel('UC_0CVCfC_3iuHqmyClu59Uw'),
+      feed: uploads('UC_0CVCfC_3iuHqmyClu59Uw'),
+      fallbackFeeds: [channel('UC_0CVCfC_3iuHqmyClu59Uw')],
       official: true,
     },
     {
       name: 'YouTube Creators',
       site: 'https://www.youtube.com/@YouTubeCreators',
-      feed: channel('UCkRfArvrzheW2E7b6SVT7vQ'),
+      feed: uploads('UCkRfArvrzheW2E7b6SVT7vQ'),
+      fallbackFeeds: [channel('UCkRfArvrzheW2E7b6SVT7vQ')],
       official: true,
     },
     {
       name: 'YouTube Official Channel',
       site: 'https://www.youtube.com/@YouTube',
-      feed: channel('UCBR8-60-B28hp2BmDPdntcQ'),
+      feed: uploads('UCBR8-60-B28hp2BmDPdntcQ'),
+      fallbackFeeds: [channel('UCBR8-60-B28hp2BmDPdntcQ')],
       official: true,
     },
     {
@@ -213,6 +231,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Search Engine Journal',
       site: 'https://www.searchenginejournal.com/category/social/',
       feed: 'https://www.searchenginejournal.com/category/social/feed/',
+      fallbackFeeds: ['https://www.searchenginejournal.com/feed/'],
       official: false,
       relevance: true,
     },
@@ -226,25 +245,33 @@ export const sources: Record<Desk, Source[]> = {
       name: '9to5Google — YouTube',
       site: 'https://9to5google.com/guides/youtube/',
       feed: 'https://9to5google.com/guides/youtube/feed/',
+      fallbackFeeds: ['https://9to5google.com/feed/'],
       official: false,
+      relevance: true,
     },
     {
       name: 'The Verge — YouTube',
       site: 'https://www.theverge.com/youtube',
-      feed: 'https://www.theverge.com/rss/youtube/index.xml',
+      feed: 'https://www.theverge.com/rss/index.xml',
+      fallbackFeeds: ['https://www.theverge.com/rss/youtube/index.xml'],
       official: false,
+      relevance: true,
     },
     {
       name: 'Android Police — YouTube',
       site: 'https://www.androidpolice.com/tag/youtube/',
       feed: 'https://www.androidpolice.com/feed/tag/youtube/',
+      fallbackFeeds: ['https://www.androidpolice.com/feed/'],
       official: false,
+      relevance: true,
     },
     {
       name: 'Dexerto — YouTube',
       site: 'https://www.dexerto.com/youtube/',
       feed: 'https://www.dexerto.com/youtube/feed/',
+      fallbackFeeds: ['https://www.dexerto.com/feed/'],
       official: false,
+      relevance: true,
     },
     {
       name: 'Social Media Examiner',
@@ -271,12 +298,14 @@ export const sources: Record<Desk, Source[]> = {
       name: 'TubeBuddy Blog',
       site: 'https://www.tubebuddy.com/blog/',
       feed: 'https://www.tubebuddy.com/blog/feed/',
+      fallbackFeeds: ['https://www.tubebuddy.com/feed/'],
       official: false,
     },
     {
       name: 'vidIQ Blog',
       site: 'https://vidiq.com/blog/',
       feed: 'https://vidiq.com/blog/rss.xml',
+      fallbackFeeds: ['https://vidiq.com/blog/feed/', 'https://vidiq.com/rss.xml'],
       official: false,
     },
   ],

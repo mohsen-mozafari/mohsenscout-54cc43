@@ -152,13 +152,16 @@ export const useNews = create<{
       }
 
       const now = Date.now();
-      const queue = activeSources.filter((source) => {
-        if (!source.feed) return false;
-        if (manual) return true;
-        const snap = snapshots[source.name];
-        if (!snap || snap.problem || !snap.updated) return true;
-        return now - snap.updated >= cacheMs;
-      });
+      const queue = activeSources
+        .filter((source) => {
+          if (!source.feed) return false;
+          if (manual) return true;
+          const snap = snapshots[source.name];
+          if (!snap || snap.problem || !snap.updated) return true;
+          return now - snap.updated >= cacheMs;
+        })
+        // Prioritize official sources first so NASA, ESA, and YouTube official feeds appear immediately.
+        .sort((a, b) => Number(b.official) - Number(a.official));
 
       if (!queue.length) {
         if (pruned && !controller.signal.aborted) {
@@ -169,6 +172,26 @@ export const useNews = create<{
       }
 
       update({ pending: true });
+      let completedSinceFlush = 0;
+      let lastFlushAt = 0;
+      let flushedFirstStories = current.items.length > 0;
+      const flushIfNeeded = (force = false) => {
+        if (controller.signal.aborted) return;
+        const nowMs = Date.now();
+        if (
+          force ||
+          (!flushedFirstStories && completedSinceFlush > 0) ||
+          completedSinceFlush >= 4 ||
+          (completedSinceFlush > 0 && nowMs - lastFlushAt >= 350)
+        ) {
+          completedSinceFlush = 0;
+          lastFlushAt = nowMs;
+          const summary = summarize({ ...snapshots });
+          if (summary.items.length > 0) flushedFirstStories = true;
+          update(summary);
+        }
+      };
+
       const worker = async () => {
         while (queue.length && !controller.signal.aborted) {
           const source = queue.shift();
@@ -183,10 +206,13 @@ export const useNews = create<{
               problem: feedProblem(error),
             };
           }
-          if (!controller.signal.aborted) update(summarize({ ...snapshots }));
+          completedSinceFlush++;
+          flushIfNeeded(false);
         }
       };
-      await Promise.all(Array.from({ length: 4 }, worker));
+      const concurrency = Math.min(8, queue.length);
+      await Promise.all(Array.from({ length: concurrency }, worker));
+      flushIfNeeded(true);
       if (!controller.signal.aborted) {
         try {
           await AsyncStorage.setItem(key(desk), compactCache(snapshots));
