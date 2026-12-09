@@ -40,7 +40,7 @@ import {
   normalizeCustomFeedInput,
   useResearch,
 } from '@/lib/scout/research-store';
-import { sources, topics, type Desk } from '@/lib/scout/sources';
+import { sources, spaceTopics, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
 import { Action, Choices, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
@@ -179,8 +179,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     [baseList, watchlist],
   );
 
+  const deskTopics = isSpace ? spaceTopics : topics;
+
   const items = useMemo(() => {
-    const topic = topics[filters.topic];
+    const topic = deskTopics[filters.topic];
     return baseList
       .filter((story) => {
         if (unreadOnly && readSet.has(story.id)) return false;
@@ -189,7 +191,17 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         return matches(story, filters, topic);
       })
       .sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
-  }, [filters, baseList, unreadOnly, readSet, watchlistOnly, watchlist, trendingOnly, trendingMap]);
+  }, [
+    deskTopics,
+    filters,
+    baseList,
+    unreadOnly,
+    readSet,
+    watchlistOnly,
+    watchlist,
+    trendingOnly,
+    trendingMap,
+  ]);
 
   const clusteredItems = useMemo(() => {
     if (filters.publisher || filters.query.trim()) {
@@ -378,31 +390,27 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chipStrip}
       >
-        {!isSpace && (
-          <>
-            {kinds.map((option) => {
-              const isActive = option.value === filters.kind;
-              return (
-                <PressableFeedback
-                  key={option.value || 'all'}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: isActive }}
-                  onPress={() => {
-                    if (!isActive) {
-                      set('kind', option.value);
-                    }
-                  }}
-                  style={[ui.chip, isActive && ui.chipActive]}
-                >
-                  <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
-                    {option.label}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-            <View style={styles.chipDivider} />
-          </>
-        )}
+        {kinds.map((option) => {
+          const isActive = option.value === filters.kind;
+          return (
+            <PressableFeedback
+              key={option.value || 'all'}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isActive }}
+              onPress={() => {
+                if (!isActive) {
+                  set('kind', option.value);
+                }
+              }}
+              style={[ui.chip, isActive && ui.chipActive]}
+            >
+              <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
+                {option.label}
+              </Text>
+            </PressableFeedback>
+          );
+        })}
+        <View style={styles.chipDivider} />
 
         <PressableFeedback
           accessibilityRole="button"
@@ -509,7 +517,74 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             </View>
           </PressableFeedback>
         )}
+
+        {filtered && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Reset all filters"
+            onPress={clearAllFilters}
+            style={[ui.chip, ui.chipActive]}
+          >
+            <View style={styles.chipInner}>
+              <X size={12} color={ink.accent} strokeWidth={2.2} />
+              <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                Reset
+              </Text>
+            </View>
+          </PressableFeedback>
+        )}
       </ScrollView>
+
+      {/* Active drawer filter pills for instant visibility & one-tap removal */}
+      {hasDrawerFilters && !showFilters && (
+        <View style={ui.wrap}>
+          {filters.publisher ? (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={`Clear publisher filter ${filters.publisher}`}
+              onPress={() => set('publisher', '')}
+              style={[ui.chip, ui.chipActive]}
+            >
+              <View style={styles.chipInner}>
+                <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                  {filters.publisher}
+                </Text>
+                <X size={11.5} color={ink.accent} strokeWidth={2.2} />
+              </View>
+            </PressableFeedback>
+          ) : null}
+          {filters.topic ? (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={`Clear topic filter ${filters.topic}`}
+              onPress={() => set('topic', '')}
+              style={[ui.chip, ui.chipActive]}
+            >
+              <View style={styles.chipInner}>
+                <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                  {filters.topic}
+                </Text>
+                <X size={11.5} color={ink.accent} strokeWidth={2.2} />
+              </View>
+            </PressableFeedback>
+          ) : null}
+          {filters.days ? (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Clear date filter"
+              onPress={() => set('days', 0)}
+              style={[ui.chip, ui.chipActive]}
+            >
+              <View style={styles.chipInner}>
+                <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                  {dateOptions.find((d) => d.value === filters.days)?.label ?? 'Filtered date'}
+                </Text>
+                <X size={11.5} color={ink.accent} strokeWidth={2.2} />
+              </View>
+            </PressableFeedback>
+          ) : null}
+        </View>
+      )}
 
       {/* Expandable Daily Briefing Drawer */}
       {showBriefingDrawer && hasBriefing && (
@@ -685,17 +760,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             value={filters.days}
             onChange={(value) => set('days', value)}
           />
-          {!isSpace && (
-            <Choices
-              label="Topic"
-              choices={[
-                { label: 'All topics', value: '' },
-                ...Object.keys(topics).map((value) => ({ label: value, value })),
-              ]}
-              value={filters.topic}
-              onChange={(value) => set('topic', value)}
-            />
-          )}
+          <Choices
+            label="Topic"
+            choices={[
+              { label: 'All topics', value: '' },
+              ...Object.keys(deskTopics).map((value) => ({ label: value, value })),
+            ]}
+            value={filters.topic}
+            onChange={(value) => set('topic', value)}
+          />
           <View style={styles.drawerFooter}>
             <Action title="Clear filters" onPress={clearAllFilters} />
             <Action title="Done" primary onPress={() => setShowFilters(false)} />

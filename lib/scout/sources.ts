@@ -169,3 +169,14 @@ export const topics: Readonly<Record<string, RegExp | undefined>> = {
   'Platform announcements': /announc/i,
   'Channel management': /channel management|channel settings/i,
 };
+
+export const spaceTopics: Readonly<Record<string, RegExp | undefined>> = {
+  'Telescopes & JWST': /\b(?:jwst|james webb|hubble|chandra|euclid|telescope|observatory|roman space)\b/i,
+  'Launches & Rockets': /\b(?:launch|starship|falcon 9|falcon heavy|sls|artemis|vulcan|ariane|new glenn|rocket|booster|liftoff)\b/i,
+  'Mars & Moon': /\b(?:mars|lunar|moon|perseverance|curiosity|ingenuity|artemis|chandrayaan|chang'e|martian)\b/i,
+  Exoplanets: /\b(?:exoplanet|habitable|super-earth|hot jupiter|biosignature|kepler|tess|proxima)\b/i,
+  'Black Holes & Cosmology': /\b(?:black hole|dark matter|dark energy|cosmology|big bang|quasar|pulsar|neutron star|gravitational wave|supernova|galaxy|galaxies)\b/i,
+  'Solar & Asteroids': /\b(?:solar flare|sunspot|coronal mass|geomagnetic|aurora|asteroid|comet|meteor|neowise|apophis|bennu|psyche)\b/i,
+  'ISS & Astronauts': /\b(?:iss|space station|astronaut|cosmonaut|spacewalk|eva|crew dragon|starliner|tiangong)\b/i,
+  'Deep Space Missions': /\b(?:voyager|juno|europa clipper|cassini|new horizons|osiris|bepicolombo|juice|parker solar|probe|spacecraft|orbiter)\b/i,
+};
