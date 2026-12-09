@@ -15,12 +15,12 @@ export type PlayerCommand =
   | { type: 'setSpeed'; rate: number; key: number }
   | { type: 'setQuality'; quality: string; key: number }
   | { type: 'setFitMode'; fit: VideoFitMode; key: number }
-  | { type: 'prepareTransition'; key: number }
-  | { type: 'syncLayout'; fullscreen: boolean; key: number }
   | { type: 'openSettings'; key: number };
 
 export type YouTubeEmbedProps = {
   videoId: string;
+  initialTime?: number;
+  initialAutoplay?: boolean;
   seekRequest?: { seconds: number; key: number } | null;
   command?: PlayerCommand | null;
   onLoadStart?: () => void;
@@ -31,6 +31,7 @@ export type YouTubeEmbedProps = {
   onTimeUpdate?: (seconds: number) => void;
   onDurationChange?: (seconds: number) => void;
   onPlaybackChange?: (playing: boolean) => void;
+  onEnded?: () => void;
   onCaptionsChange?: (enabled: boolean) => void;
   onCaptionsUnavailable?: () => void;
   onSpeedChange?: (rate: number) => void;
@@ -60,12 +61,9 @@ const CINEMA_ISOLATION_JS = `
   var STYLE_ID = 'scout-cinema-isolation';
   var FIT_STYLE_ID = 'scout-cinema-fit';
   window.__scoutFitMode = 'contain';
-  window.__scoutUserPaused = false;
+  window.__scoutUserPaused = window.__scoutInitialAutoplay === false;
   window.__scoutTargetRate = 1;
   window.__scoutPreferredQuality = 'auto';
-  window.__scoutLastResizeAt = 0;
-  window.__scoutInTransition = false;
-  window.__scoutResumeAfterTransition = false;
 
   var css = [
     'html, body { background: #000 !important; margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; -webkit-tap-highlight-color: transparent !important; }',
@@ -201,12 +199,19 @@ const CINEMA_ISOLATION_JS = `
     }
   }, true);
 
-  // Track viewport resize timestamp so brief Chromium pause events during rotation are ignored.
-  // Do NOT aggressively call play() mid-rotation — wait for explicit syncLayout after dimensions settle
-  // so Android MediaCodec does not desync its SurfaceTexture frame clock.
+  function disableAutonav() {
+    var player = getPlayer();
+    if (!player) return;
+    try {
+      if (typeof player.setAutonav === 'function') player.setAutonav(false);
+    } catch (e) {}
+    try {
+      if (typeof player.setAutonavState === 'function') player.setAutonavState(1);
+    } catch (e) {}
+  }
+
   var resizeTimer = null;
-  function scheduleLayoutRecovery() {
-    window.__scoutLastResizeAt = Date.now();
+  function handleViewportResize() {
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function() {
       try { window.scrollTo(0, 0); } catch (e) {}
@@ -214,9 +219,10 @@ const CINEMA_ISOLATION_JS = `
     }, 180);
   }
 
-  window.addEventListener('resize', scheduleLayoutRecovery);
+  window.addEventListener('resize', handleViewportResize);
 
   var readySent = false;
+  var endedSent = false;
   var lastTime = -1;
   var lastDuration = -1;
   var lastPlaying = null;
@@ -342,6 +348,8 @@ const CINEMA_ISOLATION_JS = `
 
     video.addEventListener('play', function() {
       markReady();
+      disableAutonav();
+      endedSent = false;
       window.__scoutUserPaused = false;
       if (lastPlaying !== true) {
         lastPlaying = true;
@@ -350,23 +358,33 @@ const CINEMA_ISOLATION_JS = `
     });
 
     video.addEventListener('pause', function() {
-      if (window.__scoutInTransition) {
-        return;
-      }
-      var sinceResize = Date.now() - window.__scoutLastResizeAt;
-      if (sinceResize < 900 && !window.__scoutUserPaused && !video.ended) {
-        scheduleLayoutRecovery();
-        return;
-      }
       if (lastPlaying !== false) {
         lastPlaying = false;
         post({ type: 'playback', playing: false });
       }
     });
 
+    video.addEventListener('ended', function() {
+      disableAutonav();
+      pauseViaPlayer();
+      if (lastPlaying !== false) {
+        lastPlaying = false;
+        post({ type: 'playback', playing: false });
+      }
+      if (!endedSent) {
+        endedSent = true;
+        post({ type: 'ended' });
+      }
+    });
+
+    disableAutonav();
     if (!autoplayTried) {
       autoplayTried = true;
-      if (video.paused) {
+      if (window.__scoutInitialAutoplay === false) {
+        if (!video.paused) {
+          pauseViaPlayer();
+        }
+      } else if (video.paused) {
         playViaPlayer();
       }
     }
@@ -497,75 +515,6 @@ const CINEMA_ISOLATION_JS = `
   window.__scoutCmd = function(cmd) {
     var player = getPlayer();
     var video = getVideo();
-
-    if (cmd.type === 'prepareTransition') {
-      window.__scoutLastResizeAt = Date.now();
-      window.__scoutInTransition = true;
-      window.__scoutResumeAfterTransition = !!(
-        !window.__scoutUserPaused &&
-        video &&
-        !video.paused &&
-        !video.ended
-      );
-      if (video && !video.paused) {
-        pauseViaPlayer();
-      }
-      return;
-    }
-
-    if (cmd.type === 'syncLayout') {
-      window.__scoutLastResizeAt = Date.now();
-      var shouldResume =
-        window.__scoutResumeAfterTransition || (!window.__scoutUserPaused && video && !video.ended);
-      window.__scoutInTransition = false;
-      window.__scoutResumeAfterTransition = false;
-      try { window.scrollTo(0, 0); } catch (e) {}
-      ensureStyle();
-      if (!video) return;
-
-      // On Android WebView, shrinking the video surface when exiting fullscreen can leave
-      // Chromium's hardware MediaCodec decoder attached to a stale SurfaceTexture.
-      // Force a clean compositor re-layer + keyframe-aligned micro-seek while paused,
-      // then resume once the decoder buffer is flushed onto the settled portrait surface.
-      if (cmd.fullscreen === false && video.readyState >= 2) {
-        var curTime = (player && typeof player.getCurrentTime === 'function')
-          ? player.getCurrentTime()
-          : video.currentTime;
-        var validTime = Number.isFinite(curTime) && curTime >= 0 ? curTime : 0;
-        var flushTime = validTime > 0.35 ? Math.max(0, Math.floor(validTime) - 0.15) : validTime;
-        pauseViaPlayer();
-        try {
-          video.style.visibility = 'hidden';
-          void video.offsetHeight;
-          video.style.visibility = 'visible';
-        } catch (e) {}
-        setTimeout(function() {
-          var p = getPlayer();
-          var v = getVideo();
-          if (p && typeof p.seekTo === 'function') {
-            try { p.seekTo(flushTime, true); } catch (e) {}
-          } else if (v && Number.isFinite(flushTime)) {
-            try { v.currentTime = flushTime; } catch (e) {}
-          }
-          if (v && window.__scoutTargetRate && window.__scoutTargetRate !== 1) {
-            try { v.playbackRate = window.__scoutTargetRate; } catch (e) {}
-          }
-          if (shouldResume && !window.__scoutUserPaused) {
-            setTimeout(function() {
-              if (!window.__scoutUserPaused && !window.__scoutInTransition) {
-                playViaPlayer();
-              }
-            }, 140);
-          }
-        }, 90);
-        return;
-      }
-
-      if (shouldResume && video.paused && video.readyState >= 2 && !window.__scoutUserPaused) {
-        playViaPlayer();
-      }
-      return;
-    }
 
     if (cmd.type === 'seekTo') {
       var targetSec = Math.max(0, Math.floor(cmd.seconds || 0));
@@ -715,7 +664,7 @@ true;
 export const YOUTUBE_MOBILE_UA =
   'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
-function isAllowedCinemaNavigation(req: WebViewNavigation): boolean {
+function isAllowedCinemaNavigation(req: WebViewNavigation, expectedVideoId: string): boolean {
   const url = req.url || '';
   if (!url) return false;
   if ('isTopFrame' in req && req.isTopFrame === false) return true;
@@ -739,14 +688,43 @@ function isAllowedCinemaNavigation(req: WebViewNavigation): boolean {
       host === 'youtube.com';
     if (!isYouTube) return false;
 
-    return parsed.pathname.startsWith('/watch') || parsed.pathname.startsWith('/shorts/');
+    if (parsed.pathname.startsWith('/watch')) {
+      const targetId = parsed.searchParams.get('v');
+      return targetId === expectedVideoId;
+    }
+    if (parsed.pathname.startsWith('/shorts/')) {
+      const shortsId = parsed.pathname.slice('/shorts/'.length).split('/')[0];
+      return shortsId === expectedVideoId;
+    }
+    return false;
   } catch {
     return false;
   }
 }
 
+const TEARDOWN_MEDIA_JS = `
+(function() {
+  try {
+    var p = document.getElementById('movie_player') || document.querySelector('.html5-video-player');
+    if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
+    if (p && typeof p.stopVideo === 'function') p.stopVideo();
+    var vids = document.querySelectorAll('video');
+    for (var i = 0; i < vids.length; i++) {
+      vids[i].pause();
+      vids[i].muted = true;
+      vids[i].removeAttribute('src');
+      vids[i].load();
+    }
+    window.location.replace('about:blank');
+  } catch (e) {}
+})();
+true;
+`;
+
 export const YouTubeEmbed = memo(function YouTubeEmbed({
   videoId,
+  initialTime = 0,
+  initialAutoplay = true,
   seekRequest,
   command,
   onLoadStart,
@@ -757,6 +735,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
   onTimeUpdate,
   onDurationChange,
   onPlaybackChange,
+  onEnded,
   onCaptionsChange,
   onCaptionsUnavailable,
   onSpeedChange,
@@ -777,6 +756,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     onTimeUpdate,
     onDurationChange,
     onPlaybackChange,
+    onEnded,
     onCaptionsChange,
     onCaptionsUnavailable,
     onSpeedChange,
@@ -794,6 +774,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     onTimeUpdate,
     onDurationChange,
     onPlaybackChange,
+    onEnded,
     onCaptionsChange,
     onCaptionsUnavailable,
     onSpeedChange,
@@ -823,6 +804,11 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     const currentWeb = webRef.current;
     return () => {
       try {
+        currentWeb?.injectJavaScript(TEARDOWN_MEDIA_JS);
+      } catch {
+        // WebView already torn down
+      }
+      try {
         currentWeb?.stopLoading();
       } catch {
         // WebView already torn down
@@ -830,11 +816,20 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     };
   }, []);
 
+  const startSec = Math.max(0, Math.floor(initialTime));
   const source = useMemo(
     () => ({
-      uri: `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}&playsinline=1`,
+      uri:
+        startSec > 0
+          ? `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}&playsinline=1&t=${startSec}s`
+          : `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}&playsinline=1`,
     }),
-    [videoId],
+    [videoId, startSec],
+  );
+
+  const injectedBeforeLoad = useMemo(
+    () => `window.__scoutInitialAutoplay = ${initialAutoplay ? 'true' : 'false'}; true;`,
+    [initialAutoplay],
   );
 
   return (
@@ -844,6 +839,9 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       source={source}
       style={styles.webview}
       userAgent={YOUTUBE_MOBILE_UA}
+      androidLayerType="hardware"
+      cacheEnabled
+      allowsProtectedMedia
       allowsFullscreenVideo={false}
       allowsInlineMediaPlayback
       mediaPlaybackRequiresUserAction={false}
@@ -856,8 +854,10 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       overScrollMode="never"
       bounces={false}
       setSupportMultipleWindows={false}
+      injectedJavaScriptBeforeContentLoaded={injectedBeforeLoad}
       injectedJavaScript={CINEMA_ISOLATION_JS}
-      onShouldStartLoadWithRequest={isAllowedCinemaNavigation}
+      onShouldStartLoadWithRequest={(req) => isAllowedCinemaNavigation(req, videoId)}
+      onRenderProcessGone={() => callbacksRef.current.onError?.()}
       onLoadStart={() => {
         if (loadedKeyRef.current !== videoId) {
           callbacksRef.current.onLoadStart?.();
@@ -911,6 +911,9 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
           if (type === 'playback' && typeof playing === 'boolean') {
             loadedKeyRef.current = videoId;
             cb.onPlaybackChange?.(playing);
+          }
+          if (type === 'ended') {
+            cb.onEnded?.();
           }
           if (type === 'captions' && typeof enabled === 'boolean') {
             cb.onCaptionsChange?.(enabled);

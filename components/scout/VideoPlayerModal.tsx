@@ -142,6 +142,7 @@ type VideoPlayerPortalState = {
 };
 
 let nextPortalId = 1;
+let lastWebViewTeardownAt = 0;
 
 const useVideoPlayerPortal = create<VideoPlayerPortalState>((set) => ({
   entry: null,
@@ -282,6 +283,14 @@ function VideoPlayerSheet({
   const insets = useSafeAreaInsets();
 
   const [playerKey, setPlayerKey] = useState(0);
+  const [stageMounted, setStageMounted] = useState(() => {
+    if (Platform.OS !== 'android') return true;
+    return Date.now() - lastWebViewTeardownAt > 200;
+  });
+  const [resumeConfig, setResumeConfig] = useState<{ time: number; autoplay: boolean }>({
+    time: 0,
+    autoplay: true,
+  });
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
   const [captionsOn, setCaptionsOn] = useState(false);
@@ -323,9 +332,32 @@ function VideoPlayerSheet({
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fsHudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captionsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const exitTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const pendingExitSyncRef = useRef(false);
-  const didMountFullscreen = useRef(false);
+  const pendingRemountAfterExitRef = useRef(false);
+  const pendingRestorePrefsRef = useRef(false);
+  const currentTimeRef = useRef(0);
+  const isPlayingRef = useRef(true);
+  const speedRef = useRef(1);
+  const selectedQualityRef = useRef('auto');
+  const captionsOnRef = useRef(false);
+  const resumeTargetRef = useRef<{ time: number; autoplay: boolean }>({ time: 0, autoplay: true });
+
+  useEffect(() => {
+    currentTimeRef.current = currentTime;
+    isPlayingRef.current = isPlaying;
+    speedRef.current = speed;
+    selectedQualityRef.current = selectedQuality;
+    captionsOnRef.current = captionsOn;
+  }, [captionsOn, currentTime, isPlaying, selectedQuality, speed]);
+
+  // If this sheet mounted immediately after another video tore down on Android, wait 160ms
+  // so Android finishes releasing the previous WebView's hardware MediaCodec decoder first.
+  useEffect(() => {
+    if (stageMounted || pendingRemountAfterExitRef.current) return undefined;
+    const timer = setTimeout(() => {
+      setStageMounted(true);
+    }, 160);
+    return () => clearTimeout(timer);
+  }, [stageMounted]);
 
   const backStateRef = useRef({
     authVisible: false,
@@ -370,14 +402,18 @@ function VideoPlayerSheet({
     setFsHudVisible(false);
     setShowQualityPicker(false);
     if (Platform.OS !== 'web') {
-      pendingExitSyncRef.current = true;
-      setPlayerCommand({ type: 'prepareTransition', key: Date.now() });
-      if (exitTransitionTimer.current) clearTimeout(exitTransitionTimer.current);
-      exitTransitionTimer.current = setTimeout(() => {
-        exitTransitionTimer.current = null;
-        setFullscreen(false);
-      }, 80);
-      return;
+      // Tear down the landscape WebView BEFORE rotating/shrinking so Android's MediaCodec
+      // never gets stuck on a stale SurfaceTexture. A fresh WebView remounts at the exact
+      // timestamp once portrait dimensions have settled.
+      resumeTargetRef.current = {
+        time: Math.max(0, Math.floor(currentTimeRef.current)),
+        autoplay: isPlayingRef.current,
+      };
+      pendingRemountAfterExitRef.current = true;
+      pendingRestorePrefsRef.current = true;
+      lastWebViewTeardownAt = Date.now();
+      setStageMounted(false);
+      setLoading(true);
     }
     setFullscreen(false);
   }, [clearFsHudTimer]);
@@ -438,9 +474,7 @@ function VideoPlayerSheet({
       StatusBar.setHidden(hidden, 'fade');
     };
 
-    let settleTimer1: ReturnType<typeof setTimeout> | null = null;
-    let settleTimer2: ReturnType<typeof setTimeout> | null = null;
-    let layoutTimer: ReturnType<typeof setTimeout> | null = null;
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (fullscreen) {
       applySystemBars(true);
@@ -452,52 +486,42 @@ function VideoPlayerSheet({
         .finally(() => {
           applySystemBars(true);
         });
-      settleTimer1 = setTimeout(() => applySystemBars(true), 280);
-      settleTimer2 = setTimeout(() => applySystemBars(true), 700);
-      if (didMountFullscreen.current) {
-        layoutTimer = setTimeout(() => {
-          setPlayerCommand({ type: 'syncLayout', fullscreen: true, key: Date.now() });
-        }, 320);
-      } else {
-        didMountFullscreen.current = true;
-      }
+      settleTimer = setTimeout(() => applySystemBars(true), 280);
     } else {
       void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
         .catch(() => undefined)
         .finally(() => {
           applySystemBars(false);
         });
-      if (!didMountFullscreen.current) {
-        didMountFullscreen.current = true;
-      }
     }
 
     return () => {
-      if (settleTimer1) clearTimeout(settleTimer1);
-      if (settleTimer2) clearTimeout(settleTimer2);
-      if (layoutTimer) clearTimeout(layoutTimer);
+      if (settleTimer) clearTimeout(settleTimer);
     };
   }, [fullscreen, isVertical]);
 
-  // After exiting fullscreen, wait for the window dimensions to actually finish settling in
-  // portrait before flushing the WebView decoder surface (prevents choppy/stuttering playback).
+  // After exiting fullscreen, wait for portrait window dimensions to completely settle,
+  // then mount a brand-new WebView at the exact saved timestamp so Android MediaCodec
+  // starts on a fresh SurfaceTexture with zero choppiness or playback stalls.
   useEffect(() => {
-    if (Platform.OS === 'web' || fullscreen || !pendingExitSyncRef.current) return undefined;
+    if (Platform.OS === 'web' || fullscreen || !pendingRemountAfterExitRef.current) return undefined;
     const settledPortrait = winHeight >= winWidth;
-    const delay = settledPortrait ? 260 : 850;
+    const delay = settledPortrait ? 220 : 750;
     const timer = setTimeout(() => {
-      if (!pendingExitSyncRef.current) return;
-      pendingExitSyncRef.current = false;
-      setPlayerCommand({ type: 'syncLayout', fullscreen: false, key: Date.now() });
+      if (!pendingRemountAfterExitRef.current) return;
+      pendingRemountAfterExitRef.current = false;
+      setResumeConfig({ ...resumeTargetRef.current });
+      setPlayerKey((k) => k + 1);
+      setStageMounted(true);
     }, delay);
     return () => clearTimeout(timer);
   }, [fullscreen, winWidth, winHeight]);
 
   useEffect(() => {
     return () => {
+      lastWebViewTeardownAt = Date.now();
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       if (captionsTimer.current) clearTimeout(captionsTimer.current);
-      if (exitTransitionTimer.current) clearTimeout(exitTransitionTimer.current);
       clearFsHudTimer();
       if (Platform.OS !== 'web') {
         setAndroidImmersiveMode(false);
@@ -537,8 +561,6 @@ function VideoPlayerSheet({
         | { type: 'setSpeed'; rate: number }
         | { type: 'setQuality'; quality: string }
         | { type: 'setFitMode'; fit: VideoFitMode }
-        | { type: 'prepareTransition' }
-        | { type: 'syncLayout'; fullscreen: boolean }
         | { type: 'openSettings' },
     ) => {
       setPlayerCommand({ ...cmd, key: Date.now() });
@@ -570,6 +592,11 @@ function VideoPlayerSheet({
     setLoading(true);
     setSpeed(1);
     setFitMode('contain');
+    setResumeConfig({ time: Math.max(0, Math.floor(currentTimeRef.current)), autoplay: true });
+    if (Platform.OS === 'android') {
+      lastWebViewTeardownAt = Date.now();
+      setStageMounted(false);
+    }
     setPlayerKey((k) => k + 1);
   }, []);
 
@@ -688,7 +715,30 @@ function VideoPlayerSheet({
 
   const handleLoadStart = useCallback(() => setLoading(true), []);
   const handleLoadEnd = useCallback(() => setLoading(false), []);
-  const handleReady = useCallback(() => setLoading(false), []);
+  const handleReady = useCallback(() => {
+    setLoading(false);
+    if (!pendingRestorePrefsRef.current) return;
+    pendingRestorePrefsRef.current = false;
+    if (speedRef.current !== 1) {
+      setTimeout(() => {
+        setPlayerCommand({ type: 'setSpeed', rate: speedRef.current, key: Date.now() });
+      }, 220);
+    }
+    if (selectedQualityRef.current !== 'auto') {
+      setTimeout(() => {
+        setPlayerCommand({
+          type: 'setQuality',
+          quality: selectedQualityRef.current,
+          key: Date.now() + 1,
+        });
+      }, 360);
+    }
+    if (captionsOnRef.current) {
+      setTimeout(() => {
+        setPlayerCommand({ type: 'toggleCaptions', key: Date.now() + 2 });
+      }, 500);
+    }
+  }, []);
   const handleError = useCallback(() => {
     setLoading(false);
     setPlayerError(true);
@@ -708,6 +758,20 @@ function VideoPlayerSheet({
     setLoading(false);
     setIsPlaying(playingNow);
   }, []);
+  const handleVideoEnded = useCallback(() => {
+    setIsPlaying(false);
+    if (!nextVideo) return;
+    lastWebViewTeardownAt = Date.now();
+    if (fullscreenRef.current && Platform.OS !== 'web') {
+      setAndroidImmersiveMode(false);
+      setStatusBarHidden(false, 'fade');
+      StatusBar.setHidden(false, 'fade');
+      void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
+        () => undefined,
+      );
+    }
+    onSelect(nextVideo);
+  }, [fullscreenRef, nextVideo, onSelect]);
   const handleCaptionsUnavailable = useCallback(() => {
     setCaptionsNotice(true);
     if (captionsTimer.current) clearTimeout(captionsTimer.current);
@@ -787,36 +851,49 @@ function VideoPlayerSheet({
         </View>
       </View>
 
-      {/* Full-bleed Video Stage — always relative with explicit numeric dimensions so Android WebView surface never glitches on fullscreen exit */}
+      {/* Full-bleed Video Stage — always relative with explicit numeric dimensions */}
       <View
         style={[
           styles.stageWrap,
           { width: stageWidth, height: stageHeight },
         ]}
       >
-        <YouTubeEmbed
-          key={`${video.id}:${playerKey}`}
-          videoId={video.id}
-          seekRequest={seekRequest}
-          command={playerCommand}
-          onLoadStart={handleLoadStart}
-          onLoadEnd={handleLoadEnd}
-          onReady={handleReady}
-          onError={handleError}
-          onSignInRequired={handleSignInRequired}
-          onTimeUpdate={handleTimeUpdate}
-          onDurationChange={handleDurationChange}
-          onPlaybackChange={handlePlaybackChange}
-          onCaptionsChange={setCaptionsOn}
-          onCaptionsUnavailable={handleCaptionsUnavailable}
-          onSpeedChange={setSpeed}
-          onQualitiesChange={handleQualitiesChange}
-          onVideoDimensions={handleVideoDimensions}
-          onRequestFullscreenToggle={handleToggleFullscreen}
-          onUserActivity={handleUserActivity}
-        />
+        {!stageMounted && !!hdThumbUri && (
+          <Image
+            source={{ uri: hdThumbUri }}
+            contentFit="cover"
+            style={StyleSheet.absoluteFill}
+          />
+        )}
 
-        {loading && (
+        {stageMounted && (
+          <YouTubeEmbed
+            key={`${video.id}:${playerKey}`}
+            videoId={video.id}
+            initialTime={resumeConfig.time}
+            initialAutoplay={resumeConfig.autoplay}
+            seekRequest={seekRequest}
+            command={playerCommand}
+            onLoadStart={handleLoadStart}
+            onLoadEnd={handleLoadEnd}
+            onReady={handleReady}
+            onError={handleError}
+            onSignInRequired={handleSignInRequired}
+            onTimeUpdate={handleTimeUpdate}
+            onDurationChange={handleDurationChange}
+            onPlaybackChange={handlePlaybackChange}
+            onEnded={handleVideoEnded}
+            onCaptionsChange={setCaptionsOn}
+            onCaptionsUnavailable={handleCaptionsUnavailable}
+            onSpeedChange={setSpeed}
+            onQualitiesChange={handleQualitiesChange}
+            onVideoDimensions={handleVideoDimensions}
+            onRequestFullscreenToggle={handleToggleFullscreen}
+            onUserActivity={handleUserActivity}
+          />
+        )}
+
+        {(loading || !stageMounted) && (
           <View pointerEvents="none" style={styles.loadingOverlay}>
             <Spinner size="md" color={ink.accent} />
           </View>
