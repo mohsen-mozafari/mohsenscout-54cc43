@@ -1,8 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { DAY, httpUrl, matches, parseFeed, parseFeedDate, rankStories } from '../lib/scout/feed';
+import {
+  DAY,
+  discoverFeedUrl,
+  httpUrl,
+  matches,
+  parseFeed,
+  parseFeedDate,
+  rankStories,
+} from '../lib/scout/feed';
 import { HttpError, request, TimeoutError } from '../lib/scout/network';
+import { sources } from '../lib/scout/sources';
 import {
   apiProblem,
   clearVideoCache,
@@ -573,4 +582,115 @@ void test('parseFeedDate, rankStories and date filters stay consistent across de
   // Minor device clock skew (story timestamp slightly ahead of device clock) still matches date filter.
   const filters = { query: '', publisher: '', kind: '', days: 1, topic: '' };
   assert.equal(matches(a, filters, undefined, (a.date ?? 0) - 5 * 60 * 1000), true);
+});
+
+void test('parseFeed supports RDF/RSS 1.0, RSS 0.91 DOCTYPE, bare ampersands, unclosed HTML, namespaced Atom and JSON Feed', () => {
+  const rdf = `<?xml version="1.0" encoding="UTF-8"?>
+    <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <channel rdf:about="https://example.test/"><title>RDF Space</title></channel>
+      <item rdf:about="https://example.test/rdf-1">
+        <title>Saturn Ring Dynamics</title>
+        <link>https://example.test/rdf-1</link>
+        <description>Fresh Cassini archive reanalysis.</description>
+        <dc:date>2026-12-04T09:30:00Z</dc:date>
+      </item>
+    </rdf:RDF>`;
+  const rdfStories = parseFeed(rdf, nasa);
+  assert.equal(rdfStories.length, 1);
+  assert.equal(rdfStories[0].title, 'Saturn Ring Dynamics');
+  assert.equal(rdfStories[0].url, 'https://example.test/rdf-1');
+  assert.equal(rdfStories[0].date, Date.UTC(2026, 11, 4, 9, 30, 0));
+
+  const legacyRss = `<?xml version="1.0"?>
+    <!DOCTYPE rss PUBLIC "-//Netscape Communications//DTD RSS 0.91//EN" "http://my.netscape.com/publish/formats/rss-0.91.dtd">
+    <rss version="0.91"><channel><title>Legacy Feed</title>
+      <item>
+        <title>Launch & Telemetry Update</title>
+        <link>https://example.test/launch?a=1&b=2</link>
+        <description><img src="https://example.test/rocket.jpg"><br>Rocket telemetry nominal.</description>
+      </item>
+    </channel></rss>`;
+  const legacyStories = parseFeed(legacyRss, nasa);
+  assert.equal(legacyStories.length, 1);
+  assert.equal(legacyStories[0].title, 'Launch & Telemetry Update');
+  assert.equal(legacyStories[0].image, 'https://example.test/rocket.jpg');
+  assert.match(legacyStories[0].summary, /Rocket telemetry nominal/);
+
+  const namespacedAtom = `<atom:feed xmlns:atom="http://www.w3.org/2005/Atom">
+    <atom:entry>
+      <atom:title>YouTube Partner Program Update</atom:title>
+      <atom:link rel="alternate" href="https://example.test/yt-update" />
+      <atom:summary>New creator monetization tools.</atom:summary>
+      <atom:updated>2026-12-05T12:00:00Z</atom:updated>
+    </atom:entry>
+  </atom:feed>`;
+  const atomStories = parseFeed(namespacedAtom, nasa);
+  assert.equal(atomStories.length, 1);
+  assert.equal(atomStories[0].title, 'YouTube Partner Program Update');
+  assert.equal(atomStories[0].url, 'https://example.test/yt-update');
+
+  const jsonFeed = JSON.stringify({
+    version: 'https://jsonfeed.org/version/1.1',
+    title: 'Space JSON',
+    home_page_url: 'https://example.test/',
+    items: [
+      {
+        id: 'json-1',
+        url: 'https://example.test/json-story',
+        title: 'Lunar South Pole Water Ice',
+        summary: 'Orbiter radar confirms deposits.',
+        content_html: '<p>Full radar analysis paragraph.</p>',
+        image: 'https://example.test/moon.jpg',
+        date_published: '2026-12-06T08:00:00Z',
+      },
+    ],
+  });
+  const jsonStories = parseFeed(jsonFeed, nasa);
+  assert.equal(jsonStories.length, 1);
+  assert.equal(jsonStories[0].title, 'Lunar South Pole Water Ice');
+  assert.equal(jsonStories[0].image, 'https://example.test/moon.jpg');
+  assert.equal(jsonStories[0].date, Date.UTC(2026, 11, 6, 8, 0, 0));
+
+  // Still rejects XXE / internal DTD subsets and plain HTML pages
+  assert.throws(
+    () => parseFeed('<!DOCTYPE rss [<!ENTITY x "boom">]><rss><channel></channel></rss>', nasa),
+    /Invalid feed/,
+  );
+  assert.throws(() => parseFeed('<!DOCTYPE html><html><body>404</body></html>', nasa), /Invalid feed/);
+});
+
+void test('discoverFeedUrl extracts RSS, Atom, JSON Feed and YouTube channel feeds from HTML', () => {
+  const html = `<!doctype html><html><head>
+    <link rel="alternate" type="application/rss+xml" title="RSS" href="/feed.xml" />
+    <link rel="alternate" type="application/feed+json" href="https://example.test/feed.json" />
+  </head><body></body></html>`;
+  assert.equal(discoverFeedUrl(html, 'https://example.test/news'), 'https://example.test/feed.xml');
+
+  const jsonOnlyHtml = `<!doctype html><html><head>
+    <link rel="alternate" type="application/feed+json" href="/feed.json" />
+  </head><body></body></html>`;
+  assert.equal(
+    discoverFeedUrl(jsonOnlyHtml, 'https://example.test/news'),
+    'https://example.test/feed.json',
+  );
+
+  const ytHtml = `<html><head><script>var ytInitialData = {"externalId":"UC1234567890123456789012"};</script></head></html>`;
+  assert.equal(
+    discoverFeedUrl(ytHtml, 'https://www.youtube.com/@ExampleChannel'),
+    'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012',
+  );
+});
+
+void test('All built-in Space and YouTube sources have valid unique URLs', () => {
+  for (const deskSources of [sources.space, sources.youtube]) {
+    const names = new Set<string>();
+    for (const source of deskSources) {
+      assert.ok(!names.has(source.name), `Duplicate source name: ${source.name}`);
+      names.add(source.name);
+      assert.ok(httpUrl(source.site), `Invalid site URL for ${source.name}`);
+      if (source.feed) {
+        assert.ok(httpUrl(source.feed), `Invalid feed URL for ${source.name}`);
+      }
+    }
+  }
 });

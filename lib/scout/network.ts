@@ -1,3 +1,6 @@
+import { discoverFeedUrl, parseFeed, type Story } from './feed';
+import type { Source } from './sources';
+
 export class HttpError extends Error {
   constructor(
     public status: number,
@@ -65,16 +68,27 @@ async function readLimitedText(res: Response): Promise<string> {
   }
 }
 
-export async function feedText(url: string, signal?: AbortSignal) {
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+function buildFeedHeaders(browserUa: boolean): Record<string, string> {
   const headers: Record<string, string> = {
-    Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+    Accept:
+      'application/rss+xml, application/atom+xml, application/feed+json, application/rdf+xml, application/xml, text/xml;q=0.9, application/json;q=0.85, */*;q=0.8',
     'Cache-Control': 'no-cache, no-store, max-age=0',
     Pragma: 'no-cache',
   };
   if (typeof document === 'undefined') {
-    headers['User-Agent'] = 'MOHSEN-SCOUT/1.0 (Android RSS Reader)';
+    headers['User-Agent'] = browserUa
+      ? BROWSER_USER_AGENT
+      : 'MOHSEN-SCOUT/1.0 (Android RSS Reader)';
   }
+  return headers;
+}
+
+export async function feedText(url: string, signal?: AbortSignal) {
   const retryDelays = [600, 1400];
+  let useBrowserUa = false;
   for (let attempt = 0; ; attempt++) {
     try {
       return await request(
@@ -83,10 +97,19 @@ export async function feedText(url: string, signal?: AbortSignal) {
           if (!res.ok) throw new HttpError(res.status);
           return readLimitedText(res);
         },
-        { signal, headers, cache: 'no-store' },
+        { signal, headers: buildFeedHeaders(useBrowserUa), cache: 'no-store' },
         20_000,
       );
     } catch (error) {
+      if (
+        !useBrowserUa &&
+        typeof document === 'undefined' &&
+        error instanceof HttpError &&
+        (error.status === 403 || error.status === 406)
+      ) {
+        useBrowserUa = true;
+        continue;
+      }
       const retry =
         error instanceof TimeoutError ||
         error instanceof TypeError ||
@@ -95,6 +118,24 @@ export async function feedText(url: string, signal?: AbortSignal) {
       if (signal?.aborted || !retry || attempt >= retryDelays.length) throw error;
       await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
     }
+  }
+}
+
+export async function fetchAndParseFeed(
+  source: Source,
+  url: string,
+  signal?: AbortSignal,
+): Promise<{ stories: Story[]; resolvedUrl: string }> {
+  const raw = await feedText(url, signal);
+  try {
+    return { stories: parseFeed(raw, source), resolvedUrl: url };
+  } catch (parseError) {
+    const discovered = discoverFeedUrl(raw, url);
+    if (!discovered || discovered === url || signal?.aborted) {
+      throw parseError;
+    }
+    const discoveredRaw = await feedText(discovered, signal);
+    return { stories: parseFeed(discoveredRaw, source), resolvedUrl: discovered };
   }
 }
 export function feedProblem(error: unknown) {

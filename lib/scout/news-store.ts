@@ -1,8 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { z } from 'zod';
-import { compareStories, parseFeed, rankStories, storySchema, type Story } from './feed';
-import { feedProblem, feedText } from './network';
+import { compareStories, rankStories, storySchema, type Story } from './feed';
+import { feedProblem, fetchAndParseFeed } from './network';
 import { useResearch } from './research-store';
 import { type Desk } from './sources';
 
@@ -174,8 +174,7 @@ export const useNews = create<{
           const source = queue.shift();
           if (!source?.feed) continue;
           try {
-            const xml = await feedText(source.feed, controller.signal);
-            const stories = parseFeed(xml, source);
+            const { stories } = await fetchAndParseFeed(source, source.feed, controller.signal);
             snapshots[source.name] = { stories, updated: Date.now() };
           } catch (error) {
             snapshots[source.name] = {

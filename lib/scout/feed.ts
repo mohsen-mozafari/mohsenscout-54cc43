@@ -25,8 +25,57 @@ type Node = Record<string, unknown>;
 const isNode = (x: unknown): x is Node => !!x && typeof x === 'object' && !Array.isArray(x);
 const node = (x: unknown): Node => (isNode(x) ? x : {});
 const array = (x: unknown): unknown[] => (Array.isArray(x) ? x : x == null ? [] : [x]);
-const str = (x: unknown): string =>
-  typeof x === 'string' ? x : typeof node(x)['#text'] === 'string' ? String(node(x)['#text']) : '';
+
+function extractText(x: unknown, depth = 0): string {
+  if (typeof x === 'string') return x;
+  if (typeof x === 'number' || typeof x === 'boolean') return String(x);
+  if (depth > 4 || !x) return '';
+  if (Array.isArray(x)) {
+    return x
+      .map((item) => extractText(item, depth + 1))
+      .filter(Boolean)
+      .join(' ');
+  }
+  if (!isNode(x)) return '';
+  if (typeof x['#text'] === 'string') return x['#text'];
+  if (typeof x['#cdata'] === 'string') return x['#cdata'];
+  // Handle inline XHTML nodes like <content type="xhtml"><div xmlns="...">...</div></content>
+  const parts: string[] = [];
+  for (const [key, val] of Object.entries(x)) {
+    if (key.startsWith('@_')) continue;
+    const text = extractText(val, depth + 1);
+    if (text) parts.push(text);
+  }
+  return parts.join(' ');
+}
+
+const str = (x: unknown): string => extractText(x);
+
+function pick(obj: Node, ...keys: string[]): unknown {
+  for (const key of keys) {
+    if (key in obj && obj[key] != null) return obj[key];
+  }
+  const lowerEntries = Object.entries(obj);
+  for (const key of keys) {
+    const target = key.toLowerCase();
+    for (const [k, v] of lowerEntries) {
+      if (v != null && k.toLowerCase() === target) return v;
+    }
+  }
+  return undefined;
+}
+
+function pickAll(obj: Node, ...keys: string[]): unknown[] {
+  const results: unknown[] = [];
+  const lowerSet = new Set(keys.map((k) => k.toLowerCase()));
+  for (const [k, v] of Object.entries(obj)) {
+    if (v != null && lowerSet.has(k.toLowerCase())) {
+      results.push(...array(v));
+    }
+  }
+  return results;
+}
+
 export const DAY = 86_400_000;
 export function httpUrl(value: string, base?: string, clean = false): string | undefined {
   if (!value.trim()) return undefined;
@@ -82,15 +131,22 @@ const parser = new XMLParser({
   ignoreAttributes: false,
   parseTagValue: false,
   processEntities: false,
-  stopNodes: ['*.content', '*.content:encoded', '*.description', '*.summary'],
+  stopNodes: [
+    '*.content',
+    '*.content:encoded',
+    '*.description',
+    '*.summary',
+    '*.atom:content',
+    '*.atom:summary',
+  ],
 });
 const decoded = (x: unknown) => {
-  const text = str(x).trim();
-  return text.startsWith('<![CDATA[') && text.endsWith(']]>')
-    ? text.slice(9, -3)
-    : text.startsWith('<')
-      ? text
-      : decodeHTML(text);
+  const raw = str(x).trim();
+  if (!raw) return '';
+  const unwrapped = raw.includes('<![CDATA[')
+    ? raw.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, '$1').trim()
+    : raw;
+  return unwrapped.startsWith('<') ? unwrapped : decodeHTML(unwrapped);
 };
 type ImageCandidate = { uri: string; score: number };
 
@@ -99,52 +155,10 @@ function size(value: unknown) {
   return Number.isFinite(parsed) && parsed > 0 ? Math.min(16000, parsed) : 0;
 }
 
-function storyImages(item: Node, base: string, html: string) {
-  const candidates = new Map<string, ImageCandidate>();
-  function add(raw: string, priority: number, width = 0, height = 0) {
-    if ((width && width <= 2) || (height && height <= 2)) return;
-    const uri = httpUrl(decodeHTML(raw), base);
-    if (!uri) return;
-    const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
-    // Prefer source renditions over unknown-size thumbnails; measured resolution can override that order.
-    const score = (resolution || priority) + priority / 1000;
-    if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
-  }
-  function media(value: unknown, priority: number) {
-    const entry = node(value);
-    const type = str(entry['@_type']).toLowerCase();
-    const medium = str(entry['@_medium']).toLowerCase();
-    if ((type && !type.startsWith('image/')) || (medium && medium !== 'image')) return;
-    const raw = str(entry['@_url']) || str(entry['@_href']);
-    if (!type && /\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)/i.test(raw)) return;
-    add(raw, priority, size(entry['@_width']), size(entry['@_height']));
-  }
-  const groups = array(item['media:group']).map(node);
-  const contents = [item, ...groups].flatMap((group) => array(group['media:content']));
-  for (const content of contents) media(content, 680);
-  for (const enclosure of [
-    ...array(item.enclosure),
-    ...array(item.link),
-    ...array(item['atom:link']),
-  ]) {
-    if (array(item.enclosure).includes(enclosure) || node(enclosure)['@_rel'] === 'enclosure') {
-      media(enclosure, 650);
-    }
-  }
-  for (const parent of [item, ...groups, ...contents.map(node)]) {
-    for (const thumb of array(parent['media:thumbnail'])) media(thumb, 180);
-  }
-  for (const value of array(item.image)) {
-    const entry = node(value);
-    add(
-      str(entry.url) || str(entry['@_url']) || str(entry['@_href']) || str(value),
-      520,
-      size(entry.width),
-      size(entry.height),
-    );
-  }
-  for (const value of array(item['itunes:image'])) add(str(node(value)['@_href']), 420);
-
+function addHtmlImages(
+  html: string,
+  add: (raw: string, priority: number, width?: number, height?: number) => void,
+) {
   const markup = html.replace(/<!--[^]*?-->|<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '');
   for (const tag of markup.matchAll(/<(img|source)\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
     const attributes = new Map<string, string>();
@@ -175,9 +189,59 @@ function storyImages(item: Node, base: string, html: string) {
     }
     if (tag[1].toLowerCase() === 'img') {
       add(attributes.get('data-src') ?? '', 510, width, height);
+      add(attributes.get('data-lazy-src') ?? '', 505, width, height);
       add(attributes.get('src') ?? '', 460, width, height);
     }
   }
+}
+
+function storyImages(item: Node, base: string, html: string) {
+  const candidates = new Map<string, ImageCandidate>();
+  function add(raw: string, priority: number, width = 0, height = 0) {
+    if ((width && width <= 2) || (height && height <= 2)) return;
+    const uri = httpUrl(decodeHTML(raw), base);
+    if (!uri) return;
+    const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
+    // Prefer source renditions over unknown-size thumbnails; measured resolution can override that order.
+    const score = (resolution || priority) + priority / 1000;
+    if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
+  }
+  function media(value: unknown, priority: number) {
+    const entry = node(value);
+    const type = str(entry['@_type']).toLowerCase();
+    const medium = str(entry['@_medium']).toLowerCase();
+    if ((type && !type.startsWith('image/')) || (medium && medium !== 'image')) return;
+    const raw = str(entry['@_url']) || str(entry['@_href']) || str(entry.url);
+    if (!type && /\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)/i.test(raw)) return;
+    add(raw, priority, size(entry['@_width']), size(entry['@_height']));
+  }
+  const groups = pickAll(item, 'media:group').map(node);
+  const contents = [item, ...groups].flatMap((group) => pickAll(group, 'media:content'));
+  for (const content of contents) media(content, 680);
+  const enclosures = pickAll(item, 'enclosure');
+  const links = pickAll(item, 'link', 'atom:link');
+  for (const enclosure of [...enclosures, ...links]) {
+    if (enclosures.includes(enclosure) || str(node(enclosure)['@_rel']).toLowerCase() === 'enclosure') {
+      media(enclosure, 650);
+    }
+  }
+  for (const parent of [item, ...groups, ...contents.map(node)]) {
+    for (const thumb of pickAll(parent, 'media:thumbnail', 'thumbnail')) media(thumb, 180);
+  }
+  for (const value of pickAll(item, 'image', 'featuredImage', 'og:image')) {
+    const entry = node(value);
+    add(
+      str(entry.url) || str(entry['@_url']) || str(entry['@_href']) || str(value),
+      520,
+      size(entry.width),
+      size(entry.height),
+    );
+  }
+  for (const value of pickAll(item, 'itunes:image')) {
+    add(str(node(value)['@_href']) || str(value), 420);
+  }
+
+  addHtmlImages(html, add);
   const ranked = [...candidates.values()]
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
@@ -199,11 +263,26 @@ const TZ_OFFSETS: Readonly<Record<string, string>> = {
   PDT: '-0700',
   CET: '+0100',
   CEST: '+0200',
+  BST: '+0100',
+  IST: '+0530',
+  JST: '+0900',
+  AEST: '+1000',
+  AEDT: '+1100',
 };
 
-export function parseFeedDate(raw: string): number | null {
+export function parseFeedDate(raw: string | number): number | null {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    return raw < 10_000_000_000 ? raw * 1000 : raw;
+  }
   const cleaned = raw.trim().replace(/\s+/g, ' ');
   if (!cleaned) return null;
+
+  // Handle pure numeric epoch timestamps (seconds or milliseconds)
+  if (/^\d{10,13}$/.test(cleaned)) {
+    const num = Number(cleaned);
+    return cleaned.length <= 10 ? num * 1000 : num;
+  }
 
   // Normalize space-separated ISO dates like "2026-12-03 10:00:00"
   const isoSpace = cleaned.match(
@@ -225,67 +304,438 @@ export function parseFeedDate(raw: string): number | null {
   return Number.isFinite(fallback) ? fallback : null;
 }
 
-export function parseFeed(xml: string, source: Source): Story[] {
-  xml = xml.replace(/^\uFEFF/, '').trim();
-  if (
-    xml.length > 5_000_000 ||
-    /<!DOCTYPE|<!ENTITY/i.test(xml) ||
-    XMLValidator.validate(xml) !== true
-  )
+const YOUTUBE_RELEVANCE_RE = /\byoutube\b|\byoutubers?\b|creator economy/i;
+
+function parseJsonFeed(raw: string, source: Source): Story[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
     throw new Error('Invalid feed');
-  const root = node(parser.parse(xml));
-  const rss = node(root.rss);
-  const rdf = node(root['rdf:RDF']);
-  if (!rss.channel && !('feed' in root) && !rdf.channel) throw new Error('Not an RSS or Atom feed');
-  return array(node(rss.channel).item ?? node(root.feed).entry ?? rdf.item)
+  }
+
+  let items: unknown[] | null = null;
+  if (Array.isArray(parsed)) {
+    items = parsed;
+  } else if (isNode(parsed)) {
+    const candidate =
+      parsed.items ??
+      parsed.entries ??
+      parsed.articles ??
+      parsed.results ??
+      parsed.posts ??
+      parsed.stories ??
+      node(parsed.feed).items ??
+      node(parsed.feed).entries ??
+      node(parsed.channel).item ??
+      node(parsed.data).items ??
+      node(parsed.data).articles;
+    if (Array.isArray(candidate)) {
+      items = candidate;
+    }
+  }
+
+  if (!items) throw new Error('Not an RSS or Atom feed');
+
+  return items.slice(0, 120).flatMap((entry) => {
+    if (!isNode(entry)) return [];
+    const url = httpUrl(
+      decodeHTML(
+        str(entry.url) ||
+          str(entry.external_url) ||
+          str(entry.link) ||
+          str(entry.canonical_url) ||
+          str(entry.id),
+      ),
+      source.site,
+      true,
+    );
+    const title = plain(decoded(entry.title ?? entry.headline));
+    const summaryHtml = decoded(entry.summary ?? entry.description ?? entry.excerpt ?? entry.subtitle);
+    const bodyHtml = decoded(entry.content_html ?? entry.content_text ?? entry.content ?? entry.body);
+    const body = plain(bodyHtml);
+    const summary = plain(summaryHtml);
+    const categories = [
+      ...array(entry.tags),
+      ...array(entry.categories),
+    ]
+      .map((c) => str(c) || str(node(c).name) || str(node(c).term))
+      .join(' ');
+    if (
+      !url ||
+      !title ||
+      (source.relevance &&
+        !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body} ${categories}`))
+    ) {
+      return [];
+    }
+
+    const candidates = new Map<string, ImageCandidate>();
+    function add(imgRaw: string, priority: number, width = 0, height = 0) {
+      if ((width && width <= 2) || (height && height <= 2)) return;
+      const uri = httpUrl(decodeHTML(imgRaw), url);
+      if (!uri) return;
+      const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
+      const score = (resolution || priority) + priority / 1000;
+      if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
+    }
+
+    for (const rawImg of [
+      entry.image,
+      entry.banner_image,
+      entry.image_url,
+      entry.thumbnail,
+      entry.thumbnail_url,
+      node(entry.image).url,
+    ]) {
+      if (typeof rawImg === 'string') add(rawImg, 640);
+    }
+    for (const att of array(entry.attachments)) {
+      const a = node(att);
+      const mime = str(a.mime_type ?? a.type).toLowerCase();
+      if (!mime || mime.startsWith('image/')) {
+        add(str(a.url), 620);
+      }
+    }
+    addHtmlImages(`${bodyHtml}\n${summaryHtml}`, add);
+    const ranked = [...candidates.values()]
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 4)
+      .map(({ uri }) => uri);
+    const [image, ...alternatives] = expandHighResCandidates(ranked).slice(0, 4);
+    const imageAlternatives = alternatives.length ? alternatives : undefined;
+
+    const rawDate =
+      entry.date_published ??
+      entry.published_at ??
+      entry.published ??
+      entry.pubDate ??
+      entry.date_modified ??
+      entry.updated_at ??
+      entry.updated ??
+      entry.created_at;
+    const date =
+      typeof rawDate === 'number'
+        ? parseFeedDate(rawDate)
+        : parseFeedDate(str(rawDate));
+
+    const credit = plain(
+      decoded(
+        entry.credit ??
+          node(entry.author).name ??
+          node(array(entry.authors)[0]).name,
+      ),
+    ) || undefined;
+
+    return [
+      {
+        id: url,
+        title,
+        summary: summary || body.split(/\n+/)[0] || '',
+        body,
+        date,
+        image,
+        imageAlternatives,
+        credit,
+        source: source.name,
+        official: source.official,
+        url,
+        publisher: source.site,
+      },
+    ];
+  });
+}
+
+function escapeBareAmpersands(xml: string): string {
+  // Replace bare `&` outside CDATA sections that are not valid XML/HTML entity references.
+  return xml
+    .split(/(<!\[CDATA\[[\s\S]*?\]\]>)/g)
+    .map((part, index) =>
+      index % 2 === 1
+        ? part
+        : part.replace(/&(?!#(?:\d+|x[0-9a-fA-F]+);|[a-zA-Z][\w.-]{0,30};)/g, '&amp;'),
+    )
+    .join('');
+}
+
+function protectStopNodeContent(xml: string): string {
+  // Wrap unescaped HTML inside description/summary/content tags in CDATA so XMLValidator and XMLParser
+  // tolerate unclosed tags like <br>, <img>, <hr> that many real-world RSS feeds emit.
+  return xml.replace(
+    /<((?:atom:)?(?:description|summary|content)|content:encoded)(\b[^>]*)>([\s\S]*?)<\/\1\s*>/gi,
+    (full, tag: string, attrs: string, inner: string) => {
+      if (!inner || inner.includes('<![CDATA[') || !inner.includes('<')) return full;
+      const safeInner = inner.replace(/\]\]>/g, ']]]]><![CDATA[>');
+      return `<${tag}${attrs}><![CDATA[${safeInner}]]></${tag}>`;
+    },
+  );
+}
+
+function stripInvalidXmlChars(input: string): string {
+  let out = '';
+  for (let i = 0; i < input.length; i++) {
+    const code = input.charCodeAt(i);
+    const isIllegalControl =
+      code <= 0x08 ||
+      code === 0x0b ||
+      code === 0x0c ||
+      (code >= 0x0e && code <= 0x1f) ||
+      code === 0xfffe ||
+      code === 0xffff;
+    if (!isIllegalControl) out += input[i];
+  }
+  return out;
+}
+
+function sanitizeXmlFeed(raw: string): string {
+  // Strip UTF-8 BOM and illegal XML 1.0 control characters.
+  let xml = stripInvalidXmlChars(raw.replace(/^\uFEFF/, '')).trim();
+
+  // Strip harmless external-only DOCTYPE declarations used by RSS 0.91/0.92 feeds (never internal subsets).
+  xml = xml.replace(/<!DOCTYPE\s+(?:rss|feed|rdf:RDF|RDF)\b[^[>]*>/gi, '').trim();
+
+  // Strip leading non-XML noise before the XML declaration or feed root tag.
+  const firstTag = xml.search(/<\?xml\b|<(?:rss|rss:rss|feed|atom:feed|rdf:rdf|rdf|channel)\b/i);
+  if (firstTag > 0) {
+    xml = xml.slice(firstTag).trim();
+  }
+
+  return escapeBareAmpersands(xml);
+}
+
+function findFeedEntries(root: Node): { foundRoot: boolean; entries: unknown[] } {
+  const rss = node(pick(root, 'rss', 'rss:rss'));
+  if (Object.keys(rss).length > 0) {
+    const channel = node(pick(rss, 'channel'));
+    if (Object.keys(channel).length > 0) {
+      return { foundRoot: true, entries: pickAll(channel, 'item', 'entry') };
+    }
+    const directItems = pickAll(rss, 'item', 'entry');
+    if (directItems.length > 0) {
+      return { foundRoot: true, entries: directItems };
+    }
+  }
+
+  const feed = node(pick(root, 'feed', 'atom:feed'));
+  if (Object.keys(feed).length > 0) {
+    return { foundRoot: true, entries: pickAll(feed, 'entry', 'atom:entry', 'item') };
+  }
+
+  const rdf = node(pick(root, 'rdf:RDF', 'RDF', 'rdf:rdf'));
+  if (Object.keys(rdf).length > 0) {
+    const rdfChannel = node(pick(rdf, 'channel'));
+    const items = [
+      ...pickAll(rdf, 'item', 'rss:item'),
+      ...pickAll(rdfChannel, 'item', 'rss:item'),
+    ];
+    if (Object.keys(rdfChannel).length > 0 || items.length > 0) {
+      return { foundRoot: true, entries: items };
+    }
+  }
+
+  const bareChannel = node(pick(root, 'channel'));
+  if (Object.keys(bareChannel).length > 0) {
+    return { foundRoot: true, entries: pickAll(bareChannel, 'item', 'entry') };
+  }
+
+  return { foundRoot: false, entries: [] };
+}
+
+function extractEntryUrl(item: Node, base: string): string | undefined {
+  const linkCandidates = pickAll(item, 'link', 'atom:link');
+  const preferredLink = linkCandidates.find((l) => {
+    if (typeof l === 'string') return true;
+    const rel = str(node(l)['@_rel']).toLowerCase();
+    return !rel || rel === 'alternate';
+  });
+  const fallbackLink = linkCandidates.find((l) => {
+    const rel = str(node(l)['@_rel']).toLowerCase();
+    return rel !== 'self' && rel !== 'enclosure' && rel !== 'replies' && rel !== 'hub';
+  });
+
+  const rawCandidates = [
+    str(preferredLink),
+    str(node(preferredLink)['@_href']),
+    str(fallbackLink),
+    str(node(fallbackLink)['@_href']),
+    str(pick(item, 'feedburner:origLink', 'origLink')),
+    str(pick(item, 'url')),
+    str(pick(item, 'guid')),
+    str(pick(item, 'id')),
+    str(item['@_rdf:about']),
+    str(item['@_about']),
+  ];
+
+  for (const raw of rawCandidates) {
+    if (!raw) continue;
+    const cleaned = httpUrl(decodeHTML(raw), base, true);
+    if (cleaned) return cleaned;
+  }
+  return undefined;
+}
+
+export function discoverFeedUrl(html: string, baseUrl: string): string | undefined {
+  const head = html.slice(0, 120_000);
+  const candidates: { url: string; priority: number }[] = [];
+
+  for (const match of head.matchAll(/<link\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
+    const attrs = new Map<string, string>();
+    for (const [, name, double, single, bare] of match[1].matchAll(
+      /([^\s=/'"<>]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g,
+    )) {
+      attrs.set(name.toLowerCase(), double ?? single ?? bare ?? '');
+    }
+    const rel = (attrs.get('rel') ?? '').toLowerCase();
+    const type = (attrs.get('type') ?? '').toLowerCase();
+    const href = attrs.get('href') ?? '';
+    if (!href || !rel.split(/\s+/).includes('alternate')) continue;
+
+    let priority = 0;
+    if (type.includes('rss+xml')) priority = 50;
+    else if (type.includes('atom+xml')) priority = 45;
+    else if (type.includes('feed+json')) priority = 40;
+    else if (type.includes('rdf+xml')) priority = 35;
+    else if (type === 'application/xml' || type === 'text/xml') priority = 25;
+    else continue;
+
+    // Prefer main/article feeds over comments feeds.
+    const title = (attrs.get('title') ?? '').toLowerCase();
+    if (/comment/i.test(title) || /\/comments\/feed/i.test(href)) priority -= 20;
+
+    const resolved = httpUrl(decodeHTML(href), baseUrl);
+    if (resolved && resolved !== baseUrl) {
+      candidates.push({ url: resolved, priority });
+    }
+  }
+
+  if (candidates.length > 0) {
+    candidates.sort((a, b) => b.priority - a.priority);
+    return candidates[0].url;
+  }
+
+  // YouTube channel page fallback (e.g. https://www.youtube.com/@Handle)
+  if (/^https?:\/\/(?:www\.|m\.)?youtube\.com\//i.test(baseUrl)) {
+    const channelMatch = html.match(/"(?:channelId|externalId|browseId)"\s*:\s*"(UC[\w-]{18,30})"/);
+    if (channelMatch) {
+      return `https://www.youtube.com/feeds/videos.xml?channel_id=${channelMatch[1]}`;
+    }
+  }
+
+  return undefined;
+}
+
+export function parseFeed(raw: string, source: Source): Story[] {
+  const trimmed = raw.replace(/^\uFEFF/, '').trim();
+  if (!trimmed || trimmed.length > 5_000_000) {
+    throw new Error('Invalid feed');
+  }
+
+  // Support JSON Feed 1.0/1.1 and common JSON news feed formats.
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    return parseJsonFeed(trimmed, source);
+  }
+
+  // Reject XML entity / internal DTD subset attacks.
+  if (/<!ENTITY/i.test(trimmed) || /<!DOCTYPE[^>]*\[/i.test(trimmed)) {
+    throw new Error('Invalid feed');
+  }
+
+  // Reject plain HTML documents (error pages, Cloudflare challenges, homepages).
+  if (
+    /^(?:<!DOCTYPE\s+html\b|<html\b)/i.test(trimmed) &&
+    !/<(?:rss|feed|atom:feed|rdf:rdf)\b/i.test(trimmed)
+  ) {
+    throw new Error('Invalid feed');
+  }
+
+  let xml = sanitizeXmlFeed(trimmed);
+  let isValidXml = XMLValidator.validate(xml) === true;
+
+  if (!isValidXml) {
+    const protectedXml = protectStopNodeContent(xml);
+    if (protectedXml !== xml) {
+      xml = protectedXml;
+      isValidXml = XMLValidator.validate(xml) === true;
+    }
+  }
+
+  let parsedRoot: Node;
+  try {
+    parsedRoot = node(parser.parse(xml));
+  } catch {
+    throw new Error('Invalid feed');
+  }
+
+  const { foundRoot, entries } = findFeedEntries(parsedRoot);
+  if (!foundRoot) {
+    throw new Error('Not an RSS or Atom feed');
+  }
+  if (!isValidXml && entries.length === 0) {
+    throw new Error('Invalid feed');
+  }
+
+  return entries
     .slice(0, 120)
     .flatMap((entry) => {
       const item = node(entry);
-      const link = array(item.link).find(
-        (l) => typeof l === 'string' || !node(l)['@_rel'] || node(l)['@_rel'] === 'alternate',
-      );
-      const atomLink = array(item['atom:link']).find(
-        (l) => typeof l === 'string' || !node(l)['@_rel'] || node(l)['@_rel'] === 'alternate',
-      );
-      const url = httpUrl(
-        decodeHTML(
-          str(link) ||
-            str(node(link)['@_href']) ||
-            str(atomLink) ||
-            str(node(atomLink)['@_href']) ||
-            str(item.guid) ||
-            str(item.id),
+      const url = extractEntryUrl(item, source.site);
+      const mediaGroup = node(pick(item, 'media:group'));
+      const title = plain(
+        decoded(
+          pick(item, 'title', 'atom:title', 'dc:title', 'media:title') ??
+            pick(mediaGroup, 'media:title'),
         ),
-        source.site,
-        true,
       );
-      const title = plain(decoded(item.title));
       const summaryHtml = decoded(
-        item.description ?? item.summary ?? node(item['media:group'])['media:description'],
+        pick(
+          item,
+          'description',
+          'summary',
+          'atom:summary',
+          'subtitle',
+          'dc:description',
+          'itunes:summary',
+          'media:description',
+        ) ?? pick(mediaGroup, 'media:description'),
       );
-      const bodyHtml = decoded(item['content:encoded'] ?? item.content);
+      const bodyHtml = decoded(
+        pick(item, 'content:encoded', 'content', 'atom:content', 'body', 'fulltext'),
+      );
       const body = plain(bodyHtml);
       const summary = plain(summaryHtml);
-      const categories = array(item.category)
+      const categories = pickAll(item, 'category', 'dc:subject')
         .map((c) => str(c) || str(node(c)['@_term']) || str(node(c)['@_label']))
         .join(' ');
       if (
         !url ||
         !title ||
         (source.relevance &&
-          !/\byoutube\b|\byoutubers?\b|creator economy/i.test(
-            `${title} ${summary} ${body} ${categories}`,
-          ))
+          !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body} ${categories}`))
       )
         return [];
       const [image, ...alternatives] = storyImages(item, url, `${bodyHtml}\n${summaryHtml}`);
       const imageAlternatives = alternatives.length ? alternatives : undefined;
-      const credit = [item, ...array(item['media:group']).map(node)]
-        .flatMap((parent) => array(parent['media:credit']))
+      const credit = [item, ...pickAll(item, 'media:group').map(node)]
+        .flatMap((parent) => pickAll(parent, 'media:credit'))
         .map((value) => plain(decoded(value)))
         .find(Boolean);
       const date = parseFeedDate(
-        str(item.pubDate ?? item.published ?? item['dc:date'] ?? item.updated),
+        str(
+          pick(
+            item,
+            'pubDate',
+            'published',
+            'dc:date',
+            'dcterms:created',
+            'dcterms:modified',
+            'updated',
+            'modified',
+            'issued',
+            'a10:updated',
+            'date',
+            'created',
+          ),
+        ),
       );
       return [
         {

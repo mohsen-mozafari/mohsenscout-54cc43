@@ -106,11 +106,22 @@ export function normalizeCustomFeedInput(raw: string): {
   const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
 
   if (host === 'youtube.com' || host === 'm.youtube.com') {
-    if (parsed.pathname === '/feeds/videos.xml' && parsed.searchParams.get('channel_id')) {
-      const channelId = parsed.searchParams.get('channel_id') ?? '';
+    if (
+      parsed.pathname === '/feeds/videos.xml' &&
+      (parsed.searchParams.get('channel_id') || parsed.searchParams.get('playlist_id'))
+    ) {
+      const channelId = parsed.searchParams.get('channel_id');
+      if (channelId) {
+        return {
+          feed: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`,
+          site: `https://www.youtube.com/channel/${encodeURIComponent(channelId)}`,
+          isYouTube: true,
+        };
+      }
+      const playlistId = parsed.searchParams.get('playlist_id') ?? '';
       return {
-        feed: `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channelId)}`,
-        site: `https://www.youtube.com/channel/${encodeURIComponent(channelId)}`,
+        feed: `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(playlistId)}`,
+        site: `https://www.youtube.com/playlist?list=${encodeURIComponent(playlistId)}`,
         isYouTube: true,
       };
     }
@@ -123,8 +134,23 @@ export function normalizeCustomFeedInput(raw: string): {
         isYouTube: true,
       };
     }
+    const listId = parsed.searchParams.get('list');
+    if (listId && /^[\w-]{10,}$/.test(listId)) {
+      return {
+        feed: `https://www.youtube.com/feeds/videos.xml?playlist_id=${encodeURIComponent(listId)}`,
+        site: `https://www.youtube.com/playlist?list=${encodeURIComponent(listId)}`,
+        isYouTube: true,
+      };
+    }
+    if (/^\/(?:@[\w.-]+|c\/[\w.-]+|user\/[\w.-]+)/i.test(parsed.pathname)) {
+      return {
+        feed: valid,
+        site: valid,
+        isYouTube: true,
+      };
+    }
     throw new Error(
-      'For YouTube channels, paste a channel URL (/channel/UC...) or the UC... channel ID.',
+      'For YouTube channels, paste a channel URL (/channel/UC... or /@handle), playlist URL, or the UC... channel ID.',
     );
   }
 

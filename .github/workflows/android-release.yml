@@ -1,9 +1,6 @@
-name: Android Signed Release APK
+name: Android Signed Release APK (manual fallback)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:

@@ -31,8 +31,8 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import { subscribeActiveTabPress } from '@/lib/navigation';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { useNews, useSaved } from '@/lib/scout/news-store';
-import { compareStories, matches, parseFeed, type Filters } from '@/lib/scout/feed';
-import { feedProblem, feedText } from '@/lib/scout/network';
+import { compareStories, matches, type Filters } from '@/lib/scout/feed';
+import { feedProblem, fetchAndParseFeed } from '@/lib/scout/network';
 import {
   buildDailyBriefing,
   clusterStories,
@@ -278,13 +278,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         site: normalized.site,
         feed: normalized.feed,
       };
-      const xml = await feedText(candidate.feed);
-      const parsed = parseFeed(xml, candidate);
+      const { stories: parsed, resolvedUrl } = await fetchAndParseFeed(candidate, candidate.feed);
       if (!parsed.length) {
         setSourceFormError('Feed responded, but no stories were found.');
         return;
       }
-      addCustomSource(desk, candidate);
+      addCustomSource(desk, { ...candidate, feed: resolvedUrl });
       setNewSourceName('');
       setNewSourceUrl('');
       void refresh(desk, true);
