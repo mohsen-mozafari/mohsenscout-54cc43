@@ -31,7 +31,7 @@ function createTabSwipeGesture(onDelta: (delta: number) => void) {
 
 export default function TabLayout() {
   const router = useRouter();
-  const segments = useSegments();
+  const segments: readonly string[] = useSegments();
 
   const tabSegment = segments[1] ?? 'index';
   const foundIndex = views.findIndex((view) => view.name === tabSegment);
