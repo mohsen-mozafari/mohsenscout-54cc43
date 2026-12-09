@@ -34,6 +34,31 @@ export function NewsStoryImage({
   return <Photo key={JSON.stringify(candidates)} candidates={candidates} featured={featured} />;
 }
 
+function stemOf(u: string) {
+  try {
+    const parsed = new URL(u);
+    const file = parsed.pathname.split('/').pop() ?? parsed.pathname;
+    return file.replace(/-\d+x\d+(?=\.[a-z]+$)/i, '').toLowerCase();
+  } catch {
+    return u;
+  }
+}
+
+function distinctGalleryUris(primary: string, candidates: string[]): string[] {
+  const seenStems = new Set<string>();
+  const out: string[] = [primary];
+  seenStems.add(stemOf(primary));
+  for (const c of candidates) {
+    if (c === primary) continue;
+    const stem = stemOf(c);
+    if (!seenStems.has(stem)) {
+      seenStems.add(stem);
+      out.push(c);
+    }
+  }
+  return out;
+}
+
 function Photo({ candidates, featured }: { candidates: string[]; featured: boolean }) {
   const [index, setIndex] = useState(0);
   const [attempt, setAttempt] = useState(0);
@@ -43,7 +68,7 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
   const [cardWidth, setCardWidth] = useState(0);
   const window = useWindowDimensions();
   const uri = settled ? undefined : candidates[index];
-  const height = featured ? 228 : 172;
+  const height = featured ? 264 : 214;
   const card = { width: cardWidth * window.scale, height: height * window.scale };
   const viewer = { width: window.width * window.scale, height: window.height * window.scale };
   const contentPosition = featured ? ({ top: '47%', left: '50%' } as const) : 'center';
@@ -119,7 +144,13 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
           </View>
         )}
       </PressableFeedback>
-      {viewerOpen && best && <StoryPhotoViewer photo={best} onClose={() => setViewerOpen(false)} />}
+      {viewerOpen && best && (
+        <StoryPhotoViewer
+          photo={best}
+          uris={distinctGalleryUris(best.uri, candidates)}
+          onClose={() => setViewerOpen(false)}
+        />
+      )}
     </>
   );
 }

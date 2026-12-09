@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import {
+  Bell,
   Bookmark,
   BookOpenText,
   Check,
@@ -9,15 +10,18 @@ import {
   Download,
   ExternalLink,
   FolderPlus,
+  HardDriveDownload,
   KeyRound,
   Languages,
   Plus,
   Share2,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
-import { Input, Label, PressableFeedback, Skeleton, TextField } from 'heroui-native';
+import { setLocal } from '@biltme/notifications-expo';
+import { Input, Label, PressableFeedback, Skeleton, Switch, TextField } from 'heroui-native';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -61,6 +65,13 @@ import {
   useResearch,
   type ProductionTag,
 } from '@/lib/scout/research-store';
+import {
+  downloadProjectOfflinePack,
+  formatBytes,
+  getStorageReport,
+  runStorageMaintenance,
+  type StorageReport,
+} from '@/lib/scout/storage-manager';
 import {
   clearTranslationCache,
   nativeOfflineAvailable,
@@ -144,7 +155,7 @@ export default function Library() {
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
     });
   }, [navigation]);
-  const { items, ready, error: savedError, load, merge } = useSaved();
+  const { items, ready, error: savedError, load, merge, replace: replaceStories } = useSaved();
   const { status, mode, problem, check, download, setMode } = useModel();
   const { configured, status: connection, initialize, mark, remove, replace } = useConnection();
   const spaceAt = useNews((s) => s.space.updated);
@@ -163,6 +174,8 @@ export default function Library() {
   const removeGlossaryEntry = useResearch((s) => s.removeGlossaryEntry);
   const timestampNotes = useResearch((s) => s.timestampNotes);
   const quota = useResearch((s) => s.quota);
+  const dailyReminderEnabled = useResearch((s) => s.dailyReminderEnabled);
+  const setDailyReminderEnabled = useResearch((s) => s.setDailyReminderEnabled);
   const exportBackup = useResearch((s) => s.exportBackup);
   const importBackup = useResearch((s) => s.importBackup);
 
@@ -180,6 +193,8 @@ export default function Library() {
 
   const [newProjectTitle, setNewProjectTitle] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
+  const [packingProjectId, setPackingProjectId] = useState('');
+  const [packProgress, setPackProgress] = useState('');
 
   const [glossarySource, setGlossarySource] = useState('');
   const [glossaryTarget, setGlossaryTarget] = useState('');
@@ -189,22 +204,34 @@ export default function Library() {
   const [keyError, setKeyError] = useState('');
   const [cacheState, setCacheState] = useState('');
   const [cacheBusy, setCacheBusy] = useState(false);
+  const [optimizing, setOptimizing] = useState(false);
+  const [storageReport, setStorageReport] = useState<StorageReport | null>(null);
   const [resourcesError, setResourcesError] = useState('');
 
   const [showImport, setShowImport] = useState(false);
   const [importDraft, setImportDraft] = useState('');
+  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [backupMessage, setBackupMessage] = useState('');
   const [backupError, setBackupError] = useState('');
+  const [reminderHour, setReminderHour] = useState(9);
+  const [reminderMessage, setReminderMessage] = useState('');
+
+  const refreshStorageReport = useCallback(() => {
+    void getStorageReport()
+      .then((report) => setStorageReport(report))
+      .catch(() => undefined);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
       void load();
       void loadResearch();
       void check();
+      refreshStorageReport();
       void initialize().catch(() => {
         setKeyError('Could not read the saved key.');
       });
-    }, [load, loadResearch, check, initialize]),
+    }, [load, loadResearch, check, initialize, refreshStorageReport]),
   );
 
   const activeProject = useMemo(
@@ -313,6 +340,33 @@ export default function Library() {
     }
   };
 
+  const handlePackProject = async (projectId: string) => {
+    if (packingProjectId) return;
+    const project = projects.find((p) => p.id === projectId);
+    if (!project) return;
+    const projectStories = items.filter((s) => project.storyIds.includes(s.id));
+    if (!projectStories.length) {
+      setPackProgress('Link at least one story to download an offline pack.');
+      return;
+    }
+    setPackingProjectId(projectId);
+    setPackProgress(`Packing 0/${projectStories.length}...`);
+    try {
+      const result = await downloadProjectOfflinePack(projectStories, (progress) => {
+        setPackProgress(`Packing ${progress.done}/${progress.total}...`);
+      });
+      const ok = result.total - result.failed;
+      setPackProgress(
+        `Offline pack ready: ${ok}/${result.total} articles & translations cached offline.`,
+      );
+      refreshStorageReport();
+    } catch {
+      setPackProgress('Could not finish downloading the offline pack.');
+    } finally {
+      setPackingProjectId('');
+    }
+  };
+
   const handleImportBackup = async () => {
     setBackupError('');
     setBackupMessage('');
@@ -321,13 +375,72 @@ export default function Library() {
       return;
     }
     try {
-      const restoredStories = await importBackup(importDraft.trim());
-      if (restoredStories.length) await merge(restoredStories);
+      const restoredStories = await importBackup(importDraft.trim(), importMode);
+      if (importMode === 'replace') {
+        await replaceStories(restoredStories);
+      } else if (restoredStories.length) {
+        await merge(restoredStories);
+      }
       setImportDraft('');
       setShowImport(false);
-      setBackupMessage('Backup imported and merged.');
+      refreshStorageReport();
+      setBackupMessage(
+        importMode === 'replace'
+          ? 'Backup restored (replaced previous data).'
+          : 'Backup imported and merged safely.',
+      );
     } catch {
       setBackupError('Invalid backup JSON. Check the pasted text and try again.');
+    }
+  };
+
+  const handleOptimizeStorage = async () => {
+    if (optimizing) return;
+    setOptimizing(true);
+    setCacheState('');
+    try {
+      const res = await runStorageMaintenance({ force: true });
+      refreshStorageReport();
+      setCacheState(
+        res.removedKeys > 0
+          ? `Optimized database: pruned ${res.removedKeys} stale cache ${
+              res.removedKeys === 1 ? 'entry' : 'entries'
+            } (${formatBytes(res.freedBytes)} freed).`
+          : 'Database is already clean and optimized.',
+      );
+    } catch {
+      setCacheState('Could not optimize storage.');
+    } finally {
+      setOptimizing(false);
+    }
+  };
+
+  const syncDailyReminder = async (enabled: boolean, hour: number) => {
+    setReminderMessage('');
+    setReminderHour(hour);
+    setDailyReminderEnabled(enabled);
+    if (Platform.OS === 'web') {
+      setReminderMessage(enabled ? 'Reminder saved (fires on mobile devices).' : 'Reminder off.');
+      return;
+    }
+    try {
+      if (enabled) {
+        await setLocal('Daily Briefing', [
+          {
+            id: 'daily-briefing',
+            title: 'MOHSEN SCOUT — Daily Briefing',
+            body: 'Check the latest Space News, YouTube updates, and Watchlist alerts.',
+            url: '/',
+            when: { daily: { hour, minute: 0 } },
+          },
+        ]);
+        setReminderMessage(`Daily briefing scheduled for ${String(hour).padStart(2, '0')}:00.`);
+      } else {
+        await setLocal('Daily Briefing', []);
+        setReminderMessage('Daily reminder turned off.');
+      }
+    } catch {
+      setReminderMessage('Could not update notification schedule.');
     }
   };
 
@@ -381,6 +494,7 @@ export default function Library() {
         await Image.clearDiskCache();
         await Image.clearMemoryCache();
       }
+      refreshStorageReport();
       setCacheState('Cache cleared.');
     } catch {
       setCacheState('Could not clear all cached data. Try again.');
@@ -611,6 +725,23 @@ export default function Library() {
                                 )
                               }
                             />
+                            {project.storyIds.length > 0 && (
+                              <PressableFeedback
+                                accessibilityRole="button"
+                                accessibilityLabel={`Download offline pack for ${project.name}`}
+                                isDisabled={Boolean(packingProjectId)}
+                                onPress={() => void handlePackProject(project.id)}
+                                style={styles.iconBtn}
+                              >
+                                <HardDriveDownload
+                                  size={14}
+                                  color={
+                                    packingProjectId === project.id ? ink.live : ink.accent
+                                  }
+                                  strokeWidth={1.8}
+                                />
+                              </PressableFeedback>
+                            )}
                             {Platform.OS !== 'web' && (
                               <PressableFeedback
                                 accessibilityRole="button"
@@ -643,6 +774,7 @@ export default function Library() {
                     Markdown script brief.
                   </Text>
                 )}
+                {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
               </Panel>
 
               <Panel
@@ -779,6 +911,15 @@ export default function Library() {
                 </View>
                 {showImport && (
                   <View style={styles.importBox}>
+                    <Choices<'merge' | 'replace'>
+                      label="Import mode"
+                      choices={[
+                        { label: 'Merge safely', value: 'merge' },
+                        { label: 'Replace all', value: 'replace' },
+                      ]}
+                      value={importMode}
+                      onChange={setImportMode}
+                    />
                     <TextInput
                       value={importDraft}
                       onChangeText={setImportDraft}
@@ -789,7 +930,7 @@ export default function Library() {
                     />
                     <View style={ui.wrap}>
                       <Action
-                        title="Merge Backup"
+                        title={importMode === 'replace' ? 'Replace with Backup' : 'Merge Backup'}
                         primary
                         onPress={() => void handleImportBackup()}
                       />
@@ -860,7 +1001,44 @@ export default function Library() {
               </Panel>
 
               <Panel
-                heading="App settings"
+                heading="Daily Briefing Reminder"
+                badge={dailyReminderEnabled ? `${String(reminderHour).padStart(2, '0')}:00` : 'Off'}
+                tone={dailyReminderEnabled ? 'live' : 'neutral'}
+                icon={<Bell color={ink.accent} size={18} strokeWidth={1.8} />}
+              >
+                <View style={styles.switchRow}>
+                  <Text style={[ui.text, { flex: 1 }]}>Local daily space news reminder</Text>
+                  <Switch
+                    isSelected={dailyReminderEnabled}
+                    onSelectedChange={(next) => void syncDailyReminder(next, reminderHour)}
+                  />
+                </View>
+                {dailyReminderEnabled && (
+                  <Choices<number>
+                    label="Reminder time"
+                    choices={[
+                      { label: '08:00', value: 8 },
+                      { label: '09:00', value: 9 },
+                      { label: '18:00', value: 18 },
+                      { label: '21:00', value: 21 },
+                    ]}
+                    value={reminderHour}
+                    onChange={(hour) => void syncDailyReminder(true, hour)}
+                  />
+                )}
+                {!!reminderMessage && <Text style={styles.successText}>{reminderMessage}</Text>}
+              </Panel>
+
+              <Panel
+                heading="Database & App Settings"
+                badge={
+                  storageReport
+                    ? `${formatBytes(storageReport.totalBytes)} · ${
+                        storageReport.health === 'healthy' ? 'Healthy' : 'Optimize'
+                      }`
+                    : undefined
+                }
+                tone={storageReport?.health === 'heavy' ? 'amber' : 'live'}
                 icon={<Database color={ink.accent} size={18} strokeWidth={1.8} />}
               >
                 <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.1'}</Text>
@@ -868,13 +1046,58 @@ export default function Library() {
                   Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                   {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}
                 </Text>
+                {storageReport && (
+                  <View style={styles.storageGrid}>
+                    <View style={styles.storageCell}>
+                      <Text style={styles.storageCellLabel}>Saved & Research</Text>
+                      <Text style={styles.storageCellVal}>
+                        {formatBytes(storageReport.libraryBytes)}
+                      </Text>
+                    </View>
+                    <View style={styles.storageCell}>
+                      <Text style={styles.storageCellLabel}>Feed Cache</Text>
+                      <Text style={styles.storageCellVal}>
+                        {formatBytes(storageReport.feedBytes)}
+                      </Text>
+                    </View>
+                    <View style={styles.storageCell}>
+                      <Text style={styles.storageCellLabel}>Articles ({storageReport.articleCount})</Text>
+                      <Text style={styles.storageCellVal}>
+                        {formatBytes(storageReport.articleBytes)}
+                      </Text>
+                    </View>
+                    <View style={styles.storageCell}>
+                      <Text style={styles.storageCellLabel}>
+                        Translations ({storageReport.translationCount})
+                      </Text>
+                      <Text style={styles.storageCellVal}>
+                        {formatBytes(storageReport.translationBytes)}
+                      </Text>
+                    </View>
+                  </View>
+                )}
+                <Text style={ui.small}>
+                  Automatic daily maintenance prunes stale caches while protecting saved stories,
+                  notes, and project offline packs.
+                </Text>
                 {!!cacheState && (
-                  <Text style={cacheState === 'Cache cleared.' ? ui.small : ui.error}>
+                  <Text
+                    style={
+                      cacheState.startsWith('Could not') ? ui.error : styles.successText
+                    }
+                  >
                     {cacheState}
                   </Text>
                 )}
                 {!!resourcesError && <ErrorText>{resourcesError}</ErrorText>}
                 <View style={ui.wrap}>
+                  <Action
+                    title="Optimize DB"
+                    primary
+                    onPress={() => void handleOptimizeStorage()}
+                    busy={optimizing}
+                    icon={<Sparkles size={14} color={ink.black} strokeWidth={1.9} />}
+                  />
                   <Action title="Clear cache" onPress={() => void clearCache()} busy={cacheBusy} />
                   <Action
                     title="Creator resources"
@@ -1102,5 +1325,36 @@ const styles = StyleSheet.create({
     color: ink.text,
     fontSize: 12,
     textAlignVertical: 'top',
+  },
+  switchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  storageGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  storageCell: {
+    flexGrow: 1,
+    flexBasis: '45%',
+    padding: 10,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 3,
+  },
+  storageCellLabel: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  storageCellVal: {
+    color: ink.text,
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });

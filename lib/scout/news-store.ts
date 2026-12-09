@@ -155,6 +155,7 @@ type SavedState = {
   load: () => Promise<void>;
   toggle: (story: Story) => Promise<void>;
   merge: (stories: Story[]) => Promise<void>;
+  replace: (stories: Story[]) => Promise<void>;
 };
 let savedJob: Promise<void> | undefined;
 let writes = Promise.resolve();
@@ -200,6 +201,15 @@ export const useSaved = create<SavedState>((set, get) => ({
       const next = [...added, ...items];
       await AsyncStorage.setItem(savedKey, JSON.stringify(next));
       set({ items: next });
+    });
+    writes = operation.catch(() => undefined);
+    return operation;
+  },
+  replace(incoming) {
+    const operation = writes.then(async () => {
+      await get().load();
+      await AsyncStorage.setItem(savedKey, JSON.stringify(incoming));
+      set({ items: incoming, ready: true, error: false });
     });
     writes = operation.catch(() => undefined);
     return operation;

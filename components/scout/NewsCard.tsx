@@ -18,7 +18,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Platform, StyleSheet, Text, View, type TextProps } from 'react-native';
-import { Card } from 'heroui-native';
+import { Card, PressableFeedback } from 'heroui-native';
 import { Link } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
 import { ink } from '@/lib/scout/theme';
@@ -55,13 +55,16 @@ export function NewsCard({
   featured = false,
   library = false,
   trendingSources = 0,
+  relatedStories = [],
 }: {
   story: Story;
   featured?: boolean;
   library?: boolean;
   trendingSources?: number;
+  relatedStories?: Story[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [clusterOpen, setClusterOpen] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [translated, setTranslated] = useState<Translated>();
@@ -377,6 +380,47 @@ export function NewsCard({
             </View>
           </View>
 
+          {relatedStories.length > 0 && (
+            <View style={styles.clusterBox}>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityState={{ expanded: clusterOpen }}
+                onPress={() => setClusterOpen((v) => !v)}
+                style={styles.clusterHeader}
+              >
+                <Text style={styles.clusterLabel}>
+                  Also covered by {relatedStories.length}{' '}
+                  {relatedStories.length === 1 ? 'other source' : 'other sources'}
+                </Text>
+                {clusterOpen ? (
+                  <ChevronUp size={14} color={ink.accent} strokeWidth={2} />
+                ) : (
+                  <ChevronDown size={14} color={ink.accent} strokeWidth={2} />
+                )}
+              </PressableFeedback>
+              {clusterOpen && (
+                <View style={styles.clusterList}>
+                  {relatedStories.map((rel) => (
+                    <PressableFeedback
+                      key={rel.id}
+                      accessibilityRole="link"
+                      onPress={() => source(rel.url)}
+                      style={styles.clusterItem}
+                    >
+                      <View style={{ flex: 1, gap: 2 }}>
+                        <Text style={styles.clusterSource}>{rel.source}</Text>
+                        <Text numberOfLines={2} style={styles.clusterTitle}>
+                          {rel.title}
+                        </Text>
+                      </View>
+                      <ArrowUpRight size={14} color={ink.accent} strokeWidth={1.9} />
+                    </PressableFeedback>
+                  ))}
+                </View>
+              )}
+            </View>
+          )}
+
           {library && <AnnotationEditor itemKey={`story:${story.id}`} />}
 
           {!!error && (
@@ -527,6 +571,47 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 6,
     alignItems: 'center',
+  },
+  clusterBox: {
+    borderRadius: 14,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    overflow: 'hidden',
+  },
+  clusterHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  clusterLabel: {
+    color: ink.accent,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  clusterList: {
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    gap: 8,
+  },
+  clusterItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  clusterSource: {
+    color: ink.accent,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  clusterTitle: {
+    color: ink.secondary,
+    fontSize: 12.5,
+    lineHeight: 17,
   },
   fa: {
     writingDirection: 'rtl',

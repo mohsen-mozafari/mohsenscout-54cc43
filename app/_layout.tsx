@@ -1,5 +1,7 @@
 // oxlint-disable-next-line eslint-plugin-import/no-unassigned-import
 import '../global.css';
+// oxlint-disable-next-line eslint-plugin-import/no-unassigned-import
+import '@/lib/notifications';
 
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
@@ -7,6 +9,7 @@ import { Platform } from 'react-native';
 import { useEffect } from 'react';
 import { requireOptionalNativeModule } from 'expo';
 import * as DevClient from 'expo-dev-client';
+import { declareCategories } from '@biltme/notifications-expo';
 import { HeroUINativeProvider } from 'heroui-native';
 import { Uniwind, useUniwind } from 'uniwind';
 import {
@@ -24,7 +27,10 @@ import { registerColorTokens } from '@/lib/registerColorTokens';
 import { registerServiceWorker } from '@/lib/registerServiceWorker';
 import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
+import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
+
+void declareCategories(['Daily Briefing', 'Watchlist Alerts']);
 
 const scoutTheme = {
   ...DarkTheme,
@@ -100,6 +106,10 @@ export default function RootLayout() {
 
   useEffect(() => {
     void SplashScreen.hideAsync();
+    const timer = setTimeout(() => {
+      void runStorageMaintenance().catch(() => undefined);
+    }, 3000);
+    return () => clearTimeout(timer);
   }, []);
 
   return (

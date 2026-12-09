@@ -85,6 +85,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ['expo-status-bar', { style: 'light' }],
       'expo-secure-store',
       'expo-image',
+      '@biltme/notifications-expo',
       ['expo-media-library', { granularPermissions: [] }],
       [
         'expo-build-properties',

@@ -1,5 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
+import * as ScreenOrientation from 'expo-screen-orientation';
 import { Button, Input, PressableFeedback, Spinner } from 'heroui-native';
 import {
   ArrowUpRight,
@@ -26,6 +27,8 @@ import {
   Settings2,
   SkipBack,
   SkipForward,
+  SlidersHorizontal,
+  Smartphone,
   Trash2,
   TrendingUp,
   X,
@@ -38,6 +41,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
@@ -91,6 +95,7 @@ export function VideoPlayerModal({
       animationType="slide"
       presentationStyle="fullScreen"
       statusBarTranslucent={Platform.OS === 'android'}
+      supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={onClose}
     >
       {video && (
@@ -123,12 +128,15 @@ function VideoPlayerSheet({
   saved: boolean;
   onToggleSave?: (video: Video) => void;
 }) {
+  const { height: winHeight } = useWindowDimensions();
   const [mode, setMode] = useState<PlayerMode>('watch');
   const [playerKey, setPlayerKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
   const [captionsOn, setCaptionsOn] = useState(false);
   const [fullscreen, setFullscreen] = useState(false);
+  const [isVertical, setIsVertical] = useState(false);
+  const [showPlayerOptions, setShowPlayerOptions] = useState(false);
   const [playerCommand, setPlayerCommand] = useState<PlayerCommand | null>(null);
   const [playerError, setPlayerError] = useState(false);
   const [signInPrompt, setSignInPrompt] = useState(false);
@@ -152,6 +160,31 @@ function VideoPlayerSheet({
   const removeTimestampNote = useResearch((s) => s.removeTimestampNote);
 
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Auto-Landscape Fullscreen for horizontal videos; keep Portrait for vertical Shorts/Reels
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    if (fullscreen) {
+      const lock = isVertical
+        ? ScreenOrientation.OrientationLock.PORTRAIT_UP
+        : ScreenOrientation.OrientationLock.LANDSCAPE;
+      void ScreenOrientation.lockAsync(lock).catch(() => undefined);
+    } else {
+      void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
+        () => undefined,
+      );
+    }
+  }, [fullscreen, isVertical]);
+
+  useEffect(() => {
+    return () => {
+      if (Platform.OS !== 'web') {
+        void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
+          () => undefined,
+        );
+      }
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -192,10 +225,13 @@ function VideoPlayerSheet({
 
   const watchUrl = youtubeWatchUrl(video.id);
   const velocity = useMemo(() => computeViewVelocity(video), [video]);
-  const hdThumbUri = useMemo(
-    () => youtubeThumbnails(video.id)[0]?.uri ?? video.image ?? '',
-    [video.id, video.image],
-  );
+  const thumbGallery = useMemo(() => {
+    const urls = youtubeThumbnails(video.id).map((t) => t.uri);
+    if (video.image && !urls.includes(video.image)) urls.push(video.image);
+    return urls;
+  }, [video.id, video.image]);
+  const hdThumbUri = thumbGallery[0] ?? '';
+
   const currentIndex = queue.findIndex((item) => item.id === video.id);
   const prevVideo = currentIndex > 0 ? queue[currentIndex - 1] : undefined;
   const nextVideo =
@@ -262,6 +298,14 @@ function VideoPlayerSheet({
     setManualTime('');
   }, [addTimestampNote, currentTime, manualTime, noteText, video.id]);
 
+  const handleVideoDimensions = useCallback((w: number, h: number) => {
+    if (w > 0 && h > 0) {
+      setIsVertical(h > w * 1.05);
+    }
+  }, []);
+
+  const verticalStageHeight = Math.min(Math.round(winHeight * 0.54), 440);
+
   return (
     <SafeAreaView
       style={[styles.root, fullscreen && styles.rootFullscreen]}
@@ -271,30 +315,45 @@ function VideoPlayerSheet({
         <View style={styles.topBar}>
           <View style={styles.topLeft}>
             <View style={styles.liveBadge}>
-              <Play size={12} color={ink.accent} fill={ink.accent} strokeWidth={1.8} />
-              <Text style={styles.liveText}>
-                {mode === 'watch' ? 'Cinema Player' : 'Embed'}
-              </Text>
+              <Play size={11} color={ink.accent} fill={ink.accent} strokeWidth={1.8} />
+              <Text style={styles.liveText}>{mode === 'watch' ? 'Cinema' : 'Embed'}</Text>
             </View>
             <Text numberOfLines={1} style={styles.channelTop}>
               {video.channel}
             </Text>
           </View>
-          <Button
-            isIconOnly
-            variant="secondary"
-            size="sm"
-            onPress={onClose}
-            accessibilityLabel="Close video player"
-            style={styles.closeBtn}
-          >
-            <X size={18} color={ink.text} strokeWidth={2} />
-          </Button>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={isVertical ? 'Switch to 16:9 frame' : 'Switch to vertical frame'}
+              onPress={() => setIsVertical((v) => !v)}
+              style={[styles.topIconBtn, isVertical && styles.topIconBtnActive]}
+            >
+              <Smartphone size={15} color={isVertical ? ink.accent : ink.secondary} strokeWidth={1.9} />
+            </PressableFeedback>
+            <Button
+              isIconOnly
+              variant="secondary"
+              size="sm"
+              onPress={onClose}
+              accessibilityLabel="Close video player"
+              style={styles.closeBtn}
+            >
+              <X size={18} color={ink.text} strokeWidth={2} />
+            </Button>
+          </View>
         </View>
       )}
 
+      {/* Video Stage: strictly centered & clipped to exact frame, adaptive for vertical Shorts */}
       <View style={[styles.stageWrap, fullscreen && styles.stageWrapFullscreen]}>
-        <View style={[styles.stage, fullscreen && styles.stageFullscreen]}>
+        <View
+          style={[
+            styles.stage,
+            !fullscreen && isVertical && { aspectRatio: undefined, height: verticalStageHeight },
+            fullscreen && styles.stageFullscreen,
+          ]}
+        >
           <YouTubeEmbed
             key={playerKey}
             videoId={video.id}
@@ -309,7 +368,6 @@ function VideoPlayerSheet({
               setPlayerError(true);
             }}
             onEmbedRestricted={() => {
-              // Auto-fallback from Error 152-4 / restricted embed straight into Cinema Player-Only
               setMode('watch');
               setPlayerError(false);
               setLoading(true);
@@ -328,6 +386,8 @@ function VideoPlayerSheet({
               setIsPlaying(playingNow);
             }}
             onCaptionsChange={setCaptionsOn}
+            onVideoDimensions={handleVideoDimensions}
+            onRequestFullscreenToggle={() => setFullscreen((v) => !v)}
           />
           {loading && (
             <View pointerEvents="none" style={styles.loadingOverlay}>
@@ -341,156 +401,9 @@ function VideoPlayerSheet({
               onPress={() => setFullscreen(false)}
               style={styles.exitFsBtn}
             >
-              <Minimize2 size={16} color={ink.text} strokeWidth={2} />
-              <Text style={styles.exitFsText}>Exit fullscreen</Text>
+              <Minimize2 size={15} color={ink.text} strokeWidth={2} />
+              <Text style={styles.exitFsText}>Exit</Text>
             </PressableFeedback>
-          )}
-        </View>
-
-        <View style={styles.playerControls}>
-          <View style={styles.transportRow}>
-            {Platform.OS !== 'web' && (
-              <>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityLabel="Rewind 10 seconds"
-                  onPress={() => sendCommand({ type: 'seekBy', seconds: -10 })}
-                  style={styles.transportBtn}
-                >
-                  <RotateCcw size={15} color={ink.text} strokeWidth={1.9} />
-                  <Text style={styles.transportText}>10s</Text>
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityLabel={isPlaying ? 'Pause video' : 'Play video'}
-                  onPress={() => {
-                    setIsPlaying((p) => !p);
-                    sendCommand({ type: 'togglePlay' });
-                  }}
-                  style={[styles.transportBtn, styles.transportBtnPrimary]}
-                >
-                  {isPlaying ? (
-                    <Pause size={15} color={ink.black} fill={ink.black} strokeWidth={2} />
-                  ) : (
-                    <Play size={15} color={ink.black} fill={ink.black} strokeWidth={2} />
-                  )}
-                  <Text style={styles.transportTextPrimary}>
-                    {isPlaying ? 'Pause' : 'Play'}
-                  </Text>
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityLabel="Forward 10 seconds"
-                  onPress={() => sendCommand({ type: 'seekBy', seconds: 10 })}
-                  style={styles.transportBtn}
-                >
-                  <RotateCw size={15} color={ink.text} strokeWidth={1.9} />
-                  <Text style={styles.transportText}>10s</Text>
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityLabel={captionsOn ? 'Disable subtitles' : 'Enable subtitles'}
-                  onPress={() => {
-                    setCaptionsOn((v) => !v);
-                    sendCommand({ type: 'toggleCaptions' });
-                  }}
-                  style={[styles.transportBtn, captionsOn && styles.transportBtnActive]}
-                >
-                  {captionsOn ? (
-                    <Captions size={15} color={ink.accent} strokeWidth={1.9} />
-                  ) : (
-                    <CaptionsOff size={15} color={ink.secondary} strokeWidth={1.9} />
-                  )}
-                  <Text
-                    style={[styles.transportText, captionsOn && styles.transportTextActive]}
-                  >
-                    CC
-                  </Text>
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityLabel="Video quality and settings"
-                  onPress={() => sendCommand({ type: 'openSettings' })}
-                  style={styles.transportBtn}
-                >
-                  <Settings2 size={15} color={ink.secondary} strokeWidth={1.9} />
-                  <Text style={styles.transportText}>Quality</Text>
-                </PressableFeedback>
-              </>
-            )}
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel={fullscreen ? 'Exit fullscreen' : 'Fullscreen video'}
-              onPress={() => setFullscreen((v) => !v)}
-              style={[styles.transportBtn, fullscreen && styles.transportBtnActive]}
-            >
-              {fullscreen ? (
-                <Minimize2 size={15} color={ink.accent} strokeWidth={1.9} />
-              ) : (
-                <Maximize2 size={15} color={ink.text} strokeWidth={1.9} />
-              )}
-              <Text style={[styles.transportText, fullscreen && styles.transportTextActive]}>
-                {fullscreen ? 'Exit' : 'Full'}
-              </Text>
-            </PressableFeedback>
-          </View>
-
-          {!fullscreen && (
-            <View style={ui.wrap}>
-              <Action
-                title="Cinema"
-                active={mode === 'watch'}
-                onPress={() => {
-                  setMode('watch');
-                  setPlayerError(false);
-                  setLoading(true);
-                }}
-              />
-              <Action
-                title="Embed"
-                active={mode === 'embed'}
-                onPress={() => {
-                  setMode('embed');
-                  setPlayerError(false);
-                  setLoading(true);
-                }}
-              />
-              {Platform.OS !== 'web' && (
-                <Action
-                  title="Sign in"
-                  onPress={() => setAuthVisible(true)}
-                  icon={<LogIn size={13} color={ink.accent} strokeWidth={1.85} />}
-                />
-              )}
-              <Action
-                title="Reload"
-                onPress={reloadPlayer}
-                icon={<RefreshCw size={13} color={ink.secondary} strokeWidth={1.85} />}
-              />
-            </View>
-          )}
-
-          {!fullscreen && signInPrompt && Platform.OS !== 'web' && (
-            <View style={styles.noticeBox}>
-              <Text style={[ui.small, { color: ink.text, flex: 1 }]}>
-                YouTube requested sign-in to play this video inside the app.
-              </Text>
-              <Action
-                title="Sign in now"
-                primary
-                onPress={() => setAuthVisible(true)}
-                icon={<LogIn size={13} color={ink.black} strokeWidth={2} />}
-              />
-            </View>
-          )}
-
-          {!fullscreen && playerError && (
-            <View style={styles.noticeBox}>
-              <Text style={[ui.small, { color: ink.danger, flex: 1 }]}>
-                The player had trouble loading. Reload or open in YouTube.
-              </Text>
-              <Action title="Open YouTube" onPress={handleOpenExternal} />
-            </View>
           )}
         </View>
       </View>
@@ -506,47 +419,195 @@ function VideoPlayerSheet({
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
           >
-            {/* Timestamp Notes placed directly under the video player for immediate access */}
-            <View style={styles.notesCard}>
-              <View style={styles.notesHeader}>
-                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                  <Clock size={14} color={ink.accent} strokeWidth={1.85} />
-                  <Text style={ui.label}>Timestamp Notes</Text>
+            {/* Unified Minimal Controls + Timestamp Notes Card right under the player */}
+            <View style={styles.deckCard}>
+              <View style={styles.transportRow}>
+                {Platform.OS !== 'web' && (
+                  <>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel="Rewind 10 seconds"
+                      onPress={() => sendCommand({ type: 'seekBy', seconds: -10 })}
+                      style={styles.transportBtn}
+                    >
+                      <RotateCcw size={14} color={ink.text} strokeWidth={1.9} />
+                      <Text style={styles.transportText}>10</Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel={isPlaying ? 'Pause video' : 'Play video'}
+                      onPress={() => {
+                        setIsPlaying((p) => !p);
+                        sendCommand({ type: 'togglePlay' });
+                      }}
+                      style={[styles.transportBtn, styles.transportBtnPrimary]}
+                    >
+                      {isPlaying ? (
+                        <Pause size={14} color={ink.black} fill={ink.black} strokeWidth={2} />
+                      ) : (
+                        <Play size={14} color={ink.black} fill={ink.black} strokeWidth={2} />
+                      )}
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel="Forward 10 seconds"
+                      onPress={() => sendCommand({ type: 'seekBy', seconds: 10 })}
+                      style={styles.transportBtn}
+                    >
+                      <RotateCw size={14} color={ink.text} strokeWidth={1.9} />
+                      <Text style={styles.transportText}>10</Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel={captionsOn ? 'Disable subtitles' : 'Enable subtitles'}
+                      onPress={() => {
+                        setCaptionsOn((v) => !v);
+                        sendCommand({ type: 'toggleCaptions' });
+                      }}
+                      style={[styles.transportBtn, captionsOn && styles.transportBtnActive]}
+                    >
+                      {captionsOn ? (
+                        <Captions size={14} color={ink.accent} strokeWidth={1.9} />
+                      ) : (
+                        <CaptionsOff size={14} color={ink.secondary} strokeWidth={1.9} />
+                      )}
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel="Video quality and settings"
+                      onPress={() => sendCommand({ type: 'openSettings' })}
+                      style={styles.transportBtn}
+                    >
+                      <Settings2 size={14} color={ink.secondary} strokeWidth={1.9} />
+                    </PressableFeedback>
+                  </>
+                )}
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Fullscreen video"
+                  onPress={() => setFullscreen(true)}
+                  style={styles.transportBtn}
+                >
+                  <Maximize2 size={14} color={ink.text} strokeWidth={1.9} />
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Player mode options"
+                  onPress={() => setShowPlayerOptions((v) => !v)}
+                  style={[styles.transportBtn, showPlayerOptions && styles.transportBtnActive]}
+                >
+                  <SlidersHorizontal
+                    size={14}
+                    color={showPlayerOptions ? ink.accent : ink.secondary}
+                    strokeWidth={1.9}
+                  />
+                </PressableFeedback>
+                <View style={{ flex: 1 }} />
+                <View style={styles.liveTimePill}>
+                  <Clock size={11} color={ink.accent} strokeWidth={2} />
+                  <Text style={styles.liveTimeText}>{formatTimestamp(currentTime)}</Text>
                 </View>
-                <Text style={styles.liveTime}>{formatTimestamp(currentTime)}</Text>
               </View>
+
+              {showPlayerOptions && (
+                <View style={styles.optionsStrip}>
+                  <Action
+                    title="Cinema"
+                    active={mode === 'watch'}
+                    onPress={() => {
+                      setMode('watch');
+                      setPlayerError(false);
+                      setLoading(true);
+                    }}
+                  />
+                  <Action
+                    title="Embed"
+                    active={mode === 'embed'}
+                    onPress={() => {
+                      setMode('embed');
+                      setPlayerError(false);
+                      setLoading(true);
+                    }}
+                  />
+                  {Platform.OS !== 'web' && (
+                    <Action
+                      title="Sign in"
+                      onPress={() => setAuthVisible(true)}
+                      icon={<LogIn size={13} color={ink.accent} strokeWidth={1.85} />}
+                    />
+                  )}
+                  <Action
+                    title="Reload"
+                    onPress={reloadPlayer}
+                    icon={<RefreshCw size={13} color={ink.secondary} strokeWidth={1.85} />}
+                  />
+                </View>
+              )}
+
+              {signInPrompt && Platform.OS !== 'web' && (
+                <View style={styles.noticeBox}>
+                  <Text style={[ui.small, { color: ink.text, flex: 1 }]}>
+                    YouTube requested sign-in for in-app playback.
+                  </Text>
+                  <Action
+                    title="Sign in"
+                    primary
+                    onPress={() => setAuthVisible(true)}
+                    icon={<LogIn size={13} color={ink.black} strokeWidth={2} />}
+                  />
+                </View>
+              )}
+
+              {playerError && (
+                <View style={styles.noticeBox}>
+                  <Text style={[ui.small, { color: ink.danger, flex: 1 }]}>
+                    Player failed to load.
+                  </Text>
+                  <Action title="Open YouTube" onPress={handleOpenExternal} />
+                </View>
+              )}
+
+              <View style={styles.deckDivider} />
+
+              {/* Inline Timestamp Note Capture */}
               <View style={styles.noteInputRow}>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Capture current video time"
+                  onPress={() => setManualTime(formatTimestamp(currentTime))}
+                  style={styles.nowChip}
+                >
+                  <Text style={styles.nowChipText}>
+                    {manualTime.trim() ? manualTime.trim() : formatTimestamp(currentTime)}
+                  </Text>
+                </PressableFeedback>
                 <Input
-                  aria-label="Timestamp"
-                  value={manualTime}
-                  onChangeText={setManualTime}
-                  placeholder={formatTimestamp(currentTime)}
-                  placeholderTextColor={ink.quiet}
-                  style={styles.timeInput}
-                />
-                <Input
-                  aria-label="Note at timestamp"
+                  aria-label="Note at current timestamp"
                   value={noteText}
                   onChangeText={setNoteText}
-                  placeholder="Quote, B-roll cue, or stat..."
+                  placeholder="Timestamp note..."
                   placeholderTextColor={ink.quiet}
                   onSubmitEditing={handleAddTimestampNote}
                   style={styles.noteInput}
                 />
-                <Action
-                  title="Add"
-                  primary
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Add timestamp note"
                   onPress={handleAddTimestampNote}
-                  disabled={!noteText.trim()}
-                  icon={<Plus size={14} color={ink.black} strokeWidth={2.2} />}
-                />
+                  isDisabled={!noteText.trim()}
+                  style={[styles.addNoteBtn, !noteText.trim() && { opacity: 0.45 }]}
+                >
+                  <Plus size={16} color={ink.black} strokeWidth={2.2} />
+                </PressableFeedback>
               </View>
+
               {notes.length > 0 && (
-                <View style={{ gap: 7 }}>
+                <View style={{ gap: 6 }}>
                   {notes.map((note) => (
                     <View key={note.id} style={styles.noteRow}>
                       <PressableFeedback
                         accessibilityRole="button"
+                        accessibilityLabel={`Jump to ${formatTimestamp(note.seconds)}`}
                         onPress={() =>
                           setSeekRequest({ seconds: note.seconds, key: Date.now() })
                         }
@@ -569,200 +630,201 @@ function VideoPlayerSheet({
               )}
             </View>
 
+            {/* Video Metadata & Actions */}
             <View style={styles.infoCard}>
-            <Text style={styles.title}>{video.title}</Text>
-            {bilingual && translation?.title && (
-              <Text style={[styles.title, styles.faText]}>{translation.title}</Text>
-            )}
+              <Text style={styles.title}>{video.title}</Text>
+              {bilingual && translation?.title && (
+                <Text style={[styles.title, styles.faText]}>{translation.title}</Text>
+              )}
 
-            <View style={styles.metaRow}>
-              <Text style={styles.channel}>{video.channel}</Text>
-              {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
-              {!!video.duration && <Text style={styles.durationText}>· {video.duration}</Text>}
-            </View>
+              <View style={styles.metaRow}>
+                <Text style={styles.channel}>{video.channel}</Text>
+                {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
+                {!!video.duration && <Text style={styles.durationText}>· {video.duration}</Text>}
+              </View>
 
-            {(video.stats.length > 0 || velocity) && (
-              <View style={ui.wrap}>
-                {video.stats.map((stat) => (
-                  <View key={stat.label} style={styles.statPill}>
-                    <Text style={styles.statText}>
-                      {stat.count} {stat.label}
-                    </Text>
-                  </View>
-                ))}
-                {velocity && (
-                  <View
-                    style={[
-                      styles.statPill,
-                      velocity.trending ? styles.velocityTrending : styles.velocityNormal,
-                    ]}
-                  >
-                    <TrendingUp
-                      size={12}
-                      color={velocity.trending ? ink.amber : ink.accent}
-                      strokeWidth={2}
-                    />
-                    <Text
+              {(video.stats.length > 0 || velocity) && (
+                <View style={ui.wrap}>
+                  {video.stats.map((stat) => (
+                    <View key={stat.label} style={styles.statPill}>
+                      <Text style={styles.statText}>
+                        {stat.count} {stat.label}
+                      </Text>
+                    </View>
+                  ))}
+                  {velocity && (
+                    <View
                       style={[
-                        styles.statText,
-                        { color: velocity.trending ? ink.amber : ink.accent },
+                        styles.statPill,
+                        velocity.trending ? styles.velocityTrending : styles.velocityNormal,
                       ]}
                     >
-                      {velocity.label}
-                    </Text>
-                  </View>
+                      <TrendingUp
+                        size={12}
+                        color={velocity.trending ? ink.amber : ink.accent}
+                        strokeWidth={2}
+                      />
+                      <Text
+                        style={[
+                          styles.statText,
+                          { color: velocity.trending ? ink.amber : ink.accent },
+                        ]}
+                      >
+                        {velocity.label}
+                      </Text>
+                    </View>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.actionsRow}>
+                <Action
+                  title={bilingual ? 'EN + FA' : 'Bilingual'}
+                  active={bilingual}
+                  busy={translating}
+                  onPress={() => void handleToggleBilingual()}
+                  icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
+                />
+                {onToggleSave && (
+                  <Action
+                    title={saved ? 'Saved' : 'Save'}
+                    primary={saved}
+                    onPress={() => onToggleSave(video)}
+                    icon={
+                      <Bookmark
+                        size={14}
+                        color={saved ? ink.black : ink.accent}
+                        fill={saved ? ink.black : 'transparent'}
+                        strokeWidth={1.85}
+                      />
+                    }
+                  />
+                )}
+                <Action
+                  title="Project"
+                  onPress={() => setProjectOpen(true)}
+                  icon={<FolderPlus size={14} color={ink.nebula} strokeWidth={1.85} />}
+                />
+                {!!hdThumbUri && (
+                  <Action
+                    title="HD Thumb"
+                    onPress={() => setThumbOpen(true)}
+                    icon={<ImageIcon size={14} color={ink.secondary} strokeWidth={1.85} />}
+                  />
+                )}
+                <Action
+                  title={copied === 'brief' ? 'Copied' : 'Brief'}
+                  onPress={() => void copyText(formatVideoBrief(video, notes), 'brief')}
+                  icon={<FileText size={14} color={ink.accent} strokeWidth={1.8} />}
+                />
+                {watchUrl && (
+                  <Action
+                    title={copied === 'link' ? 'Copied' : 'Link'}
+                    onPress={() => void copyText(watchUrl, 'link')}
+                    icon={<Copy size={14} color={ink.secondary} strokeWidth={1.8} />}
+                  />
+                )}
+                <Action
+                  title="YouTube"
+                  onPress={handleOpenExternal}
+                  icon={<ArrowUpRight size={14} color={ink.secondary} strokeWidth={1.8} />}
+                />
+                {prevVideo && (
+                  <Action
+                    title="Prev"
+                    onPress={() => onSelect(prevVideo)}
+                    icon={<SkipBack size={14} color={ink.secondary} strokeWidth={1.8} />}
+                  />
+                )}
+                {nextVideo && (
+                  <Action
+                    title="Next"
+                    onPress={() => onSelect(nextVideo)}
+                    icon={<SkipForward size={14} color={ink.accent} strokeWidth={1.8} />}
+                  />
                 )}
               </View>
-            )}
+              {!!translateError && <ErrorText>{translateError}</ErrorText>}
+              {!!linkError && <ErrorText>{linkError}</ErrorText>}
 
-            <View style={styles.actionsRow}>
-              <Action
-                title={bilingual ? 'EN + FA' : 'Bilingual'}
-                active={bilingual}
-                busy={translating}
-                onPress={() => void handleToggleBilingual()}
-                icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
-              />
-              {onToggleSave && (
-                <Action
-                  title={saved ? 'Saved' : 'Save'}
-                  primary={saved}
-                  onPress={() => onToggleSave(video)}
-                  icon={
-                    <Bookmark
-                      size={14}
-                      color={saved ? ink.black : ink.accent}
-                      fill={saved ? ink.black : 'transparent'}
-                      strokeWidth={1.85}
-                    />
-                  }
-                />
-              )}
-              <Action
-                title="Project"
-                onPress={() => setProjectOpen(true)}
-                icon={<FolderPlus size={14} color={ink.nebula} strokeWidth={1.85} />}
-              />
-              {!!hdThumbUri && (
-                <Action
-                  title="Thumbnail"
-                  onPress={() => setThumbOpen(true)}
-                  icon={<ImageIcon size={14} color={ink.secondary} strokeWidth={1.85} />}
-                />
-              )}
-              <Action
-                title={copied === 'brief' ? 'Brief copied' : 'Copy Brief'}
-                onPress={() => void copyText(formatVideoBrief(video, notes), 'brief')}
-                icon={<FileText size={14} color={ink.accent} strokeWidth={1.8} />}
-              />
-              {watchUrl && (
-                <Action
-                  title={copied === 'link' ? 'Link copied' : 'Copy link'}
-                  onPress={() => void copyText(watchUrl, 'link')}
-                  icon={<Copy size={14} color={ink.secondary} strokeWidth={1.8} />}
-                />
-              )}
-              <Action
-                title="Open in YouTube"
-                onPress={handleOpenExternal}
-                icon={<ArrowUpRight size={14} color={ink.secondary} strokeWidth={1.8} />}
-              />
-              {prevVideo && (
-                <Action
-                  title="Previous"
-                  onPress={() => onSelect(prevVideo)}
-                  icon={<SkipBack size={14} color={ink.secondary} strokeWidth={1.8} />}
-                />
-              )}
-              {nextVideo && (
-                <Action
-                  title="Next"
-                  onPress={() => onSelect(nextVideo)}
-                  icon={<SkipForward size={14} color={ink.accent} strokeWidth={1.8} />}
-                />
-              )}
-            </View>
-            {!!translateError && <ErrorText>{translateError}</ErrorText>}
-            {!!linkError && <ErrorText>{linkError}</ErrorText>}
-
-            {!!video.description && (
-              <View style={styles.descBox}>
-                <Text numberOfLines={expandedDesc ? undefined : 4} style={ui.text}>
-                  {video.description}
-                </Text>
-                {bilingual && !!translation?.description && (
-                  <Text
-                    numberOfLines={expandedDesc ? undefined : 4}
-                    style={[ui.text, styles.faText]}
-                  >
-                    {translation.description}
+              {!!video.description && (
+                <View style={styles.descBox}>
+                  <Text numberOfLines={expandedDesc ? undefined : 4} style={ui.text}>
+                    {video.description}
                   </Text>
-                )}
-                {video.description.length > 160 && (
-                  <PressableFeedback
-                    onPress={() => setExpandedDesc((v) => !v)}
-                    accessibilityRole="button"
-                    style={styles.descToggle}
-                  >
-                    {expandedDesc ? (
-                      <ChevronUp size={15} color={ink.accent} strokeWidth={1.85} />
-                    ) : (
-                      <ChevronDown size={15} color={ink.accent} strokeWidth={1.85} />
-                    )}
-                    <Text style={styles.descToggleText}>
-                      {expandedDesc ? 'Show less' : 'Show full description'}
+                  {bilingual && !!translation?.description && (
+                    <Text
+                      numberOfLines={expandedDesc ? undefined : 4}
+                      style={[ui.text, styles.faText]}
+                    >
+                      {translation.description}
                     </Text>
-                  </PressableFeedback>
-                )}
+                  )}
+                  {video.description.length > 160 && (
+                    <PressableFeedback
+                      onPress={() => setExpandedDesc((v) => !v)}
+                      accessibilityRole="button"
+                      style={styles.descToggle}
+                    >
+                      {expandedDesc ? (
+                        <ChevronUp size={15} color={ink.accent} strokeWidth={1.85} />
+                      ) : (
+                        <ChevronDown size={15} color={ink.accent} strokeWidth={1.85} />
+                      )}
+                      <Text style={styles.descToggleText}>
+                        {expandedDesc ? 'Show less' : 'Show full description'}
+                      </Text>
+                    </PressableFeedback>
+                  )}
+                </View>
+              )}
+            </View>
+
+            {upNext.length > 0 && (
+              <View style={styles.upNextSection}>
+                <Text style={styles.upNextHeading}>More from this search</Text>
+                <View style={styles.upNextList}>
+                  {upNext.map((item) => (
+                    <PressableFeedback
+                      key={item.id}
+                      onPress={() => onSelect(item)}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Play ${item.title}`}
+                      style={styles.upNextRow}
+                    >
+                      <View style={styles.thumbWrap}>
+                        {item.image ? (
+                          <Image
+                            source={{ uri: item.image }}
+                            contentFit="cover"
+                            style={styles.thumb}
+                          />
+                        ) : (
+                          <View style={[styles.thumb, styles.thumbFallback]}>
+                            <Play size={16} color={ink.accent} strokeWidth={1.8} />
+                          </View>
+                        )}
+                        {!!item.duration && (
+                          <Text numberOfLines={1} style={styles.thumbDuration}>
+                            {item.duration}
+                          </Text>
+                        )}
+                      </View>
+                      <View style={styles.upNextMeta}>
+                        <Text numberOfLines={2} style={styles.upNextTitle}>
+                          {item.title}
+                        </Text>
+                        <Text numberOfLines={1} style={ui.small}>
+                          {item.channel}
+                        </Text>
+                      </View>
+                    </PressableFeedback>
+                  ))}
+                </View>
               </View>
             )}
-          </View>
-
-          {upNext.length > 0 && (
-            <View style={styles.upNextSection}>
-              <Text style={styles.upNextHeading}>More from this search</Text>
-              <View style={styles.upNextList}>
-                {upNext.map((item) => (
-                  <PressableFeedback
-                    key={item.id}
-                    onPress={() => onSelect(item)}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Play ${item.title}`}
-                    style={styles.upNextRow}
-                  >
-                    <View style={styles.thumbWrap}>
-                      {item.image ? (
-                        <Image
-                          source={{ uri: item.image }}
-                          contentFit="cover"
-                          style={styles.thumb}
-                        />
-                      ) : (
-                        <View style={[styles.thumb, styles.thumbFallback]}>
-                          <Play size={16} color={ink.accent} strokeWidth={1.8} />
-                        </View>
-                      )}
-                      {!!item.duration && (
-                        <Text numberOfLines={1} style={styles.thumbDuration}>
-                          {item.duration}
-                        </Text>
-                      )}
-                    </View>
-                    <View style={styles.upNextMeta}>
-                      <Text numberOfLines={2} style={styles.upNextTitle}>
-                        {item.title}
-                      </Text>
-                      <Text numberOfLines={1} style={ui.small}>
-                        {item.channel}
-                      </Text>
-                    </View>
-                  </PressableFeedback>
-                ))}
-              </View>
-            </View>
-          )}
-        </ScrollView>
-      </KeyboardAvoidingView>
+          </ScrollView>
+        </KeyboardAvoidingView>
       )}
 
       <YouTubeAuthModal
@@ -780,6 +842,7 @@ function VideoPlayerSheet({
         <StoryPhotoViewer
           visible={thumbOpen}
           uri={hdThumbUri}
+          uris={thumbGallery}
           title={video.title}
           credit={video.channel}
           onClose={() => setThumbOpen(false)}
@@ -809,9 +872,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
     borderBottomWidth: 1,
     borderBottomColor: ink.line,
   },
@@ -819,15 +882,15 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
+    gap: 8,
     minWidth: 0,
   },
   liveBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
     borderRadius: 999,
     backgroundColor: ink.accentSoft,
     borderWidth: 1,
@@ -835,7 +898,7 @@ const styles = StyleSheet.create({
   },
   liveText: {
     color: ink.accent,
-    fontSize: 12,
+    fontSize: 11,
     fontWeight: '700',
   },
   channelTop: {
@@ -844,19 +907,34 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
+  topIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  topIconBtnActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
   closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
+    width: 34,
+    height: 34,
+    borderRadius: 11,
     backgroundColor: ink.raised,
     borderWidth: 1,
     borderColor: ink.lineStrong,
   },
   stageWrap: {
     width: '100%',
-    backgroundColor: ink.black,
+    backgroundColor: '#000000',
     borderBottomWidth: 1,
     borderBottomColor: ink.line,
+    overflow: 'hidden',
   },
   stageWrapFullscreen: {
     flex: 1,
@@ -867,9 +945,10 @@ const styles = StyleSheet.create({
     width: '100%',
     aspectRatio: 16 / 9,
     maxHeight: 340,
-    backgroundColor: ink.black,
+    backgroundColor: '#000000',
     alignSelf: 'center',
     position: 'relative',
+    overflow: 'hidden',
   },
   stageFullscreen: {
     flex: 1,
@@ -885,7 +964,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 7,
     borderRadius: 999,
     backgroundColor: 'rgba(6, 9, 17, 0.78)',
     borderWidth: 1,
@@ -904,29 +983,38 @@ const styles = StyleSheet.create({
     left: 0,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(6, 9, 17, 0.45)',
+    backgroundColor: 'rgba(6, 9, 17, 0.4)',
   },
-  playerControls: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    gap: 8,
+  scroll: {
+    flex: 1,
+  },
+  content: {
+    padding: 14,
+    gap: 12,
+    paddingBottom: 32,
+  },
+  deckCard: {
     backgroundColor: ink.panel,
-    borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: ink.line,
+    padding: 11,
+    gap: 9,
   },
   transportRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 7,
+    flexWrap: 'wrap',
+    gap: 6,
   },
   transportBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    paddingHorizontal: 10,
-    minHeight: 34,
+    gap: 4,
+    paddingHorizontal: 9,
+    minWidth: 34,
+    minHeight: 32,
     borderRadius: 10,
     backgroundColor: ink.raised,
     borderWidth: 1,
@@ -935,7 +1023,7 @@ const styles = StyleSheet.create({
   transportBtnPrimary: {
     backgroundColor: ink.accent,
     borderColor: ink.accent,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
   },
   transportBtnActive: {
     backgroundColor: ink.accentSoft,
@@ -943,54 +1031,127 @@ const styles = StyleSheet.create({
   },
   transportText: {
     color: ink.text,
-    fontSize: 12,
-    fontWeight: '600',
+    fontSize: 11,
+    fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  transportTextPrimary: {
-    color: ink.black,
-    fontSize: 12,
-    fontWeight: '700',
+  liveTimePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
   },
-  transportTextActive: {
+  liveTimeText: {
     color: ink.accent,
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  noticeBox: {
+  optionsStrip: {
     flexDirection: 'row',
     flexWrap: 'wrap',
+    gap: 6,
+    paddingTop: 2,
+  },
+  deckDivider: {
+    height: 1,
+    backgroundColor: ink.line,
+  },
+  noteInputRow: {
+    flexDirection: 'row',
     alignItems: 'center',
-    gap: 10,
-    padding: 10,
-    borderRadius: 14,
+    gap: 7,
+  },
+  nowChip: {
+    paddingHorizontal: 10,
+    minHeight: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
     backgroundColor: ink.accentSoft,
     borderWidth: 1,
     borderColor: ink.accentBorder,
   },
-  scroll: {
-    flex: 1,
+  nowChipText: {
+    color: ink.accent,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
-  content: {
-    padding: 16,
-    gap: 18,
-    paddingBottom: 36,
+  noteInput: {
+    flex: 1,
+    minHeight: 36,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    color: ink.text,
+    fontSize: 13,
+  },
+  addNoteBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.accent,
+  },
+  noteRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 9,
+    paddingVertical: 7,
+    borderRadius: 10,
+    backgroundColor: ink.raised,
+  },
+  tsBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 8,
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  tsBadgeText: {
+    color: ink.accent,
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  noticeBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 9,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
   },
   infoCard: {
     backgroundColor: ink.panel,
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
-    padding: 16,
-    gap: 12,
+    borderColor: ink.line,
+    padding: 15,
+    gap: 11,
   },
   title: {
     color: ink.text,
-    fontSize: 18,
-    lineHeight: 24,
+    fontSize: 17,
     fontWeight: '700',
+    lineHeight: 23,
   },
   faText: {
-    writingDirection: 'rtl',
     textAlign: 'right',
+    writingDirection: 'rtl',
     color: ink.secondary,
   },
   metaRow: {
@@ -1001,13 +1162,13 @@ const styles = StyleSheet.create({
   },
   channel: {
     color: ink.accent,
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '700',
   },
   durationText: {
-    color: ink.text,
-    fontSize: 12.5,
-    fontWeight: '700',
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   statPill: {
@@ -1015,19 +1176,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 5,
     paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingVertical: 4,
     borderRadius: 999,
     backgroundColor: ink.raised,
     borderWidth: 1,
     borderColor: ink.line,
   },
+  velocityTrending: {
+    backgroundColor: ink.amberSoft,
+    borderColor: 'rgba(246, 185, 75, 0.36)',
+  },
   velocityNormal: {
     backgroundColor: ink.accentSoft,
     borderColor: ink.accentBorder,
-  },
-  velocityTrending: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
   },
   statText: {
     color: ink.secondary,
@@ -1038,86 +1199,7 @@ const styles = StyleSheet.create({
   actionsRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-  },
-  notesCard: {
-    backgroundColor: ink.panel,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-    padding: 14,
-    gap: 10,
-  },
-  notesHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  liveTime: {
-    color: ink.accent,
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: ink.accentSoft,
-    borderWidth: 1,
-    borderColor: ink.accentBorder,
-  },
-  noteInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
     gap: 7,
-  },
-  timeInput: {
-    width: 66,
-    color: ink.text,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
-    borderRadius: 11,
-    paddingHorizontal: 8,
-    minHeight: 38,
-    fontSize: 12.5,
-    fontVariant: ['tabular-nums'],
-    textAlign: 'center',
-  },
-  noteInput: {
-    flex: 1,
-    minWidth: 0,
-    color: ink.text,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
-    borderRadius: 11,
-    paddingHorizontal: 10,
-    minHeight: 38,
-    fontSize: 13,
-  },
-  noteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 9,
-    padding: 9,
-    borderRadius: 12,
-    backgroundColor: ink.surfaceSoft,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  tsBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: ink.accentSoft,
-    borderWidth: 1,
-    borderColor: ink.accentBorder,
-  },
-  tsBadgeText: {
-    color: ink.accent,
-    fontSize: 11.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
   descBox: {
     gap: 8,
@@ -1135,7 +1217,7 @@ const styles = StyleSheet.create({
   descToggleText: {
     color: ink.accent,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '600',
   },
   upNextSection: {
     gap: 10,
@@ -1146,25 +1228,25 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   upNextList: {
-    gap: 10,
+    gap: 9,
   },
   upNextRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    padding: 10,
-    borderRadius: 16,
+    gap: 11,
+    padding: 9,
+    borderRadius: 15,
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.line,
   },
   thumbWrap: {
-    position: 'relative',
-    width: 116,
-    height: 66,
+    width: 112,
+    height: 64,
     borderRadius: 10,
     overflow: 'hidden',
     backgroundColor: ink.raised,
+    position: 'relative',
   },
   thumb: {
     width: '100%',
@@ -1176,14 +1258,14 @@ const styles = StyleSheet.create({
   },
   thumbDuration: {
     position: 'absolute',
-    right: 5,
-    bottom: 5,
-    paddingHorizontal: 6,
+    right: 4,
+    bottom: 4,
+    paddingHorizontal: 5,
     paddingVertical: 2,
-    borderRadius: 6,
-    backgroundColor: 'rgba(6, 9, 17, 0.88)',
+    borderRadius: 5,
+    backgroundColor: 'rgba(6, 9, 17, 0.85)',
     color: ink.text,
-    fontSize: 10.5,
+    fontSize: 10,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
@@ -1194,8 +1276,8 @@ const styles = StyleSheet.create({
   },
   upNextTitle: {
     color: ink.text,
-    fontSize: 13.5,
-    lineHeight: 18,
+    fontSize: 13,
     fontWeight: '600',
+    lineHeight: 18,
   },
 });

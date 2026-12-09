@@ -47,6 +47,7 @@ import { ink } from '@/lib/scout/theme';
 import { Action, Choices, DeskHeader, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
 import { NewsCard } from './NewsCard';
 
+const PAGE_SIZE = 30;
 const defaults: Filters = { query: '', publisher: '', kind: '', days: 0, topic: '' };
 const dateOptions = [
   { value: 0, label: 'Any Time' },
@@ -130,10 +131,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const disabledSet = useMemo(() => new Set(disabledList), [disabledList]);
   const readSet = useMemo(() => new Set(readIds), [readIds]);
 
-  const baseList = useMemo(
-    () => (!state.items.length && isSpace ? [webbArchive] : state.items),
-    [state.items, isSpace],
-  );
+  const baseList = useMemo(() => {
+    const raw = !state.items.length && isSpace ? [webbArchive] : state.items;
+    return [...raw].sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+  }, [state.items, isSpace]);
 
   const trendingClusters = useMemo(
     () =>
@@ -182,13 +183,34 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   const items = useMemo(() => {
     const topic = topics[filters.topic];
-    return baseList.filter((story) => {
-      if (unreadOnly && readSet.has(story.id)) return false;
-      if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
-      if (trendingOnly && !trendingMap.has(story.id)) return false;
-      return matches(story, filters, topic);
-    });
+    return baseList
+      .filter((story) => {
+        if (unreadOnly && readSet.has(story.id)) return false;
+        if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
+        if (trendingOnly && !trendingMap.has(story.id)) return false;
+        return matches(story, filters, topic);
+      })
+      .sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
   }, [filters, baseList, unreadOnly, readSet, watchlistOnly, watchlist, trendingOnly, trendingMap]);
+
+  // Cluster duplicate coverage when viewing the full feed so cards stay uncluttered
+  const clusteredItems = useMemo(() => {
+    if (filters.publisher || filters.query.trim()) {
+      return items.map((story) => ({ story, related: [] as typeof items }));
+    }
+    return clusterStories(items);
+  }, [items, filters.publisher, filters.query]);
+
+  // Reset visible pagination to 30 whenever desk or filters change (derived, no effect setState)
+  const pageKey = `${desk}|${JSON.stringify(filters)}|${unreadOnly}|${watchlistOnly}|${trendingOnly}`;
+  const [pageState, setPageState] = useState({ key: pageKey, count: PAGE_SIZE });
+  const visibleCount = pageState.key === pageKey ? pageState.count : PAGE_SIZE;
+
+  const visibleItems = useMemo(
+    () => clusteredItems.slice(0, visibleCount),
+    [clusteredItems, visibleCount],
+  );
+  const remainingCount = Math.max(0, clusteredItems.length - visibleItems.length);
 
   const availability = allDeskSources.filter(
     (source) => source.feed && !disabledSet.has(source.name),
@@ -776,16 +798,33 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       >
         <FlatList
           ref={listRef}
-          data={items}
-          keyExtractor={(item) => item.id}
-          renderItem={({ item, index }) => (
+          data={visibleItems}
+          keyExtractor={(entry) => entry.story.id}
+          renderItem={({ item: entry, index }) => (
             <NewsCard
-              story={item}
+              story={entry.story}
               featured={index === 0}
-              trendingSources={trendingMap.get(item.id) ?? 0}
+              trendingSources={trendingMap.get(entry.story.id) ?? 0}
+              relatedStories={entry.related}
             />
           )}
           ListHeaderComponent={sections}
+          ListFooterComponent={
+            remainingCount > 0 ? (
+              <View style={styles.loadMoreWrap}>
+                <Action
+                  title={`Load more (${remainingCount} more)`}
+                  onPress={() =>
+                    setPageState((prev) => ({
+                      key: pageKey,
+                      count: (prev.key === pageKey ? prev.count : PAGE_SIZE) + PAGE_SIZE,
+                    }))
+                  }
+                  icon={<ChevronDown size={15} color={ink.accent} strokeWidth={2} />}
+                />
+              </View>
+            ) : undefined
+          }
           contentContainerStyle={ui.frame}
           keyboardShouldPersistTaps="handled"
           initialNumToRender={5}
@@ -830,6 +869,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
 const styles = StyleSheet.create({
   controls: { marginTop: 10 },
+  loadMoreWrap: {
+    alignItems: 'center',
+    paddingTop: 16,
+    paddingBottom: 8,
+  },
   livePill: {
     flexDirection: 'row',
     alignItems: 'center',

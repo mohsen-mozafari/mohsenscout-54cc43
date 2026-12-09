@@ -1,10 +1,11 @@
 import * as Clipboard from 'expo-clipboard';
-import { Button, Spinner } from 'heroui-native';
+import { Button, PressableFeedback, Spinner } from 'heroui-native';
 import {
   ArrowUpRight,
   BookOpen,
   Check,
   Copy,
+  Highlighter,
   Languages,
   Minus,
   Plus,
@@ -25,6 +26,7 @@ import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { Action, ErrorText, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
 import { fetchFullArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
+import { useResearch } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
 import { translateArticleText } from '@/lib/scout/translation';
 
@@ -49,6 +51,13 @@ export function ArticleReaderModal({
   const [error, setError] = useState('');
   const [fontSize, setFontSize] = useState(16);
   const [copied, setCopied] = useState(false);
+  const [highlightedIdx, setHighlightedIdx] = useState<Record<number, boolean>>({});
+  const toggleStoryQuote = useResearch((s) => s.toggleStoryQuote);
+
+  const handleSaveQuote = (idx: number, text: string) => {
+    toggleStoryQuote(story.id, text);
+    setHighlightedIdx((prev) => ({ ...prev, [idx]: !prev[idx] }));
+  };
 
   const loadArticle = useCallback(
     async (force = false) => {
@@ -239,32 +248,58 @@ export function ArticleReaderModal({
             </View>
           ) : (
             <View style={styles.paragraphs}>
-              {paragraphs.map((p, idx) => (
-                <View key={p.slice(0, 64)} style={styles.paraBlock}>
-                  <Text
-                    selectable
-                    style={[
-                      styles.paraText,
-                      { fontSize, lineHeight: Math.round(fontSize * 1.62) },
-                    ]}
+              {paragraphs.map((p, idx) => {
+                const isSavedQuote = highlightedIdx[idx] ?? false;
+                return (
+                  <View
+                    key={p.slice(0, 64)}
+                    style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
                   >
-                    {p}
-                  </Text>
-                  {bilingual && !!faParagraphs?.[idx] && (
-                    <View style={styles.faBox}>
+                    <Text
+                      selectable
+                      style={[
+                        styles.paraText,
+                        { fontSize, lineHeight: Math.round(fontSize * 1.62) },
+                      ]}
+                    >
+                      {p}
+                    </Text>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel="Save paragraph quote to notes"
+                      onPress={() => handleSaveQuote(idx, p)}
+                      style={styles.quoteSaveRow}
+                    >
+                      {isSavedQuote ? (
+                        <Check size={12} color={ink.live} strokeWidth={2.2} />
+                      ) : (
+                        <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
+                      )}
                       <Text
-                        selectable
                         style={[
-                          styles.faPara,
-                          { fontSize: fontSize - 0.5, lineHeight: Math.round(fontSize * 1.72) },
+                          styles.quoteSaveText,
+                          isSavedQuote && { color: ink.live },
                         ]}
                       >
-                        {displayFa(faParagraphs[idx])}
+                        {isSavedQuote ? 'Saved to notes' : 'Save quote'}
                       </Text>
-                    </View>
-                  )}
-                </View>
-              ))}
+                    </PressableFeedback>
+                    {bilingual && !!faParagraphs?.[idx] && (
+                      <View style={styles.faBox}>
+                        <Text
+                          selectable
+                          style={[
+                            styles.faPara,
+                            { fontSize: fontSize - 0.5, lineHeight: Math.round(fontSize * 1.72) },
+                          ]}
+                        >
+                          {displayFa(faParagraphs[idx])}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                );
+              })}
             </View>
           )}
         </ScrollView>
@@ -352,7 +387,26 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
   paraBlock: {
-    gap: 10,
+    gap: 8,
+    padding: 10,
+    borderRadius: 12,
+  },
+  paraBlockHighlighted: {
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  quoteSaveRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  quoteSaveText: {
+    color: ink.quiet,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   paraText: {
     color: ink.text,

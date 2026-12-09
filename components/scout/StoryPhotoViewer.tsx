@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Image } from 'expo-image';
-import { Spinner } from 'heroui-native';
-import { Download, ZoomIn, ZoomOut } from 'lucide-react-native';
+import { PressableFeedback, Spinner } from 'heroui-native';
+import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react-native';
 import { Modal, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
@@ -30,6 +30,7 @@ function clamp(value: number, image: number, area: number, zoom: number) {
 export type StoryPhotoViewerProps = {
   photo?: LoadedPhoto;
   uri?: string;
+  uris?: string[];
   visible?: boolean;
   title?: string;
   credit?: string;
@@ -39,19 +40,36 @@ export type StoryPhotoViewerProps = {
 export function StoryPhotoViewer({
   photo,
   uri: rawUri,
+  uris,
   visible = true,
   title,
   credit,
   onClose,
 }: StoryPhotoViewerProps) {
-  const resolvedPhoto: LoadedPhoto | undefined =
-    photo ?? (rawUri ? { uri: rawUri, width: 1280, height: 720 } : undefined);
+  const gallery = useMemo<LoadedPhoto[]>(() => {
+    const primary = photo ?? (rawUri ? { uri: rawUri, width: 1280, height: 720 } : undefined);
+    const list: LoadedPhoto[] = [];
+    const seen = new Set<string>();
+    if (primary) {
+      list.push(primary);
+      seen.add(primary.uri);
+    }
+    if (uris) {
+      for (const u of uris) {
+        if (u && !seen.has(u)) {
+          seen.add(u);
+          list.push({ uri: u, width: 1280, height: 720 });
+        }
+      }
+    }
+    return list;
+  }, [photo, rawUri, uris]);
 
-  if (!visible || !resolvedPhoto) return null;
+  if (!visible || gallery.length === 0) return null;
 
   return (
     <StoryPhotoViewerInner
-      photo={resolvedPhoto}
+      gallery={gallery}
       title={title}
       credit={credit}
       onClose={onClose}
@@ -60,40 +78,61 @@ export function StoryPhotoViewer({
 }
 
 function StoryPhotoViewerInner({
-  photo,
+  gallery,
   title,
   credit,
   onClose,
 }: {
-  photo: LoadedPhoto;
+  gallery: LoadedPhoto[];
   title?: string;
   credit?: string;
   onClose: () => void;
 }) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const photo = gallery[activeIndex] ?? gallery[0];
   const { uri } = photo;
   const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
-  const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'error'>(() =>
-    isPhotoSaved(uri) ? 'saved' : 'idle',
-  );
+  const [savedUris, setSavedUris] = useState<Record<string, boolean>>({});
+  const [savingUri, setSavingUri] = useState<string | null>(null);
   const [progress, setProgress] = useState<number | null>(null);
   const [saveError, setSaveError] = useState('');
   const [displayed, setDisplayed] = useState<LoadedPhoto>();
 
+  const isSaved = savedUris[uri] || isPhotoSaved(uri);
+  const isSaving = savingUri === uri;
+
   const handleSave = async () => {
-    if (!displayed || saveState === 'saving' || saveState === 'saved') return;
-    setSaveState('saving');
+    if (!displayed || isSaving || isSaved) return;
+    setSavingUri(uri);
     setProgress(null);
     setSaveError('');
     try {
       await savePhoto(displayed, setProgress);
-      setSaveState('saved');
+      setSavedUris((prev) => ({ ...prev, [uri]: true }));
     } catch (error) {
-      setSaveState('error');
       setSaveError(
         error instanceof Error && error.message.startsWith('Allow photo saving')
           ? error.message
           : 'Could not save the photo. Try again.',
       );
+    } finally {
+      setSavingUri(null);
+    }
+  };
+
+  const goPrev = () => {
+    if (activeIndex > 0) {
+      setSaveError('');
+      setDisplayed(undefined);
+      setActiveIndex((i) => i - 1);
+    }
+  };
+
+  const goNext = () => {
+    if (activeIndex < gallery.length - 1) {
+      setSaveError('');
+      setDisplayed(undefined);
+      setActiveIndex((i) => i + 1);
     }
   };
 
@@ -109,26 +148,32 @@ function StoryPhotoViewerInner({
       <GestureHandlerRootView style={styles.root}>
         <SafeAreaView className="px-safe" style={styles.root}>
           <View style={styles.header}>
+            {gallery.length > 1 && (
+              <View style={styles.counterPill}>
+                <Text style={styles.counterText}>
+                  {activeIndex + 1} / {gallery.length}
+                </Text>
+              </View>
+            )}
+            <View style={{ flex: 1 }} />
             {Platform.OS === 'android' && (
               <Action
                 title={
-                  saveState === 'saving'
+                  isSaving
                     ? progress === null
-                      ? 'Saving photo'
+                      ? 'Saving'
                       : `Saving ${progress}%`
-                    : saveState === 'saved'
-                      ? 'Photo saved'
-                      : saveState === 'error'
-                        ? 'Retry save'
-                        : 'Save photo'
+                    : isSaved
+                      ? 'Saved'
+                      : 'Save photo'
                 }
-                busy={saveState === 'saving'}
-                disabled={!displayed || saveState === 'saved'}
+                busy={isSaving}
+                disabled={!displayed || isSaved}
                 onPress={() => void handleSave()}
                 icon={<Download size={15} color={ink.accent} strokeWidth={1.8} />}
               />
             )}
-            <Action title="Close photo" onPress={onClose} />
+            <Action title="Close" onPress={onClose} />
           </View>
           {(!!title || !!credit) && (
             <View style={styles.captionBar}>
@@ -158,6 +203,10 @@ function StoryPhotoViewerInner({
                 uri={uri}
                 dimensions={photo}
                 viewport={viewport}
+                canPrev={activeIndex > 0}
+                canNext={activeIndex < gallery.length - 1}
+                onPrev={goPrev}
+                onNext={goNext}
                 onClose={onClose}
                 onLoad={setDisplayed}
               />
@@ -178,12 +227,20 @@ function ZoomablePhoto({
   uri,
   dimensions,
   viewport,
+  canPrev,
+  canNext,
+  onPrev,
+  onNext,
   onClose,
   onLoad,
 }: {
   uri: string;
   dimensions: Size;
   viewport: Size;
+  canPrev: boolean;
+  canNext: boolean;
+  onPrev: () => void;
+  onNext: () => void;
   onClose: () => void;
   onLoad: (photo: LoadedPhoto | undefined) => void;
 }) {
@@ -240,12 +297,23 @@ function ZoomablePhoto({
     })
     .onEnd((event, success) => {
       'worklet';
+      if (!success || pinching.value || scale.value !== 1 || closing.value) return;
+      // Horizontal swipe navigates between gallery photos when not zoomed
       if (
-        !success ||
+        Math.abs(event.translationX) > 64 &&
+        Math.abs(event.translationX) > Math.abs(event.translationY) * 1.4
+      ) {
+        if (event.translationX < 0 && canNext) {
+          scheduleOnRN(onNext);
+          return;
+        }
+        if (event.translationX > 0 && canPrev) {
+          scheduleOnRN(onPrev);
+          return;
+        }
+      }
+      if (
         !canDismiss.value ||
-        pinching.value ||
-        scale.value !== 1 ||
-        closing.value ||
         !shouldDismissPhoto(event.translationY, event.translationX, event.velocityY)
       )
         return;
@@ -372,6 +440,17 @@ function ZoomablePhoto({
         </View>
       </GestureDetector>
       <View style={styles.controls}>
+        {(canPrev || canNext) && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Previous photo"
+            isDisabled={!canPrev}
+            onPress={onPrev}
+            style={[styles.navBtn, !canPrev && { opacity: 0.35 }]}
+          >
+            <ChevronLeft size={18} color={ink.text} strokeWidth={2} />
+          </PressableFeedback>
+        )}
         {state === 'ready' && (
           <>
             <Action
@@ -386,6 +465,17 @@ function ZoomablePhoto({
             />
           </>
         )}
+        {(canPrev || canNext) && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Next photo"
+            isDisabled={!canNext}
+            onPress={onNext}
+            style={[styles.navBtn, !canNext && { opacity: 0.35 }]}
+          >
+            <ChevronRight size={18} color={ink.text} strokeWidth={2} />
+          </PressableFeedback>
+        )}
       </View>
     </>
   );
@@ -395,10 +485,24 @@ const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: ink.black },
   header: {
     flexDirection: 'row',
-    justifyContent: 'flex-end',
+    alignItems: 'center',
     gap: 10,
     paddingHorizontal: 16,
     paddingVertical: 10,
+  },
+  counterPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  counterText: {
+    color: ink.text,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   captionBar: {
     paddingHorizontal: 18,
@@ -423,8 +527,18 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 12,
+    gap: 10,
     paddingHorizontal: 16,
+  },
+  navBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
   },
   error: { color: ink.danger, fontSize: 14, textAlign: 'center', paddingHorizontal: 24 },
   saveError: {

@@ -164,6 +164,8 @@ const persistedSchema = z.object({
   timestampNotes: z.record(z.string(), z.array(timestampNoteSchema)).default({}),
   quota: quotaSchema.default({ date: todayKey(), used: 0 }),
   themeMode: z.enum(['cosmic', 'obsidian']).default('cosmic'),
+  dailyReminderEnabled: z.boolean().default(false),
+  watchlistAlertsEnabled: z.boolean().default(false),
 });
 
 type Persisted = z.infer<typeof persistedSchema>;
@@ -183,6 +185,8 @@ const emptyPersisted: Persisted = {
   timestampNotes: {},
   quota: { date: todayKey(), used: 0 },
   themeMode: 'cosmic',
+  dailyReminderEnabled: false,
+  watchlistAlertsEnabled: false,
 };
 
 const backupSchema = persistedSchema.extend({
@@ -222,8 +226,11 @@ type ResearchStore = Persisted & {
   removeTimestampNote: (videoId: string, noteId: string) => void;
   recordQuotaUsage: (units: number) => void;
   setThemeMode: (mode: ThemeMode) => void;
+  setDailyReminderEnabled: (enabled: boolean) => void;
+  setWatchlistAlertsEnabled: (enabled: boolean) => void;
+  toggleStoryQuote: (storyId: string, quote: string) => void;
   exportBackup: (savedStories: Story[]) => string;
-  importBackup: (raw: string) => Promise<Story[]>;
+  importBackup: (raw: string, mode?: 'merge' | 'replace') => Promise<Story[]>;
 };
 
 let loadJob: Promise<void> | undefined;
@@ -244,6 +251,8 @@ function persist(state: Persisted) {
     timestampNotes: state.timestampNotes,
     quota: state.quota,
     themeMode: state.themeMode,
+    dailyReminderEnabled: state.dailyReminderEnabled,
+    watchlistAlertsEnabled: state.watchlistAlertsEnabled,
   };
   void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload)).catch(() => undefined);
 }
@@ -536,6 +545,41 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     persist(get());
   },
 
+  setDailyReminderEnabled(dailyReminderEnabled) {
+    set({ dailyReminderEnabled });
+    persist(get());
+  },
+
+  setWatchlistAlertsEnabled(watchlistAlertsEnabled) {
+    set({ watchlistAlertsEnabled });
+    persist(get());
+  },
+
+  toggleStoryQuote(storyId, quote) {
+    const clean = quote.trim();
+    if (!clean) return;
+    const itemKey = `story:${storyId}`;
+    const existing = get().annotations[itemKey];
+    const currentNote = existing?.note ?? '';
+    const line = `> ${clean}`;
+    const lines = currentNote ? currentNote.split('\n\n') : [];
+    const hasLine = lines.includes(line);
+    const nextLines = hasLine ? lines.filter((l) => l !== line) : [...lines, line];
+    const nextNote = nextLines.join('\n\n').trim();
+    const nextAnn: ItemAnnotation = {
+      tag: existing?.tag,
+      note: nextNote || undefined,
+    };
+    const nextMap = { ...get().annotations };
+    if (nextAnn.tag || nextAnn.note) {
+      nextMap[itemKey] = nextAnn;
+    } else {
+      delete nextMap[itemKey];
+    }
+    set({ annotations: nextMap });
+    persist(get());
+  },
+
   exportBackup(savedStories) {
     const state = get();
     return JSON.stringify(
@@ -561,8 +605,26 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     );
   },
 
-  async importBackup(raw) {
+  async importBackup(raw, mode = 'merge') {
     const parsed = backupSchema.parse(JSON.parse(raw));
+    if (mode === 'replace') {
+      set({
+        readIds: parsed.readIds.slice(0, MAX_READ_IDS),
+        disabledSources: parsed.disabledSources,
+        customSources: parsed.customSources,
+        watchlist: parsed.watchlist.slice(0, 30),
+        searchHistory: parsed.searchHistory.slice(0, MAX_HISTORY),
+        savedSearches: parsed.savedSearches,
+        lastSearch: parsed.lastSearch,
+        savedVideos: parsed.savedVideos,
+        annotations: parsed.annotations,
+        projects: parsed.projects,
+        glossary: parsed.glossary.length ? parsed.glossary : DEFAULT_GLOSSARY,
+        timestampNotes: parsed.timestampNotes,
+      });
+      persist(get());
+      return parsed.savedStories;
+    }
     const current = get();
     const videoIds = new Set(current.savedVideos.map((v) => v.id));
     const mergedVideos = [
