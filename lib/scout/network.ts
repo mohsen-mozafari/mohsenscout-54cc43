@@ -68,10 +68,13 @@ async function readLimitedText(res: Response): Promise<string> {
 export async function feedText(url: string, signal?: AbortSignal) {
   const headers: Record<string, string> = {
     Accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.8',
+    'Cache-Control': 'no-cache, no-store, max-age=0',
+    Pragma: 'no-cache',
   };
   if (typeof document === 'undefined') {
     headers['User-Agent'] = 'MOHSEN-SCOUT/1.0 (Android RSS Reader)';
   }
+  const retryDelays = [600, 1400];
   for (let attempt = 0; ; attempt++) {
     try {
       return await request(
@@ -80,15 +83,17 @@ export async function feedText(url: string, signal?: AbortSignal) {
           if (!res.ok) throw new HttpError(res.status);
           return readLimitedText(res);
         },
-        { signal, headers },
+        { signal, headers, cache: 'no-store' },
+        20_000,
       );
     } catch (error) {
       const retry =
         error instanceof TimeoutError ||
         error instanceof TypeError ||
-        (error instanceof HttpError && error.status >= 500);
-      if (signal?.aborted || !retry || attempt > 0) throw error;
-      await new Promise((resolve) => setTimeout(resolve, 600));
+        (error instanceof HttpError &&
+          (error.status === 408 || error.status === 429 || error.status >= 500));
+      if (signal?.aborted || !retry || attempt >= retryDelays.length) throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt]));
     }
   }
 }

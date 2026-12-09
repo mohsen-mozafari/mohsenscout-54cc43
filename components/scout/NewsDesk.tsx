@@ -31,7 +31,7 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import { subscribeActiveTabPress } from '@/lib/navigation';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { useNews, useSaved } from '@/lib/scout/news-store';
-import { matches, parseFeed, type Filters } from '@/lib/scout/feed';
+import { compareStories, matches, parseFeed, type Filters } from '@/lib/scout/feed';
 import { feedProblem, feedText } from '@/lib/scout/network';
 import {
   buildDailyBriefing,
@@ -134,7 +134,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   const baseList = useMemo(() => {
     const raw = !state.items.length && isSpace ? [webbArchive] : state.items;
-    return [...raw].sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+    return [...raw].sort(compareStories);
   }, [state.items, isSpace]);
 
   const trendingClusters = useMemo(
@@ -193,7 +193,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         if (trendingOnly && !trendingMap.has(story.id)) return false;
         return matches(story, filters, topic);
       })
-      .sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+      .sort(compareStories);
   }, [
     deskTopics,
     filters,
@@ -833,6 +833,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                     value={enabled}
                     onValueChange={() => {
                       toggleSourceEnabled(desk, source.name);
+                      void refresh(desk);
                     }}
                     trackColor={{ false: ink.lineStrong, true: ink.accentBorder }}
                     thumbColor={enabled ? ink.accent : ink.quiet}

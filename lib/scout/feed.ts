@@ -185,6 +185,46 @@ function storyImages(item: Node, base: string, html: string) {
   return expandHighResCandidates(ranked).slice(0, 4);
 }
 
+const TZ_OFFSETS: Readonly<Record<string, string>> = {
+  UTC: '+0000',
+  GMT: '+0000',
+  UT: '+0000',
+  EST: '-0500',
+  EDT: '-0400',
+  CST: '-0600',
+  CDT: '-0500',
+  MST: '-0700',
+  MDT: '-0600',
+  PST: '-0800',
+  PDT: '-0700',
+  CET: '+0100',
+  CEST: '+0200',
+};
+
+export function parseFeedDate(raw: string): number | null {
+  const cleaned = raw.trim().replace(/\s+/g, ' ');
+  if (!cleaned) return null;
+
+  // Normalize space-separated ISO dates like "2026-12-03 10:00:00"
+  const isoSpace = cleaned.match(
+    /^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(?:\s*(Z|[+-]\d{2}:?\d{2}))?$/i,
+  );
+  if (isoSpace) {
+    const [, datePart, timePart, tz] = isoSpace;
+    const normalizedTz = tz ? tz.toUpperCase() : 'Z';
+    const parsed = Date.parse(`${datePart}T${timePart}${normalizedTz}`);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+
+  // Replace named timezone abbreviations that Hermes Date.parse can reject
+  const tzNormalized = cleaned.replace(/\b([A-Z]{2,4})$/, (match) => TZ_OFFSETS[match] ?? match);
+  const direct = Date.parse(tzNormalized);
+  if (Number.isFinite(direct)) return direct;
+
+  const fallback = Date.parse(cleaned);
+  return Number.isFinite(fallback) ? fallback : null;
+}
+
 export function parseFeed(xml: string, source: Source): Story[] {
   xml = xml.replace(/^\uFEFF/, '').trim();
   if (
@@ -244,7 +284,7 @@ export function parseFeed(xml: string, source: Source): Story[] {
         .flatMap((parent) => array(parent['media:credit']))
         .map((value) => plain(decoded(value)))
         .find(Boolean);
-      const timestamp = Date.parse(
+      const date = parseFeedDate(
         str(item.pubDate ?? item.published ?? item['dc:date'] ?? item.updated),
       );
       return [
@@ -253,7 +293,7 @@ export function parseFeed(xml: string, source: Source): Story[] {
           title,
           summary: summary || body.split(/\n+/)[0] || '',
           body,
-          date: Number.isFinite(timestamp) ? timestamp : null,
+          date,
           image,
           imageAlternatives,
           credit,
@@ -296,10 +336,17 @@ const quality = (s: Story) =>
   (s.image ? 1 : 0) +
   (s.date ? 1 : 0) +
   Math.min(5, (s.body || s.summary).length / 500);
+export function compareStories(a: Story, b: Story) {
+  return (b.date ?? 0) - (a.date ?? 0) || a.source.localeCompare(b.source) || a.url.localeCompare(b.url);
+}
 export function rankStories(items: Story[]) {
   const unique: Story[] = [];
   const sorted = [...items].sort(
-    (a, b) => quality(b) - quality(a) || (b.date ?? 0) - (a.date ?? 0),
+    (a, b) =>
+      quality(b) - quality(a) ||
+      (b.date ?? 0) - (a.date ?? 0) ||
+      a.source.localeCompare(b.source) ||
+      a.url.localeCompare(b.url),
   );
   const seenUrls = new Set<string>();
   const byDay = new Map<number, { date: number; words: Set<string> }[]>();
@@ -331,7 +378,7 @@ export function rankStories(items: Story[]) {
     group.push({ date, words });
     unique.push(item);
   }
-  return unique.sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
+  return unique.sort(compareStories);
 }
 export type Filters = {
   query: string;
@@ -340,13 +387,16 @@ export type Filters = {
   days: number;
   topic: string;
 };
+const FUTURE_SKEW_MS = 60 * 60 * 1000;
 export function matches(story: Story, filter: Filters, topic?: RegExp, now = Date.now()) {
   const text = `${story.title} ${story.summary} ${story.body}`;
   return (
     (!filter.publisher || filter.publisher === story.source) &&
     (!filter.kind || story.official === (filter.kind === 'official')) &&
     (!filter.days ||
-      (story.date !== null && story.date >= now - filter.days * DAY && story.date <= now)) &&
+      (story.date !== null &&
+        story.date >= now - filter.days * DAY &&
+        story.date <= now + FUTURE_SKEW_MS)) &&
     (!topic || topic.test(text)) &&
     (!filter.query.trim() ||
       `${story.source} ${text}`.toLowerCase().includes(filter.query.trim().toLowerCase()))

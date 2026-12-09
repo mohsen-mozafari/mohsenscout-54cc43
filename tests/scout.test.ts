@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
-import { DAY, httpUrl, matches, parseFeed, rankStories } from '../lib/scout/feed';
+import { DAY, httpUrl, matches, parseFeed, parseFeedDate, rankStories } from '../lib/scout/feed';
 import { HttpError, request, TimeoutError } from '../lib/scout/network';
 import {
   apiProblem,
@@ -540,4 +540,37 @@ void test('Full Article Reader extracts clean article paragraphs from HTML', () 
   assert.equal(extracted.paragraphs.length, 2);
   assert.match(extracted.paragraphs[0], /Jupiter moons/);
   assert.ok(!extracted.paragraphs.join(' ').includes('alert(1)'));
+});
+
+void test('parseFeedDate, rankStories and date filters stay consistent across devices and fetch orders', () => {
+  assert.equal(parseFeedDate('Thu, 03 Dec 2026 10:00:00 EST'), Date.UTC(2026, 11, 3, 15, 0, 0));
+  assert.equal(parseFeedDate('2026-12-03 10:00:00'), Date.UTC(2026, 11, 3, 10, 0, 0));
+  assert.equal(parseFeedDate('not-a-date'), null);
+
+  const a = {
+    id: 'https://a.test/story',
+    title: 'Mars Rover Finds Ancient Lake Bed',
+    summary: 'Summary text.',
+    body: '',
+    date: Date.UTC(2026, 11, 5, 12),
+    source: 'Alpha',
+    official: false,
+    url: 'https://a.test/story',
+    publisher: 'https://a.test/',
+  };
+  const b = {
+    ...a,
+    id: 'https://b.test/story',
+    source: 'Beta',
+    url: 'https://b.test/story',
+    publisher: 'https://b.test/',
+  };
+  assert.deepEqual(
+    rankStories([a, b]).map((s) => s.id),
+    rankStories([b, a]).map((s) => s.id),
+  );
+
+  // Minor device clock skew (story timestamp slightly ahead of device clock) still matches date filter.
+  const filters = { query: '', publisher: '', kind: '', days: 1, topic: '' };
+  assert.equal(matches(a, filters, undefined, (a.date ?? 0) - 5 * 60 * 1000), true);
 });

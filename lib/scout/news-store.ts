@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { z } from 'zod';
-import { parseFeed, rankStories, storySchema, type Story } from './feed';
+import { compareStories, parseFeed, rankStories, storySchema, type Story } from './feed';
 import { feedProblem, feedText } from './network';
 import { useResearch } from './research-store';
 import { type Desk } from './sources';
@@ -31,41 +31,81 @@ const fresh = (): DeskState => ({
 });
 const key = (desk: Desk) => `scout:feed:${desk}`;
 const pending: Partial<Record<Desk, Promise<void>>> = {};
+const pendingManual: Partial<Record<Desk, boolean>> = {};
 const controllers: Partial<Record<Desk, AbortController>> = {};
 const cacheMs = 12 * 60_000;
-function compactCache(snapshots: Record<string, Snapshot>) {
-  const copy: Record<string, Snapshot> = {};
-  let budget = 450_000; // Keep each platform storage row well below Android's cursor limit.
-  const lists = new Map<string, Story[]>();
-  for (const [name, snapshot] of Object.entries(snapshots)) {
-    copy[name] = { ...snapshot, stories: [] };
-    lists.set(
-      name,
-      [...snapshot.stories].sort((a, b) => (b.date ?? 0) - (a.date ?? 0)),
-    );
+const MAX_CACHE_CHARS = 450_000;
+
+function trimSnapshotBodies(snapshots: Record<string, Snapshot>, maxBodyLength: number) {
+  const result: Record<string, Snapshot> = {};
+  for (const name of Object.keys(snapshots).sort()) {
+    const snapshot = snapshots[name];
+    result[name] = {
+      ...snapshot,
+      stories: [...snapshot.stories].sort(compareStories).map((story) =>
+        story.body.length > maxBodyLength
+          ? { ...story, body: maxBodyLength > 0 ? story.body.slice(0, maxBodyLength) : '' }
+          : story,
+      ),
+    };
   }
-  // Rotate across sources so one long feed cannot crowd out every other publisher.
+  return result;
+}
+
+export function compactCache(snapshots: Record<string, Snapshot>) {
+  // Always iterate sources in deterministic alphabetical order and preserve all stories first.
+  const full = trimSnapshotBodies(snapshots, Number.MAX_SAFE_INTEGER);
+  const fullJson = JSON.stringify(full);
+  if (fullJson.length <= MAX_CACHE_CHARS) return fullJson;
+
+  // Trim long article bodies before dropping any story so story counts and freshness stay intact.
+  const medium = trimSnapshotBodies(snapshots, 1200);
+  const mediumJson = JSON.stringify(medium);
+  if (mediumJson.length <= MAX_CACHE_CHARS) return mediumJson;
+
+  const lean = trimSnapshotBodies(snapshots, 0);
+  const leanJson = JSON.stringify(lean);
+  if (leanJson.length <= MAX_CACHE_CHARS) return leanJson;
+
+  // Last resort: rotate across sources deterministically, stopping a source once its newest
+  // remaining story does not fit so an older story never overtakes a newer one.
+  const copy: Record<string, Snapshot> = {};
+  let budget = MAX_CACHE_CHARS;
+  const lists = new Map<string, Story[]>();
+  for (const name of Object.keys(lean).sort()) {
+    copy[name] = { ...lean[name], stories: [] };
+    lists.set(name, [...lean[name].stories]);
+  }
   while (lists.size && budget > 0) {
+    let addedAny = false;
     for (const [name, list] of lists) {
       const story = list.shift();
       if (!story) {
         lists.delete(name);
         continue;
       }
-      const size = JSON.stringify(story).length;
+      const size = JSON.stringify(story).length + 1;
       if (size <= budget) {
         copy[name].stories.push(story);
         budget -= size;
+        addedAny = true;
+      } else {
+        lists.delete(name);
       }
     }
+    if (!addedAny) break;
   }
   return JSON.stringify(copy);
 }
 function summarize(snapshots: Record<string, Snapshot>) {
+  const ordered: Record<string, Snapshot> = {};
+  for (const name of Object.keys(snapshots).sort()) {
+    ordered[name] = snapshots[name];
+  }
   return {
-    snapshots,
-    items: rankStories(Object.values(snapshots).flatMap((s) => s.stories)),
-    updated: Math.max(...Object.values(snapshots).map((s) => s.updated ?? 0), 0) || null,
+    snapshots: ordered,
+    items: rankStories(Object.values(ordered).flatMap((s) => s.stories)),
+    updated: Math.max(...Object.values(ordered).map((s) => s.updated ?? 0), 0) || null,
   };
 }
 export const useNews = create<{
@@ -77,9 +117,13 @@ export const useNews = create<{
   space: fresh(),
   youtube: fresh(),
   refresh(desk, manual = false) {
-    if (pending[desk]) return pending[desk];
+    if (pending[desk]) {
+      if (!manual || pendingManual[desk]) return pending[desk];
+      controllers[desk]?.abort();
+    }
     const controller = new AbortController();
     controllers[desk] = controller;
+    pendingManual[desk] = manual;
     const update = (patch: Partial<DeskState>) => {
       if (!controller.signal.aborted) set((state) => ({ [desk]: { ...state[desk], ...patch } }));
     };
@@ -94,16 +138,37 @@ export const useNews = create<{
         }
       }
       if (controller.signal.aborted) return;
-      const current = get()[desk];
-      if (!manual && current.updated && Date.now() - current.updated < cacheMs) return;
-      update({ pending: true });
       await useResearch.getState().load();
-      const queue = useResearch.getState().getActiveSources(desk);
-      const activeNames = new Set(queue.map((source) => source.name));
+      if (controller.signal.aborted) return;
+
+      const current = get()[desk];
+      const activeSources = useResearch.getState().getActiveSources(desk);
+      const activeNames = new Set(activeSources.map((source) => source.name));
       const snapshots: Record<string, Snapshot> = {};
+      let pruned = false;
       for (const [name, snap] of Object.entries(current.snapshots)) {
         if (activeNames.has(name)) snapshots[name] = snap;
+        else pruned = true;
       }
+
+      const now = Date.now();
+      const queue = activeSources.filter((source) => {
+        if (!source.feed) return false;
+        if (manual) return true;
+        const snap = snapshots[source.name];
+        if (!snap || snap.problem || !snap.updated) return true;
+        return now - snap.updated >= cacheMs;
+      });
+
+      if (!queue.length) {
+        if (pruned && !controller.signal.aborted) {
+          update(summarize(snapshots));
+          await AsyncStorage.setItem(key(desk), compactCache(snapshots)).catch(() => undefined);
+        }
+        return;
+      }
+
+      update({ pending: true });
       const worker = async () => {
         while (queue.length && !controller.signal.aborted) {
           const source = queue.shift();
@@ -132,9 +197,12 @@ export const useNews = create<{
         }
       }
     })().finally(() => {
-      update({ pending: false });
-      delete pending[desk];
-      delete controllers[desk];
+      if (controllers[desk] === controller) {
+        update({ pending: false });
+        delete pending[desk];
+        delete pendingManual[desk];
+        delete controllers[desk];
+      }
     });
     pending[desk] = job;
     return job;
