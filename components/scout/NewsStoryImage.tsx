@@ -107,13 +107,6 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
             onError={() => setIndex(index + 1)}
           />
         )}
-        {best && (
-          <LinearGradient
-            pointerEvents="none"
-            colors={['transparent', ink.panelFade]}
-            style={ui.imageFade}
-          />
-        )}
         {!exhausted && !best && (
           <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
             <LinearGradient

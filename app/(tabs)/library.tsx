@@ -1,5 +1,5 @@
-import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import {
   Bookmark,
   BookOpenText,
@@ -33,6 +33,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { AnnotationEditor } from '@/components/scout/AnnotationEditor';
+import { subscribeActiveTabPress } from '@/lib/navigation';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import {
   Action,
@@ -135,6 +136,14 @@ function Panel({
 
 export default function Library() {
   const router = useRouter();
+  const navigation = useNavigation();
+  const listRef = useRef<FlatList<LibraryEntry>>(null);
+
+  useEffect(() => {
+    return subscribeActiveTabPress(navigation, () => {
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, [navigation]);
   const { items, ready, error: savedError, load, merge } = useSaved();
   const { status, mode, problem, check, download, setMode } = useModel();
   const { configured, status: connection, initialize, mark, remove, replace } = useConnection();
@@ -401,6 +410,7 @@ export default function Library() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <FlatList
+          ref={listRef}
           data={entries}
           keyExtractor={(entry) => entry.key}
           renderItem={({ item }) => (

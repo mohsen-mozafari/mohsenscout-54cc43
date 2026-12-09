@@ -1,6 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import { PressableFeedback } from 'heroui-native';
 import {
   ArrowUpRight,
@@ -128,11 +127,6 @@ export function VideoCard({
             recyclingKey={video.image}
             contentFit="cover"
             style={styles.thumb}
-          />
-          <LinearGradient
-            pointerEvents="none"
-            colors={['transparent', 'rgba(6, 9, 17, 0.72)']}
-            style={styles.thumbShade}
           />
           <View pointerEvents="none" style={styles.playPill}>
             <Play size={14} color={ink.black} fill={ink.black} strokeWidth={2} />
@@ -326,13 +320,6 @@ const styles = StyleSheet.create({
   thumb: {
     width: '100%',
     height: '100%',
-  },
-  thumbShade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 68,
   },
   playPill: {
     position: 'absolute',

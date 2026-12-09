@@ -1,147 +1,219 @@
-import { useRouter, type Tabs } from 'expo-router';
 import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
-import { Bookmark, CirclePlay, Search, Telescope } from 'lucide-react-native';
-import { useEffect, useState, type ComponentProps } from 'react';
-import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
-import Animated, {
-  Easing,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withTiming,
-} from 'react-native-reanimated';
+import { Bookmark, Orbit, Search, Tv } from 'lucide-react-native';
+import { useEffect, useState } from 'react';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ink } from '@/lib/scout/theme';
 
-type TabBarProps = Parameters<NonNullable<ComponentProps<typeof Tabs>['tabBar']>>[0];
+interface TabRoute {
+  key: string;
+  name: string;
+  params?: object;
+}
 
-const tabMeta: Record<string, { label: string; compact: string; icon: typeof Telescope }> = {
-  index: { label: 'Space', compact: 'Space', icon: Telescope },
-  'youtube-news': { label: 'YT News', compact: 'YT News', icon: CirclePlay },
-  'youtube-search': { label: 'Search', compact: 'Search', icon: Search },
-  library: { label: 'Library', compact: 'Library', icon: Bookmark },
-};
+interface TabDescriptor {
+  options: {
+    tabBarLabel?: unknown;
+    title?: string;
+    tabBarAccessibilityLabel?: string;
+  };
+}
 
-const PADDING = 5;
+interface TabBarProps {
+  state: {
+    index: number;
+    routes: TabRoute[];
+  };
+  descriptors: Record<string, TabDescriptor>;
+  emitter?: {
+    emit: (event: {
+      type: 'tabPress' | 'tabLongPress';
+      target?: string;
+      canPreventDefault?: boolean;
+    }) => unknown;
+  };
+  navigateToTab?: (routeKey: string) => void;
+  navigation?: {
+    emit: (event: {
+      type: 'tabPress' | 'tabLongPress';
+      target: string;
+      canPreventDefault?: boolean;
+    }) => { defaultPrevented?: boolean };
+    navigate: (name: string, params?: object) => void;
+  };
+}
 
-export function LiquidGlassTabBar({ state, descriptors }: TabBarProps) {
-  const router = useRouter();
+const HORIZONTAL_PADDING = 5;
+
+function TabIcon({ name, color, focused }: { name: string; color: string; focused: boolean }) {
+  const strokeWidth = focused ? 2.1 : 1.75;
+  const size = 19;
+  if (name === 'youtube-news') return <Tv size={size} color={color} strokeWidth={strokeWidth} />;
+  if (name === 'youtube-search') return <Search size={size} color={color} strokeWidth={strokeWidth} />;
+  if (name === 'library') return <Bookmark size={size} color={color} strokeWidth={strokeWidth} />;
+  return <Orbit size={size} color={color} strokeWidth={strokeWidth} />;
+}
+
+export function LiquidGlassTabBar({
+  state,
+  descriptors,
+  emitter,
+  navigateToTab,
+  navigation,
+}: TabBarProps) {
   const insets = useSafeAreaInsets();
-  const { width } = useWindowDimensions();
-  const reducedMotion = useReducedMotion();
   const [innerWidth, setInnerWidth] = useState(0);
+  const count = state.routes.length || 1;
+  const tabWidth = innerWidth > 0 ? innerWidth / count : 0;
 
-  const count = state.routes.length;
-  const slotWidth = innerWidth > 0 && count > 0 ? (innerWidth - PADDING * 2) / count : 0;
-  const translateX = useSharedValue(0);
+  const activeX = useSharedValue(0);
 
   useEffect(() => {
-    if (slotWidth <= 0) return;
-    const target = state.index * slotWidth;
-    translateX.value = reducedMotion
-      ? target
-      : withTiming(target, { duration: 240, easing: Easing.out(Easing.cubic) });
-  }, [state.index, slotWidth, reducedMotion, translateX]);
+    if (tabWidth > 0) {
+      activeX.value = withTiming(state.index * tabWidth, { duration: 220 });
+    }
+  }, [activeX, state.index, tabWidth]);
 
-  const indicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: translateX.value }],
+  const pillStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: activeX.value }],
   }));
 
-  const bottomOffset = Math.max(insets.bottom, 12);
+  const bottomOffset = Math.max(insets.bottom, 10);
 
   return (
-    <View pointerEvents="box-none" style={[styles.dock, { bottom: bottomOffset }]}>
+    <View
+      pointerEvents="box-none"
+      style={[
+        styles.outer,
+        {
+          bottom: bottomOffset,
+          paddingLeft: Math.max(insets.left, 14),
+          paddingRight: Math.max(insets.right, 14),
+        },
+      ]}
+    >
       <View style={styles.shadowShell}>
         <View
-          className="web:backdrop-blur-2xl web:backdrop-saturate-150"
+          className={
+            Platform.OS === 'web'
+              ? 'backdrop-blur-2xl backdrop-saturate-150'
+              : undefined
+          }
           style={styles.glassCapsule}
-          onLayout={(event) => {
-            const nextWidth = event.nativeEvent.layout.width;
-            if (nextWidth !== innerWidth) setInnerWidth(nextWidth);
-          }}
         >
           {Platform.OS !== 'web' && (
             <BlurView
-              intensity={68}
+              intensity={48}
               tint="dark"
               experimentalBlurMethod="dimezisBlurView"
               style={StyleSheet.absoluteFill}
             />
           )}
-          <LinearGradient
-            colors={[
-              'rgba(180, 210, 255, 0.14)',
-              'rgba(12, 18, 36, 0.70)',
-              'rgba(155, 140, 255, 0.09)',
+
+          {/* Flat translucent liquid-glass tint layer (no 3D bevel or specular ridge) */}
+          <View
+            pointerEvents="none"
+            style={[
+              StyleSheet.absoluteFill,
+              {
+                backgroundColor:
+                  Platform.OS === 'web' ? 'rgba(10, 14, 22, 0.84)' : 'rgba(10, 14, 22, 0.68)',
+              },
             ]}
-            locations={[0, 0.48, 1]}
-            start={{ x: 0.5, y: 0 }}
-            end={{ x: 0.5, y: 1 }}
-            style={StyleSheet.absoluteFill}
           />
-          <View pointerEvents="none" style={styles.topSpecular} />
 
-          {slotWidth > 0 && (
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.activeLens, { width: slotWidth, left: PADDING }, indicatorStyle]}
-            >
-              <LinearGradient
-                colors={['rgba(114, 230, 255, 0.24)', 'rgba(155, 140, 255, 0.09)']}
-                start={{ x: 0.5, y: 0 }}
-                end={{ x: 0.5, y: 1 }}
-                style={StyleSheet.absoluteFill}
+          <View
+            style={styles.row}
+            onLayout={(event) => {
+              const width = event.nativeEvent.layout.width - HORIZONTAL_PADDING * 2;
+              if (width > 0 && Math.abs(width - innerWidth) > 1) {
+                setInnerWidth(width);
+              }
+            }}
+          >
+            {tabWidth > 0 && (
+              <Animated.View
+                pointerEvents="none"
+                style={[styles.activePill, { width: tabWidth }, pillStyle]}
               />
-            </Animated.View>
-          )}
+            )}
 
-          <View style={styles.row}>
             {state.routes.map((route, index) => {
-              const descriptor = descriptors[route.key];
+              const { options } = descriptors[route.key];
               const isFocused = state.index === index;
-              const meta = tabMeta[route.name] ?? {
-                label: descriptor?.options.title ?? route.name,
-                compact: descriptor?.options.title ?? route.name,
-                icon: Telescope,
-              };
-              const Icon = meta.icon;
-              const labelText = width < 360 ? meta.compact : meta.label;
+              const rawLabel =
+                typeof options.tabBarLabel === 'string'
+                  ? options.tabBarLabel
+                  : typeof options.title === 'string'
+                    ? options.title
+                    : route.name;
+              const color = isFocused ? ink.accent : 'rgba(205, 218, 240, 0.66)';
 
               const onPress = () => {
-                if (!isFocused) {
-                  const href =
-                    route.name === 'index'
-                      ? '/'
-                      : route.name === 'youtube-news'
-                        ? '/youtube-news'
-                        : route.name === 'youtube-search'
-                          ? '/youtube-search'
-                          : '/library';
-                  router.navigate(href);
+                const event = emitter
+                  ? emitter.emit({
+                      type: 'tabPress',
+                      target: route.key,
+                      canPreventDefault: true,
+                    })
+                  : navigation?.emit({
+                      type: 'tabPress',
+                      target: route.key,
+                      canPreventDefault: true,
+                    });
+                const prevented = Boolean(
+                  event &&
+                    typeof event === 'object' &&
+                    'defaultPrevented' in event &&
+                    event.defaultPrevented === true,
+                );
+                if (!isFocused && !prevented) {
+                  if (navigateToTab) {
+                    navigateToTab(route.key);
+                  } else {
+                    navigation?.navigate(route.name, route.params);
+                  }
+                }
+              };
+
+              const onLongPress = () => {
+                if (emitter) {
+                  emitter.emit({
+                    type: 'tabLongPress',
+                    target: route.key,
+                  });
+                } else {
+                  navigation?.emit({
+                    type: 'tabLongPress',
+                    target: route.key,
+                  });
                 }
               };
 
               return (
                 <Pressable
                   key={route.key}
-                  accessibilityRole="tab"
+                  accessibilityRole="button"
                   accessibilityState={isFocused ? { selected: true } : {}}
-                  accessibilityLabel={descriptor?.options.tabBarAccessibilityLabel ?? meta.label}
+                  accessibilityLabel={options.tabBarAccessibilityLabel ?? rawLabel}
                   onPress={onPress}
-                  style={({ pressed }) => [styles.item, pressed && styles.itemPressed]}
+                  onLongPress={onLongPress}
+                  style={styles.tab}
                 >
-                  <Icon
-                    size={21}
-                    strokeWidth={isFocused ? 2 : 1.7}
-                    color={isFocused ? ink.accent : 'rgba(209, 221, 242, 0.68)'}
-                  />
+                  <TabIcon name={route.name} color={color} focused={isFocused} />
                   <Text
                     numberOfLines={1}
-                    maxFontSizeMultiplier={1.1}
-                    style={[styles.label, isFocused ? styles.labelActive : styles.labelInactive]}
+                    maxFontSizeMultiplier={1.15}
+                    style={[
+                      styles.label,
+                      {
+                        color,
+                        fontWeight: isFocused ? '700' : '500',
+                      },
+                    ]}
                   >
-                    {labelText}
+                    {rawLabel}
                   </Text>
                 </Pressable>
               );
@@ -154,76 +226,67 @@ export function LiquidGlassTabBar({ state, descriptors }: TabBarProps) {
 }
 
 const styles = StyleSheet.create({
-  dock: {
+  outer: {
     position: 'absolute',
-    left: 16,
-    right: 16,
+    left: 0,
+    right: 0,
     alignItems: 'center',
+    zIndex: 40,
   },
   shadowShell: {
     width: '100%',
-    maxWidth: 420,
-    borderRadius: 32,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 14 },
-    shadowOpacity: 0.56,
-    shadowRadius: 28,
-    elevation: 18,
+    maxWidth: 460,
+    borderRadius: 26,
+    ...Platform.select({
+      ios: {
+        shadowColor: '#000000',
+        shadowOpacity: 0.35,
+        shadowRadius: 16,
+        shadowOffset: { width: 0, height: 6 },
+      },
+      android: {
+        elevation: 8,
+      },
+      web: {
+        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+      },
+    }),
   },
   glassCapsule: {
-    width: '100%',
-    borderRadius: 32,
-    overflow: 'hidden',
-    backgroundColor: Platform.OS === 'web' ? 'rgba(11, 17, 34, 0.78)' : 'rgba(10, 16, 30, 0.52)',
-    borderWidth: 1,
-    borderColor: 'rgba(176, 208, 255, 0.19)',
-    padding: PADDING,
-  },
-  topSpecular: {
-    position: 'absolute',
-    top: 0,
-    left: 24,
-    right: 24,
-    height: 1,
-    backgroundColor: 'rgba(210, 232, 255, 0.28)',
-  },
-  activeLens: {
-    position: 'absolute',
-    top: PADDING,
-    bottom: PADDING,
-    borderRadius: 27,
+    borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(114, 230, 255, 0.36)',
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderColor: 'rgba(180, 210, 255, 0.14)',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: HORIZONTAL_PADDING,
+    paddingVertical: 5,
+    minHeight: 60,
+    position: 'relative',
   },
-  item: {
+  activePill: {
+    position: 'absolute',
+    left: HORIZONTAL_PADDING,
+    top: 5,
+    bottom: 5,
+    borderRadius: 20,
+    backgroundColor: 'rgba(125, 211, 252, 0.15)',
+    borderWidth: 1,
+    borderColor: 'rgba(125, 211, 252, 0.28)',
+  },
+  tab: {
     flex: 1,
-    minHeight: 54,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,
+    paddingVertical: 6,
     paddingHorizontal: 4,
-    borderRadius: 27,
-  },
-  itemPressed: {
-    opacity: 0.78,
+    zIndex: 2,
   },
   label: {
     fontSize: 11,
-    textAlign: 'center',
-    letterSpacing: 0.1,
-  },
-  labelActive: {
-    color: '#f4f9ff',
-    fontWeight: '700',
-  },
-  labelInactive: {
-    color: 'rgba(209, 221, 242, 0.68)',
-    fontWeight: '500',
+    letterSpacing: -0.1,
   },
 });

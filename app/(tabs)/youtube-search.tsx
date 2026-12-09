@@ -1,8 +1,9 @@
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import { PressableFeedback, Skeleton } from 'heroui-native';
 import { Bookmark, Clock, Gauge, Pin, X } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
+import { subscribeActiveTabPress } from '@/lib/navigation';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import {
@@ -52,6 +53,14 @@ const dates: Choice<number>[] = [
 
 export default function YouTubeSearch() {
   const router = useRouter();
+  const navigation = useNavigation();
+  const listRef = useRef<FlatList<Video>>(null);
+
+  useEffect(() => {
+    return subscribeActiveTabPress(navigation, () => {
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, [navigation]);
   const [key, setKey] = useState('');
   const [checking, setChecking] = useState(true);
   const [query, setQuery] = useState('');
@@ -191,6 +200,7 @@ export default function YouTubeSearch() {
         style={{ flex: 1 }}
       >
         <FlatList
+          ref={listRef}
           data={items}
           keyExtractor={(item) => item.id}
           contentContainerStyle={ui.frame}

@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -28,7 +28,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect } from 'expo-router';
+import { useFocusEffect, useNavigation } from 'expo-router';
+import { subscribeActiveTabPress } from '@/lib/navigation';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { matches, parseFeed, type Filters } from '@/lib/scout/feed';
@@ -106,6 +107,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const [addingSource, setAddingSource] = useState(false);
   const [sourceFormError, setSourceFormError] = useState('');
   const [linkError, setLinkError] = useState('');
+  const listRef = useRef<FlatList>(null);
+  const navigation = useNavigation();
+
+  useEffect(() => {
+    return subscribeActiveTabPress(navigation, () => {
+      listRef.current?.scrollToOffset({ offset: 0, animated: true });
+    });
+  }, [navigation]);
 
   useFocusEffect(
     useCallback(() => {
@@ -766,6 +775,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <FlatList
+          ref={listRef}
           data={items}
           keyExtractor={(item) => item.id}
           renderItem={({ item, index }) => (

@@ -1,5 +1,5 @@
 export const ink = {
-  bg: '#04060d',
+  bg: '#000000',
   bgObsidian: '#000000',
   panel: '#0b101c',
   panelFade: 'rgba(11, 16, 28, 0.94)',

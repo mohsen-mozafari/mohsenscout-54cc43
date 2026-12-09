@@ -1,6 +1,5 @@
 import { Button, Input, PressableFeedback, Spinner } from 'heroui-native';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
 import {
   AlertCircle,
   Orbit,
@@ -335,11 +334,6 @@ export function StoryImage({ uri, featured = false }: { uri?: string; featured?:
         contentPosition={featured ? { top: '47%', left: '50%' } : 'center'}
         style={{ width: '100%', height: featured ? 228 : 172, backgroundColor: ink.raised }}
       />
-      <LinearGradient
-        pointerEvents="none"
-        colors={['transparent', ink.panelFade]}
-        style={ui.imageFade}
-      />
     </View>
   );
 }
@@ -529,13 +523,6 @@ export const ui = StyleSheet.create({
     borderRadius: 999,
     minHeight: 36,
     paddingHorizontal: 15,
-  },
-  imageFade: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: 44,
   },
   error: { color: ink.danger, fontSize: 13, lineHeight: 19 },
   small: { color: ink.secondary, fontSize: 12, lineHeight: 17 },

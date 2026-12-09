@@ -2,15 +2,16 @@ import { StyleSheet, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
 import type { YouTubeEmbedProps } from './YouTubeEmbed';
 
-export type { PlayerMode, YouTubeEmbedProps } from './YouTubeEmbed';
+export type { PlayerCommand, PlayerMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
 export function YouTubeEmbed({
   videoId,
   seekRequest,
   onLoadEnd,
+  onReady,
 }: YouTubeEmbedProps) {
   const startParam = seekRequest ? `&start=${Math.max(0, Math.floor(seekRequest.seconds))}` : '';
-  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&playsinline=1&rel=0&modestbranding=1${startParam}`;
+  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&playsinline=1&controls=1&fs=1&rel=0&modestbranding=1&cc_load_policy=0${startParam}`;
 
   return (
     <View style={styles.container}>
@@ -18,11 +19,14 @@ export function YouTubeEmbed({
         key={`${videoId}:${seekRequest?.key ?? 0}`}
         src={src}
         title="YouTube video player"
-        sandbox="allow-scripts allow-presentation allow-popups"
-        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        sandbox="allow-scripts allow-same-origin allow-presentation allow-popups"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen; web-share"
         allowFullScreen
         referrerPolicy="strict-origin-when-cross-origin"
-        onLoad={() => onLoadEnd?.()}
+        onLoad={() => {
+          onLoadEnd?.();
+          onReady?.();
+        }}
         style={{
           width: '100%',
           height: '100%',
