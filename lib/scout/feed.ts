@@ -195,12 +195,19 @@ function addHtmlImages(
   }
 }
 
+const JUNK_IMAGE_RE =
+  /(?:s\.w\.org\/images\/core\/emoji|feeds\.feedburner\.com\/~|doubleclick\.net|gravatar\.com\/avatar|\/(?:1x1|pixel|spacer|blank|transparent)\.(?:gif|png)|\.svg(?:[?#]|$))/i;
+
+function isUsableImageUrl(uri: string): boolean {
+  return !JUNK_IMAGE_RE.test(uri);
+}
+
 function storyImages(item: Node, base: string, html: string) {
   const candidates = new Map<string, ImageCandidate>();
   function add(raw: string, priority: number, width = 0, height = 0) {
     if ((width && width <= 2) || (height && height <= 2)) return;
     const uri = httpUrl(decodeHTML(raw), base);
-    if (!uri) return;
+    if (!uri || !isUsableImageUrl(uri)) return;
     const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
     // Prefer source renditions over unknown-size thumbnails; measured resolution can override that order.
     const score = (resolution || priority) + priority / 1000;
@@ -382,7 +389,7 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     function add(imgRaw: string, priority: number, width = 0, height = 0) {
       if ((width && width <= 2) || (height && height <= 2)) return;
       const uri = httpUrl(decodeHTML(imgRaw), url);
-      if (!uri) return;
+      if (!uri || !isUsableImageUrl(uri)) return;
       const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
       const score = (resolution || priority) + priority / 1000;
       if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
@@ -392,11 +399,31 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
       entry.image,
       entry.banner_image,
       entry.image_url,
+      entry.jetpack_featured_media_url,
       entry.thumbnail,
       entry.thumbnail_url,
       node(entry.image).url,
     ]) {
       if (typeof rawImg === 'string') add(rawImg, 640);
+    }
+    // WordPress REST API (_embedded['wp:featuredmedia'] & yoast_head_json.og_image)
+    const embedded = node(entry['_embedded']);
+    for (const mediaItem of array(embedded['wp:featuredmedia'])) {
+      const m = node(mediaItem);
+      const details = node(m.media_details);
+      const sizes = node(details.sizes);
+      const large = node(sizes.large ?? sizes.medium_large ?? sizes.full);
+      if (typeof large.source_url === 'string') {
+        add(large.source_url, 680, size(large.width), size(large.height));
+      }
+      if (typeof m.source_url === 'string') {
+        add(m.source_url, 660, size(details.width), size(details.height));
+      }
+    }
+    const yoast = node(entry.yoast_head_json);
+    for (const og of array(yoast.og_image)) {
+      const o = node(og);
+      if (typeof o.url === 'string') add(o.url, 650, size(o.width), size(o.height));
     }
     for (const att of array(entry.attachments)) {
       const a = node(att);
@@ -413,14 +440,22 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     const [image, ...alternatives] = expandHighResCandidates(ranked).slice(0, 4);
     const imageAlternatives = alternatives.length ? alternatives : undefined;
 
+    const rawGmtDate = entry.date_gmt ?? entry.modified_gmt;
     const rawDate =
       entry.date_published ??
       entry.published_at ??
       entry.published ??
       entry.pubDate ??
+      (typeof rawGmtDate === 'string' && rawGmtDate.trim()
+        ? /[zZ]|[+-]\d{2}:?\d{2}$/.test(rawGmtDate.trim())
+          ? rawGmtDate.trim()
+          : `${rawGmtDate.trim()}Z`
+        : undefined) ??
+      entry.date ??
       entry.date_modified ??
       entry.updated_at ??
       entry.updated ??
+      entry.modified ??
       entry.created_at;
     const date =
       typeof rawDate === 'number'
@@ -701,7 +736,7 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
     function add(raw: string, priority: number, width = 0, height = 0) {
       if ((width && width <= 2) || (height && height <= 2)) return;
       const uri = httpUrl(decodeHTML(raw), url);
-      if (!uri) return;
+      if (!uri || !isUsableImageUrl(uri)) return;
       const resolution = width && height ? Math.sqrt(width * height) : (width || height) * 0.8;
       const score = (resolution || priority) + priority / 1000;
       if (score > (candidates.get(uri)?.score ?? 0)) candidates.set(uri, { uri, score });
@@ -761,8 +796,9 @@ export function parseFeed(raw: string, source: Source): Story[] {
     return parseJsonFeed(trimmed, source);
   }
 
-  // Reject XML entity / internal DTD subset attacks.
-  if (/<!ENTITY/i.test(trimmed) || /<!DOCTYPE[^>]*\[/i.test(trimmed)) {
+  // Reject XML entity / internal DTD subset attacks outside CDATA blocks.
+  const withoutCdata = trimmed.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '');
+  if (/<!ENTITY/i.test(withoutCdata) || /<!DOCTYPE[^>]*\[/i.test(withoutCdata)) {
     throw new Error('Invalid feed');
   }
 
@@ -888,7 +924,7 @@ export function parseFeed(raw: string, source: Source): Story[] {
         },
       ];
     });
-  if (stories.length === 0 && !isValidXml) {
+  if (stories.length === 0 && (!isValidXml || (entries.length > 0 && !source.relevance))) {
     const loose = parseLooseXmlFeed(xml, source);
     if (loose.length > 0) return loose;
   }

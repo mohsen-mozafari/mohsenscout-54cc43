@@ -18,27 +18,41 @@ export const sources: Record<Desk, Source[]> = {
       name: 'NASA',
       site: 'https://www.nasa.gov/',
       feed: 'https://www.nasa.gov/news-release/feed/',
-      fallbackFeeds: ['https://www.nasa.gov/feed/'],
+      fallbackFeeds: [
+        'https://www.nasa.gov/rss/dyn/breaking_news.rss',
+        'https://www.nasa.gov/wp-json/wp/v2/news-release?per_page=20&_embed=1',
+        'https://www.nasa.gov/feed/',
+      ],
       official: true,
     },
     {
       name: 'NASA — All News',
       site: 'https://www.nasa.gov/news/all-news/',
       feed: 'https://www.nasa.gov/feed/',
-      fallbackFeeds: ['https://www.nasa.gov/news-release/feed/'],
+      fallbackFeeds: [
+        'https://www.nasa.gov/wp-json/wp/v2/posts?per_page=20&_embed=1',
+        'https://www.nasa.gov/news-release/feed/',
+      ],
       official: true,
     },
     {
       name: 'NASA Image of the Day',
       site: 'https://www.nasa.gov/image-of-the-day/',
       feed: 'https://www.nasa.gov/feeds/iotd-feed/',
+      fallbackFeeds: [
+        'https://www.nasa.gov/rss/dyn/lg_image_of_the_day.rss',
+        'https://www.nasa.gov/wp-json/wp/v2/image-of-the-day?per_page=15&_embed=1',
+      ],
       official: true,
     },
     {
       name: 'NASA JPL',
       site: 'https://www.jpl.nasa.gov/news/',
       feed: 'https://www.jpl.nasa.gov/feeds/news/',
-      fallbackFeeds: ['https://www.jpl.nasa.gov/feeds/news'],
+      fallbackFeeds: [
+        'https://www.jpl.nasa.gov/feeds/news',
+        'https://www.nasa.gov/centers-and-facilities/jpl/feed/',
+      ],
       official: true,
     },
     {
@@ -52,13 +66,17 @@ export const sources: Record<Desk, Source[]> = {
       name: 'ESA Science',
       site: 'https://www.esa.int/Science_Exploration/Space_Science',
       feed: 'https://www.esa.int/rssfeed/Our_Activities/Space_Science',
-      fallbackFeeds: ['https://www.esa.int/rssfeed/Space_Science'],
+      fallbackFeeds: [
+        'https://www.esa.int/rssfeed/Space_Science',
+        'https://www.esa.int/rssfeed/TopNews',
+      ],
       official: true,
     },
     {
       name: 'ESA Top News',
       site: 'https://www.esa.int/Newsroom',
       feed: 'https://www.esa.int/rssfeed/TopNews',
+      fallbackFeeds: ['https://www.esa.int/rssfeed/Our_Activities'],
       official: true,
     },
     { name: 'NASA CNEOS', site: 'https://cneos.jpl.nasa.gov/news/', official: true },
@@ -73,49 +91,64 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Phys.org — Space',
       site: 'https://phys.org/space-news/',
       feed: 'https://phys.org/rss-feed/space-news/',
+      fallbackFeeds: ['https://phys.org/rss-feed/breaking/space-news/'],
       official: false,
     },
     {
       name: 'Universe Today',
       site: 'https://www.universetoday.com/',
       feed: 'https://www.universetoday.com/feed/',
-      fallbackFeeds: ['https://www.universetoday.com/feed'],
+      fallbackFeeds: [
+        'https://www.universetoday.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: 'Sky & Telescope',
       site: 'https://skyandtelescope.org/',
       feed: 'https://skyandtelescope.org/feed/',
+      fallbackFeeds: [
+        'https://skyandtelescope.org/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: 'ScienceDaily — Space & Time',
       site: 'https://www.sciencedaily.com/news/space_time/',
       feed: 'https://www.sciencedaily.com/rss/space_time.xml',
+      fallbackFeeds: ['https://www.sciencedaily.com/rss/space_time/astronomy.xml'],
       official: false,
     },
     {
       name: 'Nature — Astronomy',
       site: 'https://www.nature.com/subjects/astronomy',
       feed: 'https://www.nature.com/subjects/astronomy.rss',
+      fallbackFeeds: ['https://www.nature.com/natastron.rss'],
       official: false,
     },
     {
       name: 'Spaceflight Now',
       site: 'https://spaceflightnow.com/',
       feed: 'https://spaceflightnow.com/feed/',
+      fallbackFeeds: [
+        'https://spaceflightnow.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: 'SpaceNews',
       site: 'https://spacenews.com/',
       feed: 'https://spacenews.com/feed/',
+      fallbackFeeds: ['https://spacenews.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
       name: 'NASASpaceFlight',
       site: 'https://www.nasaspaceflight.com/',
       feed: 'https://www.nasaspaceflight.com/feed/',
+      fallbackFeeds: [
+        'https://www.nasaspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
@@ -129,36 +162,50 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Astronomy Magazine',
       site: 'https://www.astronomy.com/',
       feed: 'https://www.astronomy.com/feed/',
+      fallbackFeeds: [
+        'https://www.astronomy.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: 'EarthSky',
       site: 'https://earthsky.org/',
       feed: 'https://earthsky.org/feed/',
+      fallbackFeeds: ['https://earthsky.org/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
       name: 'SpacePolicyOnline',
       site: 'https://spacepolicyonline.com/',
       feed: 'https://spacepolicyonline.com/feed/',
+      fallbackFeeds: [
+        'https://spacepolicyonline.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: 'European Spaceflight',
       site: 'https://europeanspaceflight.com/',
       feed: 'https://europeanspaceflight.com/feed/',
+      fallbackFeeds: [
+        'https://europeanspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: 'SpaceRef',
       site: 'https://spaceref.com/',
       feed: 'https://spaceref.com/feed/',
+      fallbackFeeds: ['https://spaceref.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
       name: 'Everyday Astronaut',
       site: 'https://everydayastronaut.com/',
       feed: 'https://everydayastronaut.com/feed/',
+      fallbackFeeds: [
+        'https://everydayastronaut.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
   ],
@@ -167,14 +214,20 @@ export const sources: Record<Desk, Source[]> = {
       name: 'YouTube Official Blog',
       site: 'https://blog.youtube/',
       feed: 'https://blog.youtube/rss/',
-      fallbackFeeds: ['https://blog.youtube/news-and-events/rss/'],
+      fallbackFeeds: [
+        'https://blog.youtube/news-and-events/rss/',
+        'https://blog.google/products-and-platforms/products/youtube/rss/',
+      ],
       official: true,
     },
     {
       name: 'Google — YouTube',
       site: 'https://blog.google/products-and-platforms/products/youtube/',
       feed: 'https://blog.google/products-and-platforms/products/youtube/rss/',
-      fallbackFeeds: ['https://blog.google/products/youtube/rss/'],
+      fallbackFeeds: [
+        'https://blog.google/products/youtube/rss/',
+        'https://blog.youtube/rss/',
+      ],
       official: true,
     },
     {
@@ -217,6 +270,9 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Tubefilter',
       site: 'https://www.tubefilter.com/',
       feed: 'https://www.tubefilter.com/feed/',
+      fallbackFeeds: [
+        'https://www.tubefilter.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
       relevance: true,
     },
@@ -231,7 +287,10 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Search Engine Journal',
       site: 'https://www.searchenginejournal.com/category/social/',
       feed: 'https://www.searchenginejournal.com/category/social/feed/',
-      fallbackFeeds: ['https://www.searchenginejournal.com/feed/'],
+      fallbackFeeds: [
+        'https://www.searchenginejournal.com/feed/',
+        'https://www.searchenginejournal.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
       relevance: true,
     },
@@ -239,13 +298,19 @@ export const sources: Record<Desk, Source[]> = {
       name: 'TechCrunch',
       site: 'https://techcrunch.com/tag/youtube/',
       feed: 'https://techcrunch.com/tag/youtube/feed/',
+      fallbackFeeds: [
+        'https://techcrunch.com/wp-json/wp/v2/posts?search=youtube&per_page=15&_embed=1',
+      ],
       official: false,
     },
     {
       name: '9to5Google — YouTube',
       site: 'https://9to5google.com/guides/youtube/',
       feed: 'https://9to5google.com/guides/youtube/feed/',
-      fallbackFeeds: ['https://9to5google.com/feed/'],
+      fallbackFeeds: [
+        'https://9to5google.com/feed/',
+        'https://9to5google.com/wp-json/wp/v2/posts?search=youtube&per_page=15&_embed=1',
+      ],
       official: false,
       relevance: true,
     },
@@ -277,6 +342,9 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Social Media Examiner',
       site: 'https://www.socialmediaexaminer.com/',
       feed: 'https://www.socialmediaexaminer.com/feed/',
+      fallbackFeeds: [
+        'https://www.socialmediaexaminer.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
       relevance: true,
     },
@@ -298,7 +366,10 @@ export const sources: Record<Desk, Source[]> = {
       name: 'TubeBuddy Blog',
       site: 'https://www.tubebuddy.com/blog/',
       feed: 'https://www.tubebuddy.com/blog/feed/',
-      fallbackFeeds: ['https://www.tubebuddy.com/feed/'],
+      fallbackFeeds: [
+        'https://www.tubebuddy.com/feed/',
+        'https://www.tubebuddy.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+      ],
       official: false,
     },
     {

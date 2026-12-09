@@ -3,11 +3,12 @@ import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ImageOff } from 'lucide-react-native';
-import { StyleSheet, Text, View } from 'react-native';
+import { Platform, StyleSheet, Text, View } from 'react-native';
 import { httpUrl } from '@/lib/scout/feed';
 import {
   dedupeGalleryUris,
   expandHighResCandidates,
+  NATIVE_IMAGE_HEADERS,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import { ink } from '@/lib/scout/theme';
@@ -76,18 +77,29 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
         {uri && (
           <Image
             key={`${attempt}:${index}`}
-            source={{ uri }}
+            source={Platform.OS === 'web' ? { uri } : { uri, headers: NATIVE_IMAGE_HEADERS }}
             recyclingKey={uri}
             cachePolicy="memory-disk"
             contentFit="cover"
             contentPosition={contentPosition}
-            transition={0}
+            transition={120}
             style={styles.image}
             onLoad={({ source }) => {
+              const w = source.width || 0;
+              const h = source.height || 0;
+              // Skip 1x1 tracking pixels and YouTube's 120x90 gray placeholder for missing maxresdefault.jpg.
+              const isTinyPixel = (w > 0 && w <= 2) || (h > 0 && h <= 2);
+              const isYtPlaceholder =
+                w > 0 && w <= 120 && h > 0 && h <= 90 && uri.includes('ytimg.com');
+              if ((isTinyPixel || isYtPlaceholder) && index + 1 < candidates.length) {
+                setLoaded(undefined);
+                setIndex((prev) => prev + 1);
+                return;
+              }
               setLoaded({
                 uri,
-                width: source.width,
-                height: source.height,
+                width: w > 0 ? w : 1280,
+                height: h > 0 ? h : 720,
                 mimeType: source.mediaType ?? undefined,
               });
             }}
@@ -113,6 +125,7 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
         <StoryPhotoViewer
           photo={loaded}
           uris={dedupeGalleryUris(loaded.uri, candidates)}
+          fallbacks={candidates}
           onClose={() => setViewerOpen(false)}
         />
       )}

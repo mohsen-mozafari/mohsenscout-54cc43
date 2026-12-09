@@ -1,13 +1,14 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { Image } from 'expo-image';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react-native';
-import { Modal, PixelRatio, Platform, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
+import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import {
+  NATIVE_IMAGE_HEADERS,
   photoIdentityKey,
   shouldDismissPhoto,
   type LoadedPhoto,
@@ -19,13 +20,12 @@ import { Action } from './DeskUI';
 
 const maxZoom = 4;
 const controlsHeight = 56;
-const { Pan: createPan, Pinch: createPinch, Tap: createTap } = Gesture;
-const together = Gesture.Simultaneous.bind(Gesture);
 
 function clamp(value: number, image: number, area: number, zoom: number) {
   'worklet';
   const limit = Math.max(0, (image * zoom - area) / 2);
-  return Math.max(-limit, Math.min(limit, value));
+  const clamped = Math.max(-limit, Math.min(limit, value));
+  return Number.isFinite(clamped) ? clamped : 0;
 }
 
 export type StoryPhotoViewerProps = {
@@ -154,7 +154,7 @@ function StoryPhotoViewerInner({
       onRequestClose={onClose}
     >
       <GestureHandlerRootView style={styles.root}>
-        <SafeAreaView className="px-safe" style={styles.root}>
+        <SafeAreaView edges={['top', 'bottom', 'left', 'right']} style={styles.root}>
           <View style={styles.header}>
             {gallery.length > 1 && (
               <View style={styles.counterPill}>
@@ -207,7 +207,7 @@ function StoryPhotoViewerInner({
           >
             {viewport.width > 0 && viewport.height > 0 && (
               <ZoomablePhoto
-                key={`${uri}:${viewport.width}:${viewport.height}`}
+                key={uri}
                 uri={uri}
                 fallbacks={activeIndex === 0 ? fallbacks : undefined}
                 dimensions={photo}
@@ -283,161 +283,233 @@ function ZoomablePhoto({
   const drag = useSharedValue(0);
   const canDismiss = useSharedValue(false);
   const closing = useSharedValue(false);
-  const drawingArea = {
-    width: viewport.width,
-    height: Math.max(1, viewport.height - controlsHeight),
-  };
-  const ratio =
-    intrinsic.width > 0 && intrinsic.height > 0 ? intrinsic.width / intrinsic.height : 1;
-  const width = Math.min(
-    drawingArea.width,
-    drawingArea.height * ratio,
-    intrinsic.width / PixelRatio.get(),
+  const drawingWidth = Math.max(1, Number.isFinite(viewport.width) ? viewport.width : 1);
+  const drawingHeight = Math.max(
+    1,
+    Number.isFinite(viewport.height) ? viewport.height - controlsHeight : 1,
   );
-  const height = width / ratio;
-  const halfWidth = drawingArea.width / 2;
-  const halfHeight = drawingArea.height / 2;
+  const safeIntrinsicW =
+    Number.isFinite(intrinsic.width) && intrinsic.width > 0 ? intrinsic.width : 1280;
+  const safeIntrinsicH =
+    Number.isFinite(intrinsic.height) && intrinsic.height > 0 ? intrinsic.height : 720;
+  const ratio = Math.max(0.1, Math.min(10, safeIntrinsicW / safeIntrinsicH));
+  const width = Math.max(1, Math.min(drawingWidth, drawingHeight * ratio));
+  const height = Math.max(1, width / ratio);
+  const halfWidth = drawingWidth / 2;
+  const halfHeight = drawingHeight / 2;
+  const isReady = state === 'ready';
 
-  const pan = createPan()
-    .enabled(state === 'ready')
-    .maxPointers(1)
-    .onStart(() => {
-      'worklet';
-      panX.value = x.value;
-      panY.value = y.value;
-      canDismiss.value = scale.value === 1 && !pinching.value && !closing.value;
-    })
-    .onUpdate((event) => {
-      'worklet';
-      if (pinching.value || event.numberOfPointers !== 1 || closing.value) return;
-      if (scale.value > 1) {
-        x.value = clamp(panX.value + event.translationX, width, drawingArea.width, scale.value);
-        y.value = clamp(panY.value + event.translationY, height, drawingArea.height, scale.value);
-      } else if (canDismiss.value) {
-        drag.value = Math.max(0, event.translationY - Math.abs(event.translationX));
-      }
-    })
-    .onEnd((event, success) => {
-      'worklet';
-      if (!success || pinching.value || scale.value !== 1 || closing.value) return;
-      // Horizontal swipe navigates between gallery photos when not zoomed
-      if (
-        Math.abs(event.translationX) > 64 &&
-        Math.abs(event.translationX) > Math.abs(event.translationY) * 1.4
-      ) {
-        if (event.translationX < 0 && canNext) {
-          scheduleOnRN(onNext);
-          return;
+  const handleStepZoom = useCallback(
+    (delta: number) => {
+      const current = Number.isFinite(scale.value) && scale.value > 0 ? scale.value : 1;
+      const next = Math.max(1, Math.min(maxZoom, Math.round(current) + delta));
+      const multiplier = next / current;
+      const nextX = Math.max(
+        -Math.max(0, (width * next - drawingWidth) / 2),
+        Math.min(Math.max(0, (width * next - drawingWidth) / 2), x.value * multiplier),
+      );
+      const nextY = Math.max(
+        -Math.max(0, (height * next - drawingHeight) / 2),
+        Math.min(Math.max(0, (height * next - drawingHeight) / 2), y.value * multiplier),
+      );
+      x.set(withTiming(Number.isFinite(nextX) ? nextX : 0));
+      y.set(withTiming(Number.isFinite(nextY) ? nextY : 0));
+      scale.set(withTiming(next));
+    },
+    [drawingHeight, drawingWidth, height, scale, width, x, y],
+  );
+
+  const composedGesture = useMemo(() => {
+    const pan = Gesture.Pan()
+      .enabled(isReady)
+      .maxPointers(1)
+      .onStart(() => {
+        'worklet';
+        panX.set(x.value);
+        panY.set(y.value);
+        canDismiss.set(scale.value === 1 && !pinching.value && !closing.value);
+      })
+      .onUpdate((event) => {
+        'worklet';
+        if (pinching.value || event.numberOfPointers !== 1 || closing.value) return;
+        if (scale.value > 1) {
+          x.set(clamp(panX.value + event.translationX, width, drawingWidth, scale.value));
+          y.set(clamp(panY.value + event.translationY, height, drawingHeight, scale.value));
+        } else if (canDismiss.value) {
+          drag.set(Math.max(0, event.translationY - Math.abs(event.translationX)));
         }
-        if (event.translationX > 0 && canPrev) {
-          scheduleOnRN(onPrev);
-          return;
+      })
+      .onEnd((event, success) => {
+        'worklet';
+        if (!success || pinching.value || scale.value !== 1 || closing.value) return;
+        // Horizontal swipe navigates between gallery photos when not zoomed
+        if (
+          Math.abs(event.translationX) > 64 &&
+          Math.abs(event.translationX) > Math.abs(event.translationY) * 1.4
+        ) {
+          if (event.translationX < 0 && canNext) {
+            scheduleOnRN(onNext);
+            return;
+          }
+          if (event.translationX > 0 && canPrev) {
+            scheduleOnRN(onPrev);
+            return;
+          }
         }
-      }
-      if (
-        !canDismiss.value ||
-        !shouldDismissPhoto(event.translationY, event.translationX, event.velocityY)
-      )
-        return;
-      closing.value = true;
-      drag.value = withTiming(drawingArea.height + height, { duration: 170 }, (finished) => {
-        if (finished) scheduleOnRN(onClose);
+        if (
+          !canDismiss.value ||
+          !shouldDismissPhoto(event.translationY, event.translationX, event.velocityY)
+        )
+          return;
+        closing.set(true);
+        drag.set(
+          withTiming(drawingHeight + height, { duration: 170 }, (finished) => {
+            if (finished) scheduleOnRN(onClose);
+          }),
+        );
+      })
+      .onFinalize(() => {
+        'worklet';
+        canDismiss.set(false);
+        if (!closing.value) drag.set(withTiming(0, { duration: 160 }));
       });
-    })
-    .onFinalize(() => {
-      'worklet';
-      canDismiss.value = false;
-      if (!closing.value) drag.value = withTiming(0, { duration: 160 });
-    });
 
-  const pinch = createPinch()
-    .enabled(state === 'ready')
-    .onStart((event) => {
-      'worklet';
-      if (closing.value) return;
-      pinching.value = true;
-      canDismiss.value = false;
-      drag.value = 0;
-      initialZoom.value = scale.value;
-      pinchX.value = x.value;
-      pinchY.value = y.value;
-      focalX.value = event.focalX - halfWidth;
-      focalY.value = event.focalY - halfHeight;
-    })
-    .onUpdate((event) => {
-      'worklet';
-      if (!pinching.value || closing.value) return;
-      const zoom = Math.max(1, Math.min(maxZoom, initialZoom.value * event.scale));
-      const multiplier = zoom / initialZoom.value;
-      scale.value = zoom;
-      x.value = clamp(
-        event.focalX - halfWidth - (focalX.value - pinchX.value) * multiplier,
-        width,
-        drawingArea.width,
-        zoom,
-      );
-      y.value = clamp(
-        event.focalY - halfHeight - (focalY.value - pinchY.value) * multiplier,
-        height,
-        drawingArea.height,
-        zoom,
-      );
-    })
-    .onFinalize(() => {
-      'worklet';
-      pinching.value = false;
-    });
+    const pinch = Gesture.Pinch()
+      .enabled(isReady)
+      .onStart((event) => {
+        'worklet';
+        if (closing.value) return;
+        pinching.set(true);
+        canDismiss.set(false);
+        drag.set(0);
+        initialZoom.set(scale.value > 0 ? scale.value : 1);
+        pinchX.set(x.value);
+        pinchY.set(y.value);
+        focalX.set(event.focalX - halfWidth);
+        focalY.set(event.focalY - halfHeight);
+      })
+      .onUpdate((event) => {
+        'worklet';
+        if (!pinching.value || closing.value) return;
+        const baseZoom = initialZoom.value > 0 ? initialZoom.value : 1;
+        const zoom = Math.max(1, Math.min(maxZoom, baseZoom * event.scale));
+        const multiplier = zoom / baseZoom;
+        scale.set(zoom);
+        x.set(
+          clamp(
+            event.focalX - halfWidth - (focalX.value - pinchX.value) * multiplier,
+            width,
+            drawingWidth,
+            zoom,
+          ),
+        );
+        y.set(
+          clamp(
+            event.focalY - halfHeight - (focalY.value - pinchY.value) * multiplier,
+            height,
+            drawingHeight,
+            zoom,
+          ),
+        );
+      })
+      .onFinalize(() => {
+        'worklet';
+        pinching.set(false);
+      });
 
-  const zoomTo = (next: number, centerX: number, centerY: number) => {
-    'worklet';
-    const multiplier = next / scale.value;
-    x.value = withTiming(
-      clamp(centerX - (centerX - x.value) * multiplier, width, drawingArea.width, next),
-    );
-    y.value = withTiming(
-      clamp(centerY - (centerY - y.value) * multiplier, height, drawingArea.height, next),
-    );
-    scale.value = withTiming(next);
-  };
-  const doubleTap = createTap()
-    .enabled(state === 'ready')
-    .numberOfTaps(2)
-    .onEnd((event, success) => {
-      'worklet';
-      if (success) zoomTo(scale.value > 1 ? 1 : 2.5, event.x - halfWidth, event.y - halfHeight);
-    });
+    const doubleTap = Gesture.Tap()
+      .enabled(isReady)
+      .numberOfTaps(2)
+      .onEnd((event, success) => {
+        'worklet';
+        if (!success) return;
+        const current = scale.value > 0 ? scale.value : 1;
+        const next = current > 1 ? 1 : 2.5;
+        const centerX = event.x - halfWidth;
+        const centerY = event.y - halfHeight;
+        const multiplier = next / current;
+        x.set(
+          withTiming(clamp(centerX - (centerX - x.value) * multiplier, width, drawingWidth, next)),
+        );
+        y.set(
+          withTiming(clamp(centerY - (centerY - y.value) * multiplier, height, drawingHeight, next)),
+        );
+        scale.set(withTiming(next));
+      });
+
+    return Gesture.Simultaneous(pan, pinch, doubleTap);
+  }, [
+    canDismiss,
+    canNext,
+    canPrev,
+    closing,
+    drag,
+    drawingHeight,
+    drawingWidth,
+    focalX,
+    focalY,
+    halfHeight,
+    halfWidth,
+    height,
+    initialZoom,
+    isReady,
+    onClose,
+    onNext,
+    onPrev,
+    panX,
+    panY,
+    pinchX,
+    pinchY,
+    pinching,
+    scale,
+    width,
+    x,
+    y,
+  ]);
+
   const animated = useAnimatedStyle(() => ({
     transform: [
-      { translateX: x.value },
-      { translateY: y.value + drag.value },
-      { scale: scale.value },
+      { translateX: Number.isFinite(x.value) ? x.value : 0 },
+      { translateY: Number.isFinite(y.value + drag.value) ? y.value + drag.value : 0 },
+      { scale: Number.isFinite(scale.value) && scale.value > 0 ? scale.value : 1 },
     ],
   }));
 
   return (
     <>
-      <GestureDetector gesture={together(pan, pinch, doubleTap)} touchAction="none">
+      <GestureDetector gesture={composedGesture} touchAction="none">
         <View collapsable={false} style={styles.stage}>
           <Animated.View style={[{ width, height }, animated]} pointerEvents="none">
             <Image
               key={`${attempt}:${fallbackIndex}`}
-              source={{ uri: activeUri }}
+              source={
+                Platform.OS === 'web'
+                  ? { uri: activeUri }
+                  : { uri: activeUri, headers: NATIVE_IMAGE_HEADERS }
+              }
               cachePolicy="memory-disk"
               contentFit="contain"
-              allowDownscaling={false}
               style={[styles.image, state !== 'ready' && styles.hidden]}
               onLoad={({ source }) => {
+                const w = source.width || 0;
+                const h = source.height || 0;
                 // YouTube returns a 120x90 gray placeholder for missing maxresdefault.jpg; fall back silently.
                 if (
-                  source.width <= 120 &&
-                  source.height <= 90 &&
+                  w > 0 &&
+                  w <= 120 &&
+                  h > 0 &&
+                  h <= 90 &&
                   activeUri.includes('ytimg.com') &&
                   fallbackIndex + 1 < candidateUris.length
                 ) {
                   setFallbackIndex((i) => i + 1);
                   return;
                 }
-                const loaded = { uri: activeUri, width: source.width, height: source.height };
+                const loaded = {
+                  uri: activeUri,
+                  width: w > 0 ? w : safeIntrinsicW,
+                  height: h > 0 ? h : safeIntrinsicH,
+                };
                 setIntrinsic(loaded);
                 setState('ready');
                 onLoad({ ...loaded, mimeType: source.mediaType ?? undefined });
@@ -491,12 +563,12 @@ function ZoomablePhoto({
           <>
             <Action
               title="Zoom out"
-              onPress={() => zoomTo(Math.max(1, Math.round(scale.value) - 1), 0, 0)}
+              onPress={() => handleStepZoom(-1)}
               icon={<ZoomOut size={15} color={ink.accent} strokeWidth={1.8} />}
             />
             <Action
               title="Zoom in"
-              onPress={() => zoomTo(Math.min(maxZoom, Math.round(scale.value) + 1), 0, 0)}
+              onPress={() => handleStepZoom(1)}
               icon={<ZoomIn size={15} color={ink.accent} strokeWidth={1.8} />}
             />
           </>

@@ -33,7 +33,9 @@ const key = (desk: Desk) => `scout:feed:${desk}`;
 const pending: Partial<Record<Desk, Promise<void>>> = {};
 const pendingManual: Partial<Record<Desk, boolean>> = {};
 const controllers: Partial<Record<Desk, AbortController>> = {};
-const cacheMs = 12 * 60_000;
+const cacheMs = 15 * 60_000;
+const DESK_REFRESH_BUDGET_MS = 14_000;
+const MAX_CONCURRENCY = 14;
 const MAX_CACHE_CHARS = 450_000;
 
 function trimSnapshotBodies(snapshots: Record<string, Snapshot>, maxBodyLength: number) {
@@ -160,8 +162,14 @@ export const useNews = create<{
           if (!snap || snap.problem || !snap.updated) return true;
           return now - snap.updated >= cacheMs;
         })
-        // Prioritize official sources first so NASA, ESA, and YouTube official feeds appear immediately.
-        .sort((a, b) => Number(b.official) - Number(a.official));
+        // Prioritize: 1) Official sources first, 2) Previously healthy sources next, 3) Previously failing sources last.
+        .sort((a, b) => {
+          const officialDiff = Number(b.official) - Number(a.official);
+          if (officialDiff !== 0) return officialDiff;
+          const aFailed = snapshots[a.name]?.problem ? 1 : 0;
+          const bFailed = snapshots[b.name]?.problem ? 1 : 0;
+          return aFailed - bFailed;
+        });
 
       if (!queue.length) {
         if (pruned && !controller.signal.aborted) {
@@ -172,6 +180,12 @@ export const useNews = create<{
       }
 
       update({ pending: true });
+      // Hard wall-clock cap so a stalled server can never make a refresh hang for 30+ seconds.
+      const budgetController = new AbortController();
+      const onParentAbort = () => budgetController.abort();
+      controller.signal.addEventListener('abort', onParentAbort, { once: true });
+      const budgetTimer = setTimeout(() => budgetController.abort(), DESK_REFRESH_BUDGET_MS);
+
       let completedSinceFlush = 0;
       let lastFlushAt = 0;
       let flushedFirstStories = current.items.length > 0;
@@ -181,8 +195,8 @@ export const useNews = create<{
         if (
           force ||
           (!flushedFirstStories && completedSinceFlush > 0) ||
-          completedSinceFlush >= 4 ||
-          (completedSinceFlush > 0 && nowMs - lastFlushAt >= 350)
+          completedSinceFlush >= 6 ||
+          (completedSinceFlush > 0 && nowMs - lastFlushAt >= 600)
         ) {
           completedSinceFlush = 0;
           lastFlushAt = nowMs;
@@ -193,25 +207,45 @@ export const useNews = create<{
       };
 
       const worker = async () => {
-        while (queue.length && !controller.signal.aborted) {
+        while (queue.length && !budgetController.signal.aborted) {
           const source = queue.shift();
           if (!source?.feed) continue;
           try {
-            const { stories } = await fetchAndParseFeed(source, source.feed, controller.signal);
+            const { stories } = await fetchAndParseFeed(
+              source,
+              source.feed,
+              budgetController.signal,
+            );
             snapshots[source.name] = { stories, updated: Date.now() };
           } catch (error) {
-            snapshots[source.name] = {
-              stories: snapshots[source.name]?.stories ?? [],
-              updated: snapshots[source.name]?.updated ?? null,
-              problem: feedProblem(error),
-            };
+            if (budgetController.signal.aborted && !controller.signal.aborted) {
+              // Desk wall-clock budget reached: preserve cached stories if we have them.
+              if (!snapshots[source.name]?.stories?.length) {
+                snapshots[source.name] = {
+                  stories: [],
+                  updated: null,
+                  problem: 'Request timed out',
+                };
+              }
+            } else {
+              snapshots[source.name] = {
+                stories: snapshots[source.name]?.stories ?? [],
+                updated: snapshots[source.name]?.updated ?? null,
+                problem: feedProblem(error),
+              };
+            }
           }
           completedSinceFlush++;
           flushIfNeeded(false);
         }
       };
-      const concurrency = Math.min(8, queue.length);
-      await Promise.all(Array.from({ length: concurrency }, worker));
+      const concurrency = Math.min(MAX_CONCURRENCY, queue.length);
+      try {
+        await Promise.all(Array.from({ length: concurrency }, worker));
+      } finally {
+        clearTimeout(budgetTimer);
+        controller.signal.removeEventListener('abort', onParentAbort);
+      }
       flushIfNeeded(true);
       if (!controller.signal.aborted) {
         try {

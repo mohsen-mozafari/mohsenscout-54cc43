@@ -3,10 +3,22 @@ import { URL } from './urls';
 export type PhotoSize = { width: number; height: number };
 export type LoadedPhoto = PhotoSize & { uri: string; mimeType?: string };
 
+export const NATIVE_IMAGE_HEADERS: Readonly<Record<string, string>> = {
+  'User-Agent':
+    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+  Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+};
+
 export function highResPhotoVariants(uri: string): string[] {
   const upgrades: string[] = [];
   try {
     const parsed = new URL(uri);
+    // Upgrade cleartext http:// image URLs to https:// first so Android cleartext policy never blocks them.
+    if (parsed.protocol === 'http:') {
+      const secure = new URL(parsed.href);
+      secure.protocol = 'https:';
+      upgrades.push(secure.href);
+    }
     const host = parsed.hostname.toLowerCase();
 
     // Phys.org RSS feeds only ship tiny /csz/news/tmb/ thumbnails; their CDN serves 800px and full-res hires at sibling paths.
