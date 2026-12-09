@@ -51,6 +51,7 @@ import {
 } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { create } from 'zustand';
 import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
@@ -108,75 +109,53 @@ function setAndroidImmersiveMode(enabled: boolean) {
 
 type PortalEntry = {
   id: number;
-  props: VideoPlayerModalProps;
+  video: Video;
+  queue: Video[];
+  onSelect: (video: Video) => void;
+  onClose: () => void;
+  saved: boolean;
+  onToggleSave?: (video: Video) => void;
+};
+
+type VideoPlayerPortalState = {
+  entry: PortalEntry | null;
+  setEntry: (entry: PortalEntry) => void;
+  clearEntry: (id: number) => void;
 };
 
 let nextPortalId = 1;
-let activePortalEntry: PortalEntry | null = null;
-const portalListeners = new Set<() => void>();
 
-function notifyPortal() {
-  portalListeners.forEach((fn) => fn());
-}
-
-function setPortalEntry(entry: PortalEntry | null, id: number) {
-  if (entry) {
-    activePortalEntry = entry;
-    notifyPortal();
-  } else if (activePortalEntry && activePortalEntry.id === id) {
-    activePortalEntry = null;
-    notifyPortal();
-  }
-}
+const useVideoPlayerPortal = create<VideoPlayerPortalState>((set) => ({
+  entry: null,
+  setEntry: (entry) => set({ entry }),
+  clearEntry: (id) =>
+    set((state) => (state.entry && state.entry.id === id ? { entry: null } : state)),
+}));
 
 /**
  * Root-level host mounted in app/_layout.tsx so Android renders the video player
  * directly inside the Activity window rather than a separate Dialog <Modal>.
- * This allows Android WindowInsetsControllerCompat to genuinely hide both the
- * status bar and navigation bar in fullscreen immersive mode.
+ * Uses a reactive Zustand store (React Compiler-safe) so switching videos always
+ * mounts the newly selected video cleanly, and Android WindowInsetsControllerCompat
+ * can genuinely hide both status bar and navigation bar in fullscreen immersive mode.
  */
 export function VideoPlayerPortalHost() {
-  const [, setTick] = useState(0);
+  const entry = useVideoPlayerPortal((s) => s.entry);
   const fullscreenRef = useRef(false);
   const exitFullscreenRef = useRef<(() => void) | null>(null);
 
-  useEffect(() => {
-    const listener = () => setTick((t) => t + 1);
-    portalListeners.add(listener);
-    return () => {
-      portalListeners.delete(listener);
-    };
-  }, []);
-
-  const entry = activePortalEntry;
-  const video = entry?.props.video ?? null;
-  const onClose = entry?.props.onClose;
-
-  useEffect(() => {
-    if (Platform.OS !== 'android' || !video) return undefined;
-    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
-      if (fullscreenRef.current && exitFullscreenRef.current) {
-        exitFullscreenRef.current();
-        return true;
-      }
-      onClose?.();
-      return true;
-    });
-    return () => sub.remove();
-  }, [video, onClose]);
-
-  if (Platform.OS !== 'android' || !entry || !video) return null;
+  if (Platform.OS !== 'android' || !entry) return null;
 
   return (
     <View style={styles.androidOverlay} pointerEvents="auto">
       <VideoPlayerSheet
-        key={video.id}
-        video={video}
-        queue={entry.props.queue ?? []}
-        onSelect={entry.props.onSelect}
-        onClose={entry.props.onClose}
-        saved={entry.props.saved ?? false}
-        onToggleSave={entry.props.onToggleSave}
+        key={entry.video.id}
+        video={entry.video}
+        queue={entry.queue}
+        onSelect={entry.onSelect}
+        onClose={entry.onClose}
+        saved={entry.saved}
+        onToggleSave={entry.onToggleSave}
         fullscreenRef={fullscreenRef}
         exitFullscreenRef={exitFullscreenRef}
       />
@@ -184,24 +163,46 @@ export function VideoPlayerPortalHost() {
   );
 }
 
-export function VideoPlayerModal(props: VideoPlayerModalProps) {
-  const { video, queue = [], onSelect, onClose, saved = false, onToggleSave } = props;
+export function VideoPlayerModal({
+  video,
+  queue = [],
+  onSelect,
+  onClose,
+  saved = false,
+  onToggleSave,
+}: VideoPlayerModalProps) {
   const fullscreenRef = useRef(false);
   const exitFullscreenRef = useRef<(() => void) | null>(null);
-  const portalIdRef = useRef(nextPortalId++);
+  const [portalId] = useState(() => nextPortalId++);
 
+  const setEntry = useVideoPlayerPortal((s) => s.setEntry);
+  const clearEntry = useVideoPlayerPortal((s) => s.clearEntry);
+
+  // Sync active video & callbacks into the root portal without tearing down on prop updates.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    if (video) {
+      setEntry({
+        id: portalId,
+        video,
+        queue,
+        onSelect,
+        onClose,
+        saved,
+        onToggleSave,
+      });
+    } else {
+      clearEntry(portalId);
+    }
+  }, [clearEntry, onClose, onSelect, onToggleSave, portalId, queue, saved, setEntry, video]);
+
+  // Clear portal entry only when this VideoPlayerModal actually unmounts.
   useEffect(() => {
     if (Platform.OS !== 'android') return undefined;
-    const id = portalIdRef.current;
-    if (video) {
-      setPortalEntry({ id, props }, id);
-    } else {
-      setPortalEntry(null, id);
-    }
     return () => {
-      setPortalEntry(null, id);
+      clearEntry(portalId);
     };
-  }, [props, video]);
+  }, [clearEntry, portalId]);
 
   const handleRequestClose = useCallback(() => {
     if (fullscreenRef.current && exitFullscreenRef.current) {
@@ -302,6 +303,26 @@ function VideoPlayerSheet({
   const captionsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const didMountFullscreen = useRef(false);
 
+  const backStateRef = useRef({
+    authVisible: false,
+    thumbOpen: false,
+    projectOpen: false,
+    showMoreMenu: false,
+    fullscreen: false,
+    onClose,
+  });
+
+  useEffect(() => {
+    backStateRef.current = {
+      authVisible,
+      thumbOpen,
+      projectOpen,
+      showMoreMenu,
+      fullscreen,
+      onClose,
+    };
+  }, [authVisible, fullscreen, onClose, projectOpen, showMoreMenu, thumbOpen]);
+
   const clearFsHudTimer = useCallback(() => {
     if (fsHudTimer.current) {
       clearTimeout(fsHudTimer.current);
@@ -315,6 +336,40 @@ function VideoPlayerSheet({
     fsHudTimer.current = setTimeout(() => {
       setFsHudVisible(false);
     }, 3000);
+  }, [clearFsHudTimer]);
+
+  // Guaranteed Android hardware Back interception while VideoPlayerSheet is mounted:
+  // dismisses nested overlays -> exits fullscreen -> closes player, never leaking Back to tabs behind.
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      const state = backStateRef.current;
+      if (state.authVisible) {
+        setAuthVisible(false);
+        return true;
+      }
+      if (state.thumbOpen) {
+        setThumbOpen(false);
+        return true;
+      }
+      if (state.projectOpen) {
+        setProjectOpen(false);
+        return true;
+      }
+      if (state.showMoreMenu) {
+        setShowMoreMenu(false);
+        return true;
+      }
+      if (state.fullscreen) {
+        clearFsHudTimer();
+        setFsHudVisible(false);
+        setFullscreen(false);
+        return true;
+      }
+      state.onClose();
+      return true;
+    });
+    return () => sub.remove();
   }, [clearFsHudTimer]);
 
   useEffect(() => {
@@ -639,7 +694,7 @@ function VideoPlayerSheet({
         ]}
       >
         <YouTubeEmbed
-          key={playerKey}
+          key={`${video.id}:${playerKey}`}
           videoId={video.id}
           seekRequest={seekRequest}
           command={playerCommand}

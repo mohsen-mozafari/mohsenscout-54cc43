@@ -719,6 +719,17 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     );
   }, [command]);
 
+  useEffect(() => {
+    const currentWeb = webRef.current;
+    return () => {
+      try {
+        currentWeb?.stopLoading();
+      } catch {
+        // WebView already torn down
+      }
+    };
+  }, []);
+
   const source = useMemo(
     () => ({
       uri: `https://m.youtube.com/watch?v=${encodeURIComponent(videoId)}&playsinline=1`,

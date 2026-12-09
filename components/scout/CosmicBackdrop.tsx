@@ -22,7 +22,7 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
 
   return (
     <View pointerEvents="none" style={[StyleSheet.absoluteFill, styles.base]}>
-      {/* High-resolution dithered astrophotography zenith — zero 8-bit gradient banding */}
+      {/* Minimal abstract deep-space atmospheric zenith — smooth dithered dark tones, non-photographic */}
       <Image
         source={COSMIC_SKY_ASSET}
         contentFit="cover"
@@ -32,48 +32,55 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
         style={styles.skyImage}
       />
 
-      {/* Crisp native-DPI observatory orbital geometry (never pre-rasterized to low-res texture) */}
+      {/* Crisp native-DPI minimal observatory geometry */}
       <Svg
-        viewBox="0 0 400 260"
+        viewBox="0 0 400 280"
         preserveAspectRatio="xMidYMin slice"
         style={styles.orbitalSvg}
       >
-        {/* Primary ecliptic arc */}
+        {/* Primary clean orbital arc */}
         <Path
-          d="M -45 176 Q 190 14 445 122"
+          d="M -40 168 Q 195 22 440 116"
           fill="none"
-          stroke="rgba(114, 230, 255, 0.14)"
-          strokeWidth={0.9}
+          stroke="rgba(125, 224, 255, 0.13)"
+          strokeWidth={0.85}
         />
-        {/* Secondary dashed apogee trajectory */}
+        {/* Secondary delicate dashed trajectory */}
         <Path
-          d="M -25 212 Q 212 68 435 166"
+          d="M -20 206 Q 210 74 430 162"
           fill="none"
-          stroke="rgba(165, 152, 255, 0.095)"
-          strokeWidth={0.75}
-          strokeDasharray="3 6"
+          stroke="rgba(168, 180, 255, 0.085)"
+          strokeWidth={0.7}
+          strokeDasharray="2.5 6.5"
         />
-        {/* Subtle zenith meridian ring segment */}
+        {/* Minimal zenith meridian curve */}
         <Path
-          d="M 210 -20 Q 285 95 420 185"
+          d="M 226 -18 Q 294 94 422 178"
           fill="none"
-          stroke="rgba(210, 232, 255, 0.06)"
-          strokeWidth={0.65}
+          stroke="rgba(216, 236, 255, 0.055)"
+          strokeWidth={0.6}
         />
 
-        {/* Orbital node waypoint with crisp halo */}
-        <Circle cx={316} cy={80} r={6.5} fill="rgba(114, 230, 255, 0.10)" />
-        <Circle cx={316} cy={80} r={2.1} fill="rgba(114, 230, 255, 0.68)" />
+        {/* Quiet orbital node */}
+        <Circle cx={314} cy={78} r={6} fill="rgba(125, 224, 255, 0.09)" />
+        <Circle cx={314} cy={78} r={1.9} fill="rgba(125, 224, 255, 0.65)" />
 
-        {/* Subtle observatory crosshair */}
-        <Line x1={157} y1={28} x2={167} y2={28} stroke="rgba(220, 242, 255, 0.28)" strokeWidth={0.6} />
-        <Line x1={162} y1={23} x2={162} y2={33} stroke="rgba(220, 242, 255, 0.28)" strokeWidth={0.6} />
+        {/* Subtle geometric starfield pinpoints (vector-sharp on any DPI) */}
+        <Circle cx={46} cy={38} r={0.9} fill="rgba(235, 245, 255, 0.42)" />
+        <Circle cx={118} cy={62} r={0.7} fill="rgba(200, 226, 255, 0.3)" />
+        <Circle cx={248} cy={34} r={1.0} fill="rgba(235, 248, 255, 0.48)" />
+        <Circle cx={356} cy={46} r={0.8} fill="rgba(180, 232, 255, 0.35)" />
+        <Circle cx={88} cy={124} r={0.65} fill="rgba(210, 230, 255, 0.24)" />
+
+        {/* Minimal observatory reticle */}
+        <Line x1={158} y1={28} x2={166} y2={28} stroke="rgba(220, 242, 255, 0.24)" strokeWidth={0.55} />
+        <Line x1={162} y1={24} x2={162} y2={32} stroke="rgba(220, 242, 255, 0.24)" strokeWidth={0.55} />
       </Svg>
 
-      {/* Subtle legibility veil near the bottom of the sky so scrolling cards meet pure AMOLED black */}
+      {/* Seamless dissolve into pure AMOLED black */}
       <LinearGradient
-        colors={['transparent', 'rgba(0, 0, 0, 0.42)', '#000000']}
-        locations={[0, 0.55, 1]}
+        colors={['transparent', 'rgba(0, 0, 0, 0.48)', '#000000']}
+        locations={[0, 0.58, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={styles.amoledDissolve}
