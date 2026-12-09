@@ -1,548 +1,833 @@
-import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
-import { PressableFeedback, Skeleton } from 'heroui-native';
-import { Bookmark, Clock, Gauge, Pin, X } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, StyleSheet, Text, View } from 'react-native';
-import { subscribeActiveTabPress } from '@/lib/navigation';
-import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
-import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
+import * as Haptics from 'expo-haptics';
+import { Input, PressableFeedback, Spinner } from 'heroui-native';
 import {
-  Action,
-  Choices,
-  DeskHeader,
-  Empty,
-  ErrorText,
-  SearchBar,
-  ui,
-  type Choice,
-} from '@/components/scout/DeskUI';
+  Clock,
+  KeyRound,
+  Pin,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
+import { Action, Choices, ErrorText, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
-import { getKey } from '@/lib/scout/connection';
+import { Screen } from '@/components/ui/Screen';
+import { getKey, useConnection } from '@/lib/scout/connection';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
+  todayKey,
   useResearch,
 } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
 import {
   apiProblem,
   defaultOptions,
+  invalidKey,
   searchVideos,
   type Options,
   type Video,
 } from '@/lib/scout/youtube';
 
-const orders: Choice<Options['order']>[] = [
+const ORDER_CHOICES: { label: string; value: Options['order'] }[] = [
   { label: 'Relevance', value: 'relevance' },
   { label: 'Newest', value: 'date' },
   { label: 'Most viewed', value: 'viewCount' },
 ];
-const durations: Choice<Options['duration']>[] = [
-  { label: 'Any', value: 'any' },
-  { label: 'Under 4 min', value: 'short' },
-  { label: '4 to 20 min', value: 'medium' },
-  { label: 'Over 20 min', value: 'long' },
-];
-const dates: Choice<number>[] = [
+
+const DAY_CHOICES: { label: string; value: number }[] = [
   { label: 'Any time', value: 0 },
-  { label: 'Today', value: 1 },
-  { label: 'Week', value: 7 },
-  { label: 'Month', value: 30 },
-  { label: 'Year', value: 365 },
+  { label: '24h', value: 1 },
+  { label: '7 days', value: 7 },
+  { label: '30 days', value: 30 },
 ];
 
-export default function YouTubeSearch() {
-  const router = useRouter();
-  const navigation = useNavigation();
-  const listRef = useRef<FlatList<Video>>(null);
+const DURATION_CHOICES: { label: string; value: Options['duration'] }[] = [
+  { label: 'Any', value: 'any' },
+  { label: 'Short (<4m)', value: 'short' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'Long (>20m)', value: 'long' },
+];
 
-  useEffect(() => {
-    return subscribeActiveTabPress(navigation, () => {
-      listRef.current?.scrollToOffset({ offset: 0, animated: true });
-    });
-  }, [navigation]);
-  const [key, setKey] = useState('');
-  const [checking, setChecking] = useState(true);
-  const [query, setQuery] = useState('');
-  const [options, setOptions] = useState<Options>(defaultOptions);
-  const [filters, setFilters] = useState(false);
-  const [items, setItems] = useState<Video[]>([]);
-  const [next, setNext] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
-  const [searched, setSearched] = useState(false);
-  const [error, setError] = useState('');
-  const [playing, setPlaying] = useState<Video | null>(null);
-  const hydrated = useRef(false);
-  const userInteracted = useRef(false);
-  const runId = useRef(0);
-  const loadingMore = useRef(false);
+const STARTER_QUERIES = [
+  'SpaceX Starship',
+  'James Webb discovery',
+  'NASA Artemis',
+  'Mars rover Perseverance',
+  'Rocket Lab Neutron',
+];
 
-  const loadResearch = useResearch((s) => s.load);
-  const searchHistory = useResearch((s) => s.searchHistory);
-  const savedSearches = useResearch((s) => s.savedSearches);
+export default function YouTubeSearchScreen() {
+  const insets = useSafeAreaInsets();
+  const configured = useConnection((s) => s.configured);
+  const status = useConnection((s) => s.status);
+  const initializeConnection = useConnection((s) => s.initialize);
+  const replaceKey = useConnection((s) => s.replace);
+  const removeKey = useConnection((s) => s.remove);
+  const markConnection = useConnection((s) => s.mark);
+
   const savedVideos = useResearch((s) => s.savedVideos);
-  const quota = useResearch((s) => s.quota);
-  const pushSearchHistory = useResearch((s) => s.pushSearchHistory);
-  const removeSearchHistory = useResearch((s) => s.removeSearchHistory);
-  const clearSearchHistory = useResearch((s) => s.clearSearchHistory);
+  const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
+  const savedSearches = useResearch((s) => s.savedSearches);
   const saveSearch = useResearch((s) => s.saveSearch);
   const removeSavedSearch = useResearch((s) => s.removeSavedSearch);
+  const searchHistory = useResearch((s) => s.searchHistory);
+  const pushSearchHistory = useResearch((s) => s.pushSearchHistory);
+  const lastSearch = useResearch((s) => s.lastSearch);
   const setLastSearch = useResearch((s) => s.setLastSearch);
-  const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
+  const quota = useResearch((s) => s.quota);
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
 
+  const [keyInput, setKeyInput] = useState('');
+  const [showKeyEditor, setShowKeyEditor] = useState(false);
+  const [showFilters, setShowFilters] = useState(false);
+
+  const [query, setQuery] = useState(() => lastSearch?.query ?? '');
+  const [options, setOptions] = useState<Options>(() =>
+    lastSearch ? { ...defaultOptions, ...lastSearch.options } : defaultOptions,
+  );
+  const [items, setItems] = useState<Video[]>(() => lastSearch?.items ?? []);
+  const [nextPage, setNextPage] = useState<string | undefined>(() => lastSearch?.next);
+  const [searching, setSearching] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
+  const [searchedOnce, setSearchedOnce] = useState(() => (lastSearch?.items.length ?? 0) > 0);
+  const [playing, setPlaying] = useState<Video | null>(null);
+  const [hydratedFrom, setHydratedFrom] = useState<number | null>(() => lastSearch?.savedAt ?? null);
+  const [userEdited, setUserEdited] = useState(false);
+
+  const searchAbortRef = useRef<AbortController | null>(null);
+
+  if (!userEdited && hydratedFrom === null && lastSearch) {
+    setHydratedFrom(lastSearch.savedAt);
+    setQuery(lastSearch.query);
+    setOptions({ ...defaultOptions, ...lastSearch.options });
+    setItems(lastSearch.items);
+    setNextPage(lastSearch.next);
+    if (lastSearch.items.length > 0) setSearchedOnce(true);
+  }
+
   useEffect(() => {
-    void loadResearch().then(() => {
-      if (hydrated.current || userInteracted.current) return;
-      hydrated.current = true;
-      const savedSession = useResearch.getState().lastSearch;
-      if (savedSession) {
-        setQuery(savedSession.query);
-        setOptions(savedSession.options);
-        setItems(savedSession.items);
-        setNext(savedSession.next);
-        setSearched(savedSession.items.length > 0);
-      }
-    });
-  }, [loadResearch]);
+    void initializeConnection();
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, [initializeConnection]);
 
-  const savedIds = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
-  const quotaPct = Math.min(100, Math.round((quota.used / DAILY_YOUTUBE_QUOTA_LIMIT) * 100));
+  const activeFilterCount = useMemo(() => {
+    let count = 0;
+    if (options.order !== 'relevance') count++;
+    if (options.days !== 0) count++;
+    if (options.duration !== 'any') count++;
+    return count;
+  }, [options]);
 
-  useFocusEffect(
-    useCallback(() => {
-      let active = true;
-      void getKey()
-        .then((saved: string) => {
-          if (active) setKey(saved);
-        })
-        .catch(() => {
-          if (active) setError('Could not read the saved YouTube API key.');
-        })
-        .finally(() => {
-          if (active) setChecking(false);
-        });
-      return () => {
-        active = false;
-      };
-    }, []),
+  const savedSet = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
+
+  const matchedPinned = useMemo(
+    () =>
+      savedSearches.find(
+        (p) =>
+          p.query.toLowerCase() === query.trim().toLowerCase() &&
+          p.options.order === options.order &&
+          p.options.days === options.days &&
+          p.options.duration === options.duration,
+      ),
+    [savedSearches, query, options],
   );
 
-  const configured = !!key;
+  const todayQuotaUsed = quota.date === todayKey() ? quota.used : 0;
 
-  const activeFilters = [
-    options.order !== 'relevance'
-      ? orders.find((o) => o.value === options.order)?.label
-      : undefined,
-    options.duration !== 'any'
-      ? durations.find((d) => d.value === options.duration)?.label
-      : undefined,
-    options.days !== 0 ? dates.find((d) => d.value === options.days)?.label : undefined,
-    options.count !== defaultOptions.count ? `${options.count} per page` : undefined,
-  ].filter((x): x is string => Boolean(x));
+  const runSearch = useCallback(
+    async (
+      nextQuery = query,
+      nextOpts = options,
+      pageToken?: string,
+      keyOverride?: string,
+    ) => {
+      const cleanQuery = nextQuery.trim();
+      if (!cleanQuery) return;
+      const activeKey = (keyOverride ?? (await getKey())).trim();
+      if (!activeKey) {
+        setShowKeyEditor(true);
+        setError('Add your YouTube Data API v3 key to search.');
+        return;
+      }
 
-  const run = async (more = false, override?: { query?: string; options?: Options }) => {
-    userInteracted.current = true;
-    const activeQuery = (override?.query ?? query).trim();
-    const activeOptions = override?.options ?? options;
-    if (override?.query !== undefined) setQuery(override.query);
-    if (override?.options !== undefined) setOptions(override.options);
-    if (!configured || !activeQuery) return;
-    if (more && loadingMore.current) return;
-    const id = ++runId.current;
-    loadingMore.current = more;
-    setBusy(true);
+      searchAbortRef.current?.abort();
+      const controller = new AbortController();
+      searchAbortRef.current = controller;
+
+      setError('');
+      if (pageToken) setLoadingMore(true);
+      else setSearching(true);
+
+      try {
+        const res = await searchVideos(
+          cleanQuery,
+          nextOpts,
+          activeKey,
+          pageToken,
+          controller.signal,
+        );
+
+        if (controller.signal.aborted) return;
+
+        markConnection('Connected');
+        recordQuotaUsage(101);
+
+        let merged: Video[] = [];
+        setItems((prev) => {
+          if (!pageToken) {
+            merged = res.items;
+            return res.items;
+          }
+          const seen = new Set(prev.map((v) => v.id));
+          merged = [...prev, ...res.items.filter((v) => !seen.has(v.id))];
+          return merged;
+        });
+        setNextPage(res.next);
+        setSearchedOnce(true);
+
+        if (!pageToken) {
+          pushSearchHistory(cleanQuery);
+          setLastSearch({
+            query: cleanQuery,
+            options: nextOpts,
+            items: res.items.slice(0, 20),
+            next: res.next,
+            savedAt: Date.now(),
+          });
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        if (invalidKey(err)) markConnection('Invalid');
+        setError(apiProblem(err));
+      } finally {
+        if (!controller.signal.aborted) {
+          setSearching(false);
+          setLoadingMore(false);
+        }
+      }
+    },
+    [
+      markConnection,
+      options,
+      pushSearchHistory,
+      query,
+      recordQuotaUsage,
+      setLastSearch,
+    ],
+  );
+
+  const handleSaveKey = useCallback(async () => {
+    const clean = keyInput.trim();
+    if (!clean) return;
+    await replaceKey(clean);
+    setKeyInput('');
+    setShowKeyEditor(false);
     setError('');
-    try {
-      const page = await searchVideos(
-        activeQuery,
-        activeOptions,
-        key,
-        more ? next : undefined,
-      );
-      if (id !== runId.current) return;
-      // YouTube Data API search.list = 100 units, videos.list = 1 unit
-      recordQuotaUsage(101);
-      const nextItems = more
-        ? [...items, ...page.items.filter((v) => !items.some((x) => x.id === v.id))]
-        : page.items;
-      setItems(nextItems);
-      setNext(page.next);
-      setSearched(true);
-      if (!more) {
-        pushSearchHistory(activeQuery);
-      }
-      setLastSearch({
-        query: activeQuery,
-        options: activeOptions,
-        items: nextItems,
-        next: page.next,
-        savedAt: Date.now(),
-      });
-    } catch (e) {
-      if (id !== runId.current) return;
-      setError(apiProblem(e));
-    } finally {
-      if (id === runId.current) {
-        loadingMore.current = false;
-        setBusy(false);
-      }
-    }
-  };
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    if (query.trim()) void runSearch(query, options, undefined, clean);
+  }, [keyInput, options, query, replaceKey, runSearch]);
 
-  const set = <K extends keyof Options>(field: K, value: Options[K]) => {
-    userInteracted.current = true;
-    setOptions((prev) => ({ ...prev, [field]: value }));
-  };
+  const handleClearKey = useCallback(async () => {
+    await removeKey();
+    setKeyInput('');
+    setShowKeyEditor(true);
+  }, [removeKey]);
+
+  const handleSelectFilter = useCallback(
+    <K extends keyof Options>(field: K, value: Options[K]) => {
+      setUserEdited(true);
+      void Haptics.selectionAsync().catch(() => {});
+      const next = { ...options, [field]: value };
+      setOptions(next);
+      if (query.trim() && configured) {
+        void runSearch(query, next);
+      }
+    },
+    [configured, options, query, runSearch],
+  );
+
+  const handleQuickQuery = useCallback(
+    (q: string, opts: Options = options) => {
+      setUserEdited(true);
+      void Haptics.selectionAsync().catch(() => {});
+      setQuery(q);
+      setOptions(opts);
+      setShowFilters(false);
+      void runSearch(q, opts);
+    },
+    [options, runSearch],
+  );
+
+  const handleTogglePin = useCallback(() => {
+    const clean = query.trim();
+    if (!clean) return;
+    void Haptics.selectionAsync().catch(() => {});
+    if (matchedPinned) {
+      removeSavedSearch(matchedPinned.id);
+    } else {
+      saveSearch(clean, options);
+    }
+  }, [matchedPinned, options, query, removeSavedSearch, saveSearch]);
+
+  const handlePlay = useCallback((video: Video) => setPlaying(video), []);
+
+  const renderVideo = useCallback(
+    ({ item }: { item: Video }) => (
+      <VideoCard
+        video={item}
+        saved={savedSet.has(item.id)}
+        onPlay={handlePlay}
+        onToggleSave={toggleSavedVideo}
+      />
+    ),
+    [handlePlay, savedSet, toggleSavedVideo],
+  );
+
+  const header = (
+    <View style={styles.header}>
+      {/* Top Bar: Title + API Key Pill */}
+      <View style={styles.titleRow}>
+        <Text style={styles.pageTitle}>YouTube Search</Text>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Configure YouTube API key"
+          onPress={() => setShowKeyEditor((v) => !v)}
+          style={[
+            styles.keyPill,
+            configured && status !== 'Invalid' ? styles.keyPillReady : styles.keyPillMissing,
+          ]}
+        >
+          <KeyRound
+            size={12.5}
+            color={configured && status !== 'Invalid' ? ink.live : ink.amber}
+            strokeWidth={2}
+          />
+          <Text
+            style={[
+              styles.keyPillText,
+              { color: configured && status !== 'Invalid' ? ink.live : ink.amber },
+            ]}
+          >
+            {configured
+              ? status === 'Invalid'
+                ? 'Key Invalid'
+                : 'API Ready'
+              : 'Set API Key'}
+          </Text>
+        </PressableFeedback>
+      </View>
+
+      {/* Collapsible API Key Editor */}
+      {(showKeyEditor || !configured) && (
+        <View style={styles.keyCard}>
+          <Text style={styles.keyHint}>
+            Paste your YouTube Data API v3 key (stored securely on this device).
+          </Text>
+          <View style={styles.keyRow}>
+            <Input
+              aria-label="YouTube API Key"
+              value={keyInput}
+              onChangeText={setKeyInput}
+              placeholder={configured ? 'Enter new key to replace...' : 'AIza...'}
+              placeholderTextColor={ink.quiet}
+              autoCapitalize="none"
+              autoCorrect={false}
+              secureTextEntry
+              style={styles.keyInput}
+            />
+            <Action title="Save" primary onPress={() => void handleSaveKey()} />
+            {configured && <Action title="Clear" onPress={() => void handleClearKey()} />}
+          </View>
+        </View>
+      )}
+
+      {/* Unified Search Bar + Filter Toggle */}
+      <View style={styles.searchRow}>
+        <View style={styles.searchBox}>
+          <Search size={16} color={ink.quiet} strokeWidth={1.9} />
+          <Input
+            aria-label="Search YouTube videos"
+            value={query}
+            onChangeText={(text) => {
+              setUserEdited(true);
+              setQuery(text);
+            }}
+            placeholder="Search space videos, missions, channels..."
+            placeholderTextColor={ink.quiet}
+            returnKeyType="search"
+            onSubmitEditing={() => void runSearch()}
+            style={styles.searchInput}
+          />
+          {!!query && (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Clear search query"
+              onPress={() => {
+                setUserEdited(true);
+                setQuery('');
+              }}
+              hitSlop={8}
+            >
+              <X size={15} color={ink.quiet} strokeWidth={2} />
+            </PressableFeedback>
+          )}
+        </View>
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Search filters"
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => {});
+            setShowFilters((v) => !v);
+          }}
+          style={[
+            styles.filterBtn,
+            (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
+          ]}
+        >
+          <SlidersHorizontal
+            size={16}
+            color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
+            strokeWidth={1.9}
+          />
+          {activeFilterCount > 0 && (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+            </View>
+          )}
+        </PressableFeedback>
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Run search"
+          onPress={() => void runSearch()}
+          isDisabled={searching || !query.trim()}
+          style={[styles.goBtn, (!query.trim() || searching) && { opacity: 0.5 }]}
+        >
+          {searching ? (
+            <Spinner size="sm" color={ink.black} />
+          ) : (
+            <Search size={16} color={ink.black} strokeWidth={2.2} />
+          )}
+        </PressableFeedback>
+      </View>
+
+      {/* Expandable Filter Panel */}
+      {showFilters && (
+        <View style={styles.filterPanel}>
+          <Choices
+            label="Sort"
+            choices={ORDER_CHOICES}
+            value={options.order}
+            onChange={(val) => handleSelectFilter('order', val)}
+            scrollable
+          />
+          <Choices
+            label="Published"
+            choices={DAY_CHOICES}
+            value={options.days}
+            onChange={(val) => handleSelectFilter('days', val)}
+            scrollable
+          />
+          <Choices
+            label="Length"
+            choices={DURATION_CHOICES}
+            value={options.duration}
+            onChange={(val) => handleSelectFilter('duration', val)}
+            scrollable
+          />
+        </View>
+      )}
+
+      {/* Compact Horizontal Discovery Strip (Pinned + Recent or Starters) */}
+      {(savedSearches.length > 0 || searchHistory.length > 0 || !searchedOnce) && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.quickRail}
+        >
+          {savedSearches.map((p) => (
+            <View key={p.id} style={styles.pinnedChip}>
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={() => handleQuickQuery(p.query, p.options)}
+                style={styles.pinnedChipMain}
+              >
+                <Pin size={11} color={ink.accent} strokeWidth={2} />
+                <Text numberOfLines={1} style={styles.pinnedChipText}>
+                  {p.query}
+                </Text>
+              </PressableFeedback>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Unpin ${p.query}`}
+                onPress={() => removeSavedSearch(p.id)}
+                hitSlop={6}
+              >
+                <X size={12} color={ink.quiet} strokeWidth={2} />
+              </PressableFeedback>
+            </View>
+          ))}
+
+          {searchHistory.slice(0, 6).map((q) => (
+            <PressableFeedback
+              key={`recent:${q}`}
+              accessibilityRole="button"
+              onPress={() => handleQuickQuery(q)}
+              style={styles.recentChip}
+            >
+              <Clock size={11} color={ink.quiet} strokeWidth={1.9} />
+              <Text numberOfLines={1} style={styles.recentChipText}>
+                {q}
+              </Text>
+            </PressableFeedback>
+          ))}
+
+          {savedSearches.length === 0 &&
+            searchHistory.length === 0 &&
+            STARTER_QUERIES.map((q) => (
+              <PressableFeedback
+                key={`starter:${q}`}
+                accessibilityRole="button"
+                onPress={() => handleQuickQuery(q)}
+                style={styles.recentChip}
+              >
+                <Text numberOfLines={1} style={styles.recentChipText}>
+                  {q}
+                </Text>
+              </PressableFeedback>
+            ))}
+        </ScrollView>
+      )}
+
+      {!!error && <ErrorText>{error}</ErrorText>}
+
+      {/* Results Summary Strip */}
+      {items.length > 0 && (
+        <View style={styles.resultsBar}>
+          <Text style={ui.small}>
+            {items.length} {items.length === 1 ? 'video' : 'videos'}
+            {todayQuotaUsed > 0
+              ? ` · ${todayQuotaUsed.toLocaleString()}/${DAILY_YOUTUBE_QUOTA_LIMIT.toLocaleString()} quota`
+              : ''}
+          </Text>
+          {!!query.trim() && (
+            <PressableFeedback
+              accessibilityRole="button"
+              onPress={handleTogglePin}
+              style={[styles.pinAction, matchedPinned && styles.pinActionActive]}
+            >
+              <Pin
+                size={12}
+                color={matchedPinned ? ink.accent : ink.secondary}
+                strokeWidth={2}
+              />
+              <Text style={[styles.pinActionText, matchedPinned && { color: ink.accent }]}>
+                {matchedPinned ? 'Pinned' : 'Pin query'}
+              </Text>
+            </PressableFeedback>
+          )}
+        </View>
+      )}
+    </View>
+  );
 
   return (
-    <SafeAreaView style={ui.root} edges={['top', 'left', 'right']}>
+    <Screen className="bg-black">
       <CosmicBackdrop />
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-        style={{ flex: 1 }}
-      >
-        <FlatList
-          ref={listRef}
-          data={items}
-          keyExtractor={(item) => item.id}
-          contentContainerStyle={ui.frame}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
-          renderItem={({ item }) => (
-            <VideoCard
-              video={item}
-              onPlay={() => setPlaying(item)}
-              saved={savedIds.has(item.id)}
-              onToggleSave={() => toggleSavedVideo(item)}
-            />
-          )}
-          ListHeaderComponent={
-            <>
-              <DeskHeader
-                title="YouTube Search"
-                right={
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                    {configured && (
-                      <View
-                        style={[
-                          styles.quotaBadge,
-                          quotaPct >= 80 ? styles.quotaBadgeHigh : null,
-                        ]}
-                      >
-                        <Gauge
-                          size={12}
-                          color={quotaPct >= 80 ? ink.amber : ink.accent}
-                          strokeWidth={2}
-                        />
-                        <Text
-                          style={[
-                            styles.quotaText,
-                            quotaPct >= 80 ? { color: ink.amber } : null,
-                          ]}
-                        >
-                          {quotaPct}%
-                        </Text>
-                      </View>
-                    )}
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => router.navigate('/library')}
-                      style={[styles.apiBadge, configured ? styles.apiBadgeLive : null]}
-                    >
-                      <View
-                        style={[
-                          styles.apiDot,
-                          { backgroundColor: configured ? ink.live : ink.amber },
-                        ]}
-                      />
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.apiBadgeText, configured ? styles.apiBadgeTextLive : null]}
-                      >
-                        {checking ? 'Checking' : configured ? 'API Ready' : 'Add Key'}
-                      </Text>
-                    </PressableFeedback>
-                  </View>
-                }
-              />
-              <SearchBar
-                value={query}
-                onChange={(nextQuery) => {
-                  userInteracted.current = true;
-                  setQuery(nextQuery);
-                }}
-                placeholder="Search YouTube videos"
-                submit={() => void run()}
-                submitBusy={busy}
-                showSubmitButton={configured && query.trim().length > 0}
-                filters={() => setFilters((v) => !v)}
-                expanded={filters}
-                hasActiveFilters={activeFilters.length > 0}
-              />
-              {activeFilters.length > 0 && !filters && (
-                <View style={[ui.wrap, { marginBottom: 10 }]}>
-                  {activeFilters.map((label) => (
-                    <View key={label} style={[ui.chip, ui.chipActive]}>
-                      <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
-                        {label}
-                      </Text>
-                    </View>
-                  ))}
-                  <Action title="Reset" onPress={() => setOptions(defaultOptions)} />
-                </View>
-              )}
-              {filters && (
-                <View style={[ui.panel, { marginBottom: 12 }]}>
-                  <Choices
-                    label="Sort by"
-                    choices={orders}
-                    value={options.order}
-                    onChange={(v) => set('order', v)}
-                  />
-                  <Choices
-                    label="Duration"
-                    choices={durations}
-                    value={options.duration}
-                    onChange={(v) => set('duration', v)}
-                  />
-                  <Choices
-                    label="Published"
-                    choices={dates}
-                    value={options.days}
-                    onChange={(v) => set('days', v)}
-                  />
-                  <Choices
-                    label="Results per page"
-                    choices={[10, 15, 25, 50].map((value) => ({ value, label: String(value) }))}
-                    value={options.count}
-                    onChange={(v) => set('count', v)}
-                  />
-                </View>
-              )}
-              {!!query.trim() && (
-                <View style={ui.wrap}>
-                  <Action
-                    title="Pin search"
-                    onPress={() => saveSearch(query, options)}
-                    icon={<Pin color={ink.accent} size={14} strokeWidth={1.85} />}
-                  />
-                </View>
-              )}
-
-              {savedSearches.length > 0 && (
-                <View style={styles.historyBlock}>
-                  <View style={styles.historyHeader}>
-                    <Bookmark size={13} color={ink.accent} strokeWidth={1.8} />
-                    <Text style={ui.small}>Pinned searches</Text>
-                  </View>
-                  <View style={ui.wrap}>
-                    {savedSearches.map((saved) => (
-                      <View key={saved.id} style={[ui.chip, ui.chipActive, styles.chipWithRemove]}>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() =>
-                            void run(false, { query: saved.query, options: saved.options })
-                          }
-                        >
-                          <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
-                            {saved.query}
-                          </Text>
-                        </PressableFeedback>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove pinned search ${saved.query}`}
-                          onPress={() => removeSavedSearch(saved.id)}
-                          hitSlop={6}
-                        >
-                          <X size={12} color={ink.accent} strokeWidth={2} />
-                        </PressableFeedback>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              )}
-
-              {searchHistory.length > 0 && (
-                <View style={styles.historyBlock}>
-                  <View style={styles.historyHeaderRow}>
-                    <View style={styles.historyHeader}>
-                      <Clock size={13} color={ink.quiet} strokeWidth={1.8} />
-                      <Text style={ui.small}>Recent</Text>
-                    </View>
-                    <PressableFeedback accessibilityRole="button" onPress={clearSearchHistory}>
-                      <Text style={styles.clearLink}>Clear</Text>
-                    </PressableFeedback>
-                  </View>
-                  <View style={ui.wrap}>
-                    {searchHistory.map((term) => (
-                      <View key={term} style={[ui.chip, styles.chipWithRemove]}>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void run(false, { query: term })}
-                        >
-                          <Text numberOfLines={1} style={ui.chipText}>
-                            {term}
-                          </Text>
-                        </PressableFeedback>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${term} from history`}
-                          onPress={() => removeSearchHistory(term)}
-                          hitSlop={6}
-                        >
-                          <X size={12} color={ink.quiet} strokeWidth={2} />
-                        </PressableFeedback>
-                      </View>
-                    ))}
-                  </View>
-                </View>
-              )}
-
-              {!!error && (items.length > 0 || !configured) && (
-                <View style={{ marginTop: 14 }}>
-                  <ErrorText>{error}</ErrorText>
-                </View>
-              )}
-              {items.length > 0 && (
-                <Text style={[ui.heading, { marginTop: 22, marginBottom: 12 }]}>
-                  {items.length === 1 ? '1 video' : `${items.length} videos`}
-                </Text>
-              )}
-            </>
-          }
-          ListEmptyComponent={
-            <View style={{ marginTop: 18 }}>
-              {busy || checking ? (
-                <View style={{ gap: 12 }}>
-                  <Skeleton className="h-44 w-full rounded-3xl" />
-                  <Skeleton className="h-5 w-4/5 rounded-md" />
-                </View>
-              ) : !configured ? (
-                <Empty
-                  text="Add your YouTube Data API key to search public videos."
-                  action="Open Library"
-                  onPress={() => router.navigate('/library')}
-                />
-              ) : searched ? (
-                <Empty
-                  text="No videos matched your search."
-                  action="Clear search"
-                  onPress={() => {
-                    setQuery('');
-                    setSearched(false);
-                    setNext(undefined);
-                    setItems([]);
-                    setOptions(defaultOptions);
-                    setLastSearch(null);
-                  }}
-                />
-              ) : error ? (
-                <Empty
-                  text={error}
-                  action={query.trim() ? 'Retry' : undefined}
-                  onPress={query.trim() ? () => void run() : undefined}
-                  error
-                />
-              ) : (
-                <Empty text="Find public videos on YouTube." />
-              )}
+      <FlatList
+        data={items}
+        keyExtractor={(item) => item.id}
+        renderItem={renderVideo}
+        ListHeaderComponent={header}
+        contentContainerStyle={[
+          styles.list,
+          { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+        ]}
+        ItemSeparatorComponent={ListGap}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        ListEmptyComponent={
+          !searching ? (
+            <View style={styles.emptyBox}>
+              <Search size={24} color={ink.quiet} strokeWidth={1.6} />
+              <Text style={styles.emptyText}>
+                {searchedOnce
+                  ? 'No videos matched that search.'
+                  : 'Search public YouTube videos and tap any thumbnail to watch in Cinema mode.'}
+              </Text>
             </View>
-          }
-          ListFooterComponent={
-            next ? (
-              <View style={{ marginTop: 14 }}>
-                <Action title="Load more" onPress={() => void run(true)} busy={busy} />
-              </View>
-            ) : undefined
-          }
-        />
-      </KeyboardAvoidingView>
+          ) : undefined
+        }
+        ListFooterComponent={
+          nextPage ? (
+            <View style={styles.footerWrap}>
+              <Action
+                title={loadingMore ? 'Loading...' : 'Load more videos'}
+                busy={loadingMore}
+                onPress={() => void runSearch(query, options, nextPage)}
+              />
+            </View>
+          ) : undefined
+        }
+      />
+
       <VideoPlayerModal
         video={playing}
         queue={items}
         onSelect={setPlaying}
         onClose={() => setPlaying(null)}
-        saved={playing ? savedIds.has(playing.id) : false}
+        saved={playing ? savedSet.has(playing.id) : false}
         onToggleSave={toggleSavedVideo}
       />
-    </SafeAreaView>
+    </Screen>
   );
 }
 
+function ListGap() {
+  return <View style={{ height: 14 }} />;
+}
+
 const styles = StyleSheet.create({
-  quotaBadge: {
+  list: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+  },
+  header: {
+    gap: 11,
+    marginBottom: 14,
+  },
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    height: 32,
-    paddingHorizontal: 9,
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  pageTitle: {
+    color: ink.text,
+    fontSize: 22,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  keyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  keyPillReady: {
+    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    borderColor: 'rgba(16, 185, 129, 0.3)',
+  },
+  keyPillMissing: {
+    backgroundColor: ink.amberSoft,
+    borderColor: ink.amberBorder,
+  },
+  keyPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  keyCard: {
+    backgroundColor: ink.panel,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: ink.line,
+    padding: 12,
+    gap: 9,
+  },
+  keyHint: {
+    color: ink.secondary,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  keyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  keyInput: {
+    flex: 1,
+    minHeight: 38,
+    paddingHorizontal: 11,
+    borderRadius: 11,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    color: ink.text,
+    fontSize: 13,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    height: 44,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
+  searchInput: {
+    flex: 1,
+    height: 42,
+    color: ink.text,
+    fontSize: 14,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    paddingHorizontal: 0,
+  },
+  filterBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+    position: 'relative',
+  },
+  filterBtnActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
+  filterBadge: {
+    position: 'absolute',
+    top: 5,
+    right: 5,
+    minWidth: 15,
+    height: 15,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.accent,
+    paddingHorizontal: 3,
+  },
+  filterBadgeText: {
+    color: ink.black,
+    fontSize: 9.5,
+    fontWeight: '800',
+  },
+  goBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.accent,
+  },
+  filterPanel: {
+    backgroundColor: ink.panel,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: ink.line,
+    padding: 12,
+    gap: 10,
+  },
+  quickRail: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingRight: 8,
+  },
+  pinnedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: 10,
+    paddingRight: 8,
+    height: 31,
     borderRadius: 999,
     backgroundColor: ink.accentSoft,
     borderWidth: 1,
     borderColor: ink.accentBorder,
   },
-  quotaBadgeHigh: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
-  },
-  quotaText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ink.accent,
-    fontVariant: ['tabular-nums'],
-  },
-  apiBadge: {
+  pinnedChipMain: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    height: 32,
-    paddingHorizontal: 11,
-    borderRadius: 999,
-    backgroundColor: ink.amberSoft,
-    borderWidth: 1,
-    borderColor: ink.amberBorder,
+    gap: 5,
   },
-  apiBadgeLive: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
-  },
-  apiDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 999,
-  },
-  apiBadgeText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: ink.amber,
-  },
-  apiBadgeTextLive: {
-    color: ink.live,
-  },
-  historyBlock: {
-    marginTop: 14,
-    gap: 8,
-  },
-  historyHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  historyHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  clearLink: {
+  pinnedChipText: {
     color: ink.accent,
     fontSize: 12,
     fontWeight: '600',
+    maxWidth: 150,
   },
-  chipWithRemove: {
+  recentChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    paddingHorizontal: 10,
+    height: 31,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  recentChipText: {
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '500',
+    maxWidth: 150,
+  },
+  resultsBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 2,
+  },
+  pinAction: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  pinActionActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
+  pinActionText: {
+    color: ink.secondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  emptyBox: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingVertical: 48,
+    paddingHorizontal: 24,
+  },
+  emptyText: {
+    color: ink.secondary,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  footerWrap: {
+    alignItems: 'center',
+    paddingTop: 16,
+    paddingBottom: 6,
   },
 });

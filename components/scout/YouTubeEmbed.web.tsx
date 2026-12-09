@@ -1,8 +1,7 @@
 import { StyleSheet, View } from 'react-native';
-import { ink } from '@/lib/scout/theme';
 import type { YouTubeEmbedProps } from './YouTubeEmbed';
 
-export type { PlayerCommand, PlayerMode, YouTubeEmbedProps } from './YouTubeEmbed';
+export type { PlayerCommand, VideoFitMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
 export function YouTubeEmbed({
   videoId,
@@ -32,7 +31,7 @@ export function YouTubeEmbed({
           width: '100%',
           height: '100%',
           border: 'none',
-          backgroundColor: ink.black,
+          backgroundColor: '#000000',
         }}
       />
     </View>
@@ -42,6 +41,6 @@ export function YouTubeEmbed({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: ink.black,
+    backgroundColor: '#000000',
   },
 });

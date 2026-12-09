@@ -1,4 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native';
 import {
@@ -10,13 +11,11 @@ import {
   Image as ImageIcon,
   Languages,
   Play,
-  Tag,
   TrendingUp,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform, StyleSheet, Text, View } from 'react-native';
-import { AnnotationEditor } from '@/components/scout/AnnotationEditor';
-import { Action, ErrorText, IconAction, openLink, ui } from '@/components/scout/DeskUI';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import {
@@ -33,69 +32,60 @@ import {
 import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
 
+const EMPTY_NOTES: never[] = [];
+
 export function VideoCard({
   video,
-  onPlay,
   saved,
+  onPlay,
   onToggleSave,
 }: {
   video: Video;
-  onPlay: () => void;
-  saved?: boolean;
-  onToggleSave?: () => void;
+  saved: boolean;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
 }) {
-  const [error, setError] = useState('');
-  const [copiedBrief, setCopiedBrief] = useState(false);
-  const [noteOpen, setNoteOpen] = useState(false);
-  const [thumbOpen, setThumbOpen] = useState(false);
-  const [projectOpen, setProjectOpen] = useState(false);
+  const [linkError, setLinkError] = useState('');
   const [bilingual, setBilingual] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [translation, setTranslation] = useState<TranslatedVideo | undefined>(undefined);
-
+  const [translateError, setTranslateError] = useState('');
+  const [thumbOpen, setThumbOpen] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const annotation = useResearch((s) => s.annotations[`video:${video.id}`]);
-  const noteCount = useResearch((s) => s.timestampNotes[video.id]?.length ?? 0);
+
+  const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
   const velocity = useMemo(() => computeViewVelocity(video), [video]);
-  const hdThumbUri = useMemo(
-    () => youtubeThumbnails(video.id)[0]?.uri ?? video.image ?? '',
-    [video.id, video.image],
-  );
+  const thumbGallery = useMemo(() => {
+    const urls = youtubeThumbnails(video.id).map((t) => t.uri);
+    if (video.image && !urls.includes(video.image)) urls.push(video.image);
+    return urls;
+  }, [video.id, video.image]);
+  const hdThumbUri = thumbGallery[0] ?? '';
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     let active = true;
     void cachedVideoTranslation(video).then((cached) => {
-      if (active && cached) setTranslation(cached);
+      if (active) setTranslation(cached);
     });
     return () => {
       active = false;
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
     };
   }, [video]);
 
-  const handleOpenExternal = () => {
-    setError('');
-    void launchYouTube(video.id, openLink, Platform.OS !== 'web').catch((err: unknown) => {
-      setError(err instanceof Error ? err.message : 'Could not open YouTube.');
-    });
-  };
-
-  const handleCopyBrief = () => {
-    void Clipboard.setStringAsync(formatVideoBrief(video))
-      .then(() => {
-        setCopiedBrief(true);
-        if (copiedTimer.current) clearTimeout(copiedTimer.current);
-        copiedTimer.current = setTimeout(() => setCopiedBrief(false), 1600);
-      })
-      .catch(() => setError('Could not copy to clipboard.'));
-  };
-
-  const handleToggleBilingual = async () => {
+  const handleToggleBilingual = useCallback(async () => {
     if (bilingual) {
       setBilingual(false);
       return;
     }
-    setError('');
+    setTranslateError('');
     if (translation) {
       setBilingual(true);
       return;
@@ -106,186 +96,192 @@ export function VideoCard({
       setTranslation(next);
       setBilingual(true);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not translate this video.');
+      setTranslateError(err instanceof Error ? err.message : 'Could not translate this video.');
     } finally {
       setTranslating(false);
     }
-  };
+  }, [bilingual, translation, video]);
+
+  const handleOpenExternal = useCallback(() => {
+    setLinkError('');
+    void launchYouTube(video.id, openLink, Platform.OS !== 'web').catch((err: unknown) => {
+      setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
+    });
+  }, [video.id]);
+
+  const handleCopyBrief = useCallback(async () => {
+    try {
+      await Clipboard.setStringAsync(formatVideoBrief(video, notes));
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      setCopiedBrief(true);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => setCopiedBrief(false), 1600);
+    } catch {
+      setLinkError('Could not copy brief.');
+    }
+  }, [notes, video]);
 
   return (
     <View style={styles.card}>
-      {video.image ? (
+      {/* Tapping anywhere on the thumbnail plays the video directly (no redundant Play button) */}
+      <View style={styles.thumbWrap}>
         <PressableFeedback
-          onPress={onPlay}
+          onPress={() => onPlay(video)}
           accessibilityRole="button"
           accessibilityLabel={`Play ${video.title}`}
-          style={styles.thumbBox}
+          style={styles.thumbPress}
         >
-          <Image
-            source={{ uri: video.image }}
-            cachePolicy="memory-disk"
-            recyclingKey={video.image}
-            contentFit="cover"
-            style={styles.thumb}
-          />
-          <View pointerEvents="none" style={styles.playPill}>
-            <Play size={14} color={ink.black} fill={ink.black} strokeWidth={2} />
-            <Text style={styles.playPillText}>Play</Text>
+          {video.image ? (
+            <Image
+              source={{ uri: video.image }}
+              contentFit="cover"
+              transition={150}
+              style={styles.thumbImage}
+            />
+          ) : (
+            <View style={[styles.thumbImage, styles.thumbFallback]}>
+              <Play size={22} color={ink.accent} strokeWidth={1.8} />
+            </View>
+          )}
+        </PressableFeedback>
+
+        {!!hdThumbUri && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Inspect HD thumbnail"
+            onPress={() => setThumbOpen(true)}
+            style={styles.hdThumbBtn}
+          >
+            <ImageIcon size={13} color={ink.text} strokeWidth={2} />
+          </PressableFeedback>
+        )}
+
+        {velocity && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.velocityOverlay,
+              velocity.trending ? styles.velocityTrending : styles.velocityNormal,
+            ]}
+          >
+            <TrendingUp
+              size={10.5}
+              color={velocity.trending ? ink.amber : ink.accent}
+              strokeWidth={2.2}
+            />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.velocityText,
+                { color: velocity.trending ? ink.amber : ink.accent },
+              ]}
+            >
+              {velocity.label}
+            </Text>
           </View>
-          {video.duration && (
-            <Text numberOfLines={1} style={styles.duration}>
+        )}
+
+        {!!video.duration && (
+          <View pointerEvents="none" style={styles.durationBadge}>
+            <Text numberOfLines={1} style={styles.durationText}>
               {video.duration}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.body}>
+        <PressableFeedback
+          onPress={() => onPlay(video)}
+          accessibilityRole="button"
+          accessibilityLabel={`Play ${video.title}`}
+          style={styles.titleBlock}
+        >
+          <Text numberOfLines={2} style={styles.title}>
+            {video.title}
+          </Text>
+          {bilingual && !!translation?.title && (
+            <Text numberOfLines={2} style={[styles.title, styles.faText]}>
+              {translation.title}
             </Text>
           )}
         </PressableFeedback>
-      ) : null}
 
-      <View style={styles.body}>
         <View style={styles.metaRow}>
-          <Text style={styles.channel} numberOfLines={1}>
+          <Text numberOfLines={1} style={styles.channel}>
             {video.channel}
           </Text>
-          {video.date && <Text style={ui.small}>· {video.date}</Text>}
-          {velocity && (
-            <View
-              style={[
-                styles.velocityBadge,
-                velocity.trending ? styles.velocityTrending : null,
-              ]}
-            >
-              <TrendingUp
-                size={11}
-                color={velocity.trending ? ink.amber : ink.accent}
-                strokeWidth={2}
-              />
-              <Text
-                style={[
-                  styles.velocityText,
-                  velocity.trending ? { color: ink.amber } : null,
-                ]}
-              >
-                {velocity.label}
-              </Text>
-            </View>
-          )}
-          {annotation?.tag && (
-            <View style={styles.tagBadge}>
-              <Text style={styles.tagBadgeText}>{annotation.tag}</Text>
-            </View>
-          )}
-          {noteCount > 0 && (
-            <View style={styles.noteCountBadge}>
-              <Text style={styles.noteCountText}>
-                {noteCount === 1 ? '1 cue' : `${noteCount} cues`}
-              </Text>
-            </View>
-          )}
+          {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
+          {video.stats.slice(0, 2).map((stat) => (
+            <Text key={stat.label} style={ui.small}>
+              · {stat.count} {stat.label}
+            </Text>
+          ))}
         </View>
 
-        <Text style={styles.title}>{video.title}</Text>
-        {bilingual && translation?.title && (
-          <Text style={[styles.title, styles.faText]}>{translation.title}</Text>
+        {bilingual && !!translation?.description && (
+          <Text numberOfLines={2} style={[ui.small, styles.faText]}>
+            {translation.description}
+          </Text>
         )}
 
-        {!!annotation?.note && (
-          <View style={styles.notePreview}>
-            <Text numberOfLines={2} style={styles.notePreviewText}>
-              {annotation.note}
-            </Text>
-          </View>
-        )}
-
-        {video.stats.length > 0 && (
-          <View style={styles.statsRow}>
-            {video.stats.map((stat) => (
-              <View key={stat.label} style={styles.statPill}>
-                <Text style={styles.statCount}>{stat.count}</Text>
-                <Text style={styles.statLabel}>{stat.label}</Text>
-              </View>
-            ))}
-          </View>
-        )}
-
-        <View style={styles.actionsRow}>
-          <Action
-            title="Watch"
-            primary
-            onPress={onPlay}
-            icon={<Play color={ink.black} fill={ink.black} size={13} strokeWidth={2} />}
-          />
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.actions}
+        >
           <Action
             title={bilingual ? 'EN + FA' : 'Bilingual'}
             active={bilingual}
             busy={translating}
             onPress={() => void handleToggleBilingual()}
-            icon={<Languages color={ink.accent} size={14} strokeWidth={1.85} />}
+            icon={<Languages size={13} color={ink.accent} strokeWidth={1.85} />}
           />
-          {onToggleSave && (
-            <IconAction
-              label={saved ? 'Remove saved video' : 'Save video'}
-              active={saved}
-              onPress={onToggleSave}
-              icon={
-                <Bookmark
-                  size={15}
-                  color={saved ? ink.accent : ink.secondary}
-                  fill={saved ? ink.accent : 'transparent'}
-                  strokeWidth={1.85}
-                />
-              }
-            />
-          )}
-          <IconAction
-            label="Add to project"
-            onPress={() => setProjectOpen(true)}
-            icon={<FolderPlus size={15} color={ink.nebula} strokeWidth={1.85} />}
-          />
-          <IconAction
-            label="Tag and note"
-            active={Boolean(annotation?.tag || annotation?.note)}
-            onPress={() => setNoteOpen((v) => !v)}
+          <Action
+            title={saved ? 'Saved' : 'Save'}
+            primary={saved}
+            onPress={() => onToggleSave(video)}
             icon={
-              <Tag
-                size={15}
-                color={annotation?.tag || annotation?.note ? ink.accent : ink.secondary}
+              <Bookmark
+                size={13}
+                color={saved ? ink.black : ink.accent}
+                fill={saved ? ink.black : 'transparent'}
                 strokeWidth={1.85}
               />
             }
           />
-          {!!hdThumbUri && (
-            <IconAction
-              label="Inspect HD thumbnail"
-              onPress={() => setThumbOpen(true)}
-              icon={<ImageIcon size={15} color={ink.secondary} strokeWidth={1.85} />}
-            />
-          )}
-          <IconAction
-            label="Copy research brief"
-            active={copiedBrief}
-            onPress={handleCopyBrief}
+          <Action
+            title="Project"
+            onPress={() => setProjectOpen(true)}
+            icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+          />
+          <Action
+            title={copiedBrief ? 'Copied' : 'Brief'}
+            onPress={() => void handleCopyBrief()}
             icon={
               copiedBrief ? (
-                <Check size={15} color={ink.live} strokeWidth={2.2} />
+                <Check size={13} color={ink.live} strokeWidth={2.2} />
               ) : (
-                <FileText size={15} color={ink.secondary} strokeWidth={1.85} />
+                <FileText size={13} color={ink.secondary} strokeWidth={1.8} />
               )
             }
           />
-          <IconAction
-            label="Open in YouTube"
+          <Action
+            title="YouTube"
             onPress={handleOpenExternal}
-            icon={<ArrowUpRight size={15} color={ink.secondary} strokeWidth={1.85} />}
+            icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.8} />}
           />
-        </View>
+        </ScrollView>
 
-        {noteOpen && <AnnotationEditor itemKey={`video:${video.id}`} />}
-        {!!error && <ErrorText>{error}</ErrorText>}
+        {!!translateError && <ErrorText>{translateError}</ErrorText>}
+        {!!linkError && <ErrorText>{linkError}</ErrorText>}
       </View>
 
       {!!hdThumbUri && (
         <StoryPhotoViewer
           visible={thumbOpen}
           uri={hdThumbUri}
+          uris={thumbGallery}
           title={video.title}
           credit={video.channel}
           onClose={() => setThumbOpen(false)}
@@ -305,174 +301,119 @@ export function VideoCard({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 22,
+    backgroundColor: ink.panel,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: ink.line,
-    backgroundColor: ink.panel,
     overflow: 'hidden',
   },
-  thumbBox: {
-    position: 'relative',
+  thumbWrap: {
     width: '100%',
-    height: 188,
+    aspectRatio: 16 / 9,
     backgroundColor: ink.raised,
+    position: 'relative',
   },
-  thumb: {
+  thumbPress: {
     width: '100%',
     height: '100%',
   },
-  playPill: {
+  thumbImage: {
+    width: '100%',
+    height: '100%',
+  },
+  thumbFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: ink.raised,
+  },
+  hdThumbBtn: {
     position: 'absolute',
-    left: 12,
-    bottom: 12,
+    top: 9,
+    left: 9,
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(6, 9, 17, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  velocityOverlay: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: ink.accent,
-  },
-  playPillText: {
-    color: ink.black,
-    fontSize: 12,
-    fontWeight: '800',
-  },
-  duration: {
-    position: 'absolute',
-    right: 10,
-    bottom: 10,
-    backgroundColor: 'rgba(6, 9, 17, 0.88)',
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
-    borderRadius: 8,
+    gap: 4,
     paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  velocityTrending: {
+    backgroundColor: 'rgba(28, 20, 8, 0.85)',
+    borderColor: ink.amberBorder,
+  },
+  velocityNormal: {
+    backgroundColor: 'rgba(7, 17, 29, 0.84)',
+    borderColor: ink.accentBorder,
+  },
+  velocityText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  durationBadge: {
+    position: 'absolute',
+    right: 9,
+    bottom: 9,
+    paddingHorizontal: 7,
     paddingVertical: 3,
+    borderRadius: 7,
+    backgroundColor: 'rgba(6, 9, 17, 0.86)',
+  },
+  durationText: {
     color: ink.text,
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   body: {
-    padding: 16,
-    gap: 10,
+    padding: 13,
+    gap: 8,
+  },
+  titleBlock: {
+    gap: 4,
+  },
+  title: {
+    color: ink.text,
+    fontSize: 15.5,
+    fontWeight: '700',
+    lineHeight: 21.5,
+  },
+  faText: {
+    textAlign: 'right',
+    writingDirection: 'rtl',
+    color: ink.secondary,
   },
   metaRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
   },
   channel: {
     color: ink.accent,
     fontSize: 12.5,
     fontWeight: '700',
-    maxWidth: '55%',
+    flexShrink: 1,
   },
-  velocityBadge: {
+  actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: ink.accentSoft,
-    borderWidth: 1,
-    borderColor: ink.accentBorder,
-  },
-  velocityTrending: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
-  },
-  velocityText: {
-    color: ink.accent,
-    fontSize: 10.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  tagBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: ink.amberSoft,
-    borderWidth: 1,
-    borderColor: ink.amberBorder,
-  },
-  tagBadgeText: {
-    color: ink.amber,
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  noteCountBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderRadius: 999,
-    backgroundColor: ink.nebulaSoft,
-    borderWidth: 1,
-    borderColor: ink.nebulaBorder,
-  },
-  noteCountText: {
-    color: ink.nebula,
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  title: {
-    color: ink.text,
-    fontSize: 16.5,
-    lineHeight: 22.5,
-    fontWeight: '700',
-    letterSpacing: -0.2,
-  },
-  faText: {
-    writingDirection: 'rtl',
-    textAlign: 'right',
-    color: ink.secondary,
-  },
-  notePreview: {
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    borderRadius: 12,
-    backgroundColor: ink.surfaceSoft,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  notePreviewText: {
-    color: ink.secondary,
-    fontSize: 12.5,
-    lineHeight: 18,
-  },
-  statsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
-  },
-  statPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  statCount: {
-    color: ink.text,
-    fontSize: 11.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  statLabel: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  actionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
-    paddingTop: 4,
+    gap: 6,
+    paddingTop: 2,
+    paddingRight: 6,
   },
 });
