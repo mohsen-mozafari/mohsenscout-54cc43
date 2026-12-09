@@ -111,6 +111,20 @@ function activeSourcesForDesk(desk: Desk): { active: Source[]; disabledSet: Set<
   return { active, disabledSet };
 }
 
+function isStory(value: unknown): value is Story {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'title' in value &&
+    typeof value.title === 'string' &&
+    'url' in value &&
+    typeof value.url === 'string' &&
+    'source' in value &&
+    typeof value.source === 'string'
+  );
+}
+
 function snapshotsFromRows(rows: StoredSnapshotRow[]): {
   snapshots: Record<string, Snapshot>;
   updated?: number;
@@ -121,7 +135,7 @@ function snapshotsFromRows(rows: StoredSnapshotRow[]): {
     let stories: Story[] = [];
     try {
       const parsed: unknown = JSON.parse(row.payload);
-      if (Array.isArray(parsed)) stories = parsed as Story[];
+      if (Array.isArray(parsed)) stories = parsed.filter(isStory);
     } catch {
       stories = [];
     }
@@ -468,7 +482,7 @@ type SavedStore = {
   ready: boolean;
   error: string;
   load: () => Promise<void>;
-  toggle: (story: Story) => void;
+  toggle: (story: Story) => Promise<void>;
   has: (id: string) => boolean;
   merge: (incoming: Story[]) => Promise<void>;
   replace: (next: Story[]) => Promise<void>;
@@ -486,7 +500,7 @@ export const useSaved = create<SavedStore>((set, get) => ({
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
-          set({ items: parsed as Story[], ready: true, error: '' });
+          set({ items: parsed.filter(isStory), ready: true, error: '' });
           return;
         }
       }
@@ -496,12 +510,17 @@ export const useSaved = create<SavedStore>((set, get) => ({
     }
   },
 
-  toggle(story) {
-    const items = get().items;
-    const exists = items.some((s) => s.id === story.id);
-    const next = exists ? items.filter((s) => s.id !== story.id) : [story, ...items];
+  async toggle(story) {
+    const previous = get().items;
+    const exists = previous.some((s) => s.id === story.id);
+    const next = exists ? previous.filter((s) => s.id !== story.id) : [story, ...previous];
     set({ items: next });
-    void AsyncStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    try {
+      await AsyncStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    } catch (error) {
+      set({ items: previous });
+      throw error;
+    }
   },
 
   has(id) {

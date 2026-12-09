@@ -26,12 +26,38 @@ const MAX_CRASH_LOGS = 50;
 
 export const storageEngine: 'sqlite' | 'async-storage' = 'async-storage';
 
+function isStoredSnapshotRow(value: unknown): value is StoredSnapshotRow {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'desk' in value &&
+    (value.desk === 'space' || value.desk === 'youtube') &&
+    'source' in value &&
+    typeof value.source === 'string' &&
+    'payload' in value &&
+    typeof value.payload === 'string'
+  );
+}
+
+function isCrashLogEntry(value: unknown): value is CrashLogEntry {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'level' in value &&
+    (value.level === 'error' || value.level === 'warn') &&
+    'message' in value &&
+    typeof value.message === 'string' &&
+    'createdAt' in value &&
+    typeof value.createdAt === 'number'
+  );
+}
+
 export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
   try {
     const raw = await AsyncStorage.getItem(FEED_ROWS_KEY(desk));
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as StoredSnapshotRow[]) : [];
+    return Array.isArray(parsed) ? parsed.filter(isStoredSnapshotRow) : [];
   } catch {
     return [];
   }
@@ -76,7 +102,7 @@ export async function readCrashLogs(limit = MAX_CRASH_LOGS): Promise<CrashLogEnt
     const raw = await AsyncStorage.getItem(CRASH_LOGS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as CrashLogEntry[]).slice(0, limit) : [];
+    return Array.isArray(parsed) ? parsed.filter(isCrashLogEntry).slice(0, limit) : [];
   } catch {
     return [];
   }
