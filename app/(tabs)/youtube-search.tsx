@@ -9,13 +9,13 @@ import {
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { Action, Choices, ErrorText, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
-import { Screen } from '@/components/ui/Screen';
+import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
@@ -540,54 +540,60 @@ export default function YouTubeSearchScreen() {
   );
 
   return (
-    <Screen className="bg-black">
+    <View style={styles.screen}>
       <CosmicBackdrop />
-      <FlatList
-        data={items}
-        keyExtractor={(item) => item.id}
-        renderItem={renderVideo}
-        ListHeaderComponent={header}
-        contentContainerStyle={[
-          styles.list,
-          { paddingBottom: Math.max(insets.bottom, 16) + 92 },
-        ]}
-        ItemSeparatorComponent={ListGap}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-        ListEmptyComponent={
-          !searching ? (
-            <View style={styles.emptyBox}>
-              <Search size={24} color={ink.quiet} strokeWidth={1.6} />
-              <Text style={styles.emptyText}>
-                {searchedOnce
-                  ? 'No videos matched that search.'
-                  : 'Search public YouTube videos and tap any thumbnail to watch in Cinema mode.'}
-              </Text>
-            </View>
-          ) : undefined
-        }
-        ListFooterComponent={
-          nextPage ? (
-            <View style={styles.footerWrap}>
-              <Action
-                title={loadingMore ? 'Loading...' : 'Load more videos'}
-                busy={loadingMore}
-                onPress={() => void runSearch(query, options, nextPage)}
-              />
-            </View>
-          ) : undefined
-        }
-      />
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <FlatList
+          data={items}
+          keyExtractor={(item) => item.id}
+          renderItem={renderVideo}
+          ListHeaderComponent={header}
+          initialNumToRender={5}
+          maxToRenderPerBatch={6}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
+          contentContainerStyle={[
+            styles.list,
+            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+          ]}
+          ItemSeparatorComponent={ListGap}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          ListEmptyComponent={
+            !searching ? (
+              <View style={styles.emptyBox}>
+                <Search size={24} color={ink.quiet} strokeWidth={1.6} />
+                <Text style={styles.emptyText}>
+                  {searchedOnce
+                    ? 'No videos matched that search.'
+                    : 'Search public YouTube videos and tap any thumbnail to watch in Cinema mode.'}
+                </Text>
+              </View>
+            ) : undefined
+          }
+          ListFooterComponent={
+            nextPage ? (
+              <View style={styles.footerWrap}>
+                <Action
+                  title={loadingMore ? 'Loading...' : 'Load more videos'}
+                  busy={loadingMore}
+                  onPress={() => void runSearch(query, options, nextPage)}
+                />
+              </View>
+            ) : undefined
+          }
+        />
 
-      <VideoPlayerModal
-        video={playing}
-        queue={items}
-        onSelect={setPlaying}
-        onClose={() => setPlaying(null)}
-        saved={playing ? savedSet.has(playing.id) : false}
-        onToggleSave={toggleSavedVideo}
-      />
-    </Screen>
+        <VideoPlayerModal
+          video={playing}
+          queue={items}
+          onSelect={setPlaying}
+          onClose={() => setPlaying(null)}
+          saved={playing ? savedSet.has(playing.id) : false}
+          onToggleSave={toggleSavedVideo}
+        />
+      </SafeAreaView>
+    </View>
   );
 }
 
@@ -596,6 +602,13 @@ function ListGap() {
 }
 
 const styles = StyleSheet.create({
+  screen: {
+    flex: 1,
+    backgroundColor: ink.bg,
+  },
+  safeArea: {
+    flex: 1,
+  },
   list: {
     paddingHorizontal: 14,
     paddingTop: 10,

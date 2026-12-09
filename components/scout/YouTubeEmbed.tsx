@@ -14,6 +14,7 @@ export type PlayerCommand =
   | { type: 'toggleCaptions'; key: number }
   | { type: 'setSpeed'; rate: number; key: number }
   | { type: 'setFitMode'; fit: VideoFitMode; key: number }
+  | { type: 'syncLayout'; fullscreen: boolean; key: number }
   | { type: 'openSettings'; key: number };
 
 export type YouTubeEmbedProps = {
@@ -29,6 +30,7 @@ export type YouTubeEmbedProps = {
   onDurationChange?: (seconds: number) => void;
   onPlaybackChange?: (playing: boolean) => void;
   onCaptionsChange?: (enabled: boolean) => void;
+  onCaptionsUnavailable?: () => void;
   onSpeedChange?: (rate: number) => void;
   onVideoDimensions?: (width: number, height: number) => void;
   onRequestFullscreenToggle?: () => void;
@@ -38,14 +40,14 @@ export type YouTubeEmbedProps = {
 /**
  * Dedicated Cinema-mode YouTube engine for m.youtube.com/watch.
  *
- * Key guarantees:
- * - Uses % sizing (never 100vw/100vh) so Android WebView resizes (16:9 <-> 9:16 Shorts <-> Landscape Fullscreen)
- *   stay centered with zero offset or dead margins.
- * - Uses a guarded MutationObserver on <video> inline styles to override YouTube's dynamic pixel offsets.
- * - Guards against YouTube's spurious resize/visibility auto-pause when toggling Shorts or rotating.
- * - Controls captions, speed, seek, and settings via #movie_player API with mobile DOM fallbacks.
- * - Keeps YouTube bottom sheets/dialogs above the player layer so native settings/captions menus work.
- * - Emits passive user_activity events so fullscreen overlays auto-hide cleanly.
+ * Key stability guarantees:
+ * - Relies on pure CSS (!important) for container & video sizing instead of a MutationObserver
+ *   style-fighting loop, preventing Android WebView relayout stalls when exiting fullscreen.
+ * - Uses #movie_player's own playVideo()/pauseVideo() API so internal player state never
+ *   fights the underlying <video> element (which previously caused choppy play-pause loops).
+ * - Handles explicit syncLayout commands after orientation/fullscreen transitions settle.
+ * - Reliable captions control combining #movie_player captions/cc module API + mobile CC button
+ *   + HTML5 textTracks fallback, reporting real state and unavailability back to React Native.
  */
 const CINEMA_ISOLATION_JS = `
 (function() {
@@ -53,18 +55,18 @@ const CINEMA_ISOLATION_JS = `
   window.__scoutCinemaInit = true;
 
   var STYLE_ID = 'scout-cinema-isolation';
+  var FIT_STYLE_ID = 'scout-cinema-fit';
   window.__scoutFitMode = 'contain';
   window.__scoutUserPaused = false;
+  window.__scoutTargetRate = 1;
   window.__scoutLastResizeAt = 0;
-  window.__scoutResizeRetries = 0;
-  window.__scoutEnforcingStyle = false;
 
   var css = [
     'html, body { background: #000 !important; margin: 0 !important; padding: 0 !important; width: 100% !important; height: 100% !important; overflow: hidden !important; -webkit-tap-highlight-color: transparent !important; }',
     'ytm-mobile-topbar-renderer, .mobile-topbar-header, ytm-pivot-bar-renderer, ytm-watch-metadata, ytm-slim-video-metadata-section-renderer, ytm-item-section-renderer, ytm-engagement-panel-section-list-renderer, ytm-comments-entry-point-header-renderer, ytm-related-chip-cloud-renderer, .watch-below-the-player, .ytm-autonav-bar, .open-app-button, .upsell-dialog, ytm-mealbar-promo-renderer, ytm-consent-bump-v2-renderer, #header-bar { display: none !important; }',
     '#player-container-id { position: fixed !important; inset: 0 !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; margin: 0 !important; padding: 0 !important; background: #000 !important; z-index: 100 !important; }',
     '#player, #movie_player, .html5-video-player, .player-size, .html5-video-container { position: relative !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; top: 0 !important; left: 0 !important; margin: 0 !important; padding: 0 !important; background: #000 !important; }',
-    'video.html5-main-video { position: absolute !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; margin: auto !important; transform: none !important; background: #000 !important; }',
+    'video.html5-main-video { position: absolute !important; top: 0 !important; left: 0 !important; right: 0 !important; bottom: 0 !important; width: 100% !important; height: 100% !important; max-width: 100% !important; max-height: 100% !important; margin: auto !important; transform: none !important; background: #000 !important; }',
     'ytm-bottom-sheet-renderer, .bottom-sheet-container, ytm-dialog, .dialog-container, tp-yt-paper-dialog, tp-yt-iron-overlay-backdrop, .ytp-popup, .ytp-settings-menu, .ytm-menu-popup, ytm-menu-renderer, div[role="dialog"], div[role="menu"], .yt-spec-bottom-sheet-layout { z-index: 9999 !important; }'
   ].join('\\n');
 
@@ -76,11 +78,30 @@ const CINEMA_ISOLATION_JS = `
 
   function ensureStyle() {
     var root = document.head || document.documentElement;
-    if (!root || document.getElementById(STYLE_ID)) return;
-    var style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = css;
-    root.appendChild(style);
+    if (!root) return;
+    if (!document.getElementById(STYLE_ID)) {
+      var style = document.createElement('style');
+      style.id = STYLE_ID;
+      style.textContent = css;
+      root.appendChild(style);
+    }
+    ensureFitStyle();
+  }
+
+  function ensureFitStyle() {
+    var root = document.head || document.documentElement;
+    if (!root) return;
+    var el = document.getElementById(FIT_STYLE_ID);
+    if (!el) {
+      el = document.createElement('style');
+      el.id = FIT_STYLE_ID;
+      root.appendChild(el);
+    }
+    var fit = window.__scoutFitMode === 'cover' ? 'cover' : 'contain';
+    var nextRule = 'video.html5-main-video { object-fit: ' + fit + ' !important; }';
+    if (el.textContent !== nextRule) {
+      el.textContent = nextRule;
+    }
   }
 
   function getPlayer() {
@@ -91,32 +112,50 @@ const CINEMA_ISOLATION_JS = `
     return document.querySelector('video.html5-main-video') || document.querySelector('video');
   }
 
-  function enforceVideoLayout(video) {
-    if (!video || window.__scoutEnforcingStyle) return;
-    window.__scoutEnforcingStyle = true;
-    try {
-      video.style.setProperty('position', 'absolute', 'important');
-      video.style.setProperty('top', '0', 'important');
-      video.style.setProperty('left', '0', 'important');
-      video.style.setProperty('right', '0', 'important');
-      video.style.setProperty('bottom', '0', 'important');
-      video.style.setProperty('width', '100%', 'important');
-      video.style.setProperty('height', '100%', 'important');
-      video.style.setProperty('max-width', '100%', 'important');
-      video.style.setProperty('max-height', '100%', 'important');
-      video.style.setProperty('margin', 'auto', 'important');
-      video.style.setProperty('transform', 'none', 'important');
-      video.style.setProperty('object-fit', window.__scoutFitMode || 'contain', 'important');
-    } finally {
-      window.__scoutEnforcingStyle = false;
+  function playViaPlayer() {
+    var player = getPlayer();
+    var video = getVideo();
+    if (player && typeof player.playVideo === 'function') {
+      try {
+        player.playVideo();
+        return;
+      } catch (e) {}
     }
+    if (video && video.paused && !video.ended && video.play) {
+      video.play().catch(function() {});
+    }
+  }
+
+  function pauseViaPlayer() {
+    var player = getPlayer();
+    var video = getVideo();
+    if (player && typeof player.pauseVideo === 'function') {
+      try {
+        player.pauseVideo();
+        return;
+      } catch (e) {}
+    }
+    if (video && !video.paused && video.pause) {
+      video.pause();
+    }
+  }
+
+  function findCCButton() {
+    return document.querySelector(
+      'ytm-closed-captioning-button button, .ytp-subtitles-button, button.captions-icon, button[aria-label*="Captions" i], button[aria-label*="Subtitles" i], button[aria-label*="CC" i], button[aria-label*="زیرنویس"]'
+    );
+  }
+
+  function findSettingsButton() {
+    return document.querySelector(
+      '.ytp-settings-button, ytm-settings-button button, button.player-settings-icon, .player-settings-icon, button[aria-label*="Playback settings" i], button[aria-label*="Settings" i], button[aria-label*="More options" i]'
+    );
   }
 
   ensureStyle();
   document.addEventListener('DOMContentLoaded', ensureStyle);
   window.addEventListener('load', ensureStyle);
 
-  // Passive user activity signal for auto-hiding fullscreen HUD
   var lastActivityAt = 0;
   function notifyActivity() {
     var now = Date.now();
@@ -128,7 +167,6 @@ const CINEMA_ISOLATION_JS = `
   document.addEventListener('touchstart', notifyActivity, { passive: true, capture: true });
   document.addEventListener('pointerdown', notifyActivity, { passive: true, capture: true });
 
-  // Intercept YouTube's fullscreen button & track explicit play/pause clicks
   document.addEventListener('click', function(ev) {
     notifyActivity();
     var target = ev.target;
@@ -157,23 +195,22 @@ const CINEMA_ISOLATION_JS = `
     }
   }, true);
 
-  // Handle container resizes (16:9 <-> 9:16 Shorts <-> Landscape Fullscreen) cleanly without stalling
+  // Debounced single recovery after viewport resize (e.g. rotation / fullscreen exit)
   var resizeTimer = null;
-  window.addEventListener('resize', function() {
+  function scheduleLayoutRecovery() {
     window.__scoutLastResizeAt = Date.now();
-    window.__scoutResizeRetries = 0;
     if (resizeTimer) clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function() {
       try { window.scrollTo(0, 0); } catch (e) {}
+      ensureStyle();
       var video = getVideo();
-      if (video) {
-        enforceVideoLayout(video);
-        if (!window.__scoutUserPaused && video.paused && !video.ended && video.readyState >= 2) {
-          video.play && video.play().catch(function() {});
-        }
+      if (video && !window.__scoutUserPaused && video.paused && !video.ended && video.readyState >= 2) {
+        playViaPlayer();
       }
-    }, 80);
-  });
+    }, 220);
+  }
+
+  window.addEventListener('resize', scheduleLayoutRecovery);
 
   var readySent = false;
   var lastTime = -1;
@@ -204,22 +241,23 @@ const CINEMA_ISOLATION_JS = `
     var player = getPlayer();
     if (player && typeof player.getOption === 'function') {
       try {
-        var track = player.getOption('captions', 'track');
-        if (track && (track.languageCode || track.vss_id || track.displayName)) {
-          return true;
-        }
-        if (track && typeof track === 'object' && Object.keys(track).length === 0) {
-          return false;
+        var modNames = ['captions', 'cc'];
+        for (var m = 0; m < modNames.length; m++) {
+          var track = player.getOption(modNames[m], 'track');
+          if (track && (track.languageCode || track.vss_id || track.displayName)) {
+            return true;
+          }
         }
       } catch (e) {}
     }
-    var ccBtn = document.querySelector(
-      'ytm-closed-captioning-button button, .ytp-subtitles-button, button[aria-label*="Captions" i], button[aria-label*="Subtitles" i], button[aria-label*="زیرنویس"]'
-    );
+    var ccBtn = findCCButton();
     if (ccBtn) {
       var pressed = ccBtn.getAttribute('aria-pressed');
       if (pressed === 'true') return true;
       if (pressed === 'false') return false;
+      if (ccBtn.classList && (ccBtn.classList.contains('ytm-closed-captioning-button-enabled') || ccBtn.classList.contains('active'))) {
+        return true;
+      }
     }
     if (video && video.textTracks) {
       for (var i = 0; i < video.textTracks.length; i++) {
@@ -229,16 +267,16 @@ const CINEMA_ISOLATION_JS = `
     return false;
   }
 
-  function reportTime(video) {
+  function reportTime(video, force) {
     if (!video || !Number.isFinite(video.currentTime)) return;
     var sec = Math.floor(video.currentTime);
-    if (sec !== lastTime) {
+    if (force || sec !== lastTime) {
       lastTime = sec;
       post({ type: 'time', seconds: sec });
     }
     if (Number.isFinite(video.duration) && video.duration > 0) {
       var dur = Math.floor(video.duration);
-      if (dur !== lastDuration) {
+      if (force || dur !== lastDuration) {
         lastDuration = dur;
         post({ type: 'duration', seconds: dur });
       }
@@ -248,26 +286,21 @@ const CINEMA_ISOLATION_JS = `
   function bindVideo(video) {
     if (!video || video.__scoutBound) return;
     video.__scoutBound = true;
-    enforceVideoLayout(video);
+    ensureStyle();
 
-    if (typeof MutationObserver !== 'undefined') {
-      var obs = new MutationObserver(function() {
-        enforceVideoLayout(video);
-      });
-      obs.observe(video, { attributes: true, attributeFilter: ['style', 'class'] });
-    }
-
-    ['loadedmetadata', 'loadeddata', 'canplay', 'playing', 'resize'].forEach(function(evt) {
+    ['loadedmetadata', 'loadeddata', 'canplay', 'playing'].forEach(function(evt) {
       video.addEventListener(evt, function() {
         markReady();
-        enforceVideoLayout(video);
         reportDimensions(video);
-        reportTime(video);
+        reportTime(video, false);
+        if (window.__scoutTargetRate && window.__scoutTargetRate !== 1 && Math.abs(video.playbackRate - window.__scoutTargetRate) > 0.01) {
+          video.playbackRate = window.__scoutTargetRate;
+        }
       });
     });
 
     video.addEventListener('timeupdate', function() {
-      reportTime(video);
+      reportTime(video, false);
     });
 
     video.addEventListener('play', function() {
@@ -280,15 +313,9 @@ const CINEMA_ISOLATION_JS = `
     });
 
     video.addEventListener('pause', function() {
-      // Guard against YouTube's spurious auto-pause right after container resize / Shorts toggle
       var sinceResize = Date.now() - window.__scoutLastResizeAt;
-      if (sinceResize < 1800 && !window.__scoutUserPaused && !video.ended && window.__scoutResizeRetries < 3) {
-        window.__scoutResizeRetries++;
-        setTimeout(function() {
-          if (!window.__scoutUserPaused && video.paused && !video.ended) {
-            video.play && video.play().catch(function() {});
-          }
-        }, 60);
+      if (sinceResize < 900 && !window.__scoutUserPaused && !video.ended) {
+        scheduleLayoutRecovery();
         return;
       }
       if (lastPlaying !== false) {
@@ -299,8 +326,8 @@ const CINEMA_ISOLATION_JS = `
 
     if (!autoplayTried) {
       autoplayTried = true;
-      if (video.paused && video.play) {
-        video.play().catch(function() {});
+      if (video.paused) {
+        playViaPlayer();
       }
     }
   }
@@ -312,58 +339,147 @@ const CINEMA_ISOLATION_JS = `
     }
   }
 
-  function applyCaptionsApi(player, enable) {
+  function pickCaptionTrack(list) {
+    if (!Array.isArray(list) || list.length === 0) return null;
+    for (var i = 0; i < list.length; i++) {
+      var t = list[i];
+      if (t && typeof t.languageCode === 'string' && t.languageCode.toLowerCase().indexOf('en') === 0) {
+        return t;
+      }
+    }
+    return list[0];
+  }
+
+  function trySetCaptionsViaApi(player, enable) {
     if (!player || typeof player.setOption !== 'function') return false;
+    var mods = ['captions', 'cc'];
     try {
       if (!enable) {
-        player.setOption('captions', 'track', {});
-        if (typeof player.unloadModule === 'function') {
-          try { player.unloadModule('captions'); } catch (e) {}
+        for (var i = 0; i < mods.length; i++) {
+          try { player.setOption(mods[i], 'track', {}); } catch (e) {}
         }
         return true;
       }
       if (typeof player.loadModule === 'function') {
-        try { player.loadModule('captions'); } catch (e) {}
+        for (var j = 0; j < mods.length; j++) {
+          try { player.loadModule(mods[j]); } catch (e) {}
+        }
       }
-      var list = typeof player.getOption === 'function' ? player.getOption('captions', 'tracklist') : null;
-      if (Array.isArray(list) && list.length > 0) {
-        player.setOption('captions', 'track', list[0]);
-        return true;
+      for (var k = 0; k < mods.length; k++) {
+        var list = typeof player.getOption === 'function' ? player.getOption(mods[k], 'tracklist') : null;
+        var chosen = pickCaptionTrack(list);
+        if (chosen) {
+          player.setOption(mods[k], 'track', chosen);
+          return true;
+        }
       }
-      // Tracklist may populate asynchronously after loadModule('captions')
-      setTimeout(function() {
-        try {
-          var retryList = typeof player.getOption === 'function' ? player.getOption('captions', 'tracklist') : null;
-          if (Array.isArray(retryList) && retryList.length > 0) {
-            player.setOption('captions', 'track', retryList[0]);
-            lastCaptions = true;
-            post({ type: 'captions', enabled: true });
-          }
-        } catch (e) {}
-      }, 220);
-      return true;
+      return false;
     } catch (e) {
       return false;
     }
   }
 
-  // Unified command bridge called from React Native
+  function toggleCaptionsReliable(player, video) {
+    var currentlyOn = detectCaptions(video);
+    var wantOn = !currentlyOn;
+
+    if (!wantOn) {
+      trySetCaptionsViaApi(player, false);
+      var ccBtnOff = findCCButton();
+      if (ccBtnOff && ccBtnOff.getAttribute('aria-pressed') === 'true') {
+        ccBtnOff.click();
+      }
+      if (video && video.textTracks) {
+        for (var i = 0; i < video.textTracks.length; i++) {
+          video.textTracks[i].mode = 'disabled';
+        }
+      }
+      lastCaptions = false;
+      post({ type: 'captions', enabled: false });
+      return;
+    }
+
+    // Turning ON: try API first, then CC button, then delayed API/button/textTracks
+    var enabledNow = trySetCaptionsViaApi(player, true);
+    if (enabledNow) {
+      lastCaptions = true;
+      post({ type: 'captions', enabled: true });
+      return;
+    }
+
+    var ccBtn = findCCButton();
+    if (ccBtn) {
+      ccBtn.click();
+      setTimeout(function() {
+        var active = detectCaptions(getVideo());
+        lastCaptions = active;
+        post({ type: 'captions', enabled: active });
+        if (!active) post({ type: 'captions_unavailable' });
+      }, 280);
+      return;
+    }
+
+    // Load module was just called; wake controls and retry both API & CC button
+    wakeMobileControls();
+    setTimeout(function() {
+      var p = getPlayer();
+      var v = getVideo();
+      if (trySetCaptionsViaApi(p, true)) {
+        lastCaptions = true;
+        post({ type: 'captions', enabled: true });
+        return;
+      }
+      var delayedBtn = findCCButton();
+      if (delayedBtn) {
+        delayedBtn.click();
+        setTimeout(function() {
+          var active = detectCaptions(getVideo());
+          lastCaptions = active;
+          post({ type: 'captions', enabled: active });
+          if (!active) post({ type: 'captions_unavailable' });
+        }, 240);
+        return;
+      }
+      if (v && v.textTracks && v.textTracks.length > 0) {
+        for (var j = 0; j < v.textTracks.length; j++) {
+          v.textTracks[j].mode = j === 0 ? 'showing' : 'disabled';
+        }
+        lastCaptions = true;
+        post({ type: 'captions', enabled: true });
+        return;
+      }
+      lastCaptions = false;
+      post({ type: 'captions', enabled: false });
+      post({ type: 'captions_unavailable' });
+    }, 260);
+  }
+
   window.__scoutCmd = function(cmd) {
     var player = getPlayer();
     var video = getVideo();
+
+    if (cmd.type === 'syncLayout') {
+      window.__scoutLastResizeAt = Date.now();
+      try { window.scrollTo(0, 0); } catch (e) {}
+      ensureStyle();
+      if (video && !window.__scoutUserPaused && video.paused && !video.ended && video.readyState >= 2) {
+        playViaPlayer();
+      }
+      return;
+    }
 
     if (cmd.type === 'seekTo') {
       var targetSec = Math.max(0, Math.floor(cmd.seconds || 0));
       window.__scoutUserPaused = false;
       if (player && typeof player.seekTo === 'function') {
         try { player.seekTo(targetSec, true); } catch (e) {}
-        if (typeof player.playVideo === 'function') {
-          try { player.playVideo(); } catch (e) {}
-        }
+        playViaPlayer();
       } else if (video) {
         video.currentTime = targetSec;
-        video.play && video.play().catch(function() {});
+        playViaPlayer();
       }
+      lastTime = targetSec;
+      post({ type: 'time', seconds: targetSec });
       return;
     }
 
@@ -371,20 +487,10 @@ const CINEMA_ISOLATION_JS = `
       var isCurrentlyPaused = video ? (video.paused || video.ended) : true;
       if (isCurrentlyPaused) {
         window.__scoutUserPaused = false;
-        if (player && typeof player.playVideo === 'function') {
-          try { player.playVideo(); } catch (e) {}
-        }
-        if (video && video.paused && video.play) {
-          video.play().catch(function() {});
-        }
+        playViaPlayer();
       } else {
         window.__scoutUserPaused = true;
-        if (player && typeof player.pauseVideo === 'function') {
-          try { player.pauseVideo(); } catch (e) {}
-        }
-        if (video && !video.paused && video.pause) {
-          video.pause();
-        }
+        pauseViaPlayer();
       }
       return;
     }
@@ -405,11 +511,14 @@ const CINEMA_ISOLATION_JS = `
       } else if (video) {
         video.currentTime = next;
       }
+      lastTime = Math.floor(next);
+      post({ type: 'time', seconds: lastTime });
       return;
     }
 
     if (cmd.type === 'setSpeed') {
       var rate = Number(cmd.rate) || 1;
+      window.__scoutTargetRate = rate;
       if (player && typeof player.setPlaybackRate === 'function') {
         try { player.setPlaybackRate(rate); } catch (e) {}
       }
@@ -422,62 +531,29 @@ const CINEMA_ISOLATION_JS = `
 
     if (cmd.type === 'setFitMode') {
       window.__scoutFitMode = cmd.fit === 'cover' ? 'cover' : 'contain';
-      if (video) enforceVideoLayout(video);
+      ensureFitStyle();
       return;
     }
 
     if (cmd.type === 'toggleCaptions') {
-      var currentlyOn = detectCaptions(video);
-      var wantOn = !currentlyOn;
-      var apiHandled = applyCaptionsApi(player, wantOn);
-
-      // Also click mobile YouTube's CC button if available so visual badge stays synced
-      var ccBtn = document.querySelector(
-        'ytm-closed-captioning-button button, .ytp-subtitles-button, button[aria-label*="Captions" i], button[aria-label*="Subtitles" i], button[aria-label*="زیرنویس"]'
-      );
-      if (!apiHandled) {
-        if (ccBtn) {
-          ccBtn.click();
-        } else {
-          wakeMobileControls();
-          setTimeout(function() {
-            var delayedBtn = document.querySelector(
-              'ytm-closed-captioning-button button, .ytp-subtitles-button, button[aria-label*="Captions" i], button[aria-label*="Subtitles" i], button[aria-label*="زیرنویس"]'
-            );
-            if (delayedBtn) {
-              delayedBtn.click();
-            } else if (video && video.textTracks && video.textTracks.length > 0) {
-              for (var j = 0; j < video.textTracks.length; j++) {
-                video.textTracks[j].mode = wantOn ? (j === 0 ? 'showing' : 'disabled') : 'disabled';
-              }
-            }
-          }, 140);
-        }
-      }
-      lastCaptions = wantOn;
-      post({ type: 'captions', enabled: wantOn });
+      toggleCaptionsReliable(player, video);
       return;
     }
 
     if (cmd.type === 'openSettings') {
-      var existing = document.querySelector(
-        '.ytp-settings-button, button[aria-label*="Playback settings" i], button[aria-label*="Settings" i], .player-settings-icon, button[aria-label*="More options" i]'
-      );
+      var existing = findSettingsButton();
       if (existing) {
         existing.click();
         return;
       }
       wakeMobileControls();
       setTimeout(function() {
-        var btn = document.querySelector(
-          '.ytp-settings-button, button[aria-label*="Playback settings" i], button[aria-label*="Settings" i], .player-settings-icon, button[aria-label*="More options" i]'
-        );
+        var btn = findSettingsButton();
         if (btn) btn.click();
-      }, 150);
+      }, 180);
     }
   };
 
-  // Lightweight watcher (binds new <video> elements & syncs captions/sign-in state)
   var ticks = 0;
   setInterval(function() {
     ticks++;
@@ -554,6 +630,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
   onDurationChange,
   onPlaybackChange,
   onCaptionsChange,
+  onCaptionsUnavailable,
   onSpeedChange,
   onVideoDimensions,
   onRequestFullscreenToggle,
@@ -572,6 +649,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     onDurationChange,
     onPlaybackChange,
     onCaptionsChange,
+    onCaptionsUnavailable,
     onSpeedChange,
     onVideoDimensions,
     onRequestFullscreenToggle,
@@ -587,6 +665,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     onDurationChange,
     onPlaybackChange,
     onCaptionsChange,
+    onCaptionsUnavailable,
     onSpeedChange,
     onVideoDimensions,
     onRequestFullscreenToggle,
@@ -630,7 +709,6 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       domStorageEnabled
       sharedCookiesEnabled
       thirdPartyCookiesEnabled
-      androidLayerType="hardware"
       scrollEnabled={false}
       bounces={false}
       setSupportMultipleWindows={false}
@@ -692,6 +770,9 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
           }
           if (type === 'captions' && typeof enabled === 'boolean') {
             cb.onCaptionsChange?.(enabled);
+          }
+          if (type === 'captions_unavailable') {
+            cb.onCaptionsUnavailable?.();
           }
           if (type === 'speed' && typeof rate === 'number') {
             cb.onSpeedChange?.(rate);

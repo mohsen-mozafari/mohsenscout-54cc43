@@ -1,13 +1,12 @@
+import * as Haptics from 'expo-haptics';
 import { Button, PressableFeedback, Skeleton } from 'heroui-native';
 import {
-  Activity,
   ArrowUpRight,
   CheckCheck,
   ChevronDown,
   ChevronUp,
   CircleAlert,
   Flame,
-  Globe2,
   Plus,
   Radio,
   Sparkles,
@@ -27,7 +26,8 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, { FadeIn } from 'react-native-reanimated';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import { subscribeActiveTabPress } from '@/lib/navigation';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
@@ -44,7 +44,7 @@ import {
 import { sources, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
-import { Action, Choices, DeskHeader, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
+import { Action, Choices, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
 import { NewsCard } from './NewsCard';
 
 const PAGE_SIZE = 30;
@@ -57,7 +57,7 @@ const dateOptions = [
   { value: 90, label: 'Last 90 Days' },
 ];
 const spaceQuick = [
-  { label: 'All sources', value: '' },
+  { label: 'All', value: '' },
   { label: 'NASA', value: 'NASA' },
   { label: 'ESA', value: 'ESA' },
   { label: 'Space.com', value: 'Space.com' },
@@ -65,7 +65,7 @@ const spaceQuick = [
 const kinds = [
   { label: 'All', value: '' },
   { label: 'Official', value: 'official' },
-  { label: 'Independent Media', value: 'independent' },
+  { label: 'Independent', value: 'independent' },
 ];
 
 const latestTime = (time: number) =>
@@ -76,8 +76,13 @@ const latestTime = (time: number) =>
     minute: '2-digit',
   }).format(time);
 
+function ListGap() {
+  return <View style={{ height: 14 }} />;
+}
+
 export function NewsDesk({ desk }: { desk: Desk }) {
   const isSpace = desk === 'space';
+  const insets = useSafeAreaInsets();
   const state = useNews((s) => s[desk]);
   const refresh = useNews((s) => s.refresh);
   const loadSaved = useSaved((s) => s.load);
@@ -92,12 +97,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const watchlist = useResearch((s) => s.watchlist);
   const addKeyword = useResearch((s) => s.addKeyword);
   const removeKeyword = useResearch((s) => s.removeKeyword);
-  const [briefingDismissed, setBriefingDismissed] = useState(false);
 
   const [filters, setFilters] = useState(defaults);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [trendingOnly, setTrendingOnly] = useState(false);
+  const [showBriefingDrawer, setShowBriefingDrawer] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [showWatchlist, setShowWatchlist] = useState(false);
@@ -166,7 +171,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     () => buildDailyBriefing(baseList, readIds, watchlist),
     [baseList, readIds, watchlist],
   );
-  const showBriefing = baseList.length > 0 && !baseList[0]?.archive && !briefingDismissed;
+  const hasBriefing = baseList.length > 0 && !baseList[0]?.archive;
 
   const unreadCount = useMemo(
     () => baseList.filter((story) => !readSet.has(story.id)).length,
@@ -193,7 +198,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       .sort((a, b) => (b.date ?? 0) - (a.date ?? 0));
   }, [filters, baseList, unreadOnly, readSet, watchlistOnly, watchlist, trendingOnly, trendingMap]);
 
-  // Cluster duplicate coverage when viewing the full feed so cards stay uncluttered
   const clusteredItems = useMemo(() => {
     if (filters.publisher || filters.query.trim()) {
       return items.map((story) => ({ story, related: [] as typeof items }));
@@ -201,7 +205,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     return clusterStories(items);
   }, [items, filters.publisher, filters.query]);
 
-  // Reset visible pagination to 30 whenever desk or filters change (derived, no effect setState)
   const pageKey = `${desk}|${JSON.stringify(filters)}|${unreadOnly}|${watchlistOnly}|${trendingOnly}`;
   const [pageState, setPageState] = useState({ key: pageKey, count: PAGE_SIZE });
   const visibleCount = pageState.key === pageKey ? pageState.count : PAGE_SIZE;
@@ -232,6 +235,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   );
 
   const clearAllFilters = () => {
+    void Haptics.selectionAsync().catch(() => {});
     setFilters(defaults);
     setUnreadOnly(false);
     setWatchlistOnly(false);
@@ -276,6 +280,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       addCustomSource(desk, candidate);
       setNewSourceName('');
       setNewSourceUrl('');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       void refresh(desk, true);
     } catch (e) {
       setSourceFormError(feedProblem(e));
@@ -289,6 +294,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     if (!clean) return;
     addKeyword(clean);
     setKeywordDraft('');
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
   const activeFilterLabels: string[] = [];
@@ -307,37 +313,235 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   );
 
   const dotColor = state.pending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
+  const quickChoices = isSpace ? spaceQuick : kinds;
+  const quickValue = isSpace ? filters.publisher : filters.kind;
 
-  const sections = (
-    <>
-      <DeskHeader
-        title={isSpace ? 'Space News' : 'YouTube News'}
-        right={
+  const togglePanel = (panel: 'briefing' | 'filters' | 'sources' | 'watchlist' | 'radar') => {
+    void Haptics.selectionAsync().catch(() => {});
+    setShowBriefingDrawer((v) => (panel === 'briefing' ? !v : false));
+    setShowFilters((v) => (panel === 'filters' ? !v : false));
+    setShowSources((v) => (panel === 'sources' ? !v : false));
+    setShowWatchlist((v) => (panel === 'watchlist' ? !v : false));
+    setShowRadar((v) => (panel === 'radar' ? !v : false));
+  };
+
+  const header = (
+    <View style={styles.header}>
+      {/* Clean single-row header mirroring YouTube Search */}
+      <View style={styles.titleRow}>
+        <Text accessibilityRole="header" style={styles.title}>
+          {isSpace ? 'Space' : 'YouTube News'}
+        </Text>
+        <View style={styles.headerRight}>
+          {hasBriefing && (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Toggle daily briefing"
+              accessibilityState={{ expanded: showBriefingDrawer }}
+              onPress={() => togglePanel('briefing')}
+              style={[styles.headerPill, showBriefingDrawer && styles.headerPillActive]}
+            >
+              <Radio
+                size={12}
+                color={showBriefingDrawer ? ink.accent : ink.secondary}
+                strokeWidth={2}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.headerPillText, showBriefingDrawer && styles.headerPillTextActive]}
+              >
+                {unreadCount > 0 ? `${unreadCount} new` : 'Briefing'}
+              </Text>
+            </PressableFeedback>
+          )}
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Toggle sources status"
-            onPress={() => setShowSources(!showSources)}
-            style={styles.livePill}
+            accessibilityState={{ expanded: showSources }}
+            onPress={() => togglePanel('sources')}
+            style={[styles.headerPill, showSources && styles.headerPillActive]}
           >
             <View style={[styles.dot, { backgroundColor: dotColor }]} />
-            <Text numberOfLines={1} style={styles.livePillText}>
+            <Text
+              numberOfLines={1}
+              style={[styles.headerPillText, showSources && styles.headerPillTextActive]}
+            >
               {state.pending ? 'Syncing' : active ? `${active} live` : errors ? 'Offline' : 'Sources'}
             </Text>
+            {showSources ? (
+              <ChevronUp size={12} color={ink.accent} strokeWidth={2.2} />
+            ) : (
+              <ChevronDown size={12} color={ink.quiet} strokeWidth={2} />
+            )}
           </PressableFeedback>
-        }
+        </View>
+      </View>
+
+      {/* Unified Search + Filter bar */}
+      <SearchBar
+        value={filters.query}
+        onChange={(value) => set('query', value)}
+        placeholder={isSpace ? 'Search space news' : 'Search YouTube news'}
+        filters={() => togglePanel('filters')}
+        expanded={showFilters}
+        hasActiveFilters={hasDrawerFilters || activeFilterLabels.length > 0}
       />
 
-      {showBriefing && (
-        <View style={styles.briefingCard}>
-          <View style={styles.briefingHeader}>
+      {/* Single sleek horizontal chip strip (replaces stacked multi-row chrome) */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.chipStrip}
+      >
+        {quickChoices.map((option) => {
+          const isActive = option.value === quickValue;
+          return (
+            <PressableFeedback
+              key={option.value || 'all'}
+              accessibilityRole="button"
+              accessibilityState={{ selected: isActive }}
+              onPress={() => {
+                if (!isActive) {
+                  void Haptics.selectionAsync().catch(() => {});
+                  set(isSpace ? 'publisher' : 'kind', option.value);
+                }
+              }}
+              style={[ui.chip, isActive && ui.chipActive]}
+            >
+              <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
+                {option.label}
+              </Text>
+            </PressableFeedback>
+          );
+        })}
+
+        <View style={styles.chipDivider} />
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ selected: unreadOnly }}
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => {});
+            setUnreadOnly((v) => !v);
+          }}
+          style={[ui.chip, unreadOnly && ui.chipActive]}
+        >
+          <Text numberOfLines={1} style={[ui.chipText, unreadOnly && ui.chipTextActive]}>
+            Unread{unreadCount > 0 ? ` · ${unreadCount}` : ''}
+          </Text>
+        </PressableFeedback>
+
+        {trendingClusters.length > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ selected: trendingOnly }}
+            onPress={() => {
+              void Haptics.selectionAsync().catch(() => {});
+              setTrendingOnly((v) => !v);
+            }}
+            style={[ui.chip, trendingOnly && styles.watchChipActive]}
+          >
+            <View style={styles.chipInner}>
+              <Flame
+                size={12}
+                color={trendingOnly ? ink.amber : ink.secondary}
+                strokeWidth={1.9}
+              />
+              <Text
+                numberOfLines={1}
+                style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
+              >
+                Trending · {trendingClusters.length}
+              </Text>
+            </View>
+          </PressableFeedback>
+        )}
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ selected: watchlistOnly }}
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => {});
+            if (!watchlist.length) {
+              togglePanel('watchlist');
+            } else {
+              setWatchlistOnly((v) => !v);
+            }
+          }}
+          style={[ui.chip, watchlistOnly && styles.watchChipActive]}
+        >
+          <View style={styles.chipInner}>
+            <Sparkles
+              size={12}
+              color={watchlistOnly ? ink.amber : ink.secondary}
+              strokeWidth={1.85}
+            />
+            <Text
+              numberOfLines={1}
+              style={[ui.chipText, watchlistOnly && styles.watchChipTextActive]}
+            >
+              Watchlist{watchlist.length ? ` · ${watchlistCount}` : ''}
+            </Text>
+          </View>
+        </PressableFeedback>
+
+        {trendingClusters.length > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showRadar }}
+            onPress={() => togglePanel('radar')}
+            style={[ui.chip, showRadar && ui.chipActive]}
+          >
+            <Text numberOfLines={1} style={[ui.chipText, showRadar && ui.chipTextActive]}>
+              Radar
+            </Text>
+          </PressableFeedback>
+        )}
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showWatchlist }}
+          onPress={() => togglePanel('watchlist')}
+          style={[ui.chip, showWatchlist && ui.chipActive]}
+        >
+          <Text numberOfLines={1} style={[ui.chipText, showWatchlist && ui.chipTextActive]}>
+            Keywords
+          </Text>
+        </PressableFeedback>
+
+        {unreadCount > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            onPress={() => {
+              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
+                () => {},
+              );
+              markAllRead(items.map((s) => s.id));
+            }}
+            style={ui.chip}
+          >
+            <View style={styles.chipInner}>
+              <CheckCheck size={12.5} color={ink.secondary} strokeWidth={1.85} />
+              <Text numberOfLines={1} style={ui.chipText}>
+                Mark read
+              </Text>
+            </View>
+          </PressableFeedback>
+        )}
+      </ScrollView>
+
+      {/* Expandable Daily Briefing Drawer */}
+      {showBriefingDrawer && hasBriefing && (
+        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+          <View style={styles.drawerHead}>
             <View style={styles.statusStart}>
               <Radio size={14} color={ink.accent} strokeWidth={2} />
-              <Text style={styles.briefingTitle}>Daily Briefing</Text>
+              <Text style={styles.drawerTitle}>Daily Briefing</Text>
             </View>
             <PressableFeedback
               accessibilityRole="button"
-              accessibilityLabel="Dismiss daily briefing"
-              onPress={() => setBriefingDismissed(true)}
+              accessibilityLabel="Close daily briefing"
+              onPress={() => setShowBriefingDrawer(false)}
               hitSlop={8}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -368,7 +572,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           {trendingClusters[0] && (
             <PressableFeedback
               accessibilityRole="button"
-              onPress={() => setTrendingOnly((v) => !v)}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => {});
+                setTrendingOnly((v) => !v);
+                setShowBriefingDrawer(false);
+              }}
               style={styles.briefingHighlight}
             >
               <Flame size={13} color={ink.amber} strokeWidth={2} />
@@ -378,134 +586,25 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               </Text>
             </PressableFeedback>
           )}
-        </View>
+        </Animated.View>
       )}
 
-      <SearchBar
-        value={filters.query}
-        onChange={(value) => set('query', value)}
-        placeholder={isSpace ? 'Search space news' : 'Search YouTube news'}
-        filters={() => setShowFilters(!showFilters)}
-        expanded={showFilters}
-        hasActiveFilters={hasDrawerFilters || activeFilterLabels.length > 0}
-      />
-      <Choices
-        scrollable
-        choices={isSpace ? spaceQuick : kinds}
-        value={isSpace ? filters.publisher : filters.kind}
-        onChange={(value) => set(isSpace ? 'publisher' : 'kind', value)}
-      />
-
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        style={styles.researchScroll}
-        contentContainerStyle={styles.researchBar}
-      >
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityState={{ selected: unreadOnly }}
-          onPress={() => setUnreadOnly((v) => !v)}
-          style={[ui.chip, unreadOnly && ui.chipActive]}
-        >
-          <Text numberOfLines={1} style={[ui.chipText, unreadOnly && ui.chipTextActive]}>
-            Unread ({unreadCount})
-          </Text>
-        </PressableFeedback>
-
-        {trendingClusters.length > 0 && (
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityState={{ selected: trendingOnly }}
-            onPress={() => setTrendingOnly((v) => !v)}
-            style={[ui.chip, trendingOnly && styles.watchChipActive]}
-          >
-            <View style={styles.chipInner}>
-              <Flame
-                size={12}
-                color={trendingOnly ? ink.amber : ink.secondary}
-                strokeWidth={1.9}
-              />
-              <Text
-                numberOfLines={1}
-                style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
-              >
-                Trending ({trendingClusters.length})
-              </Text>
-            </View>
-          </PressableFeedback>
-        )}
-
-        {trendingClusters.length > 0 && (
-          <PressableFeedback
-            accessibilityRole="button"
-            onPress={() => setShowRadar((v) => !v)}
-            style={[ui.chip, showRadar && ui.chipActive]}
-          >
-            <Text numberOfLines={1} style={[ui.chipText, showRadar && ui.chipTextActive]}>
-              {showRadar ? 'Hide radar' : 'Radar'}
-            </Text>
-          </PressableFeedback>
-        )}
-
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityState={{ selected: watchlistOnly }}
-          onPress={() => {
-            if (!watchlist.length) {
-              setShowWatchlist(true);
-            } else {
-              setWatchlistOnly((v) => !v);
-            }
-          }}
-          style={[ui.chip, watchlistOnly && styles.watchChipActive]}
-        >
-          <View style={styles.chipInner}>
-            <Sparkles
-              size={12}
-              color={watchlistOnly ? ink.amber : ink.secondary}
-              strokeWidth={1.85}
-            />
-            <Text
-              numberOfLines={1}
-              style={[ui.chipText, watchlistOnly && styles.watchChipTextActive]}
-            >
-              Watchlist{watchlist.length ? ` (${watchlistCount})` : ''}
-            </Text>
-          </View>
-        </PressableFeedback>
-
-        <PressableFeedback
-          accessibilityRole="button"
-          onPress={() => setShowWatchlist((v) => !v)}
-          style={[ui.chip, showWatchlist && ui.chipActive]}
-        >
-          <Text numberOfLines={1} style={[ui.chipText, showWatchlist && ui.chipTextActive]}>
-            {showWatchlist ? 'Hide keywords' : 'Keywords'}
-          </Text>
-        </PressableFeedback>
-
-        {unreadCount > 0 && (
-          <PressableFeedback
-            accessibilityRole="button"
-            onPress={() => markAllRead(items.map((s) => s.id))}
-            style={ui.chip}
-          >
-            <View style={styles.chipInner}>
-              <CheckCheck size={13} color={ink.secondary} strokeWidth={1.8} />
-              <Text numberOfLines={1} style={ui.chipText}>
-                Mark all read
-              </Text>
-            </View>
-          </PressableFeedback>
-        )}
-      </ScrollView>
-
+      {/* Expandable Radar Drawer */}
       {showRadar && trendingClusters.length > 0 && (
-        <View style={[ui.panel, styles.controls]}>
-          <View style={styles.statusStart}>
-            <Flame size={15} color={ink.amber} strokeWidth={2} />
-            <Text style={ui.label}>Trending Radar · Multi-source stories</Text>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+          <View style={styles.drawerHead}>
+            <View style={styles.statusStart}>
+              <Flame size={14} color={ink.amber} strokeWidth={2} />
+              <Text style={styles.drawerTitle}>Trending Radar</Text>
+            </View>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Close radar"
+              onPress={() => setShowRadar(false)}
+              hitSlop={8}
+            >
+              <X size={14} color={ink.quiet} strokeWidth={2} />
+            </PressableFeedback>
           </View>
           {trendingClusters.slice(0, 5).map((cluster) => (
             <PressableFeedback
@@ -521,16 +620,27 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 {cluster.headline}
               </Text>
               <Text numberOfLines={1} style={styles.radarSources}>
-                {cluster.sources.length} sources: {cluster.sources.join(' · ')}
+                {cluster.sources.length} sources · {cluster.sources.join(' · ')}
               </Text>
             </PressableFeedback>
           ))}
-        </View>
+        </Animated.View>
       )}
 
+      {/* Expandable Watchlist Keywords Drawer */}
       {showWatchlist && (
-        <View style={[ui.panel, styles.controls]}>
-          <Text style={ui.label}>Watchlist keywords</Text>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+          <View style={styles.drawerHead}>
+            <Text style={styles.drawerTitle}>Watchlist keywords</Text>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Close keywords"
+              onPress={() => setShowWatchlist(false)}
+              hitSlop={8}
+            >
+              <X size={14} color={ink.quiet} strokeWidth={2} />
+            </PressableFeedback>
+          </View>
           <View style={styles.inlineForm}>
             <TextInput
               value={keywordDraft}
@@ -555,7 +665,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   key={word}
                   accessibilityRole="button"
                   accessibilityLabel={`Remove keyword ${word}`}
-                  onPress={() => removeKeyword(word)}
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => {});
+                    removeKeyword(word);
+                  }}
                   style={[ui.chip, ui.chipActive]}
                 >
                   <View style={styles.chipInner}>
@@ -572,24 +685,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               Add topics you track. Matching stories are highlighted automatically.
             </Text>
           )}
-        </View>
+        </Animated.View>
       )}
 
-      {activeFilterLabels.length > 0 && !showFilters && (
-        <View style={[ui.wrap, { marginTop: 10 }]}>
-          {activeFilterLabels.map((label) => (
-            <View key={label} style={[ui.chip, ui.chipActive]}>
-              <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
-                {label}
-              </Text>
-            </View>
-          ))}
-          <Action title="Reset" onPress={clearAllFilters} />
-        </View>
-      )}
-
+      {/* Expandable Filters Drawer */}
       {showFilters && (
-        <View style={[ui.panel, styles.controls]}>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
           <Choices
             label="Publisher"
             choices={[
@@ -616,41 +717,27 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               onChange={(value) => set('topic', value)}
             />
           )}
-          <Action title="Clear filters" onPress={clearAllFilters} />
-        </View>
+          <View style={styles.drawerFooter}>
+            <Action title="Clear filters" onPress={clearAllFilters} />
+            <Action title="Done" primary onPress={() => setShowFilters(false)} />
+          </View>
+        </Animated.View>
       )}
 
-      <PressableFeedback
-        accessibilityRole="button"
-        accessibilityState={{ expanded: showSources }}
-        onPress={() => setShowSources(!showSources)}
-        style={styles.status}
-      >
-        <View style={styles.statusStart}>
-          <Activity size={16} strokeWidth={1.8} color={ink.accent} />
-          <Text style={styles.statusLabel}>Sources ({availability.length} active)</Text>
-        </View>
-        <View style={styles.statusEnd}>
-          <View style={[styles.dot, { backgroundColor: dotColor }]} />
-          <Text numberOfLines={1} style={ui.small}>
-            {state.pending
-              ? 'Updating…'
-              : active
-                ? `${active} live`
-                : errors
-                  ? 'Feeds unavailable'
-                  : 'Not synced'}
-          </Text>
-          {showSources ? (
-            <ChevronUp size={15} strokeWidth={1.8} color={ink.quiet} />
-          ) : (
-            <ChevronDown size={15} strokeWidth={1.8} color={ink.quiet} />
-          )}
-        </View>
-      </PressableFeedback>
-
+      {/* Expandable Sources Drawer */}
       {showSources && (
-        <View style={[ui.panel, { marginTop: 10 }]}>
+        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+          <View style={styles.drawerHead}>
+            <Text style={styles.drawerTitle}>Sources ({availability.length} active)</Text>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Close sources"
+              onPress={() => setShowSources(false)}
+              hitSlop={8}
+            >
+              <X size={14} color={ink.quiet} strokeWidth={2} />
+            </PressableFeedback>
+          </View>
           {allDeskSources.map((source) => {
             const isCustom = customList.some((c) => c.name === source.name);
             const enabled = !disabledSet.has(source.name);
@@ -689,7 +776,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 {source.feed && (
                   <Switch
                     value={enabled}
-                    onValueChange={() => toggleSourceEnabled(desk, source.name)}
+                    onValueChange={() => {
+                      void Haptics.selectionAsync().catch(() => {});
+                      toggleSourceEnabled(desk, source.name);
+                    }}
                     trackColor={{ false: ink.lineStrong, true: ink.accentBorder }}
                     thumbColor={enabled ? ink.accent : ink.quiet}
                   />
@@ -756,159 +846,241 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           </View>
 
           {!!linkError && <ErrorText>{linkError}</ErrorText>}
+        </Animated.View>
+      )}
+
+      {/* Active Filter Summary when Filter Drawer is Closed */}
+      {activeFilterLabels.length > 0 && !showFilters && (
+        <View style={ui.wrap}>
+          {activeFilterLabels.map((label) => (
+            <View key={label} style={[ui.chip, ui.chipActive]}>
+              <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                {label}
+              </Text>
+            </View>
+          ))}
+          <Action title="Reset" onPress={clearAllFilters} />
         </View>
       )}
 
       {state.storageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
+
       {!state.pending && errors > 0 && (
         <View style={styles.notice}>
-          <CircleAlert size={14} color={ink.quiet} strokeWidth={1.8} />
+          <CircleAlert size={13} color={ink.quiet} strokeWidth={1.8} />
           <Text style={[ui.small, { flex: 1 }]}>
-            {errors === 1 ? '1 feed is unavailable.' : `${errors} feeds are unavailable.`}{' '}
-            {active ? 'Other sources are still shown.' : 'Pull down to refresh.'}
+            {errors === 1 ? '1 feed unavailable.' : `${errors} feeds unavailable.`}{' '}
+            {active ? 'Other sources still shown.' : 'Pull down to refresh.'}
           </Text>
         </View>
       )}
-      <View style={styles.section}>
-        <View style={styles.statusStart}>
-          {items[0]?.archive ? (
-            <Globe2 size={17} strokeWidth={1.8} color={ink.accent} />
-          ) : (
-            <Radio size={17} strokeWidth={1.8} color={ink.accent} />
-          )}
-          <Text style={ui.heading}>
-            {items[0]?.archive ? 'From the archive' : 'Latest stories'}
+
+      {state.updated && !items[0]?.archive && (
+        <View style={styles.metaCaption}>
+          <Text style={styles.metaCaptionText}>
+            {clusteredItems.length === 1 ? '1 story' : `${clusteredItems.length} stories`} · Updated{' '}
+            {latestTime(state.updated)}
           </Text>
         </View>
-        {state.updated && !items[0]?.archive ? (
-          <Text numberOfLines={2} style={styles.time}>
-            Updated {latestTime(state.updated)}
-          </Text>
-        ) : null}
-      </View>
-    </>
+      )}
+    </View>
   );
 
   return (
-    <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
+    <View style={styles.screen}>
       <CosmicBackdrop />
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <FlatList
-          ref={listRef}
-          data={visibleItems}
-          keyExtractor={(entry) => entry.story.id}
-          renderItem={({ item: entry, index }) => (
-            <NewsCard
-              story={entry.story}
-              featured={index === 0}
-              trendingSources={trendingMap.get(entry.story.id) ?? 0}
-              relatedStories={entry.related}
-            />
-          )}
-          ListHeaderComponent={sections}
-          ListFooterComponent={
-            remainingCount > 0 ? (
-              <View style={styles.loadMoreWrap}>
-                <Action
-                  title={`Load more (${remainingCount} more)`}
-                  onPress={() =>
-                    setPageState((prev) => ({
-                      key: pageKey,
-                      count: (prev.key === pageKey ? prev.count : PAGE_SIZE) + PAGE_SIZE,
-                    }))
-                  }
-                  icon={<ChevronDown size={15} color={ink.accent} strokeWidth={2} />}
-                />
-              </View>
-            ) : undefined
-          }
-          contentContainerStyle={ui.frame}
-          keyboardShouldPersistTaps="handled"
-          initialNumToRender={5}
-          windowSize={7}
-          refreshControl={
-            <RefreshControl
-              refreshing={state.pending && state.items.length > 0}
-              onRefresh={() => void refresh(desk, true)}
-              tintColor={ink.accent}
-              colors={[ink.accent]}
-              progressBackgroundColor={ink.panel}
-            />
-          }
-          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
-          ListEmptyComponent={
-            state.pending || !state.hydrated ? (
-              <View style={styles.skeleton}>
-                <Skeleton className="h-44 w-full rounded-3xl" />
-                <Skeleton className="h-6 w-4/5 rounded-md" />
-                <Skeleton className="h-4 w-2/3 rounded-md" />
-              </View>
-            ) : (
-              <Empty
-                text={
-                  filtered
-                    ? 'No stories match these filters.'
-                    : errors
-                      ? 'No live stories could be loaded.'
-                      : 'No stories are available yet.'
-                }
-                action={filtered ? 'Clear filters' : 'Refresh'}
-                onPress={filtered ? clearAllFilters : () => void refresh(desk, true)}
-                error={!filtered && !!errors}
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <KeyboardAvoidingView
+          style={styles.safeArea}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <FlatList
+            ref={listRef}
+            data={visibleItems}
+            keyExtractor={(entry) => entry.story.id}
+            renderItem={({ item: entry, index }) => (
+              <NewsCard
+                story={entry.story}
+                featured={index === 0}
+                trendingSources={trendingMap.get(entry.story.id) ?? 0}
+                relatedStories={entry.related}
               />
-            )
-          }
-        />
-      </KeyboardAvoidingView>
-    </SafeAreaView>
+            )}
+            ListHeaderComponent={header}
+            ListFooterComponent={
+              remainingCount > 0 ? (
+                <View style={styles.loadMoreWrap}>
+                  <Action
+                    title={`Load more (${remainingCount} more)`}
+                    onPress={() =>
+                      setPageState((prev) => ({
+                        key: pageKey,
+                        count: (prev.key === pageKey ? prev.count : PAGE_SIZE) + PAGE_SIZE,
+                      }))
+                    }
+                    icon={<ChevronDown size={15} color={ink.accent} strokeWidth={2} />}
+                  />
+                </View>
+              ) : undefined
+            }
+            contentContainerStyle={[
+              styles.list,
+              { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={5}
+            maxToRenderPerBatch={6}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === 'android'}
+            refreshControl={
+              <RefreshControl
+                refreshing={state.pending && state.items.length > 0}
+                onRefresh={() => void refresh(desk, true)}
+                tintColor={ink.accent}
+                colors={[ink.accent]}
+                progressBackgroundColor={ink.panel}
+              />
+            }
+            ItemSeparatorComponent={ListGap}
+            ListEmptyComponent={
+              state.pending || !state.hydrated ? (
+                <View style={styles.skeleton}>
+                  <Skeleton className="h-44 w-full rounded-2xl" />
+                  <Skeleton className="h-5 w-4/5 rounded-md" />
+                  <Skeleton className="h-4 w-2/3 rounded-md" />
+                </View>
+              ) : (
+                <Empty
+                  text={
+                    filtered
+                      ? 'No stories match these filters.'
+                      : errors
+                        ? 'No live stories could be loaded.'
+                        : 'No stories are available yet.'
+                  }
+                  action={filtered ? 'Clear filters' : 'Refresh'}
+                  onPress={filtered ? clearAllFilters : () => void refresh(desk, true)}
+                  error={!filtered && !!errors}
+                />
+              )
+            }
+          />
+        </KeyboardAvoidingView>
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  controls: { marginTop: 10 },
-  loadMoreWrap: {
-    alignItems: 'center',
-    paddingTop: 16,
-    paddingBottom: 8,
+  screen: {
+    flex: 1,
+    backgroundColor: ink.bg,
   },
-  livePill: {
+  safeArea: {
+    flex: 1,
+  },
+  list: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+  },
+  header: {
+    gap: 11,
+    marginBottom: 12,
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  title: {
+    color: ink.text,
+    fontSize: 23,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  headerRight: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    height: 32,
-    paddingHorizontal: 11,
+  },
+  headerPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
     borderRadius: 999,
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.lineStrong,
   },
-  livePillText: {
+  headerPillActive: {
+    borderColor: ink.accentBorder,
+    backgroundColor: ink.accentSoft,
+  },
+  headerPillText: {
+    color: ink.secondary,
     fontSize: 11.5,
     fontWeight: '700',
-    color: ink.secondary,
   },
-  briefingCard: {
-    marginBottom: 12,
-    padding: 14,
-    borderRadius: 18,
+  headerPillTextActive: {
+    color: ink.accent,
+  },
+  dot: {
+    width: 6.5,
+    height: 6.5,
+    borderRadius: 999,
+  },
+  chipStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingRight: 8,
+  },
+  chipDivider: {
+    width: 1,
+    height: 18,
+    backgroundColor: ink.lineStrong,
+    marginHorizontal: 2,
+  },
+  chipInner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  watchChipActive: {
+    borderColor: ink.amberBorder,
+    backgroundColor: ink.amberSoft,
+  },
+  watchChipTextActive: {
+    color: ink.amber,
+    fontWeight: '700',
+  },
+  drawer: {
+    borderRadius: 16,
     backgroundColor: ink.panel,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: ink.lineStrong,
+    padding: 13,
     gap: 10,
   },
-  briefingHeader: {
+  drawerHead: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  briefingTitle: {
-    color: ink.accent,
-    fontSize: 12.5,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+  drawerTitle: {
+    color: ink.text,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  drawerFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
   },
   briefingMetrics: {
     flexDirection: 'row',
@@ -954,7 +1126,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   radarRow: {
-    padding: 11,
+    padding: 10,
     borderRadius: 12,
     backgroundColor: ink.surfaceSoft,
     borderWidth: 1,
@@ -963,36 +1135,14 @@ const styles = StyleSheet.create({
   },
   radarHeadline: {
     color: ink.text,
-    fontSize: 13.5,
+    fontSize: 13,
     fontWeight: '700',
-    lineHeight: 18.5,
+    lineHeight: 18,
   },
   radarSources: {
     color: ink.amber,
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '600',
-  },
-  researchScroll: {
-    marginTop: 8,
-  },
-  researchBar: {
-    flexDirection: 'row',
-    gap: 7,
-    alignItems: 'center',
-    paddingRight: 6,
-  },
-  watchChipActive: {
-    borderColor: ink.amberBorder,
-    backgroundColor: ink.amberSoft,
-  },
-  watchChipTextActive: {
-    color: ink.amber,
-    fontWeight: '700',
-  },
-  chipInner: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
   },
   inlineForm: {
     flexDirection: 'row',
@@ -1011,8 +1161,25 @@ const styles = StyleSheet.create({
     color: ink.text,
     fontSize: 13,
   },
+  statusStart: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexShrink: 1,
+  },
+  sourceRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sourceOpen: {
+    borderRadius: 999,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
   addSourceBox: {
-    marginTop: 8,
+    marginTop: 6,
     paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: ink.line,
@@ -1021,45 +1188,29 @@ const styles = StyleSheet.create({
   disabledLabel: {
     color: ink.quiet,
   },
-  status: {
-    marginTop: 10,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 14,
-    minHeight: 40,
-    borderWidth: 1,
-    borderColor: ink.line,
-    borderRadius: 14,
-    backgroundColor: ink.panel,
-  },
-  statusStart: { flexDirection: 'row', alignItems: 'center', gap: 8, flexShrink: 1 },
-  statusEnd: { flexDirection: 'row', gap: 7, alignItems: 'center', flexShrink: 1 },
-  dot: { width: 7, height: 7, borderRadius: 999 },
-  statusLabel: { fontSize: 12.5, color: ink.text, fontWeight: '600' },
-  sourceRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  sourceOpen: {
-    borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-  },
   notice: {
     flexDirection: 'row',
-    gap: 7,
+    gap: 6,
     alignItems: 'center',
-    marginTop: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
-  section: {
-    marginTop: 16,
-    marginBottom: 10,
+  metaCaption: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
+    paddingHorizontal: 2,
   },
-  time: { fontSize: 12, color: ink.quiet, textAlign: 'right', flexShrink: 1 },
-  skeleton: { gap: 12, marginTop: 10 },
+  metaCaptionText: {
+    color: ink.quiet,
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  loadMoreWrap: {
+    alignItems: 'center',
+    paddingTop: 16,
+    paddingBottom: 8,
+  },
+  skeleton: {
+    gap: 12,
+    marginTop: 6,
+  },
 });

@@ -1,8 +1,14 @@
 import { BlurView } from 'expo-blur';
-import { Bookmark, Orbit, Search, Tv } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import * as Haptics from 'expo-haptics';
+import { Bookmark, MonitorPlay, Orbit, Search } from 'lucide-react-native';
+import { memo, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ink } from '@/lib/scout/theme';
 
@@ -46,14 +52,28 @@ interface TabBarProps {
 
 const HORIZONTAL_PADDING = 5;
 
-function TabIcon({ name, color, focused }: { name: string; color: string; focused: boolean }) {
-  const strokeWidth = focused ? 2.1 : 1.75;
+const TabIcon = memo(function TabIcon({
+  name,
+  color,
+  focused,
+}: {
+  name: string;
+  color: string;
+  focused: boolean;
+}) {
+  const strokeWidth = focused ? 2.15 : 1.75;
   const size = 19;
-  if (name === 'youtube-news') return <Tv size={size} color={color} strokeWidth={strokeWidth} />;
-  if (name === 'youtube-search') return <Search size={size} color={color} strokeWidth={strokeWidth} />;
-  if (name === 'library') return <Bookmark size={size} color={color} strokeWidth={strokeWidth} />;
+  if (name === 'youtube-news') {
+    return <MonitorPlay size={size} color={color} strokeWidth={strokeWidth} />;
+  }
+  if (name === 'youtube-search') {
+    return <Search size={size} color={color} strokeWidth={strokeWidth} />;
+  }
+  if (name === 'library') {
+    return <Bookmark size={size} color={color} strokeWidth={strokeWidth} />;
+  }
   return <Orbit size={size} color={color} strokeWidth={strokeWidth} />;
-}
+});
 
 export function LiquidGlassTabBar({
   state,
@@ -71,7 +91,10 @@ export function LiquidGlassTabBar({
 
   useEffect(() => {
     if (tabWidth > 0) {
-      activeX.value = withTiming(state.index * tabWidth, { duration: 220 });
+      activeX.value = withTiming(state.index * tabWidth, {
+        duration: 165,
+        easing: Easing.out(Easing.cubic),
+      });
     }
   }, [activeX, state.index, tabWidth]);
 
@@ -102,23 +125,22 @@ export function LiquidGlassTabBar({
           }
           style={styles.glassCapsule}
         >
-          {Platform.OS !== 'web' && (
-            <BlurView
-              intensity={48}
-              tint="dark"
-              experimentalBlurMethod="dimezisBlurView"
-              style={StyleSheet.absoluteFill}
-            />
+          {/* Use native BlurView on iOS; use crisp hardware-cheap translucent surface on Android to eliminate tab-switch frame drops */}
+          {Platform.OS === 'ios' && (
+            <BlurView intensity={42} tint="dark" style={StyleSheet.absoluteFill} />
           )}
 
-          {/* Flat translucent liquid-glass tint layer (no 3D bevel or specular ridge) */}
           <View
             pointerEvents="none"
             style={[
               StyleSheet.absoluteFill,
               {
                 backgroundColor:
-                  Platform.OS === 'web' ? 'rgba(10, 14, 22, 0.84)' : 'rgba(10, 14, 22, 0.68)',
+                  Platform.OS === 'ios'
+                    ? 'rgba(10, 15, 26, 0.66)'
+                    : Platform.OS === 'web'
+                      ? 'rgba(10, 15, 26, 0.86)'
+                      : 'rgba(10, 15, 26, 0.94)',
               },
             ]}
           />
@@ -148,7 +170,7 @@ export function LiquidGlassTabBar({
                   : typeof options.title === 'string'
                     ? options.title
                     : route.name;
-              const color = isFocused ? ink.accent : 'rgba(205, 218, 240, 0.66)';
+              const color = isFocused ? ink.accent : 'rgba(205, 218, 240, 0.62)';
 
               const onPress = () => {
                 const event = emitter
@@ -169,6 +191,7 @@ export function LiquidGlassTabBar({
                     event.defaultPrevented === true,
                 );
                 if (!isFocused && !prevented) {
+                  void Haptics.selectionAsync().catch(() => {});
                   if (navigateToTab) {
                     navigateToTab(route.key);
                   } else {
@@ -199,7 +222,7 @@ export function LiquidGlassTabBar({
                   accessibilityLabel={options.tabBarAccessibilityLabel ?? rawLabel}
                   onPress={onPress}
                   onLongPress={onLongPress}
-                  style={styles.tab}
+                  style={({ pressed }) => [styles.tab, pressed && styles.tabPressed]}
                 >
                   <TabIcon name={route.name} color={color} focused={isFocused} />
                   <Text
@@ -235,35 +258,35 @@ const styles = StyleSheet.create({
   },
   shadowShell: {
     width: '100%',
-    maxWidth: 460,
+    maxWidth: 440,
     borderRadius: 26,
     ...Platform.select({
       ios: {
         shadowColor: '#000000',
-        shadowOpacity: 0.35,
-        shadowRadius: 16,
-        shadowOffset: { width: 0, height: 6 },
+        shadowOpacity: 0.4,
+        shadowRadius: 18,
+        shadowOffset: { width: 0, height: 8 },
       },
       android: {
         elevation: 8,
       },
       web: {
-        boxShadow: '0 8px 24px rgba(0, 0, 0, 0.45)',
+        boxShadow: '0px 8px 24px rgba(0, 0, 0, 0.42)',
       },
     }),
   },
   glassCapsule: {
+    width: '100%',
     borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(180, 210, 255, 0.14)',
+    borderColor: 'rgba(138, 212, 255, 0.16)',
   },
   row: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: HORIZONTAL_PADDING,
     paddingVertical: 5,
-    minHeight: 60,
     position: 'relative',
   },
   activePill: {
@@ -271,10 +294,10 @@ const styles = StyleSheet.create({
     left: HORIZONTAL_PADDING,
     top: 5,
     bottom: 5,
-    borderRadius: 20,
-    backgroundColor: 'rgba(125, 211, 252, 0.15)',
+    borderRadius: 21,
+    backgroundColor: 'rgba(114, 230, 255, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(125, 211, 252, 0.28)',
+    borderColor: 'rgba(114, 230, 255, 0.28)',
   },
   tab: {
     flex: 1,
@@ -283,10 +306,14 @@ const styles = StyleSheet.create({
     gap: 3,
     paddingVertical: 6,
     paddingHorizontal: 4,
-    zIndex: 2,
+    zIndex: 1,
+  },
+  tabPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.96 }],
   },
   label: {
     fontSize: 11,
-    letterSpacing: -0.1,
+    letterSpacing: 0.15,
   },
 });

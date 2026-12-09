@@ -1,31 +1,37 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import {
   Bell,
   Bookmark,
   BookOpenText,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   Download,
   ExternalLink,
+  FolderKanban,
   FolderPlus,
   HardDriveDownload,
   KeyRound,
   Languages,
   Plus,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { setLocal } from '@biltme/notifications-expo';
 import { Input, Label, PressableFeedback, Skeleton, Switch, TextField } from 'heroui-native';
 import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -33,7 +39,7 @@ import {
   View,
 } from 'react-native';
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { AnnotationEditor } from '@/components/scout/AnnotationEditor';
@@ -42,7 +48,6 @@ import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import {
   Action,
   Choices,
-  DeskHeader,
   Empty,
   ErrorText,
   openLink,
@@ -85,7 +90,9 @@ type LibraryEntry =
   | { kind: 'story'; key: string; story: Story }
   | { kind: 'video'; key: string; video: Video };
 
+type SectionView = 'saved' | 'projects' | 'settings';
 type FilterTab = 'all' | 'stories' | 'videos';
+type SettingsPanelKey = 'translation' | 'api' | 'reminder' | 'backup' | 'storage';
 
 const translationModes: { label: string; value: TranslationMode }[] = [
   { label: 'Auto (Offline + Online)', value: 'auto' },
@@ -93,17 +100,25 @@ const translationModes: { label: string; value: TranslationMode }[] = [
   ...(nativeOfflineAvailable ? [{ label: 'Offline only', value: 'offline' as const }] : []),
 ];
 
-function Panel({
+function ListGap() {
+  return <View style={{ height: 14 }} />;
+}
+
+function AccordionCard({
   heading,
   icon,
   badge,
   tone = 'accent',
+  expanded,
+  onToggle,
   children,
 }: {
   heading: string;
   icon: ReactNode;
   badge?: string;
   tone?: 'accent' | 'live' | 'amber' | 'neutral';
+  expanded: boolean;
+  onToggle: () => void;
   children: ReactNode;
 }) {
   const pillStyle =
@@ -124,23 +139,42 @@ function Panel({
           : styles.statusText;
 
   return (
-    <View style={ui.panel}>
-      <View style={styles.panelHeader}>
+    <View style={[styles.accordionCard, expanded && styles.accordionCardOpen]}>
+      <PressableFeedback
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={() => {
+          void Haptics.selectionAsync().catch(() => {});
+          onToggle();
+        }}
+        style={styles.accordionHeader}
+      >
         <View style={styles.heading}>
           {icon}
-          <Text accessibilityRole="header" style={[ui.heading, { flex: 1 }]}>
+          <Text numberOfLines={1} style={styles.accordionTitle}>
             {heading}
           </Text>
         </View>
-        {!!badge && (
-          <View style={pillStyle}>
-            <Text accessibilityLiveRegion="polite" numberOfLines={1} style={textStyle}>
-              {badge}
-            </Text>
-          </View>
-        )}
-      </View>
-      {children}
+        <View style={styles.accordionRight}>
+          {!!badge && (
+            <View style={pillStyle}>
+              <Text accessibilityLiveRegion="polite" numberOfLines={1} style={textStyle}>
+                {badge}
+              </Text>
+            </View>
+          )}
+          {expanded ? (
+            <ChevronUp size={16} color={ink.accent} strokeWidth={2} />
+          ) : (
+            <ChevronDown size={16} color={ink.quiet} strokeWidth={2} />
+          )}
+        </View>
+      </PressableFeedback>
+      {expanded && (
+        <Animated.View entering={FadeIn.duration(160)} style={styles.accordionBody}>
+          {children}
+        </Animated.View>
+      )}
     </View>
   );
 }
@@ -148,13 +182,20 @@ function Panel({
 export default function Library() {
   const router = useRouter();
   const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<LibraryEntry>>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const [section, setSection] = useState<SectionView>('saved');
+  const [openSetting, setOpenSetting] = useState<SettingsPanelKey | null>('translation');
 
   useEffect(() => {
     return subscribeActiveTabPress(navigation, () => {
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      scrollRef.current?.scrollTo({ y: 0, animated: true });
     });
   }, [navigation]);
+
   const { items, ready, error: savedError, load, merge, replace: replaceStories } = useSaved();
   const { status, mode, problem, check, download, setMode } = useModel();
   const { configured, status: connection, initialize, mark, remove, replace } = useConnection();
@@ -185,6 +226,7 @@ export default function Library() {
   const [libTab, setLibTab] = useState<FilterTab>('all');
   const [tagFilter, setTagFilter] = useState<'' | ProductionTag>('');
   const [projectFilter, setProjectFilter] = useState('');
+  const [showSavedFilters, setShowSavedFilters] = useState(false);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
   const [copiedVideoId, setCopiedVideoId] = useState('');
   const [projectPickerItem, setProjectPickerItem] = useState<{
@@ -286,6 +328,7 @@ export default function Library() {
     if (!clean) return;
     createProject(clean);
     setNewProjectTitle('');
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
   const handleExportProject = async (projectId: string, share = false) => {
@@ -305,6 +348,7 @@ export default function Library() {
       if (share && Platform.OS !== 'web') {
         await Share.share({ message: md, title: project.name }).catch(() => undefined);
       }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setCopiedProjectId(projectId);
       setTimeout(() => setCopiedProjectId(''), 2200);
     } catch {
@@ -319,6 +363,7 @@ export default function Library() {
     addGlossaryEntry(src, tgt);
     setGlossarySource('');
     setGlossaryTarget('');
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
   const handleExportBackup = async () => {
@@ -340,6 +385,7 @@ export default function Library() {
         await Share.share({ message: json, title: 'MOHSEN SCOUT Backup' }).catch(() => undefined);
         setBackupMessage('Backup JSON shared & copied to clipboard.');
       }
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
       setBackupError('Could not export backup.');
     }
@@ -370,6 +416,7 @@ export default function Library() {
       setPackProgress(
         `Offline pack ready: ${ok}/${result.total} articles cached offline${transNote}.`,
       );
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       refreshStorageReport();
     } catch {
       setPackProgress('Could not finish downloading the offline pack.');
@@ -395,6 +442,7 @@ export default function Library() {
       setImportDraft('');
       setShowImport(false);
       refreshStorageReport();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setBackupMessage(
         importMode === 'replace'
           ? 'Backup restored (replaced previous data).'
@@ -412,6 +460,7 @@ export default function Library() {
     try {
       const res = await runStorageMaintenance({ force: true });
       refreshStorageReport();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setCacheState(
         res.removedKeys > 0
           ? `Optimized database: pruned ${res.removedKeys} stale cache ${
@@ -467,9 +516,11 @@ export default function Library() {
         }
         await replace(key.trim());
         setKey('');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       } else if (action === 'remove') {
         await remove();
         setKey('');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       } else {
         const current = await getKey();
         if (!current) {
@@ -479,6 +530,7 @@ export default function Library() {
         try {
           await testKey(current);
           mark('Connected');
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
         } catch (e) {
           if (invalidKey(e)) mark('Invalid');
           setKeyError(apiProblem(e));
@@ -506,6 +558,7 @@ export default function Library() {
         await Image.clearMemoryCache();
       }
       refreshStorageReport();
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setCacheState('Cache cleared.');
     } catch {
       setCacheState('Could not clear all cached data. Try again.');
@@ -514,8 +567,10 @@ export default function Library() {
     }
   };
 
-  const hasSavedAnything = items.length > 0 || savedVideos.length > 0;
+  const totalSaved = items.length + savedVideos.length;
+  const hasSavedAnything = totalSaved > 0;
   const isFiltered = Boolean(libQuery.trim() || libTab !== 'all' || tagFilter || projectFilter);
+  const hasSecondaryFilters = Boolean(tagFilter || projectFilter);
   const quotaToday = quota.date === todayKey() ? quota.used : 0;
 
   const translationBadge =
@@ -524,662 +579,1030 @@ export default function Library() {
       : status === 'Ready'
         ? 'Offline Ready'
         : mode === 'auto'
-          ? 'Auto (Online)'
+          ? 'Auto'
           : status;
 
-  return (
-    <SafeAreaView className="px-safe" edges={['top', 'left', 'right']} style={ui.root}>
-      <CosmicBackdrop />
-      <KeyboardAvoidingView
-        style={{ flex: 1 }}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <FlatList
-          ref={listRef}
-          data={entries}
-          keyExtractor={(entry) => entry.key}
-          renderItem={({ item }) => (
-            <Animated.View entering={FadeIn} exiting={FadeOut}>
-              {item.kind === 'story' ? (
-                <NewsCard story={item.story} library />
-              ) : (
-                <View style={styles.videoWrap}>
-                  <VideoCard
-                    video={item.video}
-                    onPlay={() => setPlayingVideo(item.video)}
-                    saved
-                    onToggleSave={() => toggleSavedVideo(item.video)}
-                  />
-                  <View style={styles.videoMetaBox}>
-                    <View style={ui.wrap}>
-                      <Action
-                        title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy Brief'}
-                        onPress={() => {
-                          void Clipboard.setStringAsync(formatVideoBrief(item.video))
-                            .then(() => {
-                              setCopiedVideoId(item.video.id);
-                              setTimeout(() => setCopiedVideoId(''), 2000);
-                            })
-                            .catch(() => undefined);
-                        }}
-                        icon={
-                          copiedVideoId === item.video.id ? (
-                            <Check size={14} color={ink.live} strokeWidth={1.9} />
-                          ) : (
-                            <Copy size={14} color={ink.secondary} strokeWidth={1.8} />
-                          )
-                        }
-                      />
-                      <Action
-                        title="Project"
-                        onPress={() =>
-                          setProjectPickerItem({
-                            kind: 'video',
-                            itemId: item.video.id,
-                            itemTitle: item.video.title,
-                          })
-                        }
-                        icon={<FolderPlus size={14} color={ink.secondary} strokeWidth={1.8} />}
-                      />
-                    </View>
-                    <AnnotationEditor itemKey={item.key} />
-                  </View>
-                </View>
-              )}
-            </Animated.View>
-          )}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={ui.frame}
-          ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
-          ListHeaderComponent={
-            <>
-              <DeskHeader
-                title="Library"
-                right={
-                  <View style={styles.summaryPill}>
-                    <Text numberOfLines={1} style={styles.summaryPillText}>
-                      {items.length + savedVideos.length} saved
-                    </Text>
-                  </View>
-                }
+  const bottomPad = Math.max(insets.bottom, 16) + 92;
+
+  const switchSection = (next: SectionView) => {
+    if (next === section) return;
+    void Haptics.selectionAsync().catch(() => {});
+    setSection(next);
+  };
+
+  const toggleSetting = (panel: SettingsPanelKey) => {
+    setOpenSetting((current) => (current === panel ? null : panel));
+  };
+
+  const topChrome = (
+    <View style={styles.topChrome}>
+      <View style={styles.titleRow}>
+        <Text accessibilityRole="header" style={styles.title}>
+          Library
+        </Text>
+        <View style={styles.summaryPill}>
+          <Text numberOfLines={1} style={styles.summaryPillText}>
+            {totalSaved === 1 ? '1 saved' : `${totalSaved} saved`}
+          </Text>
+        </View>
+      </View>
+
+      {/* Clean 3-way Segmented Switcher */}
+      <View style={styles.segmentBar}>
+        {(
+          [
+            { key: 'saved', label: 'Saved', count: totalSaved, Icon: Bookmark },
+            { key: 'projects', label: 'Projects', count: projects.length, Icon: FolderKanban },
+            { key: 'settings', label: 'Settings', count: null, Icon: SlidersHorizontal },
+          ] as const
+        ).map(({ key: segKey, label, count, Icon }) => {
+          const active = section === segKey;
+          return (
+            <PressableFeedback
+              key={segKey}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => switchSection(segKey)}
+              style={[styles.segmentBtn, active && styles.segmentBtnActive]}
+            >
+              <Icon
+                size={14}
+                color={active ? ink.accent : ink.quiet}
+                strokeWidth={active ? 2.1 : 1.8}
               />
-              <View style={styles.sectionTitle}>
-                <Bookmark color={ink.accent} size={18} strokeWidth={1.85} />
-                <Text style={ui.heading}>
-                  Research Workbench ({items.length + savedVideos.length})
+              <Text
+                numberOfLines={1}
+                style={[styles.segmentLabel, active && styles.segmentLabelActive]}
+              >
+                {label}
+              </Text>
+              {count !== null && count > 0 && (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.segmentCount, active && styles.segmentCountActive]}
+                >
+                  {count}
                 </Text>
-              </View>
-              {hasSavedAnything && (
-                <View style={styles.libraryFilters}>
-                  <SearchBar
-                    value={libQuery}
-                    onChange={setLibQuery}
-                    placeholder="Search saved stories, videos & notes"
-                  />
-                  <Choices
-                    scrollable
-                    choices={[
-                      { label: `All (${items.length + savedVideos.length})`, value: 'all' },
-                      { label: `Stories (${items.length})`, value: 'stories' },
-                      { label: `Videos (${savedVideos.length})`, value: 'videos' },
-                    ]}
-                    value={libTab}
-                    onChange={setLibTab}
-                  />
-                  <View style={{ marginTop: 8 }}>
-                    <Choices<'' | ProductionTag>
-                      scrollable
-                      choices={[
-                        { label: 'All tags', value: '' },
-                        ...PRODUCTION_TAGS.map((tag) => ({
-                          label: tag,
-                          value: tag,
-                        })),
-                      ]}
-                      value={tagFilter}
-                      onChange={setTagFilter}
-                    />
-                  </View>
-                  {projects.length > 0 && (
-                    <View style={{ marginTop: 8 }}>
-                      <Choices
-                        scrollable
-                        choices={[
-                          { label: 'All projects', value: '' },
-                          ...projects.map((p) => ({
-                            label: `${p.name} (${p.storyIds.length + p.videoIds.length})`,
-                            value: p.id,
-                          })),
-                        ]}
-                        value={projectFilter}
-                        onChange={setProjectFilter}
+              )}
+            </PressableFeedback>
+          );
+        })}
+      </View>
+    </View>
+  );
+
+  return (
+    <View style={styles.screen}>
+      <CosmicBackdrop />
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <KeyboardAvoidingView
+          style={styles.safeArea}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          {section === 'saved' && (
+            <FlatList
+              ref={listRef}
+              data={entries}
+              keyExtractor={(entry) => entry.key}
+              renderItem={({ item }) => (
+                <Animated.View entering={FadeIn.duration(180)} exiting={FadeOut.duration(120)}>
+                  {item.kind === 'story' ? (
+                    <NewsCard story={item.story} library />
+                  ) : (
+                    <View style={styles.videoWrap}>
+                      <VideoCard
+                        video={item.video}
+                        onPlay={() => setPlayingVideo(item.video)}
+                        saved
+                        onToggleSave={() => toggleSavedVideo(item.video)}
                       />
+                      <View style={styles.videoMetaBox}>
+                        <View style={ui.wrap}>
+                          <Action
+                            title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy brief'}
+                            onPress={() => {
+                              void Clipboard.setStringAsync(formatVideoBrief(item.video))
+                                .then(() => {
+                                  void Haptics.notificationAsync(
+                                    Haptics.NotificationFeedbackType.Success,
+                                  ).catch(() => {});
+                                  setCopiedVideoId(item.video.id);
+                                  setTimeout(() => setCopiedVideoId(''), 2000);
+                                })
+                                .catch(() => undefined);
+                            }}
+                            icon={
+                              copiedVideoId === item.video.id ? (
+                                <Check size={13} color={ink.live} strokeWidth={2} />
+                              ) : (
+                                <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
+                              )
+                            }
+                          />
+                          <Action
+                            title="Project"
+                            onPress={() =>
+                              setProjectPickerItem({
+                                kind: 'video',
+                                itemId: item.video.id,
+                                itemTitle: item.video.title,
+                              })
+                            }
+                            icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+                          />
+                        </View>
+                        <AnnotationEditor itemKey={item.key} />
+                      </View>
+                    </View>
+                  )}
+                </Animated.View>
+              )}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              ItemSeparatorComponent={ListGap}
+              initialNumToRender={5}
+              maxToRenderPerBatch={6}
+              windowSize={7}
+              removeClippedSubviews={Platform.OS === 'android'}
+              ListHeaderComponent={
+                <View style={styles.savedHeader}>
+                  {topChrome}
+                  {hasSavedAnything && (
+                    <View style={styles.savedControls}>
+                      <SearchBar
+                        value={libQuery}
+                        onChange={setLibQuery}
+                        placeholder="Search saved stories, videos & notes"
+                        filters={() => {
+                          void Haptics.selectionAsync().catch(() => {});
+                          setShowSavedFilters((v) => !v);
+                        }}
+                        expanded={showSavedFilters}
+                        hasActiveFilters={hasSecondaryFilters}
+                      />
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.chipRow}
+                      >
+                        {(
+                          [
+                            { label: `All (${totalSaved})`, value: 'all' },
+                            { label: `Stories (${items.length})`, value: 'stories' },
+                            { label: `Videos (${savedVideos.length})`, value: 'videos' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = libTab === opt.value;
+                          return (
+                            <PressableFeedback
+                              key={opt.value}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: active }}
+                              onPress={() => {
+                                if (!active) {
+                                  void Haptics.selectionAsync().catch(() => {});
+                                  setLibTab(opt.value);
+                                }
+                              }}
+                              style={[ui.chip, active && ui.chipActive]}
+                            >
+                              <Text
+                                numberOfLines={1}
+                                style={[ui.chipText, active && ui.chipTextActive]}
+                              >
+                                {opt.label}
+                              </Text>
+                            </PressableFeedback>
+                          );
+                        })}
+                        {activeProject && (
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void Haptics.selectionAsync().catch(() => {});
+                              setProjectFilter('');
+                            }}
+                            style={[ui.chip, ui.chipActive]}
+                          >
+                            <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                              {activeProject.name} ×
+                            </Text>
+                          </PressableFeedback>
+                        )}
+                        {!!tagFilter && (
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void Haptics.selectionAsync().catch(() => {});
+                              setTagFilter('');
+                            }}
+                            style={[ui.chip, ui.chipActive]}
+                          >
+                            <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                              {tagFilter} ×
+                            </Text>
+                          </PressableFeedback>
+                        )}
+                      </ScrollView>
+
+                      {showSavedFilters && (
+                        <Animated.View entering={FadeIn.duration(160)} style={styles.filterDrawer}>
+                          <Choices<'' | ProductionTag>
+                            label="Production tag"
+                            choices={[
+                              { label: 'All tags', value: '' },
+                              ...PRODUCTION_TAGS.map((tag) => ({ label: tag, value: tag })),
+                            ]}
+                            value={tagFilter}
+                            onChange={(v) => {
+                              void Haptics.selectionAsync().catch(() => {});
+                              setTagFilter(v);
+                            }}
+                          />
+                          {projects.length > 0 && (
+                            <Choices
+                              label="Project"
+                              choices={[
+                                { label: 'All projects', value: '' },
+                                ...projects.map((p) => ({
+                                  label: `${p.name} (${p.storyIds.length + p.videoIds.length})`,
+                                  value: p.id,
+                                })),
+                              ]}
+                              value={projectFilter}
+                              onChange={(v) => {
+                                void Haptics.selectionAsync().catch(() => {});
+                                setProjectFilter(v);
+                              }}
+                            />
+                          )}
+                          <View style={styles.drawerFooter}>
+                            <Action
+                              title="Reset"
+                              onPress={() => {
+                                setTagFilter('');
+                                setProjectFilter('');
+                              }}
+                            />
+                            <Action
+                              title="Done"
+                              primary
+                              onPress={() => setShowSavedFilters(false)}
+                            />
+                          </View>
+                        </Animated.View>
+                      )}
                     </View>
                   )}
                 </View>
-              )}
-            </>
-          }
-          ListEmptyComponent={
-            savedError ? (
-              <Empty
-                text="Could not open saved stories."
-                action="Retry"
-                onPress={() => void load()}
-                error
-              />
-            ) : !ready ? (
-              <Skeleton className="h-28 w-full rounded-3xl" />
-            ) : isFiltered ? (
-              <Empty
-                text="No saved items match your filter."
-                action="Reset filters"
-                onPress={() => {
-                  setLibQuery('');
-                  setLibTab('all');
-                  setTagFilter('');
-                  setProjectFilter('');
-                }}
-              />
-            ) : (
-              <Empty
-                text="Stories and YouTube videos you save will appear here."
-                action="Browse Space News"
-                onPress={() => router.navigate('/')}
-              />
-            )
-          }
-          ListFooterComponent={
-            <View style={styles.sections}>
-              <Panel
-                heading="Research Projects"
-                badge={`${projects.length}`}
-                tone={projects.length > 0 ? 'accent' : 'neutral'}
-                icon={<FolderPlus color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <View style={styles.inlineRow}>
-                  <TextInput
-                    value={newProjectTitle}
-                    onChangeText={setNewProjectTitle}
-                    placeholder="New video project (e.g. JWST Deep Dive)"
-                    placeholderTextColor={ink.quiet}
-                    style={styles.textInput}
-                    returnKeyType="done"
-                    onSubmitEditing={handleCreateProject}
+              }
+              ListEmptyComponent={
+                savedError ? (
+                  <Empty
+                    text="Could not open saved stories."
+                    action="Retry"
+                    onPress={() => void load()}
+                    error
                   />
-                  <Action
-                    title="Create"
-                    primary
-                    onPress={handleCreateProject}
-                    icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+                ) : !ready ? (
+                  <Skeleton className="h-28 w-full rounded-3xl" />
+                ) : isFiltered ? (
+                  <Empty
+                    text="No saved items match your filter."
+                    action="Reset filters"
+                    onPress={() => {
+                      setLibQuery('');
+                      setLibTab('all');
+                      setTagFilter('');
+                      setProjectFilter('');
+                    }}
                   />
-                </View>
-                {projects.length > 0 ? (
-                  <View style={styles.listStack}>
-                    {projects.map((project) => {
-                      const count = project.storyIds.length + project.videoIds.length;
-                      return (
-                        <View key={project.id} style={styles.projectRow}>
-                          <View style={{ flex: 1, gap: 2 }}>
-                            <Text style={styles.projectTitle}>{project.name}</Text>
-                            <Text style={ui.small}>
-                              {count === 1 ? '1 linked item' : `${count} linked items`}
-                            </Text>
-                          </View>
-                          <View style={styles.rowActions}>
-                            <Action
-                              title={copiedProjectId === project.id ? 'Copied' : 'Markdown'}
-                              onPress={() => void handleExportProject(project.id, false)}
-                              icon={
-                                copiedProjectId === project.id ? (
-                                  <Check size={13} color={ink.live} strokeWidth={2} />
-                                ) : (
-                                  <Copy size={13} color={ink.secondary} strokeWidth={1.8} />
-                                )
-                              }
-                            />
-                            {project.storyIds.length > 0 && (
-                              <PressableFeedback
-                                accessibilityRole="button"
-                                accessibilityLabel={`Download offline pack for ${project.name}`}
-                                isDisabled={Boolean(packingProjectId)}
-                                onPress={() => void handlePackProject(project.id)}
-                                style={styles.iconBtn}
-                              >
-                                <HardDriveDownload
-                                  size={14}
-                                  color={
-                                    packingProjectId === project.id ? ink.live : ink.accent
-                                  }
-                                  strokeWidth={1.8}
-                                />
-                              </PressableFeedback>
-                            )}
-                            {Platform.OS !== 'web' && (
-                              <PressableFeedback
-                                accessibilityRole="button"
-                                accessibilityLabel={`Share ${project.name}`}
-                                onPress={() => void handleExportProject(project.id, true)}
-                                style={styles.iconBtn}
-                              >
-                                <Share2 size={14} color={ink.accent} strokeWidth={1.8} />
-                              </PressableFeedback>
-                            )}
-                            <PressableFeedback
-                              accessibilityRole="button"
-                              accessibilityLabel={`Delete ${project.name}`}
-                              onPress={() => {
-                                if (projectFilter === project.id) setProjectFilter('');
-                                deleteProject(project.id);
-                              }}
-                              style={styles.iconBtn}
-                            >
-                              <Trash2 size={14} color={ink.danger} strokeWidth={1.8} />
-                            </PressableFeedback>
-                          </View>
-                        </View>
-                      );
-                    })}
-                  </View>
                 ) : (
-                  <Text style={ui.small}>
-                    Group multiple stories and YouTube videos into one project and export a unified
-                    Markdown script brief.
-                  </Text>
-                )}
-                {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
-              </Panel>
+                  <Empty
+                    text="Stories and YouTube videos you save will appear here."
+                    action="Browse Space News"
+                    onPress={() => router.navigate('/')}
+                  />
+                )
+              }
+            />
+          )}
 
-              <Panel
-                heading="Translation Glossary"
-                badge={`${glossary.length} terms`}
-                tone="neutral"
-                icon={<BookOpenText color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <View style={styles.glossaryForm}>
-                  <TextInput
-                    value={glossarySource}
-                    onChangeText={setGlossarySource}
-                    placeholder="English term (e.g. Exoplanet)"
-                    placeholderTextColor={ink.quiet}
-                    style={styles.textInput}
-                  />
-                  <TextInput
-                    value={glossaryTarget}
-                    onChangeText={setGlossaryTarget}
-                    placeholder="Persian or keep English (e.g. سیاره فراخورشیدی)"
-                    placeholderTextColor={ink.quiet}
-                    style={styles.textInput}
-                    returnKeyType="done"
-                    onSubmitEditing={handleAddGlossary}
-                  />
-                  <View style={ui.wrap}>
+          {section === 'projects' && (
+            <ScrollView
+              ref={scrollRef}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+            >
+              {topChrome}
+
+              <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+                {/* Research Projects */}
+                <View style={styles.card}>
+                  <View style={styles.cardHeader}>
+                    <View style={styles.heading}>
+                      <FolderPlus color={ink.accent} size={17} strokeWidth={1.85} />
+                      <Text accessibilityRole="header" style={styles.cardTitle}>
+                        Research Projects
+                      </Text>
+                    </View>
+                    <View style={styles.statusPillNeutral}>
+                      <Text style={styles.statusTextNeutral}>{projects.length}</Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.inlineRow}>
+                    <TextInput
+                      value={newProjectTitle}
+                      onChangeText={setNewProjectTitle}
+                      placeholder="New project (e.g. JWST Deep Dive)"
+                      placeholderTextColor={ink.quiet}
+                      style={styles.textInput}
+                      returnKeyType="done"
+                      onSubmitEditing={handleCreateProject}
+                    />
                     <Action
-                      title="Add term"
+                      title="Create"
                       primary
-                      onPress={handleAddGlossary}
+                      onPress={handleCreateProject}
                       icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
                     />
                   </View>
-                </View>
-                {glossary.length > 0 && (
-                  <View style={styles.listStack}>
-                    {glossary.map((entry) => (
-                      <View key={entry.id} style={styles.glossaryRow}>
-                        <Text style={styles.glossarySource}>{entry.source}</Text>
-                        <Text style={styles.glossaryArrow}>→</Text>
-                        <Text style={styles.glossaryTarget}>{entry.target}</Text>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          accessibilityLabel={`Remove ${entry.source}`}
-                          onPress={() => removeGlossaryEntry(entry.id)}
-                          hitSlop={8}
-                        >
-                          <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
-                        </PressableFeedback>
-                      </View>
-                    ))}
-                  </View>
-                )}
-              </Panel>
 
-              <Panel
-                heading="Persian Translation"
-                badge={translationBadge}
-                tone={status === 'Ready' ? 'live' : status === 'Error' ? 'amber' : 'accent'}
-                icon={<Languages color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <Choices
-                  label="Translation Engine"
-                  choices={translationModes}
-                  value={mode}
-                  onChange={(nextMode) => void setMode(nextMode)}
-                />
-                <Text style={ui.small}>
-                  {mode === 'auto'
-                    ? 'Uses the on-device offline pack when installed, and automatically falls back to online neural translation with local offline caching.'
-                    : mode === 'online'
-                      ? 'Translates via online neural translation and saves results locally for offline reading.'
-                      : 'Uses only the on-device Android ML Kit Persian language pack.'}
-                </Text>
-
-                {nativeOfflineAvailable && (
-                  <>
-                    {status === 'Error' ? (
-                      <ErrorText>{problem}</ErrorText>
-                    ) : status !== 'Ready' ? (
-                      <Text style={ui.small}>
-                        Offline pack status: {status}. Optional (~35 MB download via Google ML Kit).
-                      </Text>
-                    ) : (
-                      <Text style={ui.small}>On-device offline Persian pack is installed.</Text>
-                    )}
-                    <View style={ui.wrap}>
-                      {status !== 'Ready' && (
-                        <Action
-                          title={
-                            status === 'Error' ? 'Retry offline pack' : 'Download Offline Pack'
-                          }
-                          busy={status === 'Downloading'}
-                          disabled={status === 'Checking'}
-                          onPress={() => doDownload()}
-                          primary={mode === 'offline'}
-                        />
-                      )}
-                      <Action
-                        title="Check pack"
-                        onPress={() => void check()}
-                        disabled={status === 'Downloading' || status === 'Checking'}
-                      />
-                      {(status === 'Ready' || status === 'Error') && (
-                        <Action title="Reinstall pack" onPress={() => doDownload(true)} />
-                      )}
+                  {projects.length > 0 ? (
+                    <View style={styles.listStack}>
+                      {projects.map((project) => {
+                        const count = project.storyIds.length + project.videoIds.length;
+                        return (
+                          <View key={project.id} style={styles.projectRow}>
+                            <PressableFeedback
+                              accessibilityRole="button"
+                              accessibilityLabel={`View ${project.name} saved items`}
+                              onPress={() => {
+                                void Haptics.selectionAsync().catch(() => {});
+                                setProjectFilter(project.id);
+                                setSection('saved');
+                              }}
+                              style={{ flex: 1, gap: 2 }}
+                            >
+                              <Text style={styles.projectTitle}>{project.name}</Text>
+                              <Text style={ui.small}>
+                                {count === 1 ? '1 linked item' : `${count} linked items`} · Tap to
+                                filter
+                              </Text>
+                            </PressableFeedback>
+                            <View style={styles.rowActions}>
+                              <Action
+                                title={copiedProjectId === project.id ? 'Copied' : 'MD'}
+                                onPress={() => void handleExportProject(project.id, false)}
+                                icon={
+                                  copiedProjectId === project.id ? (
+                                    <Check size={13} color={ink.live} strokeWidth={2} />
+                                  ) : (
+                                    <Copy size={13} color={ink.secondary} strokeWidth={1.8} />
+                                  )
+                                }
+                              />
+                              {project.storyIds.length > 0 && (
+                                <PressableFeedback
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Download offline pack for ${project.name}`}
+                                  isDisabled={Boolean(packingProjectId)}
+                                  onPress={() => void handlePackProject(project.id)}
+                                  style={styles.iconBtn}
+                                >
+                                  <HardDriveDownload
+                                    size={14}
+                                    color={
+                                      packingProjectId === project.id ? ink.live : ink.accent
+                                    }
+                                    strokeWidth={1.85}
+                                  />
+                                </PressableFeedback>
+                              )}
+                              {Platform.OS !== 'web' && (
+                                <PressableFeedback
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Share ${project.name}`}
+                                  onPress={() => void handleExportProject(project.id, true)}
+                                  style={styles.iconBtn}
+                                >
+                                  <Share2 size={14} color={ink.accent} strokeWidth={1.85} />
+                                </PressableFeedback>
+                              )}
+                              <PressableFeedback
+                                accessibilityRole="button"
+                                accessibilityLabel={`Delete ${project.name}`}
+                                onPress={() => {
+                                  if (projectFilter === project.id) setProjectFilter('');
+                                  deleteProject(project.id);
+                                }}
+                                style={styles.iconBtn}
+                              >
+                                <Trash2 size={14} color={ink.danger} strokeWidth={1.85} />
+                              </PressableFeedback>
+                            </View>
+                          </View>
+                        );
+                      })}
                     </View>
-                  </>
-                )}
-              </Panel>
-
-              <Panel
-                heading="Backup & Transfer"
-                icon={<Download color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <Text style={ui.small}>
-                  Export or import your saved stories, saved videos, projects, glossary, timestamp
-                  notes, tags, watchlist, and custom sources as JSON.
-                </Text>
-                {!!backupMessage && <Text style={styles.successText}>{backupMessage}</Text>}
-                {!!backupError && <ErrorText>{backupError}</ErrorText>}
-                <View style={ui.wrap}>
-                  <Action
-                    title="Export JSON"
-                    primary
-                    onPress={() => void handleExportBackup()}
-                    icon={<Upload size={14} color={ink.black} strokeWidth={1.9} />}
-                  />
-                  <Action
-                    title={showImport ? 'Hide import' : 'Import JSON'}
-                    onPress={() => setShowImport((v) => !v)}
-                    icon={<Download size={14} color={ink.secondary} strokeWidth={1.8} />}
-                  />
+                  ) : (
+                    <Text style={ui.small}>
+                      Group saved stories and YouTube videos into one project to export a Markdown
+                      script brief or download an offline pack.
+                    </Text>
+                  )}
+                  {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
                 </View>
-                {showImport && (
-                  <View style={styles.importBox}>
-                    <Choices<'merge' | 'replace'>
-                      label="Import mode"
-                      choices={[
-                        { label: 'Merge safely', value: 'merge' },
-                        { label: 'Replace all', value: 'replace' },
-                      ]}
-                      value={importMode}
-                      onChange={setImportMode}
+
+                {/* Translation Glossary */}
+                <View style={styles.card}>
+                  <View style={styles.cardHeader}>
+                    <View style={styles.heading}>
+                      <BookOpenText color={ink.accent} size={17} strokeWidth={1.85} />
+                      <Text accessibilityRole="header" style={styles.cardTitle}>
+                        Translation Glossary
+                      </Text>
+                    </View>
+                    <View style={styles.statusPillNeutral}>
+                      <Text style={styles.statusTextNeutral}>
+                        {glossary.length === 1 ? '1 term' : `${glossary.length} terms`}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <View style={styles.glossaryForm}>
+                    <TextInput
+                      value={glossarySource}
+                      onChangeText={setGlossarySource}
+                      placeholder="English term (e.g. Exoplanet)"
+                      placeholderTextColor={ink.quiet}
+                      style={styles.textInput}
                     />
                     <TextInput
-                      value={importDraft}
-                      onChangeText={setImportDraft}
-                      placeholder="Paste exported backup JSON here..."
+                      value={glossaryTarget}
+                      onChangeText={setGlossaryTarget}
+                      placeholder="Persian or keep English (e.g. سیاره فراخورشیدی)"
                       placeholderTextColor={ink.quiet}
-                      multiline
-                      style={styles.importInput}
+                      style={styles.textInput}
+                      returnKeyType="done"
+                      onSubmitEditing={handleAddGlossary}
                     />
                     <View style={ui.wrap}>
                       <Action
-                        title={importMode === 'replace' ? 'Replace with Backup' : 'Merge Backup'}
+                        title="Add term"
                         primary
-                        onPress={() => void handleImportBackup()}
+                        onPress={handleAddGlossary}
+                        icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
                       />
                     </View>
                   </View>
-                )}
-              </Panel>
-
-              <Panel
-                heading="API Connections"
-                badge={connection}
-                tone={
-                  connection === 'Connected'
-                    ? 'live'
-                    : connection === 'Invalid'
-                      ? 'amber'
-                      : 'neutral'
-                }
-                icon={<KeyRound color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <Text style={ui.small}>
-                  Daily YouTube API quota estimate: {quotaToday.toLocaleString()} / 10,000 units
-                </Text>
-                <TextField>
-                  <Label>
-                    <Text style={ui.label}>YouTube Data API Key</Text>
-                  </Label>
-                  <Input
-                    style={styles.keyInput}
-                    value={key}
-                    placeholder={configured ? 'Enter a replacement key' : 'Enter your API key'}
-                    placeholderTextColor={ink.quiet}
-                    onChangeText={setKey}
-                    secureTextEntry
-                    autoCorrect={false}
-                    autoCapitalize="none"
-                  />
-                </TextField>
-                {webSession && (
-                  <Text style={ui.small}>
-                    The browser keeps your key only until you close or reload the app.
-                  </Text>
-                )}
-                {!!keyError && <ErrorText>{keyError}</ErrorText>}
-                <View style={ui.wrap}>
-                  <Action
-                    title={configured ? 'Replace key' : 'Save key'}
-                    primary
-                    onPress={() => void keyAction('save')}
-                    busy={keyBusy === 'save'}
-                    disabled={!key.trim() || !!keyBusy}
-                  />
-                  <Action
-                    title="Test connection"
-                    onPress={() => void keyAction('test')}
-                    busy={keyBusy === 'test'}
-                    disabled={!configured || !!keyBusy}
-                  />
-                  {configured && (
-                    <Action
-                      title="Remove key"
-                      onPress={() => void keyAction('remove')}
-                      busy={keyBusy === 'remove'}
-                      disabled={!!keyBusy}
-                    />
+                  {glossary.length > 0 && (
+                    <View style={styles.listStack}>
+                      {glossary.map((entry) => (
+                        <View key={entry.id} style={styles.glossaryRow}>
+                          <Text style={styles.glossarySource}>{entry.source}</Text>
+                          <Text style={styles.glossaryArrow}>→</Text>
+                          <Text style={styles.glossaryTarget}>{entry.target}</Text>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            accessibilityLabel={`Remove ${entry.source}`}
+                            onPress={() => removeGlossaryEntry(entry.id)}
+                            hitSlop={8}
+                          >
+                            <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
+                          </PressableFeedback>
+                        </View>
+                      ))}
+                    </View>
                   )}
                 </View>
-              </Panel>
+              </Animated.View>
+            </ScrollView>
+          )}
 
-              <Panel
-                heading="Daily Briefing Reminder"
-                badge={dailyReminderEnabled ? `${String(reminderHour).padStart(2, '0')}:00` : 'Off'}
-                tone={dailyReminderEnabled ? 'live' : 'neutral'}
-                icon={<Bell color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <View style={styles.switchRow}>
-                  <Text style={[ui.text, { flex: 1 }]}>Local daily space news reminder</Text>
-                  <Switch
-                    isSelected={dailyReminderEnabled}
-                    onSelectedChange={(next) => void syncDailyReminder(next, reminderHour)}
-                  />
-                </View>
-                {dailyReminderEnabled && (
-                  <Choices<number>
-                    label="Reminder time"
-                    choices={[
-                      { label: '08:00', value: 8 },
-                      { label: '09:00', value: 9 },
-                      { label: '18:00', value: 18 },
-                      { label: '21:00', value: 21 },
-                    ]}
-                    value={reminderHour}
-                    onChange={(hour) => void syncDailyReminder(true, hour)}
-                  />
-                )}
-                {!!reminderMessage && <Text style={styles.successText}>{reminderMessage}</Text>}
-              </Panel>
+          {section === 'settings' && (
+            <ScrollView
+              ref={scrollRef}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+            >
+              {topChrome}
 
-              <Panel
-                heading="Database & App Settings"
-                badge={
-                  storageReport
-                    ? `${formatBytes(storageReport.totalBytes)} · ${
-                        storageReport.health === 'healthy' ? 'Healthy' : 'Optimize'
-                      }`
-                    : undefined
-                }
-                tone={storageReport?.health === 'heavy' ? 'amber' : 'live'}
-                icon={<Database color={ink.accent} size={18} strokeWidth={1.8} />}
-              >
-                <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.1'}</Text>
-                <Text style={ui.small}>
-                  Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
-                  {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}
-                </Text>
-                {storageReport && (
-                  <View style={styles.storageGrid}>
-                    <View style={styles.storageCell}>
-                      <Text style={styles.storageCellLabel}>Saved & Research</Text>
-                      <Text style={styles.storageCellVal}>
-                        {formatBytes(storageReport.libraryBytes)}
-                      </Text>
-                    </View>
-                    <View style={styles.storageCell}>
-                      <Text style={styles.storageCellLabel}>Feed Cache</Text>
-                      <Text style={styles.storageCellVal}>
-                        {formatBytes(storageReport.feedBytes)}
-                      </Text>
-                    </View>
-                    <View style={styles.storageCell}>
-                      <Text style={styles.storageCellLabel}>Articles ({storageReport.articleCount})</Text>
-                      <Text style={styles.storageCellVal}>
-                        {formatBytes(storageReport.articleBytes)}
-                      </Text>
-                    </View>
-                    <View style={styles.storageCell}>
-                      <Text style={styles.storageCellLabel}>
-                        Translations ({storageReport.translationCount})
-                      </Text>
-                      <Text style={styles.storageCellVal}>
-                        {formatBytes(storageReport.translationBytes)}
-                      </Text>
-                    </View>
-                  </View>
-                )}
-                <Text style={ui.small}>
-                  Automatic daily maintenance prunes stale caches while protecting saved stories,
-                  notes, and project offline packs.
-                </Text>
-                {!!cacheState && (
-                  <Text
-                    style={
-                      cacheState.startsWith('Could not') ? ui.error : styles.successText
-                    }
-                  >
-                    {cacheState}
+              <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+                <AccordionCard
+                  heading="Persian Translation"
+                  badge={translationBadge}
+                  tone={status === 'Ready' ? 'live' : status === 'Error' ? 'amber' : 'accent'}
+                  icon={<Languages color={ink.accent} size={17} strokeWidth={1.85} />}
+                  expanded={openSetting === 'translation'}
+                  onToggle={() => toggleSetting('translation')}
+                >
+                  <Choices
+                    label="Translation Engine"
+                    choices={translationModes}
+                    value={mode}
+                    onChange={(nextMode) => void setMode(nextMode)}
+                  />
+                  <Text style={ui.small}>
+                    {mode === 'auto'
+                      ? 'Uses the on-device offline pack when installed, and automatically falls back to online neural translation with local offline caching.'
+                      : mode === 'online'
+                        ? 'Translates via online neural translation and saves results locally for offline reading.'
+                        : 'Uses only the on-device Android ML Kit Persian language pack.'}
                   </Text>
-                )}
-                {!!resourcesError && <ErrorText>{resourcesError}</ErrorText>}
-                <View style={ui.wrap}>
-                  <Action
-                    title="Optimize DB"
-                    primary
-                    onPress={() => void handleOptimizeStorage()}
-                    busy={optimizing}
-                    icon={<Sparkles size={14} color={ink.black} strokeWidth={1.9} />}
-                  />
-                  <Action title="Clear cache" onPress={() => void clearCache()} busy={cacheBusy} />
-                  <Action
-                    title="Creator resources"
-                    icon={<ExternalLink size={14} color={ink.secondary} strokeWidth={1.8} />}
-                    onPress={() => {
-                      setResourcesError('');
-                      void openLink('https://support.google.com/youtube/').catch(() => {
-                        setResourcesError('Could not open creator resources.');
-                      });
-                    }}
-                  />
-                </View>
-              </Panel>
-            </View>
-          }
-        />
-      </KeyboardAvoidingView>
 
-      <VideoPlayerModal
-        video={playingVideo}
-        queue={savedVideos}
-        onSelect={setPlayingVideo}
-        onClose={() => setPlayingVideo(null)}
-        saved={playingVideo ? savedVideos.some((v) => v.id === playingVideo.id) : false}
-        onToggleSave={toggleSavedVideo}
-      />
+                  {nativeOfflineAvailable && (
+                    <>
+                      {status === 'Error' ? (
+                        <ErrorText>{problem}</ErrorText>
+                      ) : status !== 'Ready' ? (
+                        <Text style={ui.small}>
+                          Offline pack status: {status}. Optional (~35 MB download via Google ML
+                          Kit).
+                        </Text>
+                      ) : (
+                        <Text style={ui.small}>On-device offline Persian pack is installed.</Text>
+                      )}
+                      <View style={ui.wrap}>
+                        {status !== 'Ready' && (
+                          <Action
+                            title={
+                              status === 'Error' ? 'Retry offline pack' : 'Download Offline Pack'
+                            }
+                            busy={status === 'Downloading'}
+                            disabled={status === 'Checking'}
+                            onPress={() => doDownload()}
+                            primary={mode === 'offline'}
+                          />
+                        )}
+                        <Action
+                          title="Check pack"
+                          onPress={() => void check()}
+                          disabled={status === 'Downloading' || status === 'Checking'}
+                        />
+                        {(status === 'Ready' || status === 'Error') && (
+                          <Action title="Reinstall pack" onPress={() => doDownload(true)} />
+                        )}
+                      </View>
+                    </>
+                  )}
+                </AccordionCard>
 
-      {projectPickerItem && (
-        <ProjectPickerModal
-          visible
-          kind={projectPickerItem.kind}
-          itemId={projectPickerItem.itemId}
-          itemTitle={projectPickerItem.itemTitle}
-          onClose={() => setProjectPickerItem(null)}
+                <AccordionCard
+                  heading="API Connections"
+                  badge={connection}
+                  tone={
+                    connection === 'Connected'
+                      ? 'live'
+                      : connection === 'Invalid'
+                        ? 'amber'
+                        : 'neutral'
+                  }
+                  icon={<KeyRound color={ink.accent} size={17} strokeWidth={1.85} />}
+                  expanded={openSetting === 'api'}
+                  onToggle={() => toggleSetting('api')}
+                >
+                  <Text style={ui.small}>
+                    Daily YouTube API quota estimate: {quotaToday.toLocaleString()} / 10,000 units
+                  </Text>
+                  <TextField>
+                    <Label>
+                      <Text style={ui.label}>YouTube Data API Key</Text>
+                    </Label>
+                    <Input
+                      style={styles.keyInput}
+                      value={key}
+                      placeholder={configured ? 'Enter a replacement key' : 'Enter your API key'}
+                      placeholderTextColor={ink.quiet}
+                      onChangeText={setKey}
+                      secureTextEntry
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                    />
+                  </TextField>
+                  {webSession && (
+                    <Text style={ui.small}>
+                      The browser keeps your key only until you close or reload the app.
+                    </Text>
+                  )}
+                  {!!keyError && <ErrorText>{keyError}</ErrorText>}
+                  <View style={ui.wrap}>
+                    <Action
+                      title={configured ? 'Replace key' : 'Save key'}
+                      primary
+                      onPress={() => void keyAction('save')}
+                      busy={keyBusy === 'save'}
+                      disabled={!key.trim() || !!keyBusy}
+                    />
+                    <Action
+                      title="Test connection"
+                      onPress={() => void keyAction('test')}
+                      busy={keyBusy === 'test'}
+                      disabled={!configured || !!keyBusy}
+                    />
+                    {configured && (
+                      <Action
+                        title="Remove key"
+                        onPress={() => void keyAction('remove')}
+                        busy={keyBusy === 'remove'}
+                        disabled={!!keyBusy}
+                      />
+                    )}
+                  </View>
+                </AccordionCard>
+
+                <AccordionCard
+                  heading="Daily Reminder"
+                  badge={
+                    dailyReminderEnabled ? `${String(reminderHour).padStart(2, '0')}:00` : 'Off'
+                  }
+                  tone={dailyReminderEnabled ? 'live' : 'neutral'}
+                  icon={<Bell color={ink.accent} size={17} strokeWidth={1.85} />}
+                  expanded={openSetting === 'reminder'}
+                  onToggle={() => toggleSetting('reminder')}
+                >
+                  <View style={styles.switchRow}>
+                    <Text style={[ui.text, { flex: 1 }]}>Local daily space news reminder</Text>
+                    <Switch
+                      isSelected={dailyReminderEnabled}
+                      onSelectedChange={(next) => void syncDailyReminder(next, reminderHour)}
+                    />
+                  </View>
+                  {dailyReminderEnabled && (
+                    <Choices<number>
+                      label="Reminder time"
+                      choices={[
+                        { label: '08:00', value: 8 },
+                        { label: '09:00', value: 9 },
+                        { label: '18:00', value: 18 },
+                        { label: '21:00', value: 21 },
+                      ]}
+                      value={reminderHour}
+                      onChange={(hour) => void syncDailyReminder(true, hour)}
+                    />
+                  )}
+                  {!!reminderMessage && <Text style={styles.successText}>{reminderMessage}</Text>}
+                </AccordionCard>
+
+                <AccordionCard
+                  heading="Backup & Transfer"
+                  icon={<Download color={ink.accent} size={17} strokeWidth={1.85} />}
+                  expanded={openSetting === 'backup'}
+                  onToggle={() => toggleSetting('backup')}
+                >
+                  <Text style={ui.small}>
+                    Export or import your saved stories, saved videos, projects, glossary, timestamp
+                    notes, tags, watchlist, and custom sources as JSON.
+                  </Text>
+                  {!!backupMessage && <Text style={styles.successText}>{backupMessage}</Text>}
+                  {!!backupError && <ErrorText>{backupError}</ErrorText>}
+                  <View style={ui.wrap}>
+                    <Action
+                      title="Export JSON"
+                      primary
+                      onPress={() => void handleExportBackup()}
+                      icon={<Upload size={14} color={ink.black} strokeWidth={1.9} />}
+                    />
+                    <Action
+                      title={showImport ? 'Hide import' : 'Import JSON'}
+                      onPress={() => setShowImport((v) => !v)}
+                      icon={<Download size={14} color={ink.secondary} strokeWidth={1.8} />}
+                    />
+                  </View>
+                  {showImport && (
+                    <View style={styles.importBox}>
+                      <Choices<'merge' | 'replace'>
+                        label="Import mode"
+                        choices={[
+                          { label: 'Merge safely', value: 'merge' },
+                          { label: 'Replace all', value: 'replace' },
+                        ]}
+                        value={importMode}
+                        onChange={setImportMode}
+                      />
+                      <TextInput
+                        value={importDraft}
+                        onChangeText={setImportDraft}
+                        placeholder="Paste exported backup JSON here..."
+                        placeholderTextColor={ink.quiet}
+                        multiline
+                        style={styles.importInput}
+                      />
+                      <View style={ui.wrap}>
+                        <Action
+                          title={importMode === 'replace' ? 'Replace with Backup' : 'Merge Backup'}
+                          primary
+                          onPress={() => void handleImportBackup()}
+                        />
+                      </View>
+                    </View>
+                  )}
+                </AccordionCard>
+
+                <AccordionCard
+                  heading="Database & App"
+                  badge={
+                    storageReport
+                      ? `${formatBytes(storageReport.totalBytes)} · ${
+                          storageReport.health === 'healthy' ? 'Healthy' : 'Optimize'
+                        }`
+                      : undefined
+                  }
+                  tone={storageReport?.health === 'heavy' ? 'amber' : 'live'}
+                  icon={<Database color={ink.accent} size={17} strokeWidth={1.85} />}
+                  expanded={openSetting === 'storage'}
+                  onToggle={() => toggleSetting('storage')}
+                >
+                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.1'}</Text>
+                  <Text style={ui.small}>
+                    Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
+                    {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}
+                  </Text>
+                  {storageReport && (
+                    <View style={styles.storageGrid}>
+                      <View style={styles.storageCell}>
+                        <Text style={styles.storageCellLabel}>Saved & Research</Text>
+                        <Text style={styles.storageCellVal}>
+                          {formatBytes(storageReport.libraryBytes)}
+                        </Text>
+                      </View>
+                      <View style={styles.storageCell}>
+                        <Text style={styles.storageCellLabel}>Feed Cache</Text>
+                        <Text style={styles.storageCellVal}>
+                          {formatBytes(storageReport.feedBytes)}
+                        </Text>
+                      </View>
+                      <View style={styles.storageCell}>
+                        <Text style={styles.storageCellLabel}>
+                          Articles ({storageReport.articleCount})
+                        </Text>
+                        <Text style={styles.storageCellVal}>
+                          {formatBytes(storageReport.articleBytes)}
+                        </Text>
+                      </View>
+                      <View style={styles.storageCell}>
+                        <Text style={styles.storageCellLabel}>
+                          Translations ({storageReport.translationCount})
+                        </Text>
+                        <Text style={styles.storageCellVal}>
+                          {formatBytes(storageReport.translationBytes)}
+                        </Text>
+                      </View>
+                    </View>
+                  )}
+                  <Text style={ui.small}>
+                    Automatic daily maintenance prunes stale caches while protecting saved stories,
+                    notes, and project offline packs.
+                  </Text>
+                  {!!cacheState && (
+                    <Text
+                      style={
+                        cacheState.startsWith('Could not') ? ui.error : styles.successText
+                      }
+                    >
+                      {cacheState}
+                    </Text>
+                  )}
+                  {!!resourcesError && <ErrorText>{resourcesError}</ErrorText>}
+                  <View style={ui.wrap}>
+                    <Action
+                      title="Optimize DB"
+                      primary
+                      onPress={() => void handleOptimizeStorage()}
+                      busy={optimizing}
+                      icon={<Sparkles size={14} color={ink.black} strokeWidth={1.9} />}
+                    />
+                    <Action title="Clear cache" onPress={() => void clearCache()} busy={cacheBusy} />
+                    <Action
+                      title="Creator resources"
+                      icon={<ExternalLink size={14} color={ink.secondary} strokeWidth={1.8} />}
+                      onPress={() => {
+                        setResourcesError('');
+                        void openLink('https://support.google.com/youtube/').catch(() => {
+                          setResourcesError('Could not open creator resources.');
+                        });
+                      }}
+                    />
+                  </View>
+                </AccordionCard>
+              </Animated.View>
+            </ScrollView>
+          )}
+        </KeyboardAvoidingView>
+
+        <VideoPlayerModal
+          video={playingVideo}
+          queue={savedVideos}
+          onSelect={setPlayingVideo}
+          onClose={() => setPlayingVideo(null)}
+          saved={playingVideo ? savedVideos.some((v) => v.id === playingVideo.id) : false}
+          onToggleSave={toggleSavedVideo}
         />
-      )}
-    </SafeAreaView>
+
+        {projectPickerItem && (
+          <ProjectPickerModal
+            visible
+            kind={projectPickerItem.kind}
+            itemId={projectPickerItem.itemId}
+            itemTitle={projectPickerItem.itemTitle}
+            onClose={() => setProjectPickerItem(null)}
+          />
+        )}
+      </SafeAreaView>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  sectionTitle: {
+  screen: {
+    flex: 1,
+    backgroundColor: ink.bg,
+  },
+  safeArea: {
+    flex: 1,
+  },
+  list: {
+    paddingHorizontal: 14,
+    paddingTop: 10,
+  },
+  topChrome: {
+    gap: 12,
+    marginBottom: 14,
+  },
+  titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
     gap: 8,
+  },
+  title: {
+    color: ink.text,
+    fontSize: 23,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  summaryPill: {
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
+  summaryPillText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+    color: ink.secondary,
+  },
+  segmentBar: {
+    flexDirection: 'row',
+    backgroundColor: ink.panel,
+    borderRadius: 15,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    padding: 4,
+    gap: 4,
+  },
+  segmentBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 5,
+    paddingVertical: 9,
+    paddingHorizontal: 6,
+    borderRadius: 11,
+  },
+  segmentBtnActive: {
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  segmentLabel: {
+    color: ink.quiet,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  segmentLabelActive: {
+    color: ink.accent,
+    fontWeight: '700',
+  },
+  segmentCount: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  segmentCountActive: {
+    color: ink.accent,
+  },
+  savedHeader: {
     marginBottom: 12,
   },
-  libraryFilters: {
-    marginBottom: 16,
+  savedControls: {
+    gap: 10,
+  },
+  chipRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingRight: 8,
+  },
+  filterDrawer: {
+    borderRadius: 16,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    padding: 13,
+    gap: 10,
+  },
+  drawerFooter: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
   },
   videoWrap: {
     gap: 8,
   },
   videoMetaBox: {
     backgroundColor: ink.panel,
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: ink.line,
     padding: 12,
     gap: 6,
   },
-  sections: { gap: 16, marginTop: 24 },
-  panelHeader: {
+  sectionStack: {
+    gap: 12,
+  },
+  card: {
+    backgroundColor: ink.panel,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: ink.line,
+    padding: 15,
+    gap: 12,
+  },
+  cardHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
   },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 },
+  cardTitle: {
+    color: ink.text,
+    fontSize: 15,
+    fontWeight: '700',
+    flex: 1,
+  },
+  accordionCard: {
+    backgroundColor: ink.panel,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: ink.line,
+    overflow: 'hidden',
+  },
+  accordionCardOpen: {
+    borderColor: ink.lineStrong,
+  },
+  accordionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 15,
+    paddingVertical: 14,
+    gap: 8,
+  },
+  accordionTitle: {
+    color: ink.text,
+    fontSize: 14.5,
+    fontWeight: '700',
+    flex: 1,
+  },
+  accordionRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  accordionBody: {
+    paddingHorizontal: 15,
+    paddingBottom: 15,
+    paddingTop: 4,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+    gap: 10,
+  },
+  heading: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
   inlineRow: {
     flexDirection: 'row',
     gap: 8,
@@ -1264,52 +1687,37 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ink.accentBorder,
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
   },
   statusPillLive: {
     backgroundColor: ink.liveSoft,
     borderWidth: 1,
     borderColor: ink.liveBorder,
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
   },
   statusPillAmber: {
     backgroundColor: ink.amberSoft,
     borderWidth: 1,
     borderColor: ink.amberBorder,
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
   },
   statusPillNeutral: {
     backgroundColor: ink.surfaceSoft,
     borderWidth: 1,
     borderColor: ink.lineStrong,
     borderRadius: 999,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 3.5,
   },
   statusText: { color: ink.accent, fontSize: 11, fontWeight: '700' },
   statusTextLive: { color: ink.live, fontSize: 11, fontWeight: '700' },
   statusTextAmber: { color: ink.amber, fontSize: 11, fontWeight: '700' },
   statusTextNeutral: { color: ink.secondary, fontSize: 11, fontWeight: '700' },
-  summaryPill: {
-    height: 30,
-    paddingHorizontal: 11,
-    borderRadius: 999,
-    backgroundColor: ink.panel,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  summaryPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: ink.secondary,
-  },
   keyInput: {
     minHeight: 44,
     backgroundColor: ink.raised,
