@@ -2,7 +2,6 @@ import {
   ArrowUpRight,
   Bookmark,
   BookmarkCheck,
-  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
@@ -16,7 +15,6 @@ import {
   Sparkles,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { type ComponentType, useEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
@@ -139,7 +137,6 @@ export function NewsCard({
   const translate = async () => {
     setError('');
     if (translated) {
-      void Haptics.selectionAsync().catch(() => {});
       setLangView((current) => (current === 'en' ? 'both' : 'en'));
       return;
     }
@@ -151,7 +148,6 @@ export function NewsCard({
       if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setTranslated(output);
       setLangView('both');
-      void Haptics.selectionAsync().catch(() => {});
     } catch (e) {
       if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setError(e instanceof Error ? e.message : 'Could not translate this story.');
@@ -168,7 +164,6 @@ export function NewsCard({
     setError('');
     try {
       await store(story);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     } catch {
       setError('Could not change saved stories. Try again.');
     } finally {
@@ -181,7 +176,6 @@ export function NewsCard({
     try {
       const text = formatStoryBrief(story, translated);
       await Clipboard.setStringAsync(text);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setCopiedBrief(true);
       setTimeout(() => {
         if (mountedRef.current) setCopiedBrief(false);
@@ -192,7 +186,6 @@ export function NewsCard({
   };
 
   const toggleExpand = () => {
-    void Haptics.selectionAsync().catch(() => {});
     const next = !expanded;
     setExpanded(next);
     if (next) markRead(story.id);
@@ -349,11 +342,6 @@ export function NewsCard({
               icon={<Languages size={13} color={ink.accent} strokeWidth={1.85} />}
             />
             <Action
-              title="Reader"
-              onPress={openReader}
-              icon={<BookOpen size={13} color={ink.nebula} strokeWidth={1.85} />}
-            />
-            <Action
               title={library ? 'Remove' : saved ? 'Saved' : 'Save'}
               primary={saved && !library}
               onPress={() => void save()}
@@ -403,7 +391,6 @@ export function NewsCard({
               <Action
                 title={isRead ? 'Read' : 'Unread'}
                 onPress={() => {
-                  void Haptics.selectionAsync().catch(() => {});
                   toggleRead(story.id);
                 }}
                 icon={
@@ -428,7 +415,6 @@ export function NewsCard({
                 accessibilityRole="button"
                 accessibilityState={{ expanded: clusterOpen }}
                 onPress={() => {
-                  void Haptics.selectionAsync().catch(() => {});
                   setClusterOpen((v) => !v);
                 }}
                 style={styles.clusterHeader}
@@ -500,10 +486,11 @@ export function NewsCard({
 
 const styles = StyleSheet.create({
   card: {
-    borderRadius: 18,
+    borderRadius: 20,
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.line,
+    borderTopColor: ink.specular,
     overflow: 'hidden',
   },
   cardRead: {

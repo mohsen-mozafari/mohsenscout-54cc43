@@ -398,6 +398,7 @@ export const ui = StyleSheet.create({
     backgroundColor: ink.glass,
     borderRadius: 16,
     borderColor: ink.lineStrong,
+    borderTopColor: ink.specular,
     borderWidth: 1,
   },
   clearBtn: {
@@ -472,8 +473,9 @@ export const ui = StyleSheet.create({
   panel: {
     backgroundColor: ink.panel,
     borderColor: ink.line,
+    borderTopColor: ink.specular,
     borderWidth: 1,
-    borderRadius: 22,
+    borderRadius: 20,
     padding: 16,
     gap: 13,
   },

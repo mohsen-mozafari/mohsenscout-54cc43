@@ -86,6 +86,58 @@ export function preferPhoto(
   return quality > (current ? photoQuality(current, card, viewer) : 0) ? candidate : current;
 }
 
+export function photoIdentityKey(uri: string): string {
+  try {
+    const parsed = new URL(uri);
+    const host = parsed.hostname.toLowerCase();
+
+    // All YouTube thumbnail resolutions (maxresdefault, sddefault, hqdefault, mqdefault, default, 0..3)
+    // represent the exact same single thumbnail for a video.
+    if (host.endsWith('ytimg.com') || host.endsWith('youtube.com')) {
+      const ytMatch = parsed.pathname.match(/\/(?:vi|vi_webp)\/([^/]+)\//i);
+      if (ytMatch?.[1]) return `yt:${ytMatch[1]}`;
+    }
+
+    // Phys.org CDN variants (/csz/news/tmb/..., /csz/news/800a/..., /gfx/news/hires/...)
+    if (
+      host === 'scx1.b-cdn.net' ||
+      host === 'scx2.b-cdn.net' ||
+      host === 'phys.org' ||
+      host.endsWith('.phys.org')
+    ) {
+      const physMatch = parsed.pathname.match(
+        /^\/(?:csz|gfx)\/news\/(?:tmb|hires|\d+a?)\/(.+)$/i,
+      );
+      if (physMatch?.[1]) return `phys:${physMatch[1].toLowerCase()}`;
+    }
+
+    const file = parsed.pathname.split('/').pop() ?? parsed.pathname;
+    const normalizedFile = file
+      .toLowerCase()
+      .replace(/\.(?:jpe?g|png|webp|avif|gif)$/i, '')
+      .replace(/(?:[-_]\d{2,4}x\d{2,4}|[-_](?:scaled|thumb|thumbnail|small|medium|large|orig|original|pillars|article|preview|\d{3,4}w?))+$/i, '');
+
+    return `${host}:${normalizedFile || parsed.pathname.toLowerCase()}`;
+  } catch {
+    return uri;
+  }
+}
+
+export function dedupeGalleryUris(primary: string | undefined, uris: string[]): string[] {
+  const seenKeys = new Set<string>();
+  const out: string[] = [];
+  const push = (u: string | undefined) => {
+    if (!u) return;
+    const key = photoIdentityKey(u);
+    if (seenKeys.has(key)) return;
+    seenKeys.add(key);
+    out.push(u);
+  };
+  push(primary);
+  for (const u of uris) push(u);
+  return out;
+}
+
 export function shouldDismissPhoto(y: number, x: number, velocity: number) {
   'worklet';
   return y > Math.abs(x) && (y >= 112 || (y >= 32 && velocity >= 850));

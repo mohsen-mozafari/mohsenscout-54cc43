@@ -1,5 +1,5 @@
+import { requireOptionalNativeModule } from 'expo';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import * as ScreenOrientation from 'expo-screen-orientation';
 import { setStatusBarHidden } from 'expo-status-bar';
@@ -38,6 +38,7 @@ import {
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BackHandler,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -89,16 +90,118 @@ type PlayerTab = 'overview' | 'notes' | 'upnext';
 const EMPTY_NOTES: never[] = [];
 const SPEED_STEPS = [1, 1.25, 1.5, 2, 0.75] as const;
 
-export function VideoPlayerModal({
-  video,
-  queue = [],
-  onSelect,
-  onClose,
-  saved = false,
-  onToggleSave,
-}: VideoPlayerModalProps) {
+type ScoutImmersiveModule = {
+  setImmersiveMode?: (enabled: boolean) => Promise<boolean>;
+};
+
+function setAndroidImmersiveMode(enabled: boolean) {
+  if (Platform.OS !== 'android') return;
+  try {
+    const mod = requireOptionalNativeModule<ScoutImmersiveModule>('ScoutTranslation');
+    if (mod && typeof mod.setImmersiveMode === 'function') {
+      void mod.setImmersiveMode(enabled).catch(() => undefined);
+    }
+  } catch {
+    // Module unavailable in Expo Go; StatusBar fallback still runs.
+  }
+}
+
+type PortalEntry = {
+  id: number;
+  props: VideoPlayerModalProps;
+};
+
+let nextPortalId = 1;
+let activePortalEntry: PortalEntry | null = null;
+const portalListeners = new Set<() => void>();
+
+function notifyPortal() {
+  portalListeners.forEach((fn) => fn());
+}
+
+function setPortalEntry(entry: PortalEntry | null, id: number) {
+  if (entry) {
+    activePortalEntry = entry;
+    notifyPortal();
+  } else if (activePortalEntry && activePortalEntry.id === id) {
+    activePortalEntry = null;
+    notifyPortal();
+  }
+}
+
+/**
+ * Root-level host mounted in app/_layout.tsx so Android renders the video player
+ * directly inside the Activity window rather than a separate Dialog <Modal>.
+ * This allows Android WindowInsetsControllerCompat to genuinely hide both the
+ * status bar and navigation bar in fullscreen immersive mode.
+ */
+export function VideoPlayerPortalHost() {
+  const [, setTick] = useState(0);
   const fullscreenRef = useRef(false);
   const exitFullscreenRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    const listener = () => setTick((t) => t + 1);
+    portalListeners.add(listener);
+    return () => {
+      portalListeners.delete(listener);
+    };
+  }, []);
+
+  const entry = activePortalEntry;
+  const video = entry?.props.video ?? null;
+  const onClose = entry?.props.onClose;
+
+  useEffect(() => {
+    if (Platform.OS !== 'android' || !video) return undefined;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (fullscreenRef.current && exitFullscreenRef.current) {
+        exitFullscreenRef.current();
+        return true;
+      }
+      onClose?.();
+      return true;
+    });
+    return () => sub.remove();
+  }, [video, onClose]);
+
+  if (Platform.OS !== 'android' || !entry || !video) return null;
+
+  return (
+    <View style={styles.androidOverlay} pointerEvents="auto">
+      <VideoPlayerSheet
+        key={video.id}
+        video={video}
+        queue={entry.props.queue ?? []}
+        onSelect={entry.props.onSelect}
+        onClose={entry.props.onClose}
+        saved={entry.props.saved ?? false}
+        onToggleSave={entry.props.onToggleSave}
+        fullscreenRef={fullscreenRef}
+        exitFullscreenRef={exitFullscreenRef}
+      />
+    </View>
+  );
+}
+
+export function VideoPlayerModal(props: VideoPlayerModalProps) {
+  const { video, queue = [], onSelect, onClose, saved = false, onToggleSave } = props;
+  const fullscreenRef = useRef(false);
+  const exitFullscreenRef = useRef<(() => void) | null>(null);
+  const portalIdRef = useRef(nextPortalId++);
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return undefined;
+    const id = portalIdRef.current;
+    if (video) {
+      setPortalEntry({ id, props }, id);
+    } else {
+      setPortalEntry(null, id);
+    }
+    return () => {
+      setPortalEntry(null, id);
+    };
+  }, [props, video]);
 
   const handleRequestClose = useCallback(() => {
     if (fullscreenRef.current && exitFullscreenRef.current) {
@@ -108,13 +211,15 @@ export function VideoPlayerModal({
     onClose();
   }, [onClose]);
 
+  if (Platform.OS === 'android') {
+    return null;
+  }
+
   return (
     <Modal
       visible={!!video}
       animationType="slide"
       presentationStyle="fullScreen"
-      statusBarTranslucent={Platform.OS === 'android'}
-      navigationBarTranslucent={Platform.OS === 'android'}
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={handleRequestClose}
     >
@@ -225,21 +330,22 @@ function VideoPlayerSheet({
   }, [fullscreen, fullscreenRef, exitFullscreenRef, clearFsHudTimer]);
 
   // Auto-Landscape Fullscreen for horizontal videos; keep Portrait for vertical Shorts.
-  // Enforce Android StatusBar hiding via both expo-status-bar and RN StatusBar, and sync
-  // WebView layout after orientation settles so playback never stutters or stalls on exit.
+  // Enforce Android Immersive Sticky mode (hides BOTH status bar & navigation bar) via
+  // ScoutTranslationModule WindowInsetsControllerCompat + expo-status-bar, and send ONE
+  // post-settle syncLayout flush when exiting fullscreen so Chromium's MediaCodec never stutters.
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
 
-    const applyStatusBar = (hidden: boolean) => {
+    const applySystemBars = (hidden: boolean) => {
+      setAndroidImmersiveMode(hidden);
       setStatusBarHidden(hidden, 'fade');
       StatusBar.setHidden(hidden, 'fade');
     };
 
-    applyStatusBar(fullscreen);
+    applySystemBars(fullscreen);
     let settleTimer1: ReturnType<typeof setTimeout> | null = null;
     let settleTimer2: ReturnType<typeof setTimeout> | null = null;
-    let layoutTimer1: ReturnType<typeof setTimeout> | null = null;
-    let layoutTimer2: ReturnType<typeof setTimeout> | null = null;
+    let layoutTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (fullscreen) {
       const lock = isVertical
@@ -248,26 +354,25 @@ function VideoPlayerSheet({
       void ScreenOrientation.lockAsync(lock)
         .catch(() => undefined)
         .finally(() => {
-          applyStatusBar(true);
+          applySystemBars(true);
         });
-      settleTimer1 = setTimeout(() => applyStatusBar(true), 250);
-      settleTimer2 = setTimeout(() => applyStatusBar(true), 650);
+      settleTimer1 = setTimeout(() => applySystemBars(true), 280);
+      settleTimer2 = setTimeout(() => applySystemBars(true), 700);
     } else {
       void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
         .catch(() => undefined)
         .finally(() => {
-          applyStatusBar(false);
+          applySystemBars(false);
         });
-      settleTimer1 = setTimeout(() => applyStatusBar(false), 250);
+      settleTimer1 = setTimeout(() => applySystemBars(false), 280);
     }
 
     if (didMountFullscreen.current) {
-      layoutTimer1 = setTimeout(() => {
+      // Wait for Android orientation rotation & WebView surface resize to fully complete
+      // before sending ONE decoder-flush syncLayout command.
+      layoutTimer = setTimeout(() => {
         setPlayerCommand({ type: 'syncLayout', fullscreen, key: Date.now() });
-      }, 180);
-      layoutTimer2 = setTimeout(() => {
-        setPlayerCommand({ type: 'syncLayout', fullscreen, key: Date.now() + 1 });
-      }, 520);
+      }, fullscreen ? 320 : 480);
     } else {
       didMountFullscreen.current = true;
     }
@@ -275,8 +380,7 @@ function VideoPlayerSheet({
     return () => {
       if (settleTimer1) clearTimeout(settleTimer1);
       if (settleTimer2) clearTimeout(settleTimer2);
-      if (layoutTimer1) clearTimeout(layoutTimer1);
-      if (layoutTimer2) clearTimeout(layoutTimer2);
+      if (layoutTimer) clearTimeout(layoutTimer);
     };
   }, [fullscreen, isVertical]);
 
@@ -286,6 +390,7 @@ function VideoPlayerSheet({
       if (captionsTimer.current) clearTimeout(captionsTimer.current);
       clearFsHudTimer();
       if (Platform.OS !== 'web') {
+        setAndroidImmersiveMode(false);
         setStatusBarHidden(false, 'fade');
         StatusBar.setHidden(false, 'fade');
         void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
@@ -366,7 +471,6 @@ function VideoPlayerSheet({
   const copyText = useCallback(async (text: string, which: 'link' | 'brief') => {
     try {
       await Clipboard.setStringAsync(text);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setCopied(which);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopied(null), 1600);
@@ -403,7 +507,6 @@ function VideoPlayerSheet({
     const parsed = manualTime.trim() ? parseTimestampInput(manualTime) : null;
     const sec = parsed !== null ? parsed : currentTime;
     addTimestampNote(video.id, sec, clean);
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     setNoteText('');
     setManualTime('');
   }, [addTimestampNote, currentTime, manualTime, noteText, video.id]);
@@ -415,7 +518,6 @@ function VideoPlayerSheet({
   }, []);
 
   const handleCycleSpeed = useCallback(() => {
-    void Haptics.selectionAsync().catch(() => {});
     const idx = SPEED_STEPS.findIndex((s) => s === speed);
     const nextRate = SPEED_STEPS[(idx + 1) % SPEED_STEPS.length] ?? 1;
     setSpeed(nextRate);
@@ -423,7 +525,6 @@ function VideoPlayerSheet({
   }, [speed, sendCommand]);
 
   const handleToggleFit = useCallback(() => {
-    void Haptics.selectionAsync().catch(() => {});
     const nextFit: VideoFitMode = fitMode === 'contain' ? 'cover' : 'contain';
     setFitMode(nextFit);
     sendCommand({ type: 'setFitMode', fit: nextFit });
@@ -453,7 +554,6 @@ function VideoPlayerSheet({
     setIsPlaying(playingNow);
   }, []);
   const handleCaptionsUnavailable = useCallback(() => {
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => {});
     setCaptionsNotice(true);
     if (captionsTimer.current) clearTimeout(captionsTimer.current);
     captionsTimer.current = setTimeout(() => setCaptionsNotice(false), 2200);
@@ -484,45 +584,52 @@ function VideoPlayerSheet({
     <View style={[styles.root, fullscreen && styles.rootFullscreen]}>
       <StatusBar hidden={fullscreen} animated barStyle="light-content" />
 
-      {!fullscreen && (
-        <View style={[styles.topBar, { paddingTop: Math.max(8, insets.top + 4) }]}>
-          <View style={styles.topLeft}>
-            <Text numberOfLines={1} style={styles.channelTop}>
-              {video.channel}
+      {/* Keep topBar mounted (collapsed in fullscreen) so stageWrap never changes child index on Android */}
+      <View
+        pointerEvents={fullscreen ? 'none' : 'auto'}
+        style={[
+          styles.topBar,
+          fullscreen
+            ? styles.topBarHidden
+            : { paddingTop: Math.max(8, insets.top + 4) },
+        ]}
+      >
+        <View style={styles.topLeft}>
+          <Text numberOfLines={1} style={styles.channelTop}>
+            {video.channel}
+          </Text>
+          <View style={styles.timeBadge}>
+            <Clock size={11} color={ink.accent} strokeWidth={2} />
+            <Text style={styles.timeBadgeText}>
+              {formatTimestamp(currentTime)}
+              {durationSec > 0 ? ` / ${formatTimestamp(durationSec)}` : ''}
             </Text>
-            <View style={styles.timeBadge}>
-              <Clock size={11} color={ink.accent} strokeWidth={2} />
-              <Text style={styles.timeBadgeText}>
-                {formatTimestamp(currentTime)}
-                {durationSec > 0 ? ` / ${formatTimestamp(durationSec)}` : ''}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.topRight}>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Player options"
-              onPress={() => setShowMoreMenu((v) => !v)}
-              style={[styles.topIconBtn, showMoreMenu && styles.topIconBtnActive]}
-            >
-              <MoreHorizontal
-                size={16}
-                color={showMoreMenu ? ink.accent : ink.secondary}
-                strokeWidth={1.9}
-              />
-            </PressableFeedback>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Close video player"
-              onPress={onClose}
-              style={styles.closeBtn}
-            >
-              <X size={17} color={ink.text} strokeWidth={2} />
-            </PressableFeedback>
           </View>
         </View>
-      )}
+
+        <View style={styles.topRight}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Player options"
+            onPress={() => setShowMoreMenu((v) => !v)}
+            style={[styles.topIconBtn, showMoreMenu && styles.topIconBtnActive]}
+          >
+            <MoreHorizontal
+              size={16}
+              color={showMoreMenu ? ink.accent : ink.secondary}
+              strokeWidth={1.9}
+            />
+          </PressableFeedback>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Close video player"
+            onPress={onClose}
+            style={styles.closeBtn}
+          >
+            <X size={17} color={ink.text} strokeWidth={2} />
+          </PressableFeedback>
+        </View>
+      </View>
 
       {/* Full-bleed Video Stage — always relative with explicit numeric dimensions so Android WebView surface never glitches on fullscreen exit */}
       <View
@@ -590,7 +697,6 @@ function VideoPlayerSheet({
                   accessibilityRole="button"
                   accessibilityLabel={captionsOn ? 'Disable subtitles' : 'Enable subtitles'}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
                     sendCommand({ type: 'toggleCaptions' });
                     revealFsHud();
                   }}
@@ -693,7 +799,6 @@ function VideoPlayerSheet({
                     accessibilityRole="button"
                     accessibilityLabel={captionsOn ? 'Disable subtitles' : 'Enable subtitles'}
                     onPress={() => {
-                      void Haptics.selectionAsync().catch(() => {});
                       sendCommand({ type: 'toggleCaptions' });
                     }}
                     style={[styles.ctrlBtn, captionsOn && styles.ctrlBtnActive]}
@@ -927,7 +1032,6 @@ function VideoPlayerSheet({
                   accessibilityRole="tab"
                   accessibilityState={{ selected: activeTab === 'overview' }}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
                     setActiveTab('overview');
                   }}
                   style={[styles.segmentBtn, activeTab === 'overview' && styles.segmentBtnActive]}
@@ -947,7 +1051,6 @@ function VideoPlayerSheet({
                   accessibilityRole="tab"
                   accessibilityState={{ selected: activeTab === 'notes' }}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
                     setActiveTab('notes');
                   }}
                   style={[styles.segmentBtn, activeTab === 'notes' && styles.segmentBtnActive]}
@@ -965,7 +1068,6 @@ function VideoPlayerSheet({
                     accessibilityRole="tab"
                     accessibilityState={{ selected: activeTab === 'upnext' }}
                     onPress={() => {
-                      void Haptics.selectionAsync().catch(() => {});
                       setActiveTab('upnext');
                     }}
                     style={[styles.segmentBtn, activeTab === 'upnext' && styles.segmentBtnActive]}
@@ -1183,7 +1285,7 @@ function VideoPlayerSheet({
         <StoryPhotoViewer
           visible={thumbOpen}
           uri={hdThumbUri}
-          uris={thumbGallery}
+          fallbacks={thumbGallery.slice(1)}
           title={video.title}
           credit={video.channel}
           onClose={() => setThumbOpen(false)}
@@ -1202,6 +1304,16 @@ function VideoPlayerSheet({
 }
 
 const styles = StyleSheet.create({
+  androidOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 9999,
+    elevation: 9999,
+    backgroundColor: ink.bg,
+  },
   root: {
     flex: 1,
     backgroundColor: ink.bg,
@@ -1219,6 +1331,15 @@ const styles = StyleSheet.create({
     backgroundColor: ink.bg,
     borderBottomWidth: 1,
     borderBottomColor: ink.line,
+  },
+  topBarHidden: {
+    height: 0,
+    paddingTop: 0,
+    paddingBottom: 0,
+    paddingVertical: 0,
+    borderBottomWidth: 0,
+    overflow: 'hidden',
+    opacity: 0,
   },
   topLeft: {
     flex: 1,

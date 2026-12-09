@@ -1,5 +1,4 @@
 import { BlurView } from 'expo-blur';
-import * as Haptics from 'expo-haptics';
 import { Bookmark, MonitorPlay, Orbit, Search } from 'lucide-react-native';
 import { memo, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
@@ -191,7 +190,6 @@ export function LiquidGlassTabBar({
                     event.defaultPrevented === true,
                 );
                 if (!isFocused && !prevented) {
-                  void Haptics.selectionAsync().catch(() => {});
                   if (navigateToTab) {
                     navigateToTab(route.key);
                   } else {
@@ -280,7 +278,8 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(138, 212, 255, 0.16)',
+    borderColor: 'rgba(150, 214, 255, 0.18)',
+    borderTopColor: 'rgba(214, 236, 255, 0.28)',
   },
   row: {
     flexDirection: 'row',

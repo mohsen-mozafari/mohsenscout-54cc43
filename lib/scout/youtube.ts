@@ -14,14 +14,29 @@ const snippet = z
     description: text,
     channelTitle: text,
     publishedAt: text,
-    thumbnails: z.object({ default: thumbnail, medium: thumbnail, high: thumbnail }).optional(),
+    liveBroadcastContent: text,
+    thumbnails: z
+      .object({
+        default: thumbnail,
+        medium: thumbnail,
+        high: thumbnail,
+        standard: thumbnail,
+        maxres: thumbnail,
+      })
+      .optional(),
   })
   .optional();
 const detailsSchema = z.object({
   id: z.string(),
   snippet,
   statistics: z.object({ viewCount: text, likeCount: text, commentCount: text }).optional(),
-  contentDetails: z.object({ duration: text }).optional(),
+  contentDetails: z
+    .object({
+      duration: text,
+      definition: text,
+      caption: text,
+    })
+    .optional(),
 });
 const hitSchema = z.object({ id: z.object({ videoId: text }).optional(), snippet });
 const reasons = z.array(z.object({ reason: text })).optional();
@@ -38,17 +53,56 @@ export type Video = {
   date?: string;
   image?: string;
   duration?: string;
+  isHd?: boolean;
+  hasCaptions?: boolean;
+  liveStatus?: 'live' | 'upcoming';
   stats: { label: string; count: string }[];
 };
 export type Options = {
-  order: 'relevance' | 'date' | 'viewCount';
+  order: 'relevance' | 'date' | 'viewCount' | 'rating';
   duration: 'any' | 'short' | 'medium' | 'long';
   days: number;
   count: number;
+  definition?: 'any' | 'high';
+  caption?: 'any' | 'closedCaption';
+  eventType?: 'any' | 'live' | 'upcoming';
+  language?: '' | 'en' | 'fa';
 };
-export const defaultOptions: Options = { order: 'relevance', duration: 'any', days: 0, count: 15 };
-export type VideoPage = { items: Video[]; next?: string };
+export const defaultOptions: Options = {
+  order: 'relevance',
+  duration: 'any',
+  days: 0,
+  count: 25,
+  definition: 'any',
+  caption: 'any',
+  eventType: 'any',
+  language: '',
+};
+export type VideoPage = { items: Video[]; next?: string; quotaCost?: number };
 const videoId = /^[\w-]{11}$/;
+
+export function extractYouTubeVideoId(input: string): string | undefined {
+  const trimmed = input.trim();
+  if (!trimmed) return undefined;
+  if (videoId.test(trimmed)) return trimmed;
+  try {
+    const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
+    const host = parsed.hostname.toLowerCase();
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.replace(/^\/+/, '').split('/')[0];
+      return id && videoId.test(id) ? id : undefined;
+    }
+    if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
+      const v = parsed.searchParams.get('v');
+      if (v && videoId.test(v)) return v;
+      const pathMatch = parsed.pathname.match(/^\/(?:shorts|live|embed|v)\/([\w-]{11})/);
+      if (pathMatch?.[1]) return pathMatch[1];
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
 const cache = new Map<string, { value: VideoPage; until: number }>();
 export const clearVideoCache = () => cache.clear();
 async function api<T>(
@@ -128,7 +182,14 @@ export function mapVideos(hits: Hit[], details: Details[]): Video[] {
       count != null && /^\d+$/.test(count) ? [{ label, count }] : [],
     );
     const raw =
-      data.thumbnails?.high?.url ?? data.thumbnails?.medium?.url ?? data.thumbnails?.default?.url;
+      data.thumbnails?.maxres?.url ??
+      data.thumbnails?.standard?.url ??
+      data.thumbnails?.high?.url ??
+      data.thumbnails?.medium?.url ??
+      data.thumbnails?.default?.url;
+    const liveRaw = data.liveBroadcastContent;
+    const liveStatus =
+      liveRaw === 'live' || liveRaw === 'upcoming' ? liveRaw : undefined;
     return [
       {
         id: value,
@@ -138,6 +199,9 @@ export function mapVideos(hits: Hit[], details: Details[]): Video[] {
         date: data.publishedAt,
         image: raw ? httpUrl(raw) : undefined,
         duration: formatDuration(info?.contentDetails?.duration),
+        isHd: info?.contentDetails?.definition === 'hd' ? true : undefined,
+        hasCaptions: info?.contentDetails?.caption === 'true' ? true : undefined,
+        liveStatus,
         stats,
       },
     ];
@@ -164,22 +228,55 @@ export async function searchVideos(
   signal?: AbortSignal,
   dateAnchor = Date.now(),
 ): Promise<VideoPage> {
+  const directId = !token ? extractYouTubeVideoId(query) : undefined;
   const cacheId = JSON.stringify([
-    query,
+    directId ?? query,
     options,
     token,
     options.days ? Math.floor(dateAnchor / 300000) : 0,
   ]);
   const cached = cache.get(cacheId);
   if (cached && cached.until > Date.now()) return cached.value;
+
+  // Direct lookup by pasted YouTube URL or 11-char video ID (costs 1 quota unit instead of 101).
+  if (directId) {
+    const detail = await api(
+      detailsSchema,
+      'videos',
+      { part: 'snippet,statistics,contentDetails', id: directId },
+      key,
+      signal,
+    );
+    const hits: Hit[] = (detail.items ?? []).map((d) => ({
+      id: { videoId: d.id },
+      snippet: d.snippet,
+    }));
+    const value: VideoPage = {
+      items: mapVideos(hits, detail.items ?? []),
+      quotaCost: 1,
+    };
+    cache.set(cacheId, { value, until: Date.now() + 8 * 60_000 });
+    return value;
+  }
+
+  const eventType = options.eventType && options.eventType !== 'any' ? options.eventType : undefined;
   const params: Record<string, string> = {
     part: 'snippet',
     type: 'video',
     q: query,
     order: options.order,
-    videoDuration: options.duration,
-    maxResults: String(options.count),
+    maxResults: String(Math.min(50, Math.max(5, options.count || 25))),
+    safeSearch: 'none',
   };
+  if (eventType) {
+    params.eventType = eventType;
+  } else if (options.duration && options.duration !== 'any') {
+    // YouTube Data API v3 disallows combining eventType with videoDuration.
+    params.videoDuration = options.duration;
+  }
+  if (options.definition === 'high') params.videoDefinition = 'high';
+  if (options.caption === 'closedCaption') params.videoCaption = 'closedCaption';
+  if (options.language) params.relevanceLanguage = options.language;
   if (token) params.pageToken = token;
   if (options.days)
     params.publishedAfter = new Date(
@@ -201,7 +298,11 @@ export async function searchVideos(
         signal,
       )
     : undefined;
-  const value = { items: mapVideos(hits, detail?.items ?? []), next: search.nextPageToken };
+  const value: VideoPage = {
+    items: mapVideos(hits, detail?.items ?? []),
+    next: search.nextPageToken,
+    quotaCost: 101,
+  };
   if (cache.size >= 40) {
     const first = cache.keys().next().value;
     if (first) cache.delete(first);

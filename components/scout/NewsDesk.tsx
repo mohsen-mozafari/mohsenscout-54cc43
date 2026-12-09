@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { Button, PressableFeedback, Skeleton } from 'heroui-native';
 import {
   ArrowUpRight,
@@ -55,12 +54,6 @@ const dateOptions = [
   { value: 7, label: 'Last 7 Days' },
   { value: 30, label: 'Last 30 Days' },
   { value: 90, label: 'Last 90 Days' },
-];
-const spaceQuick = [
-  { label: 'All', value: '' },
-  { label: 'NASA', value: 'NASA' },
-  { label: 'ESA', value: 'ESA' },
-  { label: 'Space.com', value: 'Space.com' },
 ];
 const kinds = [
   { label: 'All', value: '' },
@@ -235,7 +228,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   );
 
   const clearAllFilters = () => {
-    void Haptics.selectionAsync().catch(() => {});
     setFilters(defaults);
     setUnreadOnly(false);
     setWatchlistOnly(false);
@@ -280,7 +272,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       addCustomSource(desk, candidate);
       setNewSourceName('');
       setNewSourceUrl('');
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       void refresh(desk, true);
     } catch (e) {
       setSourceFormError(feedProblem(e));
@@ -294,11 +285,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     if (!clean) return;
     addKeyword(clean);
     setKeywordDraft('');
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
   const activeFilterLabels: string[] = [];
-  if (filters.publisher && (!isSpace || !spaceQuick.some((q) => q.value === filters.publisher))) {
+  if (filters.publisher) {
     activeFilterLabels.push(filters.publisher);
   }
   if (filters.days) {
@@ -308,16 +298,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   if (filters.topic) {
     activeFilterLabels.push(filters.topic);
   }
-  const hasDrawerFilters = Boolean(
-    filters.days || filters.topic || (filters.publisher && !isSpace),
-  );
+  const hasDrawerFilters = Boolean(filters.days || filters.topic || filters.publisher);
 
   const dotColor = state.pending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
-  const quickChoices = isSpace ? spaceQuick : kinds;
-  const quickValue = isSpace ? filters.publisher : filters.kind;
 
   const togglePanel = (panel: 'briefing' | 'filters' | 'sources' | 'watchlist' | 'radar') => {
-    void Haptics.selectionAsync().catch(() => {});
     setShowBriefingDrawer((v) => (panel === 'briefing' ? !v : false));
     setShowFilters((v) => (panel === 'filters' ? !v : false));
     setShowSources((v) => (panel === 'sources' ? !v : false));
@@ -330,7 +315,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       {/* Clean single-row header mirroring YouTube Search */}
       <View style={styles.titleRow}>
         <Text accessibilityRole="header" style={styles.title}>
-          {isSpace ? 'Space' : 'YouTube News'}
+          {isSpace ? 'Space' : 'Yt news'}
         </Text>
         <View style={styles.headerRight}>
           {hasBriefing && (
@@ -393,35 +378,36 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         showsHorizontalScrollIndicator={false}
         contentContainerStyle={styles.chipStrip}
       >
-        {quickChoices.map((option) => {
-          const isActive = option.value === quickValue;
-          return (
-            <PressableFeedback
-              key={option.value || 'all'}
-              accessibilityRole="button"
-              accessibilityState={{ selected: isActive }}
-              onPress={() => {
-                if (!isActive) {
-                  void Haptics.selectionAsync().catch(() => {});
-                  set(isSpace ? 'publisher' : 'kind', option.value);
-                }
-              }}
-              style={[ui.chip, isActive && ui.chipActive]}
-            >
-              <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
-                {option.label}
-              </Text>
-            </PressableFeedback>
-          );
-        })}
-
-        <View style={styles.chipDivider} />
+        {!isSpace && (
+          <>
+            {kinds.map((option) => {
+              const isActive = option.value === filters.kind;
+              return (
+                <PressableFeedback
+                  key={option.value || 'all'}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
+                  onPress={() => {
+                    if (!isActive) {
+                      set('kind', option.value);
+                    }
+                  }}
+                  style={[ui.chip, isActive && ui.chipActive]}
+                >
+                  <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
+                    {option.label}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+            <View style={styles.chipDivider} />
+          </>
+        )}
 
         <PressableFeedback
           accessibilityRole="button"
           accessibilityState={{ selected: unreadOnly }}
           onPress={() => {
-            void Haptics.selectionAsync().catch(() => {});
             setUnreadOnly((v) => !v);
           }}
           style={[ui.chip, unreadOnly && ui.chipActive]}
@@ -436,7 +422,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             accessibilityRole="button"
             accessibilityState={{ selected: trendingOnly }}
             onPress={() => {
-              void Haptics.selectionAsync().catch(() => {});
               setTrendingOnly((v) => !v);
             }}
             style={[ui.chip, trendingOnly && styles.watchChipActive]}
@@ -461,7 +446,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           accessibilityRole="button"
           accessibilityState={{ selected: watchlistOnly }}
           onPress={() => {
-            void Haptics.selectionAsync().catch(() => {});
             if (!watchlist.length) {
               togglePanel('watchlist');
             } else {
@@ -513,9 +497,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           <PressableFeedback
             accessibilityRole="button"
             onPress={() => {
-              void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(
-                () => {},
-              );
               markAllRead(items.map((s) => s.id));
             }}
             style={ui.chip}
@@ -573,7 +554,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             <PressableFeedback
               accessibilityRole="button"
               onPress={() => {
-                void Haptics.selectionAsync().catch(() => {});
                 setTrendingOnly((v) => !v);
                 setShowBriefingDrawer(false);
               }}
@@ -666,7 +646,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   accessibilityRole="button"
                   accessibilityLabel={`Remove keyword ${word}`}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => {});
                     removeKeyword(word);
                   }}
                   style={[ui.chip, ui.chipActive]}
@@ -777,7 +756,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   <Switch
                     value={enabled}
                     onValueChange={() => {
-                      void Haptics.selectionAsync().catch(() => {});
                       toggleSourceEnabled(desk, source.name);
                     }}
                     trackColor={{ false: ink.lineStrong, true: ink.accentBorder }}

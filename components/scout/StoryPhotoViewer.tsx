@@ -8,6 +8,7 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { scheduleOnRN } from 'react-native-worklets';
 import {
+  photoIdentityKey,
   shouldDismissPhoto,
   type LoadedPhoto,
   type PhotoSize as Size,
@@ -31,6 +32,7 @@ export type StoryPhotoViewerProps = {
   photo?: LoadedPhoto;
   uri?: string;
   uris?: string[];
+  fallbacks?: string[];
   visible?: boolean;
   title?: string;
   credit?: string;
@@ -41,6 +43,7 @@ export function StoryPhotoViewer({
   photo,
   uri: rawUri,
   uris,
+  fallbacks,
   visible = true,
   title,
   credit,
@@ -49,15 +52,17 @@ export function StoryPhotoViewer({
   const gallery = useMemo<LoadedPhoto[]>(() => {
     const primary = photo ?? (rawUri ? { uri: rawUri, width: 1280, height: 720 } : undefined);
     const list: LoadedPhoto[] = [];
-    const seen = new Set<string>();
+    const seenKeys = new Set<string>();
     if (primary) {
       list.push(primary);
-      seen.add(primary.uri);
+      seenKeys.add(photoIdentityKey(primary.uri));
     }
     if (uris) {
       for (const u of uris) {
-        if (u && !seen.has(u)) {
-          seen.add(u);
+        if (!u) continue;
+        const key = photoIdentityKey(u);
+        if (!seenKeys.has(key)) {
+          seenKeys.add(key);
           list.push({ uri: u, width: 1280, height: 720 });
         }
       }
@@ -70,6 +75,7 @@ export function StoryPhotoViewer({
   return (
     <StoryPhotoViewerInner
       gallery={gallery}
+      fallbacks={fallbacks}
       title={title}
       credit={credit}
       onClose={onClose}
@@ -79,11 +85,13 @@ export function StoryPhotoViewer({
 
 function StoryPhotoViewerInner({
   gallery,
+  fallbacks,
   title,
   credit,
   onClose,
 }: {
   gallery: LoadedPhoto[];
+  fallbacks?: string[];
   title?: string;
   credit?: string;
   onClose: () => void;
@@ -201,6 +209,7 @@ function StoryPhotoViewerInner({
               <ZoomablePhoto
                 key={`${uri}:${viewport.width}:${viewport.height}`}
                 uri={uri}
+                fallbacks={activeIndex === 0 ? fallbacks : undefined}
                 dimensions={photo}
                 viewport={viewport}
                 canPrev={activeIndex > 0}
@@ -225,6 +234,7 @@ function StoryPhotoViewerInner({
 
 function ZoomablePhoto({
   uri,
+  fallbacks,
   dimensions,
   viewport,
   canPrev,
@@ -235,6 +245,7 @@ function ZoomablePhoto({
   onLoad,
 }: {
   uri: string;
+  fallbacks?: string[];
   dimensions: Size;
   viewport: Size;
   canPrev: boolean;
@@ -244,6 +255,17 @@ function ZoomablePhoto({
   onClose: () => void;
   onLoad: (photo: LoadedPhoto | undefined) => void;
 }) {
+  const candidateUris = useMemo(() => {
+    const out = [uri];
+    if (fallbacks) {
+      for (const f of fallbacks) {
+        if (f && !out.includes(f)) out.push(f);
+      }
+    }
+    return out;
+  }, [fallbacks, uri]);
+  const [fallbackIndex, setFallbackIndex] = useState(0);
+  const activeUri = candidateUris[fallbackIndex] ?? uri;
   const [intrinsic, setIntrinsic] = useState(dimensions);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
@@ -398,19 +420,33 @@ function ZoomablePhoto({
         <View collapsable={false} style={styles.stage}>
           <Animated.View style={[{ width, height }, animated]} pointerEvents="none">
             <Image
-              key={attempt}
-              source={{ uri }}
+              key={`${attempt}:${fallbackIndex}`}
+              source={{ uri: activeUri }}
               cachePolicy="memory-disk"
               contentFit="contain"
               allowDownscaling={false}
               style={[styles.image, state !== 'ready' && styles.hidden]}
               onLoad={({ source }) => {
-                const loaded = { uri, width: source.width, height: source.height };
+                // YouTube returns a 120x90 gray placeholder for missing maxresdefault.jpg; fall back silently.
+                if (
+                  source.width <= 120 &&
+                  source.height <= 90 &&
+                  activeUri.includes('ytimg.com') &&
+                  fallbackIndex + 1 < candidateUris.length
+                ) {
+                  setFallbackIndex((i) => i + 1);
+                  return;
+                }
+                const loaded = { uri: activeUri, width: source.width, height: source.height };
                 setIntrinsic(loaded);
                 setState('ready');
                 onLoad({ ...loaded, mimeType: source.mediaType ?? undefined });
               }}
               onError={() => {
+                if (fallbackIndex + 1 < candidateUris.length) {
+                  setFallbackIndex((i) => i + 1);
+                  return;
+                }
                 onLoad(undefined);
                 setState('error');
               }}

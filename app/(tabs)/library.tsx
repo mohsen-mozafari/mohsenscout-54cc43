@@ -24,7 +24,6 @@ import {
   Upload,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { setLocal } from '@biltme/notifications-expo';
 import { Input, Label, PressableFeedback, Skeleton, Switch, TextField } from 'heroui-native';
 import {
@@ -144,7 +143,6 @@ function AccordionCard({
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         onPress={() => {
-          void Haptics.selectionAsync().catch(() => {});
           onToggle();
         }}
         style={styles.accordionHeader}
@@ -328,7 +326,6 @@ export default function Library() {
     if (!clean) return;
     createProject(clean);
     setNewProjectTitle('');
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
   const handleExportProject = async (projectId: string, share = false) => {
@@ -348,8 +345,7 @@ export default function Library() {
       if (share && Platform.OS !== 'web') {
         await Share.share({ message: md, title: project.name }).catch(() => undefined);
       }
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setCopiedProjectId(projectId);
+        setCopiedProjectId(projectId);
       setTimeout(() => setCopiedProjectId(''), 2200);
     } catch {
       setPackProgress('Could not copy project Markdown to clipboard.');
@@ -363,7 +359,6 @@ export default function Library() {
     addGlossaryEntry(src, tgt);
     setGlossarySource('');
     setGlossaryTarget('');
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   };
 
   const handleExportBackup = async () => {
@@ -385,8 +380,7 @@ export default function Library() {
         await Share.share({ message: json, title: 'MOHSEN SCOUT Backup' }).catch(() => undefined);
         setBackupMessage('Backup JSON shared & copied to clipboard.');
       }
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-    } catch {
+      } catch {
       setBackupError('Could not export backup.');
     }
   };
@@ -416,8 +410,7 @@ export default function Library() {
       setPackProgress(
         `Offline pack ready: ${ok}/${result.total} articles cached offline${transNote}.`,
       );
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      refreshStorageReport();
+        refreshStorageReport();
     } catch {
       setPackProgress('Could not finish downloading the offline pack.');
     } finally {
@@ -442,8 +435,7 @@ export default function Library() {
       setImportDraft('');
       setShowImport(false);
       refreshStorageReport();
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setBackupMessage(
+        setBackupMessage(
         importMode === 'replace'
           ? 'Backup restored (replaced previous data).'
           : 'Backup imported and merged safely.',
@@ -460,8 +452,7 @@ export default function Library() {
     try {
       const res = await runStorageMaintenance({ force: true });
       refreshStorageReport();
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setCacheState(
+        setCacheState(
         res.removedKeys > 0
           ? `Optimized database: pruned ${res.removedKeys} stale cache ${
               res.removedKeys === 1 ? 'entry' : 'entries'
@@ -516,12 +507,10 @@ export default function Library() {
         }
         await replace(key.trim());
         setKey('');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      } else if (action === 'remove') {
+          } else if (action === 'remove') {
         await remove();
         setKey('');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      } else {
+          } else {
         const current = await getKey();
         if (!current) {
           setKeyError('Save a key first.');
@@ -530,8 +519,7 @@ export default function Library() {
         try {
           await testKey(current);
           mark('Connected');
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-        } catch (e) {
+              } catch (e) {
           if (invalidKey(e)) mark('Invalid');
           setKeyError(apiProblem(e));
         }
@@ -558,8 +546,7 @@ export default function Library() {
         await Image.clearMemoryCache();
       }
       refreshStorageReport();
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
-      setCacheState('Cache cleared.');
+        setCacheState('Cache cleared.');
     } catch {
       setCacheState('Could not clear all cached data. Try again.');
     } finally {
@@ -586,7 +573,6 @@ export default function Library() {
 
   const switchSection = (next: SectionView) => {
     if (next === section) return;
-    void Haptics.selectionAsync().catch(() => {});
     setSection(next);
   };
 
@@ -683,9 +669,6 @@ export default function Library() {
                             onPress={() => {
                               void Clipboard.setStringAsync(formatVideoBrief(item.video))
                                 .then(() => {
-                                  void Haptics.notificationAsync(
-                                    Haptics.NotificationFeedbackType.Success,
-                                  ).catch(() => {});
                                   setCopiedVideoId(item.video.id);
                                   setTimeout(() => setCopiedVideoId(''), 2000);
                                 })
@@ -735,8 +718,7 @@ export default function Library() {
                         onChange={setLibQuery}
                         placeholder="Search saved stories, videos & notes"
                         filters={() => {
-                          void Haptics.selectionAsync().catch(() => {});
-                          setShowSavedFilters((v) => !v);
+                                          setShowSavedFilters((v) => !v);
                         }}
                         expanded={showSavedFilters}
                         hasActiveFilters={hasSecondaryFilters}
@@ -761,8 +743,7 @@ export default function Library() {
                               accessibilityState={{ selected: active }}
                               onPress={() => {
                                 if (!active) {
-                                  void Haptics.selectionAsync().catch(() => {});
-                                  setLibTab(opt.value);
+                                                          setLibTab(opt.value);
                                 }
                               }}
                               style={[ui.chip, active && ui.chipActive]}
@@ -780,8 +761,7 @@ export default function Library() {
                           <PressableFeedback
                             accessibilityRole="button"
                             onPress={() => {
-                              void Haptics.selectionAsync().catch(() => {});
-                              setProjectFilter('');
+                                                  setProjectFilter('');
                             }}
                             style={[ui.chip, ui.chipActive]}
                           >
@@ -794,8 +774,7 @@ export default function Library() {
                           <PressableFeedback
                             accessibilityRole="button"
                             onPress={() => {
-                              void Haptics.selectionAsync().catch(() => {});
-                              setTagFilter('');
+                                                  setTagFilter('');
                             }}
                             style={[ui.chip, ui.chipActive]}
                           >
@@ -816,8 +795,7 @@ export default function Library() {
                             ]}
                             value={tagFilter}
                             onChange={(v) => {
-                              void Haptics.selectionAsync().catch(() => {});
-                              setTagFilter(v);
+                                                  setTagFilter(v);
                             }}
                           />
                           {projects.length > 0 && (
@@ -832,8 +810,7 @@ export default function Library() {
                               ]}
                               value={projectFilter}
                               onChange={(v) => {
-                                void Haptics.selectionAsync().catch(() => {});
-                                setProjectFilter(v);
+                                                      setProjectFilter(v);
                               }}
                             />
                           )}
@@ -941,8 +918,7 @@ export default function Library() {
                               accessibilityRole="button"
                               accessibilityLabel={`View ${project.name} saved items`}
                               onPress={() => {
-                                void Haptics.selectionAsync().catch(() => {});
-                                setProjectFilter(project.id);
+                                                      setProjectFilter(project.id);
                                 setSection('saved');
                               }}
                               style={{ flex: 1, gap: 2 }}

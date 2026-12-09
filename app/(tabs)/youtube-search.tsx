@@ -1,9 +1,9 @@
-import * as Haptics from 'expo-haptics';
 import { Input, PressableFeedback, Spinner } from 'heroui-native';
 import {
   Clock,
   KeyRound,
   Pin,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -36,6 +36,7 @@ const ORDER_CHOICES: { label: string; value: Options['order'] }[] = [
   { label: 'Relevance', value: 'relevance' },
   { label: 'Newest', value: 'date' },
   { label: 'Most viewed', value: 'viewCount' },
+  { label: 'Top rated', value: 'rating' },
 ];
 
 const DAY_CHOICES: { label: string; value: number }[] = [
@@ -43,6 +44,7 @@ const DAY_CHOICES: { label: string; value: number }[] = [
   { label: '24h', value: 1 },
   { label: '7 days', value: 7 },
   { label: '30 days', value: 30 },
+  { label: '1 year', value: 365 },
 ];
 
 const DURATION_CHOICES: { label: string; value: Options['duration'] }[] = [
@@ -50,6 +52,24 @@ const DURATION_CHOICES: { label: string; value: Options['duration'] }[] = [
   { label: 'Short (<4m)', value: 'short' },
   { label: 'Medium', value: 'medium' },
   { label: 'Long (>20m)', value: 'long' },
+];
+
+const EVENT_CHOICES: { label: string; value: NonNullable<Options['eventType']> }[] = [
+  { label: 'All', value: 'any' },
+  { label: 'Live now', value: 'live' },
+  { label: 'Upcoming', value: 'upcoming' },
+];
+
+const LANGUAGE_CHOICES: { label: string; value: NonNullable<Options['language']> }[] = [
+  { label: 'Any', value: '' },
+  { label: 'English', value: 'en' },
+  { label: 'Persian', value: 'fa' },
+];
+
+const COUNT_CHOICES: { label: string; value: number }[] = [
+  { label: '15', value: 15 },
+  { label: '25', value: 25 },
+  { label: '50', value: 50 },
 ];
 
 const STARTER_QUERIES = [
@@ -122,6 +142,10 @@ export default function YouTubeSearchScreen() {
     if (options.order !== 'relevance') count++;
     if (options.days !== 0) count++;
     if (options.duration !== 'any') count++;
+    if (options.definition === 'high') count++;
+    if (options.caption === 'closedCaption') count++;
+    if (options.eventType && options.eventType !== 'any') count++;
+    if (options.language) count++;
     return count;
   }, [options]);
 
@@ -134,7 +158,11 @@ export default function YouTubeSearchScreen() {
           p.query.toLowerCase() === query.trim().toLowerCase() &&
           p.options.order === options.order &&
           p.options.days === options.days &&
-          p.options.duration === options.duration,
+          p.options.duration === options.duration &&
+          (p.options.definition ?? 'any') === (options.definition ?? 'any') &&
+          (p.options.caption ?? 'any') === (options.caption ?? 'any') &&
+          (p.options.eventType ?? 'any') === (options.eventType ?? 'any') &&
+          (p.options.language ?? '') === (options.language ?? ''),
       ),
     [savedSearches, query, options],
   );
@@ -177,7 +205,7 @@ export default function YouTubeSearchScreen() {
         if (controller.signal.aborted) return;
 
         markConnection('Connected');
-        recordQuotaUsage(101);
+        recordQuotaUsage(res.quotaCost ?? 101);
 
         let merged: Video[] = [];
         setItems((prev) => {
@@ -230,7 +258,6 @@ export default function YouTubeSearchScreen() {
     setKeyInput('');
     setShowKeyEditor(false);
     setError('');
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     if (query.trim()) void runSearch(query, options, undefined, clean);
   }, [keyInput, options, query, replaceKey, runSearch]);
 
@@ -243,8 +270,13 @@ export default function YouTubeSearchScreen() {
   const handleSelectFilter = useCallback(
     <K extends keyof Options>(field: K, value: Options[K]) => {
       setUserEdited(true);
-      void Haptics.selectionAsync().catch(() => {});
       const next = { ...options, [field]: value };
+      // Live/Upcoming eventType cannot be combined with videoDuration in YouTube API v3.
+      if (field === 'eventType' && value !== 'any') {
+        next.duration = 'any';
+      } else if (field === 'duration' && value !== 'any') {
+        next.eventType = 'any';
+      }
       setOptions(next);
       if (query.trim() && configured) {
         void runSearch(query, next);
@@ -253,10 +285,17 @@ export default function YouTubeSearchScreen() {
     [configured, options, query, runSearch],
   );
 
+  const handleResetFilters = useCallback(() => {
+    setUserEdited(true);
+    setOptions(defaultOptions);
+    if (query.trim() && configured) {
+      void runSearch(query, defaultOptions);
+    }
+  }, [configured, query, runSearch]);
+
   const handleQuickQuery = useCallback(
     (q: string, opts: Options = options) => {
       setUserEdited(true);
-      void Haptics.selectionAsync().catch(() => {});
       setQuery(q);
       setOptions(opts);
       setShowFilters(false);
@@ -268,7 +307,6 @@ export default function YouTubeSearchScreen() {
   const handleTogglePin = useCallback(() => {
     const clean = query.trim();
     if (!clean) return;
-    void Haptics.selectionAsync().catch(() => {});
     if (matchedPinned) {
       removeSavedSearch(matchedPinned.id);
     } else {
@@ -294,7 +332,7 @@ export default function YouTubeSearchScreen() {
     <View style={styles.header}>
       {/* Top Bar: Title + API Key Pill */}
       <View style={styles.titleRow}>
-        <Text style={styles.pageTitle}>YouTube Search</Text>
+        <Text style={styles.pageTitle}>YouTube</Text>
         <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel="Configure YouTube API key"
@@ -359,7 +397,7 @@ export default function YouTubeSearchScreen() {
               setUserEdited(true);
               setQuery(text);
             }}
-            placeholder="Search space videos, missions, channels..."
+            placeholder="Search videos or paste URL..."
             placeholderTextColor={ink.quiet}
             returnKeyType="search"
             onSubmitEditing={() => void runSearch()}
@@ -383,10 +421,7 @@ export default function YouTubeSearchScreen() {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel="Search filters"
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => {});
-            setShowFilters((v) => !v);
-          }}
+          onPress={() => setShowFilters((v) => !v)}
           style={[
             styles.filterBtn,
             (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
@@ -443,6 +478,82 @@ export default function YouTubeSearchScreen() {
             onChange={(val) => handleSelectFilter('duration', val)}
             scrollable
           />
+          <Choices
+            label="Broadcast"
+            choices={EVENT_CHOICES}
+            value={options.eventType ?? 'any'}
+            onChange={(val) => handleSelectFilter('eventType', val)}
+            scrollable
+          />
+          <Choices
+            label="Language"
+            choices={LANGUAGE_CHOICES}
+            value={options.language ?? ''}
+            onChange={(val) => handleSelectFilter('language', val)}
+            scrollable
+          />
+          <Choices
+            label="Results"
+            choices={COUNT_CHOICES}
+            value={options.count}
+            onChange={(val) => handleSelectFilter('count', val)}
+            scrollable
+          />
+          <View style={styles.filterFooterRow}>
+            <View style={styles.filterToggleRow}>
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={() =>
+                  handleSelectFilter('definition', options.definition === 'high' ? 'any' : 'high')
+                }
+                style={[
+                  styles.filterTogglePill,
+                  options.definition === 'high' && styles.filterTogglePillActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterToggleText,
+                    options.definition === 'high' && styles.filterToggleTextActive,
+                  ]}
+                >
+                  HD only
+                </Text>
+              </PressableFeedback>
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={() =>
+                  handleSelectFilter(
+                    'caption',
+                    options.caption === 'closedCaption' ? 'any' : 'closedCaption',
+                  )
+                }
+                style={[
+                  styles.filterTogglePill,
+                  options.caption === 'closedCaption' && styles.filterTogglePillActive,
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.filterToggleText,
+                    options.caption === 'closedCaption' && styles.filterToggleTextActive,
+                  ]}
+                >
+                  With captions (CC)
+                </Text>
+              </PressableFeedback>
+            </View>
+            {activeFilterCount > 0 && (
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={handleResetFilters}
+                style={styles.resetBtn}
+              >
+                <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
+                <Text style={styles.resetBtnText}>Reset</Text>
+              </PressableFeedback>
+            )}
+          </View>
         </View>
       )}
 
@@ -752,6 +863,56 @@ const styles = StyleSheet.create({
     borderColor: ink.line,
     padding: 12,
     gap: 10,
+  },
+  filterFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
+  },
+  filterToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 7,
+    flex: 1,
+  },
+  filterTogglePill: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  filterTogglePillActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
+  filterToggleText: {
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  filterToggleTextActive: {
+    color: ink.accent,
+  },
+  resetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 999,
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  resetBtnText: {
+    color: ink.accent,
+    fontSize: 11.5,
+    fontWeight: '700',
   },
   quickRail: {
     flexDirection: 'row',

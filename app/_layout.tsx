@@ -27,6 +27,7 @@ import { registerColorTokens } from '@/lib/registerColorTokens';
 import { registerServiceWorker } from '@/lib/registerServiceWorker';
 import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
+import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
 
@@ -120,6 +121,7 @@ export default function RootLayout() {
             <Stack>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
             </Stack>
+            <VideoPlayerPortalHost />
           </ThemeProvider>
           <InstallPrompt />
         </HeroUINativeProvider>

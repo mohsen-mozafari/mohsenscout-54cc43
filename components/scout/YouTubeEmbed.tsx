@@ -195,7 +195,9 @@ const CINEMA_ISOLATION_JS = `
     }
   }, true);
 
-  // Debounced single recovery after viewport resize (e.g. rotation / fullscreen exit)
+  // Track viewport resize timestamp so brief Chromium pause events during rotation are ignored.
+  // Do NOT aggressively call play() mid-rotation — wait for explicit syncLayout after dimensions settle
+  // so Android MediaCodec does not desync its SurfaceTexture frame clock.
   var resizeTimer = null;
   function scheduleLayoutRecovery() {
     window.__scoutLastResizeAt = Date.now();
@@ -203,11 +205,7 @@ const CINEMA_ISOLATION_JS = `
     resizeTimer = setTimeout(function() {
       try { window.scrollTo(0, 0); } catch (e) {}
       ensureStyle();
-      var video = getVideo();
-      if (video && !window.__scoutUserPaused && video.paused && !video.ended && video.readyState >= 2) {
-        playViaPlayer();
-      }
-    }, 220);
+    }, 180);
   }
 
   window.addEventListener('resize', scheduleLayoutRecovery);
@@ -462,7 +460,40 @@ const CINEMA_ISOLATION_JS = `
       window.__scoutLastResizeAt = Date.now();
       try { window.scrollTo(0, 0); } catch (e) {}
       ensureStyle();
-      if (video && !window.__scoutUserPaused && video.paused && !video.ended && video.readyState >= 2) {
+      if (!video) return;
+      var wasPlaying = !window.__scoutUserPaused && !video.ended;
+
+      // On Android WebView, shrinking the video surface when exiting fullscreen can leave
+      // Chromium's hardware MediaCodec decoder in a permanent frame-drop / A-V desync state.
+      // Performing a single pause -> micro-seek -> resume flushes the decoder queue and
+      // re-binds frames cleanly to the new surface dimensions.
+      if (cmd.fullscreen === false && video.readyState >= 2) {
+        var curTime = (player && typeof player.getCurrentTime === 'function')
+          ? player.getCurrentTime()
+          : video.currentTime;
+        var validTime = Number.isFinite(curTime) && curTime >= 0 ? curTime : 0;
+        pauseViaPlayer();
+        try { void video.offsetHeight; } catch (e) {}
+        setTimeout(function() {
+          var p = getPlayer();
+          var v = getVideo();
+          if (p && typeof p.seekTo === 'function') {
+            try { p.seekTo(validTime, true); } catch (e) {}
+          } else if (v && Number.isFinite(validTime)) {
+            try { v.currentTime = validTime; } catch (e) {}
+          }
+          if (wasPlaying) {
+            setTimeout(function() {
+              if (!window.__scoutUserPaused) {
+                playViaPlayer();
+              }
+            }, 90);
+          }
+        }, 70);
+        return;
+      }
+
+      if (wasPlaying && video.paused && video.readyState >= 2) {
         playViaPlayer();
       }
       return;
@@ -710,6 +741,8 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       sharedCookiesEnabled
       thirdPartyCookiesEnabled
       scrollEnabled={false}
+      nestedScrollEnabled={false}
+      overScrollMode="never"
       bounces={false}
       setSupportMultipleWindows={false}
       injectedJavaScript={CINEMA_ISOLATION_JS}

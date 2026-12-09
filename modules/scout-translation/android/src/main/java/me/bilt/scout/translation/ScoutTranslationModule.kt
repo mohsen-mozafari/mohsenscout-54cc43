@@ -3,9 +3,14 @@ package me.bilt.scout.translation
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.tasks.Task
@@ -227,6 +232,34 @@ class ScoutTranslationModule : Module() {
     }
     AsyncFunction("translateParts") { parts: List<String>, promise: Promise ->
       start(Operation.TRANSLATE, promise) { current, _ -> translateParts(current, parts) }
+    }
+    AsyncFunction("setImmersiveMode") { enabled: Boolean, promise: Promise ->
+      main.post {
+        try {
+          val activity = appContext.currentActivity
+          val window = activity?.window
+          if (window != null) {
+            val controller = WindowCompat.getInsetsController(window, window.decorView)
+            if (enabled) {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                window.attributes = window.attributes.apply {
+                  layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+              }
+              controller.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+              controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+              controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+          }
+          promise.resolve(true)
+        } catch (error: Exception) {
+          Log.w("ScoutTranslation", "Could not update Android immersive mode", error)
+          promise.resolve(false)
+        }
+      }
     }
     OnDestroy {
       main.post {

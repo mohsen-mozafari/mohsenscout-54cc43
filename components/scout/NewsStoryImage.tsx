@@ -6,6 +6,7 @@ import { ImageOff } from 'lucide-react-native';
 import { StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 import { httpUrl } from '@/lib/scout/feed';
 import {
+  dedupeGalleryUris,
   expandHighResCandidates,
   type LoadedPhoto,
   photoQuality,
@@ -32,31 +33,6 @@ export function NewsStoryImage({
   const candidates = expandHighResCandidates(raw);
   if (!candidates.length) return null;
   return <Photo key={JSON.stringify(candidates)} candidates={candidates} featured={featured} />;
-}
-
-function stemOf(u: string) {
-  try {
-    const parsed = new URL(u);
-    const file = parsed.pathname.split('/').pop() ?? parsed.pathname;
-    return file.replace(/-\d+x\d+(?=\.[a-z]+$)/i, '').toLowerCase();
-  } catch {
-    return u;
-  }
-}
-
-function distinctGalleryUris(primary: string, candidates: string[]): string[] {
-  const seenStems = new Set<string>();
-  const out: string[] = [primary];
-  seenStems.add(stemOf(primary));
-  for (const c of candidates) {
-    if (c === primary) continue;
-    const stem = stemOf(c);
-    if (!seenStems.has(stem)) {
-      seenStems.add(stem);
-      out.push(c);
-    }
-  }
-  return out;
 }
 
 function Photo({ candidates, featured }: { candidates: string[]; featured: boolean }) {
@@ -147,7 +123,7 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
       {viewerOpen && best && (
         <StoryPhotoViewer
           photo={best}
-          uris={distinctGalleryUris(best.uri, candidates)}
+          uris={dedupeGalleryUris(best.uri, candidates)}
           onClose={() => setViewerOpen(false)}
         />
       )}

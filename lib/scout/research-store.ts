@@ -67,10 +67,14 @@ const customSourceSchema = z.object({
 });
 
 const optionsSchema = z.object({
-  order: z.enum(['relevance', 'date', 'viewCount']),
+  order: z.enum(['relevance', 'date', 'viewCount', 'rating']),
   duration: z.enum(['any', 'short', 'medium', 'long']),
   days: z.number(),
   count: z.number(),
+  definition: z.enum(['any', 'high']).optional(),
+  caption: z.enum(['any', 'closedCaption']).optional(),
+  eventType: z.enum(['any', 'live', 'upcoming']).optional(),
+  language: z.enum(['', 'en', 'fa']).optional(),
 });
 
 const videoSchema = z.object({
@@ -81,6 +85,9 @@ const videoSchema = z.object({
   date: z.string().optional(),
   image: z.string().optional(),
   duration: z.string().optional(),
+  isHd: z.boolean().optional(),
+  hasCaptions: z.boolean().optional(),
+  liveStatus: z.enum(['live', 'upcoming']).optional(),
   stats: z.array(
     z.object({
       label: z.string(),

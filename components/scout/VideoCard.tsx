@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native';
 import {
@@ -112,7 +111,6 @@ export function VideoCard({
   const handleCopyBrief = useCallback(async () => {
     try {
       await Clipboard.setStringAsync(formatVideoBrief(video, notes));
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       setCopiedBrief(true);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       copiedTimer.current = setTimeout(() => setCopiedBrief(false), 1600);
@@ -281,7 +279,7 @@ export function VideoCard({
         <StoryPhotoViewer
           visible={thumbOpen}
           uri={hdThumbUri}
-          uris={thumbGallery}
+          fallbacks={thumbGallery.slice(1)}
           title={video.title}
           credit={video.channel}
           onClose={() => setThumbOpen(false)}
@@ -302,9 +300,10 @@ export function VideoCard({
 const styles = StyleSheet.create({
   card: {
     backgroundColor: ink.panel,
-    borderRadius: 18,
+    borderRadius: 20,
     borderWidth: 1,
     borderColor: ink.line,
+    borderTopColor: ink.specular,
     overflow: 'hidden',
   },
   thumbWrap: {
