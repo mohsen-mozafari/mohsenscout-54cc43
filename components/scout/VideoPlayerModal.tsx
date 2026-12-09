@@ -31,14 +31,12 @@ import {
   Settings2,
   SkipBack,
   SkipForward,
-  Smartphone,
   Trash2,
   TrendingUp,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Animated,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -49,6 +47,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
@@ -115,6 +114,7 @@ export function VideoPlayerModal({
       animationType="slide"
       presentationStyle="fullScreen"
       statusBarTranslucent={Platform.OS === 'android'}
+      navigationBarTranslucent={Platform.OS === 'android'}
       supportedOrientations={['portrait', 'landscape', 'landscape-left', 'landscape-right']}
       onRequestClose={handleRequestClose}
     >
@@ -193,67 +193,79 @@ function VideoPlayerSheet({
 
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fsHudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const manualAspectRef = useRef(false);
-  const [fsHudOpacity] = useState(() => new Animated.Value(0));
+
+  const clearFsHudTimer = useCallback(() => {
+    if (fsHudTimer.current) {
+      clearTimeout(fsHudTimer.current);
+      fsHudTimer.current = null;
+    }
+  }, []);
+
+  const revealFsHud = useCallback(() => {
+    setFsHudVisible(true);
+    clearFsHudTimer();
+    fsHudTimer.current = setTimeout(() => {
+      setFsHudVisible(false);
+    }, 3000);
+  }, [clearFsHudTimer]);
 
   useEffect(() => {
     fullscreenRef.current = fullscreen;
     exitFullscreenRef.current = () => {
+      clearFsHudTimer();
       setFsHudVisible(false);
-      if (fsHudTimer.current) clearTimeout(fsHudTimer.current);
       setFullscreen(false);
     };
-  }, [fullscreen, fullscreenRef, exitFullscreenRef]);
-
-  // Animate fullscreen HUD fade cleanly
-  useEffect(() => {
-    Animated.timing(fsHudOpacity, {
-      toValue: fullscreen && fsHudVisible ? 1 : 0,
-      duration: fsHudVisible ? 160 : 220,
-      useNativeDriver: true,
-    }).start();
-  }, [fullscreen, fsHudVisible, fsHudOpacity]);
-
-  const revealFsHud = useCallback(() => {
-    setFsHudVisible(true);
-    if (fsHudTimer.current) clearTimeout(fsHudTimer.current);
-    fsHudTimer.current = setTimeout(() => {
-      setFsHudVisible(false);
-    }, 3000);
-  }, []);
-
-  // Auto-Landscape Fullscreen for horizontal videos; keep Portrait for vertical Shorts
-  useEffect(() => {
-    if (fullscreen) {
-      if (fsHudTimer.current) clearTimeout(fsHudTimer.current);
-      fsHudTimer.current = setTimeout(() => {
-        setFsHudVisible(false);
-      }, 3000);
+    if (!fullscreen) {
+      clearFsHudTimer();
     }
-    if (Platform.OS === 'web') return;
+  }, [fullscreen, fullscreenRef, exitFullscreenRef, clearFsHudTimer]);
+
+  // Auto-Landscape Fullscreen for horizontal videos; keep Portrait for vertical Shorts,
+  // and enforce StatusBar hiding both before and after Android orientation transitions.
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+
+    StatusBar.setHidden(fullscreen, 'fade');
+    let settleTimer: ReturnType<typeof setTimeout> | null = null;
+
     if (fullscreen) {
       const lock = isVertical
         ? ScreenOrientation.OrientationLock.PORTRAIT_UP
         : ScreenOrientation.OrientationLock.LANDSCAPE;
-      void ScreenOrientation.lockAsync(lock).catch(() => undefined);
+      void ScreenOrientation.lockAsync(lock)
+        .catch(() => undefined)
+        .finally(() => {
+          StatusBar.setHidden(true, 'fade');
+        });
+      settleTimer = setTimeout(() => {
+        StatusBar.setHidden(true, 'fade');
+      }, 300);
     } else {
-      void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
-        () => undefined,
-      );
+      void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
+        .catch(() => undefined)
+        .finally(() => {
+          StatusBar.setHidden(false, 'fade');
+        });
     }
+
+    return () => {
+      if (settleTimer) clearTimeout(settleTimer);
+    };
   }, [fullscreen, isVertical]);
 
   useEffect(() => {
     return () => {
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      if (fsHudTimer.current) clearTimeout(fsHudTimer.current);
+      clearFsHudTimer();
       if (Platform.OS !== 'web') {
+        StatusBar.setHidden(false, 'fade');
         void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP).catch(
           () => undefined,
         );
       }
     };
-  }, []);
+  }, [clearFsHudTimer]);
 
   useEffect(() => {
     let active = true;
@@ -368,16 +380,9 @@ function VideoPlayerSheet({
   }, [addTimestampNote, currentTime, manualTime, noteText, video.id]);
 
   const handleVideoDimensions = useCallback((w: number, h: number) => {
-    if (manualAspectRef.current) return;
     if (w > 0 && h > 0) {
       setIsVertical(h > w * 1.05);
     }
-  }, []);
-
-  const handleToggleAspect = useCallback(() => {
-    manualAspectRef.current = true;
-    void Haptics.selectionAsync().catch(() => {});
-    setIsVertical((v) => !v);
   }, []);
 
   const handleCycleSpeed = useCallback(() => {
@@ -445,7 +450,7 @@ function VideoPlayerSheet({
       style={[styles.root, fullscreen && styles.rootFullscreen]}
       edges={fullscreen ? [] : ['top', 'bottom', 'left', 'right']}
     >
-      <StatusBar hidden={fullscreen} barStyle="light-content" />
+      <StatusBar hidden={fullscreen} animated barStyle="light-content" />
 
       {!fullscreen && (
         <View style={styles.topBar}>
@@ -463,18 +468,6 @@ function VideoPlayerSheet({
           </View>
 
           <View style={styles.topRight}>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel={isVertical ? 'Switch to 16:9 frame' : 'Switch to Shorts 9:16 frame'}
-              onPress={handleToggleAspect}
-              style={[styles.topIconBtn, isVertical && styles.topIconBtnActive]}
-            >
-              <Smartphone
-                size={15}
-                color={isVertical ? ink.accent : ink.secondary}
-                strokeWidth={1.9}
-              />
-            </PressableFeedback>
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Player options"
@@ -533,14 +526,15 @@ function VideoPlayerSheet({
           </View>
         )}
 
-        {/* Auto-hiding Fullscreen HUD: completely invisible & non-blocking when idle */}
-        {fullscreen && (
+        {/* Auto-hiding Fullscreen HUD: unmounts completely after 3s of inactivity */}
+        {fullscreen && fsHudVisible && (
           <Animated.View
-            pointerEvents={fsHudVisible ? 'box-none' : 'none'}
+            entering={FadeIn.duration(150)}
+            exiting={FadeOut.duration(200)}
+            pointerEvents="box-none"
             style={[
               styles.fsHudTop,
               {
-                opacity: fsHudOpacity,
                 top: Math.max(12, insets.top + 6),
                 right: Math.max(14, insets.right + 10),
               },
@@ -558,7 +552,10 @@ function VideoPlayerSheet({
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Exit fullscreen"
-              onPress={() => setFullscreen(false)}
+              onPress={() => {
+                setFsHudVisible(false);
+                setFullscreen(false);
+              }}
               style={styles.fsPillBtn}
             >
               <Minimize2 size={14} color={ink.text} strokeWidth={2} />
