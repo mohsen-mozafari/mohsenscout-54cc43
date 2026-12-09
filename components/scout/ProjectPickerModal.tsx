@@ -85,7 +85,11 @@ export function ProjectPickerModal({
             />
           </View>
 
-          <ScrollView style={styles.list} contentContainerStyle={{ gap: 8 }}>
+          <ScrollView
+            style={styles.list}
+            contentContainerStyle={{ gap: 8 }}
+            keyboardShouldPersistTaps="handled"
+          >
             {projects.length === 0 ? (
               <View style={styles.emptyBox}>
                 <FolderPlus size={20} color={ink.quiet} strokeWidth={1.8} />

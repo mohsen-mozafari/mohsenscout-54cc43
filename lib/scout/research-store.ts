@@ -165,6 +165,7 @@ const persistedSchema = z.object({
   quota: quotaSchema.default({ date: todayKey(), used: 0 }),
   themeMode: z.enum(['cosmic', 'obsidian']).default('cosmic'),
   dailyReminderEnabled: z.boolean().default(false),
+  dailyReminderHour: z.number().int().min(0).max(23).default(9),
   watchlistAlertsEnabled: z.boolean().default(false),
 });
 
@@ -186,6 +187,7 @@ const emptyPersisted: Persisted = {
   quota: { date: todayKey(), used: 0 },
   themeMode: 'cosmic',
   dailyReminderEnabled: false,
+  dailyReminderHour: 9,
   watchlistAlertsEnabled: false,
 };
 
@@ -227,6 +229,7 @@ type ResearchStore = Persisted & {
   recordQuotaUsage: (units: number) => void;
   setThemeMode: (mode: ThemeMode) => void;
   setDailyReminderEnabled: (enabled: boolean) => void;
+  setDailyReminderHour: (hour: number) => void;
   setWatchlistAlertsEnabled: (enabled: boolean) => void;
   toggleStoryQuote: (storyId: string, quote: string) => void;
   exportBackup: (savedStories: Story[]) => string;
@@ -234,8 +237,14 @@ type ResearchStore = Persisted & {
 };
 
 let loadJob: Promise<void> | undefined;
+let persistQueue: Promise<void> = Promise.resolve();
+let mutatedBeforeReady = false;
 
-function persist(state: Persisted) {
+function persist(state: ResearchStore) {
+  if (!state.ready) {
+    mutatedBeforeReady = true;
+    return;
+  }
   const payload: Persisted = {
     readIds: state.readIds,
     disabledSources: state.disabledSources,
@@ -252,9 +261,13 @@ function persist(state: Persisted) {
     quota: state.quota,
     themeMode: state.themeMode,
     dailyReminderEnabled: state.dailyReminderEnabled,
+    dailyReminderHour: state.dailyReminderHour,
     watchlistAlertsEnabled: state.watchlistAlertsEnabled,
   };
-  void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(payload)).catch(() => undefined);
+  const serialized = JSON.stringify(payload);
+  persistQueue = persistQueue
+    .then(() => AsyncStorage.setItem(STORAGE_KEY, serialized))
+    .catch(() => undefined);
 }
 
 export const useResearch = create<ResearchStore>((set, get) => ({
@@ -270,9 +283,39 @@ export const useResearch = create<ResearchStore>((set, get) => ({
           const parsed = persistedSchema.parse(JSON.parse(json));
           const today = todayKey();
           const quota = parsed.quota.date === today ? parsed.quota : { date: today, used: 0 };
-          set({ ...parsed, quota, ready: true });
+          if (mutatedBeforeReady) {
+            // Merge any mutations made during startup hydration without overwriting persisted data
+            const cur = get();
+            const mergedVideoIds = new Set(cur.savedVideos.map((v) => v.id));
+            const mergedProjectIds = new Set(cur.projects.map((p) => p.id));
+            set({
+              ...parsed,
+              quota: { date: today, used: Math.max(quota.used, cur.quota.used) },
+              readIds: mergeUniqueStrings(cur.readIds, parsed.readIds, MAX_READ_IDS),
+              watchlist: mergeUniqueStrings(cur.watchlist, parsed.watchlist, 30),
+              searchHistory: mergeUniqueStrings(cur.searchHistory, parsed.searchHistory, MAX_HISTORY),
+              savedVideos: [
+                ...cur.savedVideos,
+                ...parsed.savedVideos.filter((v) => !mergedVideoIds.has(v.id)),
+              ],
+              projects: [
+                ...cur.projects,
+                ...parsed.projects.filter((p) => !mergedProjectIds.has(p.id)),
+              ],
+              annotations: { ...parsed.annotations, ...cur.annotations },
+              ready: true,
+            });
+            mutatedBeforeReady = false;
+            persist(get());
+          } else {
+            set({ ...parsed, quota, ready: true });
+          }
         } else {
           set({ ready: true });
+          if (mutatedBeforeReady) {
+            mutatedBeforeReady = false;
+            persist(get());
+          }
         }
       } catch {
         set({ ready: true });
@@ -547,6 +590,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
 
   setDailyReminderEnabled(dailyReminderEnabled) {
     set({ dailyReminderEnabled });
+    persist(get());
+  },
+
+  setDailyReminderHour(hour) {
+    const clamped = Math.max(0, Math.min(23, Math.trunc(hour)));
+    set({ dailyReminderHour: clamped });
     persist(get());
   },
 

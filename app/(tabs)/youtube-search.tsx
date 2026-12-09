@@ -73,6 +73,7 @@ export default function YouTubeSearch() {
   const [error, setError] = useState('');
   const [playing, setPlaying] = useState<Video | null>(null);
   const hydrated = useRef(false);
+  const userInteracted = useRef(false);
   const runId = useRef(0);
   const loadingMore = useRef(false);
 
@@ -92,7 +93,7 @@ export default function YouTubeSearch() {
 
   useEffect(() => {
     void loadResearch().then(() => {
-      if (hydrated.current) return;
+      if (hydrated.current || userInteracted.current) return;
       hydrated.current = true;
       const savedSession = useResearch.getState().lastSearch;
       if (savedSession) {
@@ -141,6 +142,7 @@ export default function YouTubeSearch() {
   ].filter((x): x is string => Boolean(x));
 
   const run = async (more = false, override?: { query?: string; options?: Options }) => {
+    userInteracted.current = true;
     const activeQuery = (override?.query ?? query).trim();
     const activeOptions = override?.options ?? options;
     if (override?.query !== undefined) setQuery(override.query);
@@ -189,6 +191,7 @@ export default function YouTubeSearch() {
   };
 
   const set = <K extends keyof Options>(field: K, value: Options[K]) => {
+    userInteracted.current = true;
     setOptions((prev) => ({ ...prev, [field]: value }));
   };
 
@@ -266,7 +269,10 @@ export default function YouTubeSearch() {
               />
               <SearchBar
                 value={query}
-                onChange={setQuery}
+                onChange={(nextQuery) => {
+                  userInteracted.current = true;
+                  setQuery(nextQuery);
+                }}
                 placeholder="Search YouTube videos"
                 submit={() => void run()}
                 submitBusy={busy}

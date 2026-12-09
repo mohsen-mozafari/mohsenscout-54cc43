@@ -44,6 +44,7 @@ export type OfflinePackProgress = {
   done: number;
   total: number;
   failed: number;
+  failedTranslations: number;
 };
 
 export function formatBytes(bytes: number): string {
@@ -246,25 +247,38 @@ export async function downloadProjectOfflinePack(
   const total = stories.length;
   let done = 0;
   let failed = 0;
-  onProgress?.({ done, total, failed });
+  let failedTranslations = 0;
+  onProgress?.({ done, total, failed, failedTranslations });
 
   for (const story of stories) {
     try {
       const article = await fetchFullArticle(story, false);
-      await translateStory(story).catch(() => undefined);
+      let storyTranslateFailed = false;
+      try {
+        await translateStory(story);
+      } catch {
+        storyTranslateFailed = true;
+      }
       if (article.paragraphs.length > 0) {
-        await translateArticleText(
-          story.id,
-          story.title,
-          article.paragraphs.slice(0, 20),
-        ).catch(() => undefined);
+        try {
+          await translateArticleText(
+            story.id,
+            story.title,
+            article.paragraphs.slice(0, 20),
+          );
+        } catch {
+          storyTranslateFailed = true;
+        }
+      }
+      if (storyTranslateFailed) {
+        failedTranslations += 1;
       }
     } catch {
       failed += 1;
     }
     done += 1;
-    onProgress?.({ done, total, failed });
+    onProgress?.({ done, total, failed, failedTranslations });
   }
 
-  return { done, total, failed };
+  return { done, total, failed, failedTranslations };
 }

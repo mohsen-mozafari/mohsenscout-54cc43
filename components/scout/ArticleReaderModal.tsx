@@ -12,7 +12,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   I18nManager,
   Modal,
@@ -53,6 +53,14 @@ export function ArticleReaderModal({
   const [copied, setCopied] = useState(false);
   const [highlightedIdx, setHighlightedIdx] = useState<Record<number, boolean>>({});
   const toggleStoryQuote = useResearch((s) => s.toggleStoryQuote);
+  const requestIdRef = useRef(0);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
   const handleSaveQuote = (idx: number, text: string) => {
     toggleStoryQuote(story.id, text);
@@ -61,12 +69,15 @@ export function ArticleReaderModal({
 
   const loadArticle = useCallback(
     async (force = false) => {
+      const reqId = ++requestIdRef.current;
       setLoading(true);
       setError('');
       try {
         const result = await fetchFullArticle(story, force);
+        if (requestIdRef.current !== reqId) return;
         setParagraphs(result.paragraphs);
       } catch (err) {
+        if (requestIdRef.current !== reqId) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         setParagraphs(fallback);
         setError(
@@ -75,7 +86,9 @@ export function ArticleReaderModal({
             : 'Could not extract full article. Showing feed text instead.',
         );
       } finally {
-        setLoading(false);
+        if (requestIdRef.current === reqId) {
+          setLoading(false);
+        }
       }
     },
     [story],
@@ -83,15 +96,16 @@ export function ArticleReaderModal({
 
   useEffect(() => {
     if (!visible) return undefined;
+    const reqId = ++requestIdRef.current;
     let active = true;
-    void fetchFullArticle(story, false)
-      .then((result) => {
-        if (!active) return;
-        setParagraphs(result.paragraphs);
+    void (async () => {
+      try {
+        const result = await fetchFullArticle(story, false);
+        if (!active || requestIdRef.current !== reqId) return;
         setError('');
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
+        setParagraphs(result.paragraphs);
+      } catch (err) {
+        if (!active || requestIdRef.current !== reqId) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         setParagraphs(fallback);
         setError(
@@ -99,9 +113,15 @@ export function ArticleReaderModal({
             ? `${err.message} Showing feed text instead.`
             : 'Could not extract full article. Showing feed text instead.',
         );
-      });
+      } finally {
+        if (active && requestIdRef.current === reqId) {
+          setLoading(false);
+        }
+      }
+    })();
     return () => {
       active = false;
+      requestIdRef.current += 1;
     };
   }, [visible, story]);
 
@@ -146,9 +166,14 @@ export function ArticleReaderModal({
     ]
       .filter(Boolean)
       .join('\n\n');
-    await Clipboard.setStringAsync(content);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1800);
+    try {
+      await Clipboard.setStringAsync(content);
+      setCopied(true);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
+    } catch {
+      setError('Could not copy article to clipboard.');
+    }
   };
 
   return (

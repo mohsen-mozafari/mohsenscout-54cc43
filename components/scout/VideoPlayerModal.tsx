@@ -129,7 +129,7 @@ function VideoPlayerSheet({
   onToggleSave?: (video: Video) => void;
 }) {
   const { height: winHeight } = useWindowDimensions();
-  const [mode, setMode] = useState<PlayerMode>('watch');
+  const [mode, setMode] = useState<PlayerMode>('embed');
   const [playerKey, setPlayerKey] = useState(0);
   const [loading, setLoading] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
@@ -304,6 +304,35 @@ function VideoPlayerSheet({
     }
   }, []);
 
+  const handleLoadStart = useCallback(() => setLoading(true), []);
+  const handleLoadEnd = useCallback(() => setLoading(false), []);
+  const handleReady = useCallback(() => setLoading(false), []);
+  const handleError = useCallback(() => {
+    setLoading(false);
+    setPlayerError(true);
+  }, []);
+  const handleEmbedRestricted = useCallback(() => {
+    setMode('watch');
+    setPlayerError(false);
+    setLoading(true);
+    setPlayerKey((k) => k + 1);
+  }, []);
+  const handleSignInRequired = useCallback(() => {
+    setLoading(false);
+    setSignInPrompt(true);
+  }, []);
+  const handleTimeUpdate = useCallback((sec: number) => {
+    setLoading(false);
+    setCurrentTime(sec);
+  }, []);
+  const handlePlaybackChange = useCallback((playingNow: boolean) => {
+    setLoading(false);
+    setIsPlaying(playingNow);
+  }, []);
+  const handleToggleFullscreen = useCallback(() => {
+    setFullscreen((v) => !v);
+  }, []);
+
   const verticalStageHeight = Math.min(Math.round(winHeight * 0.54), 440);
 
   return (
@@ -360,34 +389,17 @@ function VideoPlayerSheet({
             mode={mode}
             seekRequest={seekRequest}
             command={playerCommand}
-            onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
-            onReady={() => setLoading(false)}
-            onError={() => {
-              setLoading(false);
-              setPlayerError(true);
-            }}
-            onEmbedRestricted={() => {
-              setMode('watch');
-              setPlayerError(false);
-              setLoading(true);
-              setPlayerKey((k) => k + 1);
-            }}
-            onSignInRequired={() => {
-              setLoading(false);
-              setSignInPrompt(true);
-            }}
-            onTimeUpdate={(sec) => {
-              setLoading(false);
-              setCurrentTime(sec);
-            }}
-            onPlaybackChange={(playingNow) => {
-              setLoading(false);
-              setIsPlaying(playingNow);
-            }}
+            onLoadStart={handleLoadStart}
+            onLoadEnd={handleLoadEnd}
+            onReady={handleReady}
+            onError={handleError}
+            onEmbedRestricted={handleEmbedRestricted}
+            onSignInRequired={handleSignInRequired}
+            onTimeUpdate={handleTimeUpdate}
+            onPlaybackChange={handlePlaybackChange}
             onCaptionsChange={setCaptionsOn}
             onVideoDimensions={handleVideoDimensions}
-            onRequestFullscreenToggle={() => setFullscreen((v) => !v)}
+            onRequestFullscreenToggle={handleToggleFullscreen}
           />
           {loading && (
             <View pointerEvents="none" style={styles.loadingOverlay}>

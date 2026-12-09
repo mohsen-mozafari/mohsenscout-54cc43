@@ -86,7 +86,14 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       'expo-secure-store',
       'expo-image',
       '@biltme/notifications-expo',
-      ['expo-media-library', { granularPermissions: [] }],
+      [
+        'expo-media-library',
+        {
+          photosPermission: 'Allow MOHSEN SCOUT to access your photo library when saving space photos.',
+          savePhotosPermission: 'Allow MOHSEN SCOUT to save high-resolution space photos to your device.',
+          granularPermissions: [],
+        },
+      ],
       [
         'expo-build-properties',
         {

@@ -176,6 +176,8 @@ export default function Library() {
   const quota = useResearch((s) => s.quota);
   const dailyReminderEnabled = useResearch((s) => s.dailyReminderEnabled);
   const setDailyReminderEnabled = useResearch((s) => s.setDailyReminderEnabled);
+  const reminderHour = useResearch((s) => s.dailyReminderHour);
+  const setDailyReminderHour = useResearch((s) => s.setDailyReminderHour);
   const exportBackup = useResearch((s) => s.exportBackup);
   const importBackup = useResearch((s) => s.importBackup);
 
@@ -213,7 +215,6 @@ export default function Library() {
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
   const [backupMessage, setBackupMessage] = useState('');
   const [backupError, setBackupError] = useState('');
-  const [reminderHour, setReminderHour] = useState(9);
   const [reminderMessage, setReminderMessage] = useState('');
 
   const refreshStorageReport = useCallback(() => {
@@ -299,12 +300,16 @@ export default function Library() {
       annotations,
       timestampNotes,
     });
-    await Clipboard.setStringAsync(md);
-    if (share && Platform.OS !== 'web') {
-      await Share.share({ message: md, title: project.name }).catch(() => undefined);
+    try {
+      await Clipboard.setStringAsync(md);
+      if (share && Platform.OS !== 'web') {
+        await Share.share({ message: md, title: project.name }).catch(() => undefined);
+      }
+      setCopiedProjectId(projectId);
+      setTimeout(() => setCopiedProjectId(''), 2200);
+    } catch {
+      setPackProgress('Could not copy project Markdown to clipboard.');
     }
-    setCopiedProjectId(projectId);
-    setTimeout(() => setCopiedProjectId(''), 2200);
   };
 
   const handleAddGlossary = () => {
@@ -356,8 +361,14 @@ export default function Library() {
         setPackProgress(`Packing ${progress.done}/${progress.total}...`);
       });
       const ok = result.total - result.failed;
+      const transNote =
+        result.failedTranslations > 0
+          ? ` (${result.failedTranslations} ${
+              result.failedTranslations === 1 ? 'translation' : 'translations'
+            } skipped)`
+          : '';
       setPackProgress(
-        `Offline pack ready: ${ok}/${result.total} articles & translations cached offline.`,
+        `Offline pack ready: ${ok}/${result.total} articles cached offline${transNote}.`,
       );
       refreshStorageReport();
     } catch {
@@ -417,7 +428,7 @@ export default function Library() {
 
   const syncDailyReminder = async (enabled: boolean, hour: number) => {
     setReminderMessage('');
-    setReminderHour(hour);
+    setDailyReminderHour(hour);
     setDailyReminderEnabled(enabled);
     if (Platform.OS === 'web') {
       setReminderMessage(enabled ? 'Reminder saved (fires on mobile devices).' : 'Reminder off.');
@@ -544,10 +555,12 @@ export default function Library() {
                       <Action
                         title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy Brief'}
                         onPress={() => {
-                          void Clipboard.setStringAsync(formatVideoBrief(item.video)).then(() => {
-                            setCopiedVideoId(item.video.id);
-                            setTimeout(() => setCopiedVideoId(''), 2000);
-                          });
+                          void Clipboard.setStringAsync(formatVideoBrief(item.video))
+                            .then(() => {
+                              setCopiedVideoId(item.video.id);
+                              setTimeout(() => setCopiedVideoId(''), 2000);
+                            })
+                            .catch(() => undefined);
                         }}
                         icon={
                           copiedVideoId === item.video.id ? (
