@@ -37,6 +37,7 @@ function extractText(x: unknown, depth = 0): string {
       .join(' ');
   }
   if (!isNode(x)) return '';
+  if (typeof x['rendered'] === 'string') return x['rendered'];
   if (typeof x['#text'] === 'string') return x['#text'];
   if (typeof x['#cdata'] === 'string') return x['#cdata'];
   // Handle inline XHTML nodes like <content type="xhtml"><div xmlns="...">...</div></content>

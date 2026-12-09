@@ -28,6 +28,8 @@ import { registerServiceWorker } from '@/lib/registerServiceWorker';
 import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
+import { recordException } from '@/lib/scout/crash-log';
+import { useNews } from '@/lib/scout/news-store';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
 
@@ -44,9 +46,12 @@ const scoutTheme = {
  */
 function ErrorBoundary({ error, retry }: ErrorBoundaryProps) {
   useEffect(() => {
-    if (Platform.OS === 'web' && error) {
-      const message = [error.message, error.stack].filter(Boolean).join('\n');
-      reportErrorToParent(message);
+    if (error) {
+      recordException('crash', error, 'Screen render error');
+      if (Platform.OS === 'web') {
+        const message = [error.message, error.stack].filter(Boolean).join('\n');
+        reportErrorToParent(message);
+      }
     }
   }, [error]);
   return <ExpoErrorBoundary error={error} retry={retry} />;
@@ -107,6 +112,8 @@ export default function RootLayout() {
 
   useEffect(() => {
     void SplashScreen.hideAsync();
+    // Refresh all feeds once per session on launch; switching tabs afterwards never auto-refreshes.
+    void useNews.getState().bootstrapSession();
     const timer = setTimeout(() => {
       void runStorageMaintenance().catch(() => undefined);
     }, 3000);

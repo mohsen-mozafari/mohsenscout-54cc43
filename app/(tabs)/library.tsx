@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import {
   Bell,
   Bookmark,
   BookOpenText,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
   Database,
   Download,
@@ -54,6 +52,8 @@ import {
   SearchBar,
   ui,
 } from '@/components/scout/DeskUI';
+import { AccordionCard } from '@/components/scout/library/AccordionCard';
+import { DiagnosticsCard } from '@/components/scout/library/DiagnosticsCard';
 import { NewsCard } from '@/components/scout/NewsCard';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { VideoCard } from '@/components/scout/VideoCard';
@@ -91,7 +91,13 @@ type LibraryEntry =
 
 type SectionView = 'saved' | 'projects' | 'settings';
 type FilterTab = 'all' | 'stories' | 'videos';
-type SettingsPanelKey = 'translation' | 'api' | 'reminder' | 'backup' | 'storage';
+type SettingsPanelKey =
+  | 'translation'
+  | 'api'
+  | 'reminder'
+  | 'backup'
+  | 'storage'
+  | 'diagnostics';
 
 const translationModes: { label: string; value: TranslationMode }[] = [
   { label: 'Auto (Offline + Online)', value: 'auto' },
@@ -103,80 +109,6 @@ const libraryKeyExtractor = (entry: LibraryEntry) => entry.key;
 
 function ListGap() {
   return <View style={{ height: 14 }} />;
-}
-
-function AccordionCard({
-  heading,
-  icon,
-  badge,
-  tone = 'accent',
-  expanded,
-  onToggle,
-  children,
-}: {
-  heading: string;
-  icon: ReactNode;
-  badge?: string;
-  tone?: 'accent' | 'live' | 'amber' | 'neutral';
-  expanded: boolean;
-  onToggle: () => void;
-  children: ReactNode;
-}) {
-  const pillStyle =
-    tone === 'live'
-      ? styles.statusPillLive
-      : tone === 'amber'
-        ? styles.statusPillAmber
-        : tone === 'neutral'
-          ? styles.statusPillNeutral
-          : styles.statusPill;
-  const textStyle =
-    tone === 'live'
-      ? styles.statusTextLive
-      : tone === 'amber'
-        ? styles.statusTextAmber
-        : tone === 'neutral'
-          ? styles.statusTextNeutral
-          : styles.statusText;
-
-  return (
-    <View style={[styles.accordionCard, expanded && styles.accordionCardOpen]}>
-      <PressableFeedback
-        accessibilityRole="button"
-        accessibilityState={{ expanded }}
-        onPress={() => {
-          onToggle();
-        }}
-        style={styles.accordionHeader}
-      >
-        <View style={styles.heading}>
-          {icon}
-          <Text numberOfLines={1} style={styles.accordionTitle}>
-            {heading}
-          </Text>
-        </View>
-        <View style={styles.accordionRight}>
-          {!!badge && (
-            <View style={pillStyle}>
-              <Text accessibilityLiveRegion="polite" numberOfLines={1} style={textStyle}>
-                {badge}
-              </Text>
-            </View>
-          )}
-          {expanded ? (
-            <ChevronUp size={16} color={ink.accent} strokeWidth={2} />
-          ) : (
-            <ChevronDown size={16} color={ink.quiet} strokeWidth={2} />
-          )}
-        </View>
-      </PressableFeedback>
-      {expanded && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.accordionBody}>
-          {children}
-        </Animated.View>
-      )}
-    </View>
-  );
 }
 
 export default function Library() {
@@ -1369,6 +1301,14 @@ export default function Library() {
                     />
                   </View>
                 </AccordionCard>
+
+                {/* On-Device Diagnostics */}
+                <DiagnosticsCard
+                  expanded={openSetting === 'diagnostics'}
+                  onToggle={() =>
+                    setOpenSetting((prev) => (prev === 'diagnostics' ? null : 'diagnostics'))
+                  }
+                />
               </Animated.View>
             </ScrollView>
           )}

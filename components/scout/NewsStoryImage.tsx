@@ -4,11 +4,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ImageOff } from 'lucide-react-native';
 import { Platform, StyleSheet, Text, View } from 'react-native';
+import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { httpUrl } from '@/lib/scout/feed';
 import {
+  buildImageHeaders,
   dedupeGalleryUris,
   expandHighResCandidates,
-  NATIVE_IMAGE_HEADERS,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import { ink } from '@/lib/scout/theme';
@@ -39,6 +40,7 @@ export const NewsStoryImage = memo(function NewsStoryImage({
 
 function Photo({ candidates, featured }: { candidates: string[]; featured: boolean }) {
   const [index, setIndex] = useState(0);
+  const [headerMode, setHeaderMode] = useState<'default' | 'referer' | 'minimal'>('default');
   const [attempt, setAttempt] = useState(0);
   const [loaded, setLoaded] = useState<LoadedPhoto>();
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -58,12 +60,15 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
           onPress={() => {
             setAttempt((a) => a + 1);
             setLoaded(undefined);
+            setHeaderMode('default');
             setIndex(0);
           }}
         />
       </View>
     );
   }
+
+  const imageHeaders = Platform.OS === 'web' ? undefined : buildImageHeaders(uri, headerMode);
 
   return (
     <>
@@ -76,9 +81,9 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
       >
         {uri && (
           <Image
-            key={`${attempt}:${index}`}
-            source={Platform.OS === 'web' ? { uri } : { uri, headers: NATIVE_IMAGE_HEADERS }}
-            recyclingKey={uri}
+            key={`${attempt}:${index}:${headerMode}`}
+            source={imageHeaders ? { uri, headers: imageHeaders } : { uri }}
+            recyclingKey={`${uri}:${headerMode}`}
             cachePolicy="memory-disk"
             contentFit="cover"
             contentPosition={contentPosition}
@@ -93,6 +98,7 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
                 w > 0 && w <= 120 && h > 0 && h <= 90 && uri.includes('ytimg.com');
               if ((isTinyPixel || isYtPlaceholder) && index + 1 < candidates.length) {
                 setLoaded(undefined);
+                setHeaderMode('default');
                 setIndex((prev) => prev + 1);
                 return;
               }
@@ -105,6 +111,20 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
             }}
             onError={() => {
               setLoaded(undefined);
+              if (Platform.OS !== 'web' && headerMode === 'default') {
+                setHeaderMode('referer');
+                return;
+              }
+              if (Platform.OS !== 'web' && headerMode === 'referer') {
+                setHeaderMode('minimal');
+                return;
+              }
+              if (index + 1 >= candidates.length && candidates[0]) {
+                recordDiagnostic('image', `Image failed to load: ${candidates[0]}`, {
+                  level: 'warn',
+                });
+              }
+              setHeaderMode('default');
               setIndex((prev) => prev + 1);
             }}
           />

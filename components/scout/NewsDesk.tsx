@@ -1,4 +1,4 @@
-import { Button, PressableFeedback, Skeleton } from 'heroui-native';
+import { Button, PressableFeedback, Skeleton, Spinner } from 'heroui-native';
 import {
   ArrowUpRight,
   CheckCheck,
@@ -8,6 +8,7 @@ import {
   Flame,
   Plus,
   Radio,
+  RefreshCw,
   Sparkles,
   Trash2,
   X,
@@ -80,7 +81,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const isSpace = desk === 'space';
   const insets = useSafeAreaInsets();
   const state = useNews((s) => s[desk]);
+  const hydrate = useNews((s) => s.hydrate);
   const refresh = useNews((s) => s.refresh);
+  const refreshSource = useNews((s) => s.refreshSource);
   const loadSaved = useSaved((s) => s.load);
   const loadResearch = useResearch((s) => s.load);
   const readIds = useResearch((s) => s.readIds);
@@ -120,9 +123,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   useFocusEffect(
     useCallback(() => {
-      void loadResearch().then(() => refresh(desk));
+      // Hydrate from local SQLite cache only; feeds refresh once per session on launch
+      // or manually via pull-to-refresh / Sources drawer.
+      void loadResearch().then(() => hydrate(desk));
       void loadSaved();
-    }, [desk, refresh, loadSaved, loadResearch]),
+    }, [desk, hydrate, loadSaved, loadResearch]),
   );
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>
@@ -783,24 +788,50 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         </Animated.View>
       )}
 
-      {/* Expandable Sources Drawer */}
+      {/* Expandable Sources & Feed Health Drawer */}
       {showSources && (
         <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
           <View style={styles.drawerHead}>
-            <Text style={styles.drawerTitle}>Sources ({availability.length} active)</Text>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Close sources"
-              onPress={() => setShowSources(false)}
-              hitSlop={8}
-            >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
-            </PressableFeedback>
+            <View style={{ flex: 1, gap: 2 }}>
+              <Text style={styles.drawerTitle}>
+                Feed health · {active}/{availability.length} live
+                {errors > 0 ? ` · ${errors} issues` : ''}
+              </Text>
+              {state.updated ? (
+                <Text style={ui.small}>Last sync {latestTime(state.updated)}</Text>
+              ) : null}
+            </View>
+            <View style={styles.statusStart}>
+              <Button
+                accessibilityLabel="Refresh all sources"
+                variant="secondary"
+                size="sm"
+                isIconOnly
+                isDisabled={state.pending}
+                style={styles.sourceOpen}
+                onPress={() => void refresh(desk, true)}
+              >
+                {state.pending ? (
+                  <Spinner size="sm" />
+                ) : (
+                  <RefreshCw size={14} strokeWidth={1.9} color={ink.accent} />
+                )}
+              </Button>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="Close sources"
+                onPress={() => setShowSources(false)}
+                hitSlop={8}
+              >
+                <X size={14} color={ink.quiet} strokeWidth={2} />
+              </PressableFeedback>
+            </View>
           </View>
           {allDeskSources.map((source) => {
             const isCustom = customList.some((c) => c.name === source.name);
             const enabled = !disabledSet.has(source.name);
             const snap = state.snapshots[source.name];
+            const isRetrying = state.retryingSources.includes(source.name);
             const sourceDot = !source.feed || !enabled
               ? ink.quiet
               : snap?.problem
@@ -808,30 +839,66 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 : snap?.updated
                   ? ink.live
                   : ink.quiet;
+            const latencyText =
+              typeof snap?.latencyMs === 'number'
+                ? snap.latencyMs >= 1000
+                  ? `${(snap.latencyMs / 1000).toFixed(1)}s`
+                  : `${snap.latencyMs}ms`
+                : '';
+            const statusText = !enabled
+              ? 'Disabled'
+              : source.feed
+                ? snap?.problem
+                  ? `${snap.problem}${snap.stories.length ? ` · ${snap.stories.length} cached` : ''}`
+                  : snap?.updated
+                    ? [
+                        snap.stories.length === 1 ? '1 story' : `${snap.stories.length} stories`,
+                        latencyText,
+                        latestTime(snap.updated),
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')
+                    : 'Not checked yet'
+                : 'Official page · no feed configured';
+
             return (
               <View key={source.name} style={styles.sourceRow}>
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={styles.statusStart}>
                     <View style={[styles.dot, { backgroundColor: sourceDot }]} />
-                    <Text style={[ui.label, !enabled && styles.disabledLabel]}>
+                    <Text numberOfLines={1} style={[ui.label, !enabled && styles.disabledLabel]}>
                       {source.name}
                       {isCustom ? ' · Custom' : ''}
                     </Text>
                   </View>
-                  <Text style={ui.small}>
-                    {!enabled
-                      ? 'Disabled'
-                      : source.feed
-                        ? (snap?.problem ??
-                          (snap?.updated
-                            ? (() => {
-                                const count = snap.stories.length;
-                                return count === 1 ? '1 story' : `${count} stories`;
-                              })()
-                            : 'Not checked yet'))
-                        : 'Official page · no feed configured'}
+                  <Text
+                    numberOfLines={2}
+                    style={[ui.small, snap?.problem && enabled ? { color: ink.danger } : null]}
+                  >
+                    {statusText}
                   </Text>
                 </View>
+                {source.feed && enabled && (
+                  <Button
+                    accessibilityLabel={`Retry ${source.name}`}
+                    variant="secondary"
+                    size="sm"
+                    isIconOnly
+                    isDisabled={isRetrying}
+                    style={styles.sourceOpen}
+                    onPress={() => void refreshSource(desk, source.name)}
+                  >
+                    {isRetrying ? (
+                      <Spinner size="sm" />
+                    ) : (
+                      <RefreshCw
+                        size={14}
+                        strokeWidth={1.85}
+                        color={snap?.problem ? ink.amber : ink.secondary}
+                      />
+                    )}
+                  </Button>
+                )}
                 {source.feed && (
                   <Switch
                     value={enabled}

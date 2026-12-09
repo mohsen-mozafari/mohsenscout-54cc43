@@ -84,6 +84,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       ['expo-splash-screen', { ...splash, dark: splash }],
       ['expo-status-bar', { style: 'light' }],
       'expo-secure-store',
+      'expo-sqlite',
       'expo-image',
       '@biltme/notifications-expo',
       [

@@ -3,11 +3,32 @@ import { URL } from './urls';
 export type PhotoSize = { width: number; height: number };
 export type LoadedPhoto = PhotoSize & { uri: string; mimeType?: string };
 
+// Avoid advertising image/avif: Fastly/Future CDN (Space.com) and Cloudflare Polish
+// auto-negotiate AVIF even on .jpg URLs, which fails to decode on many Android Glide builds.
 export const NATIVE_IMAGE_HEADERS: Readonly<Record<string, string>> = {
   'User-Agent':
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-  Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+  Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
 };
+
+export function buildImageHeaders(
+  uri: string,
+  mode: 'default' | 'referer' | 'minimal' = 'default',
+): Record<string, string> | undefined {
+  if (mode === 'minimal') return undefined;
+  if (mode === 'referer') {
+    try {
+      const origin = new URL(uri).origin;
+      return {
+        ...NATIVE_IMAGE_HEADERS,
+        Referer: `${origin}/`,
+      };
+    } catch {
+      return { ...NATIVE_IMAGE_HEADERS };
+    }
+  }
+  return { ...NATIVE_IMAGE_HEADERS };
+}
 
 export function highResPhotoVariants(uri: string): string[] {
   const upgrades: string[] = [];
@@ -33,6 +54,22 @@ export function highResPhotoVariants(uri: string): string[] {
         const assetPath = physMatch[1];
         upgrades.push(`https://scx2.b-cdn.net/gfx/news/hires/${assetPath}`);
         upgrades.push(`https://scx1.b-cdn.net/csz/news/800a/${assetPath}`);
+      }
+    }
+
+    // Future CDN (Space.com, LiveScience, etc.): strip double .jpg.webp/.png.webp suffix and upgrade tiny widths.
+    if (host === 'cdn.mos.cms.futurecdn.net' || host.endsWith('.futurecdn.net')) {
+      const cleanPath = parsed.pathname.replace(/(\.(?:jpe?g|png))\.webp$/i, '$1');
+      if (cleanPath !== parsed.pathname) {
+        const nonWebp = new URL(parsed.href);
+        nonWebp.pathname = cleanPath;
+        upgrades.push(nonWebp.href);
+      }
+      const smallFuture = cleanPath.match(/^(.+)-(\d{2,3})-(\d{2})(\.(?:jpe?g|png))$/i);
+      if (smallFuture && Number(smallFuture[2]) <= 650) {
+        const larger = new URL(parsed.href);
+        larger.pathname = `${smallFuture[1]}-1200-${smallFuture[3]}${smallFuture[4]}`;
+        upgrades.push(larger.href);
       }
     }
 

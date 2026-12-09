@@ -20,8 +20,9 @@ export const sources: Record<Desk, Source[]> = {
       feed: 'https://www.nasa.gov/news-release/feed/',
       fallbackFeeds: [
         'https://www.nasa.gov/rss/dyn/breaking_news.rss',
-        'https://www.nasa.gov/wp-json/wp/v2/news-release?per_page=20&_embed=1',
+        'https://www.nasa.gov/wp-json/wp/v2/news-release?per_page=15&_embed=wp:featuredmedia',
         'https://www.nasa.gov/feed/',
+        'https://news.google.com/rss/search?q=site:nasa.gov/news-release&hl=en-US&gl=US&ceid=US:en',
       ],
       official: true,
     },
@@ -30,8 +31,9 @@ export const sources: Record<Desk, Source[]> = {
       site: 'https://www.nasa.gov/news/all-news/',
       feed: 'https://www.nasa.gov/feed/',
       fallbackFeeds: [
-        'https://www.nasa.gov/wp-json/wp/v2/posts?per_page=20&_embed=1',
+        'https://www.nasa.gov/wp-json/wp/v2/posts?per_page=15&_embed=wp:featuredmedia',
         'https://www.nasa.gov/news-release/feed/',
+        'https://news.google.com/rss/search?q=site:nasa.gov&hl=en-US&gl=US&ceid=US:en',
       ],
       official: true,
     },
@@ -41,7 +43,8 @@ export const sources: Record<Desk, Source[]> = {
       feed: 'https://www.nasa.gov/feeds/iotd-feed/',
       fallbackFeeds: [
         'https://www.nasa.gov/rss/dyn/lg_image_of_the_day.rss',
-        'https://www.nasa.gov/wp-json/wp/v2/image-of-the-day?per_page=15&_embed=1',
+        'https://www.nasa.gov/wp-json/wp/v2/image-of-the-day?per_page=12&_embed=wp:featuredmedia',
+        'https://news.google.com/rss/search?q=site:nasa.gov/image-of-the-day&hl=en-US&gl=US&ceid=US:en',
       ],
       official: true,
     },
@@ -52,6 +55,7 @@ export const sources: Record<Desk, Source[]> = {
       fallbackFeeds: [
         'https://www.jpl.nasa.gov/feeds/news',
         'https://www.nasa.gov/centers-and-facilities/jpl/feed/',
+        'https://news.google.com/rss/search?q=site:jpl.nasa.gov&hl=en-US&gl=US&ceid=US:en',
       ],
       official: true,
     },

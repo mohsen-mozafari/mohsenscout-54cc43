@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchFullArticle } from './article-reader';
+import { getFeedStorageBytes } from './db';
 import type { Story } from './feed';
 import { useSaved } from './news-store';
 import { useResearch } from './research-store';
@@ -118,6 +119,8 @@ export async function getStorageReport(): Promise<StorageReport> {
     }
   }
 
+  const sqliteFeedBytes = await getFeedStorageBytes();
+  feedBytes += sqliteFeedBytes;
   const totalBytes = feedBytes + articleBytes + translationBytes + libraryBytes;
   const health: StorageReport['health'] =
     totalBytes > 10 * 1024 * 1024

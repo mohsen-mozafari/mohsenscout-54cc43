@@ -75,7 +75,9 @@ const BROWSER_USER_AGENT =
 type HeaderProfile = 'reader' | 'browser';
 
 function isGoogleOrYouTubeUrl(url: string): boolean {
-  return /^https?:\/\/(?:[^/]+\.)?(?:youtube\.com|blog\.youtube|blog\.google)\b/i.test(url);
+  return /^https?:\/\/(?:[^/]+\.)?(?:youtube\.com|blog\.youtube|blog\.google|news\.google\.com)\b/i.test(
+    url,
+  );
 }
 
 function buildFeedHeaders(url: string, profile: HeaderProfile): Record<string, string> {
@@ -88,7 +90,9 @@ function buildFeedHeaders(url: string, profile: HeaderProfile): Record<string, s
   }
   const headers: Record<string, string> = {
     Accept:
-      'application/rss+xml, application/atom+xml, application/feed+json, application/rdf+xml, application/xml, text/xml;q=0.9, application/json;q=0.85, */*;q=0.8',
+      profile === 'browser'
+        ? 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7'
+        : 'application/rss+xml, application/atom+xml, application/feed+json, application/rdf+xml, application/xml, text/xml;q=0.9, application/json;q=0.85, */*;q=0.8',
     'Accept-Language': 'en-US,en;q=0.9',
     'User-Agent': profile === 'reader' ? READER_USER_AGENT : BROWSER_USER_AGENT,
   };
@@ -220,17 +224,20 @@ async function trySingleFeedUrl(
   }
 }
 
-const SOURCE_DEADLINE_MS = 9_500;
+const SOURCE_DEADLINE_MS = 12_000;
+const OFFICIAL_SOURCE_DEADLINE_MS = 18_000;
 
 export async function fetchAndParseFeed(
   source: Source,
   url: string,
   signal?: AbortSignal,
   preferredUrl?: string,
-): Promise<{ stories: Story[]; resolvedUrl: string }> {
+): Promise<{ stories: Story[]; resolvedUrl: string; latencyMs: number }> {
+  const startedAt = Date.now();
   const candidates = buildFeedCandidates(source, url, preferredUrl);
-  const deadline = Date.now() + SOURCE_DEADLINE_MS;
+  const deadline = startedAt + (source.official ? OFFICIAL_SOURCE_DEADLINE_MS : SOURCE_DEADLINE_MS);
   const timedOutHosts = new Set<string>();
+  const blockedHosts = new Set<string>();
   let lastError: unknown;
 
   for (let i = 0; i < candidates.length; i++) {
@@ -240,20 +247,23 @@ export async function fetchAndParseFeed(
 
     const candidate = candidates[i];
     const host = urlHost(candidate);
-    if (i > 0 && host && timedOutHosts.has(host)) continue;
+    if (i > 0 && host && (timedOutHosts.has(host) || blockedHosts.has(host))) continue;
 
-    const stepTimeout = Math.min(i === 0 ? 5_500 : 4_000, Math.max(1_500, remaining));
+    const primaryStep = source.official ? 8_000 : 6_000;
+    const fallbackStep = source.official ? 5_500 : 4_500;
+    const stepTimeout = Math.min(i === 0 ? primaryStep : fallbackStep, Math.max(1_500, remaining));
     try {
-      return await trySingleFeedUrl(source, candidate, signal, stepTimeout, i === 0);
+      const result = await trySingleFeedUrl(source, candidate, signal, stepTimeout, i === 0);
+      return { ...result, latencyMs: Math.max(1, Date.now() - startedAt) };
     } catch (error) {
       lastError = error;
       if (error instanceof TimeoutError && host) {
         timedOutHosts.add(host);
       }
       // On web, a TypeError on the primary URL is typically a CORS block for that origin;
-      // avoid wasting time retrying other URLs on the same blocked host.
-      if (typeof document !== 'undefined' && error instanceof TypeError) {
-        break;
+      // mark that host blocked so we still try any off-host fallback instead of retrying the same blocked host.
+      if (typeof document !== 'undefined' && error instanceof TypeError && host) {
+        blockedHosts.add(host);
       }
     }
   }
@@ -266,8 +276,8 @@ export async function fetchAndParseFeed(
     remainingForSite >= 3_000 &&
     !candidates.includes(source.site) &&
     !timedOutHosts.has(siteHost) &&
-    !signal?.aborted &&
-    !(typeof document !== 'undefined' && lastError instanceof TypeError)
+    !blockedHosts.has(siteHost) &&
+    !signal?.aborted
   ) {
     try {
       const siteHtml = await feedText(source.site, signal, {
@@ -281,7 +291,11 @@ export async function fetchAndParseFeed(
           timeout: Math.min(3_500, afterSite),
           retries: 0,
         });
-        return { stories: parseFeed(discoveredRaw, source), resolvedUrl: discovered };
+        return {
+          stories: parseFeed(discoveredRaw, source),
+          resolvedUrl: discovered,
+          latencyMs: Math.max(1, Date.now() - startedAt),
+        };
       }
     } catch {
       // Preserve the primary/last feed error

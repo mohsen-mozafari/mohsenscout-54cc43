@@ -3,7 +3,6 @@ import {
   Clock,
   KeyRound,
   Pin,
-  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -12,9 +11,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
-import { Action, Choices, ErrorText, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorText, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
+import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
@@ -31,46 +31,6 @@ import {
   type Options,
   type Video,
 } from '@/lib/scout/youtube';
-
-const ORDER_CHOICES: { label: string; value: Options['order'] }[] = [
-  { label: 'Relevance', value: 'relevance' },
-  { label: 'Newest', value: 'date' },
-  { label: 'Most viewed', value: 'viewCount' },
-  { label: 'Top rated', value: 'rating' },
-];
-
-const DAY_CHOICES: { label: string; value: number }[] = [
-  { label: 'Any time', value: 0 },
-  { label: '24h', value: 1 },
-  { label: '7 days', value: 7 },
-  { label: '30 days', value: 30 },
-  { label: '1 year', value: 365 },
-];
-
-const DURATION_CHOICES: { label: string; value: Options['duration'] }[] = [
-  { label: 'Any', value: 'any' },
-  { label: 'Short (<4m)', value: 'short' },
-  { label: 'Medium', value: 'medium' },
-  { label: 'Long (>20m)', value: 'long' },
-];
-
-const EVENT_CHOICES: { label: string; value: NonNullable<Options['eventType']> }[] = [
-  { label: 'All', value: 'any' },
-  { label: 'Live now', value: 'live' },
-  { label: 'Upcoming', value: 'upcoming' },
-];
-
-const LANGUAGE_CHOICES: { label: string; value: NonNullable<Options['language']> }[] = [
-  { label: 'Any', value: '' },
-  { label: 'English', value: 'en' },
-  { label: 'Persian', value: 'fa' },
-];
-
-const COUNT_CHOICES: { label: string; value: number }[] = [
-  { label: '15', value: 15 },
-  { label: '25', value: 25 },
-  { label: '50', value: 50 },
-];
 
 const STARTER_QUERIES = [
   'SpaceX Starship',
@@ -456,105 +416,12 @@ export default function YouTubeSearchScreen() {
 
       {/* Expandable Filter Panel */}
       {showFilters && (
-        <View style={styles.filterPanel}>
-          <Choices
-            label="Sort"
-            choices={ORDER_CHOICES}
-            value={options.order}
-            onChange={(val) => handleSelectFilter('order', val)}
-            scrollable
-          />
-          <Choices
-            label="Published"
-            choices={DAY_CHOICES}
-            value={options.days}
-            onChange={(val) => handleSelectFilter('days', val)}
-            scrollable
-          />
-          <Choices
-            label="Length"
-            choices={DURATION_CHOICES}
-            value={options.duration}
-            onChange={(val) => handleSelectFilter('duration', val)}
-            scrollable
-          />
-          <Choices
-            label="Broadcast"
-            choices={EVENT_CHOICES}
-            value={options.eventType ?? 'any'}
-            onChange={(val) => handleSelectFilter('eventType', val)}
-            scrollable
-          />
-          <Choices
-            label="Language"
-            choices={LANGUAGE_CHOICES}
-            value={options.language ?? ''}
-            onChange={(val) => handleSelectFilter('language', val)}
-            scrollable
-          />
-          <Choices
-            label="Results"
-            choices={COUNT_CHOICES}
-            value={options.count}
-            onChange={(val) => handleSelectFilter('count', val)}
-            scrollable
-          />
-          <View style={styles.filterFooterRow}>
-            <View style={styles.filterToggleRow}>
-              <PressableFeedback
-                accessibilityRole="button"
-                onPress={() =>
-                  handleSelectFilter('definition', options.definition === 'high' ? 'any' : 'high')
-                }
-                style={[
-                  styles.filterTogglePill,
-                  options.definition === 'high' && styles.filterTogglePillActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterToggleText,
-                    options.definition === 'high' && styles.filterToggleTextActive,
-                  ]}
-                >
-                  HD only
-                </Text>
-              </PressableFeedback>
-              <PressableFeedback
-                accessibilityRole="button"
-                onPress={() =>
-                  handleSelectFilter(
-                    'caption',
-                    options.caption === 'closedCaption' ? 'any' : 'closedCaption',
-                  )
-                }
-                style={[
-                  styles.filterTogglePill,
-                  options.caption === 'closedCaption' && styles.filterTogglePillActive,
-                ]}
-              >
-                <Text
-                  style={[
-                    styles.filterToggleText,
-                    options.caption === 'closedCaption' && styles.filterToggleTextActive,
-                  ]}
-                >
-                  With captions (CC)
-                </Text>
-              </PressableFeedback>
-            </View>
-            {activeFilterCount > 0 && (
-              <PressableFeedback
-                accessibilityRole="button"
-                onPress={handleResetFilters}
-                style={styles.resetBtn}
-              >
-                <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
-                <Text style={styles.resetBtnText}>Reset</Text>
-              </PressableFeedback>
-            )}
-          </View>
-        </View>
+        <SearchFiltersPanel
+          options={options}
+          activeFilterCount={activeFilterCount}
+          onSelectFilter={handleSelectFilter}
+          onReset={handleResetFilters}
+        />
       )}
 
       {/* Compact Horizontal Discovery Strip (Pinned + Recent or Starters) */}
