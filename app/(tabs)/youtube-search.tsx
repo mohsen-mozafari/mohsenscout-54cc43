@@ -225,7 +225,7 @@ export default function YouTubeSearchScreen() {
           setLastSearch({
             query: cleanQuery,
             options: nextOpts,
-            items: res.items.slice(0, 20),
+            items: res.items.slice(0, 50),
             next: res.next,
             savedAt: Date.now(),
           });

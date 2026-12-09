@@ -114,7 +114,7 @@ export function normalizeCustomFeedInput(raw: string): {
         isYouTube: true,
       };
     }
-    const channelMatch = parsed.pathname.match(/^\/channel\/(UC[\w-]{18,30})/);
+    const channelMatch = parsed.pathname.match(/^\/channel\/(UC[\w-]{18,30})(?:\/|$)/);
     if (channelMatch) {
       const channelId = channelMatch[1];
       return {
@@ -161,11 +161,19 @@ export function formatTimestamp(totalSeconds: number): string {
 export function parseTimestampInput(raw: string): number | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
-  const parts = trimmed.split(':').map((p) => Number(p));
+  const segments = trimmed.split(':');
+  if (segments.length > 3 || segments.some((p) => !/^\d+$/.test(p))) return null;
+  const parts = segments.map((p) => Number(p));
   if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
   if (parts.length === 1) return Math.floor(parts[0]);
-  if (parts.length === 2) return Math.floor(parts[0] * 60 + parts[1]);
-  if (parts.length === 3) return Math.floor(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  if (parts.length === 2) {
+    if (parts[1] >= 60) return null;
+    return Math.floor(parts[0] * 60 + parts[1]);
+  }
+  if (parts.length === 3) {
+    if (parts[1] >= 60 || parts[2] >= 60) return null;
+    return Math.floor(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  }
   return null;
 }
 

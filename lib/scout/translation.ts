@@ -303,13 +303,14 @@ export function translateArticleText(
   });
 }
 
-export async function clearTranslationCache(saved: Story[]) {
-  await operationQueue;
-  const keep = new Set(saved.map(cacheKey));
-  const remove = (await AsyncStorage.getAllKeys()).filter(
-    (key) =>
-      (key.startsWith(prefix) || key.startsWith(videoPrefix) || key.startsWith(articlePrefix)) &&
-      !keep.has(key),
-  );
-  if (remove.length) await AsyncStorage.multiRemove(remove);
+export function clearTranslationCache(saved: Story[]) {
+  return queueOperation(async () => {
+    const keep = new Set(saved.map(cacheKey));
+    const remove = (await AsyncStorage.getAllKeys()).filter(
+      (key) =>
+        (key.startsWith(prefix) || key.startsWith(videoPrefix) || key.startsWith(articlePrefix)) &&
+        !keep.has(key),
+    );
+    if (remove.length) await AsyncStorage.multiRemove(remove);
+  });
 }

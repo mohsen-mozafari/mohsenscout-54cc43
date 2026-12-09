@@ -95,7 +95,7 @@ export function extractYouTubeVideoId(input: string): string | undefined {
     if (host === 'youtube.com' || host.endsWith('.youtube.com')) {
       const v = parsed.searchParams.get('v');
       if (v && videoId.test(v)) return v;
-      const pathMatch = parsed.pathname.match(/^\/(?:shorts|live|embed|v)\/([\w-]{11})/);
+      const pathMatch = parsed.pathname.match(/^\/(?:shorts|live|embed|v)\/([\w-]{11})(?:\/|$)/);
       if (pathMatch?.[1]) return pathMatch[1];
     }
   } catch {
@@ -105,6 +105,13 @@ export function extractYouTubeVideoId(input: string): string | undefined {
 }
 const cache = new Map<string, { value: VideoPage; until: number }>();
 export const clearVideoCache = () => cache.clear();
+function setCacheEntry(key: string, value: VideoPage) {
+  if (cache.size >= 40) {
+    const first = cache.keys().next().value;
+    if (first) cache.delete(first);
+  }
+  cache.set(key, { value, until: Date.now() + 8 * 60_000 });
+}
 async function api<T>(
   schema: z.ZodType<T>,
   endpoint: 'search' | 'videos',
@@ -255,7 +262,7 @@ export async function searchVideos(
       items: mapVideos(hits, detail.items ?? []),
       quotaCost: 1,
     };
-    cache.set(cacheId, { value, until: Date.now() + 8 * 60_000 });
+    setCacheEntry(cacheId, value);
     return value;
   }
 
@@ -303,10 +310,6 @@ export async function searchVideos(
     next: search.nextPageToken,
     quotaCost: 101,
   };
-  if (cache.size >= 40) {
-    const first = cache.keys().next().value;
-    if (first) cache.delete(first);
-  }
-  cache.set(cacheId, { value, until: Date.now() + 8 * 60_000 });
+  setCacheEntry(cacheId, value);
   return value;
 }

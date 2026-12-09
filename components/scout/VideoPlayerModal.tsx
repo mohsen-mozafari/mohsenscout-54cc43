@@ -90,6 +90,24 @@ type PlayerTab = 'overview' | 'notes' | 'upnext';
 
 const EMPTY_NOTES: never[] = [];
 const SPEED_STEPS = [1, 1.25, 1.5, 2, 0.75] as const;
+const DEFAULT_QUALITY_LEVELS = ['hd1080', 'hd720', 'large', 'medium', 'small', 'tiny'] as const;
+const QUALITY_LABELS: Record<string, string> = {
+  auto: 'Auto',
+  default: 'Auto',
+  highres: '4K+',
+  hd2160: '2160p',
+  hd1440: '1440p',
+  hd1080: '1080p',
+  hd720: '720p',
+  large: '480p',
+  medium: '360p',
+  small: '240p',
+  tiny: '144p',
+};
+
+function formatQualityLabel(q: string): string {
+  return QUALITY_LABELS[q] ?? q.toUpperCase();
+}
 
 type ScoutImmersiveModule = {
   setImmersiveMode?: (enabled: boolean) => Promise<boolean>;
@@ -268,6 +286,10 @@ function VideoPlayerSheet({
   const [isPlaying, setIsPlaying] = useState(true);
   const [captionsOn, setCaptionsOn] = useState(false);
   const [speed, setSpeed] = useState<number>(1);
+  const [availableQualities, setAvailableQualities] = useState<string[]>([]);
+  const [currentQuality, setCurrentQuality] = useState<string>('auto');
+  const [selectedQuality, setSelectedQuality] = useState<string>('auto');
+  const [showQualityPicker, setShowQualityPicker] = useState(false);
   const [fitMode, setFitMode] = useState<VideoFitMode>('contain');
   const [fullscreen, setFullscreen] = useState(false);
   const [fsHudVisible, setFsHudVisible] = useState(false);
@@ -301,12 +323,15 @@ function VideoPlayerSheet({
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fsHudTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const captionsTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const exitTransitionTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingExitSyncRef = useRef(false);
   const didMountFullscreen = useRef(false);
 
   const backStateRef = useRef({
     authVisible: false,
     thumbOpen: false,
     projectOpen: false,
+    showQualityPicker: false,
     showMoreMenu: false,
     fullscreen: false,
     onClose,
@@ -317,11 +342,12 @@ function VideoPlayerSheet({
       authVisible,
       thumbOpen,
       projectOpen,
+      showQualityPicker,
       showMoreMenu,
       fullscreen,
       onClose,
     };
-  }, [authVisible, fullscreen, onClose, projectOpen, showMoreMenu, thumbOpen]);
+  }, [authVisible, fullscreen, onClose, projectOpen, showMoreMenu, showQualityPicker, thumbOpen]);
 
   const clearFsHudTimer = useCallback(() => {
     if (fsHudTimer.current) {
@@ -335,7 +361,25 @@ function VideoPlayerSheet({
     clearFsHudTimer();
     fsHudTimer.current = setTimeout(() => {
       setFsHudVisible(false);
-    }, 3000);
+      setShowQualityPicker(false);
+    }, 3600);
+  }, [clearFsHudTimer]);
+
+  const exitFullscreen = useCallback(() => {
+    clearFsHudTimer();
+    setFsHudVisible(false);
+    setShowQualityPicker(false);
+    if (Platform.OS !== 'web') {
+      pendingExitSyncRef.current = true;
+      setPlayerCommand({ type: 'prepareTransition', key: Date.now() });
+      if (exitTransitionTimer.current) clearTimeout(exitTransitionTimer.current);
+      exitTransitionTimer.current = setTimeout(() => {
+        exitTransitionTimer.current = null;
+        setFullscreen(false);
+      }, 80);
+      return;
+    }
+    setFullscreen(false);
   }, [clearFsHudTimer]);
 
   // Guaranteed Android hardware Back interception while VideoPlayerSheet is mounted:
@@ -356,38 +400,35 @@ function VideoPlayerSheet({
         setProjectOpen(false);
         return true;
       }
+      if (state.showQualityPicker) {
+        setShowQualityPicker(false);
+        return true;
+      }
       if (state.showMoreMenu) {
         setShowMoreMenu(false);
         return true;
       }
       if (state.fullscreen) {
-        clearFsHudTimer();
-        setFsHudVisible(false);
-        setFullscreen(false);
+        exitFullscreen();
         return true;
       }
       state.onClose();
       return true;
     });
     return () => sub.remove();
-  }, [clearFsHudTimer]);
+  }, [exitFullscreen]);
 
   useEffect(() => {
     fullscreenRef.current = fullscreen;
-    exitFullscreenRef.current = () => {
-      clearFsHudTimer();
-      setFsHudVisible(false);
-      setFullscreen(false);
-    };
+    exitFullscreenRef.current = exitFullscreen;
     if (!fullscreen) {
       clearFsHudTimer();
     }
-  }, [fullscreen, fullscreenRef, exitFullscreenRef, clearFsHudTimer]);
+  }, [fullscreen, fullscreenRef, exitFullscreenRef, clearFsHudTimer, exitFullscreen]);
 
   // Auto-Landscape Fullscreen for horizontal videos; keep Portrait for vertical Shorts.
   // Enforce Android Immersive Sticky mode (hides BOTH status bar & navigation bar) via
-  // ScoutTranslationModule WindowInsetsControllerCompat + expo-status-bar, and send ONE
-  // post-settle syncLayout flush when exiting fullscreen so Chromium's MediaCodec never stutters.
+  // ScoutTranslationModule WindowInsetsControllerCompat + expo-status-bar.
   useEffect(() => {
     if (Platform.OS === 'web') return undefined;
 
@@ -397,12 +438,12 @@ function VideoPlayerSheet({
       StatusBar.setHidden(hidden, 'fade');
     };
 
-    applySystemBars(fullscreen);
     let settleTimer1: ReturnType<typeof setTimeout> | null = null;
     let settleTimer2: ReturnType<typeof setTimeout> | null = null;
     let layoutTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (fullscreen) {
+      applySystemBars(true);
       const lock = isVertical
         ? ScreenOrientation.OrientationLock.PORTRAIT_UP
         : ScreenOrientation.OrientationLock.LANDSCAPE;
@@ -413,23 +454,22 @@ function VideoPlayerSheet({
         });
       settleTimer1 = setTimeout(() => applySystemBars(true), 280);
       settleTimer2 = setTimeout(() => applySystemBars(true), 700);
+      if (didMountFullscreen.current) {
+        layoutTimer = setTimeout(() => {
+          setPlayerCommand({ type: 'syncLayout', fullscreen: true, key: Date.now() });
+        }, 320);
+      } else {
+        didMountFullscreen.current = true;
+      }
     } else {
       void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
         .catch(() => undefined)
         .finally(() => {
           applySystemBars(false);
         });
-      settleTimer1 = setTimeout(() => applySystemBars(false), 280);
-    }
-
-    if (didMountFullscreen.current) {
-      // Wait for Android orientation rotation & WebView surface resize to fully complete
-      // before sending ONE decoder-flush syncLayout command.
-      layoutTimer = setTimeout(() => {
-        setPlayerCommand({ type: 'syncLayout', fullscreen, key: Date.now() });
-      }, fullscreen ? 320 : 480);
-    } else {
-      didMountFullscreen.current = true;
+      if (!didMountFullscreen.current) {
+        didMountFullscreen.current = true;
+      }
     }
 
     return () => {
@@ -439,10 +479,25 @@ function VideoPlayerSheet({
     };
   }, [fullscreen, isVertical]);
 
+  // After exiting fullscreen, wait for the window dimensions to actually finish settling in
+  // portrait before flushing the WebView decoder surface (prevents choppy/stuttering playback).
+  useEffect(() => {
+    if (Platform.OS === 'web' || fullscreen || !pendingExitSyncRef.current) return undefined;
+    const settledPortrait = winHeight >= winWidth;
+    const delay = settledPortrait ? 260 : 850;
+    const timer = setTimeout(() => {
+      if (!pendingExitSyncRef.current) return;
+      pendingExitSyncRef.current = false;
+      setPlayerCommand({ type: 'syncLayout', fullscreen: false, key: Date.now() });
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [fullscreen, winWidth, winHeight]);
+
   useEffect(() => {
     return () => {
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       if (captionsTimer.current) clearTimeout(captionsTimer.current);
+      if (exitTransitionTimer.current) clearTimeout(exitTransitionTimer.current);
       clearFsHudTimer();
       if (Platform.OS !== 'web') {
         setAndroidImmersiveMode(false);
@@ -480,7 +535,9 @@ function VideoPlayerSheet({
         | { type: 'seekBy'; seconds: number }
         | { type: 'toggleCaptions' }
         | { type: 'setSpeed'; rate: number }
+        | { type: 'setQuality'; quality: string }
         | { type: 'setFitMode'; fit: VideoFitMode }
+        | { type: 'prepareTransition' }
         | { type: 'syncLayout'; fullscreen: boolean }
         | { type: 'openSettings' },
     ) => {
@@ -579,6 +636,49 @@ function VideoPlayerSheet({
     sendCommand({ type: 'setSpeed', rate: nextRate });
   }, [speed, sendCommand]);
 
+  const handleQualitiesChange = useCallback((available: string[], current: string) => {
+    if (available.length > 0) {
+      setAvailableQualities(available);
+    }
+    if (current) {
+      setCurrentQuality(current);
+    }
+  }, []);
+
+  const handleSelectQuality = useCallback(
+    (quality: string) => {
+      setSelectedQuality(quality);
+      if (quality !== 'auto') {
+        setCurrentQuality(quality);
+      }
+      sendCommand({ type: 'setQuality', quality });
+      setShowQualityPicker(false);
+      if (fullscreenRef.current) {
+        revealFsHud();
+      }
+    },
+    [fullscreenRef, revealFsHud, sendCommand],
+  );
+
+  const qualityOptions = useMemo(() => {
+    const base = availableQualities.length > 0 ? availableQualities : [...DEFAULT_QUALITY_LEVELS];
+    return ['auto', ...base.filter((q) => q !== 'auto' && q !== 'default')];
+  }, [availableQualities]);
+
+  const qualityButtonLabel =
+    selectedQuality === 'auto'
+      ? currentQuality !== 'auto' && currentQuality !== 'default'
+        ? `Auto (${formatQualityLabel(currentQuality)})`
+        : 'Auto'
+      : formatQualityLabel(selectedQuality);
+
+  const qualityShortLabel =
+    selectedQuality === 'auto'
+      ? currentQuality !== 'auto' && currentQuality !== 'default'
+        ? formatQualityLabel(currentQuality)
+        : 'Auto'
+      : formatQualityLabel(selectedQuality);
+
   const handleToggleFit = useCallback(() => {
     const nextFit: VideoFitMode = fitMode === 'contain' ? 'cover' : 'contain';
     setFitMode(nextFit);
@@ -614,13 +714,14 @@ function VideoPlayerSheet({
     captionsTimer.current = setTimeout(() => setCaptionsNotice(false), 2200);
   }, []);
   const handleToggleFullscreen = useCallback(() => {
-    setFullscreen((v) => {
-      const next = !v;
-      if (next) revealFsHud();
-      else setFsHudVisible(false);
-      return next;
-    });
-  }, [revealFsHud]);
+    if (fullscreenRef.current) {
+      exitFullscreen();
+    } else {
+      setShowQualityPicker(false);
+      revealFsHud();
+      setFullscreen(true);
+    }
+  }, [exitFullscreen, fullscreenRef, revealFsHud]);
   const handleUserActivity = useCallback(() => {
     if (fullscreenRef.current) {
       revealFsHud();
@@ -709,6 +810,7 @@ function VideoPlayerSheet({
           onCaptionsChange={setCaptionsOn}
           onCaptionsUnavailable={handleCaptionsUnavailable}
           onSpeedChange={setSpeed}
+          onQualitiesChange={handleQualitiesChange}
           onVideoDimensions={handleVideoDimensions}
           onRequestFullscreenToggle={handleToggleFullscreen}
           onUserActivity={handleUserActivity}
@@ -776,6 +878,27 @@ function VideoPlayerSheet({
                     {speed}x
                   </Text>
                 </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel={`Video quality ${qualityButtonLabel}`}
+                  onPress={() => {
+                    setShowQualityPicker((v) => !v);
+                    revealFsHud();
+                  }}
+                  style={[
+                    styles.fsPillBtn,
+                    (showQualityPicker || selectedQuality !== 'auto') && styles.fsPillBtnActive,
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.fsPillText,
+                      (showQualityPicker || selectedQuality !== 'auto') && { color: ink.accent },
+                    ]}
+                  >
+                    {qualityShortLabel}
+                  </Text>
+                </PressableFeedback>
               </>
             )}
             <PressableFeedback
@@ -790,15 +913,46 @@ function VideoPlayerSheet({
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Exit fullscreen"
-              onPress={() => {
-                setFsHudVisible(false);
-                setFullscreen(false);
-              }}
+              onPress={exitFullscreen}
               style={styles.fsPillBtn}
             >
               <Minimize2 size={14} color={ink.text} strokeWidth={2} />
               <Text style={styles.fsPillText}>Exit</Text>
             </PressableFeedback>
+          </Animated.View>
+        )}
+
+        {fullscreen && fsHudVisible && showQualityPicker && Platform.OS !== 'web' && (
+          <Animated.View
+            entering={FadeIn.duration(140)}
+            exiting={FadeOut.duration(160)}
+            style={[
+              styles.fsQualityStrip,
+              {
+                top: Math.max(54, insets.top + 48),
+                right: Math.max(14, insets.right + 10),
+              },
+            ]}
+          >
+            {qualityOptions.map((q) => {
+              const active = selectedQuality === q;
+              return (
+                <PressableFeedback
+                  key={q}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Set quality ${formatQualityLabel(q)}`}
+                  onPress={() => handleSelectQuality(q)}
+                  style={[styles.qualityChip, active && styles.qualityChipActive]}
+                >
+                  <Text
+                    style={[styles.qualityChipText, active && { color: ink.accent }]}
+                    numberOfLines={1}
+                  >
+                    {formatQualityLabel(q)}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
           </Animated.View>
         )}
       </View>
@@ -879,12 +1033,37 @@ function VideoPlayerSheet({
                       {speed}x
                     </Text>
                   </PressableFeedback>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityLabel={`Video quality ${qualityButtonLabel}`}
+                    onPress={() => {
+                      setShowMoreMenu(false);
+                      setShowQualityPicker((v) => !v);
+                    }}
+                    style={[
+                      styles.ctrlBtn,
+                      (showQualityPicker || selectedQuality !== 'auto') && styles.ctrlBtnActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.ctrlLabel,
+                        showQualityPicker || selectedQuality !== 'auto'
+                          ? { color: ink.accent }
+                          : { color: ink.secondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {qualityShortLabel}
+                    </Text>
+                  </PressableFeedback>
                 </>
               )}
               <PressableFeedback
                 accessibilityRole="button"
                 accessibilityLabel="Fullscreen video"
                 onPress={() => {
+                  setShowQualityPicker(false);
                   revealFsHud();
                   setFullscreen(true);
                 }}
@@ -894,6 +1073,33 @@ function VideoPlayerSheet({
               </PressableFeedback>
             </View>
           </View>
+
+          {showQualityPicker && Platform.OS !== 'web' && (
+            <View style={styles.qualityDrawer}>
+              <Text style={styles.qualityDrawerLabel}>Quality: {qualityButtonLabel}</Text>
+              <View style={styles.qualityChipsRow}>
+                {qualityOptions.map((q) => {
+                  const active = selectedQuality === q;
+                  return (
+                    <PressableFeedback
+                      key={q}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Set video quality to ${formatQualityLabel(q)}`}
+                      onPress={() => handleSelectQuality(q)}
+                      style={[styles.qualityChip, active && styles.qualityChipActive]}
+                    >
+                      <Text
+                        style={[styles.qualityChipText, active && { color: ink.accent }]}
+                        numberOfLines={1}
+                      >
+                        {formatQualityLabel(q)}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            </View>
+          )}
 
           {showMoreMenu && (
             <View style={styles.moreDrawer}>
@@ -1512,6 +1718,55 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.18)',
   },
   fsPillText: {
+    color: ink.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  fsQualityStrip: {
+    position: 'absolute',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+    maxWidth: 320,
+    padding: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(6, 9, 17, 0.88)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.16)',
+    zIndex: 31,
+  },
+  qualityDrawer: {
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    backgroundColor: ink.panel,
+    borderBottomWidth: 1,
+    borderBottomColor: ink.line,
+  },
+  qualityDrawerLabel: {
+    color: ink.secondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  qualityChipsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  qualityChip: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  qualityChipActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
+  qualityChipText: {
     color: ink.text,
     fontSize: 12,
     fontWeight: '700',

@@ -25,10 +25,32 @@ export function YouTubeAuthModal({
   onSignedIn?: () => void;
   onSignedOut?: () => void;
 }) {
+  if (!visible) return null;
+
+  return (
+    <YouTubeAuthModalInner
+      key={mode}
+      mode={mode}
+      onClose={onClose}
+      onSignedIn={onSignedIn}
+      onSignedOut={onSignedOut}
+    />
+  );
+}
+
+function YouTubeAuthModalInner({
+  mode,
+  onClose,
+  onSignedIn,
+  onSignedOut,
+}: {
+  mode: 'signin' | 'signout';
+  onClose: () => void;
+  onSignedIn?: () => void;
+  onSignedOut?: () => void;
+}) {
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
-
-  if (!visible) return null;
 
   const handleNavChange = (nav: WebViewNavigation) => {
     const url = nav.url.toLowerCase();

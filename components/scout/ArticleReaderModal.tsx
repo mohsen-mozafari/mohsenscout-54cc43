@@ -12,7 +12,7 @@ import {
   RefreshCw,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
   Modal,
@@ -43,6 +43,7 @@ export function ArticleReaderModal({
   onClose: () => void;
 }) {
   const [paragraphs, setParagraphs] = useState<string[]>([]);
+  const [loadedStoryId, setLoadedStoryId] = useState<string | null>(null);
   const [faParagraphs, setFaParagraphs] = useState<string[] | null>(null);
   const [faTitle, setFaTitle] = useState('');
   const [bilingual, setBilingual] = useState(false);
@@ -55,6 +56,22 @@ export function ArticleReaderModal({
   const toggleStoryQuote = useResearch((s) => s.toggleStoryQuote);
   const requestIdRef = useRef(0);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const isLoadingArticle = loading || (visible && loadedStoryId !== story.id);
+
+  const paragraphItems = useMemo(() => {
+    const counts = new Map<string, number>();
+    return paragraphs.map((text, idx) => {
+      const base = text.slice(0, 48);
+      const seen = counts.get(base) ?? 0;
+      counts.set(base, seen + 1);
+      return {
+        key: seen === 0 ? base : `${base}#${seen}`,
+        text,
+        idx,
+      };
+    });
+  }, [paragraphs]);
 
   useEffect(() => {
     return () => {
@@ -76,10 +93,12 @@ export function ArticleReaderModal({
         const result = await fetchFullArticle(story, force);
         if (requestIdRef.current !== reqId) return;
         setParagraphs(result.paragraphs);
+        setLoadedStoryId(story.id);
       } catch (err) {
         if (requestIdRef.current !== reqId) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         setParagraphs(fallback);
+        setLoadedStoryId(story.id);
         setError(
           err instanceof Error
             ? `${err.message} Showing feed text instead.`
@@ -104,10 +123,12 @@ export function ArticleReaderModal({
         if (!active || requestIdRef.current !== reqId) return;
         setError('');
         setParagraphs(result.paragraphs);
+        setLoadedStoryId(story.id);
       } catch (err) {
         if (!active || requestIdRef.current !== reqId) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         setParagraphs(fallback);
+        setLoadedStoryId(story.id);
         setError(
           err instanceof Error
             ? `${err.message} Showing feed text instead.`
@@ -130,6 +151,7 @@ export function ArticleReaderModal({
       setBilingual(false);
       return;
     }
+    if (isLoadingArticle || paragraphs.length === 0) return;
     if (faParagraphs && faParagraphs.length > 0) {
       setBilingual(true);
       return;
@@ -266,18 +288,18 @@ export function ArticleReaderModal({
 
           {!!error && <ErrorText>{error}</ErrorText>}
 
-          {loading ? (
+          {isLoadingArticle ? (
             <View style={styles.loadingBox}>
               <Spinner size="md" color={ink.accent} />
               <Text style={ui.small}>Extracting clean article text…</Text>
             </View>
           ) : (
             <View style={styles.paragraphs}>
-              {paragraphs.map((p, idx) => {
+              {paragraphItems.map(({ key, text: p, idx }) => {
                 const isSavedQuote = highlightedIdx[idx] ?? false;
                 return (
                   <View
-                    key={p.slice(0, 64)}
+                    key={key}
                     style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
                   >
                     <Text
