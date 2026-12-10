@@ -8,6 +8,7 @@ import {
   type CrashLogEntry,
   type DbPruneResult,
   type DbStorageStats,
+  type DeskSnapshotWriteRow,
   type ResearchSectionKey,
   type SavedStoryEntry,
   type StoredSnapshotRow,
@@ -20,6 +21,7 @@ export type {
   CrashLogEntry,
   DbPruneResult,
   DbStorageStats,
+  DeskSnapshotWriteRow,
   ResearchSectionKey,
   SavedStoryEntry,
   StoredSnapshotRow,
@@ -133,12 +135,55 @@ export function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promi
   );
 }
 
-export function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> {
+function toStoredRow(row: StoredSnapshotRow | DeskSnapshotWriteRow): StoredSnapshotRow {
+  if ('stories' in row) {
+    return {
+      desk: row.desk,
+      source: row.source,
+      payload: JSON.stringify(row.stories),
+      updated: row.updated,
+      latencyMs: row.latencyMs,
+      problem: row.problem,
+      resolvedUrl: row.resolvedUrl,
+    };
+  }
+  return row;
+}
+
+export function upsertDeskSnapshot(row: StoredSnapshotRow | DeskSnapshotWriteRow): Promise<void> {
   return enqueueWrite(FEED_ROWS_KEY(row.desk), async () => {
     const existing = await readDeskSnapshots(row.desk);
     const next = existing.filter((item) => item.source !== row.source);
-    next.push(row);
+    next.push(toStoredRow(row));
     await AsyncStorage.setItem(FEED_ROWS_KEY(row.desk), JSON.stringify(next));
+  });
+}
+
+export function upsertDeskSnapshotsBatch(
+  desk: Desk,
+  changedRows: readonly DeskSnapshotWriteRow[],
+): Promise<void> {
+  if (!changedRows.length) return Promise.resolve();
+  return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
+    const existing = await readDeskSnapshots(desk);
+    const bySource = new Map<string, StoredSnapshotRow>();
+    for (const item of existing) bySource.set(item.source, item);
+    for (const row of changedRows) bySource.set(row.source, toStoredRow(row));
+    await AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(Array.from(bySource.values())));
+  });
+}
+
+export function pruneDeskSourcesNotIn(
+  desk: Desk,
+  keepSources: readonly string[],
+): Promise<void> {
+  return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
+    const existing = await readDeskSnapshots(desk);
+    const keepSet = new Set(keepSources);
+    const next = existing.filter((item) => keepSet.has(item.source));
+    if (next.length !== existing.length) {
+      await AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(next));
+    }
   });
 }
 

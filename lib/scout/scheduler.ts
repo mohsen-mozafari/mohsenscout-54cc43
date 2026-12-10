@@ -1,12 +1,15 @@
 /**
  * Multi-pool priority task scheduler and UI-responsiveness coordinator.
  *
- * Replaces the single global FIFO parseQueue and bare timestamp pause with:
+ * Guarantees:
  * - Four independent bounded worker pools: Network, Feed Processing, Storage, Image Recovery
- * - Dynamic priority manager that boosts the currently visible desk
- * - Immediate cancellation of queued jobs (no Head-of-Line blocking)
- * - In-flight / queued deduplication by dedupeKey with priority promotion
- * - Cooperative UI-busy window for JS-thread fallback and low-priority background work
+ * - Strict queue capacity enforcement (never exceeds maxQueueSize; evicts lower-priority tail or rejects)
+ * - Separate activeJobs vs queued tracking with real cancellation for both queued and active work
+ * - Ref-counted deduplication: cancelling one consumer rejects only that consumer; underlying job
+ *   is aborted only when all attached consumers cancel
+ * - Critical-lane slot reservation: low/background jobs cannot saturate all slots when concurrency >= 2
+ * - Priority aging (fairness) so background jobs never starve indefinitely, while critical stays #1
+ * - Dynamic active-desk prioritization
  */
 
 export type TaskPriority = 'critical' | 'high' | 'normal' | 'low' | 'background';
@@ -24,7 +27,7 @@ let uiBusyUntil = 0;
 let activeDesk: ActiveDeskScope = 'space';
 const poolRegistry = new Set<PriorityTaskPool>();
 
-export function markUiBusy(durationMs = 320): void {
+export function markUiBusy(durationMs = 280): void {
   const target = Date.now() + Math.max(0, durationMs);
   if (target > uiBusyUntil) {
     uiBusyUntil = target;
@@ -110,7 +113,7 @@ export async function waitForUiIdle(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) return;
     const remaining = uiBusyUntil - Date.now();
     if (remaining <= 0) break;
-    await waitAbortable(Math.min(remaining, 360), signal);
+    await waitAbortable(Math.min(remaining, 320), signal);
   }
   if (signal?.aborted) return;
   await waitForNextFrame(signal);
@@ -152,8 +155,18 @@ export type PoolStats = {
   queued: number;
   completed: number;
   cancelled: number;
+  rejected: number;
   deduplicated: number;
   maxWaitMs: number;
+  avgWaitMs: number;
+};
+
+type ConsumerHandle = {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  signal?: AbortSignal;
+  abortListener?: () => void;
+  settled: boolean;
 };
 
 type QueuedJob = {
@@ -162,13 +175,10 @@ type QueuedJob = {
   desk?: 'space' | 'youtube';
   dedupeKey?: string;
   enqueuedAt: number;
-  signal?: AbortSignal;
-  abortListener?: () => void;
   run: (signal: AbortSignal) => Promise<unknown>;
-  resolve: (value: unknown) => void;
-  reject: (reason: unknown) => void;
-  promise: Promise<unknown>;
-  settled: boolean;
+  controller: AbortController;
+  consumers: Set<ConsumerHandle>;
+  state: 'queued' | 'active' | 'settled';
 };
 
 function makeAbortError(): Error {
@@ -177,19 +187,30 @@ function makeAbortError(): Error {
   return err;
 }
 
+function makeQueueFullError(poolName: string): Error {
+  const err = new Error(`Scheduler queue full: ${poolName}`);
+  err.name = 'QueueFullError';
+  return err;
+}
+
 export class PriorityTaskPool {
   readonly name: string;
   private maxConcurrency: number;
   private readonly respectUiBusy: boolean;
   private readonly maxQueueSize: number;
-  private activeCount = 0;
+  private readonly agingIntervalMs: number;
+  private readonly reserveCriticalSlot: boolean;
   private nextId = 1;
   private queue: QueuedJob[] = [];
+  private activeJobs = new Set<QueuedJob>();
   private dedupeMap = new Map<string, QueuedJob>();
   private completedCount = 0;
   private cancelledCount = 0;
+  private rejectedCount = 0;
   private deduplicatedCount = 0;
   private maxWaitMs = 0;
+  private totalWaitMs = 0;
+  private startedCount = 0;
   private draining = false;
 
   constructor(options: {
@@ -197,11 +218,15 @@ export class PriorityTaskPool {
     maxConcurrency: number;
     respectUiBusy?: boolean;
     maxQueueSize?: number;
+    agingIntervalMs?: number;
+    reserveCriticalSlot?: boolean;
   }) {
     this.name = options.name;
     this.maxConcurrency = Math.max(1, options.maxConcurrency);
     this.respectUiBusy = options.respectUiBusy ?? false;
-    this.maxQueueSize = options.maxQueueSize ?? 200;
+    this.maxQueueSize = Math.max(1, options.maxQueueSize ?? 200);
+    this.agingIntervalMs = Math.max(500, options.agingIntervalMs ?? 4000);
+    this.reserveCriticalSlot = options.reserveCriticalSlot ?? this.maxConcurrency >= 2;
     poolRegistry.add(this);
   }
 
@@ -210,7 +235,7 @@ export class PriorityTaskPool {
     this.pump();
   }
 
-  private effectiveWeight(job: QueuedJob): number {
+  private baseWeight(job: QueuedJob): number {
     let weight = PRIORITY_WEIGHT[job.priority];
     if (job.desk && job.priority !== 'critical') {
       if (job.desk === activeDesk) {
@@ -222,9 +247,24 @@ export class PriorityTaskPool {
     return weight;
   }
 
+  /**
+   * Computes effective priority weight with aging fairness.
+   * Non-critical jobs gradually improve priority the longer they wait,
+   * preventing starvation while guaranteeing critical (0) always runs first.
+   */
+  private effectiveWeight(job: QueuedJob, now = Date.now()): number {
+    const base = this.baseWeight(job);
+    if (base === 0) return 0;
+    const waitMs = Math.max(0, now - job.enqueuedAt);
+    const agingSteps = Math.floor(waitMs / this.agingIntervalMs);
+    // Never age all the way to 0 (critical); minimum aged weight is 0.5
+    return Math.max(0.5, base - agingSteps * 0.5);
+  }
+
   private sortQueue(): void {
+    const now = Date.now();
     this.queue.sort((a, b) => {
-      const diff = this.effectiveWeight(a) - this.effectiveWeight(b);
+      const diff = this.effectiveWeight(a, now) - this.effectiveWeight(b, now);
       if (diff !== 0) return diff;
       return a.enqueuedAt - b.enqueuedAt || a.id - b.id;
     });
@@ -235,6 +275,68 @@ export class PriorityTaskPool {
       this.sortQueue();
     }
     this.pump();
+  }
+
+  private attachConsumer<T>(job: QueuedJob, signal?: AbortSignal): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const handle: ConsumerHandle = {
+        resolve: (value) => resolve(value as T),
+        reject,
+        signal,
+        settled: false,
+      };
+      job.consumers.add(handle);
+
+      if (signal) {
+        const onAbort = () => {
+          if (handle.settled) return;
+          handle.settled = true;
+          job.consumers.delete(handle);
+          this.cancelledCount += 1;
+          handle.reject(makeAbortError());
+
+          // Only cancel the underlying job when ALL attached consumers have aborted!
+          if (job.consumers.size === 0 && job.state !== 'settled') {
+            this.cancelUnderlyingJob(job);
+          }
+        };
+        handle.abortListener = onAbort;
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+    });
+  }
+
+  private cleanupConsumerListeners(job: QueuedJob): void {
+    for (const consumer of job.consumers) {
+      if (consumer.signal && consumer.abortListener) {
+        consumer.signal.removeEventListener('abort', consumer.abortListener);
+      }
+    }
+  }
+
+  private cancelUnderlyingJob(job: QueuedJob): void {
+    if (job.state === 'settled') return;
+    const wasQueued = job.state === 'queued';
+    if (wasQueued) {
+      const idx = this.queue.indexOf(job);
+      if (idx >= 0) this.queue.splice(idx, 1);
+      job.state = 'settled';
+      if (job.dedupeKey && this.dedupeMap.get(job.dedupeKey) === job) {
+        this.dedupeMap.delete(job.dedupeKey);
+      }
+    }
+    job.controller.abort();
+    // Reject any remaining consumers (e.g. if evicted by queue overflow)
+    for (const consumer of job.consumers) {
+      if (!consumer.settled) {
+        consumer.settled = true;
+        if (consumer.signal && consumer.abortListener) {
+          consumer.signal.removeEventListener('abort', consumer.abortListener);
+        }
+        consumer.reject(makeAbortError());
+      }
+    }
+    job.consumers.clear();
   }
 
   enqueue<T>(
@@ -249,25 +351,22 @@ export class PriorityTaskPool {
       return Promise.reject(makeAbortError());
     }
 
+    // Ref-counted deduplication: attach this consumer independently so cancelling
+    // one caller never aborts another caller sharing the same in-flight/queued job.
     if (options.dedupeKey) {
       const existing = this.dedupeMap.get(options.dedupeKey);
-      if (existing && !existing.settled && !existing.signal?.aborted) {
+      if (existing && existing.state !== 'settled' && !existing.controller.signal.aborted) {
         this.deduplicatedCount += 1;
-        // Promote existing queued job if the new caller has higher priority
         if (PRIORITY_WEIGHT[priority] < PRIORITY_WEIGHT[existing.priority]) {
           existing.priority = priority;
-          this.sortQueue();
+          if (existing.state === 'queued') {
+            this.sortQueue();
+            this.pump();
+          }
         }
-        return existing.promise.then((val) => val as T);
+        return this.attachConsumer<T>(existing, signal);
       }
     }
-
-    let resolveFn!: (value: unknown) => void;
-    let rejectFn!: (reason: unknown) => void;
-    const promise = new Promise<unknown>((resolve, reject) => {
-      resolveFn = resolve;
-      rejectFn = reject;
-    });
 
     const job: QueuedJob = {
       id: this.nextId++,
@@ -275,50 +374,28 @@ export class PriorityTaskPool {
       desk: options.desk,
       dedupeKey: options.dedupeKey,
       enqueuedAt: Date.now(),
-      signal,
       run,
-      resolve: resolveFn,
-      reject: rejectFn,
-      promise,
-      settled: false,
+      controller: new AbortController(),
+      consumers: new Set(),
+      state: 'queued',
     };
 
-    if (signal) {
-      const onAbort = () => {
-        if (job.settled) return;
-        const idx = this.queue.indexOf(job);
-        if (idx >= 0) {
-          this.queue.splice(idx, 1);
-          job.settled = true;
-          this.cancelledCount += 1;
-          if (job.dedupeKey && this.dedupeMap.get(job.dedupeKey) === job) {
-            this.dedupeMap.delete(job.dedupeKey);
-          }
-          job.reject(makeAbortError());
-        }
-      };
-      job.abortListener = onAbort;
-      signal.addEventListener('abort', onAbort, { once: true });
-    }
-
-    // Prevent unbounded queue growth by dropping the lowest-priority non-critical tail item.
+    // Strict queue capacity enforcement: never exceed maxQueueSize.
     if (this.queue.length >= this.maxQueueSize) {
       this.sortQueue();
+      const now = Date.now();
       const victim = this.queue[this.queue.length - 1];
-      if (victim && this.effectiveWeight(victim) > this.effectiveWeight(job)) {
+      if (victim && this.effectiveWeight(victim, now) > this.effectiveWeight(job, now)) {
         this.queue.pop();
-        victim.settled = true;
         this.cancelledCount += 1;
-        if (victim.abortListener && victim.signal) {
-          victim.signal.removeEventListener('abort', victim.abortListener);
-        }
-        if (victim.dedupeKey && this.dedupeMap.get(victim.dedupeKey) === victim) {
-          this.dedupeMap.delete(victim.dedupeKey);
-        }
-        victim.reject(makeAbortError());
+        this.cancelUnderlyingJob(victim);
+      } else {
+        this.rejectedCount += 1;
+        return Promise.reject(makeQueueFullError(this.name));
       }
     }
 
+    const consumerPromise = this.attachConsumer<T>(job, signal);
     this.queue.push(job);
     this.sortQueue();
     if (options.dedupeKey) {
@@ -326,25 +403,52 @@ export class PriorityTaskPool {
     }
 
     this.pump();
-    return promise.then((val) => val as T);
+    return consumerPromise;
+  }
+
+  private canStartJob(job: QueuedJob): boolean {
+    if (this.activeJobs.size >= this.maxConcurrency) return false;
+    // Reserve 1 slot for critical/high work when pool has >= 2 slots
+    if (
+      this.reserveCriticalSlot &&
+      this.maxConcurrency >= 2 &&
+      this.activeJobs.size >= this.maxConcurrency - 1
+    ) {
+      const weight = this.baseWeight(job);
+      if (weight >= PRIORITY_WEIGHT.low) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private pump(): void {
     if (this.draining) return;
     this.draining = true;
     try {
-      while (this.activeCount < this.maxConcurrency && this.queue.length > 0) {
-        const next = this.queue.shift();
-        if (!next || next.settled) continue;
-        if (next.signal?.aborted) {
-          next.settled = true;
-          this.cancelledCount += 1;
+      if (this.queue.length > 1) {
+        this.sortQueue();
+      }
+      let idx = 0;
+      while (this.activeJobs.size < this.maxConcurrency && idx < this.queue.length) {
+        const next = this.queue[idx];
+        if (!next || next.state !== 'queued') {
+          this.queue.splice(idx, 1);
+          continue;
+        }
+        if (next.consumers.size === 0 || next.controller.signal.aborted) {
+          this.queue.splice(idx, 1);
+          next.state = 'settled';
           if (next.dedupeKey && this.dedupeMap.get(next.dedupeKey) === next) {
             this.dedupeMap.delete(next.dedupeKey);
           }
-          next.reject(makeAbortError());
           continue;
         }
+        if (!this.canStartJob(next)) {
+          idx += 1;
+          continue;
+        }
+        this.queue.splice(idx, 1);
         this.startJob(next);
       }
     } finally {
@@ -353,16 +457,12 @@ export class PriorityTaskPool {
   }
 
   private startJob(job: QueuedJob): void {
-    this.activeCount += 1;
+    job.state = 'active';
+    this.activeJobs.add(job);
     const waitMs = Math.max(0, Date.now() - job.enqueuedAt);
     if (waitMs > this.maxWaitMs) this.maxWaitMs = waitMs;
-
-    const controller = new AbortController();
-    const forwardAbort = () => controller.abort();
-    if (job.signal) {
-      if (job.signal.aborted) controller.abort();
-      else job.signal.addEventListener('abort', forwardAbort, { once: true });
-    }
+    this.totalWaitMs += waitMs;
+    this.startedCount += 1;
 
     const execute = async () => {
       if (
@@ -371,42 +471,47 @@ export class PriorityTaskPool {
         job.priority !== 'high' &&
         isUiBusy()
       ) {
-        await waitForUiIdle(controller.signal);
+        await waitForUiIdle(job.controller.signal);
       }
-      if (controller.signal.aborted) {
+      if (job.controller.signal.aborted) {
         throw makeAbortError();
       }
-      return job.run(controller.signal);
+      return job.run(job.controller.signal);
     };
 
     void execute()
       .then((value) => {
-        if (!job.settled) {
-          job.settled = true;
+        if (job.state !== 'settled') {
+          job.state = 'settled';
           this.completedCount += 1;
-          job.resolve(value);
+          this.cleanupConsumerListeners(job);
+          for (const consumer of job.consumers) {
+            if (!consumer.settled) {
+              consumer.settled = true;
+              consumer.resolve(value);
+            }
+          }
+          job.consumers.clear();
         }
       })
       .catch((err) => {
-        if (!job.settled) {
-          job.settled = true;
-          if (controller.signal.aborted) {
-            this.cancelledCount += 1;
+        if (job.state !== 'settled') {
+          job.state = 'settled';
+          this.cleanupConsumerListeners(job);
+          for (const consumer of job.consumers) {
+            if (!consumer.settled) {
+              consumer.settled = true;
+              consumer.reject(err);
+            }
           }
-          job.reject(err);
+          job.consumers.clear();
         }
       })
       .finally(() => {
-        if (job.signal) {
-          job.signal.removeEventListener('abort', forwardAbort);
-          if (job.abortListener) {
-            job.signal.removeEventListener('abort', job.abortListener);
-          }
-        }
         if (job.dedupeKey && this.dedupeMap.get(job.dedupeKey) === job) {
           this.dedupeMap.delete(job.dedupeKey);
         }
-        this.activeCount = Math.max(0, this.activeCount - 1);
+        this.activeJobs.delete(job);
         this.pump();
       });
   }
@@ -414,49 +519,55 @@ export class PriorityTaskPool {
   getStats(): PoolStats {
     return {
       name: this.name,
-      active: this.activeCount,
+      active: this.activeJobs.size,
       queued: this.queue.length,
       completed: this.completedCount,
       cancelled: this.cancelledCount,
+      rejected: this.rejectedCount,
       deduplicated: this.deduplicatedCount,
       maxWaitMs: this.maxWaitMs,
+      avgWaitMs: this.startedCount > 0 ? Math.round(this.totalWaitMs / this.startedCount) : 0,
     };
   }
 }
 
 /**
- * Four independent bounded pools:
- * 1. networkPool: HTTP feed fetches (offloaded to native OkHttp/URLSession)
- * 2. feedParsePool: RSS/Atom/JSON parsing (Android Kotlin XmlPullParser / Web Worker / JS fallback)
+ * Four independent bounded pools tuned for mobile CPU & memory budgets:
+ * 1. networkPool: HTTP feed fetches (offloaded to native OkHttp/URLSession), 4 slots (1 reserved for critical/high)
+ * 2. feedParsePool: RSS/Atom/RDF/JSON parsing (Kotlin thread pool / Web Worker), 2 slots (1 reserved for critical/high)
  * 3. storagePool: Serialized SQLite/AsyncStorage writes prioritized by user-facing vs background
- * 4. imagePool: Bounded OG-image recovery & thumbnail metadata fetches
+ * 4. imagePool: Bounded OG-image recovery & thumbnail metadata fetches, 3 slots (1 reserved for critical/high)
  */
 export const networkPool = new PriorityTaskPool({
   name: 'network',
   maxConcurrency: 4,
   respectUiBusy: false,
-  maxQueueSize: 160,
+  maxQueueSize: 120,
+  reserveCriticalSlot: true,
 });
 
 export const feedParsePool = new PriorityTaskPool({
   name: 'feed-parse',
   maxConcurrency: 2,
   respectUiBusy: false,
-  maxQueueSize: 160,
+  maxQueueSize: 120,
+  reserveCriticalSlot: true,
 });
 
 export const storagePool = new PriorityTaskPool({
   name: 'storage',
   maxConcurrency: 1,
   respectUiBusy: true,
-  maxQueueSize: 120,
+  maxQueueSize: 100,
+  reserveCriticalSlot: false,
 });
 
 export const imagePool = new PriorityTaskPool({
   name: 'image-recovery',
-  maxConcurrency: 4,
+  maxConcurrency: 3,
   respectUiBusy: false,
-  maxQueueSize: 80,
+  maxQueueSize: 64,
+  reserveCriticalSlot: true,
 });
 
 export function getSchedulerSnapshot(): PoolStats[] {

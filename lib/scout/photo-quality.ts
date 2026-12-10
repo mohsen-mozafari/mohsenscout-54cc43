@@ -124,6 +124,61 @@ const DEFAULT_FAILURE_TTL_MS = 5 * 60 * 1000;
 const MAX_FAILED_IMAGE_ENTRIES = 400;
 const failedImageCache = new Map<string, FailedImageEntry>();
 
+const imageStats = {
+  loaded: 0,
+  failed: 0,
+  retries: 0,
+  ogRecoveries: 0,
+  ytPlaceholdersRejected: 0,
+};
+
+export type ImageTelemetry = Readonly<typeof imageStats> & {
+  failedCacheSize: number;
+};
+
+export function recordImageLoaded(): void {
+  imageStats.loaded += 1;
+}
+
+export function recordImageRetry(): void {
+  imageStats.retries += 1;
+}
+
+export function recordImageOgRecovery(): void {
+  imageStats.ogRecoveries += 1;
+}
+
+export function getImageTelemetry(): ImageTelemetry {
+  return {
+    ...imageStats,
+    failedCacheSize: failedImageCache.size,
+  };
+}
+
+export function isYouTubePlaceholderPhoto(
+  uri: string,
+  width: number,
+  height: number,
+): boolean {
+  if (!(width > 0 && width <= 120 && height > 0 && height <= 90)) return false;
+  const lower = uri.toLowerCase();
+  return lower.includes('ytimg.com') || lower.includes('ytimg%2ecom');
+}
+
+export function validateLoadedPhoto(
+  uri: string,
+  width: number,
+  height: number,
+): ImageFailureReason | null {
+  if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) {
+    return 'tiny_pixel';
+  }
+  if (isYouTubePlaceholderPhoto(uri, width, height)) {
+    return 'yt_placeholder';
+  }
+  return null;
+}
+
 export function recordImageFailure(
   uri: string,
   reason: ImageFailureReason,
@@ -131,12 +186,50 @@ export function recordImageFailure(
   now = Date.now(),
 ): void {
   if (!uri) return;
+  imageStats.failed += 1;
+  if (reason === 'yt_placeholder') {
+    imageStats.ytPlaceholdersRejected += 1;
+  }
   failedImageCache.delete(uri);
   failedImageCache.set(uri, { reason, expiresAt: now + Math.max(1_000, ttlMs) });
   if (failedImageCache.size > MAX_FAILED_IMAGE_ENTRIES) {
     const oldest = failedImageCache.keys().next().value;
     if (oldest) failedImageCache.delete(oldest);
   }
+}
+
+export function splitCardPhotoStages(
+  uris: string[],
+  bustAttempt = 0,
+  maxTotal = 8,
+): { direct: string[]; proxy: string[] } {
+  const allDirect = cardPhotoCandidates(uris);
+  const proxy: string[] = [];
+  const seenProxyIdentities = new Set<string>();
+
+  for (const candidate of allDirect) {
+    if (proxy.length >= 2) break;
+    try {
+      const host = new URL(candidate).hostname.toLowerCase();
+      if (host.endsWith('ytimg.com')) continue;
+    } catch {
+      continue;
+    }
+    const identity = photoIdentityKey(candidate);
+    if (seenProxyIdentities.has(identity) && allDirect.length > 2) continue;
+    seenProxyIdentities.add(identity);
+    const proxied = imageProxyFallback(candidate, 1000, bustAttempt);
+    if (proxied && !allDirect.includes(proxied)) {
+      proxy.push(proxied);
+    }
+  }
+
+  const limit = Math.max(proxy.length + 1, maxTotal);
+  const directBudget = Math.max(1, limit - proxy.length);
+  return {
+    direct: allDirect.slice(0, directBudget),
+    proxy,
+  };
 }
 
 export function isImageRecentlyFailed(uri: string, now = Date.now()): boolean {

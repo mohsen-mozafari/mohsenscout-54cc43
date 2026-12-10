@@ -1,25 +1,49 @@
 import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
+import type { Story } from './feed';
+import type { Source } from './sources';
 
-export type OffThreadParseResult = {
-  foundRoot: boolean;
-  entries: Record<string, unknown>[];
+export type OffThreadStoriesResult = {
+  stories: Story[];
   engine: 'android-native' | 'web-worker';
+  format: 'xml' | 'xml-loose' | 'json';
+  nativeParseMs?: number;
+};
+
+type NativeFeedParserResponse = {
+  engine?: string;
+  format?: 'xml' | 'xml-loose' | 'json';
+  nativeParseMs?: number;
+  stories?: Story[];
 };
 
 type NativeFeedParserModule = {
-  parseFeedXml: (rawXml: string, maxEntries: number) => Promise<string>;
+  parseFeed: (
+    requestId: string,
+    raw: string,
+    sourceMeta: {
+      name: string;
+      site: string;
+      official: boolean;
+      relevance: boolean;
+    },
+    maxEntries: number,
+  ) => Promise<NativeFeedParserResponse>;
+  cancelParse?: (requestId: string) => boolean;
+  activeParseCount?: () => number;
 };
 
 let nativeParserChecked = false;
 let cachedNativeParser: NativeFeedParserModule | null = null;
+let nativeReqCounter = 1;
 
 function getAndroidNativeParser(): NativeFeedParserModule | null {
   if (Platform.OS !== 'android') return null;
   if (!nativeParserChecked) {
     nativeParserChecked = true;
     try {
-      cachedNativeParser = requireOptionalNativeModule<NativeFeedParserModule>('ScoutFeedParser');
+      const mod = requireOptionalNativeModule<NativeFeedParserModule>('ScoutFeedParser');
+      cachedNativeParser = mod && typeof mod.parseFeed === 'function' ? mod : null;
     } catch {
       cachedNativeParser = null;
     }
@@ -32,34 +56,64 @@ export function hasOffThreadFeedParser(): boolean {
 }
 
 /**
- * Offload heavy RSS/Atom/RDF XML parsing to Android's Kotlin XmlPullParser
- * background thread pool when running on Android. Returns null on platforms
- * without the native module so the caller can fall back to the JS parser.
+ * End-to-end native Android background feed parser (RSS, Atom, RDF, JSON Feed,
+ * and loose XML recovery) with real request-level cancellation and structured JSI return values.
+ * Zero precheck regex, zero giant JSON.parse, and zero entry mapping on the JS thread.
  */
-export async function parseFeedXmlOffThread(
-  rawXml: string,
+export async function parseFeedOffThread(
+  raw: string,
+  source: Source,
   maxEntries: number,
   signal?: AbortSignal,
-): Promise<OffThreadParseResult | null> {
+): Promise<OffThreadStoriesResult | null> {
   if (signal?.aborted) throw new Error('Aborted');
   const nativeModule = getAndroidNativeParser();
   if (!nativeModule) return null;
 
-  const json = await nativeModule.parseFeedXml(rawXml, maxEntries);
-  if (signal?.aborted) throw new Error('Aborted');
-  const parsed: unknown = JSON.parse(json);
-  if (
-    !parsed ||
-    typeof parsed !== 'object' ||
-    !('foundRoot' in parsed) ||
-    !('entries' in parsed) ||
-    !Array.isArray(parsed.entries)
-  ) {
-    return null;
-  }
-  return {
-    foundRoot: Boolean(parsed.foundRoot),
-    entries: parsed.entries as Record<string, unknown>[],
-    engine: 'android-native',
+  const requestId = `native-${nativeReqCounter++}-${Date.now()}`;
+  const onAbort = () => {
+    try {
+      nativeModule.cancelParse?.(requestId);
+    } catch {
+      // ignore cancellation bridge errors
+    }
   };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    const result = await nativeModule.parseFeed(
+      requestId,
+      raw,
+      {
+        name: source.name,
+        site: source.site,
+        official: source.official,
+        relevance: Boolean(source.relevance),
+      },
+      maxEntries,
+    );
+    if (signal?.aborted) throw new Error('Aborted');
+    if (!result || !Array.isArray(result.stories)) return null;
+    return {
+      stories: result.stories,
+      engine: 'android-native',
+      format: result.format ?? 'xml',
+      nativeParseMs: result.nativeParseMs,
+    };
+  } catch (err) {
+    if (signal?.aborted) throw new Error('Aborted');
+    const code =
+      err && typeof err === 'object' && 'code' in err
+        ? String((err as { code?: unknown }).code)
+        : '';
+    if (code === 'PARSE_CANCELLED') {
+      throw new Error('Aborted');
+    }
+    if (code === 'INVALID_FEED') {
+      throw new Error(err instanceof Error ? err.message : 'Invalid feed');
+    }
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
 }

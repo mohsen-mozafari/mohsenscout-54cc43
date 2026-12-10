@@ -15,7 +15,15 @@ type RecoveryCacheEntry = {
 };
 
 const cache = new Map<string, RecoveryCacheEntry>();
-const inFlight = new Map<string, Promise<string[]>>();
+
+export function clearRecoveryCache(articleUrl?: string): void {
+  if (!articleUrl) {
+    cache.clear();
+    return;
+  }
+  const normalized = httpUrl(articleUrl);
+  if (normalized) cache.delete(normalized);
+}
 
 function remember(articleUrl: string, images: string[]) {
   cache.delete(articleUrl);
@@ -94,10 +102,8 @@ export async function recoverArticleImages(
     const cached = readCache(normalized);
     if (cached !== undefined) return cached;
   }
-  const existing = inFlight.get(normalized);
-  if (existing) return existing;
 
-  const task = imagePool
+  return imagePool
     .enqueue(
       async (jobSignal) => {
         if (jobSignal.aborted) return [];
@@ -147,14 +153,9 @@ export async function recoverArticleImages(
       {
         priority: forceRefresh ? 'high' : 'normal',
         signal,
-        dedupeKey: `og:${normalized}`,
+        // Independent ref-counted deduplication in imagePool; bypass on manual retry.
+        dedupeKey: forceRefresh ? undefined : `og:${normalized}`,
       },
     )
-    .catch(() => [])
-    .finally(() => {
-      inFlight.delete(normalized);
-    });
-
-  inFlight.set(normalized, task);
-  return task;
+    .catch(() => []);
 }

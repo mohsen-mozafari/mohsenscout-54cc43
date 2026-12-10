@@ -399,13 +399,19 @@ const STOP_WORDS = new Set([
   'first',
 ]);
 
-function headlineTokens(title: string): Set<string> {
-  const words = title
+const tokenCache = new WeakMap<Story, Set<string>>();
+
+function headlineTokensForStory(story: Story): Set<string> {
+  const cached = tokenCache.get(story);
+  if (cached) return cached;
+  const words = story.title
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
     .split(/\s+/)
     .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
-  return new Set(words);
+  const set = new Set(words);
+  tokenCache.set(story, set);
+  return set;
 }
 
 export type ClusteredStory = {
@@ -415,68 +421,112 @@ export type ClusteredStory = {
 
 const clusterCache = new WeakMap<Story[], ClusteredStory[]>();
 
+export function getCachedClusters(stories: Story[]): ClusteredStory[] | undefined {
+  return clusterCache.get(stories);
+}
+
+function clusterStep(
+  story: Story,
+  clusters: { primary: Story; tokenCount: number; related: Story[] }[],
+  tokenToClusters: Map<string, number[]>,
+): void {
+  const tokens = headlineTokensForStory(story);
+  let matchedIndex = -1;
+
+  if (tokens.size >= 3) {
+    const overlapByCluster = new Map<number, number>();
+    for (const token of tokens) {
+      const list = tokenToClusters.get(token);
+      if (!list) continue;
+      for (const clusterIdx of list) {
+        overlapByCluster.set(clusterIdx, (overlapByCluster.get(clusterIdx) ?? 0) + 1);
+      }
+    }
+
+    if (overlapByCluster.size > 0) {
+      let bestIdx = Number.POSITIVE_INFINITY;
+      for (const [clusterIdx, overlap] of overlapByCluster) {
+        if (overlap < 3 || clusterIdx >= bestIdx) continue;
+        const cluster = clusters[clusterIdx];
+        if (cluster.primary.source === story.source) continue;
+        if (
+          cluster.primary.date &&
+          story.date &&
+          Math.abs(cluster.primary.date - story.date) > 3 * DAY
+        ) {
+          continue;
+        }
+        const union = tokens.size + cluster.tokenCount - overlap;
+        const jaccard = union > 0 ? overlap / union : 0;
+        if (jaccard >= 0.34) {
+          bestIdx = clusterIdx;
+        }
+      }
+      if (bestIdx !== Number.POSITIVE_INFINITY) {
+        matchedIndex = bestIdx;
+      }
+    }
+  }
+
+  if (matchedIndex !== -1) {
+    clusters[matchedIndex].related.push(story);
+  } else {
+    const newIdx = clusters.length;
+    clusters.push({ primary: story, tokenCount: tokens.size, related: [] });
+    if (tokens.size >= 3) {
+      for (const token of tokens) {
+        const list = tokenToClusters.get(token);
+        if (list) list.push(newIdx);
+        else tokenToClusters.set(token, [newIdx]);
+      }
+    }
+  }
+}
+
 export function clusterStories(stories: Story[]): ClusteredStory[] {
   const cached = clusterCache.get(stories);
   if (cached) return cached;
   const ordered = [...stories].sort(compareStories);
   const clusters: { primary: Story; tokenCount: number; related: Story[] }[] = [];
-  // Inverted index: token -> indices of clusters containing that token (O(N) average instead of O(N^2))
   const tokenToClusters = new Map<string, number[]>();
 
   for (const story of ordered) {
-    const tokens = headlineTokens(story.title);
-    let matchedIndex = -1;
+    clusterStep(story, clusters, tokenToClusters);
+  }
 
-    if (tokens.size >= 3) {
-      const overlapByCluster = new Map<number, number>();
-      for (const token of tokens) {
-        const list = tokenToClusters.get(token);
-        if (!list) continue;
-        for (const clusterIdx of list) {
-          overlapByCluster.set(clusterIdx, (overlapByCluster.get(clusterIdx) ?? 0) + 1);
-        }
-      }
+  const result = clusters
+    .map((c) => ({ story: c.primary, related: c.related.sort(compareStories) }))
+    .sort((a, b) => compareStories(a.story, b.story));
+  clusterCache.set(stories, result);
+  return result;
+}
 
-      if (overlapByCluster.size > 0) {
-        // Pick the earliest matching cluster (preserves deterministic order)
-        let bestIdx = Number.POSITIVE_INFINITY;
-        for (const [clusterIdx, overlap] of overlapByCluster) {
-          if (overlap < 3 || clusterIdx >= bestIdx) continue;
-          const cluster = clusters[clusterIdx];
-          if (cluster.primary.source === story.source) continue;
-          if (
-            cluster.primary.date &&
-            story.date &&
-            Math.abs(cluster.primary.date - story.date) > 3 * DAY
-          ) {
-            continue;
-          }
-          const union = tokens.size + cluster.tokenCount - overlap;
-          const jaccard = union > 0 ? overlap / union : 0;
-          if (jaccard >= 0.34) {
-            bestIdx = clusterIdx;
-          }
-        }
-        if (bestIdx !== Number.POSITIVE_INFINITY) {
-          matchedIndex = bestIdx;
-        }
-      }
-    }
+/**
+ * Chunked, non-blocking clustering for large desks (300+ stories) so UI interactions
+ * (tapping Brief, Filters, Watchlist, Cards) never stall during refresh updates.
+ */
+export async function clusterStoriesAsync(
+  stories: Story[],
+  signal?: AbortSignal,
+  chunkSize = 48,
+): Promise<ClusteredStory[]> {
+  const cached = clusterCache.get(stories);
+  if (cached) return cached;
+  if (stories.length <= chunkSize) {
+    return clusterStories(stories);
+  }
+  const ordered = [...stories].sort(compareStories);
+  const clusters: { primary: Story; tokenCount: number; related: Story[] }[] = [];
+  const tokenToClusters = new Map<string, number[]>();
 
-    if (matchedIndex !== -1) {
-      clusters[matchedIndex].related.push(story);
-    } else {
-      const newIdx = clusters.length;
-      clusters.push({ primary: story, tokenCount: tokens.size, related: [] });
-      if (tokens.size >= 3) {
-        for (const token of tokens) {
-          const list = tokenToClusters.get(token);
-          if (list) list.push(newIdx);
-          else tokenToClusters.set(token, [newIdx]);
-        }
-      }
+  for (let i = 0; i < ordered.length; i++) {
+    if (signal?.aborted) return [];
+    clusterStep(ordered[i], clusters, tokenToClusters);
+    if ((i + 1) % chunkSize === 0 && i + 1 < ordered.length) {
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
     }
   }
+  if (signal?.aborted) return [];
 
   const result = clusters
     .map((c) => ({ story: c.primary, related: c.related.sort(compareStories) }))

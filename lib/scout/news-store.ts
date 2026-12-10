@@ -5,12 +5,16 @@ import {
   clearDeskSnapshots,
   deleteSavedStory,
   getMetaValue,
+  pruneDeskSourcesNotIn,
   readDeskSnapshots,
   readSavedStories,
   replaceSavedStories,
   setMetaValue,
+  upsertDeskSnapshot,
+  upsertDeskSnapshotsBatch,
   upsertSavedStory,
   writeDeskSnapshots,
+  type DeskSnapshotWriteRow,
   type StoredSnapshotRow,
 } from './db';
 import type { Story } from './feed';
@@ -55,11 +59,87 @@ const emptyDesk = (): DeskState => ({
 });
 
 const controllers: Partial<Record<Desk, AbortController>> = {};
+const sourceRetryControllers = new Map<string, AbortController>();
 const hydrating: Partial<Record<Desk, Promise<void>>> = {};
 const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
 const hostQueues = new Map<string, Promise<unknown>>();
 const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
 let cacheGeneration = 0;
+
+const DB_PERSIST_BATCH_SIZE = 5;
+
+function retryKey(desk: Desk, sourceName: string): string {
+  return `${desk}:${sourceName}`;
+}
+
+function abortDeskSourceRetries(desk: Desk): void {
+  const prefix = `${desk}:`;
+  for (const [key, ctrl] of sourceRetryControllers.entries()) {
+    if (key.startsWith(prefix)) {
+      ctrl.abort();
+      sourceRetryControllers.delete(key);
+    }
+  }
+}
+
+function writeRowFromSnapshot(
+  desk: Desk,
+  source: string,
+  snap: Snapshot,
+): DeskSnapshotWriteRow {
+  return {
+    desk,
+    source,
+    stories: snap.stories,
+    updated: snap.updated ?? null,
+    latencyMs: snap.latencyMs ?? null,
+    problem: snap.problem ?? null,
+    resolvedUrl: snap.resolvedUrl ?? null,
+  };
+}
+
+/**
+ * Persists only the changed sources in short, interruptible batches (5 sources per
+ * SQLite transaction) via storagePool at low priority. Critical user writes
+ * (save story, notes, projects, settings) preempt between mini-batches in < 5ms.
+ */
+function scheduleIncrementalDeskPersist(
+  desk: Desk,
+  snapshots: Record<string, Snapshot>,
+  changedSources: ReadonlySet<string>,
+  expectedCacheGen: number,
+  expectedRefreshGen: number,
+): void {
+  const keepSources = Object.keys(snapshots);
+  const rowsToWrite: DeskSnapshotWriteRow[] = [];
+  for (const source of changedSources) {
+    const snap = snapshots[source];
+    if (snap) rowsToWrite.push(writeRowFromSnapshot(desk, source, snap));
+  }
+
+  const isStillCurrent = () =>
+    cacheGeneration === expectedCacheGen && refreshGeneration[desk] === expectedRefreshGen;
+
+  for (let i = 0; i < rowsToWrite.length; i += DB_PERSIST_BATCH_SIZE) {
+    const batch = rowsToWrite.slice(i, i + DB_PERSIST_BATCH_SIZE);
+    const batchIndex = Math.floor(i / DB_PERSIST_BATCH_SIZE);
+    void queueFeedWrite(
+      async () => {
+        if (!isStillCurrent()) return;
+        await upsertDeskSnapshotsBatch(desk, batch);
+      },
+      { priority: 'low', dedupeKey: `feed:batch:${desk}:${expectedRefreshGen}:${batchIndex}` },
+    ).catch(() => undefined);
+  }
+
+  void queueFeedWrite(
+    async () => {
+      if (!isStillCurrent()) return;
+      await pruneDeskSourcesNotIn(desk, keepSources);
+    },
+    { priority: 'low', dedupeKey: `feed:prune:${desk}:${expectedRefreshGen}` },
+  ).catch(() => undefined);
+}
 
 function queueFeedWrite(
   write: () => Promise<void>,
@@ -329,6 +409,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     if (!force && current.pending) return;
 
     controllers[desk]?.abort();
+    abortDeskSourceRetries(desk);
     const ctrl = new AbortController();
     controllers[desk] = ctrl;
     const myRefreshGen = ++refreshGeneration[desk];
@@ -342,6 +423,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     const snapshots: Record<string, Snapshot> = Object.create(null);
     Object.assign(snapshots, working[desk] ?? current.snapshots);
     working[desk] = snapshots;
+    const changedSources = new Set<string>();
     const hasWarmCache = current.items.length > 0;
     const initial = hasWarmCache ? undefined : retain(desk, snapshots);
     set((s) => ({
@@ -350,6 +432,7 @@ export const useNews = create<NewsStore>((set, get) => ({
         ...initial,
         pending: true,
         progress: 0.08,
+        retryingSources: [],
       },
     }));
 
@@ -432,6 +515,7 @@ export const useNews = create<NewsStore>((set, get) => ({
             latencyMs,
             resolvedUrl,
           };
+          changedSources.add(src.name);
         } catch (error) {
           if (isStale()) return;
           const problem = feedProblem(error);
@@ -446,6 +530,9 @@ export const useNews = create<NewsStore>((set, get) => ({
             latencyMs: prev?.latencyMs,
             resolvedUrl: prev?.resolvedUrl,
           };
+          if (prev?.problem !== problem) {
+            changedSources.add(src.name);
+          }
         } finally {
           completed += 1;
           if (!isStale()) {
@@ -469,14 +556,9 @@ export const useNews = create<NewsStore>((set, get) => ({
     flush(true);
     delete working[desk];
     const retained = get()[desk].snapshots;
-    // Schedule low-priority SQLite persistence through storagePool so user actions always preempt it.
-    void queueFeedWrite(
-      async () => {
-        if (generation !== cacheGeneration || refreshGeneration[desk] !== myRefreshGen) return;
-        await writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained));
-      },
-      { priority: 'low', dedupeKey: `feed:write:${desk}:${myRefreshGen}` },
-    ).catch(() => undefined);
+    // Persist only changed sources in short, interruptible SQLite mini-batches
+    // so user actions (Save, Notes, Projects, Settings) never wait behind full desk rebuilds.
+    scheduleIncrementalDeskPersist(desk, retained, changedSources, generation, myRefreshGen);
   },
 
   async refreshSource(desk, sourceName) {
@@ -488,22 +570,37 @@ export const useNews = create<NewsStore>((set, get) => ({
     const src = combined.find((item) => item.name === sourceName);
     if (!src?.feed) return;
 
-    if (get()[desk].retryingSources.includes(sourceName)) return;
+    const key = retryKey(desk, sourceName);
+    if (sourceRetryControllers.has(key) || get()[desk].retryingSources.includes(sourceName)) {
+      return;
+    }
+
+    const myRefreshGen = refreshGeneration[desk];
+    const ctrl = new AbortController();
+    sourceRetryControllers.set(key, ctrl);
+
+    const isStale = () =>
+      ctrl.signal.aborted ||
+      generation !== cacheGeneration ||
+      refreshGeneration[desk] !== myRefreshGen;
 
     set((s) => ({
       [desk]: {
         ...s[desk],
-        retryingSources: [...s[desk].retryingSources, sourceName],
+        retryingSources: s[desk].retryingSources.includes(sourceName)
+          ? s[desk].retryingSources
+          : [...s[desk].retryingSources, sourceName],
       },
     }));
 
     const prev = working[desk]?.[sourceName] ?? get()[desk].snapshots[sourceName];
-    let nextSnap: Snapshot;
+    let nextSnap: Snapshot | undefined;
 
     try {
       const { stories, resolvedUrl, latencyMs } = await withHostThrottle(src.feed, () =>
-        fetchAndParseFeed(src, src.feed!, undefined, undefined, { priority: 'critical', desk }),
+        fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
       );
+      if (isStale()) return;
       nextSnap = {
         stories: stories.slice(0, MAX_STORIES_PER_SOURCE),
         updated: Date.now(),
@@ -512,6 +609,7 @@ export const useNews = create<NewsStore>((set, get) => ({
         resolvedUrl,
       };
     } catch (error) {
+      if (isStale()) return;
       const problem = feedProblem(error);
       recordDiagnostic('feed', `${src.name} retry (${desk}): ${problem}`, { level: 'warn' });
       nextSnap = {
@@ -521,9 +619,20 @@ export const useNews = create<NewsStore>((set, get) => ({
         latencyMs: prev?.latencyMs,
         resolvedUrl: prev?.resolvedUrl,
       };
+    } finally {
+      if (sourceRetryControllers.get(key) === ctrl) {
+        sourceRetryControllers.delete(key);
+      }
+      // Always clean up retryingSources on success, error, abort, or stale generation.
+      set((s) => ({
+        [desk]: {
+          ...s[desk],
+          retryingSources: s[desk].retryingSources.filter((name) => name !== sourceName),
+        },
+      }));
     }
 
-    if (generation !== cacheGeneration) return;
+    if (!nextSnap || isStale()) return;
     const pendingSnapshots = working[desk];
     const raw = pendingSnapshots ?? { ...get()[desk].snapshots, [sourceName]: nextSnap };
     if (pendingSnapshots) pendingSnapshots[sourceName] = nextSnap;
@@ -533,12 +642,18 @@ export const useNews = create<NewsStore>((set, get) => ({
         ...s[desk],
         ...retained,
         updated: Date.now(),
-        retryingSources: s[desk].retryingSources.filter((name) => name !== sourceName),
       },
     }));
 
-    if (!pendingSnapshots) {
-      void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained.snapshots))).catch(() => undefined);
+    if (!pendingSnapshots && retained.snapshots[sourceName]) {
+      const writeRow = writeRowFromSnapshot(desk, sourceName, retained.snapshots[sourceName]);
+      void queueFeedWrite(
+        async () => {
+          if (generation !== cacheGeneration || refreshGeneration[desk] !== myRefreshGen) return;
+          await upsertDeskSnapshot(writeRow);
+        },
+        { priority: 'high', dedupeKey: `feed:upsert:${desk}:${sourceName}` },
+      ).catch(() => undefined);
     }
   },
 
@@ -546,6 +661,8 @@ export const useNews = create<NewsStore>((set, get) => ({
     cacheGeneration += 1;
     controllers.space?.abort();
     controllers.youtube?.abort();
+    abortDeskSourceRetries('space');
+    abortDeskSourceRetries('youtube');
     delete working.space;
     delete working.youtube;
     await Promise.all([hydrating.space, hydrating.youtube]);

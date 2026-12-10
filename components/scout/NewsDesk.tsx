@@ -19,7 +19,6 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
-  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -51,6 +50,11 @@ import {
   normalizeCustomFeedInput,
   useResearch,
 } from '@/lib/scout/research-store';
+import {
+  clusterStoriesAsync,
+  getCachedClusters,
+  type ClusteredStory,
+} from '@/lib/scout/research-utils';
 import { sources, spaceTopics, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
@@ -233,7 +237,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       // Elevate this desk's priority in the global scheduler immediately on tab focus.
       setActiveDesk(desk);
       // Hydrate from local SQLite cache only; feeds refresh once per session on launch
-      // or manually via pull-to-refresh / Sources drawer.
+      // or manually via the top bar Refresh button / Sources drawer.
       void loadResearch().then(() => hydrate(desk));
       void loadSaved();
     }, [desk, hydrate, loadSaved, loadResearch]),
@@ -254,7 +258,34 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     return raw;
   }, [deferredDeskItems, isSpace]);
 
-  const baseClusters = useMemo(() => clusterStories(baseList), [baseList]);
+  // Compute story clusters incrementally off the synchronous render path for large desks
+  // so refresh flushes never block touch handling or drawer toggles.
+  const [asyncClusterState, setAsyncClusterState] = useState<{
+    source: typeof baseList;
+    clusters: ClusteredStory[];
+  } | null>(null);
+
+  useEffect(() => {
+    if (baseList.length <= 48 || getCachedClusters(baseList)) {
+      return undefined;
+    }
+    const ctrl = new AbortController();
+    void clusterStoriesAsync(baseList, ctrl.signal, 48).then((clusters) => {
+      if (!ctrl.signal.aborted) {
+        setAsyncClusterState({ source: baseList, clusters });
+      }
+    });
+    return () => ctrl.abort();
+  }, [baseList]);
+
+  const baseClusters = useMemo<ClusteredStory[]>(() => {
+    if (baseList.length <= 48) return clusterStories(baseList);
+    const cached = getCachedClusters(baseList);
+    if (cached) return cached;
+    if (asyncClusterState?.source === baseList) return asyncClusterState.clusters;
+    // Immediate flat fallback for the ~1 frame while chunked clustering finishes.
+    return baseList.map((story) => ({ story, related: [] }));
+  }, [baseList, asyncClusterState]);
 
   const trendingClusters = useMemo(
     () =>
@@ -288,13 +319,18 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     [showBriefingDrawer, baseList, watchlist, baseClusters],
   );
 
-  const watchlistCount = useMemo(
-    () =>
-      watchlist.length
-        ? baseList.filter((story) => matchingKeywords(story, watchlist).length > 0).length
-        : 0,
-    [baseList, watchlist],
-  );
+  // Compute watchlist matches once and reuse for both badge count and watchlistOnly filter.
+  const watchlistHitIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!watchlist.length) return ids;
+    for (const story of baseList) {
+      if (matchingKeywords(story, watchlist).length > 0) {
+        ids.add(story.id);
+      }
+    }
+    return ids;
+  }, [baseList, watchlist]);
+  const watchlistCount = watchlistHitIds.size;
 
   const deskTopics = isSpace ? spaceTopics : topics;
 
@@ -317,7 +353,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     if (!filtered) return baseList;
     const topic = deskTopics[effectiveFilters.topic];
     return baseList.filter((story) => {
-      if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
+      if (watchlistOnly && !watchlistHitIds.has(story.id)) return false;
       if (trendingOnly && !trendingMap.has(story.id)) return false;
       return matches(story, effectiveFilters, topic);
     });
@@ -327,7 +363,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     effectiveFilters,
     baseList,
     watchlistOnly,
-    watchlist,
+    watchlistHitIds,
     trendingOnly,
     trendingMap,
   ]);
@@ -337,7 +373,18 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     if (effectiveFilters.publisher || effectiveFilters.query.trim()) {
       return items.map((story) => ({ story, related: [] as typeof items }));
     }
-    return clusterStories(items);
+    // Reuse precomputed baseClusters in O(N) instead of re-running full clustering on every filter tap.
+    const matchedIds = new Set(items.map((story) => story.id));
+    const filteredClusters: ClusteredStory[] = [];
+    for (const cluster of baseClusters) {
+      const members = [cluster.story, ...cluster.related].filter((story) =>
+        matchedIds.has(story.id),
+      );
+      if (members.length > 0) {
+        filteredClusters.push({ story: members[0], related: members.slice(1) });
+      }
+    }
+    return filteredClusters;
   }, [filtered, baseClusters, items, effectiveFilters.publisher, effectiveFilters.query]);
 
   const pageKey = `${desk}|${JSON.stringify(effectiveFilters)}|${watchlistOnly}|${trendingOnly}`;
@@ -1040,7 +1087,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           <CircleAlert size={13} color={ink.quiet} strokeWidth={1.8} />
           <Text style={[ui.small, { flex: 1 }]}>
             {errors === 1 ? '1 feed unavailable.' : `${errors} feeds unavailable.`}{' '}
-            {active ? 'Other sources still shown.' : 'Pull down to refresh.'}
+            {active ? 'Other sources still shown.' : 'Tap Refresh to retry.'}
           </Text>
         </View>
       )}
@@ -1172,22 +1219,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               styles.list,
               { paddingBottom: Math.max(insets.bottom, 16) + 92 },
             ]}
-            refreshControl={
-              <RefreshControl
-                refreshing={deskPending && deskItems.length > 0}
-                onRefresh={handleForceRefresh}
-                tintColor={ink.accent}
-                colors={[ink.accent]}
-                progressBackgroundColor={ink.panel}
-              />
-            }
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             removeClippedSubviews={Platform.OS === 'android'}
-            initialNumToRender={compactView ? 8 : 4}
-            maxToRenderPerBatch={compactView ? 6 : 3}
+            initialNumToRender={compactView ? 7 : 3}
+            maxToRenderPerBatch={compactView ? 5 : 2}
             updateCellsBatchingPeriod={60}
-            windowSize={5}
+            windowSize={4}
             ItemSeparatorComponent={compactView ? CompactListGap : ListGap}
             ListEmptyComponent={
               deskPending || !deskHydrated ? (

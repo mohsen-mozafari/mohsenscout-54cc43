@@ -36,6 +36,7 @@ import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
 import { recordException } from '@/lib/scout/crash-log';
 import { useNews } from '@/lib/scout/news-store';
+import { startPerfMonitor, stopPerfMonitor } from '@/lib/scout/perf-metrics';
 import { storagePool } from '@/lib/scout/scheduler';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
@@ -129,6 +130,7 @@ export default function RootLayout() {
   }, [fontsLoaded, fontError]);
 
   useEffect(() => {
+    startPerfMonitor();
     const fallbackSplash = setTimeout(() => {
       void SplashScreen.hideAsync();
     }, 600);
@@ -143,6 +145,7 @@ export default function RootLayout() {
         .catch(() => undefined);
     }, 8000);
     return () => {
+      stopPerfMonitor();
       clearTimeout(fallbackSplash);
       clearTimeout(timer);
     };

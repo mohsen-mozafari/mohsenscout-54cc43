@@ -1,7 +1,8 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { decodeHTML } from 'entities';
 import { z } from 'zod';
-import { parseFeedXmlOffThread } from './feed-worker';
+import { hasOffThreadFeedParser, parseFeedOffThread } from './feed-worker';
+import { recordJsTaskDuration, recordParseMetric } from './perf-metrics';
 import type { Source } from './sources';
 import { URL } from './urls';
 
@@ -961,14 +962,18 @@ export function parseFeed(raw: string, source: Source, maxEntries = 120): Story[
 }
 
 const yieldParseFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+const MAX_JS_FALLBACK_LENGTH = 1_500_000;
 
 /**
- * Off-thread + cooperative async feed parser.
+ * End-to-end off-thread + bounded cooperative async feed parser.
  *
- * 1. On Android native, delegates XML parsing to Kotlin's XmlPullParser background thread pool.
- * 2. On Web, delegates XML parsing to a real Web Worker off the main thread.
- * 3. Falls back to cooperative JS parsing with frame yields only when off-thread parsing is
- *    unavailable (e.g. Node tests / iOS without native module) or for malformed XML recovery.
+ * 1. On Android native, delegates raw XML/JSON sanitization, parsing, image extraction,
+ *    and Story mapping completely to Kotlin's ScoutFeedParserModule background thread pool
+ *    with real request-level cancellation and structured JSI return values.
+ * 2. On Web, delegates XML/JSON parsing and mapping to a real Web Worker with cancellation.
+ * 3. Falls back to bounded cooperative JS parsing only when no off-thread engine exists
+ *    (e.g. Node unit tests or iOS without native module). Never runs unbounded multi-MB
+ *    synchronous JS fallback on invalid feeds.
  */
 export async function parseFeedAsync(
   raw: string,
@@ -982,43 +987,61 @@ export async function parseFeedAsync(
   };
 
   checkAborted();
+  const startedAt = Date.now();
+
+  // Primary path: full end-to-end off-thread parsing (no precheck regex or JSON.parse on JS).
+  if (hasOffThreadFeedParser()) {
+    try {
+      const offThread = await parseFeedOffThread(raw, source, maxEntries, signal);
+      checkAborted();
+      if (offThread) {
+        recordParseMetric(offThread.nativeParseMs ?? Date.now() - startedAt, offThread.engine);
+        return offThread.stories;
+      }
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      const msg = err instanceof Error ? err.message : '';
+      // If the native/worker parser explicitly rejected an invalid/HTML feed, do NOT fall back to JS.
+      if (msg === 'Aborted' || msg === 'Invalid feed' || msg === 'Not an RSS or Atom feed') {
+        throw err;
+      }
+      // Otherwise fall through to bounded JS fallback below.
+    }
+  }
+
+  // Bounded JS fallback (Node tests, iOS, or unexpected worker failure).
+  if (raw.length > MAX_JS_FALLBACK_LENGTH) {
+    throw new Error('Invalid feed');
+  }
+
+  const jsStart = Date.now();
   const { trimmed, isJson } = precheckRawFeed(raw);
+  recordJsTaskDuration(Date.now() - jsStart);
+
   if (isJson) {
     await yieldParseFrame();
     checkAborted();
-    return parseJsonFeed(trimmed, source).slice(0, maxEntries);
+    const t0 = Date.now();
+    const stories = parseJsonFeed(trimmed, source).slice(0, maxEntries);
+    const dt = Date.now() - t0;
+    recordJsTaskDuration(dt);
+    recordParseMetric(Date.now() - startedAt, 'js-fallback');
+    return stories;
   }
 
-  // Try real off-thread XML parsing first (Android Kotlin XmlPullParser / Web Worker).
-  try {
-    const offThread = await parseFeedXmlOffThread(trimmed, maxEntries, signal);
-    checkAborted();
-    if (offThread && offThread.foundRoot && offThread.entries.length > 0) {
-      const stories: Story[] = [];
-      const CHUNK_SIZE = 8;
-      for (let i = 0; i < offThread.entries.length; i++) {
-        if (i > 0 && i % CHUNK_SIZE === 0) {
-          await yieldParseFrame();
-          checkAborted();
-        }
-        const mapped = mapFeedEntry(offThread.entries[i], source);
-        if (mapped) stories.push(mapped);
-      }
-      if (stories.length > 0 || source.relevance) {
-        return stories;
-      }
-    }
-  } catch (err) {
-    if (signal?.aborted) throw err;
-    // Malformed XML or native/worker error: fall through to resilient JS parser + loose recovery.
-  }
-
+  const sanitizeStart = Date.now();
   const sanitized = sanitizeXmlFeed(trimmed);
+  recordJsTaskDuration(Date.now() - sanitizeStart);
   await yieldParseFrame();
   checkAborted();
 
+  const parseStart = Date.now();
   const { xml, entries, looseFallback, isValidXml } = parseXmlDocument(sanitized, source);
-  if (looseFallback) return looseFallback.slice(0, maxEntries);
+  recordJsTaskDuration(Date.now() - parseStart);
+  if (looseFallback) {
+    recordParseMetric(Date.now() - startedAt, 'js-fallback');
+    return looseFallback.slice(0, maxEntries);
+  }
 
   const slice = (entries ?? []).slice(0, maxEntries);
   const stories: Story[] = [];
@@ -1035,9 +1058,15 @@ export async function parseFeedAsync(
   if (stories.length === 0 && (!isValidXml || (slice.length > 0 && !source.relevance))) {
     await yieldParseFrame();
     checkAborted();
+    const looseStart = Date.now();
     const loose = parseLooseXmlFeed(xml, source);
-    if (loose.length > 0) return loose.slice(0, maxEntries);
+    recordJsTaskDuration(Date.now() - looseStart);
+    if (loose.length > 0) {
+      recordParseMetric(Date.now() - startedAt, 'js-fallback');
+      return loose.slice(0, maxEntries);
+    }
   }
+  recordParseMetric(Date.now() - startedAt, 'js-fallback');
   return stories;
 }
 const stop = new Set([

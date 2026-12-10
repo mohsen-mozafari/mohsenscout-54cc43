@@ -8,6 +8,7 @@ import {
   type CrashLogEntry,
   type DbPruneResult,
   type DbStorageStats,
+  type DeskSnapshotWriteRow,
   type ResearchSectionKey,
   type SavedStoryEntry,
   type StoredSnapshotRow,
@@ -20,6 +21,7 @@ export type {
   CrashLogEntry,
   DbPruneResult,
   DbStorageStats,
+  DeskSnapshotWriteRow,
   ResearchSectionKey,
   SavedStoryEntry,
   StoredSnapshotRow,
@@ -295,9 +297,18 @@ export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]):
   });
 }
 
-export async function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> {
+export async function upsertDeskSnapshot(
+  row: StoredSnapshotRow | DeskSnapshotWriteRow,
+): Promise<void> {
   const db = await getDb();
-  const stories = parseStoriesFromPayload(row.payload);
+  const stories =
+    'stories' in row
+      ? row.stories.map((story) => ({
+          id: story.id,
+          date: typeof story.date === 'number' ? story.date : null,
+          json: JSON.stringify(story),
+        }))
+      : parseStoriesFromPayload(row.payload);
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
@@ -334,6 +345,103 @@ export async function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> 
       }
     } finally {
       await storyStmt.finalizeAsync();
+    }
+  });
+}
+
+/**
+ * Incremental UPSERT for a small batch of changed sources without deleting/rebuilding
+ * unchanged sources in the desk. Serializes each story once directly (no stringify->parse->stringify).
+ */
+export async function upsertDeskSnapshotsBatch(
+  desk: Desk,
+  changedRows: readonly DeskSnapshotWriteRow[],
+): Promise<void> {
+  if (!changedRows.length) return;
+  const db = await getDb();
+  const preparedRows = changedRows.map((row) => ({
+    row,
+    stories: row.stories.map((story) => ({
+      id: story.id,
+      date: typeof story.date === 'number' ? story.date : null,
+      json: JSON.stringify(story),
+    })),
+  }));
+
+  await db.withTransactionAsync(async () => {
+    const sourceStmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    const deleteStoriesStmt = await db.prepareAsync(
+      'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
+    );
+    const storyStmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    try {
+      for (const { row, stories } of preparedRows) {
+        await sourceStmt.executeAsync([
+          desk,
+          row.source,
+          row.updated,
+          row.latencyMs,
+          row.problem,
+          row.resolvedUrl,
+        ]);
+        await deleteStoriesStmt.executeAsync([desk, row.source]);
+        for (let idx = 0; idx < stories.length; idx++) {
+          const story = stories[idx];
+          await storyStmt.executeAsync([
+            desk,
+            row.source,
+            story.id,
+            story.date,
+            idx,
+            story.json,
+            utf16ByteSize(story.json),
+          ]);
+        }
+      }
+    } finally {
+      await sourceStmt.finalizeAsync();
+      await deleteStoriesStmt.finalizeAsync();
+      await storyStmt.finalizeAsync();
+    }
+  });
+}
+
+/**
+ * Prunes any sources from SQLite that are no longer active/retained for a desk.
+ */
+export async function pruneDeskSourcesNotIn(
+  desk: Desk,
+  keepSources: readonly string[],
+): Promise<void> {
+  const db = await getDb();
+  const keepSet = new Set(keepSources);
+  const existing = await db.getAllAsync<{ source: string }>(
+    'SELECT source FROM feed_sources WHERE desk = ?',
+    [desk],
+  );
+  const toDelete = existing.map((r) => r.source).filter((name) => !keepSet.has(name));
+  if (!toDelete.length) return;
+  await db.withTransactionAsync(async () => {
+    const delStories = await db.prepareAsync(
+      'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
+    );
+    const delSource = await db.prepareAsync(
+      'DELETE FROM feed_sources WHERE desk = ? AND source = ?',
+    );
+    try {
+      for (const source of toDelete) {
+        await delStories.executeAsync([desk, source]);
+        await delSource.executeAsync([desk, source]);
+      }
+    } finally {
+      await delStories.finalizeAsync();
+      await delSource.finalizeAsync();
     }
   });
 }

@@ -11,6 +11,11 @@ import {
   type CrashLogEntry,
 } from '@/lib/scout/crash-log';
 import { storageEngine } from '@/lib/scout/db';
+import {
+  formatRuntimePerformanceReport,
+  getFullRuntimeDiagnostics,
+  type FullRuntimeDiagnostics,
+} from '@/lib/scout/perf-metrics';
 import { ink } from '@/lib/scout/theme';
 
 type DiagnosticsCardProps = {
@@ -31,8 +36,23 @@ function formatTime(ts: number): string {
   }
 }
 
+function formatMs(val: number | null | undefined): string {
+  if (val === null || val === undefined) return '—';
+  return `${val} ms`;
+}
+
+function MetricRow({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.metricRow}>
+      <Text style={styles.metricLabel}>{label}</Text>
+      <Text style={styles.metricValue}>{value}</Text>
+    </View>
+  );
+}
+
 export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   const [logs, setLogs] = useState<CrashLogEntry[]>([]);
+  const [perfDiag, setPerfDiag] = useState<FullRuntimeDiagnostics | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
 
@@ -41,6 +61,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
     try {
       const rows = await getDiagnosticLogs(30);
       setLogs(rows);
+      setPerfDiag(getFullRuntimeDiagnostics());
     } finally {
       setBusy(false);
     }
@@ -50,19 +71,26 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
     if (!expanded) return undefined;
     let active = true;
     void getDiagnosticLogs(30).then((rows) => {
-      if (active) setLogs(rows);
+      if (!active) return;
+      setLogs(rows);
+      setPerfDiag(getFullRuntimeDiagnostics());
     });
+    const timer = setInterval(() => {
+      if (active) setPerfDiag(getFullRuntimeDiagnostics());
+    }, 1500);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [expanded]);
 
   const handleCopy = useCallback(async () => {
     try {
       const rows = await getDiagnosticLogs(50);
-      const report = formatDiagnosticsReport(rows, { engine: storageEngine });
-      await Clipboard.setStringAsync(report);
-      setStatusMessage('Diagnostics report copied to clipboard.');
+      const perfText = formatRuntimePerformanceReport();
+      const baseReport = formatDiagnosticsReport(rows, { engine: storageEngine });
+      await Clipboard.setStringAsync(`${perfText}\n\n${baseReport}`);
+      setStatusMessage('Diagnostics & performance report copied.');
     } catch {
       setStatusMessage('Could not copy diagnostics report.');
     }
@@ -84,7 +112,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
 
   return (
     <AccordionCard
-      heading="Diagnostics & Storage Engine"
+      heading="Diagnostics & Performance"
       icon={<Activity size={17} color={ink.accent} strokeWidth={1.9} />}
       badge={badge}
       tone={logs.length > 0 ? 'amber' : 'live'}
@@ -98,9 +126,51 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
         </Text>
       </View>
 
+      {perfDiag && (
+        <View style={styles.perfCard}>
+          <Text style={styles.perfHeading}>Runtime Performance</Text>
+          <MetricRow
+            label="Event Loop Lag (last / max)"
+            value={`${perfDiag.perf.eventLoopLagMs} ms / ${perfDiag.perf.maxEventLoopLagMs} ms`}
+          />
+          <MetricRow
+            label="Longest JS Task"
+            value={formatMs(perfDiag.perf.longestJsTaskMs)}
+          />
+          <MetricRow
+            label="Feed Parse (avg / last)"
+            value={`${perfDiag.perf.avgParseMs} ms / ${perfDiag.perf.lastParseMs} ms`}
+          />
+          <MetricRow
+            label="Parser Engine (native / worker / JS)"
+            value={`${perfDiag.perf.nativeParseCount} / ${perfDiag.perf.webWorkerParseCount} / ${perfDiag.perf.jsParserFallbacks}`}
+          />
+          <MetricRow
+            label="Scheduler (active / queued / canceled)"
+            value={`${perfDiag.scheduler.totals.active} / ${perfDiag.scheduler.totals.queued} / ${perfDiag.scheduler.totals.canceled}`}
+          />
+          <MetricRow
+            label="Scheduler Queue Wait (max)"
+            value={formatMs(perfDiag.scheduler.totals.maxQueueWaitMs)}
+          />
+          <MetricRow
+            label="SQLite Writes (count / avg / last)"
+            value={`${perfDiag.perf.sqliteWriteCount} / ${perfDiag.perf.avgSqliteWriteMs} ms / ${perfDiag.perf.lastSqliteWriteMs} ms`}
+          />
+          <MetricRow
+            label="Refresh (Space / YT News)"
+            value={`${formatMs(perfDiag.perf.lastRefreshMs.space)} / ${formatMs(perfDiag.perf.lastRefreshMs.youtube)}`}
+          />
+          <MetricRow
+            label="Images (ok / fail / retry / OG)"
+            value={`${perfDiag.images.loaded} / ${perfDiag.images.failed} / ${perfDiag.images.retries} / ${perfDiag.images.ogRecoveries}`}
+          />
+        </View>
+      )}
+
       <Text style={ui.small}>
-        All feeds, crash logs, and diagnostics stay 100% on this device. No external servers are
-        used.
+        All telemetry, feeds, and logs stay on this device. No API keys or personal data are
+        recorded.
       </Text>
 
       {!!statusMessage && <Text style={styles.statusMsg}>{statusMessage}</Text>}
@@ -171,6 +241,38 @@ const styles = StyleSheet.create({
     color: ink.accent,
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  perfCard: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 6,
+  },
+  perfHeading: {
+    color: ink.text,
+    fontSize: 12.5,
+    fontWeight: '700',
+    marginBottom: 2,
+  },
+  metricRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  metricLabel: {
+    color: ink.quiet,
+    fontSize: 11.5,
+    flexShrink: 1,
+  },
+  metricValue: {
+    color: ink.secondary,
+    fontSize: 11.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   statusMsg: {
     color: ink.live,

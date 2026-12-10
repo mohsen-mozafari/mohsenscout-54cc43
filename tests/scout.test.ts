@@ -37,11 +37,13 @@ import {
   preferPhoto,
   recordImageFailure,
   shouldDismissPhoto,
+  validateLoadedPhoto,
 } from '../lib/scout/photo-quality';
 import { PriorityTaskPool, setActiveDesk } from '../lib/scout/scheduler';
 import {
   buildDailyBriefing,
   clusterStories,
+  clusterStoriesAsync,
   computeViewVelocity,
   extractArticleFromHtml,
   formatProjectMarkdown,
@@ -1000,4 +1002,177 @@ void test('Benchmark: parseFeedAsync + clusterStories handles 150-item feed accu
   assert.equal(parsed.length, 150);
   assert.ok(clustered.length > 0);
   assert.ok(elapsedMs < 10_000, `Large feed parse + cluster took too long: ${elapsedMs}ms`);
+});
+
+void test('Scheduler enforces strict maxQueueSize and rejects excess low-priority tasks', async () => {
+  const pool = new PriorityTaskPool({
+    name: 'cap-test',
+    maxConcurrency: 1,
+    maxQueueSize: 2,
+    reserveCriticalSlot: false,
+  });
+  let release!: () => void;
+  const blocker = new Promise<void>((r) => {
+    release = r;
+  });
+
+  const pActive = pool.enqueue(() => blocker, { priority: 'normal' });
+  const pQ1 = pool.enqueue(async () => 'q1', { priority: 'high' });
+  const pQ2 = pool.enqueue(async () => 'q2', { priority: 'high' });
+
+  // Queue is now full with 2 high-priority tasks; adding a low-priority task must reject immediately
+  await assert.rejects(
+    pool.enqueue(async () => 'overflow', { priority: 'low' }),
+    /Queue full/,
+  );
+  assert.equal(pool.getStats().queued, 2);
+  assert.equal(pool.getStats().active, 1);
+
+  release();
+  await Promise.all([pActive, pQ1, pQ2]);
+});
+
+void test('Scheduler deduplication uses ref-counted abort so one consumer aborting does not cancel another', async () => {
+  const pool = new PriorityTaskPool({
+    name: 'dedupe-abort-test',
+    maxConcurrency: 1,
+    maxQueueSize: 8,
+    reserveCriticalSlot: false,
+  });
+  let runs = 0;
+  let taskAborted = false;
+  let releaseTask!: () => void;
+  const gate = new Promise<void>((r) => {
+    releaseTask = r;
+  });
+
+  const ctrlA = new AbortController();
+  const ctrlB = new AbortController();
+
+  const pA = pool.enqueue(
+    async (signal) => {
+      runs += 1;
+      signal.addEventListener('abort', () => {
+        taskAborted = true;
+      });
+      await gate;
+      return 'ok';
+    },
+    { priority: 'normal', dedupeKey: 'shared-url', signal: ctrlA.signal },
+  );
+
+  const pB = pool.enqueue(
+    async () => {
+      runs += 1;
+      return 'should-not-run';
+    },
+    { priority: 'high', dedupeKey: 'shared-url', signal: ctrlB.signal },
+  );
+
+  // Consumer A aborts -> Consumer A rejects, but underlying task keeps running for Consumer B
+  ctrlA.abort();
+  await assert.rejects(pA, /Aborted/);
+  assert.equal(taskAborted, false);
+
+  releaseTask();
+  assert.equal(await pB, 'ok');
+  assert.equal(runs, 1);
+});
+
+void test('Scheduler reserves critical slot so critical tasks never starve behind background jobs', async () => {
+  const pool = new PriorityTaskPool({
+    name: 'critical-slot-test',
+    maxConcurrency: 2,
+    maxQueueSize: 10,
+    reserveCriticalSlot: true,
+  });
+  let releaseBg!: () => void;
+  const bgGate = new Promise<void>((r) => {
+    releaseBg = r;
+  });
+  let bg2Started = false;
+  let criticalDone = false;
+
+  // Non-critical ceiling is concurrency - 1 = 1, so only 1 background task runs at a time
+  const pBg1 = pool.enqueue(() => bgGate, { priority: 'background' });
+  const pBg2 = pool.enqueue(
+    async () => {
+      bg2Started = true;
+      return 'bg2';
+    },
+    { priority: 'background' },
+  );
+
+  // Critical task must execute immediately on the reserved slot while bg1 is still blocked
+  const criticalRes = await pool.enqueue(
+    async () => {
+      criticalDone = true;
+      return 'critical-fast';
+    },
+    { priority: 'critical' },
+  );
+
+  assert.equal(criticalRes, 'critical-fast');
+  assert.equal(criticalDone, true);
+  assert.equal(bg2Started, false);
+
+  releaseBg();
+  await Promise.all([pBg1, pBg2]);
+});
+
+void test('validateLoadedPhoto rejects 120x90 YouTube gray placeholder even as final candidate', () => {
+  const ytMaxres = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/maxresdefault.jpg';
+  const ytHq = 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg';
+
+  const rejectedPlaceholder = validateLoadedPhoto(ytMaxres, 120, 90);
+  assert.equal(rejectedPlaceholder, 'yt_placeholder');
+
+  const acceptedHd = validateLoadedPhoto(ytMaxres, 1280, 720);
+  assert.equal(acceptedHd, null);
+
+  const acceptedHq = validateLoadedPhoto(ytHq, 480, 360);
+  assert.equal(acceptedHq, null);
+
+  const rejectedTiny = validateLoadedPhoto('https://example.test/pixel.png', 16, 16);
+  assert.equal(rejectedTiny, 'tiny_pixel');
+});
+
+void test('clusterStoriesAsync matches synchronous clusterStories output', async () => {
+  const stories = parseFeed(rss, nasa);
+  const syncClusters = clusterStories(stories);
+  const asyncClusters = await clusterStoriesAsync(stories);
+  assert.equal(asyncClusters.length, syncClusters.length);
+  assert.deepEqual(
+    asyncClusters.map((c) => c.story.id),
+    syncClusters.map((c) => c.story.id),
+  );
+});
+
+void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.2 (versionCode 3)', async () => {
+  const newsDeskSrc = await readFile(
+    new URL('../components/scout/NewsDesk.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(!newsDeskSrc.includes('RefreshControl'), 'NewsDesk must not use RefreshControl');
+  assert.ok(!newsDeskSrc.includes('refreshControl='), 'NewsDesk must not wire pull-to-refresh');
+
+  const appConfigSrc = await readFile(new URL('../app.config.ts', import.meta.url), 'utf8');
+  assert.ok(appConfigSrc.includes("'1.0.2'"), 'app.config.ts version must be 1.0.2');
+  assert.ok(appConfigSrc.includes('versionCode: 3'), 'app.config.ts versionCode must be 3');
+  assert.ok(
+    appConfigSrc.includes('me.bilt.mohsenscout.standalone'),
+    'Android package ID must remain unchanged',
+  );
+
+  const parserModuleSrc = await readFile(
+    new URL(
+      '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserModule.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.ok(
+    parserModuleSrc.includes('Function("cancelParse")'),
+    'Native parser module must expose cancelParse API',
+  );
 });

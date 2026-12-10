@@ -10,6 +10,22 @@ export type StoredSnapshotRow = {
   resolvedUrl: string | null;
 };
 
+export type DeskSnapshotStory = {
+  id: string;
+  date?: number | null;
+  [key: string]: unknown;
+};
+
+export type DeskSnapshotWriteRow = {
+  desk: Desk;
+  source: string;
+  stories: readonly DeskSnapshotStory[];
+  updated: number | null;
+  latencyMs: number | null;
+  problem: string | null;
+  resolvedUrl: string | null;
+};
+
 export type CrashLogEntry = {
   id: string;
   level: 'error' | 'warn';

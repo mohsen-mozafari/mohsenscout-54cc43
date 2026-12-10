@@ -25,6 +25,9 @@ import {
   imageProxyFallback,
   isImageRecentlyFailed,
   recordImageFailure,
+  recordImageLoaded,
+  recordImageRetry,
+  validateLoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import {
   computeViewVelocity,
@@ -194,25 +197,18 @@ export const VideoCard = memo(function VideoCard({
               transition={120}
               style={styles.thumbImage}
               onLoad={({ source }) => {
-                const isTinyPixel =
-                  (source.width > 0 && source.width <= 2) ||
-                  (source.height > 0 && source.height <= 2);
-                const isYtPlaceholder =
-                  source.width > 0 &&
-                  source.width <= 120 &&
-                  source.height > 0 &&
-                  source.height <= 90 &&
-                  activeThumbUri.includes('ytimg.com');
-                if (isTinyPixel) {
-                  recordImageFailure(activeThumbUri, 'tiny_pixel');
+                const invalidReason = validateLoadedPhoto(
+                  activeThumbUri,
+                  source.width,
+                  source.height,
+                );
+                if (invalidReason) {
+                  // Always reject tiny pixels and 120x90 YouTube gray placeholders, even on the last candidate.
+                  recordImageFailure(activeThumbUri, invalidReason);
                   setThumbIndex((i) => i + 1);
                   return;
                 }
-                if (isYtPlaceholder && thumbIndex + 1 < cardThumbCandidates.length) {
-                  recordImageFailure(activeThumbUri, 'yt_placeholder');
-                  setThumbIndex((i) => i + 1);
-                  return;
-                }
+                recordImageLoaded();
                 setThumbLoaded(true);
               }}
               onError={() => {
@@ -225,6 +221,7 @@ export const VideoCard = memo(function VideoCard({
               accessibilityRole="button"
               accessibilityLabel="Reload video thumbnail"
               onPress={() => {
+                recordImageRetry();
                 clearImageFailures(cardThumbCandidates);
                 setThumbDeadlineHit(false);
                 setThumbLoaded(false);

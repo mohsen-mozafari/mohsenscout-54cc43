@@ -1,26 +1,43 @@
-export type OffThreadParseResult = {
-  foundRoot: boolean;
-  entries: Record<string, unknown>[];
+import type { Story } from './feed';
+import type { Source } from './sources';
+
+export type OffThreadStoriesResult = {
+  stories: Story[];
   engine: 'android-native' | 'web-worker';
+  format: 'xml' | 'xml-loose' | 'json';
+  nativeParseMs?: number;
 };
 
 /**
- * Pure Web / Node-safe off-thread feed XML parser.
- * - On Web browsers: runs XML tokenization and entry extraction in a real Web Worker
- *   completely off the main thread.
+ * Pure Web / Node-safe off-thread feed parser.
+ * - On Web browsers: runs XML & JSON Feed parsing, sanitization, HTML stripping,
+ *   image scoring, and Story mapping in a real Web Worker with request-level cancellation.
  * - In Node (tests / SSR): returns null so parseFeedAsync uses the deterministic JS parser.
  * - On Android/iOS native: Metro resolves `feed-worker.native.ts` which calls the Kotlin
- *   XmlPullParser background thread pool.
+ *   ScoutFeedParserModule background thread pool.
  */
 const WORKER_SOURCE = `
-function parseAttrs(attrStr) {
-  const out = {};
-  const re = /([^\\s=/'"<>]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/g;
-  let m;
-  while ((m = re.exec(attrStr))) {
-    out['@_' + m[1]] = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] || ''));
-  }
-  return out;
+const cancelledIds = new Set();
+const YT_REL_RE = /\\byoutube\\b|\\byoutubers?\\b|creator economy/i;
+const JUNK_IMG_RE = /(?:s\\.w\\.org\\/images\\/core\\/emoji|feeds\\.feedburner\\.com\\/~|doubleclick\\.net|gravatar\\.com\\/avatar|\\/(?:1x1|pixel|spacer|blank|transparent)\\.(?:gif|png)|\\.svg(?:[?#]|$))/i;
+
+function decodeBasicEntities(s) {
+  if (!s || s.indexOf('&') === -1) return s || '';
+  return s
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => {
+      const cp = parseInt(h, 16);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
+    })
+    .replace(/&#(\\d+);/g, (_, d) => {
+      const cp = parseInt(d, 10);
+      return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
+    })
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&apos;/gi, "'")
+    .replace(/&nbsp;/gi, ' ');
 }
 
 function unwrapCdata(text) {
@@ -28,114 +45,257 @@ function unwrapCdata(text) {
   return text.replace(/<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>/g, '$1').trim();
 }
 
-function extractTagBlocks(block, tagNames) {
-  const out = [];
-  for (const name of tagNames) {
-    const escaped = name.replace(/:/g, '\\\\:');
-    const paired = new RegExp('<' + escaped + '\\\\b([^>]*)>([\\\\s\\\\S]*?)<\\\\/' + escaped + '\\\\s*>', 'gi');
-    let m;
-    while ((m = paired.exec(block))) {
-      out.push({ attrs: parseAttrs(m[1] || ''), text: unwrapCdata(m[2] || '') });
+function plainText(html) {
+  if (!html) return '';
+  return decodeBasicEntities(
+    html
+      .replace(/<(script|style)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, '')
+      .replace(/<!--[\\s\\S]*?-->/g, '')
+      .replace(/<\\/(p|li|div|blockquote|h[1-6]|section|article|tr)\\s*>|<br\\b[^>]*>/gi, '\\n\\n')
+      .replace(/<[^>]+>/g, '')
+  )
+    .replace(/\\r/g, '')
+    .replace(/[^\\S\\n]+/g, ' ')
+    .replace(/ *\\n */g, '\\n')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+}
+
+function httpUrl(value, base, clean) {
+  if (!value || !String(value).trim()) return undefined;
+  try {
+    const u = new URL(String(value).trim(), base);
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname || u.username || u.password) {
+      return undefined;
     }
-    const selfClosing = new RegExp('<' + escaped + '\\\\b([^>]*)\\\\/>', 'gi');
-    while ((m = selfClosing.exec(block))) {
-      out.push({ attrs: parseAttrs(m[1] || ''), text: '' });
+    if (clean) {
+      for (const key of Array.from(u.searchParams.keys())) {
+        if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid)$/i.test(key)) u.searchParams.delete(key);
+      }
     }
+    return u.href;
+  } catch {
+    return undefined;
+  }
+}
+
+function parseDateMs(raw) {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    return raw < 10000000000 ? raw * 1000 : raw;
+  }
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (/^\\d{10,13}$/.test(s)) {
+    const n = Number(s);
+    return s.length <= 10 ? n * 1000 : n;
+  }
+  const d = Date.parse(s);
+  return Number.isFinite(d) ? d : null;
+}
+
+function parseAttrs(attrStr) {
+  const out = {};
+  const re = /([^\\s=/'"<>]+)\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))/g;
+  let m;
+  while ((m = re.exec(attrStr))) {
+    out[m[1].toLowerCase()] = m[2] !== undefined ? m[2] : (m[3] !== undefined ? m[3] : (m[4] || ''));
   }
   return out;
 }
 
-function firstText(block, tagNames) {
-  for (const name of tagNames) {
-    const escaped = name.replace(/:/g, '\\\\:');
-    const re = new RegExp('<' + escaped + '\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/' + escaped + '\\\\s*>', 'i');
+function extractImagesFromHtml(html, base, add) {
+  if (!html) return;
+  const re = /<(img|source)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+  let m;
+  while ((m = re.exec(html))) {
+    const attrs = parseAttrs(m[2] || '');
+    const w = Number(attrs.width) || 0;
+    const h = Number(attrs.height) || 0;
+    if ((w && w <= 2) || (h && h <= 2)) continue;
+    if (m[1].toLowerCase() === 'img') {
+      if (attrs['data-src']) add(attrs['data-src'], 510, w, h);
+      if (attrs['data-lazy-src']) add(attrs['data-lazy-src'], 505, w, h);
+      if (attrs.src) add(attrs.src, 460, w, h);
+    }
+  }
+}
+
+function firstTagText(block, names) {
+  for (const name of names) {
+    const esc = name.replace(/:/g, '\\\\:');
+    const re = new RegExp('<' + esc + '\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/' + esc + '\\\\s*>', 'i');
     const m = block.match(re);
     if (m && m[1]) {
-      const val = unwrapCdata(m[1]);
-      if (val) return val;
+      const v = unwrapCdata(m[1]);
+      if (v) return v;
     }
   }
   return '';
 }
 
-function parseEntryBlock(block) {
-  const obj = {};
-  const title = firstText(block, ['title', 'atom:title', 'dc:title', 'media:title']);
-  if (title) obj.title = title;
+function parseJsonFeedInWorker(id, raw, source, maxEntries) {
+  const parsed = JSON.parse(raw);
+  let items = null;
+  if (Array.isArray(parsed)) items = parsed;
+  else if (parsed && typeof parsed === 'object') {
+    const cand = parsed.items || parsed.entries || parsed.articles || parsed.results || parsed.posts || parsed.stories ||
+      (parsed.feed && (parsed.feed.items || parsed.feed.entries)) ||
+      (parsed.channel && parsed.channel.item) ||
+      (parsed.data && (parsed.data.items || parsed.data.articles));
+    if (Array.isArray(cand)) items = cand;
+  }
+  if (!items) return { ok: false, invalid: true, error: 'Not an RSS or Atom feed' };
+  const stories = [];
+  const limit = Math.min(items.length, maxEntries);
+  for (let i = 0; i < limit; i++) {
+    if (cancelledIds.has(id)) return { ok: false, cancelled: true };
+    const e = items[i];
+    if (!e || typeof e !== 'object') continue;
+    const url = httpUrl(decodeBasicEntities(e.url || e.external_url || e.link || e.canonical_url || e.id || ''), source.site, true);
+    const titleRaw = (e.title && typeof e.title === 'object' ? e.title.rendered : e.title) || e.headline || '';
+    const title = plainText(decodeBasicEntities(String(titleRaw)));
+    if (!url || !title) continue;
+    const sumRaw = (e.summary && typeof e.summary === 'object' ? e.summary.rendered : e.summary) || e.description || e.excerpt || '';
+    const bodyRaw = e.content_html || e.content_text || (e.content && typeof e.content === 'object' ? e.content.rendered : e.content) || e.body || '';
+    const summary = plainText(decodeBasicEntities(String(sumRaw)));
+    const body = plainText(decodeBasicEntities(String(bodyRaw)));
+    if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body)) continue;
+    const cands = new Map();
+    const add = (img, prio, w, h) => {
+      const uri = httpUrl(decodeBasicEntities(img), url, false);
+      if (!uri || JUNK_IMG_RE.test(uri)) return;
+      const res = w && h ? Math.sqrt(w * h) : (w || h || 0) * 0.8;
+      const score = (res || prio) + prio / 1000;
+      if (score > (cands.get(uri) || 0)) cands.set(uri, score);
+    };
+    for (const rawImg of [e.image, e.banner_image, e.image_url, e.jetpack_featured_media_url, e.thumbnail, e.thumbnail_url, e.image && e.image.url]) {
+      if (typeof rawImg === 'string') add(rawImg, 640, 0, 0);
+    }
+    extractImagesFromHtml(String(bodyRaw) + '\\n' + String(sumRaw), url, add);
+    const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
+    const date = parseDateMs(e.date_published || e.published_at || e.published || e.pubDate || e.date || e.updated || e.modified);
+    stories.push({
+      id: url,
+      title,
+      summary: summary || (body.split(/\\n+/)[0] || ''),
+      body,
+      date,
+      image: ranked[0],
+      imageAlternatives: ranked.length > 1 ? ranked.slice(1) : undefined,
+      source: source.name,
+      official: source.official,
+      url,
+      publisher: source.site,
+    });
+  }
+  return { ok: true, format: 'json', stories };
+}
 
-  const desc = firstText(block, ['description', 'summary', 'atom:summary', 'subtitle', 'dc:description', 'itunes:summary', 'media:description']);
-  if (desc) obj.description = desc;
-
-  const body = firstText(block, ['content:encoded', 'content', 'atom:content']);
-  if (body) obj['content:encoded'] = body;
-
-  const pubDate = firstText(block, ['pubDate', 'published', 'atom:published', 'dc:date', 'updated', 'atom:updated', 'dcterms:created', 'date']);
-  if (pubDate) obj.pubDate = pubDate;
-
-  const guid = firstText(block, ['guid', 'id']);
-  if (guid) obj.guid = guid;
-
-  const ytVideoId = firstText(block, ['yt:videoId']);
-  if (ytVideoId) obj['yt:videoId'] = ytVideoId;
-
-  const origLink = firstText(block, ['feedburner:origLink']);
-  if (origLink) obj['feedburner:origLink'] = origLink;
-
-  const links = extractTagBlocks(block, ['link', 'atom:link']).map((x) => {
-    const o = Object.assign({}, x.attrs);
-    if (x.text) o['#text'] = x.text;
-    return o;
-  });
-  if (links.length) obj.link = links;
-
-  const enclosures = extractTagBlocks(block, ['enclosure']).map((x) => x.attrs);
-  if (enclosures.length) obj.enclosure = enclosures;
-
-  const mediaContents = extractTagBlocks(block, ['media:content']).map((x) => x.attrs);
-  if (mediaContents.length) obj['media:content'] = mediaContents;
-
-  const mediaThumbs = extractTagBlocks(block, ['media:thumbnail']).map((x) => x.attrs);
-  if (mediaThumbs.length) obj['media:thumbnail'] = mediaThumbs;
-
-  const credits = extractTagBlocks(block, ['media:credit']).map((x) => x.text).filter(Boolean);
-  if (credits.length) obj['media:credit'] = credits;
-
-  const categories = extractTagBlocks(block, ['category', 'dc:subject']).map((x) => {
-    const o = Object.assign({}, x.attrs);
-    if (x.text) o['#text'] = x.text;
-    return o;
-  });
-  if (categories.length) obj.category = categories;
-
-  const itunesImages = extractTagBlocks(block, ['itunes:image']).map((x) => x.attrs);
-  if (itunesImages.length) obj['itunes:image'] = itunesImages[0];
-
-  return obj;
+function parseXmlFeedInWorker(id, raw, source, maxEntries) {
+  const withoutCdata = raw.replace(/<!\\[CDATA\\[[\\s\\S]*?\\]\\]>/g, '');
+  if (/<!ENTITY/i.test(withoutCdata) || /<!DOCTYPE[^>]*\\[/i.test(withoutCdata)) {
+    return { ok: false, invalid: true, error: 'Invalid feed' };
+  }
+  if (/^(?:<!DOCTYPE\\s+html\\b|<html\\b)/i.test(raw) && !/<(?:rss|feed|atom:feed|rdf:rdf|channel)\\b/i.test(raw)) {
+    return { ok: false, invalid: true, error: 'Invalid feed' };
+  }
+  if (!/<(?:rss|rss:rss|feed|atom:feed|rdf:rdf|channel)\\b/i.test(raw)) {
+    return { ok: false, invalid: true, error: 'Not an RSS or Atom feed' };
+  }
+  const stories = [];
+  const blockRe = /<(item|entry|atom:entry|rss:item)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi;
+  let m;
+  let seen = 0;
+  while ((m = blockRe.exec(raw)) && seen < maxEntries) {
+    if (cancelledIds.has(id)) return { ok: false, cancelled: true };
+    seen++;
+    const block = m[2] || '';
+    const title = plainText(decodeBasicEntities(firstTagText(block, ['title', 'atom:title', 'dc:title', 'media:title'])));
+    const hrefMatch =
+      block.match(/<(?:atom:)?link\\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i) ||
+      block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["']/i) ||
+      block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["']/i);
+    const linkText = firstTagText(block, ['link', 'feedburner:origLink', 'guid', 'id']);
+    const ytId = firstTagText(block, ['yt:videoId']);
+    const rawUrl = (hrefMatch && hrefMatch[1]) || linkText || (ytId ? 'https://www.youtube.com/watch?v=' + ytId : '');
+    const url = httpUrl(decodeBasicEntities(rawUrl), source.site, true);
+    if (!url || !title) continue;
+    const sumHtml = decodeBasicEntities(firstTagText(block, ['description', 'summary', 'atom:summary', 'subtitle', 'dc:description', 'itunes:summary', 'media:description']));
+    const bodyHtml = decodeBasicEntities(firstTagText(block, ['content:encoded', 'content', 'atom:content']));
+    const summary = plainText(sumHtml);
+    const body = plainText(bodyHtml);
+    if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body)) continue;
+    const cands = new Map();
+    const add = (img, prio, w, h) => {
+      const uri = httpUrl(decodeBasicEntities(img), url, false);
+      if (!uri || JUNK_IMG_RE.test(uri)) return;
+      const res = w && h ? Math.sqrt(w * h) : (w || h || 0) * 0.8;
+      const score = (res || prio) + prio / 1000;
+      if (score > (cands.get(uri) || 0)) cands.set(uri, score);
+    };
+    const mediaRe = /<(?:media:content|media:thumbnail|enclosure|itunes:image)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+    let mm;
+    while ((mm = mediaRe.exec(block))) {
+      const attrs = parseAttrs(mm[1] || '');
+      const u = attrs.url || attrs.href;
+      if (u) add(u, 600, Number(attrs.width) || 0, Number(attrs.height) || 0);
+    }
+    extractImagesFromHtml(bodyHtml + '\\n' + sumHtml, url, add);
+    const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
+    const dateRaw = firstTagText(block, ['pubDate', 'published', 'atom:published', 'dc:date', 'updated', 'atom:updated', 'dcterms:created', 'date']);
+    const credit = plainText(decodeBasicEntities(firstTagText(block, ['media:credit']))) || undefined;
+    stories.push({
+      id: url,
+      title,
+      summary: summary || (body.split(/\\n+/)[0] || ''),
+      body,
+      date: parseDateMs(dateRaw),
+      image: ranked[0],
+      imageAlternatives: ranked.length > 1 ? ranked.slice(1) : undefined,
+      credit,
+      source: source.name,
+      official: source.official,
+      url,
+      publisher: source.site,
+    });
+  }
+  return { ok: true, format: 'xml', stories };
 }
 
 self.onmessage = function (event) {
-  const { id, rawXml, maxEntries } = event.data;
+  const msg = event.data;
+  if (!msg) return;
+  if (msg.type === 'cancel') {
+    cancelledIds.add(msg.id);
+    return;
+  }
+  const { id, raw, source, maxEntries } = msg;
+  if (cancelledIds.delete(id)) {
+    self.postMessage({ id, ok: false, cancelled: true });
+    return;
+  }
+  const t0 = Date.now();
   try {
-    const hasRoot = /<(?:rss|feed|atom:feed|rdf:rdf|channel)\\b/i.test(rawXml);
-    if (!hasRoot) {
-      self.postMessage({ id, ok: false, error: 'Not an RSS or Atom feed' });
+    const trimmed = String(raw || '').replace(/^\\uFEFF/, '').trim();
+    if (!trimmed || trimmed.length > 5000000) {
+      self.postMessage({ id, ok: false, invalid: true, error: 'Invalid feed' });
       return;
     }
-    const entries = [];
-    const blockRe = /<(item|entry)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi;
-    let m;
-    while ((m = blockRe.exec(rawXml)) && entries.length < maxEntries) {
-      entries.push(parseEntryBlock(m[2] || ''));
-    }
-    self.postMessage({ id, ok: true, foundRoot: true, entries });
+    const res = (trimmed.startsWith('{') || trimmed.startsWith('['))
+      ? parseJsonFeedInWorker(id, trimmed, source, maxEntries)
+      : parseXmlFeedInWorker(id, trimmed, source, maxEntries);
+    cancelledIds.delete(id);
+    self.postMessage(Object.assign({ id, nativeParseMs: Date.now() - t0 }, res));
   } catch (err) {
+    cancelledIds.delete(id);
     self.postMessage({ id, ok: false, error: String(err && err.message ? err.message : err) });
   }
 };
 `;
 
 type PendingWorkerRequest = {
-  resolve: (value: OffThreadParseResult | null) => void;
+  resolve: (value: OffThreadStoriesResult | null) => void;
   reject: (err: unknown) => void;
 };
 
@@ -167,19 +327,28 @@ function getWebWorker(): Worker | null {
         event: MessageEvent<{
           id: number;
           ok: boolean;
-          foundRoot?: boolean;
-          entries?: Record<string, unknown>[];
+          cancelled?: boolean;
+          invalid?: boolean;
+          error?: string;
+          format?: 'xml' | 'xml-loose' | 'json';
+          nativeParseMs?: number;
+          stories?: Story[];
         }>,
       ) => {
         const data = event.data;
         const req = pendingRequests.get(data.id);
         if (!req) return;
         pendingRequests.delete(data.id);
-        if (data.ok && data.foundRoot && Array.isArray(data.entries)) {
+        if (data.cancelled) {
+          req.reject(new Error('Aborted'));
+        } else if (data.invalid) {
+          req.reject(new Error(data.error || 'Invalid feed'));
+        } else if (data.ok && Array.isArray(data.stories)) {
           req.resolve({
-            foundRoot: true,
-            entries: data.entries,
+            stories: data.stories,
             engine: 'web-worker',
+            format: data.format ?? 'xml',
+            nativeParseMs: data.nativeParseMs,
           });
         } else {
           req.resolve(null);
@@ -207,18 +376,24 @@ export function hasOffThreadFeedParser(): boolean {
   return getWebWorker() !== null;
 }
 
-export async function parseFeedXmlOffThread(
-  rawXml: string,
+export async function parseFeedOffThread(
+  raw: string,
+  source: Source,
   maxEntries: number,
   signal?: AbortSignal,
-): Promise<OffThreadParseResult | null> {
+): Promise<OffThreadStoriesResult | null> {
   if (signal?.aborted) throw new Error('Aborted');
   const worker = getWebWorker();
   if (!worker) return null;
 
-  return new Promise<OffThreadParseResult | null>((resolve, reject) => {
+  return new Promise<OffThreadStoriesResult | null>((resolve, reject) => {
     const id = requestCounter++;
     const onAbort = () => {
+      try {
+        worker.postMessage({ type: 'cancel', id });
+      } catch {
+        // ignore
+      }
       if (pendingRequests.delete(id)) {
         reject(new Error('Aborted'));
       }
@@ -234,6 +409,17 @@ export async function parseFeedXmlOffThread(
         reject(err);
       },
     });
-    worker.postMessage({ id, rawXml, maxEntries }, []);
+    worker.postMessage({
+      type: 'parse',
+      id,
+      raw,
+      source: {
+        name: source.name,
+        site: source.site,
+        official: source.official,
+        relevance: Boolean(source.relevance),
+      },
+      maxEntries,
+    });
   });
 }

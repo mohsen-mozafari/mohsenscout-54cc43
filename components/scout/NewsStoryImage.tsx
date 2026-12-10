@@ -13,9 +13,8 @@ import Animated, {
 } from 'react-native-reanimated';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { httpUrl } from '@/lib/scout/feed';
-import { recoverArticleImages } from '@/lib/scout/image-recovery';
+import { clearRecoveryCache, recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
-  cardPhotoCandidatesWithProxy,
   clearImageFailures,
   dedupeGalleryUris,
   expandHighResCandidates,
@@ -23,6 +22,11 @@ import {
   nativeImageHeadersFor,
   photoIdentityKey,
   recordImageFailure,
+  recordImageLoaded,
+  recordImageOgRecovery,
+  recordImageRetry,
+  splitCardPhotoStages,
+  validateLoadedPhoto,
   type ImageFailureReason,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
@@ -31,10 +35,27 @@ import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
 
 const MAX_CARD_ATTEMPTS = 8;
-const ATTEMPT_TIMEOUT_MS = 5_500;
-const RETRY_TIMEOUT_MS = 7_500;
-const OVERALL_DEADLINE_MS = 16_000;
-const RETRY_OVERALL_DEADLINE_MS = 22_000;
+
+// Dedicated per-stage time budgets so direct CDN timeouts NEVER starve proxy or OG recovery.
+const DIRECT_STAGE_BUDGET_MS = 6_500;
+const DIRECT_STAGE_RETRY_BUDGET_MS = 9_000;
+const DIRECT_ATTEMPT_TIMEOUT_MS = 3_800;
+const DIRECT_RETRY_TIMEOUT_MS = 5_500;
+
+const PROXY_STAGE_BUDGET_MS = 5_500;
+const PROXY_STAGE_RETRY_BUDGET_MS = 8_000;
+const PROXY_ATTEMPT_TIMEOUT_MS = 4_000;
+const PROXY_RETRY_TIMEOUT_MS = 6_000;
+
+const OG_FETCH_BUDGET_MS = 6_000;
+const OG_LOAD_BUDGET_MS = 6_000;
+const OG_ATTEMPT_TIMEOUT_MS = 4_500;
+
+const OVERALL_CEILING_MS = 22_000;
+const RETRY_OVERALL_CEILING_MS = 28_000;
+
+type ImageStage = 'direct' | 'proxy' | 'og_fetch' | 'og_load' | 'failed';
+
 const preferredImages = new Map<string, string>();
 
 export const NewsStoryImage = memo(function NewsStoryImage({
@@ -93,8 +114,7 @@ function DarkPulsePlaceholder() {
   );
 }
 
-function buildCandidates(originals: string[], key: string, attempt: number): string[] {
-  const urls = cardPhotoCandidatesWithProxy(originals, attempt, MAX_CARD_ATTEMPTS);
+function filterHealthyFirst(urls: string[], key: string, attempt: number): string[] {
   const preferred = attempt === 0 ? preferredImages.get(key) : undefined;
   const ordered =
     preferred && urls.includes(preferred)
@@ -120,25 +140,197 @@ function Photo({
 }) {
   const key = originals[0];
   const [attempt, setAttempt] = useState(0);
-  const [extraOriginals, setExtraOriginals] = useState<string[]>([]);
-  const [recovering, setRecovering] = useState(false);
-  const [deadlineExceeded, setDeadlineExceeded] = useState(false);
-  const [state, setState] = useState<{ index: number; loaded?: LoadedPhoto }>({ index: 0 });
+  const [stage, setStage] = useState<ImageStage>('direct');
+  const [index, setIndex] = useState(0);
+  const [loaded, setLoaded] = useState<LoadedPhoto | undefined>(undefined);
+  const [ogCandidates, setOgCandidates] = useState<string[]>([]);
   const [viewerOpen, setViewerOpen] = useState(false);
-  const recoveryAttemptedRef = useRef(false);
   const failureReasonsRef = useRef<ImageFailureReason[]>([]);
 
+  const stages = useMemo(() => {
+    const split = splitCardPhotoStages(originals, attempt, MAX_CARD_ATTEMPTS);
+    return {
+      direct: filterHealthyFirst(split.direct, key, attempt),
+      proxy: filterHealthyFirst(split.proxy, key, attempt),
+    };
+  }, [originals, key, attempt]);
+
   const allOriginals = useMemo(
-    () => (extraOriginals.length ? [...new Set([...originals, ...extraOriginals])] : originals),
-    [originals, extraOriginals],
-  );
-  const candidates = useMemo(
-    () => buildCandidates(allOriginals, key, attempt),
-    [allOriginals, key, attempt],
+    () => (ogCandidates.length ? [...new Set([...originals, ...ogCandidates])] : originals),
+    [originals, ogCandidates],
   );
 
-  const { index, loaded } = state;
-  const uri = deadlineExceeded ? undefined : candidates[index];
+  const stageList =
+    stage === 'direct'
+      ? stages.direct
+      : stage === 'proxy'
+        ? stages.proxy
+        : stage === 'og_load'
+          ? ogCandidates
+          : [];
+
+  const uri = stage === 'failed' || stage === 'og_fetch' ? undefined : stageList[index];
+
+  const advanceStage = useCallback(
+    (from: ImageStage) => {
+      if (from === 'direct') {
+        if (stages.proxy.length > 0) {
+          setStage('proxy');
+          setIndex(0);
+          return;
+        }
+        if (articleUrl) {
+          setStage('og_fetch');
+          setIndex(0);
+          return;
+        }
+        setStage('failed');
+        return;
+      }
+      if (from === 'proxy') {
+        if (articleUrl) {
+          setStage('og_fetch');
+          setIndex(0);
+          return;
+        }
+        setStage('failed');
+        return;
+      }
+      setStage('failed');
+    },
+    [articleUrl, stages.proxy.length],
+  );
+
+  // If the current stage runs out of candidates, advance asynchronously to the next stage.
+  useEffect(() => {
+    if (loaded || stage === 'failed' || stage === 'og_fetch') return undefined;
+    if (index < stageList.length) return undefined;
+    const timer = setTimeout(() => {
+      advanceStage(stage);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [advanceStage, index, loaded, stage, stageList.length]);
+
+  // Dedicated per-stage budget so a slow direct CDN never kills Proxy or OG recovery.
+  useEffect(() => {
+    if (loaded || stage === 'failed' || stage === 'og_fetch') return undefined;
+    const budgetMs =
+      stage === 'direct'
+        ? attempt > 0
+          ? DIRECT_STAGE_RETRY_BUDGET_MS
+          : DIRECT_STAGE_BUDGET_MS
+        : stage === 'proxy'
+          ? attempt > 0
+            ? PROXY_STAGE_RETRY_BUDGET_MS
+            : PROXY_STAGE_BUDGET_MS
+          : OG_LOAD_BUDGET_MS;
+    const timer = setTimeout(() => {
+      failureReasonsRef.current.push('deadline_exceeded');
+      advanceStage(stage);
+    }, budgetMs);
+    return () => clearTimeout(timer);
+  }, [advanceStage, attempt, loaded, stage]);
+
+  // Hard overall ceiling across all 3 stages so no card can ever spin forever.
+  useEffect(() => {
+    if (loaded || stage === 'failed') return undefined;
+    const ceilingMs = attempt > 0 ? RETRY_OVERALL_CEILING_MS : OVERALL_CEILING_MS;
+    const timer = setTimeout(() => {
+      failureReasonsRef.current.push('deadline_exceeded');
+      setStage('failed');
+      recordDiagnostic(
+        'image',
+        `Image overall ceiling hit (${ceilingMs}ms, reasons=${failureReasonsRef.current.join(',')}): ${key}`,
+        { level: 'warn' },
+      );
+    }, ceilingMs);
+    return () => clearTimeout(timer);
+  }, [attempt, key, loaded, stage]);
+
+  // Stage 3: Automatic article OG-image recovery with dedicated budget & abort on unmount.
+  useEffect(() => {
+    if (loaded || stage !== 'og_fetch') return undefined;
+    if (!articleUrl) {
+      const failTimer = setTimeout(() => setStage('failed'), 0);
+      return () => clearTimeout(failTimer);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), OG_FETCH_BUDGET_MS);
+    void recoverArticleImages(articleUrl, attempt > 0, controller.signal)
+      .then((found) => {
+        if (controller.signal.aborted) return;
+        const fresh = found.filter((u) => !originals.includes(u));
+        if (fresh.length > 0) {
+          recordImageOgRecovery();
+          const splitOg = splitCardPhotoStages(fresh, attempt, 4);
+          const merged = [...splitOg.direct, ...splitOg.proxy];
+          setOgCandidates(merged);
+          setIndex(0);
+          setStage('og_load');
+        } else {
+          setStage('failed');
+          recordDiagnostic(
+            'image',
+            `Image unavailable after direct+proxy+OG (${failureReasonsRef.current.join(',') || 'exhausted'}): ${key}`,
+            { level: 'warn' },
+          );
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setStage('failed');
+      })
+      .finally(() => {
+        clearTimeout(timer);
+      });
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [articleUrl, attempt, key, loaded, originals, stage]);
+
+  // Per-candidate load timeout.
+  useEffect(() => {
+    if (loaded || !uri) return undefined;
+    const timeoutMs =
+      stage === 'direct'
+        ? attempt > 0
+          ? DIRECT_RETRY_TIMEOUT_MS
+          : DIRECT_ATTEMPT_TIMEOUT_MS
+        : stage === 'proxy'
+          ? attempt > 0
+            ? PROXY_RETRY_TIMEOUT_MS
+            : PROXY_ATTEMPT_TIMEOUT_MS
+          : OG_ATTEMPT_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      recordImageFailure(uri, 'timeout');
+      failureReasonsRef.current.push('timeout');
+      setIndex((current) => current + 1);
+    }, timeoutMs);
+    return () => clearTimeout(timer);
+  }, [attempt, loaded, stage, uri]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    preferredImages.delete(key);
+    preferredImages.set(key, loaded.uri);
+    if (preferredImages.size > 350) {
+      const oldest = preferredImages.keys().next().value;
+      if (oldest) preferredImages.delete(oldest);
+    }
+  }, [key, loaded]);
+
+  const handleManualRetry = useCallback(() => {
+    recordImageRetry();
+    preferredImages.delete(key);
+    clearImageFailures([...stages.direct, ...stages.proxy, ...ogCandidates]);
+    if (articleUrl) clearRecoveryCache(articleUrl);
+    failureReasonsRef.current = [];
+    setLoaded(undefined);
+    setOgCandidates([]);
+    setStage('direct');
+    setIndex(0);
+    setAttempt((a) => a + 1);
+  }, [articleUrl, key, ogCandidates, stages.direct, stages.proxy]);
 
   const naturalRatio = loaded ? loaded.width / Math.max(1, loaded.height) : null;
   const isVeryTallOrTiny = Boolean(
@@ -160,108 +352,20 @@ function Photo({
       ? ({ top: '47%', left: '50%' } as const)
       : 'center';
 
-  // Hard overall deadline per image attempt so no card ever remains stuck in Loading indefinitely.
-  useEffect(() => {
-    if (loaded || deadlineExceeded) return undefined;
-    const overallMs = attempt > 0 ? RETRY_OVERALL_DEADLINE_MS : OVERALL_DEADLINE_MS;
-    const timer = setTimeout(() => {
-      failureReasonsRef.current.push('deadline_exceeded');
-      setDeadlineExceeded(true);
-      setRecovering(false);
-      recordDiagnostic(
-        'image',
-        `Image deadline exceeded (${overallMs}ms, reasons=${failureReasonsRef.current.join(',')}): ${key}`,
-        { level: 'warn' },
-      );
-    }, overallMs);
-    return () => clearTimeout(timer);
-  }, [attempt, deadlineExceeded, key, loaded]);
-
-  // Automatic article OG-image recovery when RSS candidates are all exhausted.
-  useEffect(() => {
-    if (loaded || uri || recovering || deadlineExceeded) return undefined;
-    if (articleUrl && !recoveryAttemptedRef.current) {
-      recoveryAttemptedRef.current = true;
-      setRecovering(true);
-      const controller = new AbortController();
-      void recoverArticleImages(articleUrl, attempt > 0, controller.signal)
-        .then((found) => {
-          if (controller.signal.aborted) return;
-          const fresh = found.filter((u) => !allOriginals.includes(u));
-          if (fresh.length > 0) {
-            setExtraOriginals((prev) => [...new Set([...prev, ...fresh])]);
-          } else {
-            recordDiagnostic(
-              'image',
-              `Image unavailable after ${candidates.length} attempts (${failureReasonsRef.current.join(',') || 'exhausted'}): ${key}`,
-              { level: 'warn' },
-            );
-          }
-        })
-        .finally(() => {
-          if (!controller.signal.aborted) setRecovering(false);
-        });
-      return () => {
-        controller.abort();
-      };
-    }
-
-    recordDiagnostic(
-      'image',
-      `Image unavailable after ${candidates.length} attempts (${failureReasonsRef.current.join(',') || 'exhausted'}): ${key}`,
-      { level: 'warn' },
+  if (stage === 'og_fetch') {
+    return (
+      <View
+        style={[
+          compact ? styles.compactPreview : styles.preview,
+          !compact && { aspectRatio: featured ? 16 / 10 : 16 / 9 },
+        ]}
+      >
+        <DarkPulsePlaceholder />
+      </View>
     );
-    return undefined;
-  }, [allOriginals, articleUrl, attempt, candidates.length, deadlineExceeded, key, loaded, recovering, uri]);
+  }
 
-  // Per-candidate load timeout (longer on manual retry so slow connections can finish).
-  useEffect(() => {
-    if (loaded || !uri) return undefined;
-    const timeoutMs = attempt > 0 ? RETRY_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS;
-    const timer = setTimeout(() => {
-      recordImageFailure(uri, 'timeout');
-      failureReasonsRef.current.push('timeout');
-      setState((current) =>
-        current.index === index && !current.loaded ? { index: index + 1 } : current,
-      );
-    }, timeoutMs);
-    return () => clearTimeout(timer);
-  }, [attempt, index, loaded, uri]);
-
-  useEffect(() => {
-    if (!loaded) return;
-    preferredImages.delete(key);
-    preferredImages.set(key, loaded.uri);
-    if (preferredImages.size > 350) {
-      const oldest = preferredImages.keys().next().value;
-      if (oldest) preferredImages.delete(oldest);
-    }
-  }, [key, loaded]);
-
-  const handleManualRetry = useCallback(() => {
-    preferredImages.delete(key);
-    clearImageFailures(candidates);
-    failureReasonsRef.current = [];
-    recoveryAttemptedRef.current = false;
-    setDeadlineExceeded(false);
-    setRecovering(false);
-    setAttempt((a) => a + 1);
-    setState({ index: 0 });
-  }, [candidates, key]);
-
-  if (!uri) {
-    if (recovering) {
-      return (
-        <View
-          style={[
-            compact ? styles.compactPreview : styles.preview,
-            !compact && { aspectRatio: featured ? 16 / 10 : 16 / 9 },
-          ]}
-        >
-          <DarkPulsePlaceholder />
-        </View>
-      );
-    }
+  if (stage === 'failed' || !uri) {
     if (compact) {
       return (
         <PressableFeedback
@@ -284,9 +388,9 @@ function Photo({
   }
 
   const nextImage = (reason: ImageFailureReason) => {
-    if (uri) recordImageFailure(uri, reason);
+    recordImageFailure(uri, reason);
     failureReasonsRef.current.push(reason);
-    setState((current) => (current.index === index ? { index: index + 1 } : current));
+    setIndex((current) => current + 1);
   };
 
   const viewer =
@@ -323,7 +427,7 @@ function Photo({
         style={[compact ? styles.compactPreview : styles.preview, !compact && { aspectRatio }]}
       >
         <Image
-          key={`${attempt}:${index}:${uri}`}
+          key={`${attempt}:${stage}:${index}:${uri}`}
           source={source}
           recyclingKey={`${attempt}:${uri}`}
           cachePolicy={attempt > 0 ? 'none' : 'memory-disk'}
@@ -334,35 +438,20 @@ function Photo({
           style={styles.image}
           onLoad={({ source: imgSource }) => {
             const { width, height: imageHeight } = imgSource;
-            const isTinyPixel =
-              (width > 0 && width <= 2) || (imageHeight > 0 && imageHeight <= 2);
-            const isYtPlaceholder =
-              width > 0 &&
-              width <= 120 &&
-              imageHeight > 0 &&
-              imageHeight <= 90 &&
-              uri.includes('ytimg.com');
-            if (isTinyPixel) {
-              nextImage('tiny_pixel');
+            const invalidReason = validateLoadedPhoto(uri, width, imageHeight);
+            if (invalidReason) {
+              // Unconditionally reject tiny tracking pixels and 120x90 YouTube gray placeholders,
+              // even on the final candidate, so OG recovery or Retry is shown cleanly.
+              nextImage(invalidReason);
               return;
             }
-            if (isYtPlaceholder && index + 1 < candidates.length) {
-              nextImage('yt_placeholder');
-              return;
-            }
-            setState((current) =>
-              current.index === index
-                ? {
-                    index,
-                    loaded: {
-                      uri,
-                      width: width || 1280,
-                      height: imageHeight || 720,
-                      mimeType: imgSource.mediaType ?? undefined,
-                    },
-                  }
-                : current,
-            );
+            recordImageLoaded();
+            setLoaded({
+              uri,
+              width: width || 1280,
+              height: imageHeight || 720,
+              mimeType: imgSource.mediaType ?? undefined,
+            });
           }}
           onError={() => nextImage('network_error')}
         />

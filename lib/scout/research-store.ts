@@ -394,7 +394,7 @@ function flushDirtySections(getState: () => ResearchStore) {
   persistQueue = persistQueue
     .then(() =>
       storagePool.enqueue(() => writeResearchSections(payload), {
-        priority: 'high',
+        priority: 'critical',
       }),
     )
     .catch(() => undefined);
