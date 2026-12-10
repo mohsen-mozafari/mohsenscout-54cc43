@@ -1516,3 +1516,7 @@ void test('resolved photo cache remembers loaded images across scroll remounts a
   evictResolvedPhoto(key);
   assert.equal(getResolvedPhoto(key), undefined);
 });
+
+// Run 1.0.4 residual-defect regression suite as part of `npm test`.
+// oxlint-disable-next-line eslint-plugin-import/no-unassigned-import
+import './residual-1.0.4.test';

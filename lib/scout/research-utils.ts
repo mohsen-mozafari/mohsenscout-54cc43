@@ -63,11 +63,15 @@ export type QuotaBuckets = {
   directLookups: number;
   keyTests: number;
   paginationRequests: number;
+  uncertainRequests: number;
 };
 
 export type QuotaTracker = {
   date: string;
+  /** General YouTube Data API v3 units consumed today (default 10,000 units/day). */
   used: number;
+  /** Independent Search Queries calls consumed today (default 100 calls/day). */
+  searchCalls?: number;
   buckets?: QuotaBuckets;
 };
 
@@ -78,12 +82,42 @@ export function emptyQuotaBuckets(): QuotaBuckets {
     directLookups: 0,
     keyTests: 0,
     paginationRequests: 0,
+    uncertainRequests: 0,
   };
 }
 
 export type ThemeMode = 'cosmic' | 'obsidian';
 
+/** Google's default daily allocation for general YouTube Data API v3 units (videos.list, etc.). */
 export const DAILY_YOUTUBE_QUOTA_LIMIT = 10_000;
+/** Google's default daily allocation for YouTube Data API v3 Search Queries (search.list). */
+export const DAILY_YOUTUBE_SEARCH_LIMIT = 100;
+
+/**
+ * Builds a deterministic normalized identity key for a saved YouTube search across
+ * every meaningful filter option so distinct searches never collide or overwrite each other.
+ */
+export function savedSearchKey(query: string, options: Options): string {
+  return [
+    query.trim().toLowerCase(),
+    options.order,
+    options.duration,
+    String(options.days),
+    String(options.count),
+    options.definition ?? 'any',
+    options.caption ?? 'any',
+    options.eventType ?? 'any',
+    options.language ?? '',
+    options.regionCode ?? '',
+  ].join('|');
+}
+
+export function isSameSavedSearch(
+  a: { query: string; options: Options },
+  b: { query: string; options: Options },
+): boolean {
+  return savedSearchKey(a.query, a.options) === savedSearchKey(b.query, b.options);
+}
 
 export const DEFAULT_GLOSSARY: GlossaryEntry[] = [
   { id: 'exoplanet', source: 'Exoplanet', target: 'سیاره فراخورشیدی' },

@@ -11,6 +11,15 @@ import {
 } from './db';
 import { recordDiagnostic } from './crash-log';
 import { storySchema, type Story } from './feed';
+import {
+  getRestoreEpoch,
+  getSavedStoreAdapter,
+  isRestoreInProgress,
+  registerResearchRestoreHooks,
+  runExclusiveLibraryRestore,
+  waitForRestoreBarrier,
+} from './library-barrier';
+import { recordStorageRetry, recordStorageWriteError } from './perf-metrics';
 import { storagePool } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
@@ -19,6 +28,8 @@ import {
   DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
   emptyQuotaBuckets,
+  isSameSavedSearch,
+  savedSearchKey,
   todayKey,
   type GlossaryEntry,
   type ItemAnnotation,
@@ -31,6 +42,7 @@ import {
 
 export {
   DAILY_YOUTUBE_QUOTA_LIMIT,
+  DAILY_YOUTUBE_SEARCH_LIMIT,
   DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
   buildDailyBriefing,
@@ -41,11 +53,13 @@ export {
   formatStoryBrief,
   formatTimestamp,
   formatVideoBrief,
+  isSameSavedSearch,
   matchingKeywords,
   normalizeCustomFeedInput,
   parseTimestampInput,
   protectGlossaryTerms,
   restoreGlossaryTerms,
+  savedSearchKey,
   todayKey,
   type ClusteredStory,
   type DailyBriefing,
@@ -86,6 +100,7 @@ const optionsSchema = z.object({
   caption: z.enum(['any', 'closedCaption']).optional(),
   eventType: z.enum(['any', 'live', 'upcoming']).optional(),
   language: z.enum(['', 'en', 'fa']).optional(),
+  regionCode: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
 });
 
 const videoSchema = z.object({
@@ -143,11 +158,13 @@ const quotaBucketsSchema = z.object({
   directLookups: z.number().default(0),
   keyTests: z.number().default(0),
   paginationRequests: z.number().default(0),
+  uncertainRequests: z.number().default(0),
 });
 
 const quotaSchema = z.object({
   date: z.string(),
   used: z.number(),
+  searchCalls: z.number().optional(),
   buckets: quotaBucketsSchema.optional(),
 });
 
@@ -344,6 +361,35 @@ const PERSIST_DEBOUNCE_MS = 250;
 const RETRY_DELAYS_MS = [800, 2000, 5000] as const;
 const CORRUPT_LEGACY_BACKUP_KEY = `${STORAGE_KEY}:corrupt_backup`;
 
+type PreReadyMutation =
+  | { section: 'sources'; op: 'toggleSourceEnabled'; desk: Desk; name: string }
+  | { section: 'sources'; op: 'addCustomSource'; desk: Desk; source: Source }
+  | { section: 'sources'; op: 'removeCustomSource'; desk: Desk; name: string }
+  | { section: 'watchlist'; op: 'addKeyword'; keyword: string }
+  | { section: 'watchlist'; op: 'removeKeyword'; keyword: string }
+  | { section: 'search'; op: 'pushSearchHistory'; query: string }
+  | { section: 'search'; op: 'removeSearchHistory'; query: string }
+  | { section: 'search'; op: 'clearSearchHistory' }
+  | { section: 'search'; op: 'saveSearch'; query: string; options: Options }
+  | { section: 'search'; op: 'removeSavedSearch'; id: string }
+  | { section: 'search'; op: 'setLastSearch'; session: LastSearchSession | null }
+  | { section: 'saved_videos'; op: 'toggleSavedVideo'; video: Video }
+  | { section: 'annotations'; op: 'setAnnotation'; key: string; patch: Partial<ItemAnnotation> }
+  | { section: 'annotations'; op: 'toggleStoryQuote'; storyId: string; quote: string }
+  | { section: 'projects'; op: 'createProject'; project: ResearchProject }
+  | { section: 'projects'; op: 'deleteProject'; projectId: string }
+  | { section: 'projects'; op: 'toggleItemInProject'; projectId: string; kind: 'story' | 'video'; itemId: string }
+  | { section: 'glossary'; op: 'addGlossaryEntry'; entry: GlossaryEntry }
+  | { section: 'glossary'; op: 'removeGlossaryEntry'; id: string }
+  | { section: 'glossary'; op: 'resetGlossary' }
+  | { section: 'timestamp_notes'; op: 'addTimestampNote'; videoId: string; note: TimestampNote }
+  | { section: 'timestamp_notes'; op: 'removeTimestampNote'; videoId: string; noteId: string }
+  | { section: 'settings'; op: 'recordQuotaUsage'; units: number; bucketDelta?: Partial<QuotaBuckets> }
+  | { section: 'settings'; op: 'setThemeMode'; themeMode: ThemeMode }
+  | { section: 'settings'; op: 'setDailyReminderEnabled'; enabled: boolean }
+  | { section: 'settings'; op: 'setDailyReminderHour'; hour: number }
+  | { section: 'settings'; op: 'setWatchlistAlertsEnabled'; enabled: boolean };
+
 let loadJob: Promise<void> | undefined;
 let persistQueue: Promise<void> = Promise.resolve();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
@@ -352,7 +398,13 @@ let retryAttempt = 0;
 let activeImportCount = 0;
 const dirtySections = new Set<ResearchSectionKey>();
 const sectionVersions = new Map<ResearchSectionKey, number>();
-const preReadyMutatedSections = new Set<ResearchSectionKey>();
+const preReadyMutationJournal: PreReadyMutation[] = [];
+
+function recordPreReadyMutation(ready: boolean, mutation: PreReadyMutation): void {
+  if (!ready) {
+    preReadyMutationJournal.push(mutation);
+  }
+}
 
 export function isLibraryImportActive(): boolean {
   return activeImportCount > 0;
@@ -589,66 +641,269 @@ function mergeTimestampNotesMap(
   return merged;
 }
 
-function mergePreReadyMutations(
+function replayPreReadyMutations(
   persisted: Persisted,
-  current: ResearchStore,
-  mutatedSections: ReadonlySet<ResearchSectionKey>,
-): Persisted {
+  journal: readonly PreReadyMutation[],
+): { state: Persisted; sections: ResearchSectionKey[] } {
   const today = todayKey();
   const baseQuota = persisted.quota.date === today ? persisted.quota : { date: today, used: 0 };
-  const merged: Persisted = { ...persisted, quota: baseQuota };
+  let state: Persisted = {
+    ...persisted,
+    disabledSources: {
+      space: [...persisted.disabledSources.space],
+      youtube: [...persisted.disabledSources.youtube],
+    },
+    customSources: {
+      space: [...persisted.customSources.space],
+      youtube: [...persisted.customSources.youtube],
+    },
+    watchlist: [...persisted.watchlist],
+    searchHistory: [...persisted.searchHistory],
+    savedSearches: [...persisted.savedSearches],
+    savedVideos: [...persisted.savedVideos],
+    annotations: { ...persisted.annotations },
+    projects: [...persisted.projects],
+    glossary: [...persisted.glossary],
+    timestampNotes: { ...persisted.timestampNotes },
+    quota: baseQuota,
+  };
+  const affected = new Set<ResearchSectionKey>();
 
-  if (mutatedSections.has('sources')) {
-    merged.disabledSources = {
-      space: mergeUniqueStrings(current.disabledSources.space, persisted.disabledSources.space),
-      youtube: mergeUniqueStrings(current.disabledSources.youtube, persisted.disabledSources.youtube),
-    };
-    merged.customSources = {
-      space: dedupeCustomSources([...current.customSources.space, ...persisted.customSources.space]),
-      youtube: dedupeCustomSources([
-        ...current.customSources.youtube,
-        ...persisted.customSources.youtube,
-      ]),
-    };
+  for (const m of journal) {
+    affected.add(m.section);
+    switch (m.op) {
+      case 'toggleSourceEnabled': {
+        const list = state.disabledSources[m.desk];
+        const nextDesk = list.includes(m.name)
+          ? list.filter((item) => item !== m.name)
+          : [...list, m.name];
+        state = { ...state, disabledSources: { ...state.disabledSources, [m.desk]: nextDesk } };
+        break;
+      }
+      case 'addCustomSource': {
+        const existing = state.customSources[m.desk].filter(
+          (item) => item.name.toLowerCase() !== m.source.name.toLowerCase(),
+        );
+        const added: CustomSource = {
+          name: m.source.name,
+          official: m.source.official,
+          site: m.source.site,
+          feed: m.source.feed ?? '',
+          relevance: m.source.relevance,
+        };
+        state = {
+          ...state,
+          customSources: { ...state.customSources, [m.desk]: [...existing, added] },
+        };
+        break;
+      }
+      case 'removeCustomSource': {
+        state = {
+          ...state,
+          customSources: {
+            ...state.customSources,
+            [m.desk]: state.customSources[m.desk].filter((item) => item.name !== m.name),
+          },
+          disabledSources: {
+            ...state.disabledSources,
+            [m.desk]: state.disabledSources[m.desk].filter((item) => item !== m.name),
+          },
+        };
+        break;
+      }
+      case 'addKeyword': {
+        if (!state.watchlist.some((w) => w.toLowerCase() === m.keyword.toLowerCase())) {
+          state = { ...state, watchlist: [m.keyword, ...state.watchlist].slice(0, 30) };
+        }
+        break;
+      }
+      case 'removeKeyword': {
+        state = { ...state, watchlist: state.watchlist.filter((w) => w !== m.keyword) };
+        break;
+      }
+      case 'pushSearchHistory': {
+        const filtered = state.searchHistory.filter(
+          (q) => q.toLowerCase() !== m.query.toLowerCase(),
+        );
+        state = { ...state, searchHistory: [m.query, ...filtered].slice(0, MAX_HISTORY) };
+        break;
+      }
+      case 'removeSearchHistory': {
+        state = { ...state, searchHistory: state.searchHistory.filter((q) => q !== m.query) };
+        break;
+      }
+      case 'clearSearchHistory': {
+        state = { ...state, searchHistory: [] };
+        break;
+      }
+      case 'saveSearch': {
+        const normalizedOptions = { ...defaultOptions, ...m.options };
+        const id = savedSearchKey(m.query, normalizedOptions);
+        const existing = state.savedSearches.filter(
+          (s) => s.id !== id && !isSameSavedSearch(s, { query: m.query, options: normalizedOptions }),
+        );
+        state = {
+          ...state,
+          savedSearches: [{ id, query: m.query, options: normalizedOptions }, ...existing],
+        };
+        break;
+      }
+      case 'removeSavedSearch': {
+        state = { ...state, savedSearches: state.savedSearches.filter((s) => s.id !== m.id) };
+        break;
+      }
+      case 'setLastSearch': {
+        state = { ...state, lastSearch: m.session };
+        break;
+      }
+      case 'toggleSavedVideo': {
+        const exists = state.savedVideos.some((v) => v.id === m.video.id);
+        state = {
+          ...state,
+          savedVideos: exists
+            ? state.savedVideos.filter((v) => v.id !== m.video.id)
+            : [m.video, ...state.savedVideos],
+        };
+        break;
+      }
+      case 'setAnnotation': {
+        const prev = state.annotations[m.key] ?? {};
+        const mergedAnn: ItemAnnotation = { ...prev, ...m.patch, updatedAt: Date.now() };
+        if (!mergedAnn.tag) delete mergedAnn.tag;
+        if (!mergedAnn.note?.trim()) delete mergedAnn.note;
+        if (!mergedAnn.quotes?.length) delete mergedAnn.quotes;
+        const nextMap = { ...state.annotations };
+        if (!mergedAnn.tag && !mergedAnn.note && !mergedAnn.quotes?.length) {
+          delete nextMap[m.key];
+        } else {
+          nextMap[m.key] = mergedAnn;
+        }
+        state = { ...state, annotations: nextMap };
+        break;
+      }
+      case 'toggleStoryQuote': {
+        const itemKey = `story:${m.storyId}`;
+        const existing = state.annotations[itemKey];
+        const currentQuotes = existing?.quotes ?? [];
+        const hasQuote = currentQuotes.includes(m.quote);
+        const nextQuotes = hasQuote
+          ? currentQuotes.filter((q) => q !== m.quote)
+          : [...currentQuotes, m.quote];
+        const nextAnn: ItemAnnotation = {
+          tag: existing?.tag,
+          note: existing?.note,
+          quotes: nextQuotes.length > 0 ? nextQuotes : undefined,
+          updatedAt: Date.now(),
+        };
+        const nextMap = { ...state.annotations };
+        if (nextAnn.tag || nextAnn.note || nextAnn.quotes?.length) {
+          nextMap[itemKey] = nextAnn;
+        } else {
+          delete nextMap[itemKey];
+        }
+        state = { ...state, annotations: nextMap };
+        break;
+      }
+      case 'createProject': {
+        state = {
+          ...state,
+          projects: [m.project, ...state.projects.filter((p) => p.id !== m.project.id)],
+        };
+        break;
+      }
+      case 'deleteProject': {
+        state = { ...state, projects: state.projects.filter((p) => p.id !== m.projectId) };
+        break;
+      }
+      case 'toggleItemInProject': {
+        state = {
+          ...state,
+          projects: state.projects.map((p) => {
+            if (p.id !== m.projectId) return p;
+            const listKey = m.kind === 'story' ? 'storyIds' : 'videoIds';
+            const exists = p[listKey].includes(m.itemId);
+            return {
+              ...p,
+              [listKey]: exists ? p[listKey].filter((id) => id !== m.itemId) : [m.itemId, ...p[listKey]],
+              updatedAt: Date.now(),
+            };
+          }),
+        };
+        break;
+      }
+      case 'addGlossaryEntry': {
+        const existing = state.glossary.filter(
+          (g) => g.source.toLowerCase() !== m.entry.source.toLowerCase(),
+        );
+        state = { ...state, glossary: [m.entry, ...existing].slice(0, 80) };
+        break;
+      }
+      case 'removeGlossaryEntry': {
+        state = { ...state, glossary: state.glossary.filter((g) => g.id !== m.id) };
+        break;
+      }
+      case 'resetGlossary': {
+        state = { ...state, glossary: DEFAULT_GLOSSARY };
+        break;
+      }
+      case 'addTimestampNote': {
+        const existing = state.timestampNotes[m.videoId] ?? [];
+        const sorted = [...existing.filter((n) => n.id !== m.note.id), m.note].sort(
+          (a, b) => a.seconds - b.seconds,
+        );
+        state = { ...state, timestampNotes: { ...state.timestampNotes, [m.videoId]: sorted } };
+        break;
+      }
+      case 'removeTimestampNote': {
+        const existing = state.timestampNotes[m.videoId] ?? [];
+        const filtered = existing.filter((n) => n.id !== m.noteId);
+        const nextMap = { ...state.timestampNotes };
+        if (filtered.length) nextMap[m.videoId] = filtered;
+        else delete nextMap[m.videoId];
+        state = { ...state, timestampNotes: nextMap };
+        break;
+      }
+      case 'recordQuotaUsage': {
+        const prev = state.quota.date === today ? state.quota : { date: today, used: 0, searchCalls: 0 };
+        const prevBuckets = prev.buckets ?? emptyQuotaBuckets();
+        const searchDelta = m.bucketDelta?.searchRequests ?? 0;
+        const nextSearchCalls = (prev.searchCalls ?? prevBuckets.searchRequests) + searchDelta;
+        state = {
+          ...state,
+          quota: {
+            date: today,
+            used: prev.used + Math.max(0, Math.round(m.units)),
+            searchCalls: nextSearchCalls,
+            buckets: {
+              searchRequests: prevBuckets.searchRequests + searchDelta,
+              detailRequests: prevBuckets.detailRequests + (m.bucketDelta?.detailRequests ?? 0),
+              directLookups: prevBuckets.directLookups + (m.bucketDelta?.directLookups ?? 0),
+              keyTests: prevBuckets.keyTests + (m.bucketDelta?.keyTests ?? 0),
+              paginationRequests:
+                prevBuckets.paginationRequests + (m.bucketDelta?.paginationRequests ?? 0),
+              uncertainRequests:
+                (prevBuckets.uncertainRequests ?? 0) + (m.bucketDelta?.uncertainRequests ?? 0),
+            },
+          },
+        };
+        break;
+      }
+      case 'setThemeMode':
+        state = { ...state, themeMode: m.themeMode };
+        break;
+      case 'setDailyReminderEnabled':
+        state = { ...state, dailyReminderEnabled: m.enabled };
+        break;
+      case 'setDailyReminderHour':
+        state = { ...state, dailyReminderHour: m.hour };
+        break;
+      case 'setWatchlistAlertsEnabled':
+        state = { ...state, watchlistAlertsEnabled: m.enabled };
+        break;
+    }
   }
-  if (mutatedSections.has('watchlist')) {
-    merged.watchlist = mergeUniqueStrings(current.watchlist, persisted.watchlist, 30);
-  }
-  if (mutatedSections.has('search')) {
-    merged.searchHistory = mergeUniqueStrings(
-      current.searchHistory,
-      persisted.searchHistory,
-      MAX_HISTORY,
-    );
-    merged.savedSearches = dedupeById([...current.savedSearches, ...persisted.savedSearches]);
-    merged.lastSearch = current.lastSearch ?? persisted.lastSearch;
-  }
-  if (mutatedSections.has('saved_videos')) {
-    merged.savedVideos = dedupeById([...current.savedVideos, ...persisted.savedVideos]);
-  }
-  if (mutatedSections.has('annotations')) {
-    merged.annotations = { ...persisted.annotations, ...current.annotations };
-  }
-  if (mutatedSections.has('projects')) {
-    merged.projects = dedupeById([...current.projects, ...persisted.projects]);
-  }
-  if (mutatedSections.has('glossary')) {
-    merged.glossary = dedupeGlossary([...current.glossary, ...persisted.glossary]).slice(0, 80);
-  }
-  if (mutatedSections.has('timestamp_notes')) {
-    merged.timestampNotes = mergeTimestampNotesMap(current.timestampNotes, persisted.timestampNotes);
-  }
-  if (mutatedSections.has('settings')) {
-    merged.quota = {
-      date: today,
-      used: Math.max(baseQuota.used, current.quota.date === today ? current.quota.used : 0),
-    };
-    merged.themeMode = current.themeMode;
-    merged.dailyReminderEnabled = current.dailyReminderEnabled;
-    merged.dailyReminderHour = current.dailyReminderHour;
-    merged.watchlistAlertsEnabled = current.watchlistAlertsEnabled;
-  }
-  return merged;
+
+  return { state, sections: Array.from(affected) };
 }
 
 function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
@@ -658,6 +913,7 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   }
   if (!dirtySections.size) return Promise.resolve(true);
 
+  const scheduledEpoch = getRestoreEpoch();
   const state = getState();
   const snapshotVersions = new Map<ResearchSectionKey, number>();
   const payload: Partial<Record<ResearchSectionKey, string>> = {};
@@ -668,10 +924,22 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
 
   let succeeded = false;
   const run = persistQueue.then(async () => {
+    if (isRestoreInProgress()) {
+      await waitForRestoreBarrier();
+    }
+    // If a backup restore started or completed after this flush was scheduled, discard the stale write.
+    if (getRestoreEpoch() !== scheduledEpoch) {
+      succeeded = true;
+      return;
+    }
     try {
       await storagePool.enqueue(() => writeResearchSections(payload), {
         priority: 'critical',
       });
+      if (getRestoreEpoch() !== scheduledEpoch) {
+        succeeded = true;
+        return;
+      }
       // Clear ONLY sections whose write succeeded and that were not re-dirtied while writing.
       for (const [section, version] of snapshotVersions.entries()) {
         if ((sectionVersions.get(section) ?? 0) === version) {
@@ -686,7 +954,12 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
         failedSections: remainingFailed,
       });
     } catch (err) {
+      if (getRestoreEpoch() !== scheduledEpoch) {
+        succeeded = true;
+        return;
+      }
       succeeded = false;
+      recordStorageWriteError();
       const msg =
         err instanceof Error ? err.message : 'Could not save research library changes to storage.';
       const failedList = Array.from(snapshotVersions.keys());
@@ -700,9 +973,11 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
       if (retryAttempt < RETRY_DELAYS_MS.length) {
         const delay = RETRY_DELAYS_MS[retryAttempt];
         retryAttempt += 1;
+        recordStorageRetry();
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = setTimeout(() => {
           retryTimer = undefined;
+          if (getRestoreEpoch() !== scheduledEpoch) return;
           void flushDirtySections(getState);
         }, delay);
       }
@@ -715,6 +990,21 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   );
   return run.then(() => succeeded);
 }
+
+registerResearchRestoreHooks({
+  async cancelTimersAndDrain() {
+    if (persistTimer) {
+      clearTimeout(persistTimer);
+      persistTimer = undefined;
+    }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    retryAttempt = 0;
+    await persistQueue;
+  },
+});
 
 function persistImmediate(
   sections: readonly ResearchSectionKey[],
@@ -738,7 +1028,6 @@ function persist(
   }
 
   if (!state.ready) {
-    for (const section of list) preReadyMutatedSections.add(section);
     return;
   }
   if (immediate) {
@@ -823,24 +1112,23 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         if (parsed) {
           const today = todayKey();
           const quota = parsed.quota.date === today ? parsed.quota : { date: today, used: 0 };
-          const hadPreReadyMutations = preReadyMutatedSections.size > 0;
-          const mutatedCopy = new Set(preReadyMutatedSections);
-          const nextState = hadPreReadyMutations
-            ? mergePreReadyMutations(parsed, get(), mutatedCopy)
-            : { ...parsed, quota };
+          const journalSnapshot = preReadyMutationJournal.splice(0);
+          const hadPreReadyMutations = journalSnapshot.length > 0;
+          const replayed = hadPreReadyMutations
+            ? replayPreReadyMutations(parsed, journalSnapshot)
+            : { state: { ...parsed, quota }, sections: [] as ResearchSectionKey[] };
 
           set({
-            ...nextState,
+            ...replayed.state,
             ready: true,
             storageError: '',
             corruptSections,
           });
-          preReadyMutatedSections.clear();
 
           if (migratedFromLegacy || hadPreReadyMutations) {
             const sectionsToWrite: readonly ResearchSectionKey[] = migratedFromLegacy
               ? ALL_SECTIONS
-              : Array.from(mutatedCopy);
+              : replayed.sections;
             const wrote = await persistImmediate(sectionsToWrite);
             if (migratedFromLegacy && wrote) {
               // Remove legacy AsyncStorage blob ONLY after durable write is confirmed
@@ -848,11 +1136,13 @@ export const useResearch = create<ResearchStore>((set, get) => ({
             }
           }
         } else {
-          set({ ready: true, storageError: '', corruptSections: [] });
-          if (preReadyMutatedSections.size > 0) {
-            const mutatedCopy = Array.from(preReadyMutatedSections);
-            preReadyMutatedSections.clear();
-            await persistImmediate(mutatedCopy);
+          const journalSnapshot = preReadyMutationJournal.splice(0);
+          if (journalSnapshot.length > 0) {
+            const replayed = replayPreReadyMutations(emptyPersisted, journalSnapshot);
+            set({ ...replayed.state, ready: true, storageError: '', corruptSections: [] });
+            await persistImmediate(replayed.sections);
+          } else {
+            set({ ready: true, storageError: '', corruptSections: [] });
           }
         }
       } catch (err) {
@@ -867,6 +1157,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   toggleSourceEnabled(desk, name) {
+    recordPreReadyMutation(get().ready, { section: 'sources', op: 'toggleSourceEnabled', desk, name });
     const current = get().disabledSources[desk];
     const nextDesk = current.includes(name)
       ? current.filter((item) => item !== name)
@@ -881,6 +1172,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   addCustomSource(desk, source) {
+    recordPreReadyMutation(get().ready, { section: 'sources', op: 'addCustomSource', desk, source });
     const existing = get().customSources[desk].filter(
       (item) => item.name.toLowerCase() !== source.name.toLowerCase(),
     );
@@ -894,6 +1186,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   removeCustomSource(desk, name) {
+    recordPreReadyMutation(get().ready, { section: 'sources', op: 'removeCustomSource', desk, name });
     set({
       customSources: {
         ...get().customSources,
@@ -921,6 +1214,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   addKeyword(keyword) {
     const clean = keyword.trim();
     if (!clean) return;
+    recordPreReadyMutation(get().ready, { section: 'watchlist', op: 'addKeyword', keyword: clean });
     const exists = get().watchlist.some((w) => w.toLowerCase() === clean.toLowerCase());
     if (exists) return;
     set({ watchlist: [clean, ...get().watchlist].slice(0, 30) });
@@ -928,6 +1222,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   removeKeyword(keyword) {
+    recordPreReadyMutation(get().ready, { section: 'watchlist', op: 'removeKeyword', keyword });
     set({ watchlist: get().watchlist.filter((w) => w !== keyword) });
     persist(get(), 'watchlist');
   },
@@ -935,17 +1230,20 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   pushSearchHistory(query) {
     const clean = query.trim();
     if (!clean) return;
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'pushSearchHistory', query: clean });
     const filtered = get().searchHistory.filter((q) => q.toLowerCase() !== clean.toLowerCase());
     set({ searchHistory: [clean, ...filtered].slice(0, MAX_HISTORY) });
     persist(get(), 'search');
   },
 
   removeSearchHistory(query) {
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'removeSearchHistory', query });
     set({ searchHistory: get().searchHistory.filter((q) => q !== query) });
     persist(get(), 'search');
   },
 
   clearSearchHistory() {
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'clearSearchHistory' });
     set({ searchHistory: [] });
     persist(get(), 'search');
   },
@@ -953,25 +1251,37 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   saveSearch(query, options) {
     const clean = query.trim();
     if (!clean) return;
-    const id = `${clean.toLowerCase()}|${options.order}|${options.duration}|${options.days}`;
-    const existing = get().savedSearches.filter((s) => s.id !== id);
+    const normalizedOptions = { ...defaultOptions, ...options };
+    recordPreReadyMutation(get().ready, {
+      section: 'search',
+      op: 'saveSearch',
+      query: clean,
+      options: normalizedOptions,
+    });
+    const id = savedSearchKey(clean, normalizedOptions);
+    const existing = get().savedSearches.filter(
+      (s) => s.id !== id && !isSameSavedSearch(s, { query: clean, options: normalizedOptions }),
+    );
     set({
-      savedSearches: [{ id, query: clean, options: { ...defaultOptions, ...options } }, ...existing],
+      savedSearches: [{ id, query: clean, options: normalizedOptions }, ...existing],
     });
     persist(get(), 'search');
   },
 
   removeSavedSearch(id) {
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'removeSavedSearch', id });
     set({ savedSearches: get().savedSearches.filter((s) => s.id !== id) });
     persist(get(), 'search');
   },
 
   setLastSearch(session) {
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'setLastSearch', session });
     set({ lastSearch: session });
     persist(get(), 'search');
   },
 
   toggleSavedVideo(video) {
+    recordPreReadyMutation(get().ready, { section: 'saved_videos', op: 'toggleSavedVideo', video });
     const exists = get().savedVideos.some((v) => v.id === video.id);
     const next = exists
       ? get().savedVideos.filter((v) => v.id !== video.id)
@@ -981,6 +1291,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   setAnnotation(key, patch) {
+    recordPreReadyMutation(get().ready, { section: 'annotations', op: 'setAnnotation', key, patch });
     const prev = get().annotations[key] ?? {};
     const merged: ItemAnnotation = { ...prev, ...patch, updatedAt: Date.now() };
     if (!merged.tag) delete merged.tag;
@@ -1007,17 +1318,26 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       createdAt: now,
       updatedAt: now,
     };
+    recordPreReadyMutation(get().ready, { section: 'projects', op: 'createProject', project });
     set({ projects: [project, ...get().projects] });
     persist(get(), 'projects', true);
     return project;
   },
 
   deleteProject(projectId) {
+    recordPreReadyMutation(get().ready, { section: 'projects', op: 'deleteProject', projectId });
     set({ projects: get().projects.filter((p) => p.id !== projectId) });
     persist(get(), 'projects', true);
   },
 
   toggleItemInProject(projectId, kind, itemId) {
+    recordPreReadyMutation(get().ready, {
+      section: 'projects',
+      op: 'toggleItemInProject',
+      projectId,
+      kind,
+      itemId,
+    });
     const next = get().projects.map((p) => {
       if (p.id !== projectId) return p;
       const listKey = kind === 'story' ? 'storyIds' : 'videoIds';
@@ -1044,16 +1364,19 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       source: cleanSource,
       target: cleanTarget,
     };
+    recordPreReadyMutation(get().ready, { section: 'glossary', op: 'addGlossaryEntry', entry });
     set({ glossary: [entry, ...existing].slice(0, 80) });
     persist(get(), 'glossary');
   },
 
   removeGlossaryEntry(id) {
+    recordPreReadyMutation(get().ready, { section: 'glossary', op: 'removeGlossaryEntry', id });
     set({ glossary: get().glossary.filter((g) => g.id !== id) });
     persist(get(), 'glossary');
   },
 
   resetGlossary() {
+    recordPreReadyMutation(get().ready, { section: 'glossary', op: 'resetGlossary' });
     set({ glossary: DEFAULT_GLOSSARY });
     persist(get(), 'glossary');
   },
@@ -1067,6 +1390,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       text: clean,
       createdAt: Date.now(),
     };
+    recordPreReadyMutation(get().ready, {
+      section: 'timestamp_notes',
+      op: 'addTimestampNote',
+      videoId,
+      note,
+    });
     const existing = get().timestampNotes[videoId] ?? [];
     const sorted = [...existing, note].sort((a, b) => a.seconds - b.seconds);
     set({
@@ -1079,6 +1408,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   removeTimestampNote(videoId, noteId) {
+    recordPreReadyMutation(get().ready, {
+      section: 'timestamp_notes',
+      op: 'removeTimestampNote',
+      videoId,
+      noteId,
+    });
     const existing = get().timestampNotes[videoId] ?? [];
     const filtered = existing.filter((n) => n.id !== noteId);
     const next = { ...get().timestampNotes };
@@ -1089,39 +1424,66 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   recordQuotaUsage(units, bucketDelta) {
+    recordPreReadyMutation(get().ready, {
+      section: 'settings',
+      op: 'recordQuotaUsage',
+      units,
+      bucketDelta,
+    });
     const today = todayKey();
     const current = get().quota;
     const isSameDay = current.date === today;
     const prevBuckets = isSameDay && current.buckets ? current.buckets : emptyQuotaBuckets();
+    const searchDelta = bucketDelta?.searchRequests ?? 0;
     const nextBuckets: QuotaBuckets = {
-      searchRequests: prevBuckets.searchRequests + (bucketDelta?.searchRequests ?? 0),
+      searchRequests: prevBuckets.searchRequests + searchDelta,
       detailRequests: prevBuckets.detailRequests + (bucketDelta?.detailRequests ?? 0),
       directLookups: prevBuckets.directLookups + (bucketDelta?.directLookups ?? 0),
       keyTests: prevBuckets.keyTests + (bucketDelta?.keyTests ?? 0),
       paginationRequests: prevBuckets.paginationRequests + (bucketDelta?.paginationRequests ?? 0),
+      uncertainRequests:
+        (prevBuckets.uncertainRequests ?? 0) + (bucketDelta?.uncertainRequests ?? 0),
     };
     const used = (isSameDay ? current.used : 0) + Math.max(0, Math.round(units));
-    set({ quota: { date: today, used, buckets: nextBuckets } });
+    const searchCalls =
+      (isSameDay ? (current.searchCalls ?? prevBuckets.searchRequests) : 0) + searchDelta;
+    set({ quota: { date: today, used, searchCalls, buckets: nextBuckets } });
     persist(get(), 'settings');
   },
 
   setThemeMode(themeMode) {
+    recordPreReadyMutation(get().ready, { section: 'settings', op: 'setThemeMode', themeMode });
     set({ themeMode });
     persist(get(), 'settings');
   },
 
   setDailyReminderEnabled(dailyReminderEnabled) {
+    recordPreReadyMutation(get().ready, {
+      section: 'settings',
+      op: 'setDailyReminderEnabled',
+      enabled: dailyReminderEnabled,
+    });
     set({ dailyReminderEnabled });
     persist(get(), 'settings');
   },
 
   setDailyReminderHour(hour) {
     const clamped = Math.max(0, Math.min(23, Math.trunc(hour)));
+    recordPreReadyMutation(get().ready, {
+      section: 'settings',
+      op: 'setDailyReminderHour',
+      hour: clamped,
+    });
     set({ dailyReminderHour: clamped });
     persist(get(), 'settings');
   },
 
   setWatchlistAlertsEnabled(watchlistAlertsEnabled) {
+    recordPreReadyMutation(get().ready, {
+      section: 'settings',
+      op: 'setWatchlistAlertsEnabled',
+      enabled: watchlistAlertsEnabled,
+    });
     set({ watchlistAlertsEnabled });
     persist(get(), 'settings');
   },
@@ -1129,6 +1491,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   toggleStoryQuote(storyId, quote) {
     const clean = quote.trim();
     if (!clean) return;
+    recordPreReadyMutation(get().ready, {
+      section: 'annotations',
+      op: 'toggleStoryQuote',
+      storyId,
+      quote: clean,
+    });
     const itemKey = `story:${storyId}`;
     const existing = get().annotations[itemKey];
     const currentQuotes = existing?.quotes ?? [];
@@ -1181,118 +1549,170 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     );
   },
 
-  async importBackup(raw, mode = 'merge', existingSavedStories = []) {
-    // 1. Validate complete backup payload BEFORE touching store or DB
+  async importBackup(raw, mode = 'merge', existingSavedStories) {
+    // 1. Validate complete backup payload BEFORE touching store, barrier, or DB
     const parsed = parseAndValidateBackup(raw);
-    if (!get().ready) {
-      await get().load();
-    }
 
-    const current = get();
-    let nextPersisted: Persisted;
-    let nextStories: Story[];
+    return runExclusiveLibraryRestore(async () => {
+      // 2. Ensure Research store is fully hydrated and error-free before any restore
+      if (!get().ready || get().storageError) {
+        await get().load();
+      }
+      const current = get();
+      if (!current.ready || current.storageError || current.failedSections.length > 0) {
+        const detail =
+          current.storageError || 'Research library storage could not be read cleanly.';
+        recordDiagnostic('storage', 'Backup import aborted: Research store not ready', detail);
+        throw new BackupError(
+          'storage_error',
+          `Cannot import backup while Research storage is unreadable: ${detail}`,
+        );
+      }
 
-    if (mode === 'replace') {
-      nextPersisted = {
-        disabledSources: {
-          space: mergeUniqueStrings(parsed.disabledSources.space, []),
-          youtube: mergeUniqueStrings(parsed.disabledSources.youtube, []),
-        },
-        customSources: {
-          space: dedupeCustomSources(parsed.customSources.space),
-          youtube: dedupeCustomSources(parsed.customSources.youtube),
-        },
-        watchlist: mergeUniqueStrings(parsed.watchlist, [], 30),
-        searchHistory: mergeUniqueStrings(parsed.searchHistory, [], MAX_HISTORY),
-        savedSearches: dedupeById(parsed.savedSearches),
-        lastSearch: parsed.lastSearch,
-        savedVideos: dedupeById(parsed.savedVideos),
-        annotations: parsed.annotations,
-        projects: dedupeById(parsed.projects),
-        glossary: parsed.glossary.length ? dedupeGlossary(parsed.glossary) : DEFAULT_GLOSSARY,
-        timestampNotes: mergeTimestampNotesMap({}, parsed.timestampNotes),
-        quota: current.quota,
-        themeMode: parsed.themeMode,
-        dailyReminderEnabled: parsed.dailyReminderEnabled,
-        dailyReminderHour: parsed.dailyReminderHour,
-        watchlistAlertsEnabled: parsed.watchlistAlertsEnabled,
-      };
-      nextStories = dedupeById(parsed.savedStories);
-    } else {
-      const mergedLastSearch =
-        current.lastSearch && parsed.lastSearch
-          ? current.lastSearch.savedAt >= parsed.lastSearch.savedAt
-            ? current.lastSearch
-            : parsed.lastSearch
-          : (current.lastSearch ?? parsed.lastSearch);
+      // 3. Ensure Saved Stories store is fully hydrated and error-free
+      const savedAdapter = getSavedStoreAdapter();
+      let preImportSavedStories: Story[];
+      if (savedAdapter) {
+        const savedBefore = savedAdapter.getState();
+        if (!savedBefore.ready || savedBefore.error) {
+          await savedAdapter.load();
+        }
+        const savedAfter = savedAdapter.getState();
+        if (!savedAfter.ready || savedAfter.error) {
+          const detail = savedAfter.error || 'Saved stories storage could not be read cleanly.';
+          recordDiagnostic('storage', 'Backup import aborted: Saved stories store not ready', detail);
+          throw new BackupError(
+            'storage_error',
+            `Cannot import backup while Saved Stories storage is unreadable: ${detail}`,
+          );
+        }
+        // Prefer live post-drain Saved Stories state for merge mode so no queued toggles are lost.
+        preImportSavedStories =
+          existingSavedStories !== undefined && existingSavedStories.length > 0
+            ? dedupeById([...savedAfter.items, ...existingSavedStories])
+            : savedAfter.items;
+      } else {
+        preImportSavedStories = existingSavedStories ?? [];
+      }
 
-      nextPersisted = {
-        disabledSources: {
-          space: mergeUniqueStrings(current.disabledSources.space, parsed.disabledSources.space),
-          youtube: mergeUniqueStrings(current.disabledSources.youtube, parsed.disabledSources.youtube),
-        },
-        customSources: {
-          space: dedupeCustomSources([...current.customSources.space, ...parsed.customSources.space]),
-          youtube: dedupeCustomSources([
-            ...current.customSources.youtube,
-            ...parsed.customSources.youtube,
-          ]),
-        },
-        watchlist: mergeUniqueStrings(current.watchlist, parsed.watchlist, 30),
-        searchHistory: mergeUniqueStrings(current.searchHistory, parsed.searchHistory, MAX_HISTORY),
-        savedSearches: dedupeById([...current.savedSearches, ...parsed.savedSearches]),
-        lastSearch: mergedLastSearch,
-        savedVideos: dedupeById([...current.savedVideos, ...parsed.savedVideos]),
-        annotations: { ...parsed.annotations, ...current.annotations },
-        projects: dedupeById([...current.projects, ...parsed.projects]),
-        glossary: dedupeGlossary([...current.glossary, ...parsed.glossary]).slice(0, 80),
-        timestampNotes: mergeTimestampNotesMap(current.timestampNotes, parsed.timestampNotes),
-        quota: current.quota,
-        themeMode: current.themeMode,
-        dailyReminderEnabled: current.dailyReminderEnabled || parsed.dailyReminderEnabled,
-        dailyReminderHour: current.dailyReminderEnabled
-          ? current.dailyReminderHour
-          : parsed.dailyReminderHour,
-        watchlistAlertsEnabled: current.watchlistAlertsEnabled || parsed.watchlistAlertsEnabled,
-      };
-      nextStories = dedupeById([...existingSavedStories, ...parsed.savedStories]);
-    }
+      let nextPersisted: Persisted;
+      let nextStories: Story[];
 
-    const baseTime = Date.now();
-    const savedStoryEntries: SavedStoryEntry[] = nextStories.map((story, idx) => ({
-      id: story.id,
-      storyJson: JSON.stringify(story),
-      savedAt: baseTime - idx,
-    }));
+      if (mode === 'replace') {
+        nextPersisted = {
+          disabledSources: {
+            space: mergeUniqueStrings(parsed.disabledSources.space, []),
+            youtube: mergeUniqueStrings(parsed.disabledSources.youtube, []),
+          },
+          customSources: {
+            space: dedupeCustomSources(parsed.customSources.space),
+            youtube: dedupeCustomSources(parsed.customSources.youtube),
+          },
+          watchlist: mergeUniqueStrings(parsed.watchlist, [], 30),
+          searchHistory: mergeUniqueStrings(parsed.searchHistory, [], MAX_HISTORY),
+          savedSearches: dedupeById(parsed.savedSearches),
+          lastSearch: parsed.lastSearch,
+          savedVideos: dedupeById(parsed.savedVideos),
+          annotations: parsed.annotations,
+          projects: dedupeById(parsed.projects),
+          glossary: parsed.glossary.length ? dedupeGlossary(parsed.glossary) : DEFAULT_GLOSSARY,
+          timestampNotes: mergeTimestampNotesMap({}, parsed.timestampNotes),
+          quota: current.quota,
+          themeMode: parsed.themeMode,
+          dailyReminderEnabled: parsed.dailyReminderEnabled,
+          dailyReminderHour: parsed.dailyReminderHour,
+          watchlistAlertsEnabled: parsed.watchlistAlertsEnabled,
+        };
+        nextStories = dedupeById(parsed.savedStories);
+      } else {
+        const mergedLastSearch =
+          current.lastSearch && parsed.lastSearch
+            ? current.lastSearch.savedAt >= parsed.lastSearch.savedAt
+              ? current.lastSearch
+              : parsed.lastSearch
+            : (current.lastSearch ?? parsed.lastSearch);
 
-    // 2. Persist BOTH Research sections and Saved Stories atomically BEFORE mutating state
-    activeImportCount += 1;
-    try {
-      await storagePool.enqueue(
-        () =>
-          restoreLibrarySnapshot({
-            researchSections: serializeAllSections(nextPersisted),
-            savedStories: savedStoryEntries,
-          }),
-        { priority: 'critical' },
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Database write failed during backup restore.';
-      recordDiagnostic('storage', 'Atomic backup restore failed', msg);
-      throw new BackupError('storage_error', `Could not save restored backup to storage: ${msg}`);
-    } finally {
-      activeImportCount = Math.max(0, activeImportCount - 1);
-    }
+        nextPersisted = {
+          disabledSources: {
+            space: mergeUniqueStrings(current.disabledSources.space, parsed.disabledSources.space),
+            youtube: mergeUniqueStrings(current.disabledSources.youtube, parsed.disabledSources.youtube),
+          },
+          customSources: {
+            space: dedupeCustomSources([...current.customSources.space, ...parsed.customSources.space]),
+            youtube: dedupeCustomSources([
+              ...current.customSources.youtube,
+              ...parsed.customSources.youtube,
+            ]),
+          },
+          watchlist: mergeUniqueStrings(current.watchlist, parsed.watchlist, 30),
+          searchHistory: mergeUniqueStrings(current.searchHistory, parsed.searchHistory, MAX_HISTORY),
+          savedSearches: dedupeById([...current.savedSearches, ...parsed.savedSearches]),
+          lastSearch: mergedLastSearch,
+          savedVideos: dedupeById([...current.savedVideos, ...parsed.savedVideos]),
+          annotations: { ...parsed.annotations, ...current.annotations },
+          projects: dedupeById([...current.projects, ...parsed.projects]),
+          glossary: dedupeGlossary([...current.glossary, ...parsed.glossary]).slice(0, 80),
+          timestampNotes: mergeTimestampNotesMap(current.timestampNotes, parsed.timestampNotes),
+          quota: current.quota,
+          themeMode: current.themeMode,
+          dailyReminderEnabled: current.dailyReminderEnabled || parsed.dailyReminderEnabled,
+          dailyReminderHour: current.dailyReminderEnabled
+            ? current.dailyReminderHour
+            : parsed.dailyReminderHour,
+          watchlistAlertsEnabled: current.watchlistAlertsEnabled || parsed.watchlistAlertsEnabled,
+        };
+        nextStories = dedupeById([...preImportSavedStories, ...parsed.savedStories]);
+      }
 
-    // 3. Commit to Zustand state only after durable atomic transaction succeeded
-    dirtySections.clear();
-    set({
-      ...nextPersisted,
-      ready: true,
-      storageError: '',
-      failedSections: [],
+      const baseTime = Date.now();
+      const savedStoryEntries: SavedStoryEntry[] = nextStories.map((story, idx) => ({
+        id: story.id,
+        storyJson: JSON.stringify(story),
+        savedAt: baseTime - idx,
+      }));
+
+      // 4. Persist BOTH Research sections and Saved Stories atomically BEFORE mutating state
+      activeImportCount += 1;
+      try {
+        await storagePool.enqueue(
+          () =>
+            restoreLibrarySnapshot({
+              researchSections: serializeAllSections(nextPersisted),
+              savedStories: savedStoryEntries,
+            }),
+          { priority: 'critical' },
+        );
+      } catch (err) {
+        recordStorageWriteError();
+        const msg = err instanceof Error ? err.message : 'Database write failed during backup restore.';
+        recordDiagnostic('storage', 'Atomic backup restore failed', msg);
+        throw new BackupError('storage_error', `Could not save restored backup to storage: ${msg}`);
+      } finally {
+        activeImportCount = Math.max(0, activeImportCount - 1);
+      }
+
+      // 5. Commit BOTH Zustand stores only after durable atomic persistence succeeded,
+      //    while still holding the exclusive restore barrier.
+      if (persistTimer) {
+        clearTimeout(persistTimer);
+        persistTimer = undefined;
+      }
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+      retryAttempt = 0;
+      dirtySections.clear();
+      preReadyMutationJournal.length = 0;
+      set({
+        ...nextPersisted,
+        ready: true,
+        storageError: '',
+        failedSections: [],
+      });
+      savedAdapter?.syncFromRestored(nextStories);
+      return nextStories;
     });
-    return nextStories;
   },
 }));
 

@@ -39,6 +39,15 @@ export const LANGUAGE_CHOICES: { label: string; value: NonNullable<Options['lang
   { label: 'Persian', value: 'fa' },
 ];
 
+export const REGION_CHOICES: { label: string; value: NonNullable<Options['regionCode']> }[] = [
+  { label: 'Any', value: '' },
+  { label: 'US', value: 'US' },
+  { label: 'UK', value: 'GB' },
+  { label: 'DE', value: 'DE' },
+  { label: 'JP', value: 'JP' },
+  { label: 'IR', value: 'IR' },
+];
+
 export const COUNT_CHOICES: { label: string; value: number }[] = [
   { label: '15', value: 15 },
   { label: '25', value: 25 },
@@ -91,6 +100,13 @@ export function SearchFiltersPanel({
         choices={LANGUAGE_CHOICES}
         value={options.language ?? ''}
         onChange={(val) => onSelectFilter('language', val)}
+        scrollable
+      />
+      <Choices
+        label="Region"
+        choices={REGION_CHOICES}
+        value={options.regionCode ?? ''}
+        onChange={(val) => onSelectFilter('regionCode', val)}
         scrollable
       />
       <Choices

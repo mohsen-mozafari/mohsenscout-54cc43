@@ -17,29 +17,36 @@ const MAX_PHOTO_BYTES = 25 * 1024 * 1024; // 25 MB
 const saved = new Set<string>();
 const pending = new Map<string, Promise<void>>();
 let hydrated = false;
+let hydrationJob: Promise<void> | undefined;
 
-async function hydrateSavedPhotos() {
-  if (hydrated) return;
-  hydrated = true;
-  try {
-    const raw = await getMetaValue(SAVED_PHOTOS_META_KEY);
-    if (!raw) return;
-    const parsed: unknown = JSON.parse(raw);
-    if (Array.isArray(parsed)) {
-      for (const item of parsed) {
-        if (typeof item === 'string' && item) saved.add(item);
+export function ensureSavedPhotosHydrated(): Promise<void> {
+  if (hydrated) return Promise.resolve();
+  hydrationJob ??= (async () => {
+    try {
+      const raw = await getMetaValue(SAVED_PHOTOS_META_KEY);
+      if (raw) {
+        const parsed: unknown = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          for (const item of parsed) {
+            if (typeof item === 'string' && item) saved.add(item);
+          }
+        }
       }
+      hydrated = true;
+    } catch {
+      // Allow retry on subsequent call if metadata read failed
+    } finally {
+      hydrationJob = undefined;
     }
-  } catch {
-    // Best-effort hydration
-  }
+  })();
+  return hydrationJob;
 }
 
-void hydrateSavedPhotos();
+void ensureSavedPhotosHydrated();
 
 function persistSavedPhotos() {
   const list = Array.from(saved).slice(-MAX_SAVED_PHOTO_HISTORY);
-  void setMetaValue(SAVED_PHOTOS_META_KEY, JSON.stringify(list)).catch(() => undefined);
+  return setMetaValue(SAVED_PHOTOS_META_KEY, JSON.stringify(list)).catch(() => undefined);
 }
 
 export function isPhotoSaved(uri: string) {
@@ -48,13 +55,16 @@ export function isPhotoSaved(uri: string) {
 
 export function savePhoto(photo: LoadedPhoto, onProgress: (value: number | null) => void) {
   const { uri } = photo;
-  if (isPhotoSaved(uri)) return Promise.resolve();
+  if (hydrated && isPhotoSaved(uri)) return Promise.resolve();
   const existing = pending.get(uri);
   if (existing) return existing;
-  const task = saveOriginal(photo, onProgress).then(() => {
+  const task = (async () => {
+    await ensureSavedPhotosHydrated();
+    if (isPhotoSaved(uri)) return;
+    await saveOriginal(photo, onProgress);
     saved.add(uri);
-    persistSavedPhotos();
-  }).finally(() => pending.delete(uri));
+    await persistSavedPhotos();
+  })().finally(() => pending.delete(uri));
   pending.set(uri, task);
   return task;
 }

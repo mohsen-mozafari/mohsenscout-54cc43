@@ -104,7 +104,8 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
       value.category === 'feed' ||
       value.category === 'image' ||
       value.category === 'storage' ||
-      value.category === 'runtime') &&
+      value.category === 'runtime' ||
+      value.category === 'notifications') &&
     'message' in value &&
     typeof value.message === 'string' &&
     'createdAt' in value &&
@@ -128,15 +129,26 @@ function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
 // Feed Snapshots
 // ---------------------------------------------------------------------------
 
-export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
+export async function readDeskSnapshotsStrict(desk: Desk): Promise<DbReadResult<StoredSnapshotRow[]>> {
   try {
     const raw = await AsyncStorage.getItem(FEED_ROWS_KEY(desk));
-    if (!raw) return [];
+    if (raw === null) return { ok: true, data: [] };
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(isStoredSnapshotRow) : [];
-  } catch {
-    return [];
+    if (!Array.isArray(parsed)) {
+      return { ok: false, error: `Feed cache payload for ${desk} is corrupted.` };
+    }
+    return { ok: true, data: parsed.filter(isStoredSnapshotRow) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : `Could not read ${desk} feed cache.`,
+    };
   }
+}
+
+export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
+  const res = await readDeskSnapshotsStrict(desk);
+  return res.ok ? res.data : [];
 }
 
 export function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
@@ -152,9 +164,15 @@ function toStoredRow(row: StoredSnapshotRow | DeskSnapshotWriteRow): StoredSnaps
       source: row.source,
       payload: JSON.stringify(row.stories),
       updated: row.updated,
+      lastAttempt: row.lastAttempt ?? null,
       latencyMs: row.latencyMs,
       problem: row.problem,
       resolvedUrl: row.resolvedUrl,
+      outcome: row.outcome ?? null,
+      httpStatus: row.httpStatus ?? null,
+      entriesParsed: row.entriesParsed ?? null,
+      relevantCount: row.relevantCount ?? null,
+      healthStatus: row.healthStatus ?? null,
     };
   }
   return row;
@@ -251,12 +269,14 @@ export async function readSavedStories(): Promise<string[]> {
   return result.ok ? result.data : [];
 }
 
+const LIBRARY_WRITE_NAMESPACE = 'library:exclusive';
+
 export function upsertSavedStory(
   id: string,
   storyJson: string,
   savedAt = Date.now(),
 ): Promise<void> {
-  return enqueueWrite(SAVED_ROWS_KEY, async () => {
+  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, async () => {
     const existing = await readSavedEntries();
     const next = [{ id, storyJson, savedAt }, ...existing.filter((e) => e.id !== id)];
     await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
@@ -264,7 +284,7 @@ export function upsertSavedStory(
 }
 
 export function deleteSavedStory(id: string): Promise<void> {
-  return enqueueWrite(SAVED_ROWS_KEY, async () => {
+  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, async () => {
     const existing = await readSavedEntries();
     const next = existing.filter((e) => e.id !== id);
     await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
@@ -272,7 +292,7 @@ export function deleteSavedStory(id: string): Promise<void> {
 }
 
 export function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
-  return enqueueWrite(SAVED_ROWS_KEY, () =>
+  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, () =>
     AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(entries)),
   );
 }
@@ -319,36 +339,58 @@ export function writeResearchSections(
     }
   }
   if (!pairs.length) return Promise.resolve();
-  return enqueueWrite('research:sections', () => AsyncStorage.multiSet(pairs));
+  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, () => AsyncStorage.multiSet(pairs));
 }
 
 /**
- * Staged atomic-equivalent restore for web AsyncStorage: snapshots existing keys,
- * writes all research sections + saved stories together, and rolls back on failure.
+ * Staged atomic-equivalent restore for web AsyncStorage: shares the same exclusive
+ * library write queue as Research and Saved Stories mutations, snapshots all existing
+ * library keys, writes everything together, and rolls back on failure.
  */
 export function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
-  return enqueueWrite('library:restore', async () => {
+  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, async () => {
     const pairs: [string, string][] = [[SAVED_ROWS_KEY, JSON.stringify(snapshot.savedStories)]];
+    const removeSectionKeys: string[] = [];
     for (const section of ALL_RESEARCH_SECTIONS) {
       const payload = snapshot.researchSections[section];
       if (typeof payload === 'string') {
         pairs.push([RESEARCH_SECTION_KEY(section), payload]);
+      } else {
+        removeSectionKeys.push(RESEARCH_SECTION_KEY(section));
       }
     }
-    const keys = pairs.map(([k]) => k);
-    const prior = await AsyncStorage.multiGet(keys);
+    const allLibraryKeys = [SAVED_ROWS_KEY, ...ALL_RESEARCH_SECTIONS.map(RESEARCH_SECTION_KEY)];
+    const prior = await AsyncStorage.multiGet(allLibraryKeys);
     try {
       await AsyncStorage.multiSet(pairs);
+      if (removeSectionKeys.length) {
+        await AsyncStorage.multiRemove(removeSectionKeys);
+      }
     } catch (err) {
-      // Best-effort rollback to previous state
+      // Best-effort rollback to previous state across all library keys
       const restorePairs: [string, string][] = [];
       const removeKeys: string[] = [];
       for (const [k, v] of prior) {
         if (typeof v === 'string') restorePairs.push([k, v]);
         else removeKeys.push(k);
       }
-      if (restorePairs.length) await AsyncStorage.multiSet(restorePairs).catch(() => undefined);
-      if (removeKeys.length) await AsyncStorage.multiRemove(removeKeys).catch(() => undefined);
+      const rollbackErrors: string[] = [];
+      if (restorePairs.length) {
+        await AsyncStorage.multiSet(restorePairs).catch((rbErr: unknown) => {
+          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : 'rollback multiSet failed');
+        });
+      }
+      if (removeKeys.length) {
+        await AsyncStorage.multiRemove(removeKeys).catch((rbErr: unknown) => {
+          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : 'rollback multiRemove failed');
+        });
+      }
+      if (rollbackErrors.length) {
+        const baseMsg = err instanceof Error ? err.message : 'Storage write failed';
+        throw new Error(`${baseMsg} (rollback also encountered errors: ${rollbackErrors.join('; ')})`, {
+          cause: err,
+        });
+      }
       throw err;
     }
   });

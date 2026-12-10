@@ -19,8 +19,56 @@ const cachedArticleSchema = z.object({
 export type FullArticle = z.infer<typeof cachedArticleSchema>;
 
 const memoryCache = new Map<string, FullArticle>();
-const inFlightArticles = new Map<string, { generation: number; promise: Promise<FullArticle> }>();
+type InFlightEntry = {
+  generation: number;
+  controller: AbortController;
+  consumers: number;
+  promise: Promise<FullArticle>;
+};
+const inFlightArticles = new Map<string, InFlightEntry>();
 const storyGeneration = new Map<string, number>();
+
+function makeAbortError(): Error {
+  const err = new Error('Article request was canceled.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function attachConsumerSignal(entry: InFlightEntry, signal?: AbortSignal): Promise<FullArticle> {
+  if (!signal) return entry.promise;
+  if (signal.aborted) return Promise.reject(makeAbortError());
+
+  entry.consumers += 1;
+  return new Promise<FullArticle>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      entry.consumers = Math.max(0, entry.consumers - 1);
+      if (entry.consumers === 0) {
+        entry.controller.abort();
+      }
+      reject(makeAbortError());
+    };
+    signal.addEventListener('abort', onAbort, { once: true });
+    entry.promise.then(
+      (val) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        entry.consumers = Math.max(0, entry.consumers - 1);
+        resolve(val);
+      },
+      (err) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener('abort', onAbort);
+        entry.consumers = Math.max(0, entry.consumers - 1);
+        reject(err);
+      },
+    );
+  });
+}
 
 function nextStoryGeneration(storyId: string): number {
   const next = (storyGeneration.get(storyId) ?? 0) + 1;
@@ -100,9 +148,11 @@ export async function readBoundedResponseText(
     }
   }
 
-  // Fallback for environments without ReadableStream
+  // Fallback for environments without ReadableStream: enforce true UTF-8 byte boundary
   const text = await res.text();
-  if (text.length > maxBytes) {
+  const byteLength =
+    typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).byteLength : text.length * 2;
+  if (byteLength > maxBytes) {
     throw new Error(
       'This publisher page exceeded the reader size limit. Open the publisher link in your browser instead.',
     );
@@ -162,15 +212,20 @@ export async function fetchFullArticle(
   const signal =
     typeof forceRefreshOrOptions === 'object' ? forceRefreshOrOptions.signal : undefined;
 
+  if (signal?.aborted) {
+    throw makeAbortError();
+  }
+
   if (!forceRefresh) {
     const cached = await getCachedArticle(story.id);
     if (cached && cached.paragraphs.length > 0) return cached;
   }
 
   const existing = !forceRefresh ? inFlightArticles.get(story.id) : undefined;
-  if (existing) return existing.promise;
+  if (existing) return attachConsumerSignal(existing, signal);
 
   const generation = nextStoryGeneration(story.id);
+  const internalController = new AbortController();
 
   const job = (async () => {
     const safeUrl = httpUrl(story.url);
@@ -193,14 +248,12 @@ export async function fetchFullArticle(
           if (!res.ok) throw new HttpError(res.status);
           return readBoundedResponseText(res, MAX_ARTICLE_HTML_BYTES);
         },
-        { headers, signal },
+        { headers, signal: internalController.signal },
         14000,
       );
     } catch (error) {
-      if (signal?.aborted) {
-        const abortErr = new Error('Article request was canceled.');
-        abortErr.name = 'AbortError';
-        throw abortErr;
+      if (internalController.signal.aborted) {
+        throw makeAbortError();
       }
       if (error instanceof TimeoutError) {
         throw new Error(
@@ -263,6 +316,12 @@ export async function fetchFullArticle(
     }
   });
 
-  inFlightArticles.set(story.id, { generation, promise: job });
-  return job;
+  const entry: InFlightEntry = {
+    generation,
+    controller: internalController,
+    consumers: 0,
+    promise: job,
+  };
+  inFlightArticles.set(story.id, entry);
+  return attachConsumerSignal(entry, signal);
 }

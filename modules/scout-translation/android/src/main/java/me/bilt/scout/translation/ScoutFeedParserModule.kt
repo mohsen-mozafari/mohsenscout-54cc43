@@ -21,8 +21,16 @@ import java.util.concurrent.atomic.AtomicInteger
 class ScoutFeedParserModule : Module() {
   private data class ActiveParseTask(
     val cancelled: AtomicBoolean,
+    val settled: AtomicBoolean,
+    val promise: Promise,
     @Volatile var future: Future<*>? = null,
   )
+
+  private fun rejectCancelledOnce(task: ActiveParseTask) {
+    if (task.settled.compareAndSet(false, true)) {
+      task.promise.reject("PARSE_CANCELLED", "Feed parse cancelled", null)
+    }
+  }
 
   private val threadIndex = AtomicInteger(1)
   private val core = ScoutFeedParserCore { Xml.newPullParser() }
@@ -54,10 +62,12 @@ class ScoutFeedParserModule : Module() {
       promise: Promise ->
 
       val cancelled = AtomicBoolean(false)
-      val task = ActiveParseTask(cancelled)
+      val settled = AtomicBoolean(false)
+      val task = ActiveParseTask(cancelled, settled, promise)
       activeTasks[requestId]?.let { prev ->
         prev.cancelled.set(true)
         prev.future?.cancel(true)
+        rejectCancelledOnce(prev)
       }
       activeTasks[requestId] = task
 
@@ -74,8 +84,8 @@ class ScoutFeedParserModule : Module() {
           val output = core.parseFeed(raw, sourceMeta, maxEntries, cancelled)
           val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000.0
           if (cancelled.get()) {
-            promise.reject("PARSE_CANCELLED", "Feed parse cancelled", null)
-          } else {
+            rejectCancelledOnce(task)
+          } else if (settled.compareAndSet(false, true)) {
             promise.resolve(
               mapOf(
                 "engine" to "android-native",
@@ -86,11 +96,15 @@ class ScoutFeedParserModule : Module() {
             )
           }
         } catch (_: ParseCancelledException) {
-          promise.reject("PARSE_CANCELLED", "Feed parse cancelled", null)
+          rejectCancelledOnce(task)
         } catch (err: InvalidFeedException) {
-          promise.reject("INVALID_FEED", err.message ?: "Invalid feed", err)
+          if (settled.compareAndSet(false, true)) {
+            promise.reject("INVALID_FEED", err.message ?: "Invalid feed", err)
+          }
         } catch (err: Exception) {
-          promise.reject("FEED_PARSE_ERROR", err.message ?: "Failed to parse feed", err)
+          if (settled.compareAndSet(false, true)) {
+            promise.reject("FEED_PARSE_ERROR", err.message ?: "Failed to parse feed", err)
+          }
         } finally {
           activeTasks.remove(requestId, task)
         }
@@ -103,6 +117,7 @@ class ScoutFeedParserModule : Module() {
       if (task != null) {
         task.cancelled.set(true)
         task.future?.cancel(true)
+        rejectCancelledOnce(task)
         true
       } else {
         false
@@ -117,6 +132,7 @@ class ScoutFeedParserModule : Module() {
       for ((_, task) in activeTasks) {
         task.cancelled.set(true)
         task.future?.cancel(true)
+        rejectCancelledOnce(task)
       }
       activeTasks.clear()
       executor.shutdownNow()

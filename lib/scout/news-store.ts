@@ -6,7 +6,7 @@ import {
   deleteSavedStory,
   getMetaValue,
   pruneDeskSourcesNotIn,
-  readDeskSnapshots,
+  readDeskSnapshotsStrict,
   readSavedStoriesStrict,
   replaceSavedStories,
   setMetaValue,
@@ -18,8 +18,9 @@ import {
   type StoredSnapshotRow,
 } from './db';
 import type { Story } from './feed';
-import { retainDeskCache, type Snapshot } from './feed-cache';
-import { classifyFeedError, fetchAndParseFeed } from './network';
+import { retainDeskCache, type Snapshot, type SourceHealthStatus } from './feed-cache';
+import { registerSavedStoreAdapter, waitForRestoreBarrier } from './library-barrier';
+import { classifyFeedError, fetchAndParseFeed, type FeedOutcomeKind } from './network';
 import {
   markStartupPhase,
   recordDeskRefresh,
@@ -49,7 +50,7 @@ export type DeskState = {
   pending: boolean;
   progress: number;
   hydrated: boolean;
-  storageError?: boolean;
+  storageError?: string;
   retryingSources: string[];
 };
 
@@ -60,12 +61,14 @@ const emptyDesk = (): DeskState => ({
   pending: false,
   progress: 0,
   hydrated: false,
+  storageError: undefined,
   retryingSources: [],
 });
 
 const controllers: Partial<Record<Desk, AbortController>> = {};
 const sourceRetryControllers = new Map<string, AbortController>();
 const hydrating: Partial<Record<Desk, Promise<void>>> = {};
+const deskStartJobs: Partial<Record<Desk, Promise<void>>> = {};
 const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
 const hostQueues = new Map<string, Promise<unknown>>();
 const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
@@ -97,9 +100,15 @@ function writeRowFromSnapshot(
     source,
     stories: snap.stories,
     updated: snap.updated ?? null,
+    lastAttempt: snap.lastAttempt ?? null,
     latencyMs: snap.latencyMs ?? null,
     problem: snap.problem ?? null,
     resolvedUrl: snap.resolvedUrl ?? null,
+    outcome: snap.outcome ?? null,
+    httpStatus: snap.httpStatus ?? null,
+    entriesParsed: snap.entriesParsed ?? null,
+    relevantCount: snap.relevantCount ?? null,
+    healthStatus: snap.healthStatus ?? null,
   };
 }
 
@@ -220,32 +229,93 @@ function isStory(value: unknown): value is Story {
   );
 }
 
-function snapshotsFromRows(rows: StoredSnapshotRow[]): {
+function isFeedOutcomeKind(value: string | null | undefined): value is FeedOutcomeKind {
+  return (
+    value === 'ok' ||
+    value === 'empty_feed' ||
+    value === 'no_relevant_items' ||
+    value === 'invalid_response' ||
+    value === 'http_error' ||
+    value === 'timeout' ||
+    value === 'parse_error' ||
+    value === 'cancelled'
+  );
+}
+
+function isSourceHealthStatus(value: string | null | undefined): value is SourceHealthStatus {
+  return (
+    value === 'ok' ||
+    value === 'stale' ||
+    value === 'degraded' ||
+    value === 'unavailable' ||
+    value === 'reference'
+  );
+}
+
+function snapshotsFromRows(
+  desk: Desk,
+  rows: StoredSnapshotRow[],
+): {
   snapshots: Record<string, Snapshot>;
   updated?: number;
+  corruptSources: { source: string; rawPayload?: string; corruptRows?: number }[];
 } {
   const snapshots: Record<string, Snapshot> = {};
   let latestUpdated: number | undefined;
+  const corruptSources: { source: string; rawPayload?: string; corruptRows?: number }[] = [];
   for (const row of rows) {
     let stories: Story[] = [];
+    if (row.corruptCount && row.corruptCount > 0) {
+      corruptSources.push({ source: row.source, corruptRows: row.corruptCount });
+    }
     try {
       const parsed: unknown = JSON.parse(row.payload);
-      if (Array.isArray(parsed)) stories = parsed.filter(isStory);
+      if (Array.isArray(parsed)) {
+        stories = parsed.filter(isStory);
+      } else {
+        corruptSources.push({ source: row.source, rawPayload: row.payload });
+        stories = [];
+      }
     } catch {
+      corruptSources.push({ source: row.source, rawPayload: row.payload });
       stories = [];
     }
     if (row.updated && (!latestUpdated || row.updated > latestUpdated)) {
       latestUpdated = row.updated;
     }
+    const outcome = isFeedOutcomeKind(row.outcome) ? row.outcome : undefined;
+    const healthStatus = isSourceHealthStatus(row.healthStatus) ? row.healthStatus : undefined;
     snapshots[row.source] = {
       stories,
       updated: row.updated ?? undefined,
+      lastAttempt: row.lastAttempt ?? undefined,
       problem: row.problem ?? undefined,
       latencyMs: row.latencyMs ?? undefined,
       resolvedUrl: row.resolvedUrl ?? undefined,
+      outcome,
+      httpStatus: row.httpStatus ?? undefined,
+      entriesParsed: row.entriesParsed ?? undefined,
+      relevantCount: row.relevantCount ?? undefined,
+      healthStatus,
     };
   }
-  return { snapshots, updated: latestUpdated };
+  if (corruptSources.length > 0) {
+    for (const item of corruptSources) {
+      recordDiagnostic(
+        'storage',
+        `Malformed cached feed payload for ${item.source} (${desk})`,
+        item.corruptRows
+          ? `Skipped ${item.corruptRows} corrupt story row(s); preserved valid sources.`
+          : 'Preserved recoverable copy in quarantine.',
+      );
+      if (item.rawPayload) {
+        void setMetaValue(`quarantine:feed:${desk}:${item.source}`, item.rawPayload).catch(
+          () => undefined,
+        );
+      }
+    }
+  }
+  return { snapshots, updated: latestUpdated, corruptSources };
 }
 
 function rowsFromSnapshots(
@@ -257,9 +327,15 @@ function rowsFromSnapshots(
     source,
     payload: JSON.stringify(snap.stories),
     updated: snap.updated ?? null,
+    lastAttempt: snap.lastAttempt ?? null,
     latencyMs: snap.latencyMs ?? null,
     problem: snap.problem ?? null,
     resolvedUrl: snap.resolvedUrl ?? null,
+    outcome: snap.outcome ?? null,
+    httpStatus: snap.httpStatus ?? null,
+    entriesParsed: snap.entriesParsed ?? null,
+    relevantCount: snap.relevantCount ?? null,
+    healthStatus: snap.healthStatus ?? null,
   }));
 }
 
@@ -295,12 +371,26 @@ export const useNews = create<NewsStore>((set, get) => ({
     if (get()[desk].hydrated) return;
     try {
       const readStart = Date.now();
-      const rows = await readDeskSnapshots(desk);
+      const rowsRes = await readDeskSnapshotsStrict(desk);
       const readElapsed = Date.now() - readStart;
       if (desk === 'space') recordStartupDuration('spaceCacheReadMs', readElapsed);
+      if (!rowsRes.ok) {
+        const msg = rowsRes.error || `Could not read ${desk} feed cache from storage.`;
+        recordDiagnostic('storage', `Feed cache read failed (${desk})`, msg);
+        // Do NOT mark hydrated, do NOT treat as empty, do NOT delete legacy data.
+        set((s) => ({
+          [desk]: {
+            ...s[desk],
+            hydrated: false,
+            storageError: msg,
+          },
+        }));
+        return;
+      }
+      const rows = rowsRes.data;
       if (rows.length > 0) {
         const parseStart = Date.now();
-        const { snapshots: raw, updated } = snapshotsFromRows(rows);
+        const { snapshots: raw, updated } = snapshotsFromRows(desk, rows);
         const { items, snapshots } = retain(desk, raw);
         const parseElapsed = Date.now() - parseStart;
         if (desk === 'space') recordStartupDuration('spaceJsonParseMs', parseElapsed);
@@ -315,6 +405,7 @@ export const useNews = create<NewsStore>((set, get) => ({
             items: s[desk].items.length ? s[desk].items : items,
             updated: s[desk].updated ?? updated,
             hydrated: true,
+            storageError: undefined,
           },
         }));
         return;
@@ -374,6 +465,7 @@ export const useNews = create<NewsStore>((set, get) => ({
               items,
               updated: cached.updated,
               hydrated: true,
+              storageError: undefined,
             },
           }));
           void queueFeedWrite(async () => {
@@ -383,29 +475,40 @@ export const useNews = create<NewsStore>((set, get) => ({
           return;
         }
       }
-    } catch {
-      // Ignore cache read errors
-    }
 
-    set((s) => ({
-      [desk]: { ...s[desk], hydrated: true },
-    }));
+      set((s) => ({
+        [desk]: { ...s[desk], hydrated: true, storageError: undefined },
+      }));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : `Could not read ${desk} feed cache.`;
+      recordDiagnostic('storage', `Feed cache hydration error (${desk})`, msg);
+      set((s) => ({
+        [desk]: { ...s[desk], hydrated: false, storageError: msg },
+      }));
+    }
   },
 
-  async ensureDeskStarted(desk) {
+  ensureDeskStarted(desk) {
     if (get().deskStarted[desk]) {
-      await get().hydrate(desk);
-      return;
+      return deskStartJobs[desk] ?? get().hydrate(desk);
     }
     set((s) => ({
       deskStarted: { ...s.deskStarted, [desk]: true },
     }));
     const generation = cacheGeneration;
-    await get().hydrate(desk);
-    if (generation !== cacheGeneration) return;
-    await waitForUiIdle();
-    if (generation !== cacheGeneration) return;
-    await get().refresh(desk);
+    const job = (async () => {
+      await get().hydrate(desk);
+      if (generation !== cacheGeneration) return;
+      await waitForUiIdle();
+      if (generation !== cacheGeneration) return;
+      await get().refresh(desk);
+    })().finally(() => {
+      if (deskStartJobs[desk] === job) {
+        delete deskStartJobs[desk];
+      }
+    });
+    deskStartJobs[desk] = job;
+    return job;
   },
 
   async bootstrapSession() {
@@ -421,25 +524,26 @@ export const useNews = create<NewsStore>((set, get) => ({
     await get().hydrate('space');
     if (generation !== cacheGeneration) return;
 
-    // Allow the initial frame and top bar to paint and become interactive before background network work.
+    // Allow the initial frame and top bar to paint and become interactive before background work.
     await waitForUiIdle();
     markStartupPhase('firstInteractive');
     if (generation !== cacheGeneration) return;
 
-    // Stage 3: Load Research in background (non-blocking) and refresh the active Space desk.
+    // Stage 3: Load Research configuration in the background BEFORE refreshing Space so
+    // disabled and custom sources are honored on the very first refresh.
     const researchStart = Date.now();
-    const researchJob = useResearch
+    await useResearch
       .getState()
       .load()
       .then(() => {
         recordStartupDuration('researchHydrationMs', Date.now() - researchStart);
       })
       .catch(() => undefined);
+    if (generation !== cacheGeneration) return;
 
     const spaceStart = Date.now();
     await get().refresh('space');
     recordDeskRefresh('space', Date.now() - spaceStart);
-    await researchJob;
     if (generation !== cacheGeneration) return;
 
     // Stage 4: Only after Space initial refresh settles, warm YouTube News in the background
@@ -453,6 +557,27 @@ export const useNews = create<NewsStore>((set, get) => ({
     const generation = cacheGeneration;
     await get().hydrate(desk);
     if (generation !== cacheGeneration) return;
+
+    // Wait for Research source configuration before starting any feed refresh.
+    if (!useResearch.getState().ready || useResearch.getState().storageError) {
+      await useResearch.getState().load();
+    }
+    if (generation !== cacheGeneration) return;
+    const researchState = useResearch.getState();
+    if (!researchState.ready || researchState.storageError) {
+      const msg =
+        researchState.storageError || 'Could not load saved source configuration from storage.';
+      recordDiagnostic('storage', `Skipped ${desk} refresh: Research configuration unreadable`, msg);
+      set((s) => ({
+        [desk]: {
+          ...s[desk],
+          pending: false,
+          progress: 0,
+          storageError: msg,
+        },
+      }));
+      return;
+    }
 
     const current = get()[desk];
     if (!force && current.pending) return;
@@ -660,7 +785,25 @@ export const useNews = create<NewsStore>((set, get) => ({
     const generation = cacheGeneration;
     await get().hydrate(desk);
     if (generation !== cacheGeneration) return;
+
+    if (!useResearch.getState().ready || useResearch.getState().storageError) {
+      await useResearch.getState().load();
+    }
+    if (generation !== cacheGeneration) return;
     const research = useResearch.getState();
+    if (!research.ready || research.storageError) {
+      const msg =
+        research.storageError || 'Could not load saved source configuration from storage.';
+      recordDiagnostic('storage', `Skipped ${sourceName} retry: Research configuration unreadable`, msg);
+      set((s) => ({
+        [desk]: {
+          ...s[desk],
+          storageError: msg,
+        },
+      }));
+      return;
+    }
+
     const combined = [...sources[desk], ...(research.customSources[desk] ?? [])];
     const src = combined.find((item) => item.name === sourceName);
     if (!src?.feed) return;
@@ -826,7 +969,16 @@ let savedLoadJob: Promise<void> | undefined;
 let savedMutationQueue: Promise<unknown> = Promise.resolve();
 
 function enqueueSavedMutation<T>(task: () => Promise<T>): Promise<T> {
-  const next = savedMutationQueue.then(task, task);
+  const next = savedMutationQueue.then(
+    async () => {
+      await waitForRestoreBarrier();
+      return task();
+    },
+    async () => {
+      await waitForRestoreBarrier();
+      return task();
+    },
+  );
   savedMutationQueue = next.then(
     () => undefined,
     () => undefined,
@@ -1044,3 +1196,13 @@ export const useSaved = create<SavedStore>((set, get) => ({
     set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });
   },
 }));
+
+registerSavedStoreAdapter({
+  getState: () => {
+    const s = useSaved.getState();
+    return { items: s.items, ready: s.ready, error: s.error };
+  },
+  load: () => useSaved.getState().load(),
+  drainMutations: () => savedMutationQueue.then(() => undefined, () => undefined),
+  syncFromRestored: (stories) => useSaved.getState().syncFromRestored(stories),
+});

@@ -1,9 +1,13 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Button, Spinner } from 'heroui-native';
 import { CheckCircle2, LogOut, ShieldCheck, X } from 'lucide-react-native';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { WebView, type WebViewNavigation } from 'react-native-webview';
+import {
+  WebView,
+  type WebViewMessageEvent,
+  type WebViewNavigation,
+} from 'react-native-webview';
 import { ink } from '@/lib/scout/theme';
 import { Action, ui } from './DeskUI';
 import { YOUTUBE_MOBILE_UA } from './YouTubeEmbed';
@@ -38,6 +42,26 @@ export function YouTubeAuthModal({
   );
 }
 
+const AUTH_STATE_PROBE_JS = `
+(function() {
+  try {
+    var host = (window.location && window.location.hostname || '').toLowerCase();
+    if (host !== 'm.youtube.com' && host !== 'www.youtube.com') return;
+    var loggedIn = false;
+    if (window.ytcfg && typeof window.ytcfg.get === 'function') {
+      loggedIn = window.ytcfg.get('LOGGED_IN') === true;
+    }
+    if (!loggedIn && window.ytcfg && window.ytcfg.data_) {
+      loggedIn = window.ytcfg.data_.LOGGED_IN === true;
+    }
+    window.ReactNativeWebView && window.ReactNativeWebView.postMessage(
+      JSON.stringify({ type: 'yt_auth_state', loggedIn: Boolean(loggedIn), href: window.location.href })
+    );
+  } catch (e) {}
+})();
+true;
+`;
+
 function YouTubeAuthModalInner({
   mode,
   onClose,
@@ -51,23 +75,47 @@ function YouTubeAuthModalInner({
 }) {
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
+  const [ambiguousRedirect, setAmbiguousRedirect] = useState(false);
+  const webViewRef = useRef<WebView<object> | null>(null);
+  const notifiedRef = useRef(false);
 
   const handleNavChange = (nav: WebViewNavigation) => {
     const url = nav.url.toLowerCase();
-    if (
-      mode === 'signin' &&
-      (url.startsWith('https://m.youtube.com/') || url.startsWith('https://www.youtube.com/')) &&
-      !url.includes('/signin') &&
-      !url.includes('accounts.google.com')
-    ) {
-      setCompleted(true);
-      onSignedIn?.();
-    } else if (
-      mode === 'signout' &&
-      (url.startsWith('https://m.youtube.com/') || url.includes('loggedout'))
-    ) {
-      setCompleted(true);
-      onSignedOut?.();
+    const onYouTubeHost =
+      url.startsWith('https://m.youtube.com/') || url.startsWith('https://www.youtube.com/');
+    if (mode === 'signin' && onYouTubeHost && !url.includes('/signin') && !url.includes('accounts.google.com')) {
+      // Do not assume sign-in succeeded merely from a redirect; verify LOGGED_IN session state.
+      setAmbiguousRedirect(true);
+      webViewRef.current?.injectJavaScript(AUTH_STATE_PROBE_JS);
+    } else if (mode === 'signout' && (onYouTubeHost || url.includes('loggedout'))) {
+      webViewRef.current?.injectJavaScript(AUTH_STATE_PROBE_JS);
+      if (url.includes('loggedout') && !notifiedRef.current) {
+        notifiedRef.current = true;
+        setCompleted(true);
+        onSignedOut?.();
+      }
+    }
+  };
+
+  const handleMessage = (event: WebViewMessageEvent) => {
+    try {
+      const parsed: unknown = JSON.parse(event.nativeEvent.data);
+      if (!parsed || typeof parsed !== 'object') return;
+      const type = 'type' in parsed ? parsed.type : undefined;
+      const loggedIn = 'loggedIn' in parsed ? parsed.loggedIn : undefined;
+      if (type !== 'yt_auth_state') return;
+      if (mode === 'signin' && loggedIn === true && !notifiedRef.current) {
+        notifiedRef.current = true;
+        setAmbiguousRedirect(false);
+        setCompleted(true);
+        onSignedIn?.();
+      } else if (mode === 'signout' && loggedIn === false && !notifiedRef.current) {
+        notifiedRef.current = true;
+        setCompleted(true);
+        onSignedOut?.();
+      }
+    } catch {
+      // Ignore unrelated WebView messages
     }
   };
 
@@ -118,7 +166,9 @@ function YouTubeAuthModalInner({
           ) : (
             <Text style={ui.small}>
               {mode === 'signin'
-                ? 'Sign in once so the in-app player stays verified and avoids bot checks.'
+                ? ambiguousRedirect
+                  ? 'YouTube opened, but sign-in is not yet verified. Complete sign-in below to verify your session.'
+                  : 'Sign in once so the in-app player stays verified and avoids bot checks.'
                 : 'Clearing your in-app YouTube session…'}
             </Text>
           )}
@@ -126,6 +176,7 @@ function YouTubeAuthModalInner({
 
         <View style={styles.webWrap}>
           <WebView
+            ref={webViewRef}
             source={{ uri: mode === 'signin' ? SIGN_IN_URL : SIGN_OUT_URL }}
             userAgent={YOUTUBE_MOBILE_UA}
             javaScriptEnabled
@@ -133,8 +184,12 @@ function YouTubeAuthModalInner({
             sharedCookiesEnabled
             thirdPartyCookiesEnabled
             onLoadStart={() => setLoading(true)}
-            onLoadEnd={() => setLoading(false)}
+            onLoadEnd={() => {
+              setLoading(false);
+              webViewRef.current?.injectJavaScript(AUTH_STATE_PROBE_JS);
+            }}
             onNavigationStateChange={handleNavChange}
+            onMessage={handleMessage}
             style={styles.webview}
           />
           {loading && (

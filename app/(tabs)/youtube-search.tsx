@@ -28,6 +28,8 @@ import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
+  DAILY_YOUTUBE_SEARCH_LIMIT,
+  isSameSavedSearch,
   todayKey,
   useResearch,
 } from '@/lib/scout/research-store';
@@ -53,6 +55,7 @@ export default function YouTubeSearchScreen() {
   const insets = useSafeAreaInsets();
   const configured = useConnection((s) => s.configured);
   const status = useConnection((s) => s.status);
+  const keyRevision = useConnection((s) => s.revision);
   const initializeConnection = useConnection((s) => s.initialize);
   const replaceKey = useConnection((s) => s.replace);
   const removeKey = useConnection((s) => s.remove);
@@ -132,6 +135,13 @@ export default function YouTubeSearchScreen() {
     };
   }, [initializeConnection]);
 
+  // Cancel any in-flight search request whenever the API key changes or is removed.
+  useEffect(() => {
+    if (keyRevision === 0) return;
+    searchAbortRef.current?.abort();
+    requestGenRef.current += 1;
+  }, [keyRevision]);
+
   const activeFilterCount = useMemo(() => {
     let count = 0;
     if (options.order !== 'relevance') count++;
@@ -141,6 +151,7 @@ export default function YouTubeSearchScreen() {
     if (options.caption === 'closedCaption') count++;
     if (options.eventType && options.eventType !== 'any') count++;
     if (options.language) count++;
+    if (options.regionCode) count++;
     return count;
   }, [options]);
 
@@ -148,21 +159,17 @@ export default function YouTubeSearchScreen() {
 
   const matchedPinned = useMemo(
     () =>
-      savedSearches.find(
-        (p) =>
-          p.query.toLowerCase() === query.trim().toLowerCase() &&
-          p.options.order === options.order &&
-          p.options.days === options.days &&
-          p.options.duration === options.duration &&
-          (p.options.definition ?? 'any') === (options.definition ?? 'any') &&
-          (p.options.caption ?? 'any') === (options.caption ?? 'any') &&
-          (p.options.eventType ?? 'any') === (options.eventType ?? 'any') &&
-          (p.options.language ?? '') === (options.language ?? ''),
+      savedSearches.find((p) =>
+        isSameSavedSearch(p, { query: query.trim(), options }),
       ),
     [savedSearches, query, options],
   );
 
-  const todayQuotaUsed = quota.date === todayKey() ? quota.used : 0;
+  const isQuotaToday = quota.date === todayKey();
+  const todayGeneralUnits = isQuotaToday ? quota.used : 0;
+  const todaySearchCalls = isQuotaToday
+    ? (quota.searchCalls ?? quota.buckets?.searchRequests ?? 0)
+    : 0;
 
   const runSearch = useCallback(
     async (
@@ -178,7 +185,17 @@ export default function YouTubeSearchScreen() {
       const effectiveToken = pageToken && activeSearchSigRef.current === searchSig ? pageToken : undefined;
       if (effectiveToken && (loadingMore || searching)) return;
 
-      const activeKey = (keyOverride ?? (await getKey())).trim();
+      let activeKey = '';
+      try {
+        activeKey = (keyOverride ?? (await getKey())).trim();
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not access the saved YouTube API key. Try again.',
+        );
+        return;
+      }
       if (!activeKey) {
         setShowKeyEditor(true);
         setError('Add your YouTube Data API v3 key to search.');
@@ -209,7 +226,14 @@ export default function YouTubeSearchScreen() {
           controller.signal,
           Date.now(),
           (units, buckets) => {
-            if (units > 0) recordQuotaUsage(units, buckets);
+            const hasBucket =
+              (buckets.searchRequests ?? 0) > 0 ||
+              (buckets.detailRequests ?? 0) > 0 ||
+              (buckets.directLookups ?? 0) > 0 ||
+              (buckets.keyTests ?? 0) > 0 ||
+              (buckets.paginationRequests ?? 0) > 0 ||
+              (buckets.uncertainRequests ?? 0) > 0;
+            if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
           },
         );
 
@@ -268,11 +292,17 @@ export default function YouTubeSearchScreen() {
   const handleSaveKey = useCallback(async () => {
     const clean = keyInput.trim();
     if (!clean) return;
-    await replaceKey(clean);
-    setKeyInput('');
-    setShowKeyEditor(false);
-    setError('');
-    if (query.trim()) void runSearch(query, options, undefined, clean);
+    try {
+      await replaceKey(clean);
+      setKeyInput('');
+      setShowKeyEditor(false);
+      setError('');
+      if (query.trim()) void runSearch(query, options, undefined, clean);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not save the API key. Try again.',
+      );
+    }
   }, [keyInput, options, query, replaceKey, runSearch]);
 
   const handleClearKey = useCallback(async () => {
@@ -280,9 +310,16 @@ export default function YouTubeSearchScreen() {
     requestGenRef.current += 1;
     setSearching(false);
     setLoadingMore(false);
-    await removeKey();
-    setKeyInput('');
-    setShowKeyEditor(true);
+    try {
+      await removeKey();
+      setKeyInput('');
+      setShowKeyEditor(true);
+      setError('');
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Could not remove the API key. Try again.',
+      );
+    }
   }, [removeKey]);
 
   const handleSelectFilter = useCallback(
@@ -551,8 +588,11 @@ export default function YouTubeSearchScreen() {
         <View style={styles.resultsBar}>
           <Text style={ui.small}>
             {items.length} {items.length === 1 ? 'video' : 'videos'}
-            {todayQuotaUsed > 0
-              ? ` · ${todayQuotaUsed.toLocaleString()}/${DAILY_YOUTUBE_QUOTA_LIMIT.toLocaleString()} quota`
+            {todaySearchCalls > 0
+              ? ` · ${todaySearchCalls}/${DAILY_YOUTUBE_SEARCH_LIMIT} searches`
+              : ''}
+            {todayGeneralUnits > 0
+              ? ` · ${todayGeneralUnits.toLocaleString()}/${DAILY_YOUTUBE_QUOTA_LIMIT.toLocaleString()} units`
               : ''}
           </Text>
           {!!query.trim() && (

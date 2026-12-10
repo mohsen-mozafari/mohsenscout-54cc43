@@ -1,5 +1,9 @@
 import * as SQLite from 'expo-sqlite';
-import { recordStartupDuration } from './perf-metrics';
+import {
+  recordSqliteWrite,
+  recordStartupDuration,
+  recordStorageWriteError,
+} from './perf-metrics';
 import type { Desk } from './sources';
 import {
   DB_SCHEMA_VERSION,
@@ -41,6 +45,29 @@ export const schemaVersion = DB_SCHEMA_VERSION;
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | undefined;
 
+// Common persistence fence serializing Saved Stories, Research sections, and atomic restores.
+let libraryWriteChain: Promise<unknown> = Promise.resolve();
+
+function enqueueLibraryWrite<T>(task: () => Promise<T>): Promise<T> {
+  const run = async () => {
+    const startedAt = Date.now();
+    try {
+      const result = await task();
+      recordSqliteWrite(Date.now() - startedAt);
+      return result;
+    } catch (err) {
+      recordStorageWriteError();
+      throw err;
+    }
+  };
+  const next = libraryWriteChain.then(run, run);
+  libraryWriteChain = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
+
 function parseStoriesFromPayload(payload: string): { id: string; date: number | null; json: string }[] {
   try {
     const parsed: unknown = JSON.parse(payload);
@@ -60,46 +87,68 @@ function parseStoriesFromPayload(payload: string): { id: string; date: number | 
   }
 }
 
-async function migrateV1SnapshotsIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
+async function migrateSchemaIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
   const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const currentVersion = versionRow?.user_version ?? 0;
   if (currentVersion >= DB_SCHEMA_VERSION) return;
 
-  const legacyTable = await db.getFirstAsync<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feed_snapshots'",
-  );
+  // v1 -> v2: migrate monolithic feed_snapshots into normalized feed_sources + feed_stories
+  if (currentVersion < 2) {
+    const legacyTable = await db.getFirstAsync<{ name: string }>(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feed_snapshots'",
+    );
 
-  if (legacyTable) {
-    const legacyRows = await db.getAllAsync<{
-      desk: string;
-      source: string;
-      payload: string;
-      updated: number | null;
-      latency_ms: number | null;
-      problem: string | null;
-      resolved_url: string | null;
-    }>('SELECT desk, source, payload, updated, latency_ms, problem, resolved_url FROM feed_snapshots');
+    if (legacyTable) {
+      const legacyRows = await db.getAllAsync<{
+        desk: string;
+        source: string;
+        payload: string;
+        updated: number | null;
+        latency_ms: number | null;
+        problem: string | null;
+        resolved_url: string | null;
+      }>('SELECT desk, source, payload, updated, latency_ms, problem, resolved_url FROM feed_snapshots');
 
-    await db.withTransactionAsync(async () => {
-      for (const row of legacyRows) {
-        const desk: Desk = row.desk === 'youtube' ? 'youtube' : 'space';
-        await db.runAsync(
-          `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
-           VALUES (?, ?, ?, ?, ?, ?)`,
-          [desk, row.source, row.updated, row.latency_ms, row.problem, row.resolved_url],
-        );
-        const stories = parseStoriesFromPayload(row.payload);
-        for (let idx = 0; idx < stories.length; idx++) {
-          const story = stories[idx];
+      await db.withTransactionAsync(async () => {
+        for (const row of legacyRows) {
+          const desk: Desk = row.desk === 'youtube' ? 'youtube' : 'space';
           await db.runAsync(
-            `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
-             VALUES (?, ?, ?, ?, ?, ?, ?)`,
-            [desk, row.source, story.id, story.date, idx, story.json, utf16ByteSize(story.json)],
+            `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
+             VALUES (?, ?, ?, ?, ?, ?)`,
+            [desk, row.source, row.updated, row.latency_ms, row.problem, row.resolved_url],
           );
+          const stories = parseStoriesFromPayload(row.payload);
+          for (let idx = 0; idx < stories.length; idx++) {
+            const story = stories[idx];
+            await db.runAsync(
+              `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+               VALUES (?, ?, ?, ?, ?, ?, ?)`,
+              [desk, row.source, story.id, story.date, idx, story.json, utf16ByteSize(story.json)],
+            );
+          }
         }
+        await db.execAsync('DROP TABLE IF EXISTS feed_snapshots;');
+      });
+    }
+  }
+
+  // v2 -> v3: add persistent source-health columns without touching existing feed_stories
+  if (currentVersion < 3) {
+    const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(feed_sources)');
+    const existingCols = new Set(cols.map((c) => c.name));
+    const additions: [string, string][] = [
+      ['last_attempt', 'INTEGER'],
+      ['outcome', 'TEXT'],
+      ['http_status', 'INTEGER'],
+      ['entries_parsed', 'INTEGER'],
+      ['relevant_count', 'INTEGER'],
+      ['health_status', 'TEXT'],
+    ];
+    for (const [col, sqlType] of additions) {
+      if (!existingCols.has(col)) {
+        await db.execAsync(`ALTER TABLE feed_sources ADD COLUMN ${col} ${sqlType};`);
       }
-      await db.execAsync('DROP TABLE IF EXISTS feed_snapshots;');
-    });
+    }
   }
 
   await db.execAsync(`PRAGMA user_version = ${DB_SCHEMA_VERSION};`);
@@ -121,9 +170,15 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           desk TEXT NOT NULL,
           source TEXT NOT NULL,
           updated INTEGER,
+          last_attempt INTEGER,
           latency_ms INTEGER,
           problem TEXT,
           resolved_url TEXT,
+          outcome TEXT,
+          http_status INTEGER,
+          entries_parsed INTEGER,
+          relevant_count INTEGER,
+          health_status TEXT,
           PRIMARY KEY (desk, source)
         );
         CREATE INDEX IF NOT EXISTS idx_feed_sources_desk ON feed_sources(desk);
@@ -191,7 +246,7 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
         );
         CREATE INDEX IF NOT EXISTS idx_crash_logs_created ON crash_logs(created_at DESC);
       `);
-      await migrateV1SnapshotsIfNeeded(db);
+      await migrateSchemaIfNeeded(db);
       recordStartupDuration('dbOpenMs', Date.now() - openStart);
       return db;
     })().catch((err) => {
@@ -206,9 +261,15 @@ type RawSourceRow = {
   desk: string;
   source: string;
   updated: number | null;
+  last_attempt: number | null;
   latency_ms: number | null;
   problem: string | null;
   resolved_url: string | null;
+  outcome: string | null;
+  http_status: number | null;
+  entries_parsed: number | null;
+  relevant_count: number | null;
+  health_status: string | null;
 };
 
 type RawStoryRow = {
@@ -216,12 +277,16 @@ type RawStoryRow = {
   payload_json: string;
 };
 
-export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
+export async function readDeskSnapshotsStrict(
+  desk: Desk,
+): Promise<DbReadResult<StoredSnapshotRow[]>> {
   try {
     const db = await getDb();
     const [sourceRows, storyRows] = await Promise.all([
       db.getAllAsync<RawSourceRow>(
-        'SELECT desk, source, updated, latency_ms, problem, resolved_url FROM feed_sources WHERE desk = ? ORDER BY source ASC',
+        `SELECT desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+                outcome, http_status, entries_parsed, relevant_count, health_status
+         FROM feed_sources WHERE desk = ? ORDER BY source ASC`,
         [desk],
       ),
       db.getAllAsync<RawStoryRow>(
@@ -231,27 +296,51 @@ export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]
     ]);
 
     const bySource = new Map<string, string[]>();
+    const corruptBySource = new Map<string, number>();
     for (const row of storyRows) {
-      const list = bySource.get(row.source);
-      if (list) list.push(row.payload_json);
-      else bySource.set(row.source, [row.payload_json]);
+      // Validate each story row individually so one corrupt row never invalidates the whole source.
+      try {
+        JSON.parse(row.payload_json);
+        const list = bySource.get(row.source);
+        if (list) list.push(row.payload_json);
+        else bySource.set(row.source, [row.payload_json]);
+      } catch {
+        corruptBySource.set(row.source, (corruptBySource.get(row.source) ?? 0) + 1);
+      }
     }
 
-    return sourceRows.map((row) => {
+    const data: StoredSnapshotRow[] = sourceRows.map((row) => {
       const jsons = bySource.get(row.source);
+      const corruptCount = corruptBySource.get(row.source) ?? 0;
       return {
         desk: row.desk === 'youtube' ? 'youtube' : 'space',
         source: row.source,
         payload: jsons?.length ? `[${jsons.join(',')}]` : '[]',
         updated: row.updated,
+        lastAttempt: row.last_attempt,
         latencyMs: row.latency_ms,
         problem: row.problem,
         resolvedUrl: row.resolved_url,
+        outcome: row.outcome,
+        httpStatus: row.http_status,
+        entriesParsed: row.entries_parsed,
+        relevantCount: row.relevant_count,
+        healthStatus: row.health_status,
+        corruptCount: corruptCount > 0 ? corruptCount : undefined,
       };
     });
-  } catch {
-    return [];
+    return { ok: true, data };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : `Could not read ${desk} snapshots from SQLite.`,
+    };
   }
+}
+
+export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
+  const res = await readDeskSnapshotsStrict(desk);
+  return res.ok ? res.data : [];
 }
 
 export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
@@ -267,8 +356,10 @@ export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]):
     await db.runAsync('DELETE FROM feed_sources WHERE desk = ?', [desk]);
 
     const sourceStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO feed_sources (
+         desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+         outcome, http_status, entries_parsed, relevant_count, health_status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const storyStmt = await db.prepareAsync(
       `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
@@ -280,9 +371,15 @@ export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]):
           desk,
           row.source,
           row.updated,
+          row.lastAttempt ?? null,
           row.latencyMs,
           row.problem,
           row.resolvedUrl,
+          row.outcome ?? null,
+          row.httpStatus ?? null,
+          row.entriesParsed ?? null,
+          row.relevantCount ?? null,
+          row.healthStatus ?? null,
         ]);
         for (let idx = 0; idx < stories.length; idx++) {
           const story = stories[idx];
@@ -318,15 +415,23 @@ export async function upsertDeskSnapshot(
       : parseStoriesFromPayload(row.payload);
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO feed_sources (
+         desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+         outcome, http_status, entries_parsed, relevant_count, health_status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         row.desk,
         row.source,
         row.updated,
+        row.lastAttempt ?? null,
         row.latencyMs,
         row.problem,
         row.resolvedUrl,
+        row.outcome ?? null,
+        row.httpStatus ?? null,
+        row.entriesParsed ?? null,
+        row.relevantCount ?? null,
+        row.healthStatus ?? null,
       ],
     );
     await db.runAsync('DELETE FROM feed_stories WHERE desk = ? AND source = ?', [
@@ -377,8 +482,10 @@ export async function upsertDeskSnapshotsBatch(
 
   await db.withTransactionAsync(async () => {
     const sourceStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
-       VALUES (?, ?, ?, ?, ?, ?)`,
+      `INSERT OR REPLACE INTO feed_sources (
+         desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+         outcome, http_status, entries_parsed, relevant_count, health_status
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     const deleteStoriesStmt = await db.prepareAsync(
       'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
@@ -393,9 +500,15 @@ export async function upsertDeskSnapshotsBatch(
           desk,
           row.source,
           row.updated,
+          row.lastAttempt ?? null,
           row.latencyMs,
           row.problem,
           row.resolvedUrl,
+          row.outcome ?? null,
+          row.httpStatus ?? null,
+          row.entriesParsed ?? null,
+          row.relevantCount ?? null,
+          row.healthStatus ?? null,
         ]);
         await deleteStoriesStmt.executeAsync([desk, row.source]);
         for (let idx = 0; idx < stories.length; idx++) {
@@ -497,44 +610,50 @@ export async function readSavedStories(): Promise<string[]> {
   return result.ok ? result.data : [];
 }
 
-export async function upsertSavedStory(
+export function upsertSavedStory(
   id: string,
   storyJson: string,
   savedAt = Date.now(),
 ): Promise<void> {
-  const db = await getDb();
-  await db.runAsync(
-    `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
-     VALUES (?, ?, ?, ?)`,
-    [id, storyJson, savedAt, utf16ByteSize(storyJson)],
-  );
-}
-
-export async function deleteSavedStory(id: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync('DELETE FROM saved_stories WHERE id = ?', [id]);
-}
-
-export async function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM saved_stories');
-    const stmt = await db.prepareAsync(
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.runAsync(
       `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
        VALUES (?, ?, ?, ?)`,
+      [id, storyJson, savedAt, utf16ByteSize(storyJson)],
     );
-    try {
-      for (const entry of entries) {
-        await stmt.executeAsync([
-          entry.id,
-          entry.storyJson,
-          entry.savedAt,
-          utf16ByteSize(entry.storyJson),
-        ]);
+  });
+}
+
+export function deleteSavedStory(id: string): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.runAsync('DELETE FROM saved_stories WHERE id = ?', [id]);
+  });
+}
+
+export function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM saved_stories');
+      const stmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
+         VALUES (?, ?, ?, ?)`,
+      );
+      try {
+        for (const entry of entries) {
+          await stmt.executeAsync([
+            entry.id,
+            entry.storyJson,
+            entry.savedAt,
+            utf16ByteSize(entry.storyJson),
+          ]);
+        }
+      } finally {
+        await stmt.finalizeAsync();
       }
-    } finally {
-      await stmt.finalizeAsync();
-    }
+    });
   });
 }
 
@@ -586,73 +705,79 @@ export async function readAllResearchSections(): Promise<Partial<Record<Research
   return res.ok ? res.data : {};
 }
 
-export async function writeResearchSections(
+export function writeResearchSections(
   entries: Partial<Record<ResearchSectionKey, string>>,
 ): Promise<void> {
   const pairs = Object.entries(entries).filter((pair): pair is [string, string] => typeof pair[1] === 'string');
-  if (!pairs.length) return;
-  const db = await getDb();
-  const now = Date.now();
-  await db.withTransactionAsync(async () => {
-    const stmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
-       VALUES (?, ?, ?, ?)`,
-    );
-    try {
-      for (const [section, payload] of pairs) {
-        await stmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
-      }
-    } finally {
-      await stmt.finalizeAsync();
-    }
-  });
-}
-
-/**
- * Atomic single-transaction restore of both Research sections and Saved Stories.
- * If any statement fails, SQLite rolls back the entire transaction so the library
- * is never left in a half-restored state.
- */
-export async function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
-  const sectionPairs = Object.entries(snapshot.researchSections).filter(
-    (pair): pair is [string, string] => typeof pair[1] === 'string',
-  );
-  const db = await getDb();
-  const now = Date.now();
-  await db.withTransactionAsync(async () => {
-    if (sectionPairs.length > 0) {
-      const sectionStmt = await db.prepareAsync(
+  if (!pairs.length) return Promise.resolve();
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    const now = Date.now();
+    await db.withTransactionAsync(async () => {
+      const stmt = await db.prepareAsync(
         `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
          VALUES (?, ?, ?, ?)`,
       );
       try {
-        for (const [section, payload] of sectionPairs) {
-          await sectionStmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
+        for (const [section, payload] of pairs) {
+          await stmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
         }
       } finally {
-        await sectionStmt.finalizeAsync();
+        await stmt.finalizeAsync();
       }
-    }
+    });
+  });
+}
 
-    await db.runAsync('DELETE FROM saved_stories');
-    if (snapshot.savedStories.length > 0) {
-      const storyStmt = await db.prepareAsync(
-        `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
-         VALUES (?, ?, ?, ?)`,
-      );
-      try {
-        for (const entry of snapshot.savedStories) {
-          await storyStmt.executeAsync([
-            entry.id,
-            entry.storyJson,
-            entry.savedAt,
-            utf16ByteSize(entry.storyJson),
-          ]);
+/**
+ * Atomic single-transaction restore of both Research sections and Saved Stories,
+ * serialized through the common library persistence fence.
+ * If any statement fails, SQLite rolls back the entire transaction so the library
+ * is never left in a half-restored state.
+ */
+export function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
+  const sectionPairs = Object.entries(snapshot.researchSections).filter(
+    (pair): pair is [string, string] => typeof pair[1] === 'string',
+  );
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    const now = Date.now();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM research_sections');
+      if (sectionPairs.length > 0) {
+        const sectionStmt = await db.prepareAsync(
+          `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
+           VALUES (?, ?, ?, ?)`,
+        );
+        try {
+          for (const [section, payload] of sectionPairs) {
+            await sectionStmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
+          }
+        } finally {
+          await sectionStmt.finalizeAsync();
         }
-      } finally {
-        await storyStmt.finalizeAsync();
       }
-    }
+
+      await db.runAsync('DELETE FROM saved_stories');
+      if (snapshot.savedStories.length > 0) {
+        const storyStmt = await db.prepareAsync(
+          `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
+           VALUES (?, ?, ?, ?)`,
+        );
+        try {
+          for (const entry of snapshot.savedStories) {
+            await storyStmt.executeAsync([
+              entry.id,
+              entry.storyJson,
+              entry.savedAt,
+              utf16ByteSize(entry.storyJson),
+            ]);
+          }
+        } finally {
+          await storyStmt.finalizeAsync();
+        }
+      }
+    });
   });
 }
 
@@ -972,7 +1097,8 @@ export async function readCrashLogs(limit = MAX_CRASH_LOGS): Promise<CrashLogEnt
         row.category === 'crash' ||
         row.category === 'feed' ||
         row.category === 'image' ||
-        row.category === 'storage'
+        row.category === 'storage' ||
+        row.category === 'notifications'
           ? row.category
           : 'runtime',
       message: row.message,

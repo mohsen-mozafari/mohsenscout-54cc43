@@ -1081,7 +1081,21 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         </Animated.View>
       )}
 
-      {deskStorageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
+      {!!deskStorageError && (
+        <View style={styles.notice}>
+          <CircleAlert size={13} color={ink.danger} strokeWidth={1.8} />
+          <Text style={[ui.small, { flex: 1, color: ink.danger }]}>{deskStorageError}</Text>
+          <Action
+            title="Retry"
+            onPress={() => {
+              void useResearch
+                .getState()
+                .load()
+                .then(() => refresh(desk, true));
+            }}
+          />
+        </View>
+      )}
 
       {!deskPending && errors > 0 && (
         <View style={styles.notice}>

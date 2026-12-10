@@ -62,14 +62,29 @@ export function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
-function getProtectedIds() {
+export function getProtectedIds() {
   const savedStories = useSaved.getState().items;
-  const { savedVideos, projects } = useResearch.getState();
+  const { savedVideos, projects, annotations, timestampNotes } = useResearch.getState();
   const storyIds = new Set<string>(savedStories.map((s) => s.id));
   const videoIds = new Set<string>(savedVideos.map((v) => v.id));
   for (const project of projects) {
     for (const id of project.storyIds) storyIds.add(id);
     for (const id of project.videoIds) videoIds.add(id);
+  }
+  for (const [key, ann] of Object.entries(annotations)) {
+    if (!ann || (!ann.tag && !ann.note?.trim() && !ann.quotes?.length)) continue;
+    if (key.startsWith('story:')) {
+      const id = key.slice('story:'.length);
+      if (id) storyIds.add(id);
+    } else if (key.startsWith('video:')) {
+      const id = key.slice('video:'.length);
+      if (id) videoIds.add(id);
+    }
+  }
+  for (const [videoId, notes] of Object.entries(timestampNotes)) {
+    if (videoId && Array.isArray(notes) && notes.length > 0) {
+      videoIds.add(videoId);
+    }
   }
   return { storyIds, videoIds };
 }
@@ -138,8 +153,14 @@ export async function runStorageMaintenance(options?: {
 
   await Promise.all([useSaved.getState().load(), useResearch.getState().load()]);
 
-  // Never run destructive pruning if either store failed to load (could misidentify protected IDs as empty)
-  if (useSaved.getState().error || useResearch.getState().storageError) {
+  // Never run destructive pruning if either store failed to load or is not ready
+  // (could misidentify protected IDs as empty)
+  if (
+    !useSaved.getState().ready ||
+    useSaved.getState().error ||
+    !useResearch.getState().ready ||
+    useResearch.getState().storageError
+  ) {
     return { removedKeys: 0, freedBytes: 0 };
   }
 

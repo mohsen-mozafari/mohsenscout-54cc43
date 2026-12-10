@@ -86,11 +86,15 @@ export type QuotaBucketDelta = {
   directLookups?: number;
   keyTests?: number;
   paginationRequests?: number;
+  uncertainRequests?: number;
 };
 export type VideoPage = {
   items: Video[];
   next?: string;
+  /** General YouTube Data API v3 units consumed (videos.list = 1 unit). */
   quotaCost?: number;
+  /** Independent Search Queries calls consumed (search.list = 1 call). */
+  searchCallsCost?: number;
   quotaBuckets?: QuotaBucketDelta;
   fromCache?: boolean;
   partiallyEnriched?: boolean;
@@ -158,13 +162,41 @@ async function api<T>(
     15000,
   );
 }
-export const testKey = (key: string) =>
-  api(
-    detailsSchema,
-    'videos',
-    { part: 'id', chart: 'mostPopular', maxResults: '1', fields: 'items(id)' },
-    key,
-  );
+export async function testKey(
+  key: string,
+  signal?: AbortSignal,
+  onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
+) {
+  if (signal?.aborted) {
+    throw new Error('Aborted');
+  }
+  let charged = false;
+  const chargeOnce = (units: number, buckets: QuotaBucketDelta) => {
+    if (charged) return;
+    charged = true;
+    onQuotaCharge?.(units, buckets);
+  };
+  try {
+    const res = await api(
+      detailsSchema,
+      'videos',
+      { part: 'id', chart: 'mostPopular', maxResults: '1', fields: 'items(id)' },
+      key,
+      signal,
+    );
+    chargeOnce(1, { keyTests: 1 });
+    return res;
+  } catch (err) {
+    if (!signal?.aborted) {
+      if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
+        chargeOnce(1, { keyTests: 1 });
+      } else if (err instanceof TimeoutError) {
+        chargeOnce(0, { uncertainRequests: 1 });
+      }
+    }
+    throw err;
+  }
+}
 export function apiProblem(error: unknown) {
   if (error instanceof UnexpectedApiResponse)
     return 'YouTube returned an unexpected response. Try again.';
@@ -265,9 +297,16 @@ export async function searchVideos(
     return cached.value;
   }
 
-  // Direct lookup by pasted YouTube URL or 11-char video ID (costs 1 quota unit instead of 101).
+  // Direct lookup by pasted YouTube URL or 11-char video ID (1 general API unit, 0 Search Queries).
   if (directId) {
+    if (signal?.aborted) throw new Error('Aborted');
     let detail: { items?: Details[]; nextPageToken?: string };
+    let directCharged = false;
+    const chargeDirect = (units: number, buckets: QuotaBucketDelta) => {
+      if (directCharged) return;
+      directCharged = true;
+      onQuotaCharge?.(units, buckets);
+    };
     try {
       detail = await api(
         detailsSchema,
@@ -276,10 +315,14 @@ export async function searchVideos(
         key,
         signal,
       );
-      onQuotaCharge?.(1, { directLookups: 1 });
+      chargeDirect(1, { directLookups: 1 });
     } catch (err) {
-      if (err instanceof HttpError) {
-        onQuotaCharge?.(1, { directLookups: 1 });
+      if (!signal?.aborted) {
+        if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
+          chargeDirect(1, { directLookups: 1 });
+        } else if (err instanceof TimeoutError) {
+          chargeDirect(0, { uncertainRequests: 1 });
+        }
       }
       throw err;
     }
@@ -290,12 +333,15 @@ export async function searchVideos(
     const value: VideoPage = {
       items: mapVideos(hits, detail.items ?? []),
       quotaCost: 1,
+      searchCallsCost: 0,
       quotaBuckets: { directLookups: 1 },
       fromCache: false,
     };
     setCacheEntry(cacheId, value);
     return value;
   }
+
+  if (signal?.aborted) throw new Error('Aborted');
 
   const eventType = options.eventType && options.eventType !== 'any' ? options.eventType : undefined;
   const params: Record<string, string> = {
@@ -322,17 +368,29 @@ export async function searchVideos(
       Math.floor(dateAnchor / 300000) * 300000 - options.days * DAY,
     ).toISOString();
 
+  // search.list consumes 1 call from the independent Search Queries bucket (default 100/day),
+  // NOT 100 units from the general 10,000-unit bucket.
   const searchBuckets: QuotaBucketDelta = token
     ? { searchRequests: 1, paginationRequests: 1 }
     : { searchRequests: 1 };
 
   let search: { items?: Hit[]; nextPageToken?: string };
+  let searchCharged = false;
+  const chargeSearch = (buckets: QuotaBucketDelta) => {
+    if (searchCharged) return;
+    searchCharged = true;
+    onQuotaCharge?.(0, buckets);
+  };
   try {
     search = await api(hitSchema, 'search', params, key, signal);
-    onQuotaCharge?.(100, searchBuckets);
+    chargeSearch(searchBuckets);
   } catch (err) {
-    if (err instanceof HttpError) {
-      onQuotaCharge?.(100, searchBuckets);
+    if (!signal?.aborted) {
+      if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
+        chargeSearch(searchBuckets);
+      } else if (err instanceof TimeoutError) {
+        chargeSearch({ uncertainRequests: 1 });
+      }
     }
     throw err;
   }
@@ -350,7 +408,13 @@ export async function searchVideos(
   let detailUnits = 0;
   let detailRequests = 0;
 
-  if (ids.length > 0) {
+  if (ids.length > 0 && !signal?.aborted) {
+    let detailCharged = false;
+    const chargeDetail = (units: number, buckets: QuotaBucketDelta) => {
+      if (detailCharged) return;
+      detailCharged = true;
+      onQuotaCharge?.(units, buckets);
+    };
     try {
       detail = await api(
         detailsSchema,
@@ -361,13 +425,15 @@ export async function searchVideos(
       );
       detailUnits = 1;
       detailRequests = 1;
-      onQuotaCharge?.(1, { detailRequests: 1 });
+      chargeDetail(1, { detailRequests: 1 });
     } catch (enrichErr) {
       if (signal?.aborted) throw enrichErr;
-      if (enrichErr instanceof HttpError) {
+      if (enrichErr instanceof HttpError || enrichErr instanceof UnexpectedApiResponse) {
         detailUnits = 1;
         detailRequests = 1;
-        onQuotaCharge?.(1, { detailRequests: 1 });
+        chargeDetail(1, { detailRequests: 1 });
+      } else if (enrichErr instanceof TimeoutError) {
+        chargeDetail(0, { uncertainRequests: 1 });
       }
       // Preserve primary search.list results even when optional videos.list enrichment fails.
       partiallyEnriched = true;
@@ -376,7 +442,6 @@ export async function searchVideos(
     }
   }
 
-  const totalCost = 100 + detailUnits;
   const totalBuckets: QuotaBucketDelta = {
     ...searchBuckets,
     ...(detailRequests > 0 ? { detailRequests } : {}),
@@ -384,7 +449,8 @@ export async function searchVideos(
   const value: VideoPage = {
     items: mapVideos(hits, detail?.items ?? []),
     next: search.nextPageToken,
-    quotaCost: totalCost,
+    quotaCost: detailUnits,
+    searchCallsCost: 1,
     quotaBuckets: totalBuckets,
     fromCache: false,
     ...(partiallyEnriched ? { partiallyEnriched, enrichmentWarning } : {}),

@@ -5,9 +5,16 @@ export type StoredSnapshotRow = {
   source: string;
   payload: string;
   updated: number | null;
+  lastAttempt?: number | null;
   latencyMs: number | null;
   problem: string | null;
   resolvedUrl: string | null;
+  outcome?: string | null;
+  httpStatus?: number | null;
+  entriesParsed?: number | null;
+  relevantCount?: number | null;
+  healthStatus?: string | null;
+  corruptCount?: number;
 };
 
 export type DeskSnapshotStory = {
@@ -21,9 +28,15 @@ export type DeskSnapshotWriteRow = {
   source: string;
   stories: readonly DeskSnapshotStory[];
   updated: number | null;
+  lastAttempt?: number | null;
   latencyMs: number | null;
   problem: string | null;
   resolvedUrl: string | null;
+  outcome?: string | null;
+  httpStatus?: number | null;
+  entriesParsed?: number | null;
+  relevantCount?: number | null;
+  healthStatus?: string | null;
 };
 
 export type CrashLogEntry = {
@@ -93,7 +106,7 @@ export type LibraryRestoreSnapshot = {
   savedStories: SavedStoryEntry[];
 };
 
-export const DB_SCHEMA_VERSION = 2;
+export const DB_SCHEMA_VERSION = 3;
 
 export function utf16ByteSize(value: string): number {
   return value.length * 2;

@@ -19,6 +19,37 @@ export type Snapshot = {
   healthStatus?: SourceHealthStatus;
 };
 
+const GENERIC_PATHS = new Set(['', '/', '/news', '/blog', '/articles', '/index.html', '/home']);
+
+function isSpecificArticleUrl(canonicalUrl: string): boolean {
+  try {
+    const parsed = new URL(canonicalUrl);
+    const pathname = parsed.pathname.replace(/\/+$/, '').toLowerCase();
+    if (GENERIC_PATHS.has(pathname || '/')) {
+      return parsed.search.length > 1;
+    }
+    return pathname.length > 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Conservative cache identity key for `retainDeskCache()`.
+ * - Specific article URLs deduplicate by canonical URL (tracking params & fragments stripped,
+ *   meaningful query params preserved), preventing duplicates when publishers regenerate GUIDs.
+ * - Generic homepage/section URLs fall back to `story.id`, preserving distinct reports that
+ *   share a generic link.
+ * Note: Cross-publisher title similarity deduplication is only performed in `rankStories()`
+ * when explicitly called; live desk retention uses this conservative URL/ID identity.
+ */
+export function storyCacheIdentityKey(story: Story): string {
+  const canonical = canonicalStoryUrl(story.url);
+  if (story.id === story.url) return canonical;
+  if (isSpecificArticleUrl(canonical)) return canonical;
+  return story.id;
+}
+
 export function retainDeskCache(
   raw: Record<string, Snapshot>,
   configured: ReadonlySet<string>,
@@ -40,7 +71,7 @@ export function retainDeskCache(
     bucket.sort((a, b) => compareStories(a.story, b.story));
     for (const { source, story } of bucket) {
       if (seenKeys.size === MAX_STORIES_PER_DESK) break;
-      const dedupeKey = story.id === story.url ? canonicalStoryUrl(story.url) : story.id;
+      const dedupeKey = storyCacheIdentityKey(story);
       if (seenKeys.has(dedupeKey)) continue;
       seenKeys.add(dedupeKey);
       snapshots[source].stories.push(story);

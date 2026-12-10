@@ -19,6 +19,7 @@ import {
   useResearch,
 } from './research-store';
 import { translateFields } from './translation-text';
+import { recordTranslationError } from './perf-metrics';
 import type { Video } from './youtube';
 
 type Translator = {
@@ -302,7 +303,10 @@ export function translateStory(story: Story): Promise<Translated> {
     const cached = await cachedTranslation(story).catch(() => undefined);
     if (cached) return cached;
 
-    const translation = await runTranslationWithGlossary(story);
+    const translation = await runTranslationWithGlossary(story).catch((err) => {
+      recordTranslationError();
+      throw err;
+    });
     putInMemory('story', story.id, content, translation);
     await writeCachedTranslation({
       kind: 'story',

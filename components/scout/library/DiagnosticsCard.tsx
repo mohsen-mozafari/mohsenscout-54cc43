@@ -122,7 +122,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
       <View style={styles.engineRow}>
         <Text style={styles.engineLabel}>Local DB Engine</Text>
         <Text style={styles.engineValue}>
-          {storageEngine === 'sqlite' ? 'SQLite v2 WAL (On-Device)' : 'AsyncStorage v2 (Web)'}
+          {storageEngine === 'sqlite' ? 'SQLite v3 WAL (On-Device)' : 'AsyncStorage v3 (Web)'}
         </Text>
       </View>
 
@@ -130,24 +130,36 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
         <View style={styles.perfCard}>
           <Text style={styles.perfHeading}>Runtime & Startup Telemetry</Text>
           <MetricRow
-            label="Startup (1st frame / interactive)"
-            value={`${formatMs(perfDiag.perf.startup.firstFrameMs)} / ${formatMs(perfDiag.perf.startup.firstInteractiveMs)}`}
+            label="Startup (1st frame / UI idle / 1st tap)"
+            value={`${formatMs(perfDiag.perf.startup.firstFrameMs)} / ${formatMs(perfDiag.perf.startup.firstInteractiveMs)} / ${formatMs(perfDiag.perf.startup.firstInteractionLatencyMs)}`}
           />
           <MetricRow
             label="DB Open / Space Cache / Research"
             value={`${formatMs(perfDiag.perf.startup.dbOpenMs)} / ${formatMs(perfDiag.perf.startup.spaceCacheReadMs)} / ${formatMs(perfDiag.perf.startup.researchHydrationMs)}`}
           />
           <MetricRow
-            label="Frame Timing (avg / dropped)"
-            value={`${perfDiag.perf.frames.avgFrameMs} ms / ${perfDiag.perf.frames.droppedFrames}`}
+            label="Observed Frame Interval (avg / max / dropped)"
+            value={
+              perfDiag.perf.frames.samples > 0
+                ? `${perfDiag.perf.frames.avgFrameMs} ms / ${perfDiag.perf.frames.maxFrameMs} ms / ${perfDiag.perf.frames.droppedFrames}`
+                : 'Not measured'
+            }
           />
           <MetricRow
-            label="Sampled Event Loop Lag (last / max)"
-            value={`${perfDiag.perf.eventLoopLagMs} ms / ${perfDiag.perf.maxEventLoopLagMs} ms`}
+            label="Sampled Event-Loop Drift (last / max)"
+            value={
+              perfDiag.perf.sampleCount > 0
+                ? `${perfDiag.perf.eventLoopLagMs} ms / ${perfDiag.perf.maxEventLoopLagMs} ms`
+                : 'Not measured'
+            }
           />
           <MetricRow
-            label="Longest Measured Task"
-            value={formatMs(perfDiag.perf.longestJsTaskMs)}
+            label="Measured JS Task (max)"
+            value={
+              perfDiag.perf.longestJsTaskMs === null
+                ? 'Not measured'
+                : `${perfDiag.perf.longestJsTaskMs} ms`
+            }
           />
           <MetricRow
             label="Feed Parse (avg / last)"

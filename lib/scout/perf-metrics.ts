@@ -50,7 +50,10 @@ export type PerfMetricsSnapshot = {
   /** Sampled event-loop timer drift (250ms interval estimate, not a sub-ms profiler). */
   eventLoopLagMs: number;
   maxEventLoopLagMs: number;
-  longestJsTaskMs: number;
+  /** Longest observed rAF frame interval (ms), or null if not yet measured. */
+  longestFrameIntervalMs: number | null;
+  /** True measured JS task duration (ms) when explicitly instrumented; null when unavailable/not measured. */
+  longestJsTaskMs: number | null;
   avgParseMs: number;
   lastParseMs: number;
   nativeParseCount: number;
@@ -107,7 +110,7 @@ const startup: StartupTimings = {
 
 let eventLoopLagMs = 0;
 let maxEventLoopLagMs = 0;
-let longestJsTaskMs = 0;
+let longestJsTaskMs: number | null = null;
 let eventLoopSampleCount = 0;
 
 const parseSamples: number[] = [];
@@ -183,6 +186,11 @@ export function recordStartupDuration(
   startup[metric] = Math.round(durationMs * 10) / 10;
 }
 
+export function recordFirstInteraction() {
+  if (startup.firstInteractionLatencyMs !== null) return;
+  startup.firstInteractionLatencyMs = msSinceStart();
+}
+
 function stepFrameMonitor(now: number) {
   if (lastRafAt > 0) {
     const dt = now - lastRafAt;
@@ -194,7 +202,6 @@ function stepFrameMonitor(now: number) {
       if (dt > 24) droppedFrames++;
       if (dt > 50) {
         longFrames50Ms++;
-        if (dt > longestJsTaskMs) longestJsTaskMs = Math.round(dt);
       }
     }
   }
@@ -224,7 +231,6 @@ export function startPerfMonitor() {
       eventLoopLagMs = drift;
       eventLoopSampleCount++;
       if (drift > maxEventLoopLagMs) maxEventLoopLagMs = drift;
-      if (drift > longestJsTaskMs) longestJsTaskMs = drift;
     }, MONITOR_INTERVAL_MS);
   }
   if (rafHandle === null && totalFrameSamples < 120 && typeof requestAnimationFrame === 'function') {
@@ -246,7 +252,10 @@ export function stopPerfMonitor() {
 
 export function recordJsTaskDuration(durationMs: number) {
   if (!Number.isFinite(durationMs) || durationMs < 0) return;
-  if (durationMs > longestJsTaskMs) longestJsTaskMs = Math.round(durationMs);
+  const rounded = Math.round(durationMs);
+  if (longestJsTaskMs === null || rounded > longestJsTaskMs) {
+    longestJsTaskMs = rounded;
+  }
 }
 
 export function recordParseMetric(
@@ -325,8 +334,9 @@ export function recordImageOgRecovery() {
 export function resetPerfMetrics() {
   eventLoopLagMs = 0;
   maxEventLoopLagMs = 0;
-  longestJsTaskMs = 0;
+  longestJsTaskMs = null;
   eventLoopSampleCount = 0;
+  startup.firstInteractionLatencyMs = null;
   parseSamples.length = 0;
   lastParseMs = 0;
   nativeParseCount = 0;
@@ -358,6 +368,7 @@ export function getPerfMetricsSnapshot(): PerfMetricsSnapshot {
   return {
     eventLoopLagMs,
     maxEventLoopLagMs,
+    longestFrameIntervalMs: totalFrameSamples > 0 ? maxFrameMs : null,
     longestJsTaskMs,
     avgParseMs: avg(parseSamples),
     lastParseMs,
@@ -424,17 +435,21 @@ export function getFullRuntimeDiagnostics(): FullRuntimeDiagnostics {
   };
 }
 
+function fmtMetricMs(v: number | null | undefined): string {
+  return v === null || v === undefined ? 'Not measured' : `${v} ms`;
+}
+
 export function formatRuntimePerformanceReport(): string {
   const diag = getFullRuntimeDiagnostics();
   const s = diag.perf.startup;
   const f = diag.perf.frames;
   const lines = [
     '=== MOHSEN SCOUT Runtime & Startup Telemetry ===',
-    `Startup (firstFrame / interactive): ${s.firstFrameMs ?? '—'} ms / ${s.firstInteractiveMs ?? '—'} ms`,
-    `DB Open / Space Cache / Research: ${s.dbOpenMs ?? '—'} ms / ${s.spaceCacheReadMs ?? '—'} ms / ${s.researchHydrationMs ?? '—'} ms`,
-    `Frame Timing (avg / max / dropped / >50ms): ${f.avgFrameMs} ms / ${f.maxFrameMs} ms / ${f.droppedFrames} / ${f.longFrames50Ms}`,
-    `Sampled Event Loop Lag (250ms drift, last / max): ${diag.perf.eventLoopLagMs} ms / ${diag.perf.maxEventLoopLagMs} ms`,
-    `Longest Measured JS Task: ${diag.perf.longestJsTaskMs} ms`,
+    `Startup (firstFrame / uiIdle / firstInteraction): ${fmtMetricMs(s.firstFrameMs)} / ${fmtMetricMs(s.firstInteractiveMs)} / ${fmtMetricMs(s.firstInteractionLatencyMs)}`,
+    `DB Open / Space Cache / Research: ${fmtMetricMs(s.dbOpenMs)} / ${fmtMetricMs(s.spaceCacheReadMs)} / ${fmtMetricMs(s.researchHydrationMs)}`,
+    `Observed Frame Interval (avg / max / dropped / >50ms): ${f.samples > 0 ? `${f.avgFrameMs} ms / ${f.maxFrameMs} ms` : 'Not measured'} / ${f.droppedFrames} / ${f.longFrames50Ms}`,
+    `Sampled Event Loop Drift (250ms timer, last / max): ${diag.perf.sampleCount > 0 ? `${diag.perf.eventLoopLagMs} ms / ${diag.perf.maxEventLoopLagMs} ms` : 'Not measured'}`,
+    `Measured JS Task Duration (max): ${diag.perf.longestJsTaskMs === null ? 'Not measured (unavailable)' : `${diag.perf.longestJsTaskMs} ms`}`,
     `Feed Parse (avg / last): ${diag.perf.avgParseMs} ms / ${diag.perf.lastParseMs} ms`,
     `Parser Engine (native / worker / JS fallback): ${diag.perf.nativeParseCount} / ${diag.perf.webWorkerParseCount} / ${diag.perf.jsParserFallbacks}`,
     ...(diag.perf.lastParserFallbackReason

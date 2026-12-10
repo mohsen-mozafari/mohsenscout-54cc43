@@ -19,6 +19,7 @@ jobs:
       - run: npm run expo-check
       - run: npm test
       - run: npx expo-modules-autolinking resolve --platform android | grep ScoutTranslationModule
+      - run: npx expo-modules-autolinking resolve --platform android | grep ScoutFeedParserModule
   feed-health:
     runs-on: ubuntu-latest
     continue-on-error: true

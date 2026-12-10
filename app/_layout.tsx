@@ -38,6 +38,7 @@ import { recordDiagnostic, recordException } from '@/lib/scout/crash-log';
 import { useNews } from '@/lib/scout/news-store';
 import {
   markStartupPhase,
+  recordFirstInteraction,
   startPerfMonitor,
   stopPerfMonitor,
 } from '@/lib/scout/perf-metrics';
@@ -154,8 +155,13 @@ export default function RootLayout() {
       hideSplashOnce();
     }, 600);
     // Staged startup: Stage 1 mounts shell immediately; Stage 2 hydrates Space cache only;
-    // Stage 3 refreshes Space & loads Research in background; Stage 4 defers YouTube until idle or tab visit.
-    void useNews.getState().bootstrapSession();
+    // Stage 3 loads Research configuration before refreshing Space; Stage 4 defers YouTube until idle or tab visit.
+    void useNews
+      .getState()
+      .bootstrapSession()
+      .catch((err: unknown) => {
+        recordException('runtime', err, 'Bootstrap session failed');
+      });
     const timer = setTimeout(() => {
       void storagePool
         .enqueue(() => runStorageMaintenance(), {
@@ -172,7 +178,10 @@ export default function RootLayout() {
   }, []);
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: ink.bg }}>
+    <GestureHandlerRootView
+      style={{ flex: 1, backgroundColor: ink.bg }}
+      onTouchStart={recordFirstInteraction}
+    >
       <KeyboardProvider>
         <HeroUINativeProvider>
           <ThemeProvider value={theme === 'dark' ? scoutTheme : DefaultTheme}>

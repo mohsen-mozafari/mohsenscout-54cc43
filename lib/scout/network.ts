@@ -1,5 +1,6 @@
 import { discoverFeedUrl, parseFeedAsync, type Story } from './feed';
 import { hasOffThreadFeedParser } from './feed-worker';
+import { recordNetworkError, recordNetworkTimeout } from './perf-metrics';
 import {
   feedParsePool,
   networkPool,
@@ -36,7 +37,13 @@ export async function request<T>(
   try {
     return await read(await fetch(url, { ...init, signal: controller.signal }));
   } catch (error) {
-    if (timedOut) throw new TimeoutError();
+    if (timedOut) {
+      recordNetworkTimeout();
+      throw new TimeoutError();
+    }
+    if (!upstream?.aborted) {
+      recordNetworkError();
+    }
     throw error;
   } finally {
     clearTimeout(timer);
@@ -52,7 +59,9 @@ async function readLimitedText(res: Response): Promise<string> {
   const reader = res.body?.getReader?.();
   if (!reader) {
     const text = await res.text();
-    if (text.length > MAX_FEED_BYTES) throw new Error('Feed is too large');
+    const byteSize =
+      typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).byteLength : text.length * 2;
+    if (byteSize > MAX_FEED_BYTES) throw new Error('Feed is too large');
     return text;
   }
   const decoder = new TextDecoder();

@@ -163,6 +163,7 @@ export default function Library() {
   const removeGlossaryEntry = useResearch((s) => s.removeGlossaryEntry);
   const timestampNotes = useResearch((s) => s.timestampNotes);
   const quota = useResearch((s) => s.quota);
+  const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
   const dailyReminderEnabled = useResearch((s) => s.dailyReminderEnabled);
   const setDailyReminderEnabled = useResearch((s) => s.setDailyReminderEnabled);
   const reminderHour = useResearch((s) => s.dailyReminderHour);
@@ -203,6 +204,7 @@ export default function Library() {
   const [showImport, setShowImport] = useState(false);
   const [importDraft, setImportDraft] = useState('');
   const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
+  const [importingBackup, setImportingBackup] = useState(false);
   const [backupMessage, setBackupMessage] = useState('');
   const [backupError, setBackupError] = useState('');
   const [reminderMessage, setReminderMessage] = useState('');
@@ -384,15 +386,35 @@ export default function Library() {
   };
 
   const handleImportBackup = async () => {
+    if (importingBackup) return;
     setBackupError('');
     setBackupMessage('');
     if (!importDraft.trim()) {
       setBackupError('Paste a backup JSON first.');
       return;
     }
+    setImportingBackup(true);
     try {
-      await load();
-      const restoredStories = await importBackup(importDraft.trim(), importMode, useSaved.getState().items);
+      await Promise.all([load(), loadResearch()]);
+      const researchState = useResearch.getState();
+      if (!researchState.ready || researchState.storageError) {
+        setBackupError(
+          `Cannot import backup: Research storage could not be read (${
+            researchState.storageError || 'not ready'
+          }). Retry after storage recovers.`,
+        );
+        return;
+      }
+      const savedState = useSaved.getState();
+      if (!savedState.ready || savedState.error) {
+        setBackupError(
+          `Cannot import backup: Saved Stories storage could not be read (${
+            savedState.error || 'not ready'
+          }). Retry after storage recovers.`,
+        );
+        return;
+      }
+      const restoredStories = await importBackup(importDraft.trim(), importMode);
       useSaved.getState().syncFromRestored(restoredStories);
       setImportDraft('');
       setShowImport(false);
@@ -408,6 +430,8 @@ export default function Library() {
           ? err.message
           : 'Could not import backup. Check the pasted text and storage status.',
       );
+    } finally {
+      setImportingBackup(false);
     }
   };
 
@@ -491,9 +515,11 @@ export default function Library() {
           return;
         }
         try {
-          await testKey(current);
+          await testKey(current, undefined, (units, buckets) => {
+            recordQuotaUsage(units, buckets);
+          });
           mark('Connected');
-              } catch (e) {
+        } catch (e) {
           if (invalidKey(e)) mark('Invalid');
           setKeyError(apiProblem(e));
         }
@@ -542,7 +568,12 @@ export default function Library() {
   const hasSavedAnything = totalSaved > 0;
   const isFiltered = Boolean(libQuery.trim() || libTab !== 'all' || tagFilter || projectFilter);
   const hasSecondaryFilters = Boolean(tagFilter || projectFilter);
-  const quotaToday = quota.date === todayKey() ? quota.used : 0;
+  const isQuotaToday = quota.date === todayKey();
+  const quotaToday = isQuotaToday ? quota.used : 0;
+  const searchCallsToday = isQuotaToday
+    ? (quota.searchCalls ?? quota.buckets?.searchRequests ?? 0)
+    : 0;
+  const quotaBucketsToday = isQuotaToday ? quota.buckets : undefined;
 
   const translationBadge =
     mode === 'online'
@@ -1143,8 +1174,19 @@ export default function Library() {
                   onToggle={() => toggleSetting('api')}
                 >
                   <Text style={ui.small}>
-                    Daily YouTube API quota estimate: {quotaToday.toLocaleString()} / 10,000 units
+                    Search Queries (default daily cap): {searchCallsToday.toLocaleString()} / 100 calls
                   </Text>
+                  <Text style={ui.small}>
+                    General API units (default daily cap): {quotaToday.toLocaleString()} / 10,000 units
+                  </Text>
+                  {quotaBucketsToday && (
+                    <Text style={ui.small}>
+                      Requests today: {quotaBucketsToday.searchRequests} search ({quotaBucketsToday.paginationRequests} paged) · {quotaBucketsToday.detailRequests} details · {quotaBucketsToday.directLookups} direct · {quotaBucketsToday.keyTests} key tests
+                      {(quotaBucketsToday.uncertainRequests ?? 0) > 0
+                        ? ` · ${quotaBucketsToday.uncertainRequests} timed-out`
+                        : ''}
+                    </Text>
+                  )}
                   <TextField>
                     <Label>
                       <Text style={ui.label}>YouTube Data API Key</Text>
