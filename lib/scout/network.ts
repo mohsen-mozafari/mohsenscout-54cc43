@@ -184,6 +184,8 @@ function urlHost(url: string): string {
   return m?.[1]?.toLowerCase() ?? '';
 }
 
+const yieldBeforeParse = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 async function trySingleFeedUrl(
   source: Source,
   url: string,
@@ -192,6 +194,9 @@ async function trySingleFeedUrl(
   allowAlternateProfile: boolean,
 ): Promise<{ stories: Story[]; resolvedUrl: string }> {
   const raw = await feedText(url, signal, { timeout, retries: allowAlternateProfile ? 1 : 0 });
+  if (signal?.aborted) throw new Error('Aborted');
+  await yieldBeforeParse();
+  if (signal?.aborted) throw new Error('Aborted');
   try {
     return { stories: parseFeed(raw, source), resolvedUrl: url };
   } catch (parseError) {
@@ -202,6 +207,7 @@ async function trySingleFeedUrl(
           timeout: Math.min(4_500, timeout),
           retries: 0,
         });
+        await yieldBeforeParse();
         return { stories: parseFeed(discoveredRaw, source), resolvedUrl: discovered };
       } catch {
         // Fall through to alternate profile or original parse error
@@ -215,6 +221,7 @@ async function trySingleFeedUrl(
           retries: 0,
           profile: 'browser',
         });
+        await yieldBeforeParse();
         return { stories: parseFeed(browserRaw, source), resolvedUrl: url };
       } catch {
         // Fall through to original parse error

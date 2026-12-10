@@ -415,39 +415,62 @@ export type ClusteredStory = {
 
 export function clusterStories(stories: Story[]): ClusteredStory[] {
   const ordered = [...stories].sort(compareStories);
-  const clusters: { primary: Story; tokens: Set<string>; related: Story[] }[] = [];
+  const clusters: { primary: Story; tokenCount: number; related: Story[] }[] = [];
+  // Inverted index: token -> indices of clusters containing that token (O(N) average instead of O(N^2))
+  const tokenToClusters = new Map<string, number[]>();
 
   for (const story of ordered) {
     const tokens = headlineTokens(story.title);
-    let matchedCluster: (typeof clusters)[number] | undefined;
+    let matchedIndex = -1;
 
     if (tokens.size >= 3) {
-      for (const cluster of clusters) {
-        if (cluster.primary.source === story.source) continue;
-        if (
-          cluster.primary.date &&
-          story.date &&
-          Math.abs(cluster.primary.date - story.date) > 3 * DAY
-        ) {
-          continue;
+      const overlapByCluster = new Map<number, number>();
+      for (const token of tokens) {
+        const list = tokenToClusters.get(token);
+        if (!list) continue;
+        for (const clusterIdx of list) {
+          overlapByCluster.set(clusterIdx, (overlapByCluster.get(clusterIdx) ?? 0) + 1);
         }
-        let overlap = 0;
-        for (const t of tokens) {
-          if (cluster.tokens.has(t)) overlap++;
+      }
+
+      if (overlapByCluster.size > 0) {
+        // Pick the earliest matching cluster (preserves deterministic order)
+        let bestIdx = Number.POSITIVE_INFINITY;
+        for (const [clusterIdx, overlap] of overlapByCluster) {
+          if (overlap < 3 || clusterIdx >= bestIdx) continue;
+          const cluster = clusters[clusterIdx];
+          if (cluster.primary.source === story.source) continue;
+          if (
+            cluster.primary.date &&
+            story.date &&
+            Math.abs(cluster.primary.date - story.date) > 3 * DAY
+          ) {
+            continue;
+          }
+          const union = tokens.size + cluster.tokenCount - overlap;
+          const jaccard = union > 0 ? overlap / union : 0;
+          if (jaccard >= 0.34) {
+            bestIdx = clusterIdx;
+          }
         }
-        const union = tokens.size + cluster.tokens.size - overlap;
-        const jaccard = union > 0 ? overlap / union : 0;
-        if (overlap >= 3 && jaccard >= 0.34) {
-          matchedCluster = cluster;
-          break;
+        if (bestIdx !== Number.POSITIVE_INFINITY) {
+          matchedIndex = bestIdx;
         }
       }
     }
 
-    if (matchedCluster) {
-      matchedCluster.related.push(story);
+    if (matchedIndex !== -1) {
+      clusters[matchedIndex].related.push(story);
     } else {
-      clusters.push({ primary: story, tokens, related: [] });
+      const newIdx = clusters.length;
+      clusters.push({ primary: story, tokenCount: tokens.size, related: [] });
+      if (tokens.size >= 3) {
+        for (const token of tokens) {
+          const list = tokenToClusters.get(token);
+          if (list) list.push(newIdx);
+          else tokenToClusters.set(token, [newIdx]);
+        }
+      }
     }
   }
 
@@ -493,7 +516,7 @@ export function computeViewVelocity(video: Video, now = Date.now()): ViewVelocit
 }
 
 export type DailyBriefing = {
-  recentUnreadCount: number;
+  recentCount: number;
   watchlistHitCount: number;
   trendingClusterCount: number;
   topHeadline?: string;
@@ -501,26 +524,22 @@ export type DailyBriefing = {
 
 export function buildDailyBriefing(
   stories: Story[],
-  readIds: string[],
   watchlist: string[],
   now = Date.now(),
   precomputedClusters?: ClusteredStory[],
 ): DailyBriefing {
-  const readSet = new Set(readIds);
   const cutoff = now - DAY;
-  const recentUnread = stories.filter(
-    (s) => !readSet.has(s.id) && (!s.date || s.date >= cutoff),
-  );
-  const watchlistHits = recentUnread.filter(
+  const recentStories = stories.filter((s) => !s.date || s.date >= cutoff);
+  const watchlistHits = recentStories.filter(
     (s) => matchingKeywords(s, watchlist).length > 0,
   );
   const clusters = precomputedClusters ?? clusterStories(stories);
   const trendingClusters = clusters.filter((c) => c.related.length > 0);
   const topHeadline =
-    watchlistHits[0]?.title ?? trendingClusters[0]?.story.title ?? recentUnread[0]?.title;
+    watchlistHits[0]?.title ?? trendingClusters[0]?.story.title ?? recentStories[0]?.title;
 
   return {
-    recentUnreadCount: recentUnread.length,
+    recentCount: recentStories.length,
     watchlistHitCount: watchlistHits.length,
     trendingClusterCount: trendingClusters.length,
     topHeadline,

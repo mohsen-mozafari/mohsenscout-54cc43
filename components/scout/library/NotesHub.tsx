@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { PressableFeedback } from 'heroui-native';
 import {
   BookOpen,
@@ -189,7 +188,6 @@ export function NotesHub({
     ].filter(Boolean);
     try {
       await Clipboard.setStringAsync(parts.join('\n\n'));
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setCopiedKey(item.key);
       setTimeout(() => setCopiedKey(''), 1800);
     } catch {
@@ -199,13 +197,11 @@ export function NotesHub({
 
   const handleSaveEdit = (item: UnifiedNoteItem) => {
     setAnnotation(item.key, { note: editDraft.trim() });
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     setEditingKey('');
   };
 
   const handleClearNote = (item: UnifiedNoteItem) => {
     setAnnotation(item.key, { note: '' });
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
   };
 
   return (
@@ -237,7 +233,6 @@ export function NotesHub({
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => undefined);
                     setFilter(chip.value);
                   }}
                   style={[ui.chip, active && ui.chipActive]}
@@ -354,7 +349,6 @@ export function NotesHub({
                           accessibilityRole="button"
                           accessibilityLabel="Remove quote"
                           onPress={() => {
-                            void Haptics.selectionAsync().catch(() => undefined);
                             toggleStoryQuote(item.itemId, quote);
                           }}
                           style={styles.iconMini}
@@ -382,7 +376,6 @@ export function NotesHub({
                           accessibilityRole="button"
                           accessibilityLabel="Delete timestamp note"
                           onPress={() => {
-                            void Haptics.selectionAsync().catch(() => undefined);
                             removeTimestampNote(item.itemId, ts.id);
                           }}
                           style={styles.iconMini}

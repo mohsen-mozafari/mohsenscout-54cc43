@@ -256,6 +256,20 @@ export function ErrorText({ children }: { children: ReactNode }) {
   );
 }
 
+export type ActionTone = 'default' | 'accent' | 'live' | 'nebula' | 'amber' | 'blue' | 'danger';
+
+const tonePalette: Record<
+  Exclude<ActionTone, 'default'>,
+  { bg: string; border: string; text: string }
+> = {
+  accent: { bg: ink.accentSoft, border: ink.accentBorder, text: ink.accent },
+  live: { bg: ink.liveSoft, border: ink.liveBorder, text: ink.live },
+  nebula: { bg: ink.nebulaSoft, border: ink.nebulaBorder, text: ink.nebula },
+  amber: { bg: ink.amberSoft, border: ink.amberBorder, text: ink.amber },
+  blue: { bg: ink.blueSoft, border: ink.blueBorder, text: ink.blue },
+  danger: { bg: ink.dangerSoft, border: ink.dangerBorder, text: ink.danger },
+};
+
 export const Action = memo(function Action({
   title,
   onPress,
@@ -263,6 +277,7 @@ export const Action = memo(function Action({
   disabled,
   primary,
   active,
+  tone = 'default',
   icon,
 }: {
   title: string;
@@ -271,9 +286,18 @@ export const Action = memo(function Action({
   disabled?: boolean;
   primary?: boolean;
   active?: boolean;
+  tone?: ActionTone;
   icon?: ReactNode;
 }) {
   const isDisabled = Boolean(busy || disabled);
+  const palette = tone !== 'default' ? tonePalette[tone] : undefined;
+  const labelColor = primary
+    ? ink.black
+    : palette
+      ? palette.text
+      : active
+        ? ink.accent
+        : ink.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -282,17 +306,23 @@ export const Action = memo(function Action({
       onPress={onPress}
       style={({ pressed }) => [
         ui.actionBase,
-        primary ? ui.primary : active ? ui.actionActive : ui.action,
+        primary
+          ? ui.primary
+          : palette
+            ? [ui.action, { backgroundColor: palette.bg, borderColor: palette.border }]
+            : active
+              ? ui.actionActive
+              : ui.action,
         pressed && !isDisabled ? ui.actionPressed : null,
         isDisabled ? ui.actionDisabled : null,
       ]}
     >
-      {busy ? <Spinner size="sm" color={primary ? ink.black : ink.accent} /> : icon}
+      {busy ? <Spinner size="sm" color={primary ? ink.black : labelColor} /> : icon}
       <Text
         numberOfLines={1}
         style={[
           ui.actionLabel,
-          { color: primary ? ink.black : active ? ink.accent : ink.text },
+          { color: labelColor },
         ]}
       >
         {title}

@@ -52,7 +52,16 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
   const { index, loaded } = state;
   const uri = candidates[index];
   const height = compact ? 84 : featured ? 248 : 204;
-  const contentPosition = featured && !compact ? ({ top: '47%', left: '50%' } as const) : 'center';
+  const isUndersizedOrPortrait = Boolean(
+    !compact &&
+      loaded &&
+      (loaded.width < 420 || loaded.height < 200 || loaded.width / Math.max(1, loaded.height) < 0.85),
+  );
+  const contentFit = isUndersizedOrPortrait ? 'contain' : 'cover';
+  const contentPosition =
+    !isUndersizedOrPortrait && featured && !compact
+      ? ({ top: '47%', left: '50%' } as const)
+      : 'center';
 
   useEffect(() => {
     if (loaded) return undefined;
@@ -130,7 +139,7 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
           recyclingKey={uri}
           cachePolicy="disk"
           priority={featured ? 'high' : 'normal'}
-          contentFit="cover"
+          contentFit={contentFit}
           contentPosition={contentPosition}
           transition={120}
           style={styles.image}
@@ -156,7 +165,7 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
         />
         {!loaded && (
           <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
-            <Skeleton className="h-full w-full rounded-none" />
+            <Skeleton style={styles.darkSkeleton} />
           </View>
         )}
       </PressableFeedback>
@@ -166,13 +175,13 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
 }
 
 const styles = StyleSheet.create({
-  preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.raised },
+  preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.bg },
   compactPreview: {
     width: 84,
     height: 84,
     borderRadius: 13,
     overflow: 'hidden',
-    backgroundColor: ink.raised,
+    backgroundColor: ink.bg,
     borderWidth: 1,
     borderColor: ink.line,
   },
@@ -180,16 +189,17 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 13,
-    backgroundColor: ink.raised,
+    backgroundColor: ink.bg,
     borderWidth: 1,
     borderColor: ink.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  image: { width: '100%', height: '100%' },
-  loading: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
+  image: { width: '100%', height: '100%', backgroundColor: ink.bg },
+  loading: { ...StyleSheet.absoluteFill, overflow: 'hidden', backgroundColor: ink.bg },
+  darkSkeleton: { width: '100%', height: '100%', borderRadius: 0, backgroundColor: '#080c14' },
   placeholder: {
-    backgroundColor: ink.raised,
+    backgroundColor: ink.bg,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,

@@ -496,7 +496,7 @@ void test('Trending radar clusters stories about the same topic across multiple 
   assert.equal(clusters[0].related.length, 1);
 });
 
-void test('View velocity computes growth rate and daily briefing summarizes unread/watchlist/trending', () => {
+void test('View velocity computes growth rate and daily briefing summarizes recent/watchlist/trending', () => {
   const now = Date.UTC(2026, 11, 8, 12);
   const v = computeViewVelocity(
     {
@@ -526,11 +526,10 @@ void test('View velocity computes growth rate and daily briefing summarizes unre
         date: now,
       },
     ],
-    [],
     ['starship'],
     now,
   );
-  assert.equal(brief.recentUnreadCount, 1);
+  assert.equal(brief.recentCount, 1);
   assert.equal(brief.watchlistHitCount, 1);
 });
 

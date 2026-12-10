@@ -24,13 +24,18 @@ const LEGACY_FEED_KEY = (desk: Desk) => `scout:feed:${desk}`;
 const LEGACY_URL_KEY = (desk: Desk) => `scout:feed-urls:${desk}`;
 const SAVED_KEY = 'scout:saved';
 const MAX_STORIES_PER_SOURCE = 24;
-const WORKER_COUNT = 4;
+const WORKER_COUNT = 2;
+const WARM_FLUSH_INTERVAL_MS = 2_200;
+const COLD_FLUSH_INTERVAL_MS = 350;
+
+const yieldToUi = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 export type DeskState = {
   items: Story[];
   snapshots: Record<string, Snapshot>;
   updated?: number;
   pending: boolean;
+  progress: number;
   hydrated: boolean;
   storageError?: boolean;
   retryingSources: string[];
@@ -41,6 +46,7 @@ const emptyDesk = (): DeskState => ({
   snapshots: {},
   updated: undefined,
   pending: false,
+  progress: 0,
   hydrated: false,
   retryingSources: [],
 });
@@ -293,7 +299,16 @@ export const useNews = create<NewsStore>((set, get) => ({
     const generation = cacheGeneration;
     await Promise.all([get().hydrate('space'), get().hydrate('youtube')]);
     if (generation !== cacheGeneration) return;
-    await Promise.all([get().refresh('space'), get().refresh('youtube')]);
+    // Yield so the first screen paints and becomes interactive before background sync begins.
+    await yieldToUi(120);
+    if (generation !== cacheGeneration) return;
+    // Stagger desk refreshes so only one desk's worker pool runs at a time,
+    // keeping article reading, translation, search, and scrolling completely responsive.
+    await get().refresh('space');
+    if (generation !== cacheGeneration) return;
+    await yieldToUi(250);
+    if (generation !== cacheGeneration) return;
+    await get().refresh('youtube');
   },
 
   async refresh(desk, force = false) {
@@ -309,14 +324,25 @@ export const useNews = create<NewsStore>((set, get) => ({
     controllers[desk] = ctrl;
 
     const { active } = activeSourcesForDesk(desk);
+    const totalSources = Math.max(1, active.length);
     const snapshots: Record<string, Snapshot> = Object.create(null);
     Object.assign(snapshots, working[desk] ?? current.snapshots);
     working[desk] = snapshots;
-    const initial = retain(desk, snapshots);
-    set((s) => ({ [desk]: { ...s[desk], ...initial, pending: true } }));
+    const hasWarmCache = current.items.length > 0;
+    const initial = hasWarmCache ? undefined : retain(desk, snapshots);
+    set((s) => ({
+      [desk]: {
+        ...s[desk],
+        ...initial,
+        pending: true,
+        progress: 0.08,
+      },
+    }));
 
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     let dirty = false;
+    let completed = 0;
+    let lastReportedProgress = 0.08;
 
     const flush = (final = false) => {
       if (ctrl.signal.aborted) return;
@@ -324,25 +350,44 @@ export const useNews = create<NewsStore>((set, get) => ({
         clearTimeout(flushTimer);
         flushTimer = undefined;
       }
-      const next = dirty ? retain(desk, snapshots) : undefined;
+      const next = dirty || final ? retain(desk, snapshots) : undefined;
       dirty = false;
+      const nextProgress = final ? 1 : Math.min(0.95, 0.08 + (completed / totalSources) * 0.87);
+      lastReportedProgress = nextProgress;
       set((s) => ({
         [desk]: {
           ...s[desk],
           ...next,
           pending: !final,
+          progress: final ? 0 : nextProgress,
           hydrated: true,
           updated: final ? Date.now() : s[desk].updated,
         },
       }));
     };
 
+    const reportProgress = () => {
+      if (ctrl.signal.aborted) return;
+      const nextProgress = Math.min(0.95, 0.08 + (completed / totalSources) * 0.87);
+      if (nextProgress - lastReportedProgress < 0.07) return;
+      lastReportedProgress = nextProgress;
+      // Lightweight progress-only update: preserves `items` & `snapshots` references so FlatList never re-renders.
+      set((s) => ({
+        [desk]: {
+          ...s[desk],
+          progress: nextProgress,
+        },
+      }));
+    };
+
     const scheduleFlush = () => {
       dirty = true;
+      reportProgress();
       if (flushTimer) return;
+      const interval = get()[desk].items.length > 0 ? WARM_FLUSH_INTERVAL_MS : COLD_FLUSH_INTERVAL_MS;
       flushTimer = setTimeout(() => {
         if (dirty) flush(false);
-      }, 450);
+      }, interval);
     };
 
     const nextIndex = { value: 0 };
@@ -350,7 +395,10 @@ export const useNews = create<NewsStore>((set, get) => ({
       while (nextIndex.value < active.length) {
         if (ctrl.signal.aborted) return;
         const src = active[nextIndex.value++];
-        if (!src.feed) continue;
+        if (!src.feed) {
+          completed += 1;
+          continue;
+        }
         const preferred = snapshots[src.name]?.resolvedUrl;
         const targetUrl = preferred || src.feed;
         try {
@@ -380,10 +428,13 @@ export const useNews = create<NewsStore>((set, get) => ({
             resolvedUrl: prev?.resolvedUrl,
           };
         } finally {
+          completed += 1;
           if (!ctrl.signal.aborted) {
             scheduleFlush();
           }
         }
+        // Yield a frame between sources so touches, scrolling, and other tabs never stutter.
+        await yieldToUi(16);
       }
     };
 
@@ -394,10 +445,19 @@ export const useNews = create<NewsStore>((set, get) => ({
       return;
     }
 
+    await yieldToUi(0);
+    if (ctrl.signal.aborted) return;
+
     flush(true);
     delete working[desk];
     const retained = get()[desk].snapshots;
-    void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained))).catch(() => undefined);
+    // Defer SQLite persistence slightly so the UI finishes settling before disk I/O.
+    setTimeout(() => {
+      if (generation !== cacheGeneration) return;
+      void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained))).catch(
+        () => undefined,
+      );
+    }, 300);
   },
 
   async refreshSource(desk, sourceName) {

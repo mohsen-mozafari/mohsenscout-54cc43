@@ -378,7 +378,6 @@ export async function replaceSavedStories(entries: SavedStoryEntry[]): Promise<v
 // ---------------------------------------------------------------------------
 
 const RESEARCH_SECTION_KEYS: ReadonlySet<string> = new Set<ResearchSectionKey>([
-  'read_ids',
   'sources',
   'watchlist',
   'search',

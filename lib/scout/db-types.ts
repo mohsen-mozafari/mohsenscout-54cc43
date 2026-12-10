@@ -20,7 +20,6 @@ export type CrashLogEntry = {
 };
 
 export type ResearchSectionKey =
-  | 'read_ids'
   | 'sources'
   | 'watchlist'
   | 'search'

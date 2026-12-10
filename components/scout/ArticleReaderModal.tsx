@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { Button, PressableFeedback, Spinner } from 'heroui-native';
 import {
   ArrowUpRight,
@@ -122,13 +121,11 @@ export function ArticleReaderModal({
   }, []);
 
   const handleSaveQuote = (text: string) => {
-    void Haptics.selectionAsync().catch(() => undefined);
     toggleStoryQuote(story.id, text);
   };
 
   const handleSaveNote = () => {
     setAnnotation(annotationKey, { note: noteDraft.trim() });
-    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     setNoteSavedToast(true);
     if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
     noteToastTimerRef.current = setTimeout(() => setNoteSavedToast(false), 1800);
@@ -137,7 +134,6 @@ export function ArticleReaderModal({
   const handleToggleSaveStory = async () => {
     try {
       await toggleSaved(story);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch {
       setError('Could not update saved stories.');
     }
@@ -208,7 +204,6 @@ export function ArticleReaderModal({
   }, [visible, story]);
 
   const handleSelectMode = async (mode: ReadMode) => {
-    void Haptics.selectionAsync().catch(() => undefined);
     if (mode === 'en') {
       setReadMode('en');
       return;
@@ -230,7 +225,6 @@ export function ArticleReaderModal({
       setFaParagraphs(translated.paragraphs);
       setReadMode(mode);
     } catch (err) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
       setError(err instanceof Error ? err.message : 'Could not translate article.');
     } finally {
       setTranslating(false);
@@ -261,7 +255,6 @@ export function ArticleReaderModal({
       .join('\n\n');
     try {
       await Clipboard.setStringAsync(content);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setCopied(true);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
@@ -299,14 +292,22 @@ export function ArticleReaderModal({
           <View style={styles.topRight}>
             <PressableFeedback
               accessibilityRole="button"
+              accessibilityLabel="Refetch full article"
+              onPress={() => void loadArticle(true)}
+              style={styles.topIconBtn}
+            >
+              <RefreshCw size={14.5} color={ink.blue} strokeWidth={2} />
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="button"
               accessibilityLabel={saved ? 'Remove from saved' : 'Save story'}
               onPress={() => void handleToggleSaveStory()}
-              style={[styles.topIconBtn, saved && styles.topIconBtnActive]}
+              style={[styles.topIconBtn, saved && styles.topIconBtnLive]}
             >
               {saved ? (
-                <BookmarkCheck size={16} color={ink.accent} strokeWidth={2} />
+                <BookmarkCheck size={15.5} color={ink.live} strokeWidth={2} />
               ) : (
-                <Bookmark size={16} color={ink.secondary} strokeWidth={1.9} />
+                <Bookmark size={15.5} color={ink.live} strokeWidth={1.9} />
               )}
             </PressableFeedback>
             <PressableFeedback
@@ -314,7 +315,6 @@ export function ArticleReaderModal({
               accessibilityLabel="Toggle article note"
               accessibilityState={{ expanded: noteOpen }}
               onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
                 if (!noteOpen) {
                   setNoteDraft(annotation?.note ?? '');
                 }
@@ -326,8 +326,8 @@ export function ArticleReaderModal({
               ]}
             >
               <StickyNote
-                size={16}
-                color={noteOpen || hasNoteOrQuotes ? ink.amber : ink.secondary}
+                size={15.5}
+                color={noteOpen || hasNoteOrQuotes ? ink.amber : ink.amber}
                 strokeWidth={1.9}
               />
             </PressableFeedback>
@@ -339,7 +339,7 @@ export function ArticleReaderModal({
               accessibilityLabel="Close article reader"
               style={styles.closeBtn}
             >
-              <X size={17} color={ink.text} strokeWidth={2} />
+              <X size={16} color={ink.text} strokeWidth={2} />
             </Button>
           </View>
         </View>
@@ -522,6 +522,7 @@ export function ArticleReaderModal({
                 {(['en', 'both', 'fa'] as const).map((mode) => {
                   const active = readMode === mode;
                   const label = mode === 'en' ? 'EN' : mode === 'both' ? 'EN+FA' : 'FA';
+                  const isBilingual = mode !== 'en';
                   return (
                     <PressableFeedback
                       key={mode}
@@ -529,12 +530,18 @@ export function ArticleReaderModal({
                       accessibilityLabel={`Switch reading mode to ${label}`}
                       accessibilityState={{ selected: active }}
                       onPress={() => void handleSelectMode(mode)}
-                      style={[styles.modePill, active && styles.modePillActive]}
+                      style={[
+                        styles.modePill,
+                        active && (isBilingual ? styles.modePillNebula : styles.modePillActive),
+                      ]}
                     >
                       {translating && mode !== 'en' && !faParagraphs ? (
-                        <Spinner size="sm" color={active ? ink.black : ink.accent} />
+                        <Spinner size="sm" color={active ? ink.black : ink.nebula} />
                       ) : (
-                        <Text style={[styles.modePillText, active && styles.modePillTextActive]}>
+                        <Text
+                          numberOfLines={1}
+                          style={[styles.modePillText, active && styles.modePillTextActive]}
+                        >
                           {label}
                         </Text>
                       )}
@@ -549,7 +556,6 @@ export function ArticleReaderModal({
                   accessibilityRole="button"
                   accessibilityLabel="Decrease font size"
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => undefined);
                     setFontSize((s) => Math.max(13.5, s - 1.5));
                   }}
                   style={styles.dockIconBtn}
@@ -560,7 +566,6 @@ export function ArticleReaderModal({
                   accessibilityRole="button"
                   accessibilityLabel="Increase font size"
                   onPress={() => {
-                    void Haptics.selectionAsync().catch(() => undefined);
                     setFontSize((s) => Math.min(23, s + 1.5));
                   }}
                   style={styles.dockIconBtn}
@@ -576,24 +581,16 @@ export function ArticleReaderModal({
                   {copied ? (
                     <Check size={14} color={ink.live} strokeWidth={2.2} />
                   ) : (
-                    <Copy size={14} color={ink.secondary} strokeWidth={1.9} />
+                    <Copy size={13.5} color={ink.secondary} strokeWidth={1.9} />
                   )}
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityLabel="Refetch full article"
-                  onPress={() => void loadArticle(true)}
-                  style={styles.dockIconBtn}
-                >
-                  <RefreshCw size={13.5} color={ink.secondary} strokeWidth={1.9} />
                 </PressableFeedback>
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Open original article on web"
                   onPress={() => void openLink(story.url)}
-                  style={styles.dockIconBtn}
+                  style={[styles.dockIconBtn, styles.dockIconBtnBlue]}
                 >
-                  <ArrowUpRight size={15} color={ink.accent} strokeWidth={2} />
+                  <ArrowUpRight size={14.5} color={ink.blue} strokeWidth={2} />
                 </PressableFeedback>
               </View>
             </View>
@@ -652,30 +649,31 @@ const styles = StyleSheet.create({
   topRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
+    flexShrink: 0,
   },
   topIconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     backgroundColor: ink.surfaceSoft,
     borderWidth: 1,
     borderColor: ink.lineStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  topIconBtnActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+  topIconBtnLive: {
+    backgroundColor: ink.liveSoft,
+    borderColor: ink.liveBorder,
   },
   topIconBtnAmber: {
     backgroundColor: ink.amberSoft,
     borderColor: ink.amberBorder,
   },
   closeBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 11,
+    width: 32,
+    height: 32,
+    borderRadius: 10,
     backgroundColor: ink.raised,
     borderWidth: 1,
     borderColor: ink.lineStrong,
@@ -800,7 +798,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderWidth: 1,
     borderColor: ink.line,
-    backgroundColor: ink.panel,
+    backgroundColor: ink.bg,
   },
   creditText: {
     color: ink.quiet,
@@ -864,8 +862,8 @@ const styles = StyleSheet.create({
   },
   bottomDockWrap: {
     position: 'absolute',
-    left: 12,
-    right: 12,
+    left: 10,
+    right: 10,
     bottom: 10,
     alignItems: 'center',
   },
@@ -875,29 +873,31 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
+    gap: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
     borderRadius: 22,
     backgroundColor: ink.glass,
     borderWidth: 1,
     borderColor: ink.line,
     borderTopColor: ink.specular,
+    overflow: 'hidden',
   },
   modeSegment: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 3,
+    gap: 2,
     padding: 3,
     borderRadius: 999,
     backgroundColor: ink.raised,
     borderWidth: 1,
     borderColor: ink.line,
+    flexShrink: 1,
   },
   modePill: {
-    minWidth: 40,
+    minWidth: 34,
     height: 30,
-    paddingHorizontal: 9,
+    paddingHorizontal: 8,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
@@ -905,9 +905,12 @@ const styles = StyleSheet.create({
   modePillActive: {
     backgroundColor: ink.accent,
   },
+  modePillNebula: {
+    backgroundColor: ink.nebula,
+  },
   modePillText: {
     color: ink.secondary,
-    fontSize: 11.5,
+    fontSize: 11,
     fontWeight: '700',
   },
   modePillTextActive: {
@@ -917,10 +920,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    flexShrink: 0,
   },
   dockIconBtn: {
-    width: 34,
-    height: 34,
+    width: 32,
+    height: 32,
     borderRadius: 999,
     backgroundColor: ink.surfaceSoft,
     borderWidth: 1,
@@ -931,5 +935,9 @@ const styles = StyleSheet.create({
   dockIconBtnActive: {
     backgroundColor: ink.liveSoft,
     borderColor: ink.liveBorder,
+  },
+  dockIconBtnBlue: {
+    backgroundColor: ink.blueSoft,
+    borderColor: ink.blueBorder,
   },
 });

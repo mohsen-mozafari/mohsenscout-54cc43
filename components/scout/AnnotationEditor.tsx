@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { PressableFeedback } from 'heroui-native';
 import { Check, StickyNote, Tag } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
@@ -26,7 +25,6 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
   }, []);
 
   const selectTag = (tag: ProductionTag) => {
-    void Haptics.selectionAsync().catch(() => undefined);
     setAnnotation(itemKey, {
       tag: annotation?.tag === tag ? undefined : tag,
     });
@@ -37,7 +35,6 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
     setAnnotation(itemKey, { note: clean });
     setEditingNote(false);
     if (clean) {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setJustSaved(true);
       if (timerRef.current) clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setJustSaved(false), 2400);

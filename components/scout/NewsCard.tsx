@@ -5,8 +5,6 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
-  Circle,
-  CircleCheck,
   Copy,
   Flame,
   FolderPlus,
@@ -17,7 +15,6 @@ import {
   StickyNote,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
-import * as Haptics from 'expo-haptics';
 import { type ComponentType, memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
@@ -91,13 +88,10 @@ export const NewsCard = memo(function NewsCard({
 
   const saved = useSaved((state) => state.idSet.has(story.id));
   const store = useSaved((state) => state.toggle);
-  const isRead = useResearch((state) => state.readIdSet.has(story.id));
   const hasNote = useResearch((state) => {
     const ann = state.annotations[`story:${story.id}`];
     return Boolean(ann && (ann.note?.trim() || (ann.quotes && ann.quotes.length > 0)));
   });
-  const markRead = useResearch((state) => state.markRead);
-  const toggleRead = useResearch((state) => state.toggleRead);
   const watchlist = useResearch((state) => state.watchlist);
 
   const matchedWords = useMemo(() => matchingKeywords(story, watchlist), [story, watchlist]);
@@ -126,12 +120,10 @@ export const NewsCard = memo(function NewsCard({
 
   const openSource = (url: string) => {
     setError('');
-    markRead(story.id);
     void openLink(url).catch((e: Error) => setError(e.message));
   };
 
   const openReader = () => {
-    markRead(story.id);
     setReaderOpen(true);
   };
 
@@ -165,9 +157,7 @@ export const NewsCard = memo(function NewsCard({
     setError('');
     try {
       await store(story);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch {
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
       setError('Could not change saved stories. Try again.');
     } finally {
       setSaving(false);
@@ -191,9 +181,7 @@ export const NewsCard = memo(function NewsCard({
   };
 
   const toggleExpand = () => {
-    const next = !expanded;
-    setExpanded(next);
-    if (next) markRead(story.id);
+    setExpanded((v) => !v);
   };
 
   const showFa = langView === 'both' && Boolean(translated);
@@ -203,12 +191,13 @@ export const NewsCard = memo(function NewsCard({
     <Animated.View entering={FadeIn.duration(140)} style={styles.secondaryActions}>
       <Action
         title="Project"
+        tone="nebula"
         onPress={() => setProjectOpen(true)}
         icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
       />
       <Action
         title={copiedBrief ? 'Copied' : 'Brief'}
-        active={copiedBrief}
+        tone={copiedBrief ? 'live' : 'default'}
         onPress={() => void copyBrief()}
         icon={
           copiedBrief ? (
@@ -218,26 +207,11 @@ export const NewsCard = memo(function NewsCard({
           )
         }
       />
-      {!library && (
-        <Action
-          title={isRead ? 'Read' : 'Unread'}
-          onPress={() => {
-            void Haptics.selectionAsync().catch(() => undefined);
-            toggleRead(story.id);
-          }}
-          icon={
-            isRead ? (
-              <CircleCheck size={13} color={ink.quiet} strokeWidth={1.85} />
-            ) : (
-              <Circle size={13} color={ink.accent} strokeWidth={1.85} />
-            )
-          }
-        />
-      )}
       <Action
         title="Source"
+        tone="blue"
         onPress={() => openSource(story.url)}
-        icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.85} />}
+        icon={<ArrowUpRight size={13} color={ink.blue} strokeWidth={1.85} />}
       />
     </Animated.View>
   );
@@ -245,7 +219,7 @@ export const NewsCard = memo(function NewsCard({
   if (compact && !library) {
     return (
       <>
-        <View style={[styles.compactCard, isRead && styles.cardRead]}>
+        <View style={styles.compactCard}>
           <View style={styles.compactRow}>
             <PressableFeedback
               onPress={openReader}
@@ -254,7 +228,6 @@ export const NewsCard = memo(function NewsCard({
               style={styles.compactTextCol}
             >
               <View style={styles.metaRow}>
-                {!isRead && <View style={styles.unreadDot} />}
                 <Text numberOfLines={1} style={styles.publisher}>
                   {story.source}
                 </Text>
@@ -309,21 +282,21 @@ export const NewsCard = memo(function NewsCard({
           <View style={styles.primaryActions}>
             <Action
               title={translateLabel}
-              active={showFa}
+              tone={showFa ? 'nebula' : 'default'}
               onPress={() => void translate()}
               busy={busy}
-              icon={<Languages size={12.5} color={ink.accent} strokeWidth={1.85} />}
+              icon={<Languages size={12.5} color={ink.nebula} strokeWidth={1.85} />}
             />
             <Action
               title={saved ? 'Saved' : 'Save'}
-              primary={saved}
+              tone={saved ? 'live' : 'default'}
               onPress={() => void save()}
               busy={saving}
               icon={
                 saved ? (
-                  <BookmarkCheck size={12.5} color={ink.black} strokeWidth={1.85} />
+                  <BookmarkCheck size={12.5} color={ink.live} strokeWidth={2} />
                 ) : (
-                  <Bookmark size={12.5} color={ink.accent} strokeWidth={1.85} />
+                  <Bookmark size={12.5} color={ink.live} strokeWidth={1.85} />
                 )
               }
             />
@@ -332,7 +305,6 @@ export const NewsCard = memo(function NewsCard({
               accessibilityLabel="More story actions"
               accessibilityState={{ expanded: moreOpen }}
               onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
                 setMoreOpen((v) => !v);
               }}
               style={[styles.moreButton, moreOpen && styles.moreButtonActive]}
@@ -372,7 +344,7 @@ export const NewsCard = memo(function NewsCard({
 
   return (
     <>
-      <View style={[styles.card, isRead && !library && styles.cardRead]}>
+      <View style={styles.card}>
         {hasImage && (
           <View style={styles.mediaWrap}>
             <NewsStoryImage
@@ -420,7 +392,6 @@ export const NewsCard = memo(function NewsCard({
 
           {/* Compact single-line metadata row, mirroring VideoCard */}
           <View style={styles.metaRow}>
-            {!isRead && !library && <View style={styles.unreadDot} />}
             <Text
               onPress={() => openSource(story.publisher)}
               accessibilityRole="link"
@@ -514,37 +485,37 @@ export const NewsCard = memo(function NewsCard({
           <View style={styles.primaryActions}>
             <Action
               title={translateLabel}
-              active={showFa}
+              tone={showFa ? 'nebula' : 'default'}
               onPress={() => void translate()}
               busy={busy}
-              icon={<Languages size={13} color={ink.accent} strokeWidth={1.85} />}
+              icon={<Languages size={13} color={ink.nebula} strokeWidth={1.85} />}
             />
             <Action
               title={library ? 'Remove' : saved ? 'Saved' : 'Save'}
-              primary={saved && !library}
+              tone={library ? 'danger' : saved ? 'live' : 'default'}
               onPress={() => void save()}
               busy={saving}
               icon={
                 saved ? (
                   <BookmarkCheck
                     size={13}
-                    color={library ? ink.accent : ink.black}
-                    strokeWidth={1.85}
+                    color={library ? ink.danger : ink.live}
+                    strokeWidth={2}
                   />
                 ) : (
-                  <Bookmark size={13} color={ink.accent} strokeWidth={1.85} />
+                  <Bookmark size={13} color={ink.live} strokeWidth={1.85} />
                 )
               }
             />
             <Action
               title={expanded ? 'Hide' : 'Details'}
-              active={expanded}
+              tone={expanded ? 'blue' : 'default'}
               onPress={toggleExpand}
               icon={
                 expanded ? (
-                  <ChevronUp size={13} color={ink.accent} strokeWidth={1.9} />
+                  <ChevronUp size={13} color={ink.blue} strokeWidth={1.9} />
                 ) : (
-                  <ChevronDown size={13} color={ink.secondary} strokeWidth={1.9} />
+                  <ChevronDown size={13} color={ink.blue} strokeWidth={1.9} />
                 )
               }
             />
@@ -553,7 +524,6 @@ export const NewsCard = memo(function NewsCard({
               accessibilityLabel="More story actions"
               accessibilityState={{ expanded: moreOpen }}
               onPress={() => {
-                void Haptics.selectionAsync().catch(() => undefined);
                 setMoreOpen((v) => !v);
               }}
               style={[styles.moreButton, moreOpen && styles.moreButtonActive]}
@@ -687,9 +657,6 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     fontFamily: faFont.bold,
   },
-  cardRead: {
-    opacity: 0.84,
-  },
   mediaWrap: {
     position: 'relative',
   },
@@ -757,12 +724,6 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     alignItems: 'center',
     gap: 5,
-  },
-  unreadDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: ink.accent,
   },
   publisher: {
     color: ink.accent,

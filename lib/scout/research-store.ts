@@ -60,7 +60,6 @@ function mergeUniqueStrings(a: string[], b: string[], limit?: number) {
 }
 
 const STORAGE_KEY = 'scout:research:v1';
-const MAX_READ_IDS = 800;
 const MAX_HISTORY = 15;
 
 const customSourceSchema = z.object({
@@ -137,7 +136,6 @@ const quotaSchema = z.object({
 });
 
 const persistedSchema = z.object({
-  readIds: z.array(z.string()).default([]),
   disabledSources: z
     .object({
       space: z.array(z.string()).default([]),
@@ -186,7 +184,6 @@ const persistedSchema = z.object({
 type Persisted = z.infer<typeof persistedSchema>;
 
 const emptyPersisted: Persisted = {
-  readIds: [],
   disabledSources: { space: [], youtube: [] },
   customSources: { space: [], youtube: [] },
   watchlist: [],
@@ -213,11 +210,7 @@ const backupSchema = persistedSchema.extend({
 
 type ResearchStore = Persisted & {
   ready: boolean;
-  readIdSet: ReadonlySet<string>;
   load: () => Promise<void>;
-  markRead: (id: string) => void;
-  toggleRead: (id: string) => void;
-  markAllRead: (ids: string[]) => void;
   toggleSourceEnabled: (desk: Desk, name: string) => void;
   addCustomSource: (desk: Desk, source: Source) => void;
   removeCustomSource: (desk: Desk, name: string) => void;
@@ -252,7 +245,6 @@ type ResearchStore = Persisted & {
 };
 
 const ALL_SECTIONS: readonly ResearchSectionKey[] = [
-  'read_ids',
   'sources',
   'watchlist',
   'search',
@@ -287,8 +279,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function serializeSection(state: ResearchStore, section: ResearchSectionKey): string {
   switch (section) {
-    case 'read_ids':
-      return JSON.stringify(state.readIds);
     case 'sources':
       return JSON.stringify({
         disabledSources: state.disabledSources,
@@ -327,9 +317,6 @@ function serializeSection(state: ResearchStore, section: ResearchSectionKey): st
 
 function hydrateFromSections(sections: Partial<Record<ResearchSectionKey, string>>): Persisted {
   const assembled: Record<string, unknown> = {};
-
-  const readIds = parseSectionJson(sections.read_ids);
-  if (readIds !== undefined) assembled.readIds = readIds;
 
   const sourcesSection = parseSectionJson(sections.sources);
   if (isRecord(sourcesSection)) {
@@ -433,7 +420,6 @@ function persist(
 export const useResearch = create<ResearchStore>((set, get) => ({
   ...emptyPersisted,
   ready: false,
-  readIdSet: new Set<string>(),
 
   load() {
     if (get().ready) return Promise.resolve();
@@ -462,12 +448,9 @@ export const useResearch = create<ResearchStore>((set, get) => ({
             const cur = get();
             const mergedVideoIds = new Set(cur.savedVideos.map((v) => v.id));
             const mergedProjectIds = new Set(cur.projects.map((p) => p.id));
-            const mergedReadIds = mergeUniqueStrings(cur.readIds, parsed.readIds, MAX_READ_IDS);
             set({
               ...parsed,
               quota: { date: today, used: Math.max(quota.used, cur.quota.used) },
-              readIds: mergedReadIds,
-              readIdSet: new Set(mergedReadIds),
               watchlist: mergeUniqueStrings(cur.watchlist, parsed.watchlist, 30),
               searchHistory: mergeUniqueStrings(cur.searchHistory, parsed.searchHistory, MAX_HISTORY),
               savedVideos: [
@@ -484,7 +467,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
             mutatedBeforeReady = false;
             persist(get(), ALL_SECTIONS, true);
           } else {
-            set({ ...parsed, quota, readIdSet: new Set(parsed.readIds), ready: true });
+            set({ ...parsed, quota, ready: true });
             if (migratedFromLegacy) {
               persist(get(), ALL_SECTIONS, true);
             }
@@ -509,33 +492,6 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       loadJob = undefined;
     });
     return loadJob;
-  },
-
-  markRead(id) {
-    if (get().readIdSet.has(id)) return;
-    const next = [id, ...get().readIds].slice(0, MAX_READ_IDS);
-    set({ readIds: next, readIdSet: new Set(next) });
-    persist(get(), 'read_ids');
-  },
-
-  toggleRead(id) {
-    const current = get().readIds;
-    const next = get().readIdSet.has(id)
-      ? current.filter((item) => item !== id)
-      : [id, ...current].slice(0, MAX_READ_IDS);
-    set({ readIds: next, readIdSet: new Set(next) });
-    persist(get(), 'read_ids');
-  },
-
-  markAllRead(ids) {
-    if (!ids.length) return;
-    const existing = get().readIdSet;
-    const merged = [...ids.filter((id) => !existing.has(id)), ...get().readIds].slice(
-      0,
-      MAX_READ_IDS,
-    );
-    set({ readIds: merged, readIdSet: new Set(merged) });
-    persist(get(), 'read_ids');
   },
 
   toggleSourceEnabled(desk, name) {
@@ -829,7 +785,6 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         customSources: state.customSources,
         savedSearches: state.savedSearches,
         searchHistory: state.searchHistory,
-        readIds: state.readIds,
         lastSearch: state.lastSearch,
         projects: state.projects,
         glossary: state.glossary,
@@ -843,10 +798,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   async importBackup(raw, mode = 'merge') {
     const parsed = backupSchema.parse(JSON.parse(raw));
     if (mode === 'replace') {
-      const nextReadIds = parsed.readIds.slice(0, MAX_READ_IDS);
       set({
-        readIds: nextReadIds,
-        readIdSet: new Set(nextReadIds),
         disabledSources: parsed.disabledSources,
         customSources: parsed.customSources,
         watchlist: parsed.watchlist.slice(0, 30),
@@ -898,10 +850,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       );
     }
 
-    const nextReadIds = mergeUniqueStrings(parsed.readIds, current.readIds, MAX_READ_IDS);
     set({
-      readIds: nextReadIds,
-      readIdSet: new Set(nextReadIds),
       disabledSources: {
         space: mergeUniqueStrings(parsed.disabledSources.space, current.disabledSources.space),
         youtube: mergeUniqueStrings(parsed.disabledSources.youtube, current.disabledSources.youtube),

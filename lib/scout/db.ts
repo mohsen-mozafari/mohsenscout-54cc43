@@ -41,7 +41,6 @@ const CRASH_LOGS_KEY = 'scout:db:crash_logs';
 const MAX_CRASH_LOGS = 50;
 
 const ALL_RESEARCH_SECTIONS: readonly ResearchSectionKey[] = [
-  'read_ids',
   'sources',
   'watchlist',
   'search',
