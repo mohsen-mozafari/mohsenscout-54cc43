@@ -878,6 +878,17 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     };
   }, []);
 
+  const mountedRef = useRef(true);
+  const activeVideoIdRef = useRef(videoId);
+  activeVideoIdRef.current = videoId;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const startSec = Math.max(0, Math.floor(initialTime));
   const source = useMemo(
     () => ({
@@ -919,33 +930,47 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       injectedJavaScriptBeforeContentLoaded={injectedBeforeLoad}
       injectedJavaScript={CINEMA_ISOLATION_JS}
       onShouldStartLoadWithRequest={(req) => isAllowedCinemaNavigation(req, videoId)}
-      onRenderProcessGone={() => callbacksRef.current.onError?.()}
+      onRenderProcessGone={() => {
+        if (mountedRef.current && activeVideoIdRef.current === videoId) {
+          callbacksRef.current.onError?.();
+        }
+      }}
       onLoadStart={() => {
+        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         if (loadedKeyRef.current !== videoId) {
           callbacksRef.current.onLoadStart?.();
         }
       }}
       onLoadProgress={(event) => {
+        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         if (event.nativeEvent.progress >= 0.85) {
           loadedKeyRef.current = videoId;
           callbacksRef.current.onReady?.();
         }
       }}
       onLoad={() => {
+        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         loadedKeyRef.current = videoId;
         callbacksRef.current.onLoadEnd?.();
       }}
       onLoadEnd={() => {
+        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         loadedKeyRef.current = videoId;
         callbacksRef.current.onLoadEnd?.();
       }}
-      onError={() => callbacksRef.current.onError?.()}
+      onError={() => {
+        if (mountedRef.current && activeVideoIdRef.current === videoId) {
+          callbacksRef.current.onError?.();
+        }
+      }}
       onHttpError={(event) => {
+        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         if (event.nativeEvent.statusCode >= 400) {
           callbacksRef.current.onError?.();
         }
       }}
       onMessage={(event: WebViewMessageEvent) => {
+        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         try {
           const parsed: unknown = JSON.parse(event.nativeEvent.data);
           if (!parsed || typeof parsed !== 'object') return;

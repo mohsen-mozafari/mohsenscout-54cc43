@@ -22,9 +22,9 @@ export const DAY_CHOICES: { label: string; value: number }[] = [
 
 export const DURATION_CHOICES: { label: string; value: Options['duration'] }[] = [
   { label: 'Any', value: 'any' },
-  { label: 'Short (<4m)', value: 'short' },
-  { label: 'Medium', value: 'medium' },
-  { label: 'Long (>20m)', value: 'long' },
+  { label: 'Short-duration (<4m)', value: 'short' },
+  { label: 'Medium (4–20m)', value: 'medium' },
+  { label: 'Long-duration (>20m)', value: 'long' },
 ];
 
 export const EVENT_CHOICES: { label: string; value: NonNullable<Options['eventType']> }[] = [

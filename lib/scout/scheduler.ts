@@ -558,7 +558,7 @@ export const storagePool = new PriorityTaskPool({
   name: 'storage',
   maxConcurrency: 1,
   respectUiBusy: true,
-  maxQueueSize: 100,
+  maxQueueSize: 256,
   reserveCriticalSlot: false,
 });
 

@@ -57,6 +57,7 @@ import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
 import { formatCount } from '@/lib/scout/format-count';
+import { recordPlayerError } from '@/lib/scout/perf-metrics';
 import {
   YouTubeEmbed,
   type PlayerCommand,
@@ -487,6 +488,7 @@ function VideoPlayerSheet({
       StatusBar.setHidden(hidden, 'fade');
     };
 
+    let cancelled = false;
     let settleTimer: ReturnType<typeof setTimeout> | null = null;
 
     if (fullscreen) {
@@ -497,18 +499,21 @@ function VideoPlayerSheet({
       void ScreenOrientation.lockAsync(lock)
         .catch(() => undefined)
         .finally(() => {
-          applySystemBars(true);
+          if (!cancelled) applySystemBars(true);
         });
-      settleTimer = setTimeout(() => applySystemBars(true), 280);
+      settleTimer = setTimeout(() => {
+        if (!cancelled) applySystemBars(true);
+      }, 280);
     } else {
       void ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP)
         .catch(() => undefined)
         .finally(() => {
-          applySystemBars(false);
+          if (!cancelled) applySystemBars(false);
         });
     }
 
     return () => {
+      cancelled = true;
       if (settleTimer) clearTimeout(settleTimer);
     };
   }, [fullscreen, isVertical]);
@@ -726,33 +731,54 @@ function VideoPlayerSheet({
     revealFsHud();
   }, [fitMode, sendCommand, revealFsHud]);
 
+  const restoreTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+
+  const clearRestoreTimers = useCallback(() => {
+    for (const timer of restoreTimersRef.current) clearTimeout(timer);
+    restoreTimersRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearRestoreTimers();
+    };
+  }, [clearRestoreTimers]);
+
   const handleLoadStart = useCallback(() => setLoading(true), []);
   const handleLoadEnd = useCallback(() => setLoading(false), []);
   const handleReady = useCallback(() => {
     setLoading(false);
     if (!pendingRestorePrefsRef.current) return;
     pendingRestorePrefsRef.current = false;
+    clearRestoreTimers();
     if (speedRef.current !== 1) {
-      setTimeout(() => {
-        setPlayerCommand({ type: 'setSpeed', rate: speedRef.current, key: Date.now() });
-      }, 220);
+      restoreTimersRef.current.push(
+        setTimeout(() => {
+          setPlayerCommand({ type: 'setSpeed', rate: speedRef.current, key: Date.now() });
+        }, 220),
+      );
     }
     if (selectedQualityRef.current !== 'auto') {
-      setTimeout(() => {
-        setPlayerCommand({
-          type: 'setQuality',
-          quality: selectedQualityRef.current,
-          key: Date.now() + 1,
-        });
-      }, 360);
+      restoreTimersRef.current.push(
+        setTimeout(() => {
+          setPlayerCommand({
+            type: 'setQuality',
+            quality: selectedQualityRef.current,
+            key: Date.now() + 1,
+          });
+        }, 360),
+      );
     }
     if (captionsOnRef.current) {
-      setTimeout(() => {
-        setPlayerCommand({ type: 'toggleCaptions', key: Date.now() + 2 });
-      }, 500);
+      restoreTimersRef.current.push(
+        setTimeout(() => {
+          setPlayerCommand({ type: 'toggleCaptions', key: Date.now() + 2 });
+        }, 500),
+      );
     }
-  }, []);
+  }, [clearRestoreTimers]);
   const handleError = useCallback(() => {
+    recordPlayerError();
     setLoading(false);
     setPlayerError(true);
   }, []);

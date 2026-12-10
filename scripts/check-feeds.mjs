@@ -1,71 +1,15 @@
 #!/usr/bin/env node
 /**
  * CI Feed Health Check for MOHSEN SCOUT.
- * Verifies that critical official Space & YouTube feeds respond with valid RSS/Atom/JSON
- * across their configured primary + fallback URL chains.
+ * Reads the real source manifest from lib/scout/sources.ts so CI validates every configured
+ * Space & YouTube active feed + fallback chain, while reporting reference-only sources separately.
  */
 
-const CRITICAL_FEEDS = [
-  {
-    name: 'NASA',
-    urls: [
-      'https://www.nasa.gov/news-release/feed/',
-      'https://www.nasa.gov/rss/dyn/breaking_news.rss',
-      'https://www.nasa.gov/wp-json/wp/v2/news-release?per_page=5&_embed=wp:featuredmedia',
-      'https://news.google.com/rss/search?q=site:nasa.gov/news-release&hl=en-US&gl=US&ceid=US:en',
-    ],
-  },
-  {
-    name: 'NASA — All News',
-    urls: [
-      'https://www.nasa.gov/feed/',
-      'https://www.nasa.gov/wp-json/wp/v2/posts?per_page=5&_embed=wp:featuredmedia',
-      'https://news.google.com/rss/search?q=site:nasa.gov&hl=en-US&gl=US&ceid=US:en',
-    ],
-  },
-  {
-    name: 'NASA Image of the Day',
-    urls: [
-      'https://www.nasa.gov/feeds/iotd-feed/',
-      'https://www.nasa.gov/rss/dyn/lg_image_of_the_day.rss',
-      'https://news.google.com/rss/search?q=site:nasa.gov/image-of-the-day&hl=en-US&gl=US&ceid=US:en',
-    ],
-  },
-  {
-    name: 'NASA JPL',
-    urls: [
-      'https://www.jpl.nasa.gov/feeds/news/',
-      'https://www.jpl.nasa.gov/feeds/news',
-      'https://news.google.com/rss/search?q=site:jpl.nasa.gov&hl=en-US&gl=US&ceid=US:en',
-    ],
-  },
-  {
-    name: 'ESA',
-    urls: ['https://www.esa.int/rssfeed/Our_Activities', 'https://www.esa.int/rssfeed/TopNews'],
-  },
-  {
-    name: 'Space.com',
-    urls: ['https://www.space.com/feeds/all', 'https://www.space.com/feeds.xml'],
-  },
-  {
-    name: 'YouTube Official Blog',
-    urls: [
-      'https://blog.google/products-and-platforms/products/youtube/rss/',
-      'https://blog.youtube/rss/',
-    ],
-  },
-  {
-    name: 'YouTube Creators',
-    urls: [
-      'https://www.youtube.com/feeds/videos.xml?playlist_id=UUkRfArvrzheW2E7b6SVT7vQ',
-      'https://www.youtube.com/feeds/videos.xml?channel_id=UCkRfArvrzheW2E7b6SVT7vQ',
-    ],
-  },
-];
+import { sources } from '../lib/scout/sources.ts';
 
 const READER_UA = 'MOHSEN-SCOUT/1.0 (+https://github.com; RSS/Atom Reader)';
 
-function looksLikeFeed(text) {
+function looksLikeNonEmptyFeed(text) {
   const trimmed = text.trim();
   if (!trimmed) return false;
   if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
@@ -76,7 +20,7 @@ function looksLikeFeed(text) {
       return false;
     }
   }
-  return /<(?:rss|feed|rdf:RDF|item|entry)\b/i.test(trimmed);
+  return /<(?:rss|feed|rdf:RDF)\b/i.test(trimmed) && /<(?:item|entry|atom:entry|rss:item)\b/i.test(trimmed);
 }
 
 async function checkUrl(url) {
@@ -93,9 +37,10 @@ async function checkUrl(url) {
       },
     });
     const text = await res.text();
+    const ok = res.ok && looksLikeNonEmptyFeed(text);
     return {
-      ok: res.ok && looksLikeFeed(text),
-      status: res.status,
+      ok,
+      status: res.ok && !ok ? `${res.status} (empty/non-feed)` : res.status,
       ms: Date.now() - started,
     };
   } catch (err) {
@@ -109,36 +54,71 @@ async function checkUrl(url) {
   }
 }
 
-async function main() {
-  let failures = 0;
-  for (const feed of CRITICAL_FEEDS) {
-    let passedUrl = null;
-    let passedMs = 0;
-    let lastStatus = 'no response';
+async function checkSource(desk, source) {
+  if (!source.feed) {
+    console.log(`[REF]  [${desk}] ${source.name} -> reference-only (${source.site})`);
+    return { kind: 'reference', desk, name: source.name, official: source.official };
+  }
 
-    for (const url of feed.urls) {
-      const result = await checkUrl(url);
-      lastStatus = String(result.status);
-      if (result.ok) {
-        passedUrl = url;
-        passedMs = result.ms;
-        break;
-      }
-    }
+  const urls = [source.feed, ...(source.fallbackFeeds ?? [])];
+  let passedUrl = null;
+  let passedMs = 0;
+  let lastStatus = 'no response';
 
-    if (passedUrl) {
-      console.log(`PASS  ${feed.name.padEnd(24)} ${String(passedMs).padStart(5)}ms  ${passedUrl}`);
-    } else {
-      failures += 1;
-      console.error(`FAIL  ${feed.name.padEnd(24)} last=${lastStatus}`);
+  for (const url of urls) {
+    const result = await checkUrl(url);
+    lastStatus = String(result.status);
+    if (result.ok) {
+      passedUrl = url;
+      passedMs = result.ms;
+      break;
     }
   }
 
-  if (failures > 0) {
-    console.error(`\n${failures} critical feed(s) failed all fallbacks.`);
-    process.exit(1);
+  if (passedUrl) {
+    console.log(`[OK]   [${desk}] ${source.name} (${passedMs}ms) -> ${passedUrl}`);
+    return { kind: 'ok', desk, name: source.name, official: source.official };
   }
-  console.log(`\nAll ${CRITICAL_FEEDS.length} critical feeds verified.`);
+
+  console.error(`[FAIL] [${desk}] ${source.name} (last status: ${lastStatus})`);
+  return { kind: 'fail', desk, name: source.name, official: source.official, status: lastStatus };
 }
 
-void main();
+async function main() {
+  const allEntries = [
+    ...sources.space.map((s) => ({ desk: 'space', source: s })),
+    ...sources.youtube.map((s) => ({ desk: 'youtube', source: s })),
+  ];
+
+  // Run with bounded concurrency of 6 so CI completes quickly without rate-limiting hosts.
+  const results = [];
+  let cursor = 0;
+  const worker = async () => {
+    while (cursor < allEntries.length) {
+      const entry = allEntries[cursor++];
+      results.push(await checkSource(entry.desk, entry.source));
+    }
+  };
+  await Promise.all(Array.from({ length: 6 }, worker));
+
+  const ok = results.filter((r) => r.kind === 'ok');
+  const refs = results.filter((r) => r.kind === 'reference');
+  const failed = results.filter((r) => r.kind === 'fail');
+  const failedOfficial = failed.filter((r) => r.official);
+
+  console.log(
+    `\nFeed health summary: ${ok.length} healthy, ${refs.length} reference-only, ${failed.length} failed (${failedOfficial.length} official).`,
+  );
+
+  if (failed.length > 0) {
+    console.warn(`::warning::${failed.length} active feed(s) failed health check: ${failed.map((f) => f.name).join(', ')}`);
+  }
+
+  // Fail if any official source failed or if more than 25% of active feeds failed.
+  const activeCount = ok.length + failed.length;
+  if (failedOfficial.length > 0 || (activeCount > 0 && failed.length / activeCount > 0.25)) {
+    process.exit(1);
+  }
+}
+
+await main();

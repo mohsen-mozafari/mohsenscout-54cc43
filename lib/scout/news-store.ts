@@ -7,7 +7,7 @@ import {
   getMetaValue,
   pruneDeskSourcesNotIn,
   readDeskSnapshots,
-  readSavedStories,
+  readSavedStoriesStrict,
   replaceSavedStories,
   setMetaValue,
   upsertDeskSnapshot,
@@ -19,7 +19,12 @@ import {
 } from './db';
 import type { Story } from './feed';
 import { retainDeskCache, type Snapshot } from './feed-cache';
-import { fetchAndParseFeed, feedProblem } from './network';
+import { classifyFeedError, fetchAndParseFeed } from './network';
+import {
+  markStartupPhase,
+  recordDeskRefresh,
+  recordStartupDuration,
+} from './perf-metrics';
 import { useResearch } from './research-store';
 import {
   effectiveDeskPriority,
@@ -262,9 +267,11 @@ type NewsStore = {
   space: DeskState;
   youtube: DeskState;
   sessionBootstrapped: boolean;
+  deskStarted: Record<Desk, boolean>;
   hydrate: (desk: Desk) => Promise<void>;
   hydrateCache: (desk: Desk) => Promise<void>;
   bootstrapSession: () => Promise<void>;
+  ensureDeskStarted: (desk: Desk) => Promise<void>;
   refresh: (desk: Desk, force?: boolean) => Promise<void>;
   refreshSource: (desk: Desk, sourceName: string) => Promise<void>;
   clear: () => Promise<void>;
@@ -274,6 +281,7 @@ export const useNews = create<NewsStore>((set, get) => ({
   space: emptyDesk(),
   youtube: emptyDesk(),
   sessionBootstrapped: false,
+  deskStarted: { space: false, youtube: false },
 
   hydrate(desk) {
     if (get()[desk].hydrated) return Promise.resolve();
@@ -284,13 +292,18 @@ export const useNews = create<NewsStore>((set, get) => ({
   },
 
   async hydrateCache(desk) {
-    await useResearch.getState().load();
     if (get()[desk].hydrated) return;
     try {
+      const readStart = Date.now();
       const rows = await readDeskSnapshots(desk);
+      const readElapsed = Date.now() - readStart;
+      if (desk === 'space') recordStartupDuration('spaceCacheReadMs', readElapsed);
       if (rows.length > 0) {
+        const parseStart = Date.now();
         const { snapshots: raw, updated } = snapshotsFromRows(rows);
         const { items, snapshots } = retain(desk, raw);
+        const parseElapsed = Date.now() - parseStart;
+        if (desk === 'space') recordStartupDuration('spaceJsonParseMs', parseElapsed);
         const retained = Object.entries(snapshots);
         if (rows.length !== retained.length || retained.some(([name, snap]) => snap.stories.length !== raw[name]?.stories.length)) {
           void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, snapshots))).catch(() => undefined);
@@ -379,25 +392,61 @@ export const useNews = create<NewsStore>((set, get) => ({
     }));
   },
 
-  async bootstrapSession() {
-    if (get().sessionBootstrapped) return;
-    set({ sessionBootstrapped: true });
-
+  async ensureDeskStarted(desk) {
+    if (get().deskStarted[desk]) {
+      await get().hydrate(desk);
+      return;
+    }
+    set((s) => ({
+      deskStarted: { ...s.deskStarted, [desk]: true },
+    }));
     const generation = cacheGeneration;
-    // Hydrate both desks from local SQLite cache right away: Space first so the initial tab paints immediately.
-    await get().hydrate('space');
+    await get().hydrate(desk);
     if (generation !== cacheGeneration) return;
-    await get().hydrate('youtube');
-    if (generation !== cacheGeneration) return;
-
-    // Allow the initial frame and top bar to paint before launching background network/parse pools.
     await waitForUiIdle();
     if (generation !== cacheGeneration) return;
+    await get().refresh(desk);
+  },
 
-    // Launch both desks concurrently through the global prioritized scheduler (no artificial 1600ms serial delay).
-    // The currently visible desk automatically receives 'high' priority while the inactive desk runs at 'low'
-    // priority and dynamically promotes if the user switches tabs mid-refresh.
-    await Promise.allSettled([get().refresh('space'), get().refresh('youtube')]);
+  async bootstrapSession() {
+    if (get().sessionBootstrapped) return;
+    set({
+      sessionBootstrapped: true,
+      deskStarted: { ...get().deskStarted, space: true },
+    });
+
+    const generation = cacheGeneration;
+    // Stage 2: Hydrate ONLY Space cache first so the initial tab renders cached stories immediately
+    // without blocking on YouTube cache or full Research hydration.
+    await get().hydrate('space');
+    if (generation !== cacheGeneration) return;
+
+    // Allow the initial frame and top bar to paint and become interactive before background network work.
+    await waitForUiIdle();
+    markStartupPhase('firstInteractive');
+    if (generation !== cacheGeneration) return;
+
+    // Stage 3: Load Research in background (non-blocking) and refresh the active Space desk.
+    const researchStart = Date.now();
+    const researchJob = useResearch
+      .getState()
+      .load()
+      .then(() => {
+        recordStartupDuration('researchHydrationMs', Date.now() - researchStart);
+      })
+      .catch(() => undefined);
+
+    const spaceStart = Date.now();
+    await get().refresh('space');
+    recordDeskRefresh('space', Date.now() - spaceStart);
+    await researchJob;
+    if (generation !== cacheGeneration) return;
+
+    // Stage 4: Only after Space initial refresh settles, warm YouTube News in the background
+    // (unless the user already opened the YouTube News tab and triggered ensureDeskStarted('youtube')).
+    if (!get().deskStarted.youtube) {
+      void get().ensureDeskStarted('youtube');
+    }
   },
 
   async refresh(desk, force = false) {
@@ -504,33 +553,79 @@ export const useNews = create<NewsStore>((set, get) => ({
         const targetUrl = preferred || src.feed;
         const priority = effectiveDeskPriority(desk, force);
         try {
-          const { stories, resolvedUrl, latencyMs } = await withHostThrottle(targetUrl, () =>
+          const result = await withHostThrottle(targetUrl, () =>
             fetchAndParseFeed(src, src.feed!, ctrl.signal, preferred, { priority, desk }),
           );
           if (isStale()) return;
-          snapshots[src.name] = {
-            stories: stories.slice(0, MAX_STORIES_PER_SOURCE),
-            updated: Date.now(),
-            problem: undefined,
-            latencyMs,
-            resolvedUrl,
-          };
+          const prev = snapshots[src.name];
+          const nowTs = Date.now();
+          if (result.stories.length === 0) {
+            if (prev?.stories.length) {
+              // Never overwrite previously good cached stories with an empty feed response.
+              snapshots[src.name] = {
+                ...prev,
+                lastAttempt: nowTs,
+                latencyMs: result.latencyMs,
+                resolvedUrl: result.resolvedUrl,
+                outcome: result.outcome,
+                entriesParsed: result.entriesParsed,
+                relevantCount: 0,
+                healthStatus: 'stale',
+                problem:
+                  result.outcome === 'no_relevant_items'
+                    ? undefined
+                    : 'Feed returned no stories (showing cached)',
+              };
+            } else {
+              snapshots[src.name] = {
+                stories: [],
+                updated: result.outcome === 'no_relevant_items' ? nowTs : prev?.updated,
+                lastAttempt: nowTs,
+                problem: result.outcome === 'no_relevant_items' ? undefined : 'Feed returned no stories',
+                latencyMs: result.latencyMs,
+                resolvedUrl: result.resolvedUrl,
+                outcome: result.outcome,
+                entriesParsed: result.entriesParsed,
+                relevantCount: 0,
+                healthStatus: result.outcome === 'no_relevant_items' ? 'ok' : 'degraded',
+              };
+            }
+          } else {
+            const capped = result.stories.slice(0, MAX_STORIES_PER_SOURCE);
+            snapshots[src.name] = {
+              stories: capped,
+              updated: nowTs,
+              lastAttempt: nowTs,
+              problem: undefined,
+              latencyMs: result.latencyMs,
+              resolvedUrl: result.resolvedUrl,
+              outcome: 'ok',
+              entriesParsed: result.entriesParsed,
+              relevantCount: capped.length,
+              healthStatus: 'ok',
+            };
+          }
           changedSources.add(src.name);
         } catch (error) {
           if (isStale()) return;
-          const problem = feedProblem(error);
+          const classified = classifyFeedError(error);
           if (src.official) {
-            recordDiagnostic('feed', `${src.name} (${desk}): ${problem}`, { level: 'warn' });
+            recordDiagnostic('feed', `${src.name} (${desk}): ${classified.problem}`, { level: 'warn' });
           }
           const prev = snapshots[src.name];
+          const hasCached = Boolean(prev?.stories.length);
           snapshots[src.name] = {
             stories: prev?.stories ?? [],
             updated: prev?.updated,
-            problem,
+            lastAttempt: Date.now(),
+            problem: classified.problem,
             latencyMs: prev?.latencyMs,
             resolvedUrl: prev?.resolvedUrl,
+            outcome: classified.outcome,
+            httpStatus: classified.httpStatus,
+            healthStatus: hasCached ? 'stale' : 'unavailable',
           };
-          if (prev?.problem !== problem) {
+          if (prev?.problem !== classified.problem) {
             changedSources.add(src.name);
           }
         } finally {
@@ -597,27 +692,59 @@ export const useNews = create<NewsStore>((set, get) => ({
     let nextSnap: Snapshot | undefined;
 
     try {
-      const { stories, resolvedUrl, latencyMs } = await withHostThrottle(src.feed, () =>
+      const result = await withHostThrottle(src.feed, () =>
         fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
       );
       if (isStale()) return;
-      nextSnap = {
-        stories: stories.slice(0, MAX_STORIES_PER_SOURCE),
-        updated: Date.now(),
-        problem: undefined,
-        latencyMs,
-        resolvedUrl,
-      };
+      const nowTs = Date.now();
+      if (result.stories.length === 0 && prev?.stories.length) {
+        nextSnap = {
+          ...prev,
+          lastAttempt: nowTs,
+          latencyMs: result.latencyMs,
+          resolvedUrl: result.resolvedUrl,
+          outcome: result.outcome,
+          entriesParsed: result.entriesParsed,
+          relevantCount: 0,
+          healthStatus: 'stale',
+          problem:
+            result.outcome === 'no_relevant_items'
+              ? undefined
+              : 'Feed returned no stories (showing cached)',
+        };
+      } else {
+        const capped = result.stories.slice(0, MAX_STORIES_PER_SOURCE);
+        nextSnap = {
+          stories: capped,
+          updated: capped.length > 0 || result.outcome === 'no_relevant_items' ? nowTs : prev?.updated,
+          lastAttempt: nowTs,
+          problem:
+            capped.length === 0 && result.outcome !== 'no_relevant_items'
+              ? 'Feed returned no stories'
+              : undefined,
+          latencyMs: result.latencyMs,
+          resolvedUrl: result.resolvedUrl,
+          outcome: result.outcome,
+          entriesParsed: result.entriesParsed,
+          relevantCount: capped.length,
+          healthStatus: capped.length > 0 || result.outcome === 'no_relevant_items' ? 'ok' : 'degraded',
+        };
+      }
     } catch (error) {
       if (isStale()) return;
-      const problem = feedProblem(error);
-      recordDiagnostic('feed', `${src.name} retry (${desk}): ${problem}`, { level: 'warn' });
+      const classified = classifyFeedError(error);
+      recordDiagnostic('feed', `${src.name} retry (${desk}): ${classified.problem}`, { level: 'warn' });
+      const hasCached = Boolean(prev?.stories.length);
       nextSnap = {
         stories: prev?.stories ?? [],
         updated: prev?.updated,
-        problem,
+        lastAttempt: Date.now(),
+        problem: classified.problem,
         latencyMs: prev?.latencyMs,
         resolvedUrl: prev?.resolvedUrl,
+        outcome: classified.outcome,
+        httpStatus: classified.httpStatus,
+        healthStatus: hasCached ? 'stale' : 'unavailable',
       };
     } finally {
       if (sourceRetryControllers.get(key) === ctrl) {
@@ -690,10 +817,22 @@ type SavedStore = {
   has: (id: string) => boolean;
   merge: (incoming: Story[]) => Promise<void>;
   replace: (next: Story[]) => Promise<void>;
+  syncFromRestored: (stories: Story[]) => void;
 };
 
 const SAVED_MIGRATION_META_KEY = 'migrated:saved_stories';
+const SAVED_CORRUPT_BACKUP_KEY = `${SAVED_KEY}:corrupt_backup`;
 let savedLoadJob: Promise<void> | undefined;
+let savedMutationQueue: Promise<unknown> = Promise.resolve();
+
+function enqueueSavedMutation<T>(task: () => Promise<T>): Promise<T> {
+  const next = savedMutationQueue.then(task, task);
+  savedMutationQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  return next;
+}
 
 function toSavedEntries(items: Story[]) {
   const base = Date.now();
@@ -703,6 +842,17 @@ function toSavedEntries(items: Story[]) {
     // Preserve newest-first ordering in ORDER BY saved_at DESC
     savedAt: base - idx,
   }));
+}
+
+function dedupeStories(items: readonly Story[]): Story[] {
+  const seen = new Set<string>();
+  const out: Story[] = [];
+  for (const s of items) {
+    if (seen.has(s.id)) continue;
+    seen.add(s.id);
+    out.push(s);
+  }
+  return out;
 }
 
 export const useSaved = create<SavedStore>((set, get) => ({
@@ -715,43 +865,70 @@ export const useSaved = create<SavedStore>((set, get) => ({
     if (get().ready) return Promise.resolve();
     savedLoadJob ??= (async () => {
       try {
-        const rows = await readSavedStories();
+        const res = await readSavedStoriesStrict();
+        if (!res.ok) {
+          set({ ready: false, error: res.error || 'Could not read saved stories.' });
+          recordDiagnostic('storage', 'Saved stories read failed', res.error);
+          return;
+        }
+
+        const rows = res.data;
         if (rows.length > 0) {
           const parsed: Story[] = [];
+          let corruptCount = 0;
           for (const raw of rows) {
             try {
               const candidate: unknown = JSON.parse(raw);
               if (isStory(candidate)) parsed.push(candidate);
+              else corruptCount += 1;
             } catch {
-              // Skip malformed row
+              corruptCount += 1;
             }
           }
-          set({ items: parsed, idSet: new Set(parsed.map((s) => s.id)), ready: true, error: '' });
+          if (corruptCount > 0) {
+            recordDiagnostic('storage', `Skipped ${corruptCount} malformed saved story row(s)`);
+          }
+          const unique = dedupeStories(parsed);
+          set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });
           return;
         }
 
-        // One-time seamless migration from legacy AsyncStorage array
+        // One-time safe migration from legacy AsyncStorage array
         const migrated = await getMetaValue(SAVED_MIGRATION_META_KEY);
         if (migrated !== '1') {
           const raw = await AsyncStorage.getItem(SAVED_KEY);
           if (raw) {
-            const parsed: unknown = JSON.parse(raw);
-            if (Array.isArray(parsed)) {
-              const valid = parsed.filter(isStory);
-              set({ items: valid, idSet: new Set(valid.map((s) => s.id)), ready: true, error: '' });
-              if (valid.length > 0) {
-                await replaceSavedStories(toSavedEntries(valid));
+            try {
+              const parsed: unknown = JSON.parse(raw);
+              if (Array.isArray(parsed)) {
+                const valid = dedupeStories(parsed.filter(isStory));
+                if (valid.length > 0) {
+                  await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(valid)), {
+                    priority: 'critical',
+                  });
+                }
+                set({
+                  items: valid,
+                  idSet: new Set(valid.map((s) => s.id)),
+                  ready: true,
+                  error: '',
+                });
+                await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
+                await AsyncStorage.removeItem(SAVED_KEY).catch(() => undefined);
+                return;
               }
-              await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
-              await AsyncStorage.removeItem(SAVED_KEY).catch(() => undefined);
-              return;
+            } catch {
+              await AsyncStorage.setItem(SAVED_CORRUPT_BACKUP_KEY, raw).catch(() => undefined);
+              recordDiagnostic('storage', 'Legacy saved stories payload invalid; preserved backup');
             }
           }
           await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
         }
         set({ ready: true, error: '' });
-      } catch {
-        set({ ready: true, error: 'Could not read saved stories.' });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not read saved stories.';
+        set({ ready: false, error: msg });
+        recordDiagnostic('storage', 'Unexpected error loading saved stories', msg);
       }
     })().finally(() => {
       savedLoadJob = undefined;
@@ -759,45 +936,111 @@ export const useSaved = create<SavedStore>((set, get) => ({
     return savedLoadJob;
   },
 
-  async toggle(story) {
-    const previous = get().items;
-    const previousSet = get().idSet;
-    const exists = previousSet.has(story.id);
-    const next = exists ? previous.filter((s) => s.id !== story.id) : [story, ...previous];
-    const nextSet = new Set(previousSet);
-    if (exists) nextSet.delete(story.id);
-    else nextSet.add(story.id);
-
-    set({ items: next, idSet: nextSet });
-    try {
-      if (exists) {
-        await deleteSavedStory(story.id);
-      } else {
-        await upsertSavedStory(story.id, JSON.stringify(story), Date.now());
+  toggle(story) {
+    return enqueueSavedMutation(async () => {
+      if (!get().ready) {
+        await get().load();
+        if (!get().ready) {
+          throw new Error(get().error || 'Could not load saved stories before saving.');
+        }
       }
-    } catch (error) {
-      set({ items: previous, idSet: previousSet });
-      throw error;
-    }
+
+      const currentItems = get().items;
+      const currentSet = get().idSet;
+      const exists = currentSet.has(story.id);
+      const next = exists ? currentItems.filter((s) => s.id !== story.id) : [story, ...currentItems];
+      const nextSet = new Set(currentSet);
+      if (exists) nextSet.delete(story.id);
+      else nextSet.add(story.id);
+
+      set({ items: next, idSet: nextSet, error: '' });
+      try {
+        await storagePool.enqueue(
+          () =>
+            exists
+              ? deleteSavedStory(story.id)
+              : upsertSavedStory(story.id, JSON.stringify(story), Date.now()),
+          { priority: 'critical' },
+        );
+      } catch (err) {
+        // Roll back ONLY this story's mutation without clobbering other state
+        const latestItems = get().items;
+        const rolledBack = exists
+          ? latestItems.some((s) => s.id === story.id)
+            ? latestItems
+            : [story, ...latestItems]
+          : latestItems.filter((s) => s.id !== story.id);
+        const msg = err instanceof Error ? err.message : 'Could not update saved stories.';
+        set({
+          items: rolledBack,
+          idSet: new Set(rolledBack.map((s) => s.id)),
+          error: msg,
+        });
+        recordDiagnostic('storage', 'Saved story toggle failed', msg);
+        throw err;
+      }
+    });
   },
 
   has(id) {
     return get().idSet.has(id);
   },
 
-  async merge(incoming) {
-    if (!incoming.length) return;
-    const existing = get().items;
-    const seen = get().idSet;
-    const added = incoming.filter((s) => !seen.has(s.id));
-    if (!added.length) return;
-    const next = [...added, ...existing];
-    set({ items: next, idSet: new Set(next.map((s) => s.id)) });
-    await replaceSavedStories(toSavedEntries(next));
+  merge(incoming) {
+    if (!incoming.length) return Promise.resolve();
+    return enqueueSavedMutation(async () => {
+      if (!get().ready) {
+        await get().load();
+        if (!get().ready) {
+          throw new Error(get().error || 'Could not load saved stories before merging.');
+        }
+      }
+      const existing = get().items;
+      const seen = new Set(get().idSet);
+      const added: Story[] = [];
+      for (const s of incoming) {
+        if (seen.has(s.id)) continue;
+        seen.add(s.id);
+        added.push(s);
+      }
+      if (!added.length) return;
+      const next = [...added, ...existing];
+      try {
+        await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(next)), {
+          priority: 'critical',
+        });
+        set({ items: next, idSet: new Set(next.map((s) => s.id)), error: '' });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not merge saved stories.';
+        set({ error: msg });
+        recordDiagnostic('storage', 'Saved stories merge failed', msg);
+        throw err;
+      }
+    });
   },
 
-  async replace(next) {
-    set({ items: next, idSet: new Set(next.map((s) => s.id)) });
-    await replaceSavedStories(toSavedEntries(next));
+  replace(next) {
+    return enqueueSavedMutation(async () => {
+      if (!get().ready) {
+        await get().load();
+      }
+      const unique = dedupeStories(next);
+      try {
+        await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(unique)), {
+          priority: 'critical',
+        });
+        set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not replace saved stories.';
+        set({ error: msg });
+        recordDiagnostic('storage', 'Saved stories replace failed', msg);
+        throw err;
+      }
+    });
+  },
+
+  syncFromRestored(stories) {
+    const unique = dedupeStories(stories);
+    set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });
   },
 }));

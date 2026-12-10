@@ -2,7 +2,7 @@ import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { decodeHTML } from 'entities';
 import { z } from 'zod';
 import { hasOffThreadFeedParser, parseFeedOffThread } from './feed-worker';
-import { recordJsTaskDuration, recordParseMetric } from './perf-metrics';
+import { recordJsTaskDuration, recordParseMetric, recordParserFallback } from './perf-metrics';
 import type { Source } from './sources';
 import { URL } from './urls';
 
@@ -91,9 +91,12 @@ export function httpUrl(value: string, base?: string, clean = false): string | u
     )
       return undefined;
     if (clean) {
+      url.hash = '';
       const remove: string[] = [];
       url.searchParams.forEach((_, key) => {
-        if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid)$/i.test(key)) remove.push(key);
+        if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid|ref_src|ref_url|yclid|igshid)$/i.test(key)) {
+          remove.push(key);
+        }
       });
       if (remove.length) {
         const excluded = new Set(remove);
@@ -113,6 +116,22 @@ export function httpUrl(value: string, base?: string, clean = false): string | u
     return url.href;
   } catch {
     return undefined;
+  }
+}
+
+export function canonicalStoryUrl(rawUrl: string): string {
+  const cleaned = httpUrl(rawUrl, undefined, true);
+  if (!cleaned) return rawUrl.split('#')[0].trim().toLowerCase();
+  try {
+    const parsed = new URL(cleaned);
+    parsed.hostname = parsed.hostname.toLowerCase();
+    parsed.hash = '';
+    if (parsed.pathname.length > 1 && parsed.pathname.endsWith('/')) {
+      parsed.pathname = parsed.pathname.slice(0, -1);
+    }
+    return parsed.href;
+  } catch {
+    return cleaned.split('#')[0];
   }
 }
 export function plain(html: string) {
@@ -826,26 +845,31 @@ function mapFeedEntry(entry: unknown, source: Source): Story | null {
     .flatMap((parent) => pickAll(parent, 'media:credit'))
     .map((value) => plain(decoded(value)))
     .find(Boolean);
-  const date = parseFeedDate(
-    str(
-      pick(
-        item,
-        'pubDate',
-        'published',
-        'atom:published',
-        'dc:date',
-        'dcterms:created',
-        'dcterms:modified',
-        'updated',
-        'atom:updated',
-        'modified',
-        'issued',
-        'a10:updated',
-        'date',
-        'created',
-      ),
-    ),
-  );
+  const dateFields = [
+    'pubDate',
+    'published',
+    'atom:published',
+    'dc:date',
+    'dcterms:created',
+    'issued',
+    'created',
+    'date',
+    'updated',
+    'atom:updated',
+    'a10:updated',
+    'dcterms:modified',
+    'modified',
+  ];
+  let date: number | null = null;
+  for (const field of dateFields) {
+    const rawVal = str(pick(item, field));
+    if (!rawVal) continue;
+    const parsed = parseFeedDate(rawVal);
+    if (parsed !== null) {
+      date = parsed;
+      break;
+    }
+  }
   return {
     id: url,
     title,
@@ -1005,6 +1029,7 @@ export async function parseFeedAsync(
       if (msg === 'Aborted' || msg === 'Invalid feed' || msg === 'Not an RSS or Atom feed') {
         throw err;
       }
+      recordParserFallback(`${source.name}: ${msg || 'off-thread parser error'}`);
       // Otherwise fall through to bounded JS fallback below.
     }
   }
@@ -1100,8 +1125,17 @@ const quality = (s: Story) =>
   (s.image ? 1 : 0) +
   (s.date ? 1 : 0) +
   Math.min(5, (s.body || s.summary).length / 500);
-export function compareStories(a: Story, b: Story) {
-  return (b.date ?? 0) - (a.date ?? 0) || a.source.localeCompare(b.source) || a.url.localeCompare(b.url);
+export function compareStories(a: Story, b: Story, now = Date.now()) {
+  const maxAllowed = now + FUTURE_SKEW_MS;
+  const sortDate = (d: number | null) => {
+    if (d === null || !Number.isFinite(d)) return Number.NEGATIVE_INFINITY;
+    return d > maxAllowed ? now : d;
+  };
+  return (
+    sortDate(b.date) - sortDate(a.date) ||
+    a.source.localeCompare(b.source) ||
+    a.url.localeCompare(b.url)
+  );
 }
 export function rankStories(items: Story[]) {
   const unique: Story[] = [];

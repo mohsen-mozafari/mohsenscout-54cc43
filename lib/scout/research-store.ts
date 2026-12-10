@@ -2,10 +2,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { z } from 'zod';
 import {
-  readAllResearchSections,
+  readAllResearchSectionsStrict,
+  restoreLibrarySnapshot,
+  setMetaValue,
   writeResearchSections,
   type ResearchSectionKey,
+  type SavedStoryEntry,
 } from './db';
+import { recordDiagnostic } from './crash-log';
 import { storySchema, type Story } from './feed';
 import { storagePool } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
@@ -14,10 +18,12 @@ import { defaultOptions, type Options, type Video } from './youtube';
 import {
   DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
+  emptyQuotaBuckets,
   todayKey,
   type GlossaryEntry,
   type ItemAnnotation,
   type LastSearchSession,
+  type QuotaBuckets,
   type ResearchProject,
   type ThemeMode,
   type TimestampNote,
@@ -131,9 +137,18 @@ const timestampNoteSchema = z.object({
   createdAt: z.number(),
 });
 
+const quotaBucketsSchema = z.object({
+  searchRequests: z.number().default(0),
+  detailRequests: z.number().default(0),
+  directLookups: z.number().default(0),
+  keyTests: z.number().default(0),
+  paginationRequests: z.number().default(0),
+});
+
 const quotaSchema = z.object({
   date: z.string(),
   used: z.number(),
+  buckets: quotaBucketsSchema.optional(),
 });
 
 const persistedSchema = z.object({
@@ -203,15 +218,79 @@ const emptyPersisted: Persisted = {
   watchlistAlertsEnabled: false,
 };
 
-const backupSchema = persistedSchema.extend({
+const backupSchemaV1 = persistedSchema.extend({
   version: z.literal(1).default(1),
   exportedAt: z.number().optional(),
   savedStories: z.array(storySchema).default([]),
 });
 
+const backupSchemaV2 = persistedSchema.extend({
+  version: z.literal(2),
+  exportedAt: z.number().optional(),
+  excluded: z.array(z.string()).optional(),
+  savedStories: z.array(storySchema).default([]),
+});
+
+export type BackupErrorCode = 'invalid_json' | 'invalid_version' | 'invalid_schema' | 'storage_error';
+
+export class BackupError extends Error {
+  readonly code: BackupErrorCode;
+
+  constructor(code: BackupErrorCode, message: string) {
+    super(message);
+    this.name = 'BackupError';
+    this.code = code;
+  }
+}
+
+export const BACKUP_EXCLUDED_FIELDS = [
+  'youtubeApiKey',
+  'signingSecrets',
+  'feedCache',
+  'articleCache',
+  'translationCache',
+  'offlineTranslationModel',
+] as const;
+
+export type ParsedBackup = z.infer<typeof backupSchemaV1> | z.infer<typeof backupSchemaV2>;
+
+export function parseAndValidateBackup(raw: string): ParsedBackup {
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(raw);
+  } catch {
+    throw new BackupError('invalid_json', 'Invalid backup JSON. Check the pasted text and try again.');
+  }
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+    throw new BackupError('invalid_schema', 'Backup payload must be a JSON object.');
+  }
+  const version = 'version' in decoded ? (decoded as { version?: unknown }).version : 1;
+  if (version !== undefined && version !== 1 && version !== 2) {
+    const versionLabel =
+      typeof version === 'number' || typeof version === 'string' ? String(version) : 'unknown';
+    throw new BackupError(
+      'invalid_version',
+      `Unsupported backup version (${versionLabel}). Supported versions: 1, 2.`,
+    );
+  }
+  const result =
+    version === 2 ? backupSchemaV2.safeParse(decoded) : backupSchemaV1.safeParse({ ...decoded, version: 1 });
+  if (!result.success) {
+    throw new BackupError(
+      'invalid_schema',
+      'Backup data is missing required fields or contains invalid records.',
+    );
+  }
+  return result.data;
+}
+
 type ResearchStore = Persisted & {
   ready: boolean;
+  storageError: string;
+  corruptSections: ResearchSectionKey[];
+  failedSections: ResearchSectionKey[];
   load: () => Promise<void>;
+  retryPersist: () => Promise<boolean>;
   toggleSourceEnabled: (desk: Desk, name: string) => void;
   addCustomSource: (desk: Desk, source: Source) => void;
   removeCustomSource: (desk: Desk, name: string) => void;
@@ -235,14 +314,18 @@ type ResearchStore = Persisted & {
   resetGlossary: () => void;
   addTimestampNote: (videoId: string, seconds: number, text: string) => void;
   removeTimestampNote: (videoId: string, noteId: string) => void;
-  recordQuotaUsage: (units: number) => void;
+  recordQuotaUsage: (units: number, buckets?: Partial<QuotaBuckets>) => void;
   setThemeMode: (mode: ThemeMode) => void;
   setDailyReminderEnabled: (enabled: boolean) => void;
   setDailyReminderHour: (hour: number) => void;
   setWatchlistAlertsEnabled: (enabled: boolean) => void;
   toggleStoryQuote: (storyId: string, quote: string) => void;
   exportBackup: (savedStories: Story[]) => string;
-  importBackup: (raw: string, mode?: 'merge' | 'replace') => Promise<Story[]>;
+  importBackup: (
+    raw: string,
+    mode?: 'merge' | 'replace',
+    existingSavedStories?: Story[],
+  ) => Promise<Story[]>;
 };
 
 const ALL_SECTIONS: readonly ResearchSectionKey[] = [
@@ -258,27 +341,157 @@ const ALL_SECTIONS: readonly ResearchSectionKey[] = [
 ];
 
 const PERSIST_DEBOUNCE_MS = 250;
+const RETRY_DELAYS_MS = [800, 2000, 5000] as const;
+const CORRUPT_LEGACY_BACKUP_KEY = `${STORAGE_KEY}:corrupt_backup`;
 
 let loadJob: Promise<void> | undefined;
 let persistQueue: Promise<void> = Promise.resolve();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
+let retryTimer: ReturnType<typeof setTimeout> | undefined;
+let retryAttempt = 0;
+let activeImportCount = 0;
 const dirtySections = new Set<ResearchSectionKey>();
-let mutatedBeforeReady = false;
+const sectionVersions = new Map<ResearchSectionKey, number>();
+const preReadyMutatedSections = new Set<ResearchSectionKey>();
 
-function parseSectionJson(raw: string | undefined): unknown {
-  if (!raw) return undefined;
+export function isLibraryImportActive(): boolean {
+  return activeImportCount > 0;
+}
+
+const sourcesSectionSchema = z.object({
+  disabledSources: persistedSchema.shape.disabledSources,
+  customSources: persistedSchema.shape.customSources,
+});
+
+const searchSectionSchema = z.object({
+  searchHistory: persistedSchema.shape.searchHistory,
+  savedSearches: persistedSchema.shape.savedSearches,
+  lastSearch: persistedSchema.shape.lastSearch,
+});
+
+const settingsSectionSchema = z.object({
+  quota: persistedSchema.shape.quota,
+  themeMode: persistedSchema.shape.themeMode,
+  dailyReminderEnabled: persistedSchema.shape.dailyReminderEnabled,
+  dailyReminderHour: persistedSchema.shape.dailyReminderHour,
+  watchlistAlertsEnabled: persistedSchema.shape.watchlistAlertsEnabled,
+});
+
+function parseSectionJson(raw: string | undefined): { ok: true; value: unknown } | { ok: false } {
+  if (raw === undefined) return { ok: true, value: undefined };
   try {
-    return JSON.parse(raw);
+    return { ok: true, value: JSON.parse(raw) };
   } catch {
-    return undefined;
+    return { ok: false };
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
+export type HydratedSectionsResult = {
+  state: Persisted;
+  corruptSections: ResearchSectionKey[];
+  corruptPayloads: Partial<Record<ResearchSectionKey, string>>;
+};
+
+export function hydrateResearchSections(
+  sections: Partial<Record<ResearchSectionKey, string>>,
+): HydratedSectionsResult {
+  const next: Persisted = {
+    ...emptyPersisted,
+    disabledSources: { space: [], youtube: [] },
+    customSources: { space: [], youtube: [] },
+    quota: { date: todayKey(), used: 0 },
+  };
+  const corruptSections: ResearchSectionKey[] = [];
+  const corruptPayloads: Partial<Record<ResearchSectionKey, string>> = {};
+
+  const markCorrupt = (section: ResearchSectionKey, raw: string | undefined) => {
+    corruptSections.push(section);
+    if (typeof raw === 'string') corruptPayloads[section] = raw;
+  };
+
+  if (sections.sources !== undefined) {
+    const json = parseSectionJson(sections.sources);
+    const parsed = json.ok ? sourcesSectionSchema.safeParse(json.value) : null;
+    if (parsed?.success) {
+      next.disabledSources = parsed.data.disabledSources;
+      next.customSources = parsed.data.customSources;
+    } else {
+      markCorrupt('sources', sections.sources);
+    }
+  }
+
+  if (sections.watchlist !== undefined) {
+    const json = parseSectionJson(sections.watchlist);
+    const parsed = json.ok ? persistedSchema.shape.watchlist.safeParse(json.value) : null;
+    if (parsed?.success) next.watchlist = parsed.data;
+    else markCorrupt('watchlist', sections.watchlist);
+  }
+
+  if (sections.search !== undefined) {
+    const json = parseSectionJson(sections.search);
+    const parsed = json.ok ? searchSectionSchema.safeParse(json.value) : null;
+    if (parsed?.success) {
+      next.searchHistory = parsed.data.searchHistory;
+      next.savedSearches = parsed.data.savedSearches;
+      next.lastSearch = parsed.data.lastSearch;
+    } else {
+      markCorrupt('search', sections.search);
+    }
+  }
+
+  if (sections.saved_videos !== undefined) {
+    const json = parseSectionJson(sections.saved_videos);
+    const parsed = json.ok ? persistedSchema.shape.savedVideos.safeParse(json.value) : null;
+    if (parsed?.success) next.savedVideos = parsed.data;
+    else markCorrupt('saved_videos', sections.saved_videos);
+  }
+
+  if (sections.annotations !== undefined) {
+    const json = parseSectionJson(sections.annotations);
+    const parsed = json.ok ? persistedSchema.shape.annotations.safeParse(json.value) : null;
+    if (parsed?.success) next.annotations = parsed.data;
+    else markCorrupt('annotations', sections.annotations);
+  }
+
+  if (sections.projects !== undefined) {
+    const json = parseSectionJson(sections.projects);
+    const parsed = json.ok ? persistedSchema.shape.projects.safeParse(json.value) : null;
+    if (parsed?.success) next.projects = parsed.data;
+    else markCorrupt('projects', sections.projects);
+  }
+
+  if (sections.glossary !== undefined) {
+    const json = parseSectionJson(sections.glossary);
+    const parsed = json.ok ? persistedSchema.shape.glossary.safeParse(json.value) : null;
+    if (parsed?.success) next.glossary = parsed.data;
+    else markCorrupt('glossary', sections.glossary);
+  }
+
+  if (sections.timestamp_notes !== undefined) {
+    const json = parseSectionJson(sections.timestamp_notes);
+    const parsed = json.ok ? persistedSchema.shape.timestampNotes.safeParse(json.value) : null;
+    if (parsed?.success) next.timestampNotes = parsed.data;
+    else markCorrupt('timestamp_notes', sections.timestamp_notes);
+  }
+
+  if (sections.settings !== undefined) {
+    const json = parseSectionJson(sections.settings);
+    const parsed = json.ok ? settingsSectionSchema.safeParse(json.value) : null;
+    if (parsed?.success) {
+      next.quota = parsed.data.quota;
+      next.themeMode = parsed.data.themeMode;
+      next.dailyReminderEnabled = parsed.data.dailyReminderEnabled;
+      next.dailyReminderHour = parsed.data.dailyReminderHour;
+      next.watchlistAlertsEnabled = parsed.data.watchlistAlertsEnabled;
+    } else {
+      markCorrupt('settings', sections.settings);
+    }
+  }
+
+  return { state: next, corruptSections, corruptPayloads };
 }
 
-function serializeSection(state: ResearchStore, section: ResearchSectionKey): string {
+function serializeSectionFromPersisted(state: Persisted, section: ResearchSectionKey): string {
   switch (section) {
     case 'sources':
       return JSON.stringify({
@@ -316,115 +529,239 @@ function serializeSection(state: ResearchStore, section: ResearchSectionKey): st
   }
 }
 
-function hydrateFromSections(sections: Partial<Record<ResearchSectionKey, string>>): Persisted {
-  const assembled: Record<string, unknown> = {};
-
-  const sourcesSection = parseSectionJson(sections.sources);
-  if (isRecord(sourcesSection)) {
-    if (sourcesSection.disabledSources !== undefined) {
-      assembled.disabledSources = sourcesSection.disabledSources;
-    }
-    if (sourcesSection.customSources !== undefined) {
-      assembled.customSources = sourcesSection.customSources;
-    }
+function serializeAllSections(state: Persisted): Partial<Record<ResearchSectionKey, string>> {
+  const out: Partial<Record<ResearchSectionKey, string>> = {};
+  for (const section of ALL_SECTIONS) {
+    out[section] = serializeSectionFromPersisted(state, section);
   }
-
-  const watchlist = parseSectionJson(sections.watchlist);
-  if (watchlist !== undefined) assembled.watchlist = watchlist;
-
-  const searchSection = parseSectionJson(sections.search);
-  if (isRecord(searchSection)) {
-    if (searchSection.searchHistory !== undefined) {
-      assembled.searchHistory = searchSection.searchHistory;
-    }
-    if (searchSection.savedSearches !== undefined) {
-      assembled.savedSearches = searchSection.savedSearches;
-    }
-    if (searchSection.lastSearch !== undefined) {
-      assembled.lastSearch = searchSection.lastSearch;
-    }
-  }
-
-  const savedVideos = parseSectionJson(sections.saved_videos);
-  if (savedVideos !== undefined) assembled.savedVideos = savedVideos;
-
-  const annotations = parseSectionJson(sections.annotations);
-  if (annotations !== undefined) assembled.annotations = annotations;
-
-  const projects = parseSectionJson(sections.projects);
-  if (projects !== undefined) assembled.projects = projects;
-
-  const glossary = parseSectionJson(sections.glossary);
-  if (glossary !== undefined) assembled.glossary = glossary;
-
-  const timestampNotes = parseSectionJson(sections.timestamp_notes);
-  if (timestampNotes !== undefined) assembled.timestampNotes = timestampNotes;
-
-  const settingsSection = parseSectionJson(sections.settings);
-  if (isRecord(settingsSection)) {
-    if (settingsSection.quota !== undefined) assembled.quota = settingsSection.quota;
-    if (settingsSection.themeMode !== undefined) assembled.themeMode = settingsSection.themeMode;
-    if (settingsSection.dailyReminderEnabled !== undefined) {
-      assembled.dailyReminderEnabled = settingsSection.dailyReminderEnabled;
-    }
-    if (settingsSection.dailyReminderHour !== undefined) {
-      assembled.dailyReminderHour = settingsSection.dailyReminderHour;
-    }
-    if (settingsSection.watchlistAlertsEnabled !== undefined) {
-      assembled.watchlistAlertsEnabled = settingsSection.watchlistAlertsEnabled;
-    }
-  }
-
-  const parsed = persistedSchema.safeParse(assembled);
-  return parsed.success ? parsed.data : emptyPersisted;
+  return out;
 }
 
-function flushDirtySections(getState: () => ResearchStore) {
+function dedupeById<T extends { id: string }>(items: readonly T[]): T[] {
+  const seen = new Set<string>();
+  const out: T[] = [];
+  for (const item of items) {
+    if (seen.has(item.id)) continue;
+    seen.add(item.id);
+    out.push(item);
+  }
+  return out;
+}
+
+type CustomSource = z.infer<typeof customSourceSchema>;
+
+function dedupeCustomSources(items: readonly CustomSource[]): CustomSource[] {
+  const seen = new Set<string>();
+  const out: CustomSource[] = [];
+  for (const item of items) {
+    const key = item.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+function dedupeGlossary(items: readonly GlossaryEntry[]): GlossaryEntry[] {
+  const seen = new Set<string>();
+  const out: GlossaryEntry[] = [];
+  for (const item of items) {
+    const key = item.source.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(item);
+  }
+  return out;
+}
+
+function mergeTimestampNotesMap(
+  base: Record<string, TimestampNote[]>,
+  incoming: Record<string, TimestampNote[]>,
+): Record<string, TimestampNote[]> {
+  const merged: Record<string, TimestampNote[]> = {};
+  const allVideoIds = new Set([...Object.keys(base), ...Object.keys(incoming)]);
+  for (const vid of allVideoIds) {
+    const combined = dedupeById([...(base[vid] ?? []), ...(incoming[vid] ?? [])]);
+    if (combined.length > 0) {
+      merged[vid] = combined.sort((a, b) => a.seconds - b.seconds);
+    }
+  }
+  return merged;
+}
+
+function mergePreReadyMutations(
+  persisted: Persisted,
+  current: ResearchStore,
+  mutatedSections: ReadonlySet<ResearchSectionKey>,
+): Persisted {
+  const today = todayKey();
+  const baseQuota = persisted.quota.date === today ? persisted.quota : { date: today, used: 0 };
+  const merged: Persisted = { ...persisted, quota: baseQuota };
+
+  if (mutatedSections.has('sources')) {
+    merged.disabledSources = {
+      space: mergeUniqueStrings(current.disabledSources.space, persisted.disabledSources.space),
+      youtube: mergeUniqueStrings(current.disabledSources.youtube, persisted.disabledSources.youtube),
+    };
+    merged.customSources = {
+      space: dedupeCustomSources([...current.customSources.space, ...persisted.customSources.space]),
+      youtube: dedupeCustomSources([
+        ...current.customSources.youtube,
+        ...persisted.customSources.youtube,
+      ]),
+    };
+  }
+  if (mutatedSections.has('watchlist')) {
+    merged.watchlist = mergeUniqueStrings(current.watchlist, persisted.watchlist, 30);
+  }
+  if (mutatedSections.has('search')) {
+    merged.searchHistory = mergeUniqueStrings(
+      current.searchHistory,
+      persisted.searchHistory,
+      MAX_HISTORY,
+    );
+    merged.savedSearches = dedupeById([...current.savedSearches, ...persisted.savedSearches]);
+    merged.lastSearch = current.lastSearch ?? persisted.lastSearch;
+  }
+  if (mutatedSections.has('saved_videos')) {
+    merged.savedVideos = dedupeById([...current.savedVideos, ...persisted.savedVideos]);
+  }
+  if (mutatedSections.has('annotations')) {
+    merged.annotations = { ...persisted.annotations, ...current.annotations };
+  }
+  if (mutatedSections.has('projects')) {
+    merged.projects = dedupeById([...current.projects, ...persisted.projects]);
+  }
+  if (mutatedSections.has('glossary')) {
+    merged.glossary = dedupeGlossary([...current.glossary, ...persisted.glossary]).slice(0, 80);
+  }
+  if (mutatedSections.has('timestamp_notes')) {
+    merged.timestampNotes = mergeTimestampNotesMap(current.timestampNotes, persisted.timestampNotes);
+  }
+  if (mutatedSections.has('settings')) {
+    merged.quota = {
+      date: today,
+      used: Math.max(baseQuota.used, current.quota.date === today ? current.quota.used : 0),
+    };
+    merged.themeMode = current.themeMode;
+    merged.dailyReminderEnabled = current.dailyReminderEnabled;
+    merged.dailyReminderHour = current.dailyReminderHour;
+    merged.watchlistAlertsEnabled = current.watchlistAlertsEnabled;
+  }
+  return merged;
+}
+
+function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   if (persistTimer) {
     clearTimeout(persistTimer);
     persistTimer = undefined;
   }
-  if (!dirtySections.size) return;
+  if (!dirtySections.size) return Promise.resolve(true);
+
   const state = getState();
+  const snapshotVersions = new Map<ResearchSectionKey, number>();
   const payload: Partial<Record<ResearchSectionKey, string>> = {};
   for (const section of dirtySections) {
-    payload[section] = serializeSection(state, section);
+    snapshotVersions.set(section, sectionVersions.get(section) ?? 0);
+    payload[section] = serializeSectionFromPersisted(state, section);
   }
-  dirtySections.clear();
-  persistQueue = persistQueue
-    .then(() =>
-      storagePool.enqueue(() => writeResearchSections(payload), {
+
+  let succeeded = false;
+  const run = persistQueue.then(async () => {
+    try {
+      await storagePool.enqueue(() => writeResearchSections(payload), {
         priority: 'critical',
-      }),
-    )
-    .catch(() => undefined);
+      });
+      // Clear ONLY sections whose write succeeded and that were not re-dirtied while writing.
+      for (const [section, version] of snapshotVersions.entries()) {
+        if ((sectionVersions.get(section) ?? 0) === version) {
+          dirtySections.delete(section);
+        }
+      }
+      retryAttempt = 0;
+      succeeded = true;
+      const remainingFailed = Array.from(dirtySections);
+      useResearch.setState({
+        storageError: remainingFailed.length ? useResearch.getState().storageError : '',
+        failedSections: remainingFailed,
+      });
+    } catch (err) {
+      succeeded = false;
+      const msg =
+        err instanceof Error ? err.message : 'Could not save research library changes to storage.';
+      const failedList = Array.from(snapshotVersions.keys());
+      useResearch.setState({
+        storageError: msg,
+        failedSections: Array.from(new Set([...useResearch.getState().failedSections, ...failedList])),
+      });
+      recordDiagnostic('storage', `Research write failed (${failedList.join(', ')})`, msg);
+
+      // Schedule bounded retry with exponential backoff while keeping dirty sections intact.
+      if (retryAttempt < RETRY_DELAYS_MS.length) {
+        const delay = RETRY_DELAYS_MS[retryAttempt];
+        retryAttempt += 1;
+        if (retryTimer) clearTimeout(retryTimer);
+        retryTimer = setTimeout(() => {
+          retryTimer = undefined;
+          void flushDirtySections(getState);
+        }, delay);
+      }
+    }
+  });
+
+  persistQueue = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  return run.then(() => succeeded);
+}
+
+function persistImmediate(
+  sections: readonly ResearchSectionKey[],
+): Promise<boolean> {
+  for (const section of sections) {
+    dirtySections.add(section);
+    sectionVersions.set(section, (sectionVersions.get(section) ?? 0) + 1);
+  }
+  return flushDirtySections(() => useResearch.getState());
 }
 
 function persist(
   state: ResearchStore,
   sections: ResearchSectionKey | readonly ResearchSectionKey[],
   immediate = false,
-) {
+): void {
   const list = Array.isArray(sections) ? sections : [sections];
-  for (const section of list) dirtySections.add(section);
+  for (const section of list) {
+    dirtySections.add(section);
+    sectionVersions.set(section, (sectionVersions.get(section) ?? 0) + 1);
+  }
 
   if (!state.ready) {
-    mutatedBeforeReady = true;
+    for (const section of list) preReadyMutatedSections.add(section);
     return;
   }
   if (immediate) {
-    flushDirtySections(() => useResearch.getState());
+    void flushDirtySections(() => useResearch.getState());
     return;
   }
   if (persistTimer) clearTimeout(persistTimer);
   persistTimer = setTimeout(() => {
-    flushDirtySections(() => useResearch.getState());
+    void flushDirtySections(() => useResearch.getState());
   }, PERSIST_DEBOUNCE_MS);
 }
 
 export const useResearch = create<ResearchStore>((set, get) => ({
   ...emptyPersisted,
   ready: false,
+  storageError: '',
+  corruptSections: [],
+  failedSections: [],
+
+  retryPersist() {
+    retryAttempt = 0;
+    return flushDirtySections(() => get());
+  },
 
   load() {
     if (get().ready) return Promise.resolve();
@@ -432,66 +769,96 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       try {
         let parsed: Persisted | undefined;
         let migratedFromLegacy = false;
+        let corruptSections: ResearchSectionKey[] = [];
 
-        const sections = await readAllResearchSections();
+        const sectionsRes = await readAllResearchSectionsStrict();
+        if (!sectionsRes.ok) {
+          set({
+            ready: false,
+            storageError: sectionsRes.error || 'Could not read research library from storage.',
+          });
+          recordDiagnostic('storage', 'Research library read failed', sectionsRes.error);
+          return;
+        }
+
+        const sections = sectionsRes.data;
         if (Object.keys(sections).length > 0) {
-          parsed = hydrateFromSections(sections);
+          const hydrated = hydrateResearchSections(sections);
+          parsed = hydrated.state;
+          corruptSections = hydrated.corruptSections;
+          if (corruptSections.length > 0) {
+            recordDiagnostic(
+              'storage',
+              `Recovered research library with ${corruptSections.length} corrupt section(s)`,
+              corruptSections.join(', '),
+            );
+            for (const [sec, rawPayload] of Object.entries(hydrated.corruptPayloads)) {
+              if (typeof rawPayload === 'string') {
+                await setMetaValue(`quarantine:research:${sec}`, rawPayload).catch(() => undefined);
+              }
+            }
+          }
         } else {
-          // One-time seamless migration from monolithic AsyncStorage blob to structured SQLite sections
+          // One-time safe migration from monolithic AsyncStorage blob to structured SQLite sections
           const json = await AsyncStorage.getItem(STORAGE_KEY);
           if (json) {
-            parsed = persistedSchema.parse(JSON.parse(json));
-            migratedFromLegacy = true;
+            try {
+              const decoded: unknown = JSON.parse(json);
+              const legacyParsed = persistedSchema.safeParse(decoded);
+              if (legacyParsed.success) {
+                parsed = legacyParsed.data;
+                migratedFromLegacy = true;
+              } else {
+                // Preserve corrupt legacy blob so data is never silently discarded
+                await AsyncStorage.setItem(CORRUPT_LEGACY_BACKUP_KEY, json).catch(() => undefined);
+                recordDiagnostic('storage', 'Legacy research blob failed validation; preserved backup copy');
+              }
+            } catch {
+              await AsyncStorage.setItem(CORRUPT_LEGACY_BACKUP_KEY, json).catch(() => undefined);
+              recordDiagnostic('storage', 'Legacy research blob is invalid JSON; preserved backup copy');
+            }
           }
         }
 
         if (parsed) {
           const today = todayKey();
           const quota = parsed.quota.date === today ? parsed.quota : { date: today, used: 0 };
-          if (mutatedBeforeReady) {
-            // Merge any mutations made during startup hydration without overwriting persisted data
-            const cur = get();
-            const mergedVideoIds = new Set(cur.savedVideos.map((v) => v.id));
-            const mergedProjectIds = new Set(cur.projects.map((p) => p.id));
-            set({
-              ...parsed,
-              quota: { date: today, used: Math.max(quota.used, cur.quota.used) },
-              watchlist: mergeUniqueStrings(cur.watchlist, parsed.watchlist, 30),
-              searchHistory: mergeUniqueStrings(cur.searchHistory, parsed.searchHistory, MAX_HISTORY),
-              savedVideos: [
-                ...cur.savedVideos,
-                ...parsed.savedVideos.filter((v) => !mergedVideoIds.has(v.id)),
-              ],
-              projects: [
-                ...cur.projects,
-                ...parsed.projects.filter((p) => !mergedProjectIds.has(p.id)),
-              ],
-              annotations: { ...parsed.annotations, ...cur.annotations },
-              ready: true,
-            });
-            mutatedBeforeReady = false;
-            persist(get(), ALL_SECTIONS, true);
-          } else {
-            set({ ...parsed, quota, ready: true });
-            if (migratedFromLegacy) {
-              persist(get(), ALL_SECTIONS, true);
+          const hadPreReadyMutations = preReadyMutatedSections.size > 0;
+          const mutatedCopy = new Set(preReadyMutatedSections);
+          const nextState = hadPreReadyMutations
+            ? mergePreReadyMutations(parsed, get(), mutatedCopy)
+            : { ...parsed, quota };
+
+          set({
+            ...nextState,
+            ready: true,
+            storageError: '',
+            corruptSections,
+          });
+          preReadyMutatedSections.clear();
+
+          if (migratedFromLegacy || hadPreReadyMutations) {
+            const sectionsToWrite: readonly ResearchSectionKey[] = migratedFromLegacy
+              ? ALL_SECTIONS
+              : Array.from(mutatedCopy);
+            const wrote = await persistImmediate(sectionsToWrite);
+            if (migratedFromLegacy && wrote) {
+              // Remove legacy AsyncStorage blob ONLY after durable write is confirmed
+              await AsyncStorage.removeItem(STORAGE_KEY).catch(() => undefined);
             }
           }
-
-          if (migratedFromLegacy) {
-            persistQueue = persistQueue
-              .then(() => AsyncStorage.removeItem(STORAGE_KEY))
-              .catch(() => undefined);
-          }
         } else {
-          set({ ready: true });
-          if (mutatedBeforeReady) {
-            mutatedBeforeReady = false;
-            persist(get(), ALL_SECTIONS, true);
+          set({ ready: true, storageError: '', corruptSections: [] });
+          if (preReadyMutatedSections.size > 0) {
+            const mutatedCopy = Array.from(preReadyMutatedSections);
+            preReadyMutatedSections.clear();
+            await persistImmediate(mutatedCopy);
           }
         }
-      } catch {
-        set({ ready: true });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not load research library.';
+        set({ ready: false, storageError: msg });
+        recordDiagnostic('storage', 'Unexpected error loading research library', msg);
       }
     })().finally(() => {
       loadJob = undefined;
@@ -721,11 +1088,20 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     persist(get(), 'timestamp_notes');
   },
 
-  recordQuotaUsage(units) {
+  recordQuotaUsage(units, bucketDelta) {
     const today = todayKey();
     const current = get().quota;
-    const used = (current.date === today ? current.used : 0) + Math.max(0, Math.round(units));
-    set({ quota: { date: today, used } });
+    const isSameDay = current.date === today;
+    const prevBuckets = isSameDay && current.buckets ? current.buckets : emptyQuotaBuckets();
+    const nextBuckets: QuotaBuckets = {
+      searchRequests: prevBuckets.searchRequests + (bucketDelta?.searchRequests ?? 0),
+      detailRequests: prevBuckets.detailRequests + (bucketDelta?.detailRequests ?? 0),
+      directLookups: prevBuckets.directLookups + (bucketDelta?.directLookups ?? 0),
+      keyTests: prevBuckets.keyTests + (bucketDelta?.keyTests ?? 0),
+      paginationRequests: prevBuckets.paginationRequests + (bucketDelta?.paginationRequests ?? 0),
+    };
+    const used = (isSameDay ? current.used : 0) + Math.max(0, Math.round(units));
+    set({ quota: { date: today, used, buckets: nextBuckets } });
     persist(get(), 'settings');
   },
 
@@ -780,101 +1156,143 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     const state = get();
     return JSON.stringify(
       {
-        version: 1,
+        version: 2,
         exportedAt: Date.now(),
-        savedStories,
-        savedVideos: state.savedVideos,
+        excluded: [...BACKUP_EXCLUDED_FIELDS],
+        savedStories: dedupeById(savedStories),
+        savedVideos: dedupeById(state.savedVideos),
         annotations: state.annotations,
         watchlist: state.watchlist,
         disabledSources: state.disabledSources,
         customSources: state.customSources,
-        savedSearches: state.savedSearches,
+        savedSearches: dedupeById(state.savedSearches),
         searchHistory: state.searchHistory,
         lastSearch: state.lastSearch,
-        projects: state.projects,
-        glossary: state.glossary,
+        projects: dedupeById(state.projects),
+        glossary: dedupeGlossary(state.glossary),
         timestampNotes: state.timestampNotes,
+        themeMode: state.themeMode,
+        dailyReminderEnabled: state.dailyReminderEnabled,
+        dailyReminderHour: state.dailyReminderHour,
+        watchlistAlertsEnabled: state.watchlistAlertsEnabled,
       },
       null,
       2,
     );
   },
 
-  async importBackup(raw, mode = 'merge') {
-    const parsed = backupSchema.parse(JSON.parse(raw));
-    if (mode === 'replace') {
-      set({
-        disabledSources: parsed.disabledSources,
-        customSources: parsed.customSources,
-        watchlist: parsed.watchlist.slice(0, 30),
-        searchHistory: parsed.searchHistory.slice(0, MAX_HISTORY),
-        savedSearches: parsed.savedSearches,
-        lastSearch: parsed.lastSearch,
-        savedVideos: parsed.savedVideos,
-        annotations: parsed.annotations,
-        projects: parsed.projects,
-        glossary: parsed.glossary.length ? parsed.glossary : DEFAULT_GLOSSARY,
-        timestampNotes: parsed.timestampNotes,
-      });
-      persist(get(), ALL_SECTIONS, true);
-      return parsed.savedStories;
-    }
-    const current = get();
-    const videoIds = new Set(current.savedVideos.map((v) => v.id));
-    const mergedVideos = [
-      ...current.savedVideos,
-      ...parsed.savedVideos.filter((v) => !videoIds.has(v.id)),
-    ];
-    const mergeCustom = (desk: Desk) => {
-      const names = new Set(current.customSources[desk].map((s) => s.name.toLowerCase()));
-      return [
-        ...current.customSources[desk],
-        ...parsed.customSources[desk].filter((s) => !names.has(s.name.toLowerCase())),
-      ];
-    };
-    const searchIds = new Set(current.savedSearches.map((s) => s.id));
-    const mergedSavedSearches = [
-      ...current.savedSearches,
-      ...parsed.savedSearches.filter((s) => !searchIds.has(s.id)),
-    ];
-    const projectIds = new Set(current.projects.map((p) => p.id));
-    const mergedProjects = [
-      ...current.projects,
-      ...parsed.projects.filter((p) => !projectIds.has(p.id)),
-    ];
-    const glossSources = new Set(current.glossary.map((g) => g.source.toLowerCase()));
-    const mergedGlossary = [
-      ...current.glossary,
-      ...parsed.glossary.filter((g) => !glossSources.has(g.source.toLowerCase())),
-    ];
-    const mergedNotes: Record<string, TimestampNote[]> = { ...parsed.timestampNotes };
-    for (const [vid, notes] of Object.entries(current.timestampNotes)) {
-      const existingIds = new Set((mergedNotes[vid] ?? []).map((n) => n.id));
-      mergedNotes[vid] = [...(mergedNotes[vid] ?? []), ...notes.filter((n) => !existingIds.has(n.id))].sort(
-        (a, b) => a.seconds - b.seconds,
-      );
+  async importBackup(raw, mode = 'merge', existingSavedStories = []) {
+    // 1. Validate complete backup payload BEFORE touching store or DB
+    const parsed = parseAndValidateBackup(raw);
+    if (!get().ready) {
+      await get().load();
     }
 
+    const current = get();
+    let nextPersisted: Persisted;
+    let nextStories: Story[];
+
+    if (mode === 'replace') {
+      nextPersisted = {
+        disabledSources: {
+          space: mergeUniqueStrings(parsed.disabledSources.space, []),
+          youtube: mergeUniqueStrings(parsed.disabledSources.youtube, []),
+        },
+        customSources: {
+          space: dedupeCustomSources(parsed.customSources.space),
+          youtube: dedupeCustomSources(parsed.customSources.youtube),
+        },
+        watchlist: mergeUniqueStrings(parsed.watchlist, [], 30),
+        searchHistory: mergeUniqueStrings(parsed.searchHistory, [], MAX_HISTORY),
+        savedSearches: dedupeById(parsed.savedSearches),
+        lastSearch: parsed.lastSearch,
+        savedVideos: dedupeById(parsed.savedVideos),
+        annotations: parsed.annotations,
+        projects: dedupeById(parsed.projects),
+        glossary: parsed.glossary.length ? dedupeGlossary(parsed.glossary) : DEFAULT_GLOSSARY,
+        timestampNotes: mergeTimestampNotesMap({}, parsed.timestampNotes),
+        quota: current.quota,
+        themeMode: parsed.themeMode,
+        dailyReminderEnabled: parsed.dailyReminderEnabled,
+        dailyReminderHour: parsed.dailyReminderHour,
+        watchlistAlertsEnabled: parsed.watchlistAlertsEnabled,
+      };
+      nextStories = dedupeById(parsed.savedStories);
+    } else {
+      const mergedLastSearch =
+        current.lastSearch && parsed.lastSearch
+          ? current.lastSearch.savedAt >= parsed.lastSearch.savedAt
+            ? current.lastSearch
+            : parsed.lastSearch
+          : (current.lastSearch ?? parsed.lastSearch);
+
+      nextPersisted = {
+        disabledSources: {
+          space: mergeUniqueStrings(current.disabledSources.space, parsed.disabledSources.space),
+          youtube: mergeUniqueStrings(current.disabledSources.youtube, parsed.disabledSources.youtube),
+        },
+        customSources: {
+          space: dedupeCustomSources([...current.customSources.space, ...parsed.customSources.space]),
+          youtube: dedupeCustomSources([
+            ...current.customSources.youtube,
+            ...parsed.customSources.youtube,
+          ]),
+        },
+        watchlist: mergeUniqueStrings(current.watchlist, parsed.watchlist, 30),
+        searchHistory: mergeUniqueStrings(current.searchHistory, parsed.searchHistory, MAX_HISTORY),
+        savedSearches: dedupeById([...current.savedSearches, ...parsed.savedSearches]),
+        lastSearch: mergedLastSearch,
+        savedVideos: dedupeById([...current.savedVideos, ...parsed.savedVideos]),
+        annotations: { ...parsed.annotations, ...current.annotations },
+        projects: dedupeById([...current.projects, ...parsed.projects]),
+        glossary: dedupeGlossary([...current.glossary, ...parsed.glossary]).slice(0, 80),
+        timestampNotes: mergeTimestampNotesMap(current.timestampNotes, parsed.timestampNotes),
+        quota: current.quota,
+        themeMode: current.themeMode,
+        dailyReminderEnabled: current.dailyReminderEnabled || parsed.dailyReminderEnabled,
+        dailyReminderHour: current.dailyReminderEnabled
+          ? current.dailyReminderHour
+          : parsed.dailyReminderHour,
+        watchlistAlertsEnabled: current.watchlistAlertsEnabled || parsed.watchlistAlertsEnabled,
+      };
+      nextStories = dedupeById([...existingSavedStories, ...parsed.savedStories]);
+    }
+
+    const baseTime = Date.now();
+    const savedStoryEntries: SavedStoryEntry[] = nextStories.map((story, idx) => ({
+      id: story.id,
+      storyJson: JSON.stringify(story),
+      savedAt: baseTime - idx,
+    }));
+
+    // 2. Persist BOTH Research sections and Saved Stories atomically BEFORE mutating state
+    activeImportCount += 1;
+    try {
+      await storagePool.enqueue(
+        () =>
+          restoreLibrarySnapshot({
+            researchSections: serializeAllSections(nextPersisted),
+            savedStories: savedStoryEntries,
+          }),
+        { priority: 'critical' },
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Database write failed during backup restore.';
+      recordDiagnostic('storage', 'Atomic backup restore failed', msg);
+      throw new BackupError('storage_error', `Could not save restored backup to storage: ${msg}`);
+    } finally {
+      activeImportCount = Math.max(0, activeImportCount - 1);
+    }
+
+    // 3. Commit to Zustand state only after durable atomic transaction succeeded
+    dirtySections.clear();
     set({
-      disabledSources: {
-        space: mergeUniqueStrings(parsed.disabledSources.space, current.disabledSources.space),
-        youtube: mergeUniqueStrings(parsed.disabledSources.youtube, current.disabledSources.youtube),
-      },
-      customSources: {
-        space: mergeCustom('space'),
-        youtube: mergeCustom('youtube'),
-      },
-      watchlist: mergeUniqueStrings(parsed.watchlist, current.watchlist, 30),
-      searchHistory: mergeUniqueStrings(parsed.searchHistory, current.searchHistory, MAX_HISTORY),
-      savedSearches: mergedSavedSearches,
-      savedVideos: mergedVideos,
-      annotations: { ...parsed.annotations, ...current.annotations },
-      projects: mergedProjects,
-      glossary: mergedGlossary,
-      timestampNotes: mergedNotes,
+      ...nextPersisted,
+      ready: true,
+      storageError: '',
+      failedSections: [],
     });
-    persist(get(), ALL_SECTIONS, true);
-    return parsed.savedStories;
+    return nextStories;
   },
 }));
 

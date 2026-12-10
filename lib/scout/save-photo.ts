@@ -2,14 +2,45 @@ import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Album, requestPermissionsAsync } from 'expo-media-library';
 import { Platform } from 'react-native';
+import { getMetaValue, setMetaValue } from './db';
 import type { LoadedPhoto } from './photo-quality';
 
 const formats: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
   'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/bmp': 'bmp',
 };
+const SAVED_PHOTOS_META_KEY = 'saved:photos:v1';
+const MAX_SAVED_PHOTO_HISTORY = 250;
+const PHOTO_DOWNLOAD_TIMEOUT_MS = 30_000;
+const MAX_PHOTO_BYTES = 25 * 1024 * 1024; // 25 MB
+
 const saved = new Set<string>();
 const pending = new Map<string, Promise<void>>();
+let hydrated = false;
+
+async function hydrateSavedPhotos() {
+  if (hydrated) return;
+  hydrated = true;
+  try {
+    const raw = await getMetaValue(SAVED_PHOTOS_META_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (typeof item === 'string' && item) saved.add(item);
+      }
+    }
+  } catch {
+    // Best-effort hydration
+  }
+}
+
+void hydrateSavedPhotos();
+
+function persistSavedPhotos() {
+  const list = Array.from(saved).slice(-MAX_SAVED_PHOTO_HISTORY);
+  void setMetaValue(SAVED_PHOTOS_META_KEY, JSON.stringify(list)).catch(() => undefined);
+}
 
 export function isPhotoSaved(uri: string) {
   return saved.has(uri);
@@ -22,6 +53,7 @@ export function savePhoto(photo: LoadedPhoto, onProgress: (value: number | null)
   if (existing) return existing;
   const task = saveOriginal(photo, onProgress).then(() => {
     saved.add(uri);
+    persistSavedPhotos();
   }).finally(() => pending.delete(uri));
   pending.set(uri, task);
   return task;
@@ -37,12 +69,30 @@ async function saveOriginal(photo: LoadedPhoto, onProgress: (value: number | nul
   const base = `${FileSystem.cacheDirectory}MOHSEN-SCOUT-${Date.now()}-${Math.random().toString(36).slice(2)}`;
   const temporary = `${base}.download`;
   let local: string | undefined;
+  let timedOut = false;
+  let tooLarge = false;
   try {
     const download = FileSystem.createDownloadResumable(photo.uri, temporary, {}, (event) => {
       const total = event.totalBytesExpectedToWrite;
+      if (event.totalBytesWritten > MAX_PHOTO_BYTES || (total > 0 && total > MAX_PHOTO_BYTES)) {
+        tooLarge = true;
+        void download.cancelAsync().catch(() => undefined);
+        return;
+      }
       onProgress(total > 0 ? Math.min(99, Math.round(event.totalBytesWritten * 100 / total)) : null);
     });
-    const result = await download.downloadAsync();
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void download.cancelAsync().catch(() => undefined);
+    }, PHOTO_DOWNLOAD_TIMEOUT_MS);
+    let result: FileSystem.FileSystemDownloadResult | undefined;
+    try {
+      result = await download.downloadAsync();
+    } finally {
+      clearTimeout(timer);
+    }
+    if (tooLarge) throw new Error('This photo exceeds the 25 MB download limit.');
+    if (timedOut) throw new Error('Photo download timed out. Try again on a faster connection.');
     if (!result || result.status !== 200) throw new Error('Could not download the photo.');
     const contentType = Object.entries(result.headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
     const mediaType = contentType?.split(';')[0].trim().toLowerCase();

@@ -185,8 +185,20 @@ class ScoutTranslationModule : Module() {
         }
 
         if (ready) {
-          closeTranslator()
-          await(current, manager.deleteDownloadedModel(persianModel)) { download() }
+          // Non-destructive repair: verify the installed model with a quick sanity translation first.
+          // Only delete and re-download if the installed model fails verification so a working offline
+          // pack is never destroyed by a flaky network or VPN during repair.
+          translator().translate("Hello").addOnCompleteListener { sanity ->
+            if (job !== current) return@addOnCompleteListener
+            val sample = if (sanity.isSuccessful) sanity.result else null
+            if (sanity.isSuccessful && !sample.isNullOrBlank()) {
+              resolve(current, true)
+            } else {
+              Log.w("ScoutTranslation", "Installed Persian model failed sanity check; repairing via clean re-download", sanity.exception)
+              closeTranslator()
+              await(current, manager.deleteDownloadedModel(persianModel)) { download() }
+            }
+          }
         } else {
           download()
         }

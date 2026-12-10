@@ -191,6 +191,34 @@ function urlHost(url: string): string {
   return m?.[1]?.toLowerCase() ?? '';
 }
 
+export type FeedOutcomeKind =
+  | 'ok'
+  | 'empty_feed'
+  | 'no_relevant_items'
+  | 'invalid_response'
+  | 'http_error'
+  | 'timeout'
+  | 'parse_error'
+  | 'cancelled';
+
+export class EmptyFeedError extends Error {
+  readonly code: 'empty_feed' | 'no_relevant_items';
+  readonly resolvedUrl: string;
+  constructor(code: 'empty_feed' | 'no_relevant_items', resolvedUrl: string) {
+    super(code === 'no_relevant_items' ? 'No relevant stories in feed' : 'Empty feed');
+    this.name = 'EmptyFeedError';
+    this.code = code;
+    this.resolvedUrl = resolvedUrl;
+  }
+}
+
+export type FetchFeedResult = {
+  stories: Story[];
+  resolvedUrl: string;
+  latencyMs: number;
+  outcome: 'ok' | 'no_relevant_items';
+  entriesParsed: number;
+};
 export type FeedTaskContext = {
   priority?: TaskPriority;
   desk?: 'space' | 'youtube';
@@ -313,13 +341,14 @@ export async function fetchAndParseFeed(
   signal?: AbortSignal,
   preferredUrl?: string,
   ctx: FeedTaskContext = {},
-): Promise<{ stories: Story[]; resolvedUrl: string; latencyMs: number }> {
+): Promise<FetchFeedResult> {
   const startedAt = Date.now();
   const candidates = buildFeedCandidates(source, url, preferredUrl);
   const deadline = startedAt + (source.official ? OFFICIAL_SOURCE_DEADLINE_MS : SOURCE_DEADLINE_MS);
   const timedOutHosts = new Set<string>();
   const blockedHosts = new Set<string>();
   let lastError: unknown;
+  let emptyCandidateUrl: string | undefined;
 
   for (let i = 0; i < candidates.length; i++) {
     if (signal?.aborted) throw new Error('Aborted');
@@ -335,7 +364,16 @@ export async function fetchAndParseFeed(
     const stepTimeout = Math.min(i === 0 ? primaryStep : fallbackStep, Math.max(1_500, remaining));
     try {
       const result = await trySingleFeedUrl(source, candidate, signal, stepTimeout, i === 0, ctx);
-      return { ...result, latencyMs: Math.max(1, Date.now() - startedAt) };
+      if (result.stories.length > 0) {
+        return {
+          ...result,
+          latencyMs: Math.max(1, Date.now() - startedAt),
+          outcome: 'ok',
+          entriesParsed: result.stories.length,
+        };
+      }
+      // Valid feed response with zero usable stories: record and continue trying fallbacks
+      if (!emptyCandidateUrl) emptyCandidateUrl = result.resolvedUrl;
     } catch (error) {
       lastError = error;
       if (error instanceof TimeoutError && host) {
@@ -390,34 +428,79 @@ export async function fetchAndParseFeed(
             dedupeKey: `feed:get:${discovered}`,
           },
         );
-        return {
-          stories: await runPrioritizedParse(
-            (jobSignal) => parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal: jobSignal }),
-            signal,
-            ctx,
-          ),
-          resolvedUrl: discovered,
-          latencyMs: Math.max(1, Date.now() - startedAt),
-        };
+        const discoveredStories = await runPrioritizedParse(
+          (jobSignal) => parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal: jobSignal }),
+          signal,
+          ctx,
+        );
+        if (discoveredStories.length > 0) {
+          return {
+            stories: discoveredStories,
+            resolvedUrl: discovered,
+            latencyMs: Math.max(1, Date.now() - startedAt),
+            outcome: 'ok',
+            entriesParsed: discoveredStories.length,
+          };
+        }
+        if (!emptyCandidateUrl) emptyCandidateUrl = discovered;
       }
     } catch {
       // Preserve the primary/last feed error
     }
   }
 
+  if (emptyCandidateUrl) {
+    if (source.relevance) {
+      return {
+        stories: [],
+        resolvedUrl: emptyCandidateUrl,
+        latencyMs: Math.max(1, Date.now() - startedAt),
+        outcome: 'no_relevant_items',
+        entriesParsed: 0,
+      };
+    }
+    throw new EmptyFeedError('empty_feed', emptyCandidateUrl);
+  }
+
   throw lastError;
 }
-export function feedProblem(error: unknown) {
-  if (error instanceof TimeoutError) return 'Timed out';
-  if (error instanceof HttpError)
-    return (
+
+export function classifyFeedError(error: unknown): {
+  outcome: FeedOutcomeKind;
+  problem: string;
+  httpStatus?: number;
+} {
+  if (error instanceof EmptyFeedError) {
+    return {
+      outcome: error.code,
+      problem: error.code === 'no_relevant_items' ? 'No relevant stories' : 'Feed returned no stories',
+    };
+  }
+  if (error instanceof TimeoutError) {
+    return { outcome: 'timeout', problem: 'Timed out' };
+  }
+  if (error instanceof HttpError) {
+    const problem =
       (
         { 403: 'Access refused', 404: 'Feed not found', 429: 'Rate limited' } as Record<
           number,
           string
         >
-      )[error.status] ?? `HTTP ${error.status}`
-    );
-  if (error instanceof Error && error.message === 'Feed is too large') return 'Feed too large';
-  return error instanceof TypeError ? 'Could not reach publisher' : 'Invalid or unsupported feed';
+      )[error.status] ?? `HTTP ${error.status}`;
+    return { outcome: 'http_error', problem, httpStatus: error.status };
+  }
+  if (error instanceof Error && (error.name === 'AbortError' || error.message === 'Aborted')) {
+    return { outcome: 'cancelled', problem: 'Cancelled' };
+  }
+  if (error instanceof Error && error.message === 'Feed is too large') {
+    return { outcome: 'invalid_response', problem: 'Feed too large' };
+  }
+  if (error instanceof TypeError) {
+    return { outcome: 'invalid_response', problem: 'Could not reach publisher' };
+  }
+  return { outcome: 'parse_error', problem: 'Invalid or unsupported feed' };
+}
+
+export function feedProblem(error: unknown) {
+  return classifyFeedError(error).problem;
 }

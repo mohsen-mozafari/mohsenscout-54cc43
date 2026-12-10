@@ -20,8 +20,9 @@ function truncate(value: string | undefined, max: number): string | undefined {
 export function recordDiagnostic(
   category: CrashLogEntry['category'],
   message: string,
-  options?: { level?: CrashLogEntry['level']; detail?: string },
+  options?: string | { level?: CrashLogEntry['level']; detail?: string },
 ): void {
+  const opts = typeof options === 'string' ? { detail: options } : options;
   const cleanMessage = truncate(message, 240) ?? 'Unknown error';
   const now = Date.now();
   const signature = `${category}:${cleanMessage}`;
@@ -37,10 +38,10 @@ export function recordDiagnostic(
 
   const entry: CrashLogEntry = {
     id: `${now}-${Math.random().toString(36).slice(2, 8)}`,
-    level: options?.level ?? 'error',
+    level: opts?.level ?? 'error',
     category,
     message: cleanMessage,
-    detail: truncate(options?.detail, 600),
+    detail: truncate(opts?.detail, 600),
     createdAt: now,
   };
   void appendCrashLog(entry);

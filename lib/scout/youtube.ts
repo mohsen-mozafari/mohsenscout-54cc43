@@ -67,6 +67,7 @@ export type Options = {
   caption?: 'any' | 'closedCaption';
   eventType?: 'any' | 'live' | 'upcoming';
   language?: '' | 'en' | 'fa';
+  regionCode?: '' | 'US' | 'GB' | 'DE' | 'JP' | 'IR';
 };
 export const defaultOptions: Options = {
   order: 'relevance',
@@ -77,8 +78,24 @@ export const defaultOptions: Options = {
   caption: 'any',
   eventType: 'any',
   language: '',
+  regionCode: '',
 };
-export type VideoPage = { items: Video[]; next?: string; quotaCost?: number };
+export type QuotaBucketDelta = {
+  searchRequests?: number;
+  detailRequests?: number;
+  directLookups?: number;
+  keyTests?: number;
+  paginationRequests?: number;
+};
+export type VideoPage = {
+  items: Video[];
+  next?: string;
+  quotaCost?: number;
+  quotaBuckets?: QuotaBucketDelta;
+  fromCache?: boolean;
+  partiallyEnriched?: boolean;
+  enrichmentWarning?: string;
+};
 const videoId = /^[\w-]{11}$/;
 
 export function extractYouTubeVideoId(input: string): string | undefined {
@@ -234,6 +251,7 @@ export async function searchVideos(
   token?: string,
   signal?: AbortSignal,
   dateAnchor = Date.now(),
+  onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
 ): Promise<VideoPage> {
   const directId = !token ? extractYouTubeVideoId(query) : undefined;
   const cacheId = JSON.stringify([
@@ -243,17 +261,33 @@ export async function searchVideos(
     options.days ? Math.floor(dateAnchor / 300000) : 0,
   ]);
   const cached = cache.get(cacheId);
-  if (cached && cached.until > Date.now()) return cached.value;
+  if (cached && cached.until > Date.now()) {
+    return {
+      ...cached.value,
+      quotaCost: 0,
+      quotaBuckets: {},
+      fromCache: true,
+    };
+  }
 
   // Direct lookup by pasted YouTube URL or 11-char video ID (costs 1 quota unit instead of 101).
   if (directId) {
-    const detail = await api(
-      detailsSchema,
-      'videos',
-      { part: 'snippet,statistics,contentDetails', id: directId },
-      key,
-      signal,
-    );
+    let detail: { items?: Details[]; nextPageToken?: string };
+    try {
+      detail = await api(
+        detailsSchema,
+        'videos',
+        { part: 'snippet,statistics,contentDetails', id: directId },
+        key,
+        signal,
+      );
+      onQuotaCharge?.(1, { directLookups: 1 });
+    } catch (err) {
+      if (err instanceof HttpError) {
+        onQuotaCharge?.(1, { directLookups: 1 });
+      }
+      throw err;
+    }
     const hits: Hit[] = (detail.items ?? []).map((d) => ({
       id: { videoId: d.id },
       snippet: d.snippet,
@@ -261,6 +295,8 @@ export async function searchVideos(
     const value: VideoPage = {
       items: mapVideos(hits, detail.items ?? []),
       quotaCost: 1,
+      quotaBuckets: { directLookups: 1 },
+      fromCache: false,
     };
     setCacheEntry(cacheId, value);
     return value;
@@ -284,32 +320,83 @@ export async function searchVideos(
   if (options.definition === 'high') params.videoDefinition = 'high';
   if (options.caption === 'closedCaption') params.videoCaption = 'closedCaption';
   if (options.language) params.relevanceLanguage = options.language;
+  if (options.regionCode) params.regionCode = options.regionCode;
   if (token) params.pageToken = token;
   if (options.days)
     params.publishedAfter = new Date(
       Math.floor(dateAnchor / 300000) * 300000 - options.days * DAY,
     ).toISOString();
-  const search = await api(hitSchema, 'search', params, key, signal);
+
+  const searchBuckets: QuotaBucketDelta = token
+    ? { searchRequests: 1, paginationRequests: 1 }
+    : { searchRequests: 1 };
+
+  let search: { items?: Hit[]; nextPageToken?: string };
+  try {
+    search = await api(hitSchema, 'search', params, key, signal);
+    onQuotaCharge?.(100, searchBuckets);
+  } catch (err) {
+    if (err instanceof HttpError) {
+      onQuotaCharge?.(100, searchBuckets);
+    }
+    throw err;
+  }
+
   const hits = search.items ?? [];
   const ids = [
     ...new Set(
       hits.map((x) => x.id?.videoId).filter((id): id is string => !!id && videoId.test(id)),
     ),
   ];
-  const detail = ids.length
-    ? await api(
+
+  let detail: { items?: Details[]; nextPageToken?: string } | undefined;
+  let partiallyEnriched = false;
+  let enrichmentWarning: string | undefined;
+  let detailUnits = 0;
+  let detailRequests = 0;
+
+  if (ids.length > 0) {
+    try {
+      detail = await api(
         detailsSchema,
         'videos',
         { part: 'snippet,statistics,contentDetails', id: ids.join(',') },
         key,
         signal,
-      )
-    : undefined;
+      );
+      detailUnits = 1;
+      detailRequests = 1;
+      onQuotaCharge?.(1, { detailRequests: 1 });
+    } catch (enrichErr) {
+      if (signal?.aborted) throw enrichErr;
+      if (enrichErr instanceof HttpError) {
+        detailUnits = 1;
+        detailRequests = 1;
+        onQuotaCharge?.(1, { detailRequests: 1 });
+      }
+      // Preserve primary search.list results even when optional videos.list enrichment fails.
+      partiallyEnriched = true;
+      enrichmentWarning =
+        'Showing primary search results; detailed stats (views, duration, HD/CC) are temporarily unavailable.';
+    }
+  }
+
+  const totalCost = 100 + detailUnits;
+  const totalBuckets: QuotaBucketDelta = {
+    ...searchBuckets,
+    ...(detailRequests > 0 ? { detailRequests } : {}),
+  };
   const value: VideoPage = {
     items: mapVideos(hits, detail?.items ?? []),
     next: search.nextPageToken,
-    quotaCost: 101,
+    quotaCost: totalCost,
+    quotaBuckets: totalBuckets,
+    fromCache: false,
+    ...(partiallyEnriched ? { partiallyEnriched, enrichmentWarning } : {}),
   };
-  setCacheEntry(cacheId, value);
+  // Only cache fully enriched pages so a transient videos.list outage isn't pinned for 8 minutes.
+  if (!partiallyEnriched) {
+    setCacheEntry(cacheId, value);
+  }
   return value;
 }

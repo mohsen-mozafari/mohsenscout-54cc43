@@ -7,8 +7,10 @@ import {
   type CachedTranslationRow,
   type CrashLogEntry,
   type DbPruneResult,
+  type DbReadResult,
   type DbStorageStats,
   type DeskSnapshotWriteRow,
+  type LibraryRestoreSnapshot,
   type ResearchSectionKey,
   type SavedStoryEntry,
   type StoredSnapshotRow,
@@ -20,8 +22,10 @@ export type {
   CachedTranslationRow,
   CrashLogEntry,
   DbPruneResult,
+  DbReadResult,
   DbStorageStats,
   DeskSnapshotWriteRow,
+  LibraryRestoreSnapshot,
   ResearchSectionKey,
   SavedStoryEntry,
   StoredSnapshotRow,
@@ -95,6 +99,12 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
     typeof value.id === 'string' &&
     'level' in value &&
     (value.level === 'error' || value.level === 'warn') &&
+    'category' in value &&
+    (value.category === 'crash' ||
+      value.category === 'feed' ||
+      value.category === 'image' ||
+      value.category === 'storage' ||
+      value.category === 'runtime') &&
     'message' in value &&
     typeof value.message === 'string' &&
     'createdAt' in value &&
@@ -218,9 +228,27 @@ async function readSavedEntries(): Promise<SavedStoryEntry[]> {
   }
 }
 
+export async function readSavedStoriesStrict(): Promise<DbReadResult<string[]>> {
+  try {
+    const raw = await AsyncStorage.getItem(SAVED_ROWS_KEY);
+    if (!raw) return { ok: true, data: [] };
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return { ok: false, error: 'Saved stories storage payload is corrupted.' };
+    }
+    const valid = parsed.filter(isSavedStoryEntry).sort((a, b) => b.savedAt - a.savedAt);
+    return { ok: true, data: valid.map((e) => e.storyJson) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not read saved stories.',
+    };
+  }
+}
+
 export async function readSavedStories(): Promise<string[]> {
-  const entries = await readSavedEntries();
-  return entries.map((e) => e.storyJson);
+  const result = await readSavedStoriesStrict();
+  return result.ok ? result.data : [];
 }
 
 export function upsertSavedStory(
@@ -253,7 +281,9 @@ export function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
 // Research Library Sections
 // ---------------------------------------------------------------------------
 
-export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+export async function readAllResearchSectionsStrict(): Promise<
+  DbReadResult<Partial<Record<ResearchSectionKey, string>>>
+> {
   try {
     const keys = ALL_RESEARCH_SECTIONS.map(RESEARCH_SECTION_KEY);
     const pairs = await AsyncStorage.multiGet(keys);
@@ -264,10 +294,18 @@ export async function readAllResearchSections(): Promise<Partial<Record<Research
         out[ALL_RESEARCH_SECTIONS[i]] = value;
       }
     }
-    return out;
-  } catch {
-    return {};
+    return { ok: true, data: out };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not read research library.',
+    };
   }
+}
+
+export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+  const res = await readAllResearchSectionsStrict();
+  return res.ok ? res.data : {};
 }
 
 export function writeResearchSections(
@@ -282,6 +320,38 @@ export function writeResearchSections(
   }
   if (!pairs.length) return Promise.resolve();
   return enqueueWrite('research:sections', () => AsyncStorage.multiSet(pairs));
+}
+
+/**
+ * Staged atomic-equivalent restore for web AsyncStorage: snapshots existing keys,
+ * writes all research sections + saved stories together, and rolls back on failure.
+ */
+export function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
+  return enqueueWrite('library:restore', async () => {
+    const pairs: [string, string][] = [[SAVED_ROWS_KEY, JSON.stringify(snapshot.savedStories)]];
+    for (const section of ALL_RESEARCH_SECTIONS) {
+      const payload = snapshot.researchSections[section];
+      if (typeof payload === 'string') {
+        pairs.push([RESEARCH_SECTION_KEY(section), payload]);
+      }
+    }
+    const keys = pairs.map(([k]) => k);
+    const prior = await AsyncStorage.multiGet(keys);
+    try {
+      await AsyncStorage.multiSet(pairs);
+    } catch (err) {
+      // Best-effort rollback to previous state
+      const restorePairs: [string, string][] = [];
+      const removeKeys: string[] = [];
+      for (const [k, v] of prior) {
+        if (typeof v === 'string') restorePairs.push([k, v]);
+        else removeKeys.push(k);
+      }
+      if (restorePairs.length) await AsyncStorage.multiSet(restorePairs).catch(() => undefined);
+      if (removeKeys.length) await AsyncStorage.multiRemove(removeKeys).catch(() => undefined);
+      throw err;
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------

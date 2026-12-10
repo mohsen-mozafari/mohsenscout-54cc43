@@ -57,10 +57,29 @@ export type TimestampNote = {
   createdAt: number;
 };
 
+export type QuotaBuckets = {
+  searchRequests: number;
+  detailRequests: number;
+  directLookups: number;
+  keyTests: number;
+  paginationRequests: number;
+};
+
 export type QuotaTracker = {
   date: string;
   used: number;
+  buckets?: QuotaBuckets;
 };
+
+export function emptyQuotaBuckets(): QuotaBuckets {
+  return {
+    searchRequests: 0,
+    detailRequests: 0,
+    directLookups: 0,
+    keyTests: 0,
+    paginationRequests: 0,
+  };
+}
 
 export type ThemeMode = 'cosmic' | 'obsidian';
 
@@ -77,8 +96,27 @@ export const DEFAULT_GLOSSARY: GlossaryEntry[] = [
   { id: 'monetization', source: 'Monetization', target: 'درآمدزایی' },
 ];
 
+/**
+ * Returns the current date key (YYYY-MM-DD) in America/Los_Angeles (Pacific Time),
+ * matching YouTube Data API v3's midnight PT daily quota reset including DST transitions.
+ */
 export function todayKey(now = Date.now()): string {
-  const d = new Date(now);
+  const safeNow = Number.isFinite(now) ? now : Date.now();
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(new Date(safeNow));
+    const y = parts.find((p) => p.type === 'year')?.value;
+    const m = parts.find((p) => p.type === 'month')?.value;
+    const day = parts.find((p) => p.type === 'day')?.value;
+    if (y && m && day) return `${y}-${m}-${day}`;
+  } catch {
+    // Fallback to UTC-8 approximation if Intl timezone data is unavailable.
+  }
+  const d = new Date(safeNow - 8 * 60 * 60 * 1000);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   const day = String(d.getUTCDate()).padStart(2, '0');
@@ -169,10 +207,17 @@ export function matchingKeywords(
 ): string[] {
   if (!watchlist.length) return [];
   const haystack = `${story.title} ${story.summary} ${story.body} ${story.source}`.toLowerCase();
-  return watchlist.filter((word) => {
+  const seen = new Set<string>();
+  const hits: string[] = [];
+  for (const word of watchlist) {
     const clean = word.trim().toLowerCase();
-    return clean.length > 0 && haystack.includes(clean);
-  });
+    if (!clean || seen.has(clean)) continue;
+    if (haystack.includes(clean)) {
+      seen.add(clean);
+      hits.push(word.trim());
+    }
+  }
+  return hits;
 }
 
 export function formatTimestamp(totalSeconds: number): string {
@@ -553,6 +598,8 @@ export function computeViewVelocity(video: Video, now = Date.now()): ViewVelocit
   const views = Number(viewsEntry.count);
   const published = Date.parse(video.date);
   if (!Number.isFinite(views) || !Number.isFinite(published) || views <= 0) return null;
+  // Reject future-dated videos so clock skew or upcoming premieres never inflate velocity.
+  if (published > now + 60_000) return null;
 
   const ageHours = Math.max(1, (now - published) / (60 * 60 * 1000));
   const perDay = (views / ageHours) * 24;
@@ -573,6 +620,7 @@ export function computeViewVelocity(video: Video, now = Date.now()): ViewVelocit
 
 export type DailyBriefing = {
   recentCount: number;
+  undatedCount: number;
   watchlistHitCount: number;
   trendingClusterCount: number;
   topHeadline?: string;
@@ -585,7 +633,18 @@ export function buildDailyBriefing(
   precomputedClusters?: ClusteredStory[],
 ): DailyBriefing {
   const cutoff = now - DAY;
-  const recentStories = stories.filter((s) => !s.date || s.date >= cutoff);
+  const maxAllowed = now + 10 * 60_000;
+  // Only count stories with a valid timestamp inside [now - 24h, now + 10m] as recent.
+  const recentStories = stories.filter(
+    (s) =>
+      typeof s.date === 'number' &&
+      Number.isFinite(s.date) &&
+      s.date >= cutoff &&
+      s.date <= maxAllowed,
+  );
+  const undatedCount = stories.filter(
+    (s) => typeof s.date !== 'number' || !Number.isFinite(s.date),
+  ).length;
   const watchlistHits = recentStories.filter(
     (s) => matchingKeywords(s, watchlist).length > 0,
   );
@@ -596,6 +655,7 @@ export function buildDailyBriefing(
 
   return {
     recentCount: recentStories.length,
+    undatedCount,
     watchlistHitCount: watchlistHits.length,
     trendingClusterCount: trendingClusters.length,
     topHeadline,

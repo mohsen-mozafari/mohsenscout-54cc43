@@ -128,13 +128,25 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
 
       {perfDiag && (
         <View style={styles.perfCard}>
-          <Text style={styles.perfHeading}>Runtime Performance</Text>
+          <Text style={styles.perfHeading}>Runtime & Startup Telemetry</Text>
           <MetricRow
-            label="Event Loop Lag (last / max)"
+            label="Startup (1st frame / interactive)"
+            value={`${formatMs(perfDiag.perf.startup.firstFrameMs)} / ${formatMs(perfDiag.perf.startup.firstInteractiveMs)}`}
+          />
+          <MetricRow
+            label="DB Open / Space Cache / Research"
+            value={`${formatMs(perfDiag.perf.startup.dbOpenMs)} / ${formatMs(perfDiag.perf.startup.spaceCacheReadMs)} / ${formatMs(perfDiag.perf.startup.researchHydrationMs)}`}
+          />
+          <MetricRow
+            label="Frame Timing (avg / dropped)"
+            value={`${perfDiag.perf.frames.avgFrameMs} ms / ${perfDiag.perf.frames.droppedFrames}`}
+          />
+          <MetricRow
+            label="Sampled Event Loop Lag (last / max)"
             value={`${perfDiag.perf.eventLoopLagMs} ms / ${perfDiag.perf.maxEventLoopLagMs} ms`}
           />
           <MetricRow
-            label="Longest JS Task"
+            label="Longest Measured Task"
             value={formatMs(perfDiag.perf.longestJsTaskMs)}
           />
           <MetricRow
@@ -145,6 +157,12 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
             label="Parser Engine (native / worker / JS)"
             value={`${perfDiag.perf.nativeParseCount} / ${perfDiag.perf.webWorkerParseCount} / ${perfDiag.perf.jsParserFallbacks}`}
           />
+          {!!perfDiag.perf.lastParserFallbackReason && (
+            <MetricRow
+              label="Last Parser Fallback"
+              value={perfDiag.perf.lastParserFallbackReason}
+            />
+          )}
           <MetricRow
             label="Scheduler (active / queued / canceled)"
             value={`${perfDiag.scheduler.totals.active} / ${perfDiag.scheduler.totals.queued} / ${perfDiag.scheduler.totals.canceled}`}
@@ -154,8 +172,8 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
             value={formatMs(perfDiag.scheduler.totals.maxQueueWaitMs)}
           />
           <MetricRow
-            label="SQLite Writes (count / avg / last)"
-            value={`${perfDiag.perf.sqliteWriteCount} / ${perfDiag.perf.avgSqliteWriteMs} ms / ${perfDiag.perf.lastSqliteWriteMs} ms`}
+            label="SQLite Writes (ok / err / retries)"
+            value={`${perfDiag.perf.sqliteWriteCount} / ${perfDiag.perf.storageWriteErrors} / ${perfDiag.perf.storageRetries}`}
           />
           <MetricRow
             label="Refresh (Space / YT News)"
@@ -164,6 +182,10 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
           <MetricRow
             label="Images (ok / fail / retry / OG)"
             value={`${perfDiag.images.loaded} / ${perfDiag.images.failed} / ${perfDiag.images.retries} / ${perfDiag.images.ogRecoveries}`}
+          />
+          <MetricRow
+            label="Errors (network / translate / player)"
+            value={`${perfDiag.perf.networkErrors} / ${perfDiag.perf.translationErrors} / ${perfDiag.perf.playerErrors}`}
           />
         </View>
       )}

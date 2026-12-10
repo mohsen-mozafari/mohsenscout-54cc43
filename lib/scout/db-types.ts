@@ -29,7 +29,7 @@ export type DeskSnapshotWriteRow = {
 export type CrashLogEntry = {
   id: string;
   level: 'error' | 'warn';
-  category: 'crash' | 'feed' | 'image' | 'storage' | 'runtime';
+  category: 'crash' | 'feed' | 'image' | 'storage' | 'runtime' | 'notifications';
   message: string;
   detail?: string;
   createdAt: number;
@@ -82,6 +82,15 @@ export type SavedStoryEntry = {
   id: string;
   storyJson: string;
   savedAt: number;
+};
+
+export type DbReadResult<T> =
+  | { ok: true; data: T }
+  | { ok: false; error: string };
+
+export type LibraryRestoreSnapshot = {
+  researchSections: Partial<Record<ResearchSectionKey, string>>;
+  savedStories: SavedStoryEntry[];
 };
 
 export const DB_SCHEMA_VERSION = 2;

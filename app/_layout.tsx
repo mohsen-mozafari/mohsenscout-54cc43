@@ -34,14 +34,31 @@ import { registerServiceWorker } from '@/lib/registerServiceWorker';
 import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
-import { recordException } from '@/lib/scout/crash-log';
+import { recordDiagnostic, recordException } from '@/lib/scout/crash-log';
 import { useNews } from '@/lib/scout/news-store';
-import { startPerfMonitor, stopPerfMonitor } from '@/lib/scout/perf-metrics';
+import {
+  markStartupPhase,
+  startPerfMonitor,
+  stopPerfMonitor,
+} from '@/lib/scout/perf-metrics';
 import { storagePool } from '@/lib/scout/scheduler';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
 
-void declareCategories(['Daily Briefing', 'Watchlist Alerts']);
+void declareCategories(['Daily Briefing', 'Watchlist Alerts']).catch((err: unknown) => {
+  recordDiagnostic(
+    'notifications',
+    'Failed to declare notification categories',
+    err instanceof Error ? err.message : String(err),
+  );
+});
+
+let splashHidden = false;
+function hideSplashOnce() {
+  if (splashHidden) return;
+  splashHidden = true;
+  void SplashScreen.hideAsync().catch(() => undefined);
+}
 
 const scoutTheme = {
   ...DarkTheme,
@@ -125,16 +142,19 @@ export default function RootLayout() {
 
   useEffect(() => {
     if (fontsLoaded || fontError) {
-      void SplashScreen.hideAsync();
+      markStartupPhase('fontReady');
+      hideSplashOnce();
     }
   }, [fontsLoaded, fontError]);
 
   useEffect(() => {
+    markStartupPhase('rootMount');
     startPerfMonitor();
     const fallbackSplash = setTimeout(() => {
-      void SplashScreen.hideAsync();
+      hideSplashOnce();
     }, 600);
-    // Refresh all feeds once per session on launch; switching tabs afterwards never auto-refreshes.
+    // Staged startup: Stage 1 mounts shell immediately; Stage 2 hydrates Space cache only;
+    // Stage 3 refreshes Space & loads Research in background; Stage 4 defers YouTube until idle or tab visit.
     void useNews.getState().bootstrapSession();
     const timer = setTimeout(() => {
       void storagePool

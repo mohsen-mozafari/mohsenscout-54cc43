@@ -137,6 +137,12 @@ export async function runStorageMaintenance(options?: {
   }
 
   await Promise.all([useSaved.getState().load(), useResearch.getState().load()]);
+
+  // Never run destructive pruning if either store failed to load (could misidentify protected IDs as empty)
+  if (useSaved.getState().error || useResearch.getState().storageError) {
+    return { removedKeys: 0, freedBytes: 0 };
+  }
+
   const { storyIds, videoIds } = getProtectedIds();
 
   // Prune stale lastSearch session older than 14 days
@@ -183,19 +189,19 @@ export async function runStorageMaintenance(options?: {
     const legacyToRemove: string[] = [];
     for (const k of allKeys) {
       if (k.startsWith(LEGACY_ARTICLE_PREFIX)) {
-        if (aggressive || !storyIds.has(k.slice(LEGACY_ARTICLE_PREFIX.length))) {
+        if (!storyIds.has(k.slice(LEGACY_ARTICLE_PREFIX.length))) {
           legacyToRemove.push(k);
         }
       } else if (k.startsWith(LEGACY_STORY_FA_PREFIX)) {
-        if (aggressive || !storyIds.has(k.slice(LEGACY_STORY_FA_PREFIX.length))) {
+        if (!storyIds.has(k.slice(LEGACY_STORY_FA_PREFIX.length))) {
           legacyToRemove.push(k);
         }
       } else if (k.startsWith(LEGACY_VIDEO_FA_PREFIX)) {
-        if (aggressive || !videoIds.has(k.slice(LEGACY_VIDEO_FA_PREFIX.length))) {
+        if (!videoIds.has(k.slice(LEGACY_VIDEO_FA_PREFIX.length))) {
           legacyToRemove.push(k);
         }
       } else if (k.startsWith(LEGACY_ARTICLE_FA_PREFIX)) {
-        if (aggressive || !storyIds.has(k.slice(LEGACY_ARTICLE_FA_PREFIX.length))) {
+        if (!storyIds.has(k.slice(LEGACY_ARTICLE_FA_PREFIX.length))) {
           legacyToRemove.push(k);
         }
       }

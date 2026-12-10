@@ -39,6 +39,7 @@ import Animated, {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import { subscribeActiveTabPress } from '@/lib/navigation';
+import { markStartupPhase } from '@/lib/scout/perf-metrics';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { matches, type Filters } from '@/lib/scout/feed';
 import { feedProblem, fetchAndParseFeed } from '@/lib/scout/network';
@@ -181,11 +182,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const deskHydrated = useNews((s) => s[desk].hydrated);
   const deskStorageError = useNews((s) => s[desk].storageError);
   const deskRetryingSources = useNews((s) => s[desk].retryingSources);
-  const hydrate = useNews((s) => s.hydrate);
+  const ensureDeskStarted = useNews((s) => s.ensureDeskStarted);
   const refresh = useNews((s) => s.refresh);
   const refreshSource = useNews((s) => s.refreshSource);
   const loadSaved = useSaved((s) => s.load);
-  const loadResearch = useResearch((s) => s.load);
   const disabledList = useResearch((s) => s.disabledSources[desk]);
   const customList = useResearch((s) => s.customSources[desk]);
   const toggleSourceEnabled = useResearch((s) => s.toggleSourceEnabled);
@@ -227,20 +227,21 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   useEffect(() => {
     if (listMounted) return undefined;
     const frame = requestAnimationFrame(() => {
+      if (desk === 'space') markStartupPhase('firstFrame');
       setListMounted(true);
     });
     return () => cancelAnimationFrame(frame);
-  }, [listMounted]);
+  }, [desk, listMounted]);
 
   useFocusEffect(
     useCallback(() => {
       // Elevate this desk's priority in the global scheduler immediately on tab focus.
       setActiveDesk(desk);
-      // Hydrate from local SQLite cache only; feeds refresh once per session on launch
-      // or manually via the top bar Refresh button / Sources drawer.
-      void loadResearch().then(() => hydrate(desk));
+      // Hydrate desk cache directly (without blocking on full Research load);
+      // for YouTube News, first tab visit also starts its once-per-session refresh if deferred.
+      void ensureDeskStarted(desk);
       void loadSaved();
-    }, [desk, hydrate, loadSaved, loadResearch]),
+    }, [desk, ensureDeskStarted, loadSaved]),
   );
 
   const set = <K extends keyof Filters>(key: K, value: Filters[K]) =>

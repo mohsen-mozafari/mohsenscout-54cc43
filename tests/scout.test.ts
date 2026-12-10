@@ -52,7 +52,9 @@ import {
   normalizeCustomFeedInput,
   protectGlossaryTerms,
   restoreGlossaryTerms,
+  todayKey,
 } from '../lib/scout/research-utils';
+import { splitUtf8ByBytes } from '../lib/scout/online-translate';
 import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '../lib/scout/youtube-links';
 
 const nasa = { name: 'NASA', official: true, site: 'https://example.test/' };
@@ -1148,7 +1150,7 @@ void test('clusterStoriesAsync matches synchronous clusterStories output', async
   );
 });
 
-void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.2 (versionCode 3)', async () => {
+void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.3 (versionCode 4)', async () => {
   const newsDeskSrc = await readFile(
     new URL('../components/scout/NewsDesk.tsx', import.meta.url),
     'utf8',
@@ -1157,12 +1159,36 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   assert.ok(!newsDeskSrc.includes('refreshControl='), 'NewsDesk must not wire pull-to-refresh');
 
   const appConfigSrc = await readFile(new URL('../app.config.ts', import.meta.url), 'utf8');
-  assert.ok(appConfigSrc.includes("'1.0.2'"), 'app.config.ts version must be 1.0.2');
-  assert.ok(appConfigSrc.includes('versionCode: 3'), 'app.config.ts versionCode must be 3');
+  assert.ok(appConfigSrc.includes("'1.0.3'"), 'app.config.ts version must be 1.0.3');
+  assert.ok(appConfigSrc.includes('versionCode: 4'), 'app.config.ts versionCode must be 4');
   assert.ok(
     appConfigSrc.includes('me.bilt.mohsenscout.standalone'),
     'Android package ID must remain unchanged',
   );
+
+  const pkgSrc = await readFile(new URL('../package.json', import.meta.url), 'utf8');
+  assert.ok(pkgSrc.includes('"version": "1.0.3"'), 'package.json version must be 1.0.3');
+
+  const primaryWorkflow = await readFile(
+    new URL('../.github/workflows/android-release-primary.yml', import.meta.url),
+    'utf8',
+  );
+  const fallbackWorkflow = await readFile(
+    new URL('../.github/workflows/android-release.yml', import.meta.url),
+    'utf8',
+  );
+  for (const wf of [primaryWorkflow, fallbackWorkflow]) {
+    assert.ok(wf.includes("versionCode='4'"), 'Workflow must assert versionCode 4');
+    assert.ok(wf.includes("versionName='1.0.3'"), 'Workflow must assert versionName 1.0.3');
+    assert.ok(
+      wf.includes("name='me.bilt.mohsenscout.standalone'"),
+      'Workflow must assert original package ID',
+    );
+    assert.ok(
+      wf.includes('f0907312e5e874dd69c6d142b7160dd2ffac739e332203929776a0feb485f24a'),
+      'Workflow must assert original signing certificate fingerprint',
+    );
+  }
 
   const parserModuleSrc = await readFile(
     new URL(
@@ -1174,5 +1200,289 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   assert.ok(
     parserModuleSrc.includes('Function("cancelParse")'),
     'Native parser module must expose cancelParse API',
+  );
+});
+
+void test('fetchAndParseFeed classifies empty primary feed and succeeds via fallback URL', async () => {
+  const emptyRss = `<?xml version="1.0"?><rss version="2.0"><channel><title>Empty</title></channel></rss>`;
+  const validRss = `<?xml version="1.0"?><rss version="2.0"><channel><item><title>Fallback Story</title><link>https://example.test/fb</link><pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate></item></channel></rss>`;
+  const origFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (input: string | URL | Request) => {
+    calls += 1;
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('primary')) {
+      return new Response(emptyRss, {
+        status: 200,
+        headers: { 'content-type': 'application/rss+xml' },
+      });
+    }
+    return new Response(validRss, {
+      status: 200,
+      headers: { 'content-type': 'application/rss+xml' },
+    });
+  };
+
+  try {
+    const result = await fetchAndParseFeed(
+      {
+        name: 'NASA',
+        site: 'https://example.test/',
+        feed: 'https://example.test/primary.xml',
+        fallbackFeeds: ['https://example.test/fallback.xml'],
+        official: true,
+      },
+      'https://example.test/primary.xml',
+    );
+    assert.equal(calls, 2);
+    assert.equal(result.outcome, 'ok');
+    assert.equal(result.stories.length, 1);
+    assert.equal(result.stories[0].title, 'Fallback Story');
+    assert.equal(result.resolvedUrl, 'https://example.test/fallback.xml');
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+void test('fetchAndParseFeed rejects with EmptyFeedError when all candidates have zero usable stories', async () => {
+  const emptyRss = `<?xml version="1.0"?><rss version="2.0"><channel><title>Empty</title></channel></rss>`;
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(emptyRss, {
+      status: 200,
+      headers: { 'content-type': 'application/rss+xml' },
+    });
+
+  try {
+    await assert.rejects(
+      () =>
+        fetchAndParseFeed(
+          {
+            name: 'NASA',
+            site: 'https://example.test/',
+            feed: 'https://example.test/empty.xml',
+            official: true,
+          },
+          'https://example.test/empty.xml',
+        ),
+      /Empty feed/i,
+    );
+  } finally {
+    globalThis.fetch = origFetch;
+  }
+});
+
+void test('JS parser selects Atom published over earlier updated and falls back on null JSON date_published', () => {
+  const atom = `<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><entry><title>Date Priority</title><link rel="alternate" href="https://example.test/dp#comments"/><updated>2026-12-05T18:00:00Z</updated><published>2026-12-01T08:00:00Z</published></entry></feed>`;
+  const atomStories = parseFeed(atom, nasa);
+  assert.equal(atomStories.length, 1);
+  assert.equal(atomStories[0].date, Date.parse('2026-12-01T08:00:00Z'));
+  assert.equal(atomStories[0].url, 'https://example.test/dp');
+
+  const jsonFeed = JSON.stringify({
+    version: 'https://jsonfeed.org/version/1.1',
+    items: [
+      {
+        id: 'j1',
+        title: 'Null Date Published',
+        url: 'https://example.test/null-dp',
+        date_published: null,
+        date_modified: '2026-12-04T12:00:00Z',
+      },
+    ],
+  });
+  const jsonStories = parseFeed(jsonFeed, nasa);
+  assert.equal(jsonStories.length, 1);
+  assert.equal(jsonStories[0].date, Date.parse('2026-12-04T12:00:00Z'));
+});
+
+void test('rankStories deduplicates canonical URLs with fragments/tracking params and clamps far-future dates', () => {
+  const now = Date.now();
+  const futureDate = now + 7 * DAY;
+  const recentDate = now - 60_000;
+  const ranked = rankStories([
+    {
+      id: 'a',
+      title: 'Future Story',
+      summary: '',
+      body: '',
+      url: 'https://example.test/future',
+      source: 'NASA',
+      publisher: 'NASA',
+      official: true,
+      date: futureDate,
+    },
+    {
+      id: 'b1',
+      title: 'Recent Story',
+      summary: 'Short',
+      body: 'Short',
+      url: 'https://example.test/story?id=42&utm_source=x#top',
+      source: 'NASA',
+      publisher: 'NASA',
+      official: true,
+      date: recentDate,
+    },
+    {
+      id: 'b2',
+      title: 'Recent Story',
+      summary: 'Longer summary',
+      body: 'Much longer body text from the same canonical article.',
+      url: 'https://example.test/story?id=42#bottom',
+      source: 'NASA',
+      publisher: 'NASA',
+      official: true,
+      date: recentDate,
+    },
+  ]);
+
+  assert.equal(ranked.length, 2);
+  assert.equal(ranked[0].title, 'Recent Story');
+  assert.ok(ranked[0].body.includes('Much longer body'));
+  assert.equal(ranked[1].title, 'Future Story');
+});
+
+void test('searchVideos preserves primary search.list results when videos.list detail enrichment fails', async () => {
+  clearVideoCache();
+  const origFetch = globalThis.fetch;
+  globalThis.fetch = async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.includes('/search?')) {
+      return new Response(
+        JSON.stringify({
+          nextPageToken: 'NEXT_PAGE_1',
+          items: [
+            {
+              id: { videoId: 'dQw4w9WgXcQ' },
+              snippet: {
+                title: 'Artemis Launch Live',
+                description: 'Official NASA coverage.',
+                channelTitle: 'NASA',
+                publishedAt: '2026-12-01T10:00:00Z',
+                thumbnails: { high: { url: 'https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg' } },
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    }
+    return new Response(JSON.stringify({ error: { message: 'Temporary backend error' } }), {
+      status: 500,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+
+  try {
+    const page = await searchVideos('artemis', defaultOptions, 'AIzaSyTestKey1234567890');
+    assert.equal(page.items.length, 1);
+    assert.equal(page.items[0].id, 'dQw4w9WgXcQ');
+    assert.equal(page.items[0].title, 'Artemis Launch Live');
+    assert.equal(page.partiallyEnriched, true);
+    assert.ok(page.enrichmentWarning && page.enrichmentWarning.length > 0);
+    assert.equal(page.next, 'NEXT_PAGE_1');
+    assert.equal(page.quotaBuckets?.searchRequests, 1);
+  } finally {
+    globalThis.fetch = origFetch;
+    clearVideoCache();
+  }
+});
+
+void test('todayKey uses America/Los_Angeles calendar date and briefing excludes undated/future stories from 24h count', () => {
+  // 2026-12-05T03:30:00Z is 2026-12-04 19:30 PST in America/Los_Angeles
+  const utcEarlyMorning = Date.parse('2026-12-05T03:30:00Z');
+  assert.equal(todayKey(utcEarlyMorning), '2026-12-04');
+
+  const now = Date.now();
+  const briefing = buildDailyBriefing(
+    [
+      {
+        id: 'undated',
+        title: 'Undated Mission Note',
+        summary: '',
+        body: '',
+        url: 'https://example.test/u',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        date: 0,
+      },
+      {
+        id: 'future',
+        title: 'Future Dated Note',
+        summary: '',
+        body: '',
+        url: 'https://example.test/f',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        date: now + 3 * DAY,
+      },
+      {
+        id: 'recent',
+        title: 'Fresh Orbital Update',
+        summary: '',
+        body: '',
+        url: 'https://example.test/r',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        date: now - 2 * 3600 * 1000,
+      },
+    ],
+    [],
+    now,
+  );
+
+  assert.equal(briefing.recentCount, 1);
+  assert.equal(briefing.undatedCount, 1);
+
+  // Future-dated video must not inflate view velocity
+  const futureVelocity = computeViewVelocity(
+    {
+      id: 'future-vid',
+      title: 'Future Launch',
+      description: '',
+      channel: 'NASA',
+      date: new Date(now + 2 * DAY).toISOString(),
+      stats: [{ label: 'Views', count: '100000' }],
+    },
+    now,
+  );
+  assert.equal(futureVelocity, null);
+});
+
+void test('splitUtf8ByBytes respects UTF-8 byte limits for Persian text and surrogate pairs', () => {
+  const persian =
+    'گزارش جدید ناسا درباره مأموریت آرتمیس و بررسی دقیق تلسکوپ فضایی جیمز وب در مدار خورشیدی 🚀🌌 '.repeat(
+      12,
+    );
+  const chunks = splitUtf8ByBytes(persian, 420);
+  assert.ok(chunks.length > 1, 'Long Persian text should be split into multiple UTF-8 chunks');
+  for (const chunk of chunks) {
+    const byteLen = Buffer.byteLength(chunk, 'utf8');
+    assert.ok(byteLen <= 420, `Chunk exceeded 420 UTF-8 bytes: ${byteLen}`);
+    // Ensure no unpaired UTF-16 surrogates
+    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(chunk));
+  }
+});
+
+void test('Android translation repair is non-destructive and root layout handles declareCategories errors', async () => {
+  const translationKt = await readFile(
+    new URL(
+      '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutTranslationModule.kt',
+      import.meta.url,
+    ),
+    'utf8',
+  );
+  assert.ok(
+    translationKt.includes('verifyEnglishPersianModel'),
+    'Kotlin translation module must verify model non-destructively during repair',
+  );
+
+  const rootLayout = await readFile(new URL('../app/_layout.tsx', import.meta.url), 'utf8');
+  assert.ok(
+    rootLayout.includes('declareCategories') && rootLayout.includes('.catch('),
+    'Root layout must catch declareCategories rejections',
   );
 });

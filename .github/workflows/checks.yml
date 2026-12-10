@@ -27,4 +27,25 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
-      - run: node scripts/check-feeds.mjs
+          cache: npm
+      - run: npm ci
+      - name: Check all configured news feeds
+        id: feeds
+        shell: bash
+        run: |
+          set +e
+          npx tsx scripts/check-feeds.mjs | tee "$RUNNER_TEMP/feed-health.log"
+          status=${PIPESTATUS[0]}
+          {
+            echo "### Feed Health Check"
+            if [[ "$status" -ne 0 ]]; then
+              echo "::warning::One or more configured news feeds failed live health checks. Inspect the feed-health log."
+              echo "**Status:** Degraded (exit $status)"
+            else
+              echo "**Status:** Healthy"
+            fi
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/feed-health.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"

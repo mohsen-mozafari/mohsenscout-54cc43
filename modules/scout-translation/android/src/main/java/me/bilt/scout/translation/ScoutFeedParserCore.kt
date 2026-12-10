@@ -57,7 +57,7 @@ class ScoutFeedParserCore(
       RegexOption.IGNORE_CASE,
     )
     private val NON_IMAGE_EXT_RE = Regex("\\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)", RegexOption.IGNORE_CASE)
-    private val TRACKING_PARAM_RE = Regex("^(?:utm_.*|fbclid|gclid|mc_cid|mc_eid)$", RegexOption.IGNORE_CASE)
+    private val TRACKING_PARAM_RE = Regex("^(?:utm_.*|fbclid|gclid|mc_cid|mc_eid|ref_src|ref_url|yclid|igshid)$", RegexOption.IGNORE_CASE)
     private val SCRIPT_STYLE_RE = Regex("<(script|style)\\b[^>]*>[\\s\\S]*?</\\1\\s*>", RegexOption.IGNORE_CASE)
     private val COMMENT_RE = Regex("<!--[\\s\\S]*?-->")
     private val BLOCK_BREAK_RE = Regex("</(p|li|div|blockquote|h[1-6]|section|article|tr)\\s*>|<br\\b[^>]*>", RegexOption.IGNORE_CASE)
@@ -302,7 +302,7 @@ class ScoutFeedParserCore(
     var summaryRaw = ""
     var mediaDescRaw = ""
     var bodyRaw = ""
-    var pubDateRaw = ""
+    val pubDateCandidates = LinkedHashMap<Int, String>()
     var guidRaw = ""
     var idRaw = ""
     var ytVideoId = ""
@@ -448,9 +448,26 @@ class ScoutFeedParserCore(
           }
           local == "pubdate" || local == "published" || local == "updated" ||
             qName == "dc:date" || qName == "dcterms:created" || qName == "dcterms:modified" ||
+            qName == "a10:updated" ||
             local == "date" || local == "modified" || local == "issued" || local == "created" -> {
             val text = readElementTextSafe(parser)
-            if (text.isNotEmpty() && pubDateRaw.isEmpty()) pubDateRaw = text
+            if (text.isNotEmpty()) {
+              val priority = when {
+                local == "pubdate" -> 1
+                local == "published" -> 2
+                qName == "dc:date" -> 3
+                qName == "dcterms:created" -> 4
+                local == "issued" -> 5
+                local == "created" -> 6
+                local == "date" -> 7
+                local == "updated" || qName == "a10:updated" -> 8
+                qName == "dcterms:modified" -> 9
+                else -> 10
+              }
+              if (!pubDateCandidates.containsKey(priority)) {
+                pubDateCandidates[priority] = text
+              }
+            }
           }
           else -> {
             skipCurrentElement(parser)
@@ -489,7 +506,11 @@ class ScoutFeedParserCore(
     val primaryImage = rankedImages.firstOrNull()
     val alternatives = if (rankedImages.size > 1) rankedImages.drop(1) else null
     val credit = credits.map { plain(decodeField(it)) }.firstOrNull { it.isNotEmpty() }
-    val dateMs = parseFeedDate(pubDateRaw)
+    val dateMs = pubDateCandidates.entries
+      .sortedBy { it.key }
+      .asSequence()
+      .mapNotNull { parseFeedDate(it.value) }
+      .firstOrNull()
 
     return buildStoryMap(
       url = url,
@@ -735,26 +756,37 @@ class ScoutFeedParserCore(
       val primaryImage = ranked.firstOrNull()
       val alternatives = if (ranked.size > 1) ranked.drop(1) else null
 
-      val rawGmt = entry.optString("date_gmt", entry.optString("modified_gmt", "")).trim()
+      fun optDateField(key: String): Any? {
+        if (!entry.has(key) || entry.isNull(key)) return null
+        val v = entry.opt(key)
+        if (v == null || v === JSONObject.NULL) return null
+        if (v is String && v.isBlank()) return null
+        return v
+      }
+      val rawGmt = (optDateField("date_gmt") as? String ?: optDateField("modified_gmt") as? String ?: "").trim()
       val gmtDate = if (rawGmt.isNotEmpty()) {
         if (Regex("[zZ]|[+-]\\d{2}:?\\d{2}$").containsMatchIn(rawGmt)) rawGmt else "${rawGmt}Z"
       } else ""
-      val dateVal: Any? = entry.opt("date_published")
-        ?: entry.opt("published_at")
-        ?: entry.opt("published")
-        ?: entry.opt("pubDate")
-        ?: (if (gmtDate.isNotEmpty()) gmtDate else null)
-        ?: entry.opt("date")
-        ?: entry.opt("date_modified")
-        ?: entry.opt("updated_at")
-        ?: entry.opt("updated")
-        ?: entry.opt("modified")
-        ?: entry.opt("created_at")
-      val dateMs = when (dateVal) {
-        is Number -> parseFeedDateEpoch(dateVal.toLong())
-        is String -> parseFeedDate(dateVal)
-        else -> null
-      }
+      val jsonDateCandidates: List<Any?> = listOf(
+        optDateField("date_published"),
+        optDateField("published_at"),
+        optDateField("published"),
+        optDateField("pubDate"),
+        if (gmtDate.isNotEmpty()) gmtDate else null,
+        optDateField("date"),
+        optDateField("date_modified"),
+        optDateField("updated_at"),
+        optDateField("updated"),
+        optDateField("modified"),
+        optDateField("created_at"),
+      )
+      val dateMs = jsonDateCandidates.asSequence().mapNotNull { v ->
+        when (v) {
+          is Number -> parseFeedDateEpoch(v.toLong())
+          is String -> parseFeedDate(v)
+          else -> null
+        }
+      }.firstOrNull()
 
       val creditRaw = entry.optString("credit", "").ifEmpty {
         entry.optJSONObject("author")?.optString("name", "") ?: ""
@@ -1032,21 +1064,25 @@ class ScoutFeedParserCore(
       if (host.isNullOrBlank()) return null
       if (!resolved.userInfo.isNullOrEmpty()) return null
 
-      if (!clean || resolved.rawQuery.isNullOrEmpty()) {
+      if (!clean) {
         return resolved.toASCIIString()
       }
 
-      val kept = resolved.rawQuery.split('&').filter { pair ->
-        val key = pair.substringBefore('=').replace('+', ' ')
-        !TRACKING_PARAM_RE.matches(key)
+      val newQuery = if (resolved.rawQuery.isNullOrEmpty()) {
+        null
+      } else {
+        val kept = resolved.rawQuery.split('&').filter { pair ->
+          val key = pair.substringBefore('=').replace('+', ' ')
+          !TRACKING_PARAM_RE.matches(key)
+        }
+        if (kept.isEmpty()) null else kept.joinToString("&")
       }
-      val newQuery = if (kept.isEmpty()) null else kept.joinToString("&")
       val rebuilt = URI(
         resolved.scheme,
         resolved.rawAuthority,
         resolved.rawPath,
         newQuery,
-        resolved.rawFragment,
+        null,
       )
       rebuilt.toASCIIString()
     } catch (_: Exception) {

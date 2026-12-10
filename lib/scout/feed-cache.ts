@@ -1,13 +1,22 @@
-import { compareStories, type Story } from './feed';
+import { canonicalStoryUrl, compareStories, type Story } from './feed';
+import type { FeedOutcomeKind } from './network';
 
 export const MAX_STORIES_PER_DESK = 350;
+
+export type SourceHealthStatus = 'ok' | 'stale' | 'degraded' | 'unavailable' | 'reference';
 
 export type Snapshot = {
   stories: Story[];
   updated?: number;
+  lastAttempt?: number;
   problem?: string;
   latencyMs?: number;
   resolvedUrl?: string;
+  outcome?: FeedOutcomeKind;
+  httpStatus?: number;
+  entriesParsed?: number;
+  relevantCount?: number;
+  healthStatus?: SourceHealthStatus;
 };
 
 export function retainDeskCache(
@@ -25,14 +34,17 @@ export function retainDeskCache(
     for (const story of snapshot.stories) bucket.push({ source, story });
   }
 
-  const seen = new Set<string>();
+  const seenIds = new Set<string>();
+  const seenCanonicalUrls = new Set<string>();
   const items: Story[] = [];
   for (const bucket of [enabled, inactive]) {
     bucket.sort((a, b) => compareStories(a.story, b.story));
     for (const { source, story } of bucket) {
-      if (seen.size === MAX_STORIES_PER_DESK) break;
-      if (seen.has(story.id)) continue;
-      seen.add(story.id);
+      if (seenIds.size === MAX_STORIES_PER_DESK) break;
+      const canonical = canonicalStoryUrl(story.url);
+      if (seenIds.has(story.id) || seenCanonicalUrls.has(canonical)) continue;
+      seenIds.add(story.id);
+      seenCanonicalUrls.add(canonical);
       snapshots[source].stories.push(story);
       if (bucket === enabled) items.push(story);
     }

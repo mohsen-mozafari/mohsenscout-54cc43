@@ -133,8 +133,6 @@ export default function Library() {
   const ready = useSaved((s) => s.ready);
   const savedError = useSaved((s) => s.error);
   const load = useSaved((s) => s.load);
-  const merge = useSaved((s) => s.merge);
-  const replaceStories = useSaved((s) => s.replace);
 
   const status = useModel((s) => s.status);
   const mode = useModel((s) => s.mode);
@@ -393,22 +391,23 @@ export default function Library() {
       return;
     }
     try {
-      const restoredStories = await importBackup(importDraft.trim(), importMode);
-      if (importMode === 'replace') {
-        await replaceStories(restoredStories);
-      } else if (restoredStories.length) {
-        await merge(restoredStories);
-      }
+      await load();
+      const restoredStories = await importBackup(importDraft.trim(), importMode, useSaved.getState().items);
+      useSaved.getState().syncFromRestored(restoredStories);
       setImportDraft('');
       setShowImport(false);
       refreshStorageReport();
-        setBackupMessage(
+      setBackupMessage(
         importMode === 'replace'
-          ? 'Backup restored (replaced previous data).'
+          ? 'Backup restored atomically (replaced previous data).'
           : 'Backup imported and merged safely.',
       );
-    } catch {
-      setBackupError('Invalid backup JSON. Check the pasted text and try again.');
+    } catch (err) {
+      setBackupError(
+        err instanceof Error
+          ? err.message
+          : 'Could not import backup. Check the pasted text and storage status.',
+      );
     }
   };
 
@@ -435,9 +434,9 @@ export default function Library() {
 
   const syncDailyReminder = async (enabled: boolean, hour: number) => {
     setReminderMessage('');
-    setDailyReminderHour(hour);
-    setDailyReminderEnabled(enabled);
     if (Platform.OS === 'web') {
+      setDailyReminderHour(hour);
+      setDailyReminderEnabled(enabled);
       setReminderMessage(enabled ? 'Reminder saved (fires on mobile devices).' : 'Reminder off.');
       return;
     }
@@ -452,13 +451,21 @@ export default function Library() {
             when: { daily: { hour, minute: 0 } },
           },
         ]);
+        setDailyReminderHour(hour);
+        setDailyReminderEnabled(true);
         setReminderMessage(`Daily briefing scheduled for ${String(hour).padStart(2, '0')}:00.`);
       } else {
         await setLocal('Daily Briefing', []);
+        setDailyReminderHour(hour);
+        setDailyReminderEnabled(false);
         setReminderMessage('Daily reminder turned off.');
       }
-    } catch {
-      setReminderMessage('Could not update notification schedule.');
+    } catch (err) {
+      setReminderMessage(
+        err instanceof Error && err.message
+          ? `Could not update notification schedule: ${err.message}`
+          : 'Could not update notification schedule. Check notification permissions in device settings.',
+      );
     }
   };
 
@@ -1286,7 +1293,7 @@ export default function Library() {
                   expanded={openSetting === 'storage'}
                   onToggle={() => toggleSetting('storage')}
                 >
-                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.2'}</Text>
+                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.3'}</Text>
                   <Text style={ui.small}>
                     Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                     {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}

@@ -89,6 +89,7 @@ export function ArticleReaderModal({
   const hasNoteOrQuotes = Boolean(annotation?.note?.trim() || savedQuotes.length > 0);
 
   const requestIdRef = useRef(0);
+  const articleAbortRef = useRef<AbortController | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -141,16 +142,22 @@ export function ArticleReaderModal({
 
   const loadArticle = useCallback(
     async (force = false) => {
+      articleAbortRef.current?.abort();
+      const controller = new AbortController();
+      articleAbortRef.current = controller;
       const reqId = ++requestIdRef.current;
       setLoading(true);
       setError('');
       try {
-        const result = await fetchFullArticle(story, force);
-        if (requestIdRef.current !== reqId) return;
+        const result = await fetchFullArticle(story, {
+          forceRefresh: force,
+          signal: controller.signal,
+        });
+        if (requestIdRef.current !== reqId || controller.signal.aborted) return;
         setParagraphs(result.paragraphs);
         setLoadedStoryId(story.id);
       } catch (err) {
-        if (requestIdRef.current !== reqId) return;
+        if (requestIdRef.current !== reqId || controller.signal.aborted) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         setParagraphs(fallback);
         setLoadedStoryId(story.id);
@@ -169,19 +176,28 @@ export function ArticleReaderModal({
   );
 
   useEffect(() => {
-    if (!visible) return undefined;
+    if (!visible) {
+      articleAbortRef.current?.abort();
+      return undefined;
+    }
+    articleAbortRef.current?.abort();
+    const controller = new AbortController();
+    articleAbortRef.current = controller;
     const reqId = ++requestIdRef.current;
     let active = true;
     void (async () => {
       try {
-        const result = await fetchFullArticle(story, false);
-        if (!active || requestIdRef.current !== reqId) return;
+        const result = await fetchFullArticle(story, {
+          forceRefresh: false,
+          signal: controller.signal,
+        });
+        if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
         setError('');
         setScrollProgress(0);
         setParagraphs(result.paragraphs);
         setLoadedStoryId(story.id);
       } catch (err) {
-        if (!active || requestIdRef.current !== reqId) return;
+        if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         setScrollProgress(0);
         setParagraphs(fallback);
@@ -199,6 +215,7 @@ export function ArticleReaderModal({
     })();
     return () => {
       active = false;
+      controller.abort();
       requestIdRef.current += 1;
     };
   }, [visible, story]);

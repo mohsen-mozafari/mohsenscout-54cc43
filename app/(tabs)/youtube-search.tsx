@@ -83,6 +83,7 @@ export default function YouTubeSearchScreen() {
   const [searching, setSearching] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState('');
+  const [enrichmentWarning, setEnrichmentWarning] = useState('');
   const [searchedOnce, setSearchedOnce] = useState(() => (lastSearch?.items.length ?? 0) > 0);
   const [playing, setPlaying] = useState<Video | null>(null);
   const [hydratedFrom, setHydratedFrom] = useState<number | null>(() => lastSearch?.savedAt ?? null);
@@ -90,6 +91,14 @@ export default function YouTubeSearchScreen() {
   const [listReady, setListReady] = useState(() => (lastSearch?.items.length ?? 0) === 0);
 
   const searchAbortRef = useRef<AbortController | null>(null);
+  const requestGenRef = useRef(0);
+  const activeSearchSigRef = useRef<string>(
+    lastSearch ? JSON.stringify([lastSearch.query.trim().toLowerCase(), lastSearch.options]) : '',
+  );
+  const itemsRef = useRef<Video[]>(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
 
   // Hydrate saved search asynchronously if it arrives after initial mount.
   useEffect(() => {
@@ -164,6 +173,11 @@ export default function YouTubeSearchScreen() {
     ) => {
       const cleanQuery = nextQuery.trim();
       if (!cleanQuery) return;
+      const searchSig = JSON.stringify([cleanQuery.toLowerCase(), nextOpts]);
+      // Prevent stale page tokens from being used with a changed query or filter set.
+      const effectiveToken = pageToken && activeSearchSigRef.current === searchSig ? pageToken : undefined;
+      if (effectiveToken && (loadingMore || searching)) return;
+
       const activeKey = (keyOverride ?? (await getKey())).trim();
       if (!activeKey) {
         setShowKeyEditor(true);
@@ -174,65 +188,79 @@ export default function YouTubeSearchScreen() {
       searchAbortRef.current?.abort();
       const controller = new AbortController();
       searchAbortRef.current = controller;
+      const gen = ++requestGenRef.current;
 
       setError('');
-      if (pageToken) setLoadingMore(true);
-      else setSearching(true);
+      if (!effectiveToken) {
+        setEnrichmentWarning('');
+        setNextPage(undefined);
+        setLoadingMore(false);
+        setSearching(true);
+      } else {
+        setLoadingMore(true);
+      }
 
       try {
         const res = await searchVideos(
           cleanQuery,
           nextOpts,
           activeKey,
-          pageToken,
+          effectiveToken,
           controller.signal,
+          Date.now(),
+          (units, buckets) => {
+            if (units > 0) recordQuotaUsage(units, buckets);
+          },
         );
 
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || gen !== requestGenRef.current) return;
 
         markConnection('Connected');
-        recordQuotaUsage(res.quotaCost ?? 101);
+        setEnrichmentWarning(res.partiallyEnriched ? (res.enrichmentWarning ?? '') : '');
+        activeSearchSigRef.current = searchSig;
 
-        let merged: Video[] = [];
-        setItems((prev) => {
-          if (!pageToken) {
-            merged = res.items;
-            return res.items;
-          }
+        let merged: Video[];
+        if (!effectiveToken) {
+          merged = res.items;
+        } else {
+          const prev = itemsRef.current;
           const seen = new Set(prev.map((v) => v.id));
           merged = [...prev, ...res.items.filter((v) => !seen.has(v.id))];
-          return merged;
-        });
+        }
+        setItems(merged);
         setNextPage(res.next);
         setSearchedOnce(true);
 
-        if (!pageToken) {
+        if (!effectiveToken) {
           pushSearchHistory(cleanQuery);
-          setLastSearch({
-            query: cleanQuery,
-            options: nextOpts,
-            items: res.items.slice(0, 50),
-            next: res.next,
-            savedAt: Date.now(),
-          });
         }
+        // Persist the complete paginated session (capped at 150 items) so reload preserves pages.
+        setLastSearch({
+          query: cleanQuery,
+          options: nextOpts,
+          items: merged.slice(0, 150),
+          next: res.next,
+          savedAt: Date.now(),
+        });
       } catch (err) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || gen !== requestGenRef.current) return;
         if (invalidKey(err)) markConnection('Invalid');
         setError(apiProblem(err));
       } finally {
-        if (!controller.signal.aborted) {
+        if (gen === requestGenRef.current) {
           setSearching(false);
           setLoadingMore(false);
         }
       }
     },
     [
+      loadingMore,
       markConnection,
       options,
       pushSearchHistory,
       query,
       recordQuotaUsage,
+      searching,
       setLastSearch,
     ],
   );
@@ -248,6 +276,10 @@ export default function YouTubeSearchScreen() {
   }, [keyInput, options, query, replaceKey, runSearch]);
 
   const handleClearKey = useCallback(async () => {
+    searchAbortRef.current?.abort();
+    requestGenRef.current += 1;
+    setSearching(false);
+    setLoadingMore(false);
     await removeKey();
     setKeyInput('');
     setShowKeyEditor(true);
@@ -303,8 +335,9 @@ export default function YouTubeSearchScreen() {
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
   const handleClosePlayer = useCallback(() => setPlaying(null), []);
   const handleLoadMore = useCallback(() => {
+    if (!nextPage || loadingMore || searching) return;
     void runSearch(query, options, nextPage);
-  }, [nextPage, options, query, runSearch]);
+  }, [loadingMore, nextPage, options, query, runSearch, searching]);
 
   const searchBarProgress = useSharedValue(0);
   useEffect(() => {
@@ -511,6 +544,7 @@ export default function YouTubeSearchScreen() {
       )}
 
       {!!error && <ErrorText>{error}</ErrorText>}
+      {!!enrichmentWarning && <ErrorText>{enrichmentWarning}</ErrorText>}
 
       {/* Results Summary Strip */}
       {items.length > 0 && (

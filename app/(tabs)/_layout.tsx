@@ -20,14 +20,15 @@ let currentTabIndex = 0;
 
 function createTabSwipeGesture(onDelta: (delta: number) => void) {
   return Gesture.Pan()
-    .activeOffsetX([-42, 42])
-    .failOffsetY([-10, 10])
+    .activeOffsetX([-56, 56])
+    .failOffsetY([-8, 8])
+    .minDistance(32)
     .onEnd((event) => {
       'worklet';
-      if (Math.abs(event.translationY) > Math.abs(event.translationX) * 0.75) return;
-      if (event.translationX <= -56 || event.velocityX <= -520) {
+      if (Math.abs(event.translationY) > Math.abs(event.translationX) * 0.55) return;
+      if (event.translationX <= -72 || event.velocityX <= -650) {
         scheduleOnRN(onDelta, 1);
-      } else if (event.translationX >= 56 || event.velocityX >= 520) {
+      } else if (event.translationX >= 72 || event.velocityX >= 650) {
         scheduleOnRN(onDelta, -1);
       }
     });

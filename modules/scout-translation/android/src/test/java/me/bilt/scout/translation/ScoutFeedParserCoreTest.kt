@@ -177,4 +177,54 @@ class ScoutFeedParserCoreTest {
     val malicious = """<!DOCTYPE html><html><body><h1>Not a feed</h1></body></html>"""
     parser.parseFeed(malicious, spaceSource, 20, AtomicBoolean(false))
   }
+
+  @Test
+  fun selectsAtomPublishedOverEarlierUpdatedTag() {
+    val atom = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <feed xmlns="http://www.w3.org/2005/Atom">
+        <title>Semantic Date Priority</title>
+        <entry>
+          <title>Published Priority Story</title>
+          <link rel="alternate" href="https://example.test/date-priority#comments"/>
+          <updated>2026-12-05T18:00:00Z</updated>
+          <published>2026-12-01T08:00:00Z</published>
+          <summary>Testing semantic priority.</summary>
+        </entry>
+      </feed>
+    """.trimIndent()
+
+    val result = parser.parseFeed(atom, spaceSource, 20, AtomicBoolean(false))
+    assertEquals(1, result.stories.size)
+    val story = result.stories[0]
+    assertEquals("https://example.test/date-priority", story["url"])
+    val expectedEpochMs = 1796112000000.0
+    assertEquals(expectedEpochMs, story["date"] as Double, 1000.0)
+  }
+
+  @Test
+  fun fallsBackToDateModifiedWhenJsonDatePublishedIsNull() {
+    val json = """
+      {
+        "version": "https://jsonfeed.org/version/1.1",
+        "title": "Null Date JSON Feed",
+        "items": [
+          {
+            "id": "j-null",
+            "title": "Null Published Date Story",
+            "url": "https://example.test/null-date",
+            "summary": "Fallback to date_modified.",
+            "date_published": null,
+            "date_modified": "2026-12-04T12:00:00Z"
+          }
+        ]
+      }
+    """.trimIndent()
+
+    val result = parser.parseFeed(json, spaceSource, 20, AtomicBoolean(false))
+    assertEquals("json", result.format)
+    assertEquals(1, result.stories.size)
+    val expectedEpochMs = 1796385600000.0
+    assertEquals(expectedEpochMs, result.stories[0]["date"] as Double, 1000.0)
+  }
 }

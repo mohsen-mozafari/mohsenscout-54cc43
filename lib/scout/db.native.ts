@@ -1,4 +1,5 @@
 import * as SQLite from 'expo-sqlite';
+import { recordStartupDuration } from './perf-metrics';
 import type { Desk } from './sources';
 import {
   DB_SCHEMA_VERSION,
@@ -7,8 +8,10 @@ import {
   type CachedTranslationRow,
   type CrashLogEntry,
   type DbPruneResult,
+  type DbReadResult,
   type DbStorageStats,
   type DeskSnapshotWriteRow,
+  type LibraryRestoreSnapshot,
   type ResearchSectionKey,
   type SavedStoryEntry,
   type StoredSnapshotRow,
@@ -20,8 +23,10 @@ export type {
   CachedTranslationRow,
   CrashLogEntry,
   DbPruneResult,
+  DbReadResult,
   DbStorageStats,
   DeskSnapshotWriteRow,
+  LibraryRestoreSnapshot,
   ResearchSectionKey,
   SavedStoryEntry,
   StoredSnapshotRow,
@@ -103,6 +108,7 @@ async function migrateV1SnapshotsIfNeeded(db: SQLite.SQLiteDatabase): Promise<vo
 async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
     dbPromise = (async () => {
+      const openStart = Date.now();
       const db = await SQLite.openDatabaseAsync(DB_NAME);
       await db.execAsync(`
         PRAGMA journal_mode = WAL;
@@ -186,6 +192,7 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
         CREATE INDEX IF NOT EXISTS idx_crash_logs_created ON crash_logs(created_at DESC);
       `);
       await migrateV1SnapshotsIfNeeded(db);
+      recordStartupDuration('dbOpenMs', Date.now() - openStart);
       return db;
     })().catch((err) => {
       dbPromise = undefined;
@@ -470,16 +477,24 @@ export async function getFeedStorageBytes(): Promise<number> {
 // Saved Stories
 // ---------------------------------------------------------------------------
 
-export async function readSavedStories(): Promise<string[]> {
+export async function readSavedStoriesStrict(): Promise<DbReadResult<string[]>> {
   try {
     const db = await getDb();
     const rows = await db.getAllAsync<{ story_json: string }>(
       'SELECT story_json FROM saved_stories ORDER BY saved_at DESC',
     );
-    return rows.map((r) => r.story_json);
-  } catch {
-    return [];
+    return { ok: true, data: rows.map((r) => r.story_json) };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not read saved stories from SQLite.',
+    };
   }
+}
+
+export async function readSavedStories(): Promise<string[]> {
+  const result = await readSavedStoriesStrict();
+  return result.ok ? result.data : [];
 }
 
 export async function upsertSavedStory(
@@ -543,7 +558,9 @@ function isResearchSectionKey(value: string): value is ResearchSectionKey {
   return RESEARCH_SECTION_KEYS.has(value);
 }
 
-export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+export async function readAllResearchSectionsStrict(): Promise<
+  DbReadResult<Partial<Record<ResearchSectionKey, string>>>
+> {
   try {
     const db = await getDb();
     const rows = await db.getAllAsync<{ section: string; payload_json: string }>(
@@ -555,10 +572,18 @@ export async function readAllResearchSections(): Promise<Partial<Record<Research
         out[row.section] = row.payload_json;
       }
     }
-    return out;
-  } catch {
-    return {};
+    return { ok: true, data: out };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not read research sections from SQLite.',
+    };
   }
+}
+
+export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+  const res = await readAllResearchSectionsStrict();
+  return res.ok ? res.data : {};
 }
 
 export async function writeResearchSections(
@@ -579,6 +604,54 @@ export async function writeResearchSections(
       }
     } finally {
       await stmt.finalizeAsync();
+    }
+  });
+}
+
+/**
+ * Atomic single-transaction restore of both Research sections and Saved Stories.
+ * If any statement fails, SQLite rolls back the entire transaction so the library
+ * is never left in a half-restored state.
+ */
+export async function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
+  const sectionPairs = Object.entries(snapshot.researchSections).filter(
+    (pair): pair is [string, string] => typeof pair[1] === 'string',
+  );
+  const db = await getDb();
+  const now = Date.now();
+  await db.withTransactionAsync(async () => {
+    if (sectionPairs.length > 0) {
+      const sectionStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
+         VALUES (?, ?, ?, ?)`,
+      );
+      try {
+        for (const [section, payload] of sectionPairs) {
+          await sectionStmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
+        }
+      } finally {
+        await sectionStmt.finalizeAsync();
+      }
+    }
+
+    await db.runAsync('DELETE FROM saved_stories');
+    if (snapshot.savedStories.length > 0) {
+      const storyStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
+         VALUES (?, ?, ?, ?)`,
+      );
+      try {
+        for (const entry of snapshot.savedStories) {
+          await storyStmt.executeAsync([
+            entry.id,
+            entry.storyJson,
+            entry.savedAt,
+            utf16ByteSize(entry.storyJson),
+          ]);
+        }
+      } finally {
+        await storyStmt.finalizeAsync();
+      }
     }
   });
 }
@@ -860,24 +933,26 @@ type RawCrashRow = {
 export async function appendCrashLog(entry: CrashLogEntry): Promise<void> {
   try {
     const db = await getDb();
-    await db.runAsync(
-      `INSERT OR REPLACE INTO crash_logs (id, level, category, message, detail, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [
-        entry.id,
-        entry.level,
-        entry.category,
-        entry.message,
-        entry.detail ?? null,
-        entry.createdAt,
-      ],
-    );
-    await db.runAsync(
-      `DELETE FROM crash_logs WHERE id NOT IN (
-         SELECT id FROM crash_logs ORDER BY created_at DESC LIMIT ?
-       )`,
-      [MAX_CRASH_LOGS],
-    );
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO crash_logs (id, level, category, message, detail, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          entry.id,
+          entry.level,
+          entry.category,
+          entry.message,
+          entry.detail ?? null,
+          entry.createdAt,
+        ],
+      );
+      await db.runAsync(
+        `DELETE FROM crash_logs WHERE id NOT IN (
+           SELECT id FROM crash_logs ORDER BY created_at DESC LIMIT ?
+         )`,
+        [MAX_CRASH_LOGS],
+      );
+    });
   } catch {
     // Never throw from crash logging
   }
