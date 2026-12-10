@@ -984,8 +984,18 @@ void test('Android native ScoutFeedParserModule is registered in expo-module.con
     new URL('../modules/scout-translation/expo-module.config.json', import.meta.url),
     'utf8',
   );
-  const config = JSON.parse(configRaw) as { android?: { modules?: string[] } };
-  const modules = config.android?.modules ?? [];
+  const parsedConfig: unknown = JSON.parse(configRaw);
+  const androidCfg =
+    parsedConfig && typeof parsedConfig === 'object' && 'android' in parsedConfig
+      ? parsedConfig.android
+      : undefined;
+  const rawModules =
+    androidCfg && typeof androidCfg === 'object' && 'modules' in androidCfg
+      ? androidCfg.modules
+      : undefined;
+  const modules = Array.isArray(rawModules)
+    ? rawModules.filter((entry): entry is string => typeof entry === 'string')
+    : [];
   assert.ok(modules.includes('me.bilt.scout.translation.ScoutTranslationModule'));
   assert.ok(modules.includes('me.bilt.scout.translation.ScoutFeedParserModule'));
 });

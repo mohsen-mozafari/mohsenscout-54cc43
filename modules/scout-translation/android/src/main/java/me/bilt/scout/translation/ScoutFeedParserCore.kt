@@ -1077,14 +1077,21 @@ class ScoutFeedParserCore(
         }
         if (kept.isEmpty()) null else kept.joinToString("&")
       }
-      val rebuilt = URI(
-        resolved.scheme,
-        resolved.rawAuthority,
-        resolved.rawPath,
-        newQuery,
-        null,
-      )
-      rebuilt.toASCIIString()
+      // Reconstruct from raw components directly so existing percent-escapes (e.g. %2B, %20)
+      // in signed URLs are never double-encoded by the multi-arg URI constructor.
+      val rawAuth = resolved.rawAuthority ?: return null
+      val rawPath = resolved.rawPath ?: ""
+      val rebuiltStr = buildString {
+        append(scheme)
+        append("://")
+        append(rawAuth)
+        append(rawPath)
+        if (!newQuery.isNullOrEmpty()) {
+          append('?')
+          append(newQuery)
+        }
+      }
+      URI(rebuiltStr).toASCIIString()
     } catch (_: Exception) {
       null
     }

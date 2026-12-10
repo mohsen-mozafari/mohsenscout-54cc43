@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, type ComponentRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { StyleSheet } from 'react-native';
 import {
   WebView,
@@ -729,8 +729,29 @@ export const YOUTUBE_MOBILE_UA =
 function isAllowedCinemaNavigation(req: WebViewNavigation, expectedVideoId: string): boolean {
   const url = req.url || '';
   if (!url) return false;
-  if ('isTopFrame' in req && req.isTopFrame === false) return true;
   if (url === 'about:blank') return true;
+  if ('isTopFrame' in req && req.isTopFrame === false) {
+    if (!/^https:\/\//i.test(url)) return false;
+    try {
+      const subHost = new URL(url).hostname.toLowerCase();
+      return (
+        subHost === 'youtube.com' ||
+        subHost.endsWith('.youtube.com') ||
+        subHost === 'youtube-nocookie.com' ||
+        subHost.endsWith('.youtube-nocookie.com') ||
+        subHost === 'google.com' ||
+        subHost.endsWith('.google.com') ||
+        subHost === 'gstatic.com' ||
+        subHost.endsWith('.gstatic.com') ||
+        subHost === 'googlevideo.com' ||
+        subHost.endsWith('.googlevideo.com') ||
+        subHost === 'doubleclick.net' ||
+        subHost.endsWith('.doubleclick.net')
+      );
+    } catch {
+      return false;
+    }
+  }
   if (!/^https?:\/\//i.test(url)) return false;
 
   try {
@@ -808,6 +829,32 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
 }: YouTubeEmbedProps) {
   const webRef = useRef<ComponentRef<typeof WebView>>(null);
   const loadedKeyRef = useRef<string | null>(null);
+  const bridgeReadyRef = useRef(false);
+  const pendingSeekRef = useRef<number | null>(null);
+  const pendingCommandRef = useRef<PlayerCommand | null>(null);
+
+  const flushPendingCommands = useCallback(() => {
+    const web = webRef.current;
+    if (!web) return;
+    if (pendingSeekRef.current !== null) {
+      const sec = pendingSeekRef.current;
+      pendingSeekRef.current = null;
+      web.injectJavaScript(
+        `window.__scoutCmd && window.__scoutCmd({ type: 'seekTo', seconds: ${sec} }); true;`,
+      );
+    }
+    if (pendingCommandRef.current) {
+      const payload = JSON.stringify(pendingCommandRef.current);
+      pendingCommandRef.current = null;
+      web.injectJavaScript(`window.__scoutCmd && window.__scoutCmd(${payload}); true;`);
+    }
+  }, []);
+
+  useEffect(() => {
+    bridgeReadyRef.current = false;
+    pendingSeekRef.current = null;
+    pendingCommandRef.current = null;
+  }, [videoId]);
 
   const callbacksRef = useRef({
     onLoadStart,
@@ -849,6 +896,10 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
   useEffect(() => {
     if (!seekRequest) return;
     const sec = Math.max(0, Math.floor(seekRequest.seconds));
+    if (!bridgeReadyRef.current) {
+      pendingSeekRef.current = sec;
+      return;
+    }
     webRef.current?.injectJavaScript(
       `window.__scoutCmd && window.__scoutCmd({ type: 'seekTo', seconds: ${sec} }); true;`,
     );
@@ -856,6 +907,10 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
 
   useEffect(() => {
     if (!command) return;
+    if (!bridgeReadyRef.current) {
+      pendingCommandRef.current = command;
+      return;
+    }
     const payload = JSON.stringify(command);
     webRef.current?.injectJavaScript(
       `window.__scoutCmd && window.__scoutCmd(${payload}); true;`,
@@ -971,6 +1026,19 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       }}
       onMessage={(event: WebViewMessageEvent) => {
         if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
+        const sourceUrl = event.nativeEvent.url;
+        if (sourceUrl) {
+          try {
+            const parsedUrl = new URL(sourceUrl);
+            const host = parsedUrl.hostname.toLowerCase();
+            const isAllowedHost =
+              parsedUrl.protocol === 'https:' &&
+              (host === 'm.youtube.com' || host === 'www.youtube.com' || host === 'youtube.com');
+            if (!isAllowedHost) return;
+          } catch {
+            return;
+          }
+        }
         try {
           const parsed: unknown = JSON.parse(event.nativeEvent.data);
           if (!parsed || typeof parsed !== 'object') return;
@@ -982,6 +1050,11 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
           const width = 'width' in parsed ? parsed.width : undefined;
           const height = 'height' in parsed ? parsed.height : undefined;
           const cb = callbacksRef.current;
+
+          if (!bridgeReadyRef.current) {
+            bridgeReadyRef.current = true;
+            flushPendingCommands();
+          }
 
           if (type === 'ready') {
             loadedKeyRef.current = videoId;

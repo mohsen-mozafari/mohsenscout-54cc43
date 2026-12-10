@@ -1016,18 +1016,25 @@ export const useSaved = create<SavedStore>((set, get) => ({
         const rows = res.data;
         if (rows.length > 0) {
           const parsed: Story[] = [];
-          let corruptCount = 0;
+          const malformedRows: string[] = [];
           for (const raw of rows) {
             try {
               const candidate: unknown = JSON.parse(raw);
               if (isStory(candidate)) parsed.push(candidate);
-              else corruptCount += 1;
+              else malformedRows.push(raw);
             } catch {
-              corruptCount += 1;
+              malformedRows.push(raw);
             }
           }
-          if (corruptCount > 0) {
-            recordDiagnostic('storage', `Skipped ${corruptCount} malformed saved story row(s)`);
+          if (malformedRows.length > 0) {
+            await AsyncStorage.setItem(
+              SAVED_CORRUPT_PRESERVATION_KEY,
+              JSON.stringify(malformedRows.slice(0, 50)),
+            ).catch(() => undefined);
+            recordDiagnostic(
+              'storage',
+              `Quarantined ${malformedRows.length} malformed saved story row(s)`,
+            );
           }
           const unique = dedupeStories(parsed);
           set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });

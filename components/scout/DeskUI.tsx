@@ -65,6 +65,16 @@ export async function openLink(url: string) {
   }
 }
 
+const YOUTUBE_APP_URI_RE = /^vnd\.youtube:[\w-]{11}$/;
+
+export async function openYouTubeUrl(url: string) {
+  if (YOUTUBE_APP_URI_RE.test(url)) {
+    await Linking.openURL(url);
+    return;
+  }
+  await openLink(url);
+}
+
 export function DeskHeader({
   title,
   right,

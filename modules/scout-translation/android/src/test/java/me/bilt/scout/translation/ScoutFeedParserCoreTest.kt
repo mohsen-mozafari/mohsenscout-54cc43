@@ -227,4 +227,24 @@ class ScoutFeedParserCoreTest {
     val expectedEpochMs = 1796385600000.0
     assertEquals(expectedEpochMs, result.stories[0]["date"] as Double, 1000.0)
   }
+
+  @Test
+  fun preservesPercentEncodedSignedQueryParametersWhenStrippingTrackingParams() {
+    val xml = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0">
+        <channel>
+          <item>
+            <title>Signed URL Story</title>
+            <link>https://example.test/story?sig=Ab%2BC%201&amp;utm_source=rss&amp;fbclid=xyz#top</link>
+            <pubDate>Thu, 03 Dec 2026 10:00:00 GMT</pubDate>
+          </item>
+        </channel>
+      </rss>
+    """.trimIndent()
+
+    val result = parser.parseFeed(xml, spaceSource, 20, AtomicBoolean(false))
+    assertEquals(1, result.stories.size)
+    assertEquals("https://example.test/story?sig=Ab%2BC%201", result.stories[0]["url"])
+  }
 }

@@ -130,11 +130,11 @@ void test('Part 1: manual Backup/Restore feature and restore-only library-barrie
 void test('3.1: useSaved.replace aborts destructive write when hydration failed or error is set', async () => {
   const newsSrc = await readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8');
   assert.ok(
-    newsSrc.includes('if (!postLoad.ready || postLoad.error)'),
+    newsSrc.includes('if (!current.ready || current.error)'),
     'useSaved.replace must verify ready === true and no read error after load()',
   );
   assert.ok(
-    newsSrc.includes('Aborted saved stories replacement: existing saved stories could not be read'),
+    newsSrc.includes('Saved stories replace aborted: storage unreadable'),
   );
 });
 
@@ -149,8 +149,7 @@ void test('3.2: ResearchStore pre-hydration journal records explicit desired mem
     'setSourceEnabled',
     'setSavedVideo',
     'setStoryQuote',
-    'setProjectStoryMember',
-    'setProjectVideoMember',
+    'setProjectMembership',
   ]) {
     assert.ok(researchSrc.includes(`case '${op}':`), `Journal must replay explicit op ${op}`);
   }
@@ -419,16 +418,16 @@ void test('3.6 & 3.7: DB schema v3 persists Snapshot health fields, quarantines 
 
   assert.ok(dbWebSrc.includes('export async function readDeskSnapshotsStrict'));
   assert.ok(dbWebSrc.includes('export async function getMetaValueStrict'));
-  assert.ok(dbWebSrc.includes('export async function getDbStatsStrict'));
-  assert.ok(dbWebSrc.includes('quarantine:desk:'));
+  assert.ok(dbWebSrc.includes('export async function getDbStorageStatsStrict'));
+  assert.ok(dbWebSrc.includes('quarantine:feeds:'));
   assert.ok(dbNativeSrc.includes('export async function readDeskSnapshotsStrict'));
   assert.ok(dbNativeSrc.includes('export async function getMetaValueStrict'));
-  assert.ok(dbNativeSrc.includes('export async function getDbStatsStrict'));
+  assert.ok(dbNativeSrc.includes('export async function getDbStorageStatsStrict'));
   assert.ok(dbNativeSrc.includes('CREATE TABLE IF NOT EXISTS migration_quarantine'));
   assert.ok(dbNativeSrc.includes('PRAGMA table_info(feed_sources)'));
   assert.ok(newsSrc.includes('readDeskSnapshotsStrict(desk)'));
   assert.ok(savePhotoSrc.includes('getMetaValueStrict(SAVED_PHOTOS_META_KEY)'));
-  assert.ok(savePhotoSrc.includes('if (!metaResult.ok)'));
+  assert.ok(savePhotoSrc.includes('if (!res.ok)'));
 });
 
 // ---------------------------------------------------------------------------

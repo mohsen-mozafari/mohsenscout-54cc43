@@ -322,6 +322,9 @@ export async function fetchFullArticle(
     if (current && current.generation === generation) {
       inFlightArticles.delete(story.id);
     }
+    if (storyGeneration.get(story.id) === generation) {
+      storyGeneration.delete(story.id);
+    }
   });
 
   const entry: InFlightEntry = {

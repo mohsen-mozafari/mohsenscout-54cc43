@@ -52,7 +52,7 @@ import {
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
-import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorText, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
@@ -620,7 +620,7 @@ function VideoPlayerSheet({
 
   const handleOpenExternal = useCallback(() => {
     setLinkError('');
-    void launchYouTube(video.id, openLink, Platform.OS !== 'web').catch((err: unknown) => {
+    void launchYouTube(video.id, openYouTubeUrl, Platform.OS !== 'web').catch((err: unknown) => {
       setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
     });
   }, [video.id]);

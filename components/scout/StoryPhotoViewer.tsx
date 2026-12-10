@@ -175,12 +175,18 @@ function StoryPhotoViewerInner({
 
   const handleSave = async () => {
     if (!displayed || isSaving || isSaved) return;
-    setSavingUri(uri);
+    const targetUri = uri;
+    setSavingUri(targetUri);
     setProgress(null);
     setSaveError('');
     try {
-      await savePhoto(displayed, setProgress);
-      setSavedUris((prev) => ({ ...prev, [uri]: true }));
+      await savePhoto(displayed, (value) => {
+        setSavingUri((current) => {
+          if (current === targetUri) setProgress(value);
+          return current;
+        });
+      });
+      setSavedUris((prev) => ({ ...prev, [targetUri]: true }));
     } catch (error) {
       setSaveError(
         error instanceof Error && error.message.startsWith('Allow photo saving')
@@ -188,7 +194,7 @@ function StoryPhotoViewerInner({
           : 'Could not save the photo. Try again.',
       );
     } finally {
-      setSavingUri(null);
+      setSavingUri((current) => (current === targetUri ? null : current));
     }
   };
 

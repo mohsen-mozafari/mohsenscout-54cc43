@@ -618,7 +618,12 @@ export function ArticleReaderModal({
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Open original article on web"
-                  onPress={() => void openLink(story.url)}
+                  onPress={() => {
+                    setError('');
+                    void openLink(story.url).catch((err: unknown) => {
+                      setError(err instanceof Error ? err.message : 'Could not open this link.');
+                    });
+                  }}
                   style={[styles.dockIconBtn, styles.dockIconBtnBlue]}
                 >
                   <ArrowUpRight size={14.5} color={ink.blue} strokeWidth={2} />

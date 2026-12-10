@@ -15,7 +15,7 @@ import {
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorText, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
@@ -179,7 +179,7 @@ export const VideoCard = memo(function VideoCard({
 
   const handleOpenExternal = useCallback(() => {
     setLinkError('');
-    void launchYouTube(video.id, openLink, Platform.OS !== 'web').catch((err: unknown) => {
+    void launchYouTube(video.id, openYouTubeUrl, Platform.OS !== 'web').catch((err: unknown) => {
       setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
     });
   }, [video.id]);

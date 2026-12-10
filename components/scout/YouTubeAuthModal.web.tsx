@@ -1,8 +1,9 @@
+import { useState } from 'react';
 import { Button } from 'heroui-native';
 import { ExternalLink, X } from 'lucide-react-native';
 import { Linking, Modal, StyleSheet, Text, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
-import { Action, ui } from './DeskUI';
+import { Action, ErrorText, ui } from './DeskUI';
 
 export function YouTubeAuthModal({
   visible,
@@ -14,6 +15,8 @@ export function YouTubeAuthModal({
   onSignedIn?: () => void;
   onSignedOut?: () => void;
 }) {
+  const [error, setError] = useState('');
+
   if (!visible) return null;
 
   return (
@@ -36,14 +39,17 @@ export function YouTubeAuthModal({
             In the Android app, YouTube Sign-In runs inside the app WebView. On web, sign in on
             youtube.com in your browser.
           </Text>
+          {error ? <ErrorText>{error}</ErrorText> : null}
           <View style={ui.wrap}>
             <Action
               title="Open YouTube"
               primary
               icon={<ExternalLink size={14} color={ink.black} strokeWidth={1.85} />}
               onPress={() => {
-                void Linking.openURL('https://www.youtube.com/');
-                onClose();
+                setError('');
+                void Linking.openURL('https://www.youtube.com/')
+                  .then(() => onClose())
+                  .catch(() => setError('Could not open YouTube in your browser.'));
               }}
             />
             <Action title="Close" onPress={onClose} />

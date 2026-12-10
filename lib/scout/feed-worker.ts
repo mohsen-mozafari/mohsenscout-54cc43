@@ -268,6 +268,10 @@ self.onmessage = function (event) {
   if (!msg) return;
   if (msg.type === 'cancel') {
     cancelledIds.add(msg.id);
+    if (cancelledIds.size > 200) {
+      const oldest = cancelledIds.values().next().value;
+      if (oldest !== undefined) cancelledIds.delete(oldest);
+    }
     return;
   }
   const { id, raw, source, maxEntries } = msg;
@@ -409,17 +413,28 @@ export async function parseFeedOffThread(
         reject(err);
       },
     });
-    worker.postMessage({
-      type: 'parse',
-      id,
-      raw,
-      source: {
-        name: source.name,
-        site: source.site,
-        official: source.official,
-        relevance: Boolean(source.relevance),
-      },
-      maxEntries,
-    });
+    try {
+      worker.postMessage({
+        type: 'parse',
+        id,
+        raw,
+        source: {
+          name: source.name,
+          site: source.site,
+          official: source.official,
+          relevance: Boolean(source.relevance),
+        },
+        maxEntries,
+      });
+    } catch (err) {
+      const req = pendingRequests.get(id);
+      if (req) {
+        pendingRequests.delete(id);
+        req.reject(err);
+      } else {
+        signal?.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    }
   });
 }
