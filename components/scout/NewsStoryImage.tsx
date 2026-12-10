@@ -1,7 +1,6 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Image } from 'expo-image';
-import { LinearGradient } from 'expo-linear-gradient';
-import { PressableFeedback, Spinner } from 'heroui-native';
+import { PressableFeedback, Skeleton } from 'heroui-native';
 import { ImageOff } from 'lucide-react-native';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
@@ -26,19 +25,21 @@ export const NewsStoryImage = memo(function NewsStoryImage({
   uri,
   alternatives,
   featured,
+  compact = false,
 }: {
   uri?: string;
   alternatives?: string[];
   featured: boolean;
+  compact?: boolean;
 }) {
   const originals = useMemo(() => {
     return [...new Set([uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])))];
   }, [uri, alternatives]);
   if (!originals.length) return null;
-  return <Photo key={originals.join('\n')} originals={originals} featured={featured} />;
+  return <Photo key={originals.join('\n')} originals={originals} featured={featured} compact={compact} />;
 });
 
-function Photo({ originals, featured }: { originals: string[]; featured: boolean }) {
+function Photo({ originals, featured, compact }: { originals: string[]; featured: boolean; compact: boolean }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ index: number; loaded?: LoadedPhoto }>({ index: 0 });
   const [viewerOpen, setViewerOpen] = useState(false);
@@ -50,8 +51,8 @@ function Photo({ originals, featured }: { originals: string[]; featured: boolean
   });
   const { index, loaded } = state;
   const uri = candidates[index];
-  const height = featured ? 264 : 214;
-  const contentPosition = featured ? ({ top: '47%', left: '50%' } as const) : 'center';
+  const height = compact ? 84 : featured ? 248 : 204;
+  const contentPosition = featured && !compact ? ({ top: '47%', left: '50%' } as const) : 'center';
 
   useEffect(() => {
     if (loaded) return undefined;
@@ -78,6 +79,13 @@ function Photo({ originals, featured }: { originals: string[]; featured: boolean
   }, [key, loaded]);
 
   if (!uri) {
+    if (compact) {
+      return (
+        <View style={styles.compactPlaceholder}>
+          <ImageOff size={16} color={ink.quiet} strokeWidth={1.8} />
+        </View>
+      );
+    }
     return (
       <View style={[styles.placeholder, { height }]}>
         <ImageOff size={22} color={ink.quiet} strokeWidth={1.8} />
@@ -114,7 +122,7 @@ function Photo({ originals, featured }: { originals: string[]; featured: boolean
         accessibilityLabel="Open news photo"
         isDisabled={!loaded}
         onPress={() => setViewerOpen(true)}
-        style={[styles.preview, { height }]}
+        style={[compact ? styles.compactPreview : styles.preview, !compact && { height }]}
       >
         <Image
           key={`${attempt}:${index}`}
@@ -148,13 +156,7 @@ function Photo({ originals, featured }: { originals: string[]; featured: boolean
         />
         {!loaded && (
           <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
-            <LinearGradient
-              colors={[ink.raised, ink.panel]}
-              start={{ x: 0, y: 0 }}
-              end={{ x: 1, y: 1 }}
-              style={StyleSheet.absoluteFill}
-            />
-            <Spinner size="sm" color={ink.accent} />
+            <Skeleton className="h-full w-full rounded-none" />
           </View>
         )}
       </PressableFeedback>
@@ -165,8 +167,27 @@ function Photo({ originals, featured }: { originals: string[]; featured: boolean
 
 const styles = StyleSheet.create({
   preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.raised },
+  compactPreview: {
+    width: 84,
+    height: 84,
+    borderRadius: 13,
+    overflow: 'hidden',
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  compactPlaceholder: {
+    width: 84,
+    height: 84,
+    borderRadius: 13,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   image: { width: '100%', height: '100%' },
-  loading: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  loading: { ...StyleSheet.absoluteFill, overflow: 'hidden' },
   placeholder: {
     backgroundColor: ink.raised,
     alignItems: 'center',

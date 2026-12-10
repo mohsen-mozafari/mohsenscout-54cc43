@@ -18,6 +18,7 @@ import {
   Share2,
   SlidersHorizontal,
   Sparkles,
+  StickyNote,
   Trash2,
   Upload,
 } from 'lucide-react-native';
@@ -54,6 +55,7 @@ import {
 } from '@/components/scout/DeskUI';
 import { AccordionCard } from '@/components/scout/library/AccordionCard';
 import { DiagnosticsCard } from '@/components/scout/library/DiagnosticsCard';
+import { NotesHub } from '@/components/scout/library/NotesHub';
 import { NewsCard } from '@/components/scout/NewsCard';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { VideoCard } from '@/components/scout/VideoCard';
@@ -89,7 +91,7 @@ type LibraryEntry =
   | { kind: 'story'; key: string; story: Story }
   | { kind: 'video'; key: string; video: Video };
 
-type SectionView = 'saved' | 'projects' | 'settings';
+type SectionView = 'saved' | 'notes' | 'projects' | 'settings';
 type FilterTab = 'all' | 'stories' | 'videos';
 type SettingsPanelKey =
   | 'translation'
@@ -489,6 +491,16 @@ export default function Library() {
   };
 
   const totalSaved = items.length + savedVideos.length;
+  const totalNotes = useMemo(() => {
+    const keys = new Set<string>();
+    for (const [k, ann] of Object.entries(annotations)) {
+      if (ann.note?.trim() || (ann.quotes && ann.quotes.length > 0)) keys.add(k);
+    }
+    for (const [videoId, ts] of Object.entries(timestampNotes)) {
+      if (ts && ts.length > 0) keys.add(`video:${videoId}`);
+    }
+    return keys.size;
+  }, [annotations, timestampNotes]);
   const hasSavedAnything = totalSaved > 0;
   const isFiltered = Boolean(libQuery.trim() || libTab !== 'all' || tagFilter || projectFilter);
   const hasSecondaryFilters = Boolean(tagFilter || projectFilter);
@@ -527,11 +539,12 @@ export default function Library() {
         </View>
       </View>
 
-      {/* Clean 3-way Segmented Switcher */}
+      {/* Clean 4-way Segmented Switcher */}
       <View style={styles.segmentBar}>
         {(
           [
             { key: 'saved', label: 'Saved', count: totalSaved, Icon: Bookmark },
+            { key: 'notes', label: 'Notes', count: totalNotes, Icon: StickyNote },
             { key: 'projects', label: 'Projects', count: projects.length, Icon: FolderKanban },
             { key: 'settings', label: 'Settings', count: null, Icon: SlidersHorizontal },
           ] as const
@@ -800,6 +813,20 @@ export default function Library() {
                 )
               }
             />
+          )}
+
+          {section === 'notes' && (
+            <ScrollView
+              ref={scrollRef}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+            >
+              {topChrome}
+              <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+                <NotesHub onPlayVideo={setPlayingVideo} />
+              </Animated.View>
+            </ScrollView>
           )}
 
           {section === 'projects' && (
@@ -1392,9 +1419,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
+    gap: 3.5,
     paddingVertical: 9,
-    paddingHorizontal: 6,
+    paddingHorizontal: 4,
     borderRadius: 11,
   },
   segmentBtnActive: {
@@ -1404,7 +1431,7 @@ const styles = StyleSheet.create({
   },
   segmentLabel: {
     color: ink.quiet,
-    fontSize: 12.5,
+    fontSize: 11.5,
     fontWeight: '600',
   },
   segmentLabelActive: {

@@ -18,6 +18,7 @@
   },
   "dependencies": {
     "@biltme/notifications-expo": "^0.3.5",
+    "@expo-google-fonts/vazirmatn": "^0.4.1",
     "@expo/config": "^58.0.12",
     "@expo/ui": "~58.1.1",
     "@hookform/resolvers": "^7.0.9",

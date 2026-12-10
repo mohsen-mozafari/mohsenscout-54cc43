@@ -6,13 +6,16 @@ import {
   ChevronUp,
   CircleAlert,
   Flame,
+  LayoutList,
   Plus,
   Radio,
   RefreshCw,
+  Rows3,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -77,6 +80,10 @@ function ListGap() {
   return <View style={{ height: 14 }} />;
 }
 
+function CompactListGap() {
+  return <View style={{ height: 9 }} />;
+}
+
 export function NewsDesk({ desk }: { desk: Desk }) {
   const isSpace = desk === 'space';
   const insets = useSafeAreaInsets();
@@ -99,6 +106,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const removeKeyword = useResearch((s) => s.removeKeyword);
 
   const [filters, setFilters] = useState(defaults);
+  const [compactView, setCompactView] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [watchlistOnly, setWatchlistOnly] = useState(false);
   const [trendingOnly, setTrendingOnly] = useState(false);
@@ -340,57 +348,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   const header = (
     <View style={styles.header}>
-      {/* Clean single-row header mirroring YouTube Search */}
-      <View style={styles.titleRow}>
-        <Text accessibilityRole="header" style={styles.title}>
-          {isSpace ? 'Space' : 'Yt news'}
-        </Text>
-        <View style={styles.headerRight}>
-          {hasBriefing && (
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Toggle daily briefing"
-              accessibilityState={{ expanded: showBriefingDrawer }}
-              onPress={() => togglePanel('briefing')}
-              style={[styles.headerPill, showBriefingDrawer && styles.headerPillActive]}
-            >
-              <Radio
-                size={12}
-                color={showBriefingDrawer ? ink.accent : ink.secondary}
-                strokeWidth={2}
-              />
-              <Text
-                numberOfLines={1}
-                style={[styles.headerPillText, showBriefingDrawer && styles.headerPillTextActive]}
-              >
-                {unreadCount > 0 ? `${unreadCount} new` : 'Briefing'}
-              </Text>
-            </PressableFeedback>
-          )}
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityLabel="Toggle sources status"
-            accessibilityState={{ expanded: showSources }}
-            onPress={() => togglePanel('sources')}
-            style={[styles.headerPill, showSources && styles.headerPillActive]}
-          >
-            <View style={[styles.dot, { backgroundColor: dotColor }]} />
-            <Text
-              numberOfLines={1}
-              style={[styles.headerPillText, showSources && styles.headerPillTextActive]}
-            >
-              {state.pending ? 'Syncing' : active ? `${active} live` : errors ? 'Offline' : 'Sources'}
-            </Text>
-            {showSources ? (
-              <ChevronUp size={12} color={ink.accent} strokeWidth={2.2} />
-            ) : (
-              <ChevronDown size={12} color={ink.quiet} strokeWidth={2} />
-            )}
-          </PressableFeedback>
-        </View>
-      </View>
-
-      {/* Unified Search + Filter bar */}
+      {/* Unified Search + Filter bar — scrolls naturally with list for maximum reading space */}
       <SearchBar
         value={filters.query}
         onChange={(value) => set('query', value)}
@@ -1020,18 +978,94 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     ({ item: entry, index }: { item: (typeof visibleItems)[number]; index: number }) => (
       <NewsCard
         story={entry.story}
-        featured={index === 0}
+        featured={index === 0 && !compactView}
+        compact={compactView}
         trendingSources={trendingMap.get(entry.story.id) ?? 0}
         relatedStories={entry.related}
       />
     ),
-    [trendingMap],
+    [compactView, trendingMap],
   );
 
   return (
     <View style={styles.screen}>
       <CosmicBackdrop />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <View style={styles.pinnedBar}>
+          <Text accessibilityRole="header" style={styles.title}>
+            {isSpace ? 'Space' : 'YT News'}
+          </Text>
+          <View style={styles.headerRight}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={compactView ? 'Switch to card view' : 'Switch to compact view'}
+              accessibilityState={{ selected: compactView }}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setCompactView((v) => !v);
+              }}
+              style={[styles.iconPill, compactView && styles.headerPillActive]}
+            >
+              {compactView ? (
+                <Rows3 size={14} color={ink.accent} strokeWidth={2} />
+              ) : (
+                <LayoutList size={14} color={ink.secondary} strokeWidth={2} />
+              )}
+            </PressableFeedback>
+            {hasBriefing && (
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="Toggle daily briefing"
+                accessibilityState={{ expanded: showBriefingDrawer }}
+                onPress={() => {
+                  togglePanel('briefing');
+                  listRef.current?.scrollToOffset({ offset: 0, animated: true });
+                }}
+                style={[styles.headerPill, showBriefingDrawer && styles.headerPillActive]}
+              >
+                <Radio
+                  size={12}
+                  color={showBriefingDrawer ? ink.accent : ink.secondary}
+                  strokeWidth={2}
+                />
+                <Text
+                  numberOfLines={1}
+                  style={[styles.headerPillText, showBriefingDrawer && styles.headerPillTextActive]}
+                >
+                  {unreadCount > 0 ? `${unreadCount} new` : 'Brief'}
+                </Text>
+              </PressableFeedback>
+            )}
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Toggle sources status"
+              accessibilityState={{ expanded: showSources }}
+              onPress={() => {
+                togglePanel('sources');
+                listRef.current?.scrollToOffset({ offset: 0, animated: true });
+              }}
+              style={[styles.headerPill, showSources && styles.headerPillActive]}
+            >
+              <View style={[styles.dot, { backgroundColor: dotColor }]} />
+              <Text
+                numberOfLines={1}
+                style={[styles.headerPillText, showSources && styles.headerPillTextActive]}
+              >
+                {active ? `${active}` : errors ? 'Off' : 'Feeds'}
+              </Text>
+              {showSources ? (
+                <ChevronUp size={12} color={ink.accent} strokeWidth={2.2} />
+              ) : (
+                <ChevronDown size={12} color={ink.quiet} strokeWidth={2} />
+              )}
+            </PressableFeedback>
+          </View>
+        </View>
+        {state.pending && (
+          <View style={styles.syncTrack} accessibilityLabel="Refreshing feeds">
+            <View style={styles.syncBar} />
+          </View>
+        )}
         <KeyboardAvoidingView
           style={styles.safeArea}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1064,8 +1098,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-            initialNumToRender={4}
-            maxToRenderPerBatch={4}
+            initialNumToRender={compactView ? 8 : 4}
+            maxToRenderPerBatch={compactView ? 8 : 4}
             updateCellsBatchingPeriod={50}
             windowSize={5}
             refreshControl={
@@ -1077,7 +1111,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 progressBackgroundColor={ink.panel}
               />
             }
-            ItemSeparatorComponent={ListGap}
+            ItemSeparatorComponent={compactView ? CompactListGap : ListGap}
             ListEmptyComponent={
               state.pending || !state.hydrated ? (
                 <View style={styles.skeleton}>
@@ -1117,17 +1151,43 @@ const styles = StyleSheet.create({
   },
   list: {
     paddingHorizontal: 14,
-    paddingTop: 10,
+    paddingTop: 8,
   },
-  header: {
-    gap: 11,
-    marginBottom: 12,
-  },
-  titleRow: {
+  pinnedBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+    paddingHorizontal: 14,
+    paddingTop: 8,
+    paddingBottom: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: ink.line,
+  },
+  syncTrack: {
+    height: 2,
+    width: '100%',
+    backgroundColor: ink.surfaceSoft,
+    overflow: 'hidden',
+  },
+  syncBar: {
+    height: '100%',
+    width: '45%',
+    backgroundColor: ink.accent,
+  },
+  iconPill: {
+    width: 32,
+    height: 30,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  header: {
+    gap: 10,
+    marginBottom: 12,
   },
   title: {
     color: ink.text,

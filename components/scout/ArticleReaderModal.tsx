@@ -1,37 +1,57 @@
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { Button, PressableFeedback, Spinner } from 'heroui-native';
 import {
   ArrowUpRight,
+  Bookmark,
+  BookmarkCheck,
   BookOpen,
   Check,
+  Clock,
   Copy,
   Highlighter,
-  Languages,
   Minus,
   Plus,
   RefreshCw,
+  StickyNote,
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
+  KeyboardAvoidingView,
   Modal,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   Platform,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
-import { Action, ErrorText, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
+import { ErrorText, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
+import { NewsStoryImage } from '@/components/scout/NewsStoryImage';
 import { fetchFullArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
+import { useSaved } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import { translateArticleText } from '@/lib/scout/translation';
+
+type ReadMode = 'en' | 'both' | 'fa';
+
+const EMPTY_QUOTES: string[] = [];
 
 const displayFa = (text: string) =>
   Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
+
+const estimateMinutes = (paragraphs: string[], fallbackText: string): number => {
+  const source = paragraphs.length > 0 ? paragraphs.join(' ') : fallbackText;
+  const words = source.trim().split(/\s+/).filter(Boolean).length;
+  return Math.max(1, Math.round(words / 210));
+};
 
 export function ArticleReaderModal({
   visible,
@@ -46,18 +66,39 @@ export function ArticleReaderModal({
   const [loadedStoryId, setLoadedStoryId] = useState<string | null>(null);
   const [faParagraphs, setFaParagraphs] = useState<string[] | null>(null);
   const [faTitle, setFaTitle] = useState('');
-  const [bilingual, setBilingual] = useState(false);
+  const [readMode, setReadMode] = useState<ReadMode>('en');
   const [loading, setLoading] = useState(false);
   const [translating, setTranslating] = useState(false);
   const [error, setError] = useState('');
-  const [fontSize, setFontSize] = useState(16);
+  const [fontSize, setFontSize] = useState(16.5);
   const [copied, setCopied] = useState(false);
-  const [highlightedIdx, setHighlightedIdx] = useState<Record<number, boolean>>({});
+  const [scrollProgress, setScrollProgress] = useState(0);
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [noteSavedToast, setNoteSavedToast] = useState(false);
+
+  const saved = useSaved((s) => s.idSet.has(story.id));
+  const toggleSaved = useSaved((s) => s.toggle);
+
+  const annotationKey = `story:${story.id}`;
+  const annotation = useResearch((s) => s.annotations[annotationKey]);
+  const setAnnotation = useResearch((s) => s.setAnnotation);
   const toggleStoryQuote = useResearch((s) => s.toggleStoryQuote);
+
+  const [noteDraft, setNoteDraft] = useState(annotation?.note ?? '');
+
+  const savedQuotes = annotation?.quotes ?? EMPTY_QUOTES;
+  const hasNoteOrQuotes = Boolean(annotation?.note?.trim() || savedQuotes.length > 0);
+
   const requestIdRef = useRef(0);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const isLoadingArticle = loading || (visible && loadedStoryId !== story.id);
+
+  const readMinutes = useMemo(
+    () => estimateMinutes(paragraphs, story.body || story.summary || story.title),
+    [paragraphs, story.body, story.summary, story.title],
+  );
 
   const paragraphItems = useMemo(() => {
     const counts = new Map<string, number>();
@@ -76,12 +117,30 @@ export function ArticleReaderModal({
   useEffect(() => {
     return () => {
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
     };
   }, []);
 
-  const handleSaveQuote = (idx: number, text: string) => {
+  const handleSaveQuote = (text: string) => {
+    void Haptics.selectionAsync().catch(() => undefined);
     toggleStoryQuote(story.id, text);
-    setHighlightedIdx((prev) => ({ ...prev, [idx]: !prev[idx] }));
+  };
+
+  const handleSaveNote = () => {
+    setAnnotation(annotationKey, { note: noteDraft.trim() });
+    void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    setNoteSavedToast(true);
+    if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
+    noteToastTimerRef.current = setTimeout(() => setNoteSavedToast(false), 1800);
+  };
+
+  const handleToggleSaveStory = async () => {
+    try {
+      await toggleSaved(story);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+    } catch {
+      setError('Could not update saved stories.');
+    }
   };
 
   const loadArticle = useCallback(
@@ -122,11 +181,13 @@ export function ArticleReaderModal({
         const result = await fetchFullArticle(story, false);
         if (!active || requestIdRef.current !== reqId) return;
         setError('');
+        setScrollProgress(0);
         setParagraphs(result.paragraphs);
         setLoadedStoryId(story.id);
       } catch (err) {
         if (!active || requestIdRef.current !== reqId) return;
         const fallback = [story.body || story.summary].filter(Boolean);
+        setScrollProgress(0);
         setParagraphs(fallback);
         setLoadedStoryId(story.id);
         setError(
@@ -146,14 +207,15 @@ export function ArticleReaderModal({
     };
   }, [visible, story]);
 
-  const handleToggleBilingual = async () => {
-    if (bilingual) {
-      setBilingual(false);
+  const handleSelectMode = async (mode: ReadMode) => {
+    void Haptics.selectionAsync().catch(() => undefined);
+    if (mode === 'en') {
+      setReadMode('en');
       return;
     }
     if (isLoadingArticle || paragraphs.length === 0) return;
     if (faParagraphs && faParagraphs.length > 0) {
-      setBilingual(true);
+      setReadMode(mode);
       return;
     }
     setTranslating(true);
@@ -162,26 +224,35 @@ export function ArticleReaderModal({
       const translated = await translateArticleText(
         story.id,
         story.title,
-        paragraphs.slice(0, 20),
+        paragraphs.slice(0, 24),
       );
       setFaTitle(translated.title);
       setFaParagraphs(translated.paragraphs);
-      setBilingual(true);
+      setReadMode(mode);
     } catch (err) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
       setError(err instanceof Error ? err.message : 'Could not translate article.');
     } finally {
       setTranslating(false);
     }
   };
 
+  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+    const maxScroll = Math.max(1, contentSize.height - layoutMeasurement.height);
+    const ratio = Math.min(1, Math.max(0, contentOffset.y / maxScroll));
+    setScrollProgress(ratio);
+  }, []);
+
   const handleCopyAll = async () => {
+    const showFa = readMode !== 'en';
     const content = [
       `# ${story.title}`,
-      bilingual && faTitle ? faTitle : '',
+      showFa && faTitle ? faTitle : '',
       `${story.source} · ${prettyDate(story.date)}`,
       '',
       ...paragraphs.map((p, idx) =>
-        bilingual && faParagraphs?.[idx] ? `${p}\n\n${faParagraphs[idx]}` : p,
+        showFa && faParagraphs?.[idx] ? `${p}\n\n${faParagraphs[idx]}` : p,
       ),
       '',
       `Source: ${story.url}`,
@@ -190,6 +261,7 @@ export function ArticleReaderModal({
       .join('\n\n');
     try {
       await Clipboard.setStringAsync(content);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
       setCopied(true);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
@@ -197,6 +269,10 @@ export function ArticleReaderModal({
       setError('Could not copy article to clipboard.');
     }
   };
+
+  const showEn = readMode === 'en' || readMode === 'both';
+  const showFa = (readMode === 'both' || readMode === 'fa') && Boolean(faParagraphs);
+  const hasImage = Boolean(story.image || story.imageAlternatives?.length);
 
   return (
     <Modal
@@ -207,149 +283,322 @@ export function ArticleReaderModal({
       onRequestClose={onClose}
     >
       <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
+        {/* Sleek Top Header */}
         <View style={styles.topBar}>
           <View style={styles.topLeft}>
-            <BookOpen size={16} color={ink.accent} strokeWidth={1.9} />
+            <BookOpen size={15} color={ink.accent} strokeWidth={2} />
             <Text numberOfLines={1} style={styles.topTitle}>
-              Reader · {story.source}
+              {story.source}
             </Text>
+            <View style={styles.timeBadge}>
+              <Clock size={10.5} color={ink.quiet} strokeWidth={2} />
+              <Text style={styles.timeText}>{readMinutes} min</Text>
+            </View>
           </View>
-          <Button
-            isIconOnly
-            variant="secondary"
-            size="sm"
-            onPress={onClose}
-            accessibilityLabel="Close article reader"
-            style={styles.closeBtn}
-          >
-            <X size={18} color={ink.text} strokeWidth={2} />
-          </Button>
-        </View>
 
-        <View style={styles.toolbar}>
-          <Action
-            title={bilingual ? 'EN + FA' : 'Bilingual'}
-            active={bilingual}
-            busy={translating}
-            onPress={() => void handleToggleBilingual()}
-            icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
-          />
-          <Action
-            title="A-"
-            onPress={() => setFontSize((s) => Math.max(13, s - 1.5))}
-            icon={<Minus size={13} color={ink.secondary} strokeWidth={2} />}
-          />
-          <Action
-            title="A+"
-            onPress={() => setFontSize((s) => Math.min(24, s + 1.5))}
-            icon={<Plus size={13} color={ink.secondary} strokeWidth={2} />}
-          />
-          <Action
-            title={copied ? 'Copied' : 'Copy'}
-            active={copied}
-            onPress={() => void handleCopyAll()}
-            icon={
-              copied ? (
-                <Check size={14} color={ink.live} strokeWidth={2} />
+          <View style={styles.topRight}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={saved ? 'Remove from saved' : 'Save story'}
+              onPress={() => void handleToggleSaveStory()}
+              style={[styles.topIconBtn, saved && styles.topIconBtnActive]}
+            >
+              {saved ? (
+                <BookmarkCheck size={16} color={ink.accent} strokeWidth={2} />
               ) : (
-                <Copy size={14} color={ink.secondary} strokeWidth={1.85} />
-              )
-            }
-          />
-          <Action
-            title="Refetch"
-            onPress={() => void loadArticle(true)}
-            busy={loading}
-            icon={<RefreshCw size={13} color={ink.secondary} strokeWidth={1.85} />}
-          />
-          <Action
-            title="Web"
-            onPress={() => void openLink(story.url)}
-            icon={<ArrowUpRight size={14} color={ink.secondary} strokeWidth={1.85} />}
-          />
+                <Bookmark size={16} color={ink.secondary} strokeWidth={1.9} />
+              )}
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Toggle article note"
+              accessibilityState={{ expanded: noteOpen }}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                if (!noteOpen) {
+                  setNoteDraft(annotation?.note ?? '');
+                }
+                setNoteOpen((v) => !v);
+              }}
+              style={[
+                styles.topIconBtn,
+                (noteOpen || hasNoteOrQuotes) && styles.topIconBtnAmber,
+              ]}
+            >
+              <StickyNote
+                size={16}
+                color={noteOpen || hasNoteOrQuotes ? ink.amber : ink.secondary}
+                strokeWidth={1.9}
+              />
+            </PressableFeedback>
+            <Button
+              isIconOnly
+              variant="secondary"
+              size="sm"
+              onPress={onClose}
+              accessibilityLabel="Close article reader"
+              style={styles.closeBtn}
+            >
+              <X size={17} color={ink.text} strokeWidth={2} />
+            </Button>
+          </View>
         </View>
 
-        <ScrollView
+        {/* Continuous Reading Progress Bar */}
+        <View style={styles.progressTrack} pointerEvents="none">
+          <View style={[styles.progressFill, { width: `${Math.round(scrollProgress * 100)}%` }]} />
+        </View>
+
+        <KeyboardAvoidingView
           style={{ flex: 1 }}
-          contentContainerStyle={styles.content}
-          showsVerticalScrollIndicator={false}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          <Text style={styles.meta}>
-            {story.source} · {prettyDate(story.date)}
-          </Text>
-          <Text style={[styles.articleTitle, { fontSize: fontSize + 6, lineHeight: fontSize + 13 }]}>
-            {story.title}
-          </Text>
-          {bilingual && !!faTitle && (
-            <Text style={[styles.faTitle, { fontSize: fontSize + 3, lineHeight: fontSize + 11 }]}>
-              {displayFa(faTitle)}
-            </Text>
+          {/* Inline Quick Note Drawer */}
+          {noteOpen && (
+            <View style={styles.noteDrawer}>
+              <View style={styles.noteDrawerHeader}>
+                <View style={styles.noteDrawerTitleRow}>
+                  <StickyNote size={13} color={ink.amber} strokeWidth={2} />
+                  <Text style={styles.noteDrawerTitle}>Story note</Text>
+                  <Text style={styles.noteDrawerHint}>· Saved in Library → Notes</Text>
+                </View>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Save note"
+                  onPress={handleSaveNote}
+                  style={styles.noteSaveBtn}
+                >
+                  {noteSavedToast ? (
+                    <Check size={12.5} color={ink.live} strokeWidth={2.2} />
+                  ) : null}
+                  <Text style={[styles.noteSaveText, noteSavedToast && { color: ink.live }]}>
+                    {noteSavedToast ? 'Saved' : 'Save'}
+                  </Text>
+                </PressableFeedback>
+              </View>
+              <TextInput
+                value={noteDraft}
+                onChangeText={setNoteDraft}
+                onEndEditing={handleSaveNote}
+                placeholder="Write a key takeaway, hypothesis, or follow-up…"
+                placeholderTextColor={ink.quiet}
+                multiline
+                style={styles.noteInput}
+              />
+              {savedQuotes.length > 0 && (
+                <Text style={styles.quoteCountText}>
+                  {savedQuotes.length} {savedQuotes.length === 1 ? 'quote' : 'quotes'} highlighted in
+                  this article
+                </Text>
+              )}
+            </View>
           )}
 
-          {!!error && <ErrorText>{error}</ErrorText>}
-
-          {isLoadingArticle ? (
-            <View style={styles.loadingBox}>
-              <Spinner size="md" color={ink.accent} />
-              <Text style={ui.small}>Extracting clean article text…</Text>
+          {/* Main Article Scroll Canvas */}
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={styles.content}
+            showsVerticalScrollIndicator={false}
+            onScroll={handleScroll}
+            scrollEventThrottle={32}
+          >
+            <View style={styles.metaStrip}>
+              <Text style={styles.metaSource}>{story.source}</Text>
+              <Text style={styles.metaDot}>·</Text>
+              <Text style={styles.metaDate}>{prettyDate(story.date)}</Text>
+              <Text style={styles.metaDot}>·</Text>
+              <Text style={styles.metaDate}>{readMinutes} min read</Text>
             </View>
-          ) : (
-            <View style={styles.paragraphs}>
-              {paragraphItems.map(({ key, text: p, idx }) => {
-                const isSavedQuote = highlightedIdx[idx] ?? false;
-                return (
-                  <View
-                    key={key}
-                    style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
-                  >
-                    <Text
-                      selectable
-                      style={[
-                        styles.paraText,
-                        { fontSize, lineHeight: Math.round(fontSize * 1.62) },
-                      ]}
+
+            {showEn && (
+              <Text
+                selectable
+                style={[styles.articleTitle, { fontSize: fontSize + 6.5, lineHeight: fontSize + 13.5 }]}
+              >
+                {story.title}
+              </Text>
+            )}
+
+            {showFa && !!faTitle && (
+              <Text
+                selectable
+                style={[styles.faTitle, { fontSize: fontSize + 3.5, lineHeight: fontSize + 14 }]}
+              >
+                {displayFa(faTitle)}
+              </Text>
+            )}
+
+            {hasImage && (
+              <View style={styles.heroWrap}>
+                <NewsStoryImage
+                  uri={story.image}
+                  alternatives={story.imageAlternatives}
+                  featured
+                />
+                {!!story.credit && <Text style={styles.creditText}>Image: {story.credit}</Text>}
+              </View>
+            )}
+
+            {!!error && <ErrorText>{error}</ErrorText>}
+
+            {isLoadingArticle ? (
+              <View style={styles.loadingBox}>
+                <Spinner size="md" color={ink.accent} />
+                <Text style={ui.small}>Extracting clean article text…</Text>
+              </View>
+            ) : (
+              <View style={styles.paragraphs}>
+                {paragraphItems.map(({ key, text: p, idx }) => {
+                  const isSavedQuote = savedQuotes.includes(p.trim());
+                  const faText = faParagraphs?.[idx];
+                  return (
+                    <View
+                      key={key}
+                      style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
                     >
-                      {p}
-                    </Text>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      accessibilityLabel="Save paragraph quote to notes"
-                      onPress={() => handleSaveQuote(idx, p)}
-                      style={styles.quoteSaveRow}
-                    >
-                      {isSavedQuote ? (
-                        <Check size={12} color={ink.live} strokeWidth={2.2} />
-                      ) : (
-                        <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
-                      )}
-                      <Text
-                        style={[
-                          styles.quoteSaveText,
-                          isSavedQuote && { color: ink.live },
-                        ]}
-                      >
-                        {isSavedQuote ? 'Saved to notes' : 'Save quote'}
-                      </Text>
-                    </PressableFeedback>
-                    {bilingual && !!faParagraphs?.[idx] && (
-                      <View style={styles.faBox}>
+                      {showEn && (
                         <Text
                           selectable
                           style={[
-                            styles.faPara,
-                            { fontSize: fontSize - 0.5, lineHeight: Math.round(fontSize * 1.72) },
+                            styles.paraText,
+                            { fontSize, lineHeight: Math.round(fontSize * 1.68) },
                           ]}
                         >
-                          {displayFa(faParagraphs[idx])}
+                          {p}
                         </Text>
-                      </View>
-                    )}
-                  </View>
-                );
-              })}
+                      )}
+
+                      {showFa && !!faText && (
+                        <View style={readMode === 'both' ? styles.faBox : styles.faSoloBox}>
+                          <Text
+                            selectable
+                            style={[
+                              styles.faPara,
+                              {
+                                fontSize: readMode === 'fa' ? fontSize + 0.5 : fontSize - 0.5,
+                                lineHeight: Math.round(fontSize * 1.88),
+                              },
+                            ]}
+                          >
+                            {displayFa(faText)}
+                          </Text>
+                        </View>
+                      )}
+
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          isSavedQuote ? 'Remove saved quote' : 'Highlight and save quote to notes'
+                        }
+                        onPress={() => handleSaveQuote(p)}
+                        style={styles.quoteSaveRow}
+                      >
+                        {isSavedQuote ? (
+                          <Check size={12} color={ink.live} strokeWidth={2.2} />
+                        ) : (
+                          <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
+                        )}
+                        <Text
+                          style={[
+                            styles.quoteSaveText,
+                            isSavedQuote && { color: ink.live },
+                          ]}
+                        >
+                          {isSavedQuote ? 'Saved in Notes' : 'Highlight quote'}
+                        </Text>
+                      </PressableFeedback>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </ScrollView>
+
+          {/* Floating Liquid-Glass Bottom Reader Dock */}
+          <View style={styles.bottomDockWrap}>
+            <View style={styles.bottomDock}>
+              {/* Segmented Language Mode Switcher */}
+              <View style={styles.modeSegment}>
+                {(['en', 'both', 'fa'] as const).map((mode) => {
+                  const active = readMode === mode;
+                  const label = mode === 'en' ? 'EN' : mode === 'both' ? 'EN+FA' : 'FA';
+                  return (
+                    <PressableFeedback
+                      key={mode}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Switch reading mode to ${label}`}
+                      accessibilityState={{ selected: active }}
+                      onPress={() => void handleSelectMode(mode)}
+                      style={[styles.modePill, active && styles.modePillActive]}
+                    >
+                      {translating && mode !== 'en' && !faParagraphs ? (
+                        <Spinner size="sm" color={active ? ink.black : ink.accent} />
+                      ) : (
+                        <Text style={[styles.modePillText, active && styles.modePillTextActive]}>
+                          {label}
+                        </Text>
+                      )}
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+
+              {/* Typography & Utility Controls */}
+              <View style={styles.dockActions}>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Decrease font size"
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => undefined);
+                    setFontSize((s) => Math.max(13.5, s - 1.5));
+                  }}
+                  style={styles.dockIconBtn}
+                >
+                  <Minus size={14} color={ink.secondary} strokeWidth={2.1} />
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Increase font size"
+                  onPress={() => {
+                    void Haptics.selectionAsync().catch(() => undefined);
+                    setFontSize((s) => Math.min(23, s + 1.5));
+                  }}
+                  style={styles.dockIconBtn}
+                >
+                  <Plus size={14} color={ink.secondary} strokeWidth={2.1} />
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Copy article text"
+                  onPress={() => void handleCopyAll()}
+                  style={[styles.dockIconBtn, copied && styles.dockIconBtnActive]}
+                >
+                  {copied ? (
+                    <Check size={14} color={ink.live} strokeWidth={2.2} />
+                  ) : (
+                    <Copy size={14} color={ink.secondary} strokeWidth={1.9} />
+                  )}
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Refetch full article"
+                  onPress={() => void loadArticle(true)}
+                  style={styles.dockIconBtn}
+                >
+                  <RefreshCw size={13.5} color={ink.secondary} strokeWidth={1.9} />
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel="Open original article on web"
+                  onPress={() => void openLink(story.url)}
+                  style={styles.dockIconBtn}
+                >
+                  <ArrowUpRight size={15} color={ink.accent} strokeWidth={2} />
+                </PressableFeedback>
+              </View>
             </View>
-          )}
-        </ScrollView>
+          </View>
+        </KeyboardAvoidingView>
       </SafeAreaView>
     </Modal>
   );
@@ -364,22 +613,64 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 10,
+    backgroundColor: ink.panel,
     borderBottomWidth: 1,
     borderBottomColor: ink.line,
+    gap: 8,
   },
   topLeft: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 7,
     minWidth: 0,
   },
   topTitle: {
     color: ink.text,
-    fontSize: 15,
+    fontSize: 14.5,
     fontWeight: '700',
+    flexShrink: 1,
+  },
+  timeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  timeText: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  topRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  topIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 11,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  topIconBtnActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
+  topIconBtnAmber: {
+    backgroundColor: ink.amberSoft,
+    borderColor: ink.amberBorder,
   },
   closeBtn: {
     width: 34,
@@ -389,29 +680,109 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ink.lineStrong,
   },
-  toolbar: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 7,
+  progressTrack: {
+    height: 2.5,
+    width: '100%',
+    backgroundColor: ink.surfaceSoft,
+  },
+  progressFill: {
+    height: '100%',
+    backgroundColor: ink.accent,
+  },
+  noteDrawer: {
     paddingHorizontal: 14,
-    paddingVertical: 10,
+    paddingVertical: 12,
     backgroundColor: ink.panel,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: ink.amberBorder,
+    gap: 8,
+  },
+  noteDrawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  noteDrawerTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  noteDrawerTitle: {
+    color: ink.amber,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  noteDrawerHint: {
+    color: ink.quiet,
+    fontSize: 11.5,
+    fontWeight: '500',
+  },
+  noteSaveBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  noteSaveText: {
+    color: ink.accent,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  noteInput: {
+    minHeight: 68,
+    maxHeight: 140,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    color: ink.text,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlignVertical: 'top',
+  },
+  quoteCountText: {
+    color: ink.secondary,
+    fontSize: 11.5,
+    fontWeight: '600',
   },
   content: {
-    paddingHorizontal: 20,
-    paddingTop: 20,
-    paddingBottom: 48,
+    paddingHorizontal: 18,
+    paddingTop: 18,
+    paddingBottom: 96,
     gap: 14,
     maxWidth: 720,
     width: '100%',
     alignSelf: 'center',
   },
-  meta: {
+  metaStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
+  metaSource: {
     color: ink.accent,
     fontSize: 12.5,
     fontWeight: '700',
+  },
+  metaDot: {
+    color: ink.quiet,
+    fontSize: 12,
+  },
+  metaDate: {
+    color: ink.quiet,
+    fontSize: 12,
+    fontWeight: '500',
   },
   articleTitle: {
     color: ink.text,
@@ -419,10 +790,23 @@ const styles = StyleSheet.create({
     letterSpacing: -0.4,
   },
   faTitle: {
-    color: ink.accent,
-    fontWeight: '700',
+    color: ink.faTitle,
+    fontFamily: faFont.bold,
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+  },
+  heroWrap: {
+    borderRadius: 16,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: ink.line,
+    backgroundColor: ink.panel,
+  },
+  creditText: {
+    color: ink.quiet,
+    fontSize: 11,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
   },
   loadingBox: {
     paddingVertical: 40,
@@ -430,17 +814,19 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   paragraphs: {
-    gap: 16,
-    marginTop: 6,
+    gap: 14,
+    marginTop: 4,
   },
   paraBlock: {
-    gap: 8,
-    padding: 10,
-    borderRadius: 12,
+    gap: 9,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(13, 19, 30, 0.45)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.04)',
   },
   paraBlockHighlighted: {
     backgroundColor: ink.accentSoft,
-    borderWidth: 1,
     borderColor: ink.accentBorder,
   },
   quoteSaveRow: {
@@ -462,14 +848,88 @@ const styles = StyleSheet.create({
   },
   faBox: {
     padding: 13,
-    borderRadius: 14,
-    backgroundColor: ink.panel,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  faSoloBox: {
+    paddingVertical: 2,
+  },
+  faPara: {
+    color: ink.faText,
+    fontFamily: faFont.regular,
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+  },
+  bottomDockWrap: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 10,
+    alignItems: 'center',
+  },
+  bottomDock: {
+    width: '100%',
+    maxWidth: 680,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 22,
+    backgroundColor: ink.glass,
+    borderWidth: 1,
+    borderColor: ink.line,
+    borderTopColor: ink.specular,
+  },
+  modeSegment: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    padding: 3,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
     borderWidth: 1,
     borderColor: ink.line,
   },
-  faPara: {
+  modePill: {
+    minWidth: 40,
+    height: 30,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modePillActive: {
+    backgroundColor: ink.accent,
+  },
+  modePillText: {
     color: ink.secondary,
-    writingDirection: 'rtl',
-    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  modePillTextActive: {
+    color: ink.black,
+  },
+  dockActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  dockIconBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 999,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dockIconBtnActive: {
+    backgroundColor: ink.liveSoft,
+    borderColor: ink.liveBorder,
   },
 });

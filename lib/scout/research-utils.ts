@@ -16,6 +16,8 @@ export type ProductionTag = (typeof PRODUCTION_TAGS)[number];
 export type ItemAnnotation = {
   tag?: ProductionTag;
   note?: string;
+  quotes?: string[];
+  updatedAt?: number;
 };
 
 export type SavedSearch = {

@@ -11,15 +11,17 @@ import {
   Flame,
   FolderPlus,
   Languages,
+  MoreHorizontal,
   ShieldCheck,
   Sparkles,
+  StickyNote,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
+import * as Haptics from 'expo-haptics';
 import { type ComponentType, memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   I18nManager,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   View,
@@ -29,7 +31,7 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { PressableFeedback } from 'heroui-native';
 import { Link } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import { useSaved } from '@/lib/scout/news-store';
 import {
   formatStoryBrief,
@@ -63,17 +65,20 @@ const EMPTY_STORIES: Story[] = [];
 export const NewsCard = memo(function NewsCard({
   story,
   featured = false,
+  compact = false,
   library = false,
   trendingSources = 0,
   relatedStories = EMPTY_STORIES,
 }: {
   story: Story;
   featured?: boolean;
+  compact?: boolean;
   library?: boolean;
   trendingSources?: number;
   relatedStories?: Story[];
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [clusterOpen, setClusterOpen] = useState(false);
   const [readerOpen, setReaderOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
@@ -87,6 +92,10 @@ export const NewsCard = memo(function NewsCard({
   const saved = useSaved((state) => state.idSet.has(story.id));
   const store = useSaved((state) => state.toggle);
   const isRead = useResearch((state) => state.readIdSet.has(story.id));
+  const hasNote = useResearch((state) => {
+    const ann = state.annotations[`story:${story.id}`];
+    return Boolean(ann && (ann.note?.trim() || (ann.quotes && ann.quotes.length > 0)));
+  });
   const markRead = useResearch((state) => state.markRead);
   const toggleRead = useResearch((state) => state.toggleRead);
   const watchlist = useResearch((state) => state.watchlist);
@@ -156,7 +165,9 @@ export const NewsCard = memo(function NewsCard({
     setError('');
     try {
       await store(story);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
     } catch {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error).catch(() => undefined);
       setError('Could not change saved stories. Try again.');
     } finally {
       setSaving(false);
@@ -187,6 +198,177 @@ export const NewsCard = memo(function NewsCard({
 
   const showFa = langView === 'both' && Boolean(translated);
   const translateLabel = showFa ? 'EN + FA' : 'Bilingual';
+
+  const secondaryActions = moreOpen && (
+    <Animated.View entering={FadeIn.duration(140)} style={styles.secondaryActions}>
+      <Action
+        title="Project"
+        onPress={() => setProjectOpen(true)}
+        icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+      />
+      <Action
+        title={copiedBrief ? 'Copied' : 'Brief'}
+        active={copiedBrief}
+        onPress={() => void copyBrief()}
+        icon={
+          copiedBrief ? (
+            <Check size={13} color={ink.live} strokeWidth={2} />
+          ) : (
+            <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
+          )
+        }
+      />
+      {!library && (
+        <Action
+          title={isRead ? 'Read' : 'Unread'}
+          onPress={() => {
+            void Haptics.selectionAsync().catch(() => undefined);
+            toggleRead(story.id);
+          }}
+          icon={
+            isRead ? (
+              <CircleCheck size={13} color={ink.quiet} strokeWidth={1.85} />
+            ) : (
+              <Circle size={13} color={ink.accent} strokeWidth={1.85} />
+            )
+          }
+        />
+      )}
+      <Action
+        title="Source"
+        onPress={() => openSource(story.url)}
+        icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.85} />}
+      />
+    </Animated.View>
+  );
+
+  if (compact && !library) {
+    return (
+      <>
+        <View style={[styles.compactCard, isRead && styles.cardRead]}>
+          <View style={styles.compactRow}>
+            <PressableFeedback
+              onPress={openReader}
+              accessibilityRole="button"
+              accessibilityLabel={`Read ${story.title}`}
+              style={styles.compactTextCol}
+            >
+              <View style={styles.metaRow}>
+                {!isRead && <View style={styles.unreadDot} />}
+                <Text numberOfLines={1} style={styles.publisher}>
+                  {story.source}
+                </Text>
+                {story.official && <ShieldCheck size={11} color={ink.accent} strokeWidth={2} />}
+                <Text style={ui.small}>· {prettyDate(story.date)}</Text>
+                {hasNote && <StickyNote size={11} color={ink.amber} strokeWidth={2} />}
+              </View>
+              <TextWithLanguage
+                accessibilityRole="header"
+                lang={Platform.OS === 'web' ? 'en' : undefined}
+                numberOfLines={2}
+                style={[styles.compactTitle, styles.en]}
+              >
+                {story.title}
+              </TextWithLanguage>
+              {showFa && translated && (
+                <TextWithLanguage
+                  lang={Platform.OS === 'web' ? 'fa' : undefined}
+                  numberOfLines={2}
+                  style={[styles.compactFaTitle, styles.fa]}
+                >
+                  {displayFa(translated.title)}
+                </TextWithLanguage>
+              )}
+              {(trendingSources >= 2 || matchedWords.length > 0) && (
+                <View style={styles.metaRow}>
+                  {trendingSources >= 2 && (
+                    <Text style={styles.trendingInline}>
+                      {trendingSources} sources
+                    </Text>
+                  )}
+                  {matchedWords.slice(0, 2).map((word) => (
+                    <View key={word} style={styles.watchBadge}>
+                      <Text numberOfLines={1} style={styles.watchBadgeText}>
+                        {word}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              )}
+            </PressableFeedback>
+            {hasImage && (
+              <NewsStoryImage
+                uri={story.image}
+                alternatives={story.imageAlternatives}
+                featured={false}
+                compact
+              />
+            )}
+          </View>
+
+          <View style={styles.primaryActions}>
+            <Action
+              title={translateLabel}
+              active={showFa}
+              onPress={() => void translate()}
+              busy={busy}
+              icon={<Languages size={12.5} color={ink.accent} strokeWidth={1.85} />}
+            />
+            <Action
+              title={saved ? 'Saved' : 'Save'}
+              primary={saved}
+              onPress={() => void save()}
+              busy={saving}
+              icon={
+                saved ? (
+                  <BookmarkCheck size={12.5} color={ink.black} strokeWidth={1.85} />
+                ) : (
+                  <Bookmark size={12.5} color={ink.accent} strokeWidth={1.85} />
+                )
+              }
+            />
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="More story actions"
+              accessibilityState={{ expanded: moreOpen }}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setMoreOpen((v) => !v);
+              }}
+              style={[styles.moreButton, moreOpen && styles.moreButtonActive]}
+            >
+              <MoreHorizontal
+                size={15}
+                color={moreOpen ? ink.accent : ink.secondary}
+                strokeWidth={2}
+              />
+            </PressableFeedback>
+          </View>
+
+          {secondaryActions}
+          {!!error && <ErrorText>{error}</ErrorText>}
+        </View>
+
+        {readerOpen && (
+          <ArticleReaderModal
+            visible={readerOpen}
+            story={story}
+            onClose={() => setReaderOpen(false)}
+          />
+        )}
+
+        {projectOpen && (
+          <ProjectPickerModal
+            visible={projectOpen}
+            kind="story"
+            itemId={story.id}
+            itemTitle={story.title}
+            onClose={() => setProjectOpen(false)}
+          />
+        )}
+      </>
+    );
+  }
 
   return (
     <>
@@ -249,6 +431,12 @@ export const NewsCard = memo(function NewsCard({
             </Text>
             {story.official && <ShieldCheck size={12} color={ink.accent} strokeWidth={2} />}
             <Text style={ui.small}>· {prettyDate(story.date)}</Text>
+            {hasNote && (
+              <View style={styles.noteChip}>
+                <StickyNote size={10.5} color={ink.amber} strokeWidth={2} />
+                <Text style={styles.noteChipText}>Note</Text>
+              </View>
+            )}
             {!hasImage && trendingSources >= 2 && (
               <Text style={styles.trendingInline}>· {trendingSources} sources</Text>
             )}
@@ -322,12 +510,8 @@ export const NewsCard = memo(function NewsCard({
             </Animated.View>
           )}
 
-          {/* Single clean horizontal action strip matching VideoCard */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.actions}
-          >
+          {/* Clean 3-action primary bar + More toggle (no horizontal edge cutoff) */}
+          <View style={styles.primaryActions}>
             <Action
               title={translateLabel}
               active={showFa}
@@ -364,44 +548,25 @@ export const NewsCard = memo(function NewsCard({
                 )
               }
             />
-            <Action
-              title="Project"
-              onPress={() => setProjectOpen(true)}
-              icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
-            />
-            <Action
-              title={copiedBrief ? 'Copied' : 'Brief'}
-              active={copiedBrief}
-              onPress={() => void copyBrief()}
-              icon={
-                copiedBrief ? (
-                  <Check size={13} color={ink.live} strokeWidth={2} />
-                ) : (
-                  <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
-                )
-              }
-            />
-            {!library && (
-              <Action
-                title={isRead ? 'Read' : 'Unread'}
-                onPress={() => {
-                  toggleRead(story.id);
-                }}
-                icon={
-                  isRead ? (
-                    <CircleCheck size={13} color={ink.quiet} strokeWidth={1.85} />
-                  ) : (
-                    <Circle size={13} color={ink.accent} strokeWidth={1.85} />
-                  )
-                }
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="More story actions"
+              accessibilityState={{ expanded: moreOpen }}
+              onPress={() => {
+                void Haptics.selectionAsync().catch(() => undefined);
+                setMoreOpen((v) => !v);
+              }}
+              style={[styles.moreButton, moreOpen && styles.moreButtonActive]}
+            >
+              <MoreHorizontal
+                size={15}
+                color={moreOpen ? ink.accent : ink.secondary}
+                strokeWidth={2}
               />
-            )}
-            <Action
-              title="Source"
-              onPress={() => openSource(story.url)}
-              icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.85} />}
-            />
-          </ScrollView>
+            </PressableFeedback>
+          </View>
+
+          {secondaryActions}
 
           {relatedStories.length > 0 && (
             <View style={styles.clusterBox}>
@@ -491,6 +656,37 @@ const styles = StyleSheet.create({
     borderTopColor: ink.specular,
     overflow: 'hidden',
   },
+  compactCard: {
+    borderRadius: 18,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+    borderTopColor: ink.specular,
+    padding: 12,
+    gap: 9,
+  },
+  compactRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 11,
+  },
+  compactTextCol: {
+    flex: 1,
+    gap: 5,
+  },
+  compactTitle: {
+    color: ink.text,
+    fontSize: 14.5,
+    lineHeight: 20,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  compactFaTitle: {
+    color: ink.faTitle,
+    fontSize: 13.5,
+    lineHeight: 21,
+    fontFamily: faFont.bold,
+  },
   cardRead: {
     opacity: 0.84,
   },
@@ -536,9 +732,25 @@ const styles = StyleSheet.create({
   },
   bilingualTitle: {
     fontSize: 15,
-    lineHeight: 22,
+    lineHeight: 24,
+    fontFamily: faFont.bold,
+    color: ink.faTitle,
+  },
+  noteChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 999,
+    backgroundColor: ink.amberSoft,
+    borderWidth: 1,
+    borderColor: ink.amberBorder,
+  },
+  noteChipText: {
+    color: ink.amber,
+    fontSize: 10,
     fontWeight: '700',
-    color: ink.accent,
   },
   metaRow: {
     flexDirection: 'row',
@@ -591,13 +803,16 @@ const styles = StyleSheet.create({
     backgroundColor: ink.raised,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: ink.line,
-    paddingHorizontal: 11,
-    paddingVertical: 9,
+    borderColor: ink.accentBorder,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     gap: 5,
   },
   bilingualSummary: {
-    color: ink.secondary,
+    color: ink.faText,
+    fontFamily: faFont.regular,
+    fontSize: 13.5,
+    lineHeight: 23,
   },
   expandedBlock: {
     gap: 7,
@@ -608,11 +823,37 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
   },
-  actions: {
+  primaryActions: {
     flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 7,
     paddingTop: 4,
-    paddingRight: 4,
+  },
+  secondaryActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 7,
+    paddingTop: 6,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+  },
+  moreButton: {
+    minHeight: 34,
+    minWidth: 36,
+    paddingHorizontal: 9,
+    borderRadius: 999,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginLeft: 'auto',
+  },
+  moreButtonActive: {
+    borderColor: ink.accentBorder,
+    backgroundColor: ink.accentSoft,
   },
   clusterBox: {
     marginTop: 2,
@@ -659,6 +900,8 @@ const styles = StyleSheet.create({
   fa: {
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    color: ink.faText,
     letterSpacing: 0,
   },
   en: {

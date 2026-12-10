@@ -104,6 +104,8 @@ const videoSchema = z.object({
 const annotationSchema = z.object({
   tag: z.enum(PRODUCTION_TAGS).optional(),
   note: z.string().optional(),
+  quotes: z.array(z.string()).optional(),
+  updatedAt: z.number().optional(),
 });
 
 const projectSchema = z.object({
@@ -652,11 +654,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
 
   setAnnotation(key, patch) {
     const prev = get().annotations[key] ?? {};
-    const merged: ItemAnnotation = { ...prev, ...patch };
+    const merged: ItemAnnotation = { ...prev, ...patch, updatedAt: Date.now() };
     if (!merged.tag) delete merged.tag;
     if (!merged.note?.trim()) delete merged.note;
+    if (!merged.quotes?.length) delete merged.quotes;
     const next = { ...get().annotations };
-    if (!merged.tag && !merged.note) {
+    if (!merged.tag && !merged.note && !merged.quotes?.length) {
       delete next[key];
     } else {
       next[key] = merged;
@@ -791,18 +794,19 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     if (!clean) return;
     const itemKey = `story:${storyId}`;
     const existing = get().annotations[itemKey];
-    const currentNote = existing?.note ?? '';
-    const line = `> ${clean}`;
-    const lines = currentNote ? currentNote.split('\n\n') : [];
-    const hasLine = lines.includes(line);
-    const nextLines = hasLine ? lines.filter((l) => l !== line) : [...lines, line];
-    const nextNote = nextLines.join('\n\n').trim();
+    const currentQuotes = existing?.quotes ?? [];
+    const hasQuote = currentQuotes.includes(clean);
+    const nextQuotes = hasQuote
+      ? currentQuotes.filter((q) => q !== clean)
+      : [...currentQuotes, clean];
     const nextAnn: ItemAnnotation = {
       tag: existing?.tag,
-      note: nextNote || undefined,
+      note: existing?.note,
+      quotes: nextQuotes.length > 0 ? nextQuotes : undefined,
+      updatedAt: Date.now(),
     };
     const nextMap = { ...get().annotations };
-    if (nextAnn.tag || nextAnn.note) {
+    if (nextAnn.tag || nextAnn.note || nextAnn.quotes?.length) {
       nextMap[itemKey] = nextAnn;
     } else {
       delete nextMap[itemKey];

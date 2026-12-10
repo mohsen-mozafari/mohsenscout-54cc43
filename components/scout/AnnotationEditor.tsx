@@ -1,6 +1,7 @@
+import * as Haptics from 'expo-haptics';
 import { PressableFeedback } from 'heroui-native';
-import { StickyNote, Tag } from 'lucide-react-native';
-import { useState } from 'react';
+import { Check, StickyNote, Tag } from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 import {
   PRODUCTION_TAGS,
@@ -15,16 +16,32 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
   const setAnnotation = useResearch((s) => s.setAnnotation);
   const [editingNote, setEditingNote] = useState(false);
   const [draft, setDraft] = useState(annotation?.note ?? '');
+  const [justSaved, setJustSaved] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
 
   const selectTag = (tag: ProductionTag) => {
+    void Haptics.selectionAsync().catch(() => undefined);
     setAnnotation(itemKey, {
       tag: annotation?.tag === tag ? undefined : tag,
     });
   };
 
   const commitNote = () => {
-    setAnnotation(itemKey, { note: draft.trim() });
+    const clean = draft.trim();
+    setAnnotation(itemKey, { note: clean });
     setEditingNote(false);
+    if (clean) {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => undefined);
+      setJustSaved(true);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = setTimeout(() => setJustSaved(false), 2400);
+    }
   };
 
   return (
@@ -82,10 +99,16 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
           }}
           style={styles.noteRow}
         >
-          <StickyNote size={13} color={annotation?.note ? ink.accent : ink.quiet} strokeWidth={1.8} />
+          <StickyNote size={13} color={annotation?.note ? ink.amber : ink.quiet} strokeWidth={1.9} />
           <Text numberOfLines={2} style={annotation?.note ? styles.noteText : ui.small}>
             {annotation?.note ? annotation.note : 'Add note'}
           </Text>
+          {justSaved && (
+            <View style={styles.savedPill}>
+              <Check size={11} color={ink.live} strokeWidth={2.2} />
+              <Text style={styles.savedPillText}>Library → Notes</Text>
+            </View>
+          )}
         </PressableFeedback>
       )}
     </View>
@@ -166,6 +189,22 @@ const styles = StyleSheet.create({
   saveNoteText: {
     color: ink.accent,
     fontSize: 12,
+    fontWeight: '700',
+  },
+  savedPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2.5,
+    borderRadius: 999,
+    backgroundColor: ink.liveSoft,
+    borderWidth: 1,
+    borderColor: ink.liveBorder,
+  },
+  savedPillText: {
+    color: ink.live,
+    fontSize: 10.5,
     fontWeight: '700',
   },
 });

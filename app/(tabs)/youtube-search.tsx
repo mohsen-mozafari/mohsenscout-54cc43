@@ -323,7 +323,7 @@ export default function YouTubeSearchScreen() {
       </View>
 
       {/* Collapsible API Key Editor */}
-      {(showKeyEditor || !configured) && (
+      {showKeyEditor && (
         <View style={styles.keyCard}>
           <Text style={styles.keyHint}>
             Paste your YouTube Data API v3 key (stored securely on this device).
@@ -539,14 +539,46 @@ export default function YouTubeSearchScreen() {
           keyboardShouldPersistTaps="handled"
           ListEmptyComponent={
             !searching ? (
-              <View style={styles.emptyBox}>
-                <Search size={24} color={ink.quiet} strokeWidth={1.6} />
-                <Text style={styles.emptyText}>
-                  {searchedOnce
-                    ? 'No videos matched that search.'
-                    : 'Search public YouTube videos and tap any thumbnail to watch in Cinema mode.'}
-                </Text>
-              </View>
+              searchedOnce ? (
+                <View style={styles.emptyBox}>
+                  <Search size={24} color={ink.quiet} strokeWidth={1.6} />
+                  <Text style={styles.emptyText}>No videos matched that search.</Text>
+                </View>
+              ) : (
+                <View style={styles.discoveryWrap}>
+                  {savedVideos.length > 0 ? (
+                    <View style={styles.savedSection}>
+                      <Text style={styles.sectionLabel}>Recently saved</Text>
+                      <View style={styles.savedList}>
+                        {savedVideos.slice(0, 3).map((v) => (
+                          <VideoCard
+                            key={v.id}
+                            video={v}
+                            saved
+                            onPlay={handlePlay}
+                            onToggleSave={toggleSavedVideo}
+                          />
+                        ))}
+                      </View>
+                    </View>
+                  ) : (
+                    <View style={styles.emptyBox}>
+                      <Search size={24} color={ink.accent} strokeWidth={1.6} />
+                      <Text style={styles.emptyTitle}>Space & science video search</Text>
+                      <Text style={styles.emptyText}>
+                        Tap a topic above or paste any YouTube URL to watch in Cinema mode.
+                      </Text>
+                      {!configured && (
+                        <Action
+                          title="Set YouTube API Key"
+                          primary
+                          onPress={() => setShowKeyEditor(true)}
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
+              )
             ) : undefined
           }
           ListFooterComponent={
@@ -861,14 +893,39 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 10,
-    paddingVertical: 48,
-    paddingHorizontal: 24,
+    paddingVertical: 40,
+    paddingHorizontal: 20,
+    borderRadius: 20,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  emptyTitle: {
+    color: ink.text,
+    fontSize: 16,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   emptyText: {
     color: ink.secondary,
     fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
+  },
+  discoveryWrap: {
+    gap: 14,
+  },
+  savedSection: {
+    gap: 10,
+  },
+  sectionLabel: {
+    color: ink.secondary,
+    fontSize: 13,
+    fontWeight: '700',
+    paddingHorizontal: 2,
+  },
+  savedList: {
+    gap: 14,
   },
   footerWrap: {
     alignItems: 'center',

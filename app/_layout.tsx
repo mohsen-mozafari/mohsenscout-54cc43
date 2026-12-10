@@ -3,6 +3,12 @@ import '../global.css';
 // oxlint-disable-next-line eslint-plugin-import/no-unassigned-import
 import '@/lib/notifications';
 
+import {
+  useFonts,
+  Vazirmatn_400Regular,
+  Vazirmatn_500Medium,
+  Vazirmatn_700Bold,
+} from '@expo-google-fonts/vazirmatn';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { Platform } from 'react-native';
@@ -69,6 +75,11 @@ void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
   const { theme } = useUniwind();
+  const [fontsLoaded, fontError] = useFonts({
+    Vazirmatn_400Regular,
+    Vazirmatn_500Medium,
+    Vazirmatn_700Bold,
+  });
 
   // Report uncaught JS errors and unhandled promise rejections to parent (Bilt preview iframe)
   useEffect(() => {
@@ -111,13 +122,24 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    void SplashScreen.hideAsync();
+    if (fontsLoaded || fontError) {
+      void SplashScreen.hideAsync();
+    }
+  }, [fontsLoaded, fontError]);
+
+  useEffect(() => {
+    const fallbackSplash = setTimeout(() => {
+      void SplashScreen.hideAsync();
+    }, 600);
     // Refresh all feeds once per session on launch; switching tabs afterwards never auto-refreshes.
     void useNews.getState().bootstrapSession();
     const timer = setTimeout(() => {
       void runStorageMaintenance().catch(() => undefined);
     }, 3000);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(fallbackSplash);
+      clearTimeout(timer);
+    };
   }, []);
 
   return (
