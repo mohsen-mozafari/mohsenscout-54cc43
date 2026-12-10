@@ -167,7 +167,12 @@ export function VideoPlayerPortalHost() {
   if (Platform.OS !== 'android' || !entry) return null;
 
   return (
-    <View style={styles.androidOverlay} pointerEvents="auto">
+    <Animated.View
+      entering={FadeIn.duration(180)}
+      exiting={FadeOut.duration(140)}
+      style={styles.androidOverlay}
+      pointerEvents="auto"
+    >
       <VideoPlayerSheet
         key={entry.video.id}
         video={entry.video}
@@ -179,7 +184,7 @@ export function VideoPlayerPortalHost() {
         fullscreenRef={fullscreenRef}
         exitFullscreenRef={exitFullscreenRef}
       />
-    </View>
+    </Animated.View>
   );
 }
 
@@ -336,6 +341,8 @@ function VideoPlayerSheet({
   const pendingRemountAfterExitRef = useRef(false);
   const pendingRestorePrefsRef = useRef(false);
   const currentTimeRef = useRef(0);
+  const lastRenderedSecRef = useRef(0);
+  const fsHudVisibleRef = useRef(false);
   const isPlayingRef = useRef(true);
   const speedRef = useRef(1);
   const selectedQualityRef = useRef('auto');
@@ -343,12 +350,12 @@ function VideoPlayerSheet({
   const resumeTargetRef = useRef<{ time: number; autoplay: boolean }>({ time: 0, autoplay: true });
 
   useEffect(() => {
-    currentTimeRef.current = currentTime;
+    fsHudVisibleRef.current = fsHudVisible;
     isPlayingRef.current = isPlaying;
     speedRef.current = speed;
     selectedQualityRef.current = selectedQuality;
     captionsOnRef.current = captionsOn;
-  }, [captionsOn, currentTime, isPlaying, selectedQuality, speed]);
+  }, [captionsOn, fsHudVisible, isPlaying, selectedQuality, speed]);
 
   // If this sheet mounted immediately after another video tore down on Android, wait 160ms
   // so Android finishes releasing the previous WebView's hardware MediaCodec decoder first.
@@ -390,6 +397,11 @@ function VideoPlayerSheet({
   }, []);
 
   const revealFsHud = useCallback(() => {
+    const floored = Math.floor(currentTimeRef.current);
+    if (floored !== lastRenderedSecRef.current) {
+      lastRenderedSecRef.current = floored;
+      setCurrentTime(floored);
+    }
     setFsHudVisible(true);
     clearFsHudTimer();
     fsHudTimer.current = setTimeout(() => {
@@ -645,11 +657,11 @@ function VideoPlayerSheet({
     const clean = noteText.trim();
     if (!clean) return;
     const parsed = manualTime.trim() ? parseTimestampInput(manualTime) : null;
-    const sec = parsed !== null ? parsed : currentTime;
+    const sec = parsed !== null ? parsed : Math.floor(currentTimeRef.current);
     addTimestampNote(video.id, sec, clean);
     setNoteText('');
     setManualTime('');
-  }, [addTimestampNote, currentTime, manualTime, noteText, video.id]);
+  }, [addTimestampNote, manualTime, noteText, video.id]);
 
   const handleVideoDimensions = useCallback((w: number, h: number) => {
     if (w > 0 && h > 0) {
@@ -749,9 +761,15 @@ function VideoPlayerSheet({
     setSignInPrompt(true);
   }, []);
   const handleTimeUpdate = useCallback((sec: number) => {
-    setLoading(false);
-    setCurrentTime(sec);
-  }, []);
+    currentTimeRef.current = sec;
+    setLoading((prev) => (prev ? false : prev));
+    const floored = Math.floor(sec);
+    if (floored === lastRenderedSecRef.current) return;
+    // Avoid full-sheet re-renders every second while fullscreen HUD is hidden.
+    if (fullscreenRef.current && !fsHudVisibleRef.current) return;
+    lastRenderedSecRef.current = floored;
+    setCurrentTime(floored);
+  }, [fullscreenRef]);
   const handleDurationChange = useCallback((sec: number) => {
     setDurationSec(sec);
   }, []);

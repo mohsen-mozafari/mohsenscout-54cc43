@@ -659,6 +659,7 @@ const styles = StyleSheet.create({
   },
   mediaWrap: {
     position: 'relative',
+    backgroundColor: '#000000',
   },
   trendingOverlay: {
     position: 'absolute',

@@ -27,10 +27,13 @@ import {
   View,
 } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
-  FadeIn,
+  FadeInDown,
+  FadeOut,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withTiming,
 } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -114,7 +117,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const [showFilters, setShowFilters] = useState(false);
   const [showSources, setShowSources] = useState(false);
   const [showWatchlist, setShowWatchlist] = useState(false);
-  const [showRadar, setShowRadar] = useState(false);
   const [keywordDraft, setKeywordDraft] = useState('');
   const [newSourceName, setNewSourceName] = useState('');
   const [newSourceUrl, setNewSourceUrl] = useState('');
@@ -125,16 +127,35 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const navigation = useNavigation();
 
   const barProgress = useSharedValue(0);
+  const spinDeg = useSharedValue(0);
   useEffect(() => {
     const target = state.pending ? Math.max(0.12, Math.min(1, state.progress || 0.12)) : 0;
     barProgress.value = withTiming(target, {
-      duration: state.pending ? 280 : 180,
+      duration: state.pending ? 260 : 160,
       easing: Easing.out(Easing.cubic),
     });
   }, [barProgress, state.pending, state.progress]);
 
+  useEffect(() => {
+    if (state.pending) {
+      spinDeg.value = 0;
+      spinDeg.value = withRepeat(
+        withTiming(360, { duration: 1100, easing: Easing.linear }),
+        -1,
+        false,
+      );
+    } else {
+      cancelAnimation(spinDeg);
+      spinDeg.value = withTiming(0, { duration: 160 });
+    }
+  }, [spinDeg, state.pending]);
+
   const syncBarStyle = useAnimatedStyle(() => ({
     width: `${Math.round(barProgress.value * 100)}%`,
+  }));
+
+  const refreshSpinStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${spinDeg.value}deg` }],
   }));
 
   useEffect(() => {
@@ -195,7 +216,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     () => buildDailyBriefing(baseList, watchlist, undefined, baseClusters),
     [baseList, watchlist, baseClusters],
   );
-  const hasBriefing = baseList.length > 0 && !baseList[0]?.archive;
 
   const watchlistCount = useMemo(
     () =>
@@ -346,12 +366,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   const dotColor = state.pending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
 
-  const togglePanel = (panel: 'briefing' | 'filters' | 'sources' | 'watchlist' | 'radar') => {
+  const togglePanel = (panel: 'briefing' | 'filters' | 'sources' | 'watchlist') => {
     setShowBriefingDrawer((v) => (panel === 'briefing' ? !v : false));
     setShowFilters((v) => (panel === 'filters' ? !v : false));
     setShowSources((v) => (panel === 'sources' ? !v : false));
     setShowWatchlist((v) => (panel === 'watchlist' ? !v : false));
-    setShowRadar((v) => (panel === 'radar' ? !v : false));
   };
 
   const header = (
@@ -394,42 +413,38 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         })}
         <View style={styles.chipDivider} />
 
-        {trendingClusters.length > 0 && (
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityState={{ selected: trendingOnly }}
-            onPress={() => {
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ selected: trendingOnly }}
+          onPress={() => {
+            if (trendingClusters.length > 0) {
               setTrendingOnly((v) => !v);
-            }}
-            style={[ui.chip, trendingOnly && styles.watchChipActive]}
-          >
-            <View style={styles.chipInner}>
-              <Flame
-                size={12}
-                color={trendingOnly ? ink.amber : ink.amber}
-                strokeWidth={1.9}
-              />
-              <Text
-                numberOfLines={1}
-                style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
-              >
-                Trending · {trendingClusters.length}
-              </Text>
-            </View>
-          </PressableFeedback>
-        )}
+            } else {
+              togglePanel('briefing');
+            }
+          }}
+          style={[ui.chip, trendingOnly && styles.watchChipActive]}
+        >
+          <View style={styles.chipInner}>
+            <Flame
+              size={12}
+              color={ink.amber}
+              strokeWidth={1.9}
+            />
+            <Text
+              numberOfLines={1}
+              style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
+            >
+              Trending{trendingClusters.length > 0 ? ` · ${trendingClusters.length}` : ''}
+            </Text>
+          </View>
+        </PressableFeedback>
 
         <PressableFeedback
           accessibilityRole="button"
-          accessibilityState={{ selected: watchlistOnly }}
-          onPress={() => {
-            if (!watchlist.length) {
-              togglePanel('watchlist');
-            } else {
-              setWatchlistOnly((v) => !v);
-            }
-          }}
-          style={[ui.chip, watchlistOnly && styles.watchChipActive]}
+          accessibilityState={{ selected: watchlistOnly, expanded: showWatchlist }}
+          onPress={() => togglePanel('watchlist')}
+          style={[ui.chip, (watchlistOnly || showWatchlist) && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
             <Sparkles
@@ -439,35 +454,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             />
             <Text
               numberOfLines={1}
-              style={[ui.chipText, watchlistOnly && styles.watchChipTextActive]}
+              style={[
+                ui.chipText,
+                (watchlistOnly || showWatchlist) && styles.watchChipTextActive,
+              ]}
             >
               Watchlist{watchlist.length ? ` · ${watchlistCount}` : ''}
             </Text>
           </View>
-        </PressableFeedback>
-
-        {trendingClusters.length > 0 && (
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityState={{ expanded: showRadar }}
-            onPress={() => togglePanel('radar')}
-            style={[ui.chip, showRadar && styles.nebulaChipActive]}
-          >
-            <Text numberOfLines={1} style={[ui.chipText, showRadar && styles.nebulaChipTextActive]}>
-              Radar
-            </Text>
-          </PressableFeedback>
-        )}
-
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityState={{ expanded: showWatchlist }}
-          onPress={() => togglePanel('watchlist')}
-          style={[ui.chip, showWatchlist && styles.blueChipActive]}
-        >
-          <Text numberOfLines={1} style={[ui.chipText, showWatchlist && styles.blueChipTextActive]}>
-            Keywords
-          </Text>
         </PressableFeedback>
 
         {filtered && (
@@ -538,13 +532,17 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         </View>
       )}
 
-      {/* Expandable Daily Briefing Drawer */}
-      {showBriefingDrawer && hasBriefing && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+      {/* Unified Daily Briefing & Trending Radar Drawer */}
+      {showBriefingDrawer && (
+        <Animated.View
+          entering={FadeInDown.duration(160).easing(Easing.out(Easing.cubic))}
+          exiting={FadeOut.duration(110)}
+          style={styles.drawer}
+        >
           <View style={styles.drawerHead}>
             <View style={styles.statusStart}>
               <Radio size={14} color={ink.accent} strokeWidth={2} />
-              <Text style={styles.drawerTitle}>Daily Briefing</Text>
+              <Text style={styles.drawerTitle}>Brief & Radar</Text>
             </View>
             <PressableFeedback
               accessibilityRole="button"
@@ -564,89 +562,134 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               <Text style={[styles.briefingNum, { color: ink.blue }]}>{baseList.length}</Text>
               <Text style={styles.briefingLabel}>Stories</Text>
             </View>
-            <View style={styles.briefingStat}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Filter by watchlist"
+              onPress={() => {
+                if (watchlist.length > 0) {
+                  setWatchlistOnly((v) => !v);
+                  setShowBriefingDrawer(false);
+                } else {
+                  togglePanel('watchlist');
+                }
+              }}
+              style={[styles.briefingStat, watchlistOnly && styles.briefingStatActive]}
+            >
               <Text style={[styles.briefingNum, { color: ink.amber }]}>
                 {briefing.watchlistHitCount}
               </Text>
               <Text style={styles.briefingLabel}>Watchlist</Text>
-            </View>
-            <View style={styles.briefingStat}>
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Filter trending stories"
+              onPress={() => {
+                if (trendingClusters.length > 0) {
+                  setTrendingOnly((v) => !v);
+                  setShowBriefingDrawer(false);
+                }
+              }}
+              style={[styles.briefingStat, trendingOnly && styles.briefingStatActive]}
+            >
               <Text style={[styles.briefingNum, { color: ink.nebula }]}>
                 {briefing.trendingClusterCount}
               </Text>
               <Text style={styles.briefingLabel}>Trending</Text>
-            </View>
-          </View>
-          {trendingClusters[0] && (
-            <PressableFeedback
-              accessibilityRole="button"
-              onPress={() => {
-                setTrendingOnly((v) => !v);
-                setShowBriefingDrawer(false);
-              }}
-              style={styles.briefingHighlight}
-            >
-              <Flame size={13} color={ink.amber} strokeWidth={2} />
-              <Text numberOfLines={1} style={styles.briefingHighlightText}>
-                Top cluster ({trendingClusters[0].sources.length} sources):{' '}
-                {trendingClusters[0].headline}
-              </Text>
             </PressableFeedback>
-          )}
+          </View>
+
+          <View style={styles.radarSection}>
+            <View style={styles.drawerHead}>
+              <View style={styles.statusStart}>
+                <Flame size={13} color={ink.amber} strokeWidth={2} />
+                <Text style={styles.radarSectionTitle}>Trending Radar</Text>
+              </View>
+              {trendingClusters.length > 0 && (
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: trendingOnly }}
+                  onPress={() => {
+                    setTrendingOnly((v) => !v);
+                    setShowBriefingDrawer(false);
+                  }}
+                  style={[ui.chip, trendingOnly && styles.watchChipActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
+                  >
+                    {trendingOnly ? 'Showing trending' : 'Filter trending'}
+                  </Text>
+                </PressableFeedback>
+              )}
+            </View>
+            {trendingClusters.length > 0 ? (
+              trendingClusters.slice(0, 5).map((cluster) => (
+                <PressableFeedback
+                  key={cluster.id}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    set('query', cluster.headline.split(/\s+/).slice(0, 3).join(' '));
+                    setShowBriefingDrawer(false);
+                  }}
+                  style={styles.radarRow}
+                >
+                  <Text numberOfLines={2} style={styles.radarHeadline}>
+                    {cluster.headline}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.radarSources}>
+                    {cluster.sources.length} sources · {cluster.sources.join(' · ')}
+                  </Text>
+                </PressableFeedback>
+              ))
+            ) : (
+              <Text style={ui.small}>
+                Multi-source trending stories will appear here as feeds sync.
+              </Text>
+            )}
+          </View>
         </Animated.View>
       )}
 
-      {/* Expandable Radar Drawer */}
-      {showRadar && trendingClusters.length > 0 && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+      {/* Unified Watchlist Filter & Keywords Drawer */}
+      {showWatchlist && (
+        <Animated.View
+          entering={FadeInDown.duration(160).easing(Easing.out(Easing.cubic))}
+          exiting={FadeOut.duration(110)}
+          style={styles.drawer}
+        >
           <View style={styles.drawerHead}>
             <View style={styles.statusStart}>
-              <Flame size={14} color={ink.amber} strokeWidth={2} />
-              <Text style={styles.drawerTitle}>Trending Radar</Text>
+              <Sparkles size={14} color={ink.amber} strokeWidth={2} />
+              <Text style={styles.drawerTitle}>Watchlist</Text>
             </View>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Close radar"
-              onPress={() => setShowRadar(false)}
-              hitSlop={8}
-            >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
-            </PressableFeedback>
-          </View>
-          {trendingClusters.slice(0, 5).map((cluster) => (
-            <PressableFeedback
-              key={cluster.id}
-              accessibilityRole="button"
-              onPress={() => {
-                set('query', cluster.headline.split(/\s+/).slice(0, 3).join(' '));
-                setShowRadar(false);
-              }}
-              style={styles.radarRow}
-            >
-              <Text numberOfLines={2} style={styles.radarHeadline}>
-                {cluster.headline}
-              </Text>
-              <Text numberOfLines={1} style={styles.radarSources}>
-                {cluster.sources.length} sources · {cluster.sources.join(' · ')}
-              </Text>
-            </PressableFeedback>
-          ))}
-        </Animated.View>
-      )}
-
-      {/* Expandable Watchlist Keywords Drawer */}
-      {showWatchlist && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
-          <View style={styles.drawerHead}>
-            <Text style={styles.drawerTitle}>Watchlist keywords</Text>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Close keywords"
-              onPress={() => setShowWatchlist(false)}
-              hitSlop={8}
-            >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
-            </PressableFeedback>
+            <View style={styles.statusStart}>
+              {watchlist.length > 0 && (
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: watchlistOnly }}
+                  onPress={() => setWatchlistOnly((v) => !v)}
+                  style={[ui.chip, watchlistOnly && styles.watchChipActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[ui.chipText, watchlistOnly && styles.watchChipTextActive]}
+                  >
+                    {watchlistOnly
+                      ? `Filtering · ${watchlistCount}`
+                      : `Filter feed · ${watchlistCount}`}
+                  </Text>
+                </PressableFeedback>
+              )}
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="Close watchlist"
+                onPress={() => setShowWatchlist(false)}
+                hitSlop={8}
+              >
+                <X size={14} color={ink.quiet} strokeWidth={2} />
+              </PressableFeedback>
+            </View>
           </View>
           <View style={styles.inlineForm}>
             <TextInput
@@ -696,7 +739,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
       {/* Expandable Filters Drawer */}
       {showFilters && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+        <Animated.View
+          entering={FadeInDown.duration(160).easing(Easing.out(Easing.cubic))}
+          exiting={FadeOut.duration(110)}
+          style={styles.drawer}
+        >
           <Choices
             label="Publisher"
             choices={[
@@ -730,7 +777,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
       {/* Expandable Sources & Feed Health Drawer */}
       {showSources && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.drawer}>
+        <Animated.View
+          entering={FadeInDown.duration(160).easing(Easing.out(Easing.cubic))}
+          exiting={FadeOut.duration(110)}
+          style={styles.drawer}
+        >
           <View style={styles.drawerHead}>
             <View style={{ flex: 1, gap: 2 }}>
               <Text style={styles.drawerTitle}>
@@ -911,20 +962,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         </Animated.View>
       )}
 
-      {/* Active Filter Summary when Filter Drawer is Closed */}
-      {activeFilterLabels.length > 0 && !showFilters && (
-        <View style={ui.wrap}>
-          {activeFilterLabels.map((label) => (
-            <View key={label} style={[ui.chip, ui.chipActive]}>
-              <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
-                {label}
-              </Text>
-            </View>
-          ))}
-          <Action title="Reset" onPress={clearAllFilters} />
-        </View>
-      )}
-
       {state.storageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
 
       {!state.pending && errors > 0 && (
@@ -977,11 +1014,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               onPress={() => void refresh(desk, true)}
               style={[styles.iconPill, state.pending && styles.iconPillBusy]}
             >
-              <RefreshCw
-                size={13.5}
-                color={state.pending ? ink.accent : ink.secondary}
-                strokeWidth={2}
-              />
+              <Animated.View style={refreshSpinStyle}>
+                <RefreshCw
+                  size={13.5}
+                  color={state.pending ? ink.accent : ink.secondary}
+                  strokeWidth={2}
+                />
+              </Animated.View>
             </PressableFeedback>
             <PressableFeedback
               accessibilityRole="button"
@@ -998,30 +1037,28 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <LayoutList size={14} color={ink.secondary} strokeWidth={2} />
               )}
             </PressableFeedback>
-            {hasBriefing && (
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel="Toggle daily briefing"
-                accessibilityState={{ expanded: showBriefingDrawer }}
-                onPress={() => {
-                  togglePanel('briefing');
-                  listRef.current?.scrollToOffset({ offset: 0, animated: true });
-                }}
-                style={[styles.headerPill, showBriefingDrawer && styles.nebulaChipActive]}
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Toggle daily briefing and radar"
+              accessibilityState={{ expanded: showBriefingDrawer }}
+              onPress={() => {
+                togglePanel('briefing');
+                listRef.current?.scrollToOffset({ offset: 0, animated: true });
+              }}
+              style={[styles.headerPill, showBriefingDrawer && styles.nebulaChipActive]}
+            >
+              <Radio
+                size={12}
+                color={ink.nebula}
+                strokeWidth={2}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.headerPillText, showBriefingDrawer && styles.nebulaChipTextActive]}
               >
-                <Radio
-                  size={12}
-                  color={showBriefingDrawer ? ink.nebula : ink.nebula}
-                  strokeWidth={2}
-                />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.headerPillText, showBriefingDrawer && styles.nebulaChipTextActive]}
-                >
-                  Brief
-                </Text>
-              </PressableFeedback>
-            )}
+                Brief
+              </Text>
+            </PressableFeedback>
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Toggle sources status"
@@ -1299,6 +1336,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 2,
   },
+  briefingStatActive: {
+    borderColor: ink.amberBorder,
+    backgroundColor: ink.amberSoft,
+  },
   briefingNum: {
     color: ink.text,
     fontSize: 16,
@@ -1310,22 +1351,16 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '600',
   },
-  briefingHighlight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 11,
-    backgroundColor: ink.amberSoft,
-    borderWidth: 1,
-    borderColor: ink.amberBorder,
+  radarSection: {
+    paddingTop: 8,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+    gap: 8,
   },
-  briefingHighlightText: {
-    flex: 1,
-    color: ink.amber,
+  radarSectionTitle: {
+    color: ink.secondary,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   radarRow: {
     padding: 10,

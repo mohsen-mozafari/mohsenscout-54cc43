@@ -30,6 +30,16 @@ const COLD_FLUSH_INTERVAL_MS = 350;
 
 const yieldToUi = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+function runWhenUiIdle(task: () => void) {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      setTimeout(task, 0);
+    });
+  } else {
+    setTimeout(task, 16);
+  }
+}
+
 export type DeskState = {
   items: Story[];
   snapshots: Record<string, Snapshot>;
@@ -306,7 +316,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     // keeping article reading, translation, search, and scrolling completely responsive.
     await get().refresh('space');
     if (generation !== cacheGeneration) return;
-    await yieldToUi(250);
+    await yieldToUi(1600);
     if (generation !== cacheGeneration) return;
     await get().refresh('youtube');
   },
@@ -384,9 +394,17 @@ export const useNews = create<NewsStore>((set, get) => ({
       dirty = true;
       reportProgress();
       if (flushTimer) return;
-      const interval = get()[desk].items.length > 0 ? WARM_FLUSH_INTERVAL_MS : COLD_FLUSH_INTERVAL_MS;
+      const isWarm = get()[desk].items.length > 0;
+      const interval = isWarm ? WARM_FLUSH_INTERVAL_MS : COLD_FLUSH_INTERVAL_MS;
       flushTimer = setTimeout(() => {
-        if (dirty) flush(false);
+        if (!dirty || ctrl.signal.aborted) return;
+        if (isWarm) {
+          runWhenUiIdle(() => {
+            if (dirty && !ctrl.signal.aborted) flush(false);
+          });
+        } else {
+          flush(false);
+        }
       }, interval);
     };
 
@@ -434,7 +452,7 @@ export const useNews = create<NewsStore>((set, get) => ({
           }
         }
         // Yield a frame between sources so touches, scrolling, and other tabs never stutter.
-        await yieldToUi(16);
+        await yieldToUi(24);
       }
     };
 
@@ -451,13 +469,16 @@ export const useNews = create<NewsStore>((set, get) => ({
     flush(true);
     delete working[desk];
     const retained = get()[desk].snapshots;
-    // Defer SQLite persistence slightly so the UI finishes settling before disk I/O.
+    // Defer SQLite persistence until active frames finish so scrolling stays 60fps.
     setTimeout(() => {
       if (generation !== cacheGeneration) return;
-      void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained))).catch(
-        () => undefined,
-      );
-    }, 300);
+      runWhenUiIdle(() => {
+        if (generation !== cacheGeneration) return;
+        void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained))).catch(
+          () => undefined,
+        );
+      });
+    }, 350);
   },
 
   async refreshSource(desk, sourceName) {

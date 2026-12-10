@@ -125,7 +125,7 @@ export const VideoCard = memo(function VideoCard({
               recyclingKey={video.image}
               cachePolicy="memory-disk"
               contentFit="cover"
-              transition={0}
+              transition={120}
               style={styles.thumbImage}
             />
           ) : (
@@ -303,21 +303,23 @@ const styles = StyleSheet.create({
   thumbWrap: {
     width: '100%',
     aspectRatio: 16 / 9,
-    backgroundColor: ink.raised,
+    backgroundColor: '#000000',
     position: 'relative',
   },
   thumbPress: {
     width: '100%',
     height: '100%',
+    backgroundColor: '#000000',
   },
   thumbImage: {
     width: '100%',
     height: '100%',
+    backgroundColor: '#000000',
   },
   thumbFallback: {
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.raised,
+    backgroundColor: '#000000',
   },
   hdThumbBtn: {
     position: 'absolute',

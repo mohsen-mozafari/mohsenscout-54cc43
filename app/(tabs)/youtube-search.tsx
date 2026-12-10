@@ -1,4 +1,4 @@
-import { Input, PressableFeedback, Spinner } from 'heroui-native';
+import { Input, PressableFeedback } from 'heroui-native';
 import {
   Clock,
   KeyRound,
@@ -8,7 +8,17 @@ import {
   X,
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  FadeInDown,
+  FadeOutUp,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { Action, ErrorText, ui } from '@/components/scout/DeskUI';
@@ -275,6 +285,32 @@ export default function YouTubeSearchScreen() {
   }, [matchedPinned, options, query, removeSavedSearch, saveSearch]);
 
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
+  const handleClosePlayer = useCallback(() => setPlaying(null), []);
+  const handleLoadMore = useCallback(() => {
+    void runSearch(query, options, nextPage);
+  }, [nextPage, options, query, runSearch]);
+
+  const searchBarProgress = useSharedValue(0);
+  useEffect(() => {
+    if (searching) {
+      searchBarProgress.value = 0.15;
+      searchBarProgress.value = withRepeat(
+        withSequence(
+          withTiming(0.88, { duration: 900, easing: Easing.out(Easing.cubic) }),
+          withTiming(0.28, { duration: 600, easing: Easing.inOut(Easing.ease) }),
+        ),
+        -1,
+        false,
+      );
+    } else {
+      searchBarProgress.value = withTiming(0, { duration: 180 });
+    }
+  }, [searching, searchBarProgress]);
+
+  const searchBarStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(searchBarProgress.value * 100)}%`,
+    opacity: searchBarProgress.value > 0.01 ? 1 : 0,
+  }));
 
   const renderVideo = useCallback(
     ({ item }: { item: Video }) => (
@@ -324,7 +360,11 @@ export default function YouTubeSearchScreen() {
 
       {/* Collapsible API Key Editor */}
       {showKeyEditor && (
-        <View style={styles.keyCard}>
+        <Animated.View
+          entering={FadeInDown.duration(170)}
+          exiting={FadeOutUp.duration(130)}
+          style={styles.keyCard}
+        >
           <Text style={styles.keyHint}>
             Paste your YouTube Data API v3 key (stored securely on this device).
           </Text>
@@ -343,7 +383,7 @@ export default function YouTubeSearchScreen() {
             <Action title="Save" primary onPress={() => void handleSaveKey()} />
             {configured && <Action title="Clear" onPress={() => void handleClearKey()} />}
           </View>
-        </View>
+        </Animated.View>
       )}
 
       {/* Unified Search Bar + Filter Toggle */}
@@ -406,22 +446,23 @@ export default function YouTubeSearchScreen() {
           isDisabled={searching || !query.trim()}
           style={[styles.goBtn, (!query.trim() || searching) && { opacity: 0.5 }]}
         >
-          {searching ? (
-            <Spinner size="sm" color={ink.black} />
-          ) : (
-            <Search size={16} color={ink.black} strokeWidth={2.2} />
-          )}
+          <Search size={16} color={ink.black} strokeWidth={2.2} />
         </PressableFeedback>
       </View>
 
       {/* Expandable Filter Panel */}
       {showFilters && (
-        <SearchFiltersPanel
-          options={options}
-          activeFilterCount={activeFilterCount}
-          onSelectFilter={handleSelectFilter}
-          onReset={handleResetFilters}
-        />
+        <Animated.View
+          entering={FadeInDown.duration(170)}
+          exiting={FadeOutUp.duration(130)}
+        >
+          <SearchFiltersPanel
+            options={options}
+            activeFilterCount={activeFilterCount}
+            onSelectFilter={handleSelectFilter}
+            onReset={handleResetFilters}
+          />
+        </Animated.View>
       )}
 
       {/* Compact Horizontal Discovery Strip (Pinned + Recent or Starters) */}
@@ -521,6 +562,11 @@ export default function YouTubeSearchScreen() {
     <View style={styles.screen}>
       <CosmicBackdrop />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        {searching && (
+          <View pointerEvents="none" style={styles.searchProgressTrack}>
+            <Animated.View style={[styles.searchProgressFill, searchBarStyle]} />
+          </View>
+        )}
         <FlatList
           data={items}
           keyExtractor={videoKeyExtractor}
@@ -530,6 +576,7 @@ export default function YouTubeSearchScreen() {
           maxToRenderPerBatch={4}
           updateCellsBatchingPeriod={50}
           windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={[
             styles.list,
             { paddingBottom: Math.max(insets.bottom, 16) + 92 },
@@ -587,7 +634,7 @@ export default function YouTubeSearchScreen() {
                 <Action
                   title={loadingMore ? 'Loading...' : 'Load more videos'}
                   busy={loadingMore}
-                  onPress={() => void runSearch(query, options, nextPage)}
+                  onPress={handleLoadMore}
                 />
               </View>
             ) : undefined
@@ -598,7 +645,7 @@ export default function YouTubeSearchScreen() {
           video={playing}
           queue={items}
           onSelect={setPlaying}
-          onClose={() => setPlaying(null)}
+          onClose={handleClosePlayer}
           saved={playing ? savedSet.has(playing.id) : false}
           onToggleSave={toggleSavedVideo}
         />
@@ -622,6 +669,16 @@ const styles = StyleSheet.create({
   },
   safeArea: {
     flex: 1,
+  },
+  searchProgressTrack: {
+    height: 2.5,
+    width: '100%',
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    overflow: 'hidden',
+  },
+  searchProgressFill: {
+    height: '100%',
+    backgroundColor: ink.accent,
   },
   list: {
     paddingHorizontal: 14,

@@ -1,8 +1,16 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { Image } from 'expo-image';
-import { PressableFeedback, Skeleton } from 'heroui-native';
+import { PressableFeedback } from 'heroui-native';
 import { ImageOff } from 'lucide-react-native';
 import { Platform, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { httpUrl } from '@/lib/scout/feed';
 import {
@@ -39,6 +47,30 @@ export const NewsStoryImage = memo(function NewsStoryImage({
   return <Photo key={originals.join('\n')} originals={originals} featured={featured} compact={compact} />;
 });
 
+function DarkPulsePlaceholder() {
+  const opacity = useSharedValue(0.35);
+  useEffect(() => {
+    opacity.value = withRepeat(
+      withSequence(
+        withTiming(0.75, { duration: 750, easing: Easing.inOut(Easing.ease) }),
+        withTiming(0.35, { duration: 750, easing: Easing.inOut(Easing.ease) }),
+      ),
+      -1,
+      false,
+    );
+  }, [opacity]);
+
+  const pulseStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+  }));
+
+  return (
+    <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
+      <Animated.View style={[styles.darkPulse, pulseStyle]} />
+    </View>
+  );
+}
+
 function Photo({ originals, featured, compact }: { originals: string[]; featured: boolean; compact: boolean }) {
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<{ index: number; loaded?: LoadedPhoto }>({ index: 0 });
@@ -51,15 +83,24 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
   });
   const { index, loaded } = state;
   const uri = candidates[index];
-  const height = compact ? 84 : featured ? 248 : 204;
-  const isUndersizedOrPortrait = Boolean(
+
+  const naturalRatio = loaded ? loaded.width / Math.max(1, loaded.height) : null;
+  const isVeryTallOrTiny = Boolean(
     !compact &&
       loaded &&
-      (loaded.width < 420 || loaded.height < 200 || loaded.width / Math.max(1, loaded.height) < 0.85),
+      naturalRatio !== null &&
+      (naturalRatio < 0.82 || loaded.width < 180 || loaded.height < 120),
   );
-  const contentFit = isUndersizedOrPortrait ? 'contain' : 'cover';
+  const aspectRatio = compact
+    ? 1
+    : naturalRatio !== null
+      ? Math.max(1.2, Math.min(2.05, naturalRatio))
+      : featured
+        ? 16 / 10
+        : 16 / 9;
+  const contentFit = isVeryTallOrTiny ? 'contain' : 'cover';
   const contentPosition =
-    !isUndersizedOrPortrait && featured && !compact
+    !isVeryTallOrTiny && featured && !compact
       ? ({ top: '47%', left: '50%' } as const)
       : 'center';
 
@@ -96,7 +137,7 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
       );
     }
     return (
-      <View style={[styles.placeholder, { height }]}>
+      <View style={[styles.placeholder, { aspectRatio: featured ? 16 / 10 : 16 / 9 }]}>
         <ImageOff size={22} color={ink.quiet} strokeWidth={1.8} />
         <Text style={ui.small}>Image unavailable</Text>
         <Action title="Retry image" onPress={() => {
@@ -131,7 +172,7 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
         accessibilityLabel="Open news photo"
         isDisabled={!loaded}
         onPress={() => setViewerOpen(true)}
-        style={[compact ? styles.compactPreview : styles.preview, !compact && { height }]}
+        style={[compact ? styles.compactPreview : styles.preview, !compact && { aspectRatio }]}
       >
         <Image
           key={`${attempt}:${index}`}
@@ -163,11 +204,7 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
           }}
           onError={nextImage}
         />
-        {!loaded && (
-          <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
-            <Skeleton style={styles.darkSkeleton} />
-          </View>
-        )}
+        {!loaded && <DarkPulsePlaceholder />}
       </PressableFeedback>
       {viewer}
     </>
@@ -175,13 +212,13 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
 }
 
 const styles = StyleSheet.create({
-  preview: { width: '100%', overflow: 'hidden', backgroundColor: ink.bg },
+  preview: { width: '100%', overflow: 'hidden', backgroundColor: '#000000' },
   compactPreview: {
     width: 84,
     height: 84,
     borderRadius: 13,
     overflow: 'hidden',
-    backgroundColor: ink.bg,
+    backgroundColor: '#000000',
     borderWidth: 1,
     borderColor: ink.line,
   },
@@ -189,17 +226,18 @@ const styles = StyleSheet.create({
     width: 84,
     height: 84,
     borderRadius: 13,
-    backgroundColor: ink.bg,
+    backgroundColor: '#000000',
     borderWidth: 1,
     borderColor: ink.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  image: { width: '100%', height: '100%', backgroundColor: ink.bg },
-  loading: { ...StyleSheet.absoluteFill, overflow: 'hidden', backgroundColor: ink.bg },
-  darkSkeleton: { width: '100%', height: '100%', borderRadius: 0, backgroundColor: '#080c14' },
+  image: { width: '100%', height: '100%', backgroundColor: '#000000' },
+  loading: { ...StyleSheet.absoluteFill, overflow: 'hidden', backgroundColor: '#000000' },
+  darkPulse: { width: '100%', height: '100%', backgroundColor: '#0c1322' },
   placeholder: {
-    backgroundColor: ink.bg,
+    width: '100%',
+    backgroundColor: '#000000',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
