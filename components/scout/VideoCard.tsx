@@ -22,11 +22,14 @@ import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { formatCount } from '@/lib/scout/format-count';
 import {
   clearImageFailures,
+  evictResolvedPhoto,
+  getResolvedPhoto,
   imageProxyFallback,
   isImageRecentlyFailed,
   recordImageFailure,
   recordImageLoaded,
   recordImageRetry,
+  rememberResolvedPhoto,
   validateLoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import {
@@ -64,14 +67,20 @@ export const VideoCard = memo(function VideoCard({
   const [translating, setTranslating] = useState(false);
   const [translation, setTranslation] = useState<TranslatedVideo | undefined>(undefined);
   const [translateError, setTranslateError] = useState('');
+  const thumbCacheKey = `yt:${video.id}`;
+  const initialCachedThumb = useMemo(() => getResolvedPhoto(thumbCacheKey), [thumbCacheKey]);
   const [thumbOpen, setThumbOpen] = useState(false);
+  const [pinnedThumbUri, setPinnedThumbUri] = useState<string | undefined>(
+    () => initialCachedThumb?.uri,
+  );
   const [thumbIndex, setThumbIndex] = useState(0);
   const [thumbAttempt, setThumbAttempt] = useState(0);
-  const [thumbLoaded, setThumbLoaded] = useState(false);
+  const [thumbLoaded, setThumbLoaded] = useState(() => Boolean(initialCachedThumb));
   const [thumbDeadlineHit, setThumbDeadlineHit] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevVideoIdRef = useRef(video.id);
 
   const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
   const velocity = useMemo(() => computeViewVelocity(video), [video]);
@@ -97,15 +106,24 @@ export const VideoCard = memo(function VideoCard({
     }
     return list;
   }, [video.image, thumbGallery, thumbAttempt]);
-  const activeThumbUri = thumbDeadlineHit ? undefined : cardThumbCandidates[thumbIndex];
+  const activeThumbUri =
+    pinnedThumbUri ?? (thumbDeadlineHit ? undefined : cardThumbCandidates[thumbIndex]);
+  const thumbSource = useMemo(
+    () => (activeThumbUri ? { uri: activeThumbUri, cacheKey: activeThumbUri } : undefined),
+    [activeThumbUri],
+  );
   const hdThumbUri = thumbGallery[0] ?? '';
 
   useEffect(() => {
+    if (prevVideoIdRef.current === video.id) return;
+    prevVideoIdRef.current = video.id;
+    const cached = getResolvedPhoto(`yt:${video.id}`);
+    setPinnedThumbUri(cached?.uri);
     setThumbIndex(0);
     setThumbAttempt(0);
-    setThumbLoaded(false);
+    setThumbLoaded(Boolean(cached));
     setThumbDeadlineHit(false);
-  }, [video.id, video.image]);
+  }, [video.id]);
 
   // Per-candidate thumbnail timeout so a stalled CDN/ytimg socket never blocks the card.
   useEffect(() => {
@@ -187,14 +205,14 @@ export const VideoCard = memo(function VideoCard({
           accessibilityLabel={`Play ${video.title}`}
           style={styles.thumbPress}
         >
-          {activeThumbUri ? (
+          {activeThumbUri && thumbSource ? (
             <Image
-              key={`${thumbAttempt}:${thumbIndex}:${activeThumbUri}`}
-              source={{ uri: activeThumbUri }}
-              recyclingKey={`${thumbAttempt}:${activeThumbUri}`}
-              cachePolicy={thumbAttempt > 0 ? 'none' : 'memory-disk'}
+              key={pinnedThumbUri ? `pinned:${activeThumbUri}` : `${thumbAttempt}:${thumbIndex}:${activeThumbUri}`}
+              source={thumbSource}
+              recyclingKey={pinnedThumbUri ? `pinned:${activeThumbUri}` : `${thumbAttempt}:${activeThumbUri}`}
+              cachePolicy={thumbAttempt > 0 && !pinnedThumbUri ? 'none' : 'memory-disk'}
               contentFit="cover"
-              transition={120}
+              transition={initialCachedThumb && pinnedThumbUri ? 0 : 120}
               style={styles.thumbImage}
               onLoad={({ source }) => {
                 const invalidReason = validateLoadedPhoto(
@@ -204,14 +222,34 @@ export const VideoCard = memo(function VideoCard({
                 );
                 if (invalidReason) {
                   // Always reject tiny pixels and 120x90 YouTube gray placeholders, even on the last candidate.
+                  if (pinnedThumbUri) {
+                    evictResolvedPhoto(thumbCacheKey);
+                    setPinnedThumbUri(undefined);
+                    setThumbLoaded(false);
+                  }
                   recordImageFailure(activeThumbUri, invalidReason);
                   setThumbIndex((i) => i + 1);
                   return;
                 }
-                recordImageLoaded();
+                rememberResolvedPhoto(thumbCacheKey, {
+                  uri: activeThumbUri,
+                  width: source.width || 480,
+                  height: source.height || 360,
+                });
+                if (!pinnedThumbUri) {
+                  recordImageLoaded();
+                  setPinnedThumbUri(activeThumbUri);
+                }
                 setThumbLoaded(true);
               }}
               onError={() => {
+                if (pinnedThumbUri) {
+                  evictResolvedPhoto(thumbCacheKey);
+                  setPinnedThumbUri(undefined);
+                  setThumbLoaded(false);
+                  setThumbIndex(0);
+                  return;
+                }
                 recordImageFailure(activeThumbUri, 'network_error');
                 setThumbIndex((i) => i + 1);
               }}
@@ -222,7 +260,9 @@ export const VideoCard = memo(function VideoCard({
               accessibilityLabel="Reload video thumbnail"
               onPress={() => {
                 recordImageRetry();
+                evictResolvedPhoto(thumbCacheKey);
                 clearImageFailures(cardThumbCandidates);
+                setPinnedThumbUri(undefined);
                 setThumbDeadlineHit(false);
                 setThumbLoaded(false);
                 setThumbAttempt((a) => a + 1);

@@ -12,12 +12,17 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
+import { getMetaValue, setMetaValue } from '@/lib/scout/db';
 import { httpUrl } from '@/lib/scout/feed';
 import { clearRecoveryCache, recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
   clearImageFailures,
   dedupeGalleryUris,
+  evictResolvedPhoto,
   expandHighResCandidates,
+  exportResolvedPhotos,
+  getResolvedPhoto,
+  hydrateResolvedPhotos,
   isImageRecentlyFailed,
   nativeImageHeadersFor,
   photoIdentityKey,
@@ -25,11 +30,13 @@ import {
   recordImageLoaded,
   recordImageOgRecovery,
   recordImageRetry,
+  rememberResolvedPhoto,
   splitCardPhotoStages,
   validateLoadedPhoto,
   type ImageFailureReason,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
+import { storagePool } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
@@ -56,7 +63,34 @@ const RETRY_OVERALL_CEILING_MS = 28_000;
 
 type ImageStage = 'direct' | 'proxy' | 'og_fetch' | 'og_load' | 'failed';
 
+const RESOLVED_PHOTOS_META_KEY = 'resolved_photos_v1';
 const preferredImages = new Map<string, string>();
+let resolvedPhotosHydrated = false;
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+
+function ensureResolvedPhotosHydrated(): void {
+  if (resolvedPhotosHydrated) return;
+  resolvedPhotosHydrated = true;
+  void getMetaValue(RESOLVED_PHOTOS_META_KEY)
+    .then((raw) => {
+      hydrateResolvedPhotos(raw);
+    })
+    .catch(() => undefined);
+}
+
+function schedulePersistResolvedPhotos(): void {
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const payload = exportResolvedPhotos(600);
+    void storagePool
+      .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
+        priority: 'background',
+        dedupeKey: 'storage:resolved-photos',
+      })
+      .catch(() => undefined);
+  }, 1500);
+}
 
 export const NewsStoryImage = memo(function NewsStoryImage({
   uri,
@@ -138,11 +172,14 @@ function Photo({
   featured: boolean;
   compact: boolean;
 }) {
+  ensureResolvedPhotosHydrated();
   const key = originals[0];
+  const initialCached = useMemo(() => getResolvedPhoto(key), [key]);
   const [attempt, setAttempt] = useState(0);
   const [stage, setStage] = useState<ImageStage>('direct');
   const [index, setIndex] = useState(0);
-  const [loaded, setLoaded] = useState<LoadedPhoto | undefined>(undefined);
+  const [pinnedPhoto, setPinnedPhoto] = useState<LoadedPhoto | undefined>(() => initialCached);
+  const [loaded, setLoaded] = useState<LoadedPhoto | undefined>(() => initialCached);
   const [ogCandidates, setOgCandidates] = useState<string[]>([]);
   const [viewerOpen, setViewerOpen] = useState(false);
   const failureReasonsRef = useRef<ImageFailureReason[]>([]);
@@ -169,7 +206,11 @@ function Photo({
           ? ogCandidates
           : [];
 
-  const uri = stage === 'failed' || stage === 'og_fetch' ? undefined : stageList[index];
+  const uri = pinnedPhoto
+    ? pinnedPhoto.uri
+    : stage === 'failed' || stage === 'og_fetch'
+      ? undefined
+      : stageList[index];
 
   const advanceStage = useCallback(
     (from: ImageStage) => {
@@ -322,15 +363,25 @@ function Photo({
   const handleManualRetry = useCallback(() => {
     recordImageRetry();
     preferredImages.delete(key);
+    evictResolvedPhoto(key);
+    schedulePersistResolvedPhotos();
     clearImageFailures([...stages.direct, ...stages.proxy, ...ogCandidates]);
     if (articleUrl) clearRecoveryCache(articleUrl);
     failureReasonsRef.current = [];
+    setPinnedPhoto(undefined);
     setLoaded(undefined);
     setOgCandidates([]);
     setStage('direct');
     setIndex(0);
     setAttempt((a) => a + 1);
   }, [articleUrl, key, ogCandidates, stages.direct, stages.proxy]);
+
+  const source = useMemo(() => {
+    if (!uri) return undefined;
+    return Platform.OS === 'web'
+      ? { uri }
+      : { uri, headers: nativeImageHeadersFor(uri, articleUrl), cacheKey: uri };
+  }, [uri, articleUrl]);
 
   const naturalRatio = loaded ? loaded.width / Math.max(1, loaded.height) : null;
   const isVeryTallOrTiny = Boolean(
@@ -412,10 +463,20 @@ function Photo({
         })()
       : null;
 
-  const source =
-    Platform.OS === 'web'
-      ? { uri }
-      : { uri, headers: nativeImageHeadersFor(uri, articleUrl) };
+  const handleImageError = () => {
+    if (pinnedPhoto) {
+      // Cached bitmap/URL became unavailable (e.g. OS purged disk cache while offline);
+      // evict and fall back cleanly through the normal recovery stages.
+      evictResolvedPhoto(key);
+      preferredImages.delete(key);
+      setPinnedPhoto(undefined);
+      setLoaded(undefined);
+      setStage('direct');
+      setIndex(0);
+      return;
+    }
+    nextImage('network_error');
+  };
 
   return (
     <>
@@ -427,14 +488,14 @@ function Photo({
         style={[compact ? styles.compactPreview : styles.preview, !compact && { aspectRatio }]}
       >
         <Image
-          key={`${attempt}:${stage}:${index}:${uri}`}
+          key={pinnedPhoto ? `pinned:${uri}` : `${attempt}:${stage}:${index}:${uri}`}
           source={source}
-          recyclingKey={`${attempt}:${uri}`}
-          cachePolicy={attempt > 0 ? 'none' : 'memory-disk'}
+          recyclingKey={pinnedPhoto ? `pinned:${uri}` : `${attempt}:${uri}`}
+          cachePolicy={attempt > 0 && !pinnedPhoto ? 'none' : 'memory-disk'}
           priority={featured ? 'high' : 'normal'}
           contentFit={contentFit}
           contentPosition={contentPosition}
-          transition={120}
+          transition={initialCached && pinnedPhoto ? 0 : 120}
           style={styles.image}
           onLoad={({ source: imgSource }) => {
             const { width, height: imageHeight } = imgSource;
@@ -442,18 +503,29 @@ function Photo({
             if (invalidReason) {
               // Unconditionally reject tiny tracking pixels and 120x90 YouTube gray placeholders,
               // even on the final candidate, so OG recovery or Retry is shown cleanly.
+              if (pinnedPhoto) {
+                evictResolvedPhoto(key);
+                setPinnedPhoto(undefined);
+                setLoaded(undefined);
+              }
               nextImage(invalidReason);
               return;
             }
-            recordImageLoaded();
-            setLoaded({
+            const resolved: LoadedPhoto = {
               uri,
               width: width || 1280,
               height: imageHeight || 720,
               mimeType: imgSource.mediaType ?? undefined,
-            });
+            };
+            rememberResolvedPhoto(key, resolved);
+            schedulePersistResolvedPhotos();
+            if (!pinnedPhoto) {
+              recordImageLoaded();
+              setPinnedPhoto(resolved);
+            }
+            setLoaded(resolved);
           }}
-          onError={() => nextImage('network_error')}
+          onError={handleImageError}
         />
         {!loaded && <DarkPulsePlaceholder />}
       </PressableFeedback>

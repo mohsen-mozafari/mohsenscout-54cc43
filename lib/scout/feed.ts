@@ -1129,7 +1129,7 @@ export function compareStories(a: Story, b: Story, now = Date.now()) {
   const maxAllowed = now + FUTURE_SKEW_MS;
   const sortDate = (d: number | null) => {
     if (d === null || !Number.isFinite(d)) return Number.NEGATIVE_INFINITY;
-    return d > maxAllowed ? now : d;
+    return d > maxAllowed ? 0 : d;
   };
   return (
     sortDate(b.date) - sortDate(a.date) ||
@@ -1149,7 +1149,7 @@ export function rankStories(items: Story[]) {
   const seenUrls = new Set<string>();
   const byDay = new Map<number, { date: number; words: Set<string> }[]>();
   for (const item of sorted) {
-    const key = item.url.split('#')[0];
+    const key = canonicalStoryUrl(item.url);
     if (seenUrls.has(key)) continue;
     seenUrls.add(key);
     if (item.date === null) {

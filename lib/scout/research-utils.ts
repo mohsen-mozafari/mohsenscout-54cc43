@@ -643,7 +643,7 @@ export function buildDailyBriefing(
       s.date <= maxAllowed,
   );
   const undatedCount = stories.filter(
-    (s) => typeof s.date !== 'number' || !Number.isFinite(s.date),
+    (s) => typeof s.date !== 'number' || !Number.isFinite(s.date) || s.date <= 0,
   ).length;
   const watchlistHits = recentStories.filter(
     (s) => matchingKeywords(s, watchlist).length > 0,

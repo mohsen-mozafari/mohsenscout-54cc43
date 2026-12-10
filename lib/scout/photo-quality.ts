@@ -124,6 +124,83 @@ const DEFAULT_FAILURE_TTL_MS = 5 * 60 * 1000;
 const MAX_FAILED_IMAGE_ENTRIES = 400;
 const failedImageCache = new Map<string, FailedImageEntry>();
 
+const MAX_RESOLVED_PHOTO_ENTRIES = 800;
+const resolvedPhotoCache = new Map<string, LoadedPhoto>();
+
+export function getResolvedPhoto(key: string): LoadedPhoto | undefined {
+  const hit = resolvedPhotoCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU recency so actively scrolled stories stay hot in memory.
+  resolvedPhotoCache.delete(key);
+  resolvedPhotoCache.set(key, hit);
+  return hit;
+}
+
+export function rememberResolvedPhoto(key: string, photo: LoadedPhoto): void {
+  if (!key || !photo.uri) return;
+  resolvedPhotoCache.delete(key);
+  resolvedPhotoCache.set(key, photo);
+  if (resolvedPhotoCache.size > MAX_RESOLVED_PHOTO_ENTRIES) {
+    const oldest = resolvedPhotoCache.keys().next().value;
+    if (oldest) resolvedPhotoCache.delete(oldest);
+  }
+}
+
+export function evictResolvedPhoto(key: string): void {
+  if (!key) return;
+  resolvedPhotoCache.delete(key);
+}
+
+export function clearResolvedPhotos(): void {
+  resolvedPhotoCache.clear();
+}
+
+export function exportResolvedPhotos(limit = 600): string {
+  const entries = [...resolvedPhotoCache.entries()].slice(-Math.max(1, limit));
+  return JSON.stringify(entries);
+}
+
+function isLoadedPhoto(value: unknown): value is LoadedPhoto {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'uri' in value &&
+    typeof value.uri === 'string' &&
+    value.uri.length > 0 &&
+    'width' in value &&
+    typeof value.width === 'number' &&
+    'height' in value &&
+    typeof value.height === 'number'
+  );
+}
+
+export function hydrateResolvedPhotos(raw: string | null | undefined): number {
+  if (!raw) return 0;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return 0;
+    let count = 0;
+    for (const item of parsed) {
+      if (!Array.isArray(item) || item.length !== 2) continue;
+      const key: unknown = item[0];
+      const value: unknown = item[1];
+      if (typeof key === 'string' && key.length > 0 && isLoadedPhoto(value)) {
+        if (!resolvedPhotoCache.has(key)) {
+          rememberResolvedPhoto(key, {
+            uri: value.uri,
+            width: value.width,
+            height: value.height,
+            ...(typeof value.mimeType === 'string' ? { mimeType: value.mimeType } : {}),
+          });
+          count += 1;
+        }
+      }
+    }
+    return count;
+  } catch {
+    return 0;
+  }
+}
+
 const imageStats = {
   loaded: 0,
   failed: 0,

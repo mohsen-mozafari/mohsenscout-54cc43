@@ -1223,10 +1223,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             removeClippedSubviews={Platform.OS === 'android'}
-            initialNumToRender={compactView ? 7 : 3}
-            maxToRenderPerBatch={compactView ? 5 : 2}
+            initialNumToRender={compactView ? 7 : 4}
+            maxToRenderPerBatch={compactView ? 5 : 3}
             updateCellsBatchingPeriod={60}
-            windowSize={4}
+            windowSize={7}
             ItemSeparatorComponent={compactView ? CompactListGap : ListGap}
             ListEmptyComponent={
               deskPending || !deskHydrated ? (

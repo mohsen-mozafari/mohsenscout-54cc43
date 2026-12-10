@@ -262,12 +262,7 @@ export async function searchVideos(
   ]);
   const cached = cache.get(cacheId);
   if (cached && cached.until > Date.now()) {
-    return {
-      ...cached.value,
-      quotaCost: 0,
-      quotaBuckets: {},
-      fromCache: true,
-    };
+    return cached.value;
   }
 
   // Direct lookup by pasted YouTube URL or 11-char video ID (costs 1 quota unit instead of 101).

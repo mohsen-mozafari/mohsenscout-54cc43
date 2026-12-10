@@ -30,12 +30,18 @@ import {
   cardPhotoCandidates,
   cardPhotoCandidatesWithProxy,
   clearImageFailures,
+  clearResolvedPhotos,
+  evictResolvedPhoto,
   expandHighResCandidates,
+  exportResolvedPhotos,
   getImageFailureReason,
+  getResolvedPhoto,
+  hydrateResolvedPhotos,
   isImageRecentlyFailed,
   photoQuality,
   preferPhoto,
   recordImageFailure,
+  rememberResolvedPhoto,
   shouldDismissPhoto,
   validateLoadedPhoto,
 } from '../lib/scout/photo-quality';
@@ -1485,4 +1491,28 @@ void test('Android translation repair is non-destructive and root layout handles
     rootLayout.includes('declareCategories') && rootLayout.includes('.catch('),
     'Root layout must catch declareCategories rejections',
   );
+});
+
+void test('resolved photo cache remembers loaded images across scroll remounts and persistence round-trips', () => {
+  clearResolvedPhotos();
+  const key = 'https://example.test/original-broken.jpg';
+  const resolved = {
+    uri: 'https://wsrv.nl/?url=https%3A%2F%2Fexample.test%2Foriginal-broken.jpg&w=1000&output=jpg&q=84&we',
+    width: 1200,
+    height: 675,
+  };
+  assert.equal(getResolvedPhoto(key), undefined);
+  rememberResolvedPhoto(key, resolved);
+  assert.deepEqual(getResolvedPhoto(key), resolved);
+
+  const serialized = exportResolvedPhotos();
+  clearResolvedPhotos();
+  assert.equal(getResolvedPhoto(key), undefined);
+
+  const hydrated = hydrateResolvedPhotos(serialized);
+  assert.equal(hydrated, 1);
+  assert.deepEqual(getResolvedPhoto(key), resolved);
+
+  evictResolvedPhoto(key);
+  assert.equal(getResolvedPhoto(key), undefined);
 });
