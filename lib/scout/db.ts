@@ -11,10 +11,10 @@ import {
   type DbStorageStats,
   type DeskSnapshotWriteRow,
   type ResearchSectionKey,
-  type SavedStoryEntry,
   type StoredSnapshotRow,
   type TranslationKind,
 } from './db-types';
+import { createWebSavedStoriesStore, SAVED_ROWS_KEY } from './web-saved-stories';
 
 export type {
   CachedArticleRow,
@@ -31,7 +31,6 @@ export type {
 } from './db-types';
 
 const FEED_ROWS_KEY = (desk: Desk) => `scout:db:feed:${desk}`;
-const SAVED_ROWS_KEY = 'scout:db:saved_stories';
 const RESEARCH_SECTION_KEY = (section: ResearchSectionKey) => `scout:db:research:${section}`;
 const ARTICLE_ROW_KEY = (storyId: string) => `scout:db:article:${storyId}`;
 const ARTICLE_PREFIX = 'scout:db:article:';
@@ -108,18 +107,6 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
     typeof value.message === 'string' &&
     'createdAt' in value &&
     typeof value.createdAt === 'number'
-  );
-}
-
-function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
-  if (!value || typeof value !== 'object') return false;
-  return (
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'storyJson' in value &&
-    typeof value.storyJson === 'string' &&
-    'savedAt' in value &&
-    typeof value.savedAt === 'number'
   );
 }
 
@@ -261,68 +248,22 @@ export async function getFeedStorageBytes(): Promise<number> {
 // Saved Stories
 // ---------------------------------------------------------------------------
 
-async function readSavedEntries(): Promise<SavedStoryEntry[]> {
-  try {
-    const raw = await AsyncStorage.getItem(SAVED_ROWS_KEY);
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(isSavedStoryEntry).sort((a, b) => b.savedAt - a.savedAt);
-  } catch {
-    return [];
-  }
-}
+const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence';
 
-export async function readSavedStoriesStrict(): Promise<DbReadResult<string[]>> {
-  try {
-    const raw = await AsyncStorage.getItem(SAVED_ROWS_KEY);
-    if (!raw) return { ok: true, data: [] };
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) {
-      return { ok: false, error: 'Saved stories storage payload is corrupted.' };
-    }
-    const valid = parsed.filter(isSavedStoryEntry).sort((a, b) => b.savedAt - a.savedAt);
-    return { ok: true, data: valid.map((e) => e.storyJson) };
-  } catch (err) {
-    return {
-      ok: false,
-      error: err instanceof Error ? err.message : 'Could not read saved stories.',
-    };
-  }
-}
+const webSavedStoriesStore = createWebSavedStoriesStore(AsyncStorage, (task) =>
+  enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, task),
+);
+
+export const readSavedStoriesStrict = webSavedStoriesStore.readSavedStoriesStrict;
 
 export async function readSavedStories(): Promise<string[]> {
   const result = await readSavedStoriesStrict();
   return result.ok ? result.data : [];
 }
 
-const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence';
-
-export function upsertSavedStory(
-  id: string,
-  storyJson: string,
-  savedAt = Date.now(),
-): Promise<void> {
-  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, async () => {
-    const existing = await readSavedEntries();
-    const next = [{ id, storyJson, savedAt }, ...existing.filter((e) => e.id !== id)];
-    await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
-  });
-}
-
-export function deleteSavedStory(id: string): Promise<void> {
-  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, async () => {
-    const existing = await readSavedEntries();
-    const next = existing.filter((e) => e.id !== id);
-    await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
-  });
-}
-
-export function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
-  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, () =>
-    AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(entries)),
-  );
-}
+export const upsertSavedStory = webSavedStoriesStore.upsertSavedStory;
+export const deleteSavedStory = webSavedStoriesStore.deleteSavedStory;
+export const replaceSavedStories = webSavedStoriesStore.replaceSavedStories;
 
 // ---------------------------------------------------------------------------
 // Research Library Sections
@@ -590,8 +531,12 @@ export async function getMetaValue(key: string): Promise<string | null> {
   return res.ok ? res.data : null;
 }
 
+export async function setMetaValueStrict(key: string, value: string): Promise<void> {
+  await AsyncStorage.setItem(META_KEY(key), value);
+}
+
 export async function setMetaValue(key: string, value: string): Promise<void> {
-  await AsyncStorage.setItem(META_KEY(key), value).catch(() => undefined);
+  await setMetaValueStrict(key, value).catch(() => undefined);
 }
 
 export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageStats>> {

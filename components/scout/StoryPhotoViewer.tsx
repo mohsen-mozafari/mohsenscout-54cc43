@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react-native';
@@ -16,6 +16,10 @@ import {
   type LoadedPhoto,
   type PhotoSize as Size,
 } from '@/lib/scout/photo-quality';
+import {
+  initialPhotoViewerSaveState,
+  photoViewerSaveReducer,
+} from '@/lib/scout/photo-viewer-state';
 import { isPhotoSaved, savePhoto } from '@/lib/scout/save-photo';
 import { ink } from '@/lib/scout/theme';
 import { Action } from './DeskUI';
@@ -135,12 +139,19 @@ function StoryPhotoViewerInner({
   const photo = entry.photo;
   const { uri } = photo;
   const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
-  const [savedUris, setSavedUris] = useState<Record<string, boolean>>({});
-  const [savingUri, setSavingUri] = useState<string | null>(null);
-  const [progress, setProgress] = useState<number | null>(null);
-  const [saveError, setSaveError] = useState('');
+  const [saveState, dispatchSave] = useReducer(
+    photoViewerSaveReducer,
+    initialPhotoViewerSaveState,
+  );
   const [displayed, setDisplayed] = useState<LoadedPhoto>();
   const prefetchedRef = useRef<Set<string>>(new Set());
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   // Prefetch adjacent and remaining gallery photos immediately so swiping past photo #1 is instant.
   useEffect(() => {
@@ -170,37 +181,42 @@ function StoryPhotoViewerInner({
     ).catch(() => undefined);
   }, [activeIndex, gallery]);
 
-  const isSaved = savedUris[uri] || isPhotoSaved(uri);
-  const isSaving = savingUri === uri;
+  const isSaved = (saveState.savedUris[uri] ?? false) || isPhotoSaved(uri);
+  const isSaving = Object.prototype.hasOwnProperty.call(saveState.savingByUri, uri);
+  const progress = isSaving ? saveState.savingByUri[uri] : null;
+  const saveError = saveState.errorsByUri[uri] ?? '';
 
   const handleSave = async () => {
     if (!displayed || isSaving || isSaved) return;
     const targetUri = uri;
-    setSavingUri(targetUri);
-    setProgress(null);
-    setSaveError('');
+    dispatchSave({ type: 'start', uri: targetUri });
     try {
-      await savePhoto(displayed, (value) => {
-        setSavingUri((current) => {
-          if (current === targetUri) setProgress(value);
-          return current;
-        });
+      const result = await savePhoto(displayed, (value) => {
+        if (!mountedRef.current) return;
+        dispatchSave({ type: 'progress', uri: targetUri, progress: value });
       });
-      setSavedUris((prev) => ({ ...prev, [targetUri]: true }));
+      if (!mountedRef.current) return;
+      dispatchSave({
+        type: 'success',
+        uri: targetUri,
+        historyError: result.historyError,
+      });
     } catch (error) {
-      setSaveError(
-        error instanceof Error && error.message.startsWith('Allow photo saving')
-          ? error.message
-          : 'Could not save the photo. Try again.',
-      );
-    } finally {
-      setSavingUri((current) => (current === targetUri ? null : current));
+      if (!mountedRef.current) return;
+      dispatchSave({
+        type: 'error',
+        uri: targetUri,
+        message:
+          error instanceof Error && error.message.startsWith('Allow photo saving')
+            ? error.message
+            : 'Could not save the photo. Try again.',
+      });
     }
   };
 
   const goPrev = () => {
     if (activeIndex > 0) {
-      setSaveError('');
+      dispatchSave({ type: 'clear-error', uri });
       setDisplayed(undefined);
       setActiveIndex((i) => i - 1);
     }
@@ -208,7 +224,7 @@ function StoryPhotoViewerInner({
 
   const goNext = () => {
     if (activeIndex < gallery.length - 1) {
-      setSaveError('');
+      dispatchSave({ type: 'clear-error', uri });
       setDisplayed(undefined);
       setActiveIndex((i) => i + 1);
     }

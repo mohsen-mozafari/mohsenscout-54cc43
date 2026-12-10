@@ -636,6 +636,18 @@ function VideoPlayerSheet({
     }
   }, []);
 
+  const mountedRef = useRef(true);
+  const activeTranslateVideoIdRef = useRef(video.id);
+  useEffect(() => {
+    activeTranslateVideoIdRef.current = video.id;
+  }, [video.id]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const handleToggleBilingual = useCallback(async () => {
     if (bilingual) {
       setBilingual(false);
@@ -646,15 +658,20 @@ function VideoPlayerSheet({
       setBilingual(true);
       return;
     }
+    const targetId = video.id;
     setTranslating(true);
     try {
       const next = await translateVideo(video);
+      if (!mountedRef.current || activeTranslateVideoIdRef.current !== targetId) return;
       setTranslation(next);
       setBilingual(true);
     } catch (err) {
+      if (!mountedRef.current || activeTranslateVideoIdRef.current !== targetId) return;
       setTranslateError(err instanceof Error ? err.message : 'Could not translate this video.');
     } finally {
-      setTranslating(false);
+      if (mountedRef.current && activeTranslateVideoIdRef.current === targetId) {
+        setTranslating(false);
+      }
     }
   }, [bilingual, translation, video]);
 

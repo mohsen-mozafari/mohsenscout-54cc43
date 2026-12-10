@@ -5,9 +5,9 @@ import { create } from 'zustand';
 import { z } from 'zod';
 import {
   clearCachedTranslations,
-  getMetaValue,
+  getMetaValueStrict,
   readCachedTranslation,
-  setMetaValue,
+  setMetaValueStrict,
   writeCachedTranslation,
   type TranslationKind,
 } from './db';
@@ -18,6 +18,10 @@ import {
   restoreGlossaryTerms,
   useResearch,
 } from './research-store';
+import {
+  createTranslationModeController,
+  type TranslationMode,
+} from './translation-mode';
 import { translateFields } from './translation-text';
 import { recordTranslationError } from './perf-metrics';
 import type { Video } from './youtube';
@@ -33,7 +37,7 @@ const bridge =
 export const nativeOfflineAvailable = !!bridge;
 export const translationAvailable = true;
 
-export type TranslationMode = 'auto' | 'offline' | 'online';
+export type { TranslationMode };
 export type TranslationEngine = 'offline' | 'online';
 export type Translated = Pick<Story, 'title' | 'summary' | 'body'> & {
   engine?: TranslationEngine;
@@ -63,8 +67,6 @@ const message = (error: unknown) =>
 const LEGACY_STORY_PREFIX = 'scout:fa:v1:';
 const LEGACY_VIDEO_PREFIX = 'scout:fa:vid:v1:';
 const LEGACY_ARTICLE_PREFIX = 'scout:fa:art:v1:';
-const LEGACY_MODE_KEY = 'scout:translation:mode:v1';
-const META_MODE_KEY = 'translation:mode';
 
 const MEMORY_CACHE_LIMIT = 120;
 
@@ -139,6 +141,18 @@ function queueOperation<T>(operation: () => Promise<T>) {
 
 let modelJob: Promise<void> | undefined;
 
+const modeController = createTranslationModeController(
+  {
+    getMetaStrict: getMetaValueStrict,
+    setMetaStrict: setMetaValueStrict,
+    getLegacy: (key) => AsyncStorage.getItem(key),
+    removeLegacy: (key) => AsyncStorage.removeItem(key),
+  },
+  (mode) => {
+    useModel.setState({ mode });
+  },
+);
+
 export const useModel = create<{
   status: ModelStatus;
   mode: TranslationMode;
@@ -152,29 +166,12 @@ export const useModel = create<{
   problem: bridge ? '' : unavailable,
   async setMode(mode) {
     set({ mode, problem: '' });
-    await setMetaValue(META_MODE_KEY, mode).catch(() => undefined);
+    await modeController.setMode(mode);
   },
   check() {
-    void (async () => {
-      try {
-        let saved = await getMetaValue(META_MODE_KEY);
-        if (!saved) {
-          saved = await AsyncStorage.getItem(LEGACY_MODE_KEY);
-          if (saved === 'auto' || saved === 'offline' || saved === 'online') {
-            await setMetaValue(META_MODE_KEY, saved).catch(() => undefined);
-            await AsyncStorage.removeItem(LEGACY_MODE_KEY).catch(() => undefined);
-          }
-        }
-        if (saved === 'auto' || saved === 'offline' || saved === 'online') {
-          set({ mode: saved });
-        }
-      } catch {
-        // Ignore mode read errors
-      }
-    })();
-
-    if (modelJob) return modelJob;
-    if (!bridge) return Promise.resolve();
+    const modePromise = modeController.ensureHydrated().then(() => undefined);
+    if (!bridge) return modePromise;
+    if (modelJob) return Promise.all([modePromise, modelJob]).then(() => undefined);
     set({ status: 'Checking', problem: '' });
     const native = bridge;
     modelJob = queueOperation(() => native.isReady())
@@ -183,7 +180,7 @@ export const useModel = create<{
       .finally(() => {
         modelJob = undefined;
       });
-    return modelJob;
+    return Promise.all([modePromise, modelJob]).then(() => undefined);
   },
   download(repair = false) {
     if (modelJob) return modelJob;
@@ -209,6 +206,7 @@ export const useModel = create<{
 async function runTranslationWithGlossary(
   fields: { title: string; summary: string; body: string },
 ): Promise<Translated> {
+  await modeController.ensureHydrated();
   const glossary = useResearch.getState().glossary;
   const wrap =
     (fn: (parts: string[]) => Promise<string[]>) =>

@@ -1,6 +1,7 @@
 import { discoverFeedUrl, parseFeedAsync, type Story } from './feed';
 import { hasOffThreadFeedParser } from './feed-worker';
 import { recordNetworkError, recordNetworkTimeout } from './perf-metrics';
+import { readBoundedTextResponse } from './recovery-html';
 import {
   feedParsePool,
   networkPool,
@@ -50,38 +51,28 @@ export async function request<T>(
     upstream?.removeEventListener('abort', abort);
   }
 }
-const MAX_FEED_BYTES = 5_000_000;
+export const MAX_FEED_BYTES = 5_000_000;
 
-async function readLimitedText(res: Response): Promise<string> {
-  if (Number(res.headers.get('content-length')) > MAX_FEED_BYTES) {
+export async function readLimitedText(res: Response, signal?: AbortSignal): Promise<string> {
+  const result = await readBoundedTextResponse(res, {
+    maxBytes: MAX_FEED_BYTES,
+    mode: 'reject',
+    maxNonStreamBytes: MAX_FEED_BYTES,
+    rejectBinary: true,
+    signal,
+  });
+  if (!result.ok) {
+    if (result.reason === 'aborted') {
+      const err = new Error('Aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    if (result.reason === 'binary_payload') {
+      throw new Error('Feed returned binary payload');
+    }
     throw new Error('Feed is too large');
   }
-  const reader = res.body?.getReader?.();
-  if (!reader) {
-    const text = await res.text();
-    const byteSize =
-      typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).byteLength : text.length * 2;
-    if (byteSize > MAX_FEED_BYTES) throw new Error('Feed is too large');
-    return text;
-  }
-  const decoder = new TextDecoder();
-  let total = 0;
-  let result = '';
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_FEED_BYTES) {
-        await reader.cancel().catch(() => undefined);
-        throw new Error('Feed is too large');
-      }
-      result += decoder.decode(value, { stream: true });
-    }
-    return result + decoder.decode();
-  } finally {
-    reader.releaseLock();
-  }
+  return result.text;
 }
 
 const READER_USER_AGENT = 'MOHSEN-SCOUT/1.0 (RSS Reader; +https://github.com/mohsen-scout)';
@@ -136,7 +127,7 @@ export async function feedText(
         url,
         async (res) => {
           if (!res.ok) throw new HttpError(res.status);
-          return readLimitedText(res);
+          return readLimitedText(res, signal);
         },
         { signal, headers: buildFeedHeaders(url, profile), cache: 'no-store' },
         timeout,

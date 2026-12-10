@@ -23,6 +23,39 @@ function looksLikeNonEmptyFeed(text) {
   return /<(?:rss|feed|rdf:RDF)\b/i.test(trimmed) && /<(?:item|entry|atom:entry|rss:item)\b/i.test(trimmed);
 }
 
+const MAX_FEED_HEALTH_BYTES = 5 * 1024 * 1024;
+
+async function readBoundedText(res, maxBytes) {
+  if (res.body && typeof res.body.getReader === 'function') {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let total = 0;
+    let out = '';
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (!value) continue;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => undefined);
+          throw new Error(`Feed response exceeded ${maxBytes} bytes`);
+        }
+        out += decoder.decode(value, { stream: true });
+      }
+      out += decoder.decode();
+      return out;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+  const text = await res.text();
+  if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+    throw new Error(`Feed response exceeded ${maxBytes} bytes`);
+  }
+  return text;
+}
+
 async function checkUrl(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
@@ -36,7 +69,7 @@ async function checkUrl(url) {
         Cookie: 'SOCS=CAI',
       },
     });
-    const text = await res.text();
+    const text = await readBoundedText(res, MAX_FEED_HEALTH_BYTES);
     const ok = res.ok && looksLikeNonEmptyFeed(text);
     return {
       ok,

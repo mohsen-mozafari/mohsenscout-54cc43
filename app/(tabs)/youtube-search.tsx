@@ -95,6 +95,7 @@ export default function YouTubeSearchScreen() {
   const [listReady, setListReady] = useState(() => (lastSearch?.items.length ?? 0) === 0);
 
   const requestCtrlRef = useRef(createKeyRevisionController());
+  const runSeqRef = useRef(0);
   const activeSearchSigRef = useRef<string>(
     lastSearch ? JSON.stringify([lastSearch.query.trim().toLowerCase(), lastSearch.options]) : '',
   );
@@ -193,10 +194,12 @@ export default function YouTubeSearchScreen() {
       if (effectiveToken && (loadingMore || searching)) return;
 
       const requestKeyRev = keyRevisionOverride ?? useConnection.getState().revision;
+      const myRunSeq = ++runSeqRef.current;
       let activeKey = '';
       try {
         activeKey = (keyOverride ?? (await getKey())).trim();
       } catch (err) {
+        if (runSeqRef.current !== myRunSeq) return;
         setError(
           err instanceof Error
             ? err.message
@@ -204,6 +207,7 @@ export default function YouTubeSearchScreen() {
         );
         return;
       }
+      if (runSeqRef.current !== myRunSeq) return;
       if (!activeKey) {
         setShowKeyEditor(true);
         setError('Add your YouTube Data API v3 key to search.');

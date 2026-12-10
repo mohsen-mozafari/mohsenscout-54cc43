@@ -139,10 +139,9 @@ export async function recoverArticleImages(
             remember(normalized, []);
             return [];
           }
-          const bounded = await readBoundedRecoveryHtml(response);
+          const bounded = await readBoundedRecoveryHtml(response, undefined, controller.signal);
           if (!bounded.ok) {
             recordDiagnostic('image', `OG recovery rejected (${bounded.reason})`, { level: 'warn' });
-            remember(normalized, []);
             return [];
           }
           const images = extractMetaImages(bounded.html, normalized);

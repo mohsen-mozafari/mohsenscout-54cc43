@@ -11,6 +11,7 @@ import {
 import { ink } from '@/lib/scout/theme';
 import {
   AUTH_STATE_PROBE_JS,
+  isAllowedYouTubeAuthNavigationUrl,
   isAllowedYouTubeAuthUrl,
   parseYouTubeAuthMessage,
 } from '@/lib/scout/youtube-auth';
@@ -205,6 +206,10 @@ function YouTubeAuthModalInner({
             onLoadEnd={() => {
               setLoading(false);
               webViewRef.current?.injectJavaScript(AUTH_STATE_PROBE_JS);
+            }}
+            onShouldStartLoadWithRequest={(req) => {
+              if (!req.url) return false;
+              return isAllowedYouTubeAuthNavigationUrl(req.url);
             }}
             onNavigationStateChange={handleNavChange}
             onMessage={handleMessage}

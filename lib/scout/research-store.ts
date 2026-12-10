@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { z } from 'zod';
 import {
   readAllResearchSectionsStrict,
-  setMetaValue,
+  setMetaValueStrict,
   writeResearchSections,
   type ResearchSectionKey,
 } from './db';
@@ -921,7 +921,21 @@ export const useResearch = create<ResearchStore>((set, get) => ({
             );
             for (const [sec, rawPayload] of Object.entries(hydrated.corruptPayloads)) {
               if (typeof rawPayload === 'string') {
-                await setMetaValue(`quarantine:research:${sec}`, rawPayload).catch(() => undefined);
+                try {
+                  await setMetaValueStrict(`quarantine:research:${sec}`, rawPayload);
+                } catch (qErr) {
+                  recordDiagnostic(
+                    'storage',
+                    `Failed to quarantine corrupt research section ${sec}`,
+                    qErr instanceof Error ? qErr.message : String(qErr),
+                  );
+                  set({
+                    ready: false,
+                    storageError:
+                      'Corrupt research data could not be safely quarantined. Writes are paused to protect existing data.',
+                  });
+                  return;
+                }
               }
             }
           }

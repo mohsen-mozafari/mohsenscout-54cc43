@@ -106,7 +106,17 @@ export async function getStorageReport(): Promise<StorageReport> {
     if (Number.isFinite(ts) && ts > 0) lastOptimizedAt = ts;
   }
 
-  if (!statsRes.ok) {
+  const savedState = useSaved.getState();
+  const researchState = useResearch.getState();
+  const storeError =
+    (!savedState.ready || savedState.error
+      ? savedState.error || 'Saved stories could not be read from storage.'
+      : '') ||
+    (!researchState.ready || researchState.storageError
+      ? researchState.storageError || 'Research library could not be read from storage.'
+      : '');
+
+  if (!statsRes.ok || storeError) {
     return {
       totalBytes: 0,
       feedBytes: 0,
@@ -115,12 +125,12 @@ export async function getStorageReport(): Promise<StorageReport> {
       translationBytes: 0,
       translationCount: 0,
       libraryBytes: 0,
-      savedStoriesCount: useSaved.getState().items.length,
-      savedVideosCount: useResearch.getState().savedVideos.length,
-      projectsCount: useResearch.getState().projects.length,
+      savedStoriesCount: savedState.items.length,
+      savedVideosCount: researchState.savedVideos.length,
+      projectsCount: researchState.projects.length,
       lastOptimizedAt,
       health: 'unavailable',
-      statsError: statsRes.error,
+      statsError: !statsRes.ok ? statsRes.error : storeError,
     };
   }
 
@@ -192,26 +202,24 @@ export async function runStorageMaintenance(options?: {
     research.setLastSearch(null);
   }
 
-  // 1. Prune SQLite caches using indexed SQL queries
-  const [articlesPruned, storyFaPruned, videoFaPruned, articleFaPruned] = await Promise.all([
-    pruneCachedArticles(storyIds, {
-      maxUnprotected: MAX_UNPROTECTED_ARTICLES,
-      maxAgeMs: MAX_ARTICLE_AGE_MS,
-      aggressive,
-    }),
-    pruneCachedTranslations('story', storyIds, {
-      maxUnprotected: MAX_UNPROTECTED_STORY_FA,
-      aggressive,
-    }),
-    pruneCachedTranslations('video', videoIds, {
-      maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
-      aggressive,
-    }),
-    pruneCachedTranslations('article', storyIds, {
-      maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
-      aggressive,
-    }),
-  ]);
+  // 1. Prune SQLite caches sequentially so native transactions never overlap on the shared connection
+  const articlesPruned = await pruneCachedArticles(storyIds, {
+    maxUnprotected: MAX_UNPROTECTED_ARTICLES,
+    maxAgeMs: MAX_ARTICLE_AGE_MS,
+    aggressive,
+  });
+  const storyFaPruned = await pruneCachedTranslations('story', storyIds, {
+    maxUnprotected: MAX_UNPROTECTED_STORY_FA,
+    aggressive,
+  });
+  const videoFaPruned = await pruneCachedTranslations('video', videoIds, {
+    maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
+    aggressive,
+  });
+  const articleFaPruned = await pruneCachedTranslations('article', storyIds, {
+    maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
+    aggressive,
+  });
 
   let removedKeys =
     articlesPruned.removedCount +

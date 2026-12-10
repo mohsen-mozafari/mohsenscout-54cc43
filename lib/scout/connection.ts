@@ -6,6 +6,7 @@ import { clearVideoCache } from './youtube';
 
 const id = 'scout.youtube.apiKey';
 let sessionKey = '';
+let mutationEpoch = 0;
 export const webSession = Platform.OS === 'web';
 export type ConnectionStatus = 'Not configured' | 'Not tested' | 'Connected' | 'Invalid';
 
@@ -25,19 +26,23 @@ export const useConnection = create<{
   storageError: '',
   mark: (status) => set({ status }),
   async initialize() {
+    const startEpoch = mutationEpoch;
     try {
       const key = await getKey();
+      if (mutationEpoch !== startEpoch) return;
       set((state) => ({
         storageError: '',
         ...(key && !state.configured ? { configured: true, status: 'Not tested' as const } : {}),
       }));
     } catch (err) {
+      if (mutationEpoch !== startEpoch) return;
       const msg = err instanceof Error ? err.message : 'Could not access secure key storage.';
       recordDiagnostic('storage', 'SecureStore key read failed during initialize', msg);
       set({ storageError: msg });
     }
   },
   async replace(key) {
+    mutationEpoch += 1;
     try {
       if (webSession) sessionKey = key;
       else await SecureStore.setItemAsync(id, key);
@@ -56,6 +61,7 @@ export const useConnection = create<{
     }));
   },
   async remove() {
+    mutationEpoch += 1;
     try {
       if (webSession) sessionKey = '';
       else await SecureStore.deleteItemAsync(id);

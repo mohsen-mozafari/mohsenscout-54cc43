@@ -947,10 +947,14 @@ export async function getMetaValue(key: string): Promise<string | null> {
   return res.ok ? res.data : null;
 }
 
+export async function setMetaValueStrict(key: string, value: string): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('INSERT OR REPLACE INTO kv_meta (key, value) VALUES (?, ?)', [key, value]);
+}
+
 export async function setMetaValue(key: string, value: string): Promise<void> {
   try {
-    const db = await getDb();
-    await db.runAsync('INSERT OR REPLACE INTO kv_meta (key, value) VALUES (?, ?)', [key, value]);
+    await setMetaValueStrict(key, value);
   } catch {
     // Ignore metadata write failure
   }

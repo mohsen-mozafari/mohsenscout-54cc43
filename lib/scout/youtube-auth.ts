@@ -17,6 +17,41 @@ export type AuthMessageResult = {
 };
 
 const ALLOWED_YOUTUBE_HOSTS = new Set(['m.youtube.com', 'www.youtube.com']);
+const ALLOWED_EMBED_HOSTS = new Set(['m.youtube.com', 'www.youtube.com', 'youtube.com']);
+const ALLOWED_AUTH_NAVIGATION_HOSTS = new Set([
+  'accounts.google.com',
+  'accounts.youtube.com',
+  'm.youtube.com',
+  'www.youtube.com',
+  'youtube.com',
+  'consent.youtube.com',
+  'consent.google.com',
+  'myaccount.google.com',
+  'gds.google.com',
+]);
+
+export function isAllowedYouTubeAuthNavigationUrl(rawUrl: string): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  if (rawUrl === 'about:blank') return true;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return ALLOWED_AUTH_NAVIGATION_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+export function isAllowedYouTubeEmbedMessageUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl || typeof rawUrl !== 'string') return false;
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    return ALLOWED_EMBED_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 export function isAllowedYouTubeAuthUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;

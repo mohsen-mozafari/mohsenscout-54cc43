@@ -127,8 +127,13 @@ export function extractYouTubeVideoId(input: string): string | undefined {
   return undefined;
 }
 const cache = new Map<string, { value: VideoPage; until: number }>();
-export const clearVideoCache = () => cache.clear();
-function setCacheEntry(key: string, value: VideoPage) {
+let cacheEpoch = 0;
+export const clearVideoCache = () => {
+  cacheEpoch += 1;
+  cache.clear();
+};
+function setCacheEntry(key: string, value: VideoPage, epoch: number) {
+  if (epoch !== cacheEpoch) return;
   if (cache.size >= 40) {
     const first = cache.keys().next().value;
     if (first) cache.delete(first);
@@ -287,6 +292,7 @@ export async function searchVideos(
   dateAnchor = Date.now(),
   onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
 ): Promise<VideoPage> {
+  const startCacheEpoch = cacheEpoch;
   const directId = !token ? extractYouTubeVideoId(query) : undefined;
   const cacheId = JSON.stringify([
     directId ?? query,
@@ -339,7 +345,7 @@ export async function searchVideos(
       quotaBuckets: { directLookups: 1 },
       fromCache: false,
     };
-    setCacheEntry(cacheId, value);
+    setCacheEntry(cacheId, value, startCacheEpoch);
     return value;
   }
 
@@ -459,7 +465,7 @@ export async function searchVideos(
   };
   // Only cache fully enriched pages so a transient videos.list outage isn't pinned for 8 minutes.
   if (!partiallyEnriched) {
-    setCacheEntry(cacheId, value);
+    setCacheEntry(cacheId, value, startCacheEpoch);
   }
   return value;
 }

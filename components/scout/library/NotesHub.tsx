@@ -12,7 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ArticleReaderModal } from '@/components/scout/ArticleReaderModal';
 import { Empty, SearchBar, ui } from '@/components/scout/DeskUI';
@@ -178,6 +178,13 @@ export function NotesHub({
     });
   }, [allItems, filter, query]);
 
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
   const handleCopyItem = async (item: UnifiedNoteItem) => {
     const parts = [
       item.title,
@@ -189,7 +196,8 @@ export function NotesHub({
     try {
       await Clipboard.setStringAsync(parts.join('\n\n'));
       setCopiedKey(item.key);
-      setTimeout(() => setCopiedKey(''), 1800);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopiedKey(''), 1800);
     } catch {
       // ignore clipboard errors
     }

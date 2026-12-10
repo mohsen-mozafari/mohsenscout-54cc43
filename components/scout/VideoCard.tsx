@@ -149,8 +149,14 @@ export const VideoCard = memo(function VideoCard({
     return () => clearTimeout(timer);
   }, [thumbAttempt, thumbDeadlineHit, thumbLoaded, video.id]);
 
+  const mountedRef = useRef(true);
+  const activeVideoIdRef = useRef(video.id);
+  activeVideoIdRef.current = video.id;
+
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
     };
   }, []);
@@ -165,15 +171,20 @@ export const VideoCard = memo(function VideoCard({
       setBilingual(true);
       return;
     }
+    const targetId = video.id;
     setTranslating(true);
     try {
       const next = await translateVideo(video);
+      if (!mountedRef.current || activeVideoIdRef.current !== targetId) return;
       setTranslation(next);
       setBilingual(true);
     } catch (err) {
+      if (!mountedRef.current || activeVideoIdRef.current !== targetId) return;
       setTranslateError(err instanceof Error ? err.message : 'Could not translate this video.');
     } finally {
-      setTranslating(false);
+      if (mountedRef.current && activeVideoIdRef.current === targetId) {
+        setTranslating(false);
+      }
     }
   }, [bilingual, translation, video]);
 

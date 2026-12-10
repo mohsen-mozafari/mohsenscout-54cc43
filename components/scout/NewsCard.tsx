@@ -158,9 +158,9 @@ export const NewsCard = memo(function NewsCard({
     try {
       await store(story);
     } catch {
-      setError('Could not change saved stories. Try again.');
+      if (mountedRef.current) setError('Could not change saved stories. Try again.');
     } finally {
-      setSaving(false);
+      if (mountedRef.current) setSaving(false);
     }
   };
 
@@ -171,12 +171,13 @@ export const NewsCard = memo(function NewsCard({
         translated ?? (await cachedTranslation(story).catch(() => undefined));
       const text = formatStoryBrief(story, currentTranslation);
       await Clipboard.setStringAsync(text);
+      if (!mountedRef.current) return;
       setCopiedBrief(true);
       setTimeout(() => {
         if (mountedRef.current) setCopiedBrief(false);
       }, 1800);
     } catch {
-      setError('Could not copy the research brief.');
+      if (mountedRef.current) setError('Could not copy the research brief.');
     }
   };
 

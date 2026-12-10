@@ -68,16 +68,6 @@ class ScoutTranslationModule : Module() {
     return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
   }
 
-  private fun checkPlayServices(context: Context) {
-    val status = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
-    if (status != ConnectionResult.SUCCESS) {
-      throw OperationError(
-        "PLAY_SERVICES_UNAVAILABLE",
-        "Google Play Services is unavailable or outdated on this device (code $status). Update Play Services for offline packs, or use Auto / Online translation."
-      )
-    }
-  }
-
   private fun describeMlKitError(error: MlKitException, fallback: String): Pair<String, String> =
     when (error.errorCode) {
       MlKitException.NOT_ENOUGH_SPACE ->
@@ -148,74 +138,110 @@ class ScoutTranslationModule : Module() {
 
   private fun verifyEnglishPersianModel(
     current: Job,
-    onVerified: () -> Unit,
-    onCorrupt: (Exception?) -> Unit,
+    onResult: (ScoutModelRepairPolicy.VerificationOutcome, Int?) -> Unit,
   ) {
     translator().translate("Hello").addOnCompleteListener { sanity ->
       if (job !== current) return@addOnCompleteListener
-      val sample = if (sanity.isSuccessful) sanity.result else null
-      if (sanity.isSuccessful && !sample.isNullOrBlank()) {
-        onVerified()
-      } else {
-        onCorrupt(sanity.exception)
-      }
+      val exception = sanity.exception
+      val mlKitCode = (exception as? MlKitException)?.errorCode
+      val outcome = ScoutModelRepairPolicy.classifyVerification(
+        ScoutModelRepairPolicy.VerificationInput(
+          succeeded = sanity.isSuccessful,
+          translatedSample = if (sanity.isSuccessful) sanity.result else null,
+          mlKitErrorCode = mlKitCode,
+          errorMessage = exception?.message,
+        )
+      )
+      onResult(outcome, mlKitCode)
     }
   }
 
   private fun changeModel(current: Job, context: Context, repair: Boolean) {
-    checkPlayServices(context)
+    val playServicesStatus = GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context)
+    val playServicesAvailable = playServicesStatus == ConnectionResult.SUCCESS
+    if (!playServicesAvailable) {
+      val action = ScoutModelRepairPolicy.decideRepair(
+        playServicesAvailable = false,
+        playServicesStatusCode = playServicesStatus,
+        modelInstalled = false,
+        explicitRepair = repair,
+        hasInternet = hasInternet(context),
+      ) as ScoutModelRepairPolicy.RepairAction.PreserveAndFail
+      throw OperationError(action.code, action.message)
+    }
+
     val manager = RemoteModelManager.getInstance()
     await(current, installed(manager)) { result ->
       val ready = hasPersian(result.result)
-      if (ready && !repair) {
-        resolve(current, true)
-      } else {
-        if (!hasInternet(context)) {
-          throw OperationError("OFFLINE", "Connect to the internet to download or repair the offline Persian pack.")
-        }
+      val online = hasInternet(context)
+      val conditions = DownloadConditions.Builder().build()
+      val persianModel = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
 
-        val conditions = DownloadConditions.Builder().build()
-        val persianModel = TranslateRemoteModel.Builder(TranslateLanguage.PERSIAN).build()
-
-        fun verifyInstalled() {
-          await(current, installed(manager)) { status ->
-            if (!hasPersian(status.result)) {
-              throw OperationError("MODEL_MISSING", "The Persian language pack did not finish installing. Try again or use Auto / Online mode.")
-            }
-            resolve(current, true)
+      fun verifyInstalled() {
+        await(current, installed(manager)) { status ->
+          if (!hasPersian(status.result)) {
+            throw OperationError("MODEL_MISSING", "The Persian language pack did not finish installing. Try again or use Auto / Online mode.")
           }
+          resolve(current, true)
         }
+      }
 
-        fun download() {
-          // Download via translator first; if that fails, retry directly via RemoteModelManager.
-          translator().downloadModelIfNeeded(conditions).addOnCompleteListener { firstAttempt ->
-            if (job !== current) return@addOnCompleteListener
-            if (firstAttempt.isSuccessful) {
+      fun download() {
+        // Download via translator first; if that fails, retry directly via RemoteModelManager.
+        translator().downloadModelIfNeeded(conditions).addOnCompleteListener { firstAttempt ->
+          if (job !== current) return@addOnCompleteListener
+          if (firstAttempt.isSuccessful) {
+            verifyInstalled()
+          } else {
+            Log.w("ScoutTranslation", "downloadModelIfNeeded failed, retrying RemoteModelManager.download", firstAttempt.exception)
+            await(current, manager.download(persianModel, conditions)) {
               verifyInstalled()
-            } else {
-              Log.w("ScoutTranslation", "downloadModelIfNeeded failed, retrying RemoteModelManager.download", firstAttempt.exception)
-              await(current, manager.download(persianModel, conditions)) {
-                verifyInstalled()
-              }
             }
           }
         }
+      }
 
-        if (ready) {
-          // Non-destructive repair: verify the installed model with a quick sanity translation first.
-          // Only delete and re-download if the installed model fails verification so a working offline
-          // pack is never destroyed by a flaky network or VPN during repair.
-          verifyEnglishPersianModel(
-            current = current,
-            onVerified = { resolve(current, true) },
-            onCorrupt = { err ->
-              Log.w("ScoutTranslation", "Installed Persian model failed sanity check; repairing via clean re-download", err)
+      if (ready && repair) {
+        // Non-destructive repair: verify the installed model first and classify the failure
+        // before deciding whether deletion is safe. Transient/environmental failures preserve the model.
+        verifyEnglishPersianModel(current) { outcome, mlKitCode ->
+          when (
+            val decision = ScoutModelRepairPolicy.decideRepair(
+              playServicesAvailable = true,
+              modelInstalled = true,
+              explicitRepair = true,
+              hasInternet = hasInternet(context),
+              verification = outcome,
+              verificationMlKitCode = mlKitCode,
+            )
+          ) {
+            is ScoutModelRepairPolicy.RepairAction.KeepInstalled -> resolve(current, true)
+            is ScoutModelRepairPolicy.RepairAction.DeleteAndRedownload -> {
+              Log.w("ScoutTranslation", "Confirmed corrupt Persian model (code=$mlKitCode); deleting and re-downloading")
               closeTranslator()
               await(current, manager.deleteDownloadedModel(persianModel)) { download() }
-            },
+            }
+            is ScoutModelRepairPolicy.RepairAction.PreserveAndFail -> {
+              Log.w("ScoutTranslation", "Preserving installed Persian model after non-corrupt repair failure: ${decision.code}")
+              fail(current, OperationError(decision.code, decision.message))
+            }
+            is ScoutModelRepairPolicy.RepairAction.DownloadFresh -> download()
+          }
+        }
+      } else {
+        when (
+          val decision = ScoutModelRepairPolicy.decideRepair(
+            playServicesAvailable = true,
+            modelInstalled = ready,
+            explicitRepair = repair,
+            hasInternet = online,
           )
-        } else {
-          download()
+        ) {
+          is ScoutModelRepairPolicy.RepairAction.KeepInstalled -> resolve(current, true)
+          is ScoutModelRepairPolicy.RepairAction.DownloadFresh -> download()
+          is ScoutModelRepairPolicy.RepairAction.PreserveAndFail ->
+            throw OperationError(decision.code, decision.message)
+          is ScoutModelRepairPolicy.RepairAction.DeleteAndRedownload -> download()
         }
       }
     }

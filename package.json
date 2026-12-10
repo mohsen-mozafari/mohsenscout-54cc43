@@ -1,6 +1,6 @@
 {
   "name": "bilt-starter",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "main": "expo-router/entry",
   "scripts": {
     "android": "expo run:android",
@@ -14,7 +14,7 @@
     "format:check": "oxfmt --check .",
     "postinstall": "patch-package --error-on-fail && npm run icons",
     "icons": "node scripts/scout-icons.mjs",
-    "test": "tsx --test tests/scout.test.ts"
+    "test": "tsx --test tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts"
   },
   "dependencies": {
     "@biltme/notifications-expo": "^0.3.5",

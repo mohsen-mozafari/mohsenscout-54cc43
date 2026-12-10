@@ -409,11 +409,12 @@ void test('3.6: parseLegacyFeedPayload preserves valid stories while isolating m
 
 void test('3.6 & 3.7: DB schema v3 persists Snapshot health fields, quarantines corrupt records, and provides strict metadata/stats readers', async () => {
   assert.equal(DB_SCHEMA_VERSION, 3);
-  const [dbWebSrc, dbNativeSrc, newsSrc, savePhotoSrc] = await Promise.all([
+  const [dbWebSrc, dbNativeSrc, newsSrc, savePhotoSrc, savePhotoCoreSrc] = await Promise.all([
     readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/save-photo.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/save-photo-core.ts', import.meta.url), 'utf8'),
   ]);
 
   assert.ok(dbWebSrc.includes('export async function readDeskSnapshotsStrict'));
@@ -426,8 +427,8 @@ void test('3.6 & 3.7: DB schema v3 persists Snapshot health fields, quarantines 
   assert.ok(dbNativeSrc.includes('CREATE TABLE IF NOT EXISTS migration_quarantine'));
   assert.ok(dbNativeSrc.includes('PRAGMA table_info(feed_sources)'));
   assert.ok(newsSrc.includes('readDeskSnapshotsStrict(desk)'));
-  assert.ok(savePhotoSrc.includes('getMetaValueStrict(SAVED_PHOTOS_META_KEY)'));
-  assert.ok(savePhotoSrc.includes('if (!res.ok)'));
+  assert.ok(savePhotoSrc.includes('getMetaValueStrict'));
+  assert.ok(savePhotoCoreSrc.includes('if (!res.ok)'));
 });
 
 // ---------------------------------------------------------------------------

@@ -5,6 +5,7 @@ import {
   type WebViewMessageEvent,
   type WebViewNavigation,
 } from 'react-native-webview';
+import { isAllowedYouTubeEmbedMessageUrl } from '@/lib/scout/youtube-auth';
 
 export type VideoFitMode = 'contain' | 'cover';
 
@@ -1027,21 +1028,10 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       onMessage={(event: WebViewMessageEvent) => {
         if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         const sourceUrl = event.nativeEvent.url;
-        if (sourceUrl) {
-          try {
-            const parsedUrl = new URL(sourceUrl);
-            const host = parsedUrl.hostname.toLowerCase();
-            const isAllowedHost =
-              parsedUrl.protocol === 'https:' &&
-              (host === 'm.youtube.com' || host === 'www.youtube.com' || host === 'youtube.com');
-            if (!isAllowedHost) return;
-          } catch {
-            return;
-          }
-        }
+        if (!isAllowedYouTubeEmbedMessageUrl(sourceUrl)) return;
         try {
           const parsed: unknown = JSON.parse(event.nativeEvent.data);
-          if (!parsed || typeof parsed !== 'object') return;
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
           const type = 'type' in parsed ? parsed.type : undefined;
           const seconds = 'seconds' in parsed ? parsed.seconds : undefined;
           const playing = 'playing' in parsed ? parsed.playing : undefined;
