@@ -26,7 +26,7 @@ import {
   type Options,
   type QuotaBucketDelta,
 } from '../lib/scout/youtube';
-import { readBoundedRecoveryHtml } from '../lib/scout/image-recovery';
+import { readBoundedRecoveryHtml } from '../lib/scout/recovery-html';
 import {
   formatRuntimePerformanceReport,
   getPerfMetricsSnapshot,

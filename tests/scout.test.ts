@@ -392,8 +392,13 @@ void test('card photos try lighter CDN variants without discarding original addr
 
 void test('desk retention keeps up to 350 unique stories on disk and prioritizes enabled sources', () => {
   const [story] = parseFeed('<rss version="2.0"><channel><item><title>Rocket</title><link>https://example.test/rocket</link></item></channel></rss>', nasa);
-  const enabled = Array.from({ length: 400 }, (_, i) => ({ ...story, id: `active-${i}`, date: i }));
-  const hidden = { ...story, id: 'hidden', date: 1000 };
+  const enabled = Array.from({ length: 400 }, (_, i) => ({
+    ...story,
+    id: `active-${i}`,
+    url: `https://example.test/rocket-${i}`,
+    date: i,
+  }));
+  const hidden = { ...story, id: 'hidden', url: 'https://example.test/hidden', date: 1000 };
   const cache = retainDeskCache({
     A: { stories: enabled },
     B: { stories: [enabled[399]], problem: 'Offline' },
@@ -1156,7 +1161,7 @@ void test('clusterStoriesAsync matches synchronous clusterStories output', async
   );
 });
 
-void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.3 (versionCode 4)', async () => {
+void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.4 (versionCode 5)', async () => {
   const newsDeskSrc = await readFile(
     new URL('../components/scout/NewsDesk.tsx', import.meta.url),
     'utf8',
@@ -1165,15 +1170,15 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   assert.ok(!newsDeskSrc.includes('refreshControl='), 'NewsDesk must not wire pull-to-refresh');
 
   const appConfigSrc = await readFile(new URL('../app.config.ts', import.meta.url), 'utf8');
-  assert.ok(appConfigSrc.includes("'1.0.3'"), 'app.config.ts version must be 1.0.3');
-  assert.ok(appConfigSrc.includes('versionCode: 4'), 'app.config.ts versionCode must be 4');
+  assert.ok(appConfigSrc.includes("'1.0.4'"), 'app.config.ts version must be 1.0.4');
+  assert.ok(appConfigSrc.includes('versionCode: 5'), 'app.config.ts versionCode must be 5');
   assert.ok(
     appConfigSrc.includes('me.bilt.mohsenscout.standalone'),
     'Android package ID must remain unchanged',
   );
 
   const pkgSrc = await readFile(new URL('../package.json', import.meta.url), 'utf8');
-  assert.ok(pkgSrc.includes('"version": "1.0.3"'), 'package.json version must be 1.0.3');
+  assert.ok(pkgSrc.includes('"version": "1.0.4"'), 'package.json version must be 1.0.4');
 
   const primaryWorkflow = await readFile(
     new URL('../.github/workflows/android-release-primary.yml', import.meta.url),
@@ -1184,8 +1189,8 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
     'utf8',
   );
   for (const wf of [primaryWorkflow, fallbackWorkflow]) {
-    assert.ok(wf.includes("versionCode='4'"), 'Workflow must assert versionCode 4');
-    assert.ok(wf.includes("versionName='1.0.3'"), 'Workflow must assert versionName 1.0.3');
+    assert.ok(wf.includes("versionCode='5'"), 'Workflow must assert versionCode 5');
+    assert.ok(wf.includes("versionName='1.0.4'"), 'Workflow must assert versionName 1.0.4');
     assert.ok(
       wf.includes("name='me.bilt.mohsenscout.standalone'"),
       'Workflow must assert original package ID',
