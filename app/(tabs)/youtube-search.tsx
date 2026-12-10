@@ -357,7 +357,7 @@ export default function YouTubeSearchScreen() {
               setUserEdited(true);
               setQuery(text);
             }}
-            placeholder="Search videos or paste URL..."
+            placeholder="Search or paste URL"
             placeholderTextColor={ink.quiet}
             returnKeyType="search"
             onSubmitEditing={() => void runSearch()}

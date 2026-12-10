@@ -10,6 +10,8 @@ import {
   parseFeedDate,
   rankStories,
 } from '../lib/scout/feed';
+import { retainDeskCache } from '../lib/scout/feed-cache';
+import { formatCount } from '../lib/scout/format-count';
 import { fetchAndParseFeed, HttpError, request, TimeoutError } from '../lib/scout/network';
 import { sources } from '../lib/scout/sources';
 import {
@@ -24,6 +26,7 @@ import {
 } from '../lib/scout/youtube';
 import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
 import {
+  cardPhotoCandidates,
   expandHighResCandidates,
   photoQuality,
   preferPhoto,
@@ -344,7 +347,7 @@ void test('Phys.org and WordPress thumbnail URLs expand to high-resolution candi
   assert.equal(wpExpanded.at(-1), wpThumb);
 });
 
-void test('parseFeed upgrades Phys.org thumbnail enclosures while preserving original fallback', () => {
+void test('parseFeed preserves the original Phys.org thumbnail for card and viewer selection', () => {
   const physSource = { name: 'Phys.org', official: false, site: 'https://phys.org/space-news/' };
   const [story] = parseFeed(
     `<rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/"><channel><item>
@@ -355,9 +358,42 @@ void test('parseFeed upgrades Phys.org thumbnail enclosures while preserving ori
     </item></channel></rss>`,
     physSource,
   );
-  assert.equal(story.image, 'https://scx2.b-cdn.net/gfx/news/hires/2026/exoplanet.jpg');
-  assert.ok(story.imageAlternatives?.includes('https://scx1.b-cdn.net/csz/news/800a/2026/exoplanet.jpg'));
-  assert.ok(story.imageAlternatives?.includes('https://scx1.b-cdn.net/csz/news/tmb/2026/exoplanet.jpg'));
+  assert.equal(story.image, 'https://scx1.b-cdn.net/csz/news/tmb/2026/exoplanet.jpg');
+  assert.equal(story.imageAlternatives, undefined);
+});
+
+void test('card photos try lighter CDN variants without discarding original addresses', () => {
+  const future = 'https://cdn.mos.cms.futurecdn.net/GvJVdhnEsA4svAN6Sj8gyD-1920-80.png';
+  assert.deepEqual(cardPhotoCandidates([future]), [
+    'https://cdn.mos.cms.futurecdn.net/GvJVdhnEsA4svAN6Sj8gyD-768-80.jpg', future,
+  ]);
+  assert.deepEqual(cardPhotoCandidates([`${future}?token=abc`]), [`${future}?token=abc`]);
+  const hires = 'https://scx2.b-cdn.net/gfx/news/hires/2026/illustration-of-mg-b20.jpg';
+  assert.equal(cardPhotoCandidates([hires])[0], 'https://scx1.b-cdn.net/csz/news/800a/2026/illustration-of-mg-b20.jpg');
+  assert.ok(cardPhotoCandidates([hires]).includes(hires));
+});
+
+void test('desk retention keeps up to 350 unique stories on disk and prioritizes enabled sources', () => {
+  const [story] = parseFeed('<rss version="2.0"><channel><item><title>Rocket</title><link>https://example.test/rocket</link></item></channel></rss>', nasa);
+  const enabled = Array.from({ length: 400 }, (_, i) => ({ ...story, id: `active-${i}`, date: i }));
+  const hidden = { ...story, id: 'hidden', date: 1000 };
+  const cache = retainDeskCache({
+    A: { stories: enabled },
+    B: { stories: [enabled[399]], problem: 'Offline' },
+    Disabled: { stories: [hidden] },
+    Removed: { stories: [hidden] },
+  }, new Set(['A', 'B', 'Disabled']), new Set(['Disabled']));
+  assert.equal(cache.items.length, 350);
+  assert.equal(cache.items[0].id, 'active-399');
+  assert.equal(cache.items.at(-1)?.id, 'active-50');
+  assert.equal(Object.values(cache.snapshots).flatMap((snap) => snap.stories).length, 350);
+  assert.equal(cache.snapshots.B.problem, 'Offline');
+  assert.equal(cache.snapshots.Removed, undefined);
+});
+
+void test('YouTube counts are grouped without losing digits or changing zero', () => {
+  assert.equal(formatCount('12345678901234567890'), '12,345,678,901,234,567,890');
+  assert.equal(formatCount('0'), '0');
 });
 
 void test('custom source normalization handles RSS URLs, YouTube channel URLs, and raw UC IDs', () => {

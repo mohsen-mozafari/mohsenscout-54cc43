@@ -17,6 +17,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
+import { formatCount } from '@/lib/scout/format-count';
 import {
   computeViewVelocity,
   formatVideoBrief,
@@ -203,7 +204,7 @@ export const VideoCard = memo(function VideoCard({
           {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
           {video.stats.slice(0, 2).map((stat) => (
             <Text key={stat.label} style={ui.small}>
-              · {stat.count} {stat.label}
+              · {formatCount(stat.count)} {stat.label}
             </Text>
           ))}
         </View>

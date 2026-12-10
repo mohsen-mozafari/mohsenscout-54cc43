@@ -1,14 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { recordDiagnostic } from './crash-log';
-import {
-  clearDeskSnapshots,
-  readDeskSnapshots,
-  upsertDeskSnapshot,
-  writeDeskSnapshots,
-  type StoredSnapshotRow,
-} from './db';
-import { compareStories, type Story } from './feed';
+import { clearDeskSnapshots, readDeskSnapshots, writeDeskSnapshots, type StoredSnapshotRow } from './db';
+import type { Story } from './feed';
+import { retainDeskCache, type Snapshot } from './feed-cache';
 import { fetchAndParseFeed, feedProblem } from './network';
 import { useResearch } from './research-store';
 import { sources, type Desk, type Source } from './sources';
@@ -18,15 +13,7 @@ const LEGACY_FEED_KEY = (desk: Desk) => `scout:feed:${desk}`;
 const LEGACY_URL_KEY = (desk: Desk) => `scout:feed-urls:${desk}`;
 const SAVED_KEY = 'scout:saved';
 const MAX_STORIES_PER_SOURCE = 24;
-const WORKER_COUNT = 8;
-
-export type Snapshot = {
-  stories: Story[];
-  updated?: number;
-  problem?: string;
-  latencyMs?: number;
-  resolvedUrl?: string;
-};
+const WORKER_COUNT = 4;
 
 export type DeskState = {
   items: Story[];
@@ -48,7 +35,17 @@ const emptyDesk = (): DeskState => ({
 });
 
 const controllers: Partial<Record<Desk, AbortController>> = {};
+const hydrating: Partial<Record<Desk, Promise<void>>> = {};
+const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
 const hostQueues = new Map<string, Promise<unknown>>();
+let feedWrites = Promise.resolve();
+let cacheGeneration = 0;
+
+function queueFeedWrite(write: () => Promise<void>): Promise<void> {
+  const next = feedWrites.then(write);
+  feedWrites = next.catch(() => undefined);
+  return next;
+}
 
 function hostOf(url: string): string {
   try {
@@ -83,32 +80,21 @@ async function withHostThrottle<T>(url: string, task: () => Promise<T>): Promise
   }
 }
 
-function mergeSnapshots(
-  snapshots: Record<string, Snapshot>,
-  disabledSet: Set<string>,
-): Story[] {
-  const seen = new Set<string>();
-  const all: Story[] = [];
-  for (const [sourceName, snap] of Object.entries(snapshots)) {
-    if (disabledSet.has(sourceName)) continue;
-    for (const story of snap.stories) {
-      if (seen.has(story.id)) continue;
-      seen.add(story.id);
-      all.push(story);
-    }
-  }
-  return all.sort(compareStories);
-}
-
-function activeSourcesForDesk(desk: Desk): { active: Source[]; disabledSet: Set<string> } {
+function activeSourcesForDesk(desk: Desk) {
   const research = useResearch.getState();
   const disabledSet = new Set(research.disabledSources[desk] ?? []);
   const custom = research.customSources[desk] ?? [];
   const combined = [...sources[desk], ...custom];
-  const active = combined
+  const configured = new Set(combined.map((src) => src.name));
+  const active: Source[] = combined
     .filter((src) => Boolean(src.feed) && !disabledSet.has(src.name))
     .sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0));
-  return { active, disabledSet };
+  return { active, disabledSet, configured };
+}
+
+function retain(desk: Desk, snapshots: Record<string, Snapshot>) {
+  const { configured, disabledSet } = activeSourcesForDesk(desk);
+  return retainDeskCache(snapshots, configured, disabledSet);
 }
 
 function isStory(value: unknown): value is Story {
@@ -160,7 +146,7 @@ function rowsFromSnapshots(
   return Object.entries(snapshots).map(([source, snap]) => ({
     desk,
     source,
-    payload: JSON.stringify(snap.stories.slice(0, MAX_STORIES_PER_SOURCE)),
+    payload: JSON.stringify(snap.stories),
     updated: snap.updated ?? null,
     latencyMs: snap.latencyMs ?? null,
     problem: snap.problem ?? null,
@@ -173,6 +159,7 @@ type NewsStore = {
   youtube: DeskState;
   sessionBootstrapped: boolean;
   hydrate: (desk: Desk) => Promise<void>;
+  hydrateCache: (desk: Desk) => Promise<void>;
   bootstrapSession: () => Promise<void>;
   refresh: (desk: Desk, force?: boolean) => Promise<void>;
   refreshSource: (desk: Desk, sourceName: string) => Promise<void>;
@@ -184,16 +171,26 @@ export const useNews = create<NewsStore>((set, get) => ({
   youtube: emptyDesk(),
   sessionBootstrapped: false,
 
-  async hydrate(desk) {
+  hydrate(desk) {
+    if (get()[desk].hydrated) return Promise.resolve();
+    hydrating[desk] ??= get().hydrateCache(desk).finally(() => {
+      delete hydrating[desk];
+    });
+    return hydrating[desk];
+  },
+
+  async hydrateCache(desk) {
     await useResearch.getState().load();
     if (get()[desk].hydrated) return;
-
-    const { disabledSet } = activeSourcesForDesk(desk);
     try {
       const rows = await readDeskSnapshots(desk);
       if (rows.length > 0) {
-        const { snapshots, updated } = snapshotsFromRows(rows);
-        const items = mergeSnapshots(snapshots, disabledSet);
+        const { snapshots: raw, updated } = snapshotsFromRows(rows);
+        const { items, snapshots } = retain(desk, raw);
+        const retained = Object.entries(snapshots);
+        if (rows.length !== retained.length || retained.some(([name, snap]) => snap.stories.length !== raw[name]?.stories.length)) {
+          void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, snapshots))).catch(() => undefined);
+        }
         set((s) => ({
           [desk]: {
             ...s[desk],
@@ -251,18 +248,21 @@ export const useNews = create<NewsStore>((set, get) => ({
             }
           }
         }
-        const items = mergeSnapshots(snapshots, disabledSet);
-        if (items.length > 0) {
+        const { items, snapshots: retained } = retain(desk, snapshots);
+        if (Object.keys(retained).length > 0) {
           set((s) => ({
             [desk]: {
               ...s[desk],
-              snapshots: Object.keys(s[desk].snapshots).length ? s[desk].snapshots : snapshots,
-              items: s[desk].items.length ? s[desk].items : items,
-              updated: s[desk].updated ?? cached.updated,
+              snapshots: retained,
+              items,
+              updated: cached.updated,
               hydrated: true,
             },
           }));
-          void writeDeskSnapshots(desk, rowsFromSnapshots(desk, snapshots)).catch(() => undefined);
+          void queueFeedWrite(async () => {
+            await writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained));
+            await AsyncStorage.multiRemove([LEGACY_FEED_KEY(desk), LEGACY_URL_KEY(desk)]);
+          }).catch(() => undefined);
           return;
         }
       }
@@ -279,19 +279,16 @@ export const useNews = create<NewsStore>((set, get) => ({
     if (get().sessionBootstrapped) return;
     set({ sessionBootstrapped: true });
 
-    await useResearch.getState().load();
+    const generation = cacheGeneration;
     await Promise.all([get().hydrate('space'), get().hydrate('youtube')]);
-
-    // Refresh Space first (landing tab), then YouTube News once per session.
-    await get().refresh('space', true);
-    await get().refresh('youtube', true);
+    if (generation !== cacheGeneration) return;
+    await Promise.all([get().refresh('space'), get().refresh('youtube')]);
   },
 
   async refresh(desk, force = false) {
-    await useResearch.getState().load();
-    if (!get()[desk].hydrated) {
-      await get().hydrate(desk);
-    }
+    const generation = cacheGeneration;
+    await get().hydrate(desk);
+    if (generation !== cacheGeneration) return;
 
     const current = get()[desk];
     if (!force && current.pending) return;
@@ -300,16 +297,12 @@ export const useNews = create<NewsStore>((set, get) => ({
     const ctrl = new AbortController();
     controllers[desk] = ctrl;
 
-    const { active, disabledSet } = activeSourcesForDesk(desk);
-    const snapshots: Record<string, Snapshot> = { ...get()[desk].snapshots };
-
-    set((s) => ({
-      [desk]: {
-        ...s[desk],
-        pending: true,
-        items: mergeSnapshots(snapshots, disabledSet),
-      },
-    }));
+    const { active } = activeSourcesForDesk(desk);
+    const snapshots: Record<string, Snapshot> = Object.create(null);
+    Object.assign(snapshots, working[desk] ?? current.snapshots);
+    working[desk] = snapshots;
+    const initial = retain(desk, snapshots);
+    set((s) => ({ [desk]: { ...s[desk], ...initial, pending: true } }));
 
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
     let dirty = false;
@@ -320,13 +313,12 @@ export const useNews = create<NewsStore>((set, get) => ({
         clearTimeout(flushTimer);
         flushTimer = undefined;
       }
+      const next = dirty ? retain(desk, snapshots) : undefined;
       dirty = false;
-      const items = mergeSnapshots(snapshots, disabledSet);
       set((s) => ({
         [desk]: {
           ...s[desk],
-          items,
-          snapshots: { ...snapshots },
+          ...next,
           pending: !final,
           hydrated: true,
           updated: final ? Date.now() : s[desk].updated,
@@ -339,7 +331,7 @@ export const useNews = create<NewsStore>((set, get) => ({
       if (flushTimer) return;
       flushTimer = setTimeout(() => {
         if (dirty) flush(false);
-      }, 160);
+      }, 320);
     };
 
     const nextIndex = { value: 0 };
@@ -386,14 +378,21 @@ export const useNews = create<NewsStore>((set, get) => ({
 
     const workerCount = Math.min(WORKER_COUNT, Math.max(1, active.length));
     await Promise.all(Array.from({ length: workerCount }, worker));
-    if (ctrl.signal.aborted) return;
+    if (ctrl.signal.aborted) {
+      clearTimeout(flushTimer);
+      return;
+    }
 
     flush(true);
-    void writeDeskSnapshots(desk, rowsFromSnapshots(desk, snapshots)).catch(() => undefined);
+    delete working[desk];
+    const retained = get()[desk].snapshots;
+    void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained))).catch(() => undefined);
   },
 
   async refreshSource(desk, sourceName) {
-    await useResearch.getState().load();
+    const generation = cacheGeneration;
+    await get().hydrate(desk);
+    if (generation !== cacheGeneration) return;
     const research = useResearch.getState();
     const combined = [...sources[desk], ...(research.customSources[desk] ?? [])];
     const src = combined.find((item) => item.name === sourceName);
@@ -408,8 +407,7 @@ export const useNews = create<NewsStore>((set, get) => ({
       },
     }));
 
-    const { disabledSet } = activeSourcesForDesk(desk);
-    const prev = get()[desk].snapshots[sourceName];
+    const prev = working[desk]?.[sourceName] ?? get()[desk].snapshots[sourceName];
     let nextSnap: Snapshot;
 
     try {
@@ -435,35 +433,33 @@ export const useNews = create<NewsStore>((set, get) => ({
       };
     }
 
-    set((s) => {
-      const nextSnapshots = { ...s[desk].snapshots, [sourceName]: nextSnap };
-      return {
-        [desk]: {
-          ...s[desk],
-          snapshots: nextSnapshots,
-          items: mergeSnapshots(nextSnapshots, disabledSet),
-          updated: Date.now(),
-          retryingSources: s[desk].retryingSources.filter((name) => name !== sourceName),
-        },
-      };
-    });
+    if (generation !== cacheGeneration) return;
+    const pendingSnapshots = working[desk];
+    const raw = pendingSnapshots ?? { ...get()[desk].snapshots, [sourceName]: nextSnap };
+    if (pendingSnapshots) pendingSnapshots[sourceName] = nextSnap;
+    const retained = retain(desk, raw);
+    set((s) => ({
+      [desk]: {
+        ...s[desk],
+        ...retained,
+        updated: Date.now(),
+        retryingSources: s[desk].retryingSources.filter((name) => name !== sourceName),
+      },
+    }));
 
-    const row: StoredSnapshotRow = {
-      desk,
-      source: sourceName,
-      payload: JSON.stringify(nextSnap.stories.slice(0, MAX_STORIES_PER_SOURCE)),
-      updated: nextSnap.updated ?? null,
-      latencyMs: nextSnap.latencyMs ?? null,
-      problem: nextSnap.problem ?? null,
-      resolvedUrl: nextSnap.resolvedUrl ?? null,
-    };
-    void upsertDeskSnapshot(row).catch(() => undefined);
+    if (!pendingSnapshots) {
+      void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained.snapshots))).catch(() => undefined);
+    }
   },
 
   async clear() {
+    cacheGeneration += 1;
     controllers.space?.abort();
     controllers.youtube?.abort();
-    await clearDeskSnapshots();
+    delete working.space;
+    delete working.youtube;
+    await Promise.all([hydrating.space, hydrating.youtube]);
+    await queueFeedWrite(clearDeskSnapshots);
     await AsyncStorage.multiRemove([
       LEGACY_FEED_KEY('space'),
       LEGACY_FEED_KEY('youtube'),

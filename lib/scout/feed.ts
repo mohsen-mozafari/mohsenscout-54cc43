@@ -1,7 +1,6 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { decodeHTML } from 'entities';
 import { z } from 'zod';
-import { expandHighResCandidates } from './photo-quality';
 import type { Source } from './sources';
 import { URL } from './urls';
 
@@ -254,7 +253,7 @@ function storyImages(item: Node, base: string, html: string) {
     .sort((a, b) => b.score - a.score)
     .slice(0, 4)
     .map(({ uri }) => uri);
-  return expandHighResCandidates(ranked).slice(0, 4);
+  return ranked;
 }
 
 const TZ_OFFSETS: Readonly<Record<string, string>> = {
@@ -438,7 +437,7 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
       .map(({ uri }) => uri);
-    const [image, ...alternatives] = expandHighResCandidates(ranked).slice(0, 4);
+    const [image, ...alternatives] = ranked;
     const imageAlternatives = alternatives.length ? alternatives : undefined;
 
     const rawGmtDate = entry.date_gmt ?? entry.modified_gmt;
@@ -752,7 +751,7 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
       .sort((a, b) => b.score - a.score)
       .slice(0, 4)
       .map(({ uri }) => uri);
-    const [image, ...alternatives] = expandHighResCandidates(ranked).slice(0, 4);
+    const [image, ...alternatives] = ranked;
 
     const dateRaw = decoded(
       extractLooseTag(block, [

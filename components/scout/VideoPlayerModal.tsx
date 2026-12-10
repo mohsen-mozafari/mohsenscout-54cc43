@@ -56,6 +56,7 @@ import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
+import { formatCount } from '@/lib/scout/format-count';
 import {
   YouTubeEmbed,
   type PlayerCommand,
@@ -1262,7 +1263,7 @@ function VideoPlayerSheet({
                   {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
                   {video.stats.map((stat) => (
                     <Text key={stat.label} style={ui.small}>
-                      · {stat.count} {stat.label}
+                      · {formatCount(stat.count)} {stat.label}
                     </Text>
                   ))}
                   {velocity && (

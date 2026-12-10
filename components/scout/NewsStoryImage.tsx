@@ -1,4 +1,4 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useEffect, useMemo, useState } from 'react';
 import { Image } from 'expo-image';
 import { LinearGradient } from 'expo-linear-gradient';
 import { PressableFeedback, Spinner } from 'heroui-native';
@@ -7,14 +7,20 @@ import { Platform, StyleSheet, Text, View } from 'react-native';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { httpUrl } from '@/lib/scout/feed';
 import {
-  buildImageHeaders,
+  cardPhotoCandidates,
   dedupeGalleryUris,
   expandHighResCandidates,
+  NATIVE_IMAGE_HEADERS,
+  photoIdentityKey,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import { ink } from '@/lib/scout/theme';
 import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
+
+const MAX_CARD_ATTEMPTS = 5;
+const ATTEMPT_TIMEOUT_MS = 4_000;
+const preferredImages = new Map<string, string>();
 
 export const NewsStoryImage = memo(function NewsStoryImage({
   uri,
@@ -25,50 +31,81 @@ export const NewsStoryImage = memo(function NewsStoryImage({
   alternatives?: string[];
   featured: boolean;
 }) {
-  const candidates = useMemo(() => {
-    const raw = [
-      ...new Set(
-        [uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])),
-      ),
-    ];
-    return expandHighResCandidates(raw);
+  const originals = useMemo(() => {
+    return [...new Set([uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])))];
   }, [uri, alternatives]);
-
-  if (!candidates.length) return null;
-  return <Photo key={candidates[0]} candidates={candidates} featured={featured} />;
+  if (!originals.length) return null;
+  return <Photo key={originals.join('\n')} originals={originals} featured={featured} />;
 });
 
-function Photo({ candidates, featured }: { candidates: string[]; featured: boolean }) {
-  const [index, setIndex] = useState(0);
-  const [headerMode, setHeaderMode] = useState<'default' | 'referer' | 'minimal'>('default');
+function Photo({ originals, featured }: { originals: string[]; featured: boolean }) {
   const [attempt, setAttempt] = useState(0);
-  const [loaded, setLoaded] = useState<LoadedPhoto>();
+  const [state, setState] = useState<{ index: number; loaded?: LoadedPhoto }>({ index: 0 });
   const [viewerOpen, setViewerOpen] = useState(false);
-
+  const key = originals[0];
+  const [candidates] = useState(() => {
+    const urls = cardPhotoCandidates(originals);
+    const preferred = preferredImages.get(key);
+    return (preferred && urls.includes(preferred) ? [preferred, ...urls.filter((u) => u !== preferred)] : urls).slice(0, MAX_CARD_ATTEMPTS);
+  });
+  const { index, loaded } = state;
   const uri = candidates[index];
   const height = featured ? 264 : 214;
   const contentPosition = featured ? ({ top: '47%', left: '50%' } as const) : 'center';
-  const exhausted = !uri;
 
-  if (exhausted && !loaded) {
+  useEffect(() => {
+    if (loaded) return undefined;
+    if (!uri) {
+      recordDiagnostic('image', `Image unavailable after ${candidates.length} attempts: ${key}`, {
+        level: 'warn',
+      });
+      return undefined;
+    }
+    const timer = setTimeout(() => {
+      setState((current) => current.index === index && !current.loaded ? { index: index + 1 } : current);
+    }, ATTEMPT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [candidates.length, index, key, loaded, uri]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    preferredImages.delete(key);
+    preferredImages.set(key, loaded.uri);
+    if (preferredImages.size > 350) {
+      const oldest = preferredImages.keys().next().value;
+      if (oldest) preferredImages.delete(oldest);
+    }
+  }, [key, loaded]);
+
+  if (!uri) {
     return (
       <View style={[styles.placeholder, { height }]}>
         <ImageOff size={22} color={ink.quiet} strokeWidth={1.8} />
         <Text style={ui.small}>Image unavailable</Text>
-        <Action
-          title="Retry image"
-          onPress={() => {
-            setAttempt((a) => a + 1);
-            setLoaded(undefined);
-            setHeaderMode('default');
-            setIndex(0);
-          }}
-        />
+        <Action title="Retry image" onPress={() => {
+          setAttempt((a) => a + 1);
+          setState({ index: 0 });
+        }} />
       </View>
     );
   }
 
-  const imageHeaders = Platform.OS === 'web' ? undefined : buildImageHeaders(uri, headerMode);
+  const nextImage = () => {
+    setState((current) => current.index === index ? { index: index + 1 } : current);
+  };
+  const viewer = viewerOpen && loaded ? (() => {
+    const identity = photoIdentityKey(loaded.uri);
+    const matching = originals.filter((original) => photoIdentityKey(original) === identity);
+    const fallbacks = expandHighResCandidates(matching).concat(loaded.uri);
+    return (
+      <StoryPhotoViewer
+        photo={{ ...loaded, uri: fallbacks[0] }}
+        uris={dedupeGalleryUris(loaded.uri, originals).slice(1)}
+        fallbacks={fallbacks}
+        onClose={() => setViewerOpen(false)}
+      />
+    );
+  })() : null;
 
   return (
     <>
@@ -79,57 +116,37 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
         onPress={() => setViewerOpen(true)}
         style={[styles.preview, { height }]}
       >
-        {uri && (
-          <Image
-            key={`${attempt}:${index}:${headerMode}`}
-            source={imageHeaders ? { uri, headers: imageHeaders } : { uri }}
-            recyclingKey={`${uri}:${headerMode}`}
-            cachePolicy="memory-disk"
-            contentFit="cover"
-            contentPosition={contentPosition}
-            transition={120}
-            style={styles.image}
-            onLoad={({ source }) => {
-              const w = source.width || 0;
-              const h = source.height || 0;
-              // Skip 1x1 tracking pixels and YouTube's 120x90 gray placeholder for missing maxresdefault.jpg.
-              const isTinyPixel = (w > 0 && w <= 2) || (h > 0 && h <= 2);
-              const isYtPlaceholder =
-                w > 0 && w <= 120 && h > 0 && h <= 90 && uri.includes('ytimg.com');
-              if ((isTinyPixel || isYtPlaceholder) && index + 1 < candidates.length) {
-                setLoaded(undefined);
-                setHeaderMode('default');
-                setIndex((prev) => prev + 1);
-                return;
-              }
-              setLoaded({
+        <Image
+          key={`${attempt}:${index}`}
+          source={Platform.OS === 'web' ? { uri } : { uri, headers: NATIVE_IMAGE_HEADERS }}
+          recyclingKey={uri}
+          cachePolicy="disk"
+          priority={featured ? 'high' : 'normal'}
+          contentFit="cover"
+          contentPosition={contentPosition}
+          transition={120}
+          style={styles.image}
+          onLoad={({ source }) => {
+            const { width, height: imageHeight } = source;
+            const isTinyPixel = (width > 0 && width <= 2) || (imageHeight > 0 && imageHeight <= 2);
+            const isYtPlaceholder = width > 0 && width <= 120 && imageHeight > 0 && imageHeight <= 90 && uri.includes('ytimg.com');
+            if (isTinyPixel || (isYtPlaceholder && index + 1 < candidates.length)) {
+              nextImage();
+              return;
+            }
+            setState((current) => current.index === index ? {
+              index,
+              loaded: {
                 uri,
-                width: w > 0 ? w : 1280,
-                height: h > 0 ? h : 720,
+                width: width || 1280,
+                height: imageHeight || 720,
                 mimeType: source.mediaType ?? undefined,
-              });
-            }}
-            onError={() => {
-              setLoaded(undefined);
-              if (Platform.OS !== 'web' && headerMode === 'default') {
-                setHeaderMode('referer');
-                return;
-              }
-              if (Platform.OS !== 'web' && headerMode === 'referer') {
-                setHeaderMode('minimal');
-                return;
-              }
-              if (index + 1 >= candidates.length && candidates[0]) {
-                recordDiagnostic('image', `Image failed to load: ${candidates[0]}`, {
-                  level: 'warn',
-                });
-              }
-              setHeaderMode('default');
-              setIndex((prev) => prev + 1);
-            }}
-          />
-        )}
-        {!loaded && !exhausted && (
+              },
+            } : current);
+          }}
+          onError={nextImage}
+        />
+        {!loaded && (
           <View pointerEvents="none" accessibilityLabel="Loading image" style={styles.loading}>
             <LinearGradient
               colors={[ink.raised, ink.panel]}
@@ -141,14 +158,7 @@ function Photo({ candidates, featured }: { candidates: string[]; featured: boole
           </View>
         )}
       </PressableFeedback>
-      {viewerOpen && loaded && (
-        <StoryPhotoViewer
-          photo={loaded}
-          uris={dedupeGalleryUris(loaded.uri, candidates)}
-          fallbacks={candidates}
-          onClose={() => setViewerOpen(false)}
-        />
-      )}
+      {viewer}
     </>
   );
 }

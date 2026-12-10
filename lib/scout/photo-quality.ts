@@ -11,23 +11,39 @@ export const NATIVE_IMAGE_HEADERS: Readonly<Record<string, string>> = {
   Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
 };
 
-export function buildImageHeaders(
-  uri: string,
-  mode: 'default' | 'referer' | 'minimal' = 'default',
-): Record<string, string> | undefined {
-  if (mode === 'minimal') return undefined;
-  if (mode === 'referer') {
+const PHYS_IMAGE_HOSTS = new Set(['scx1.b-cdn.net', 'scx2.b-cdn.net']);
+
+export function cardPhotoCandidates(uris: string[]): string[] {
+  const primary: string[] = [];
+  const backups: string[] = [];
+  for (const uri of uris) {
     try {
-      const origin = new URL(uri).origin;
-      return {
-        ...NATIVE_IMAGE_HEADERS,
-        Referer: `${origin}/`,
-      };
+      const url = new URL(uri);
+      if (url.protocol === 'http:') url.protocol = 'https:';
+      const host = url.hostname.toLowerCase();
+      const original = url.href;
+      if (PHYS_IMAGE_HOSTS.has(host) && !url.search) {
+        const match = url.pathname.match(/^\/(?:csz|gfx)\/news\/(?:hires|tmb|\d+a?)\/(.+)$/i);
+        if (match?.[1]) {
+          const asset = match[1];
+          primary.push(`https://scx1.b-cdn.net/csz/news/800a/${asset}`);
+          (url.pathname.includes('/hires/') ? backups : primary).push(original);
+          backups.push(`https://scx1.b-cdn.net/csz/news/tmb/${asset}`);
+          continue;
+        }
+      }
+      if (host.endsWith('.futurecdn.net') && !url.search) {
+        const match = url.pathname.match(/^\/(.+)-(\d{2,4})-(\d{2})\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i);
+        if (match && (Number(match[2]) > 900 || /\.(?:avif|webp)$/i.test(url.pathname))) {
+          primary.push(`https://${host}/${match[1]}-768-${match[3]}.jpg`);
+        }
+      }
+      primary.push(original);
     } catch {
-      return { ...NATIVE_IMAGE_HEADERS };
+      // Invalid image URLs are not candidates.
     }
   }
-  return { ...NATIVE_IMAGE_HEADERS };
+  return [...new Set([...primary, ...backups])];
 }
 
 export function highResPhotoVariants(uri: string): string[] {
@@ -158,6 +174,11 @@ export function photoIdentityKey(uri: string): string {
         /^\/(?:csz|gfx)\/news\/(?:tmb|hires|\d+a?)\/(.+)$/i,
       );
       if (physMatch?.[1]) return `phys:${physMatch[1].toLowerCase()}`;
+    }
+
+    if (host.endsWith('.futurecdn.net')) {
+      const asset = parsed.pathname.match(/^(.+)-\d{2,4}-\d{2}\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i);
+      if (asset?.[1]) return `future:${host}:${asset[1]}`;
     }
 
     const file = parsed.pathname.split('/').pop() ?? parsed.pathname;
