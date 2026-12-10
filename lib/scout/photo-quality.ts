@@ -51,10 +51,9 @@ export function imageProxyFallback(uri: string, width = 1000, bustAttempt = 0): 
 
 const PHYS_IMAGE_HOSTS = new Set(['scx1.b-cdn.net', 'scx2.b-cdn.net']);
 
-export function cardPhotoCandidates(uris: string[], bustAttempt = 0): string[] {
+export function cardPhotoCandidates(uris: string[]): string[] {
   const primary: string[] = [];
   const backups: string[] = [];
-  const proxyCandidates: string[] = [];
 
   for (const uri of uris) {
     try {
@@ -86,8 +85,6 @@ export function cardPhotoCandidates(uris: string[], bustAttempt = 0): string[] {
           primary.push(`https://scx1.b-cdn.net/csz/news/800a/${asset}`);
           (url.pathname.includes('/hires/') ? backups : primary).push(original);
           backups.push(`https://scx1.b-cdn.net/csz/news/tmb/${asset}`);
-          const proxied = imageProxyFallback(`https://scx1.b-cdn.net/csz/news/800a/${asset}`, 900, bustAttempt);
-          if (proxied) proxyCandidates.push(proxied);
           continue;
         }
       }
@@ -103,15 +100,28 @@ export function cardPhotoCandidates(uris: string[], bustAttempt = 0): string[] {
       if (rawHttp && rawHttp !== original) {
         backups.push(rawHttp);
       }
-      if (proxyCandidates.length < 2) {
-        const proxied = imageProxyFallback(original, 1000, bustAttempt);
-        if (proxied) proxyCandidates.push(proxied);
-      }
     } catch {
       // Invalid image URLs are not candidates.
     }
   }
-  return [...new Set([...primary, ...backups, ...proxyCandidates])];
+  return [...new Set([...primary, ...backups])];
+}
+
+export function cardPhotoCandidatesWithProxy(uris: string[], bustAttempt = 0): string[] {
+  const direct = cardPhotoCandidates(uris);
+  const proxyCandidates: string[] = [];
+  for (const candidate of direct) {
+    if (proxyCandidates.length >= 2) break;
+    try {
+      const host = new URL(candidate).hostname.toLowerCase();
+      if (host.endsWith('ytimg.com')) continue;
+    } catch {
+      continue;
+    }
+    const proxied = imageProxyFallback(candidate, 1000, bustAttempt);
+    if (proxied) proxyCandidates.push(proxied);
+  }
+  return [...new Set([...direct, ...proxyCandidates])];
 }
 
 export function highResPhotoVariants(uri: string): string[] {

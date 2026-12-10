@@ -15,7 +15,7 @@ import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { httpUrl } from '@/lib/scout/feed';
 import { recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
-  cardPhotoCandidates,
+  cardPhotoCandidatesWithProxy,
   dedupeGalleryUris,
   expandHighResCandidates,
   nativeImageHeadersFor,
@@ -88,7 +88,7 @@ function DarkPulsePlaceholder() {
 }
 
 function buildCandidates(originals: string[], key: string, attempt: number): string[] {
-  const urls = cardPhotoCandidates(originals, attempt);
+  const urls = cardPhotoCandidatesWithProxy(originals, attempt);
   const preferred = attempt === 0 ? preferredImages.get(key) : undefined;
   return (
     preferred && urls.includes(preferred)
