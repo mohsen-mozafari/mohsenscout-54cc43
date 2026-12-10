@@ -32,7 +32,7 @@ import { useFocusEffect, useNavigation } from 'expo-router';
 import { subscribeActiveTabPress } from '@/lib/navigation';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { useNews, useSaved } from '@/lib/scout/news-store';
-import { compareStories, matches, type Filters } from '@/lib/scout/feed';
+import { matches, type Filters } from '@/lib/scout/feed';
 import { feedProblem, fetchAndParseFeed } from '@/lib/scout/network';
 import {
   buildDailyBriefing,
@@ -87,6 +87,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const loadSaved = useSaved((s) => s.load);
   const loadResearch = useResearch((s) => s.load);
   const readIds = useResearch((s) => s.readIds);
+  const readSet = useResearch((s) => s.readIdSet);
   const markAllRead = useResearch((s) => s.markAllRead);
   const disabledList = useResearch((s) => s.disabledSources[desk]);
   const customList = useResearch((s) => s.customSources[desk]);
@@ -135,11 +136,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   const allDeskSources = useMemo(() => [...sources[desk], ...customList], [desk, customList]);
   const disabledSet = useMemo(() => new Set(disabledList), [disabledList]);
-  const readSet = useMemo(() => new Set(readIds), [readIds]);
 
   const baseList = useMemo(() => {
     const raw = !state.items.length && isSpace ? [webbArchive] : state.items;
-    return [...raw].sort(compareStories);
+    return raw;
   }, [state.items, isSpace]);
 
   const baseClusters = useMemo(() => clusterStories(baseList), [baseList]);
@@ -205,14 +205,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const items = useMemo(() => {
     if (!filtered) return baseList;
     const topic = deskTopics[filters.topic];
-    return baseList
-      .filter((story) => {
-        if (unreadOnly && readSet.has(story.id)) return false;
-        if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
-        if (trendingOnly && !trendingMap.has(story.id)) return false;
-        return matches(story, filters, topic);
-      })
-      .sort(compareStories);
+    return baseList.filter((story) => {
+      if (unreadOnly && readSet.has(story.id)) return false;
+      if (watchlistOnly && matchingKeywords(story, watchlist).length === 0) return false;
+      if (trendingOnly && !trendingMap.has(story.id)) return false;
+      return matches(story, filters, topic);
+    });
   }, [
     filtered,
     deskTopics,
@@ -244,13 +242,19 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   );
   const remainingCount = Math.max(0, clusteredItems.length - visibleItems.length);
 
-  const availability = allDeskSources.filter(
-    (source) => source.feed && !disabledSet.has(source.name),
-  );
-  const errors = availability.filter((source) => !!state.snapshots[source.name]?.problem).length;
-  const active = availability.filter(
-    (source) => state.snapshots[source.name]?.updated && !state.snapshots[source.name]?.problem,
-  ).length;
+  const { availability, errors, active } = useMemo(() => {
+    const avail = allDeskSources.filter(
+      (source) => source.feed && !disabledSet.has(source.name),
+    );
+    let errCount = 0;
+    let actCount = 0;
+    for (const source of avail) {
+      const snap = state.snapshots[source.name];
+      if (snap?.problem) errCount += 1;
+      else if (snap?.updated) actCount += 1;
+    }
+    return { availability: avail, errors: errCount, active: actCount };
+  }, [allDeskSources, disabledSet, state.snapshots]);
 
   const clearAllFilters = () => {
     setFilters(defaults);

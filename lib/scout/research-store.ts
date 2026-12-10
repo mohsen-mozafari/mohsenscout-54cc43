@@ -1,6 +1,11 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { z } from 'zod';
+import {
+  readAllResearchSections,
+  writeResearchSections,
+  type ResearchSectionKey,
+} from './db';
 import { storySchema, type Story } from './feed';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
@@ -206,6 +211,7 @@ const backupSchema = persistedSchema.extend({
 
 type ResearchStore = Persisted & {
   ready: boolean;
+  readIdSet: ReadonlySet<string>;
   load: () => Promise<void>;
   markRead: (id: string) => void;
   toggleRead: (id: string) => void;
@@ -243,51 +249,210 @@ type ResearchStore = Persisted & {
   importBackup: (raw: string, mode?: 'merge' | 'replace') => Promise<Story[]>;
 };
 
+const ALL_SECTIONS: readonly ResearchSectionKey[] = [
+  'read_ids',
+  'sources',
+  'watchlist',
+  'search',
+  'saved_videos',
+  'annotations',
+  'projects',
+  'glossary',
+  'timestamp_notes',
+  'settings',
+];
+
+const PERSIST_DEBOUNCE_MS = 250;
+
 let loadJob: Promise<void> | undefined;
 let persistQueue: Promise<void> = Promise.resolve();
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+const dirtySections = new Set<ResearchSectionKey>();
 let mutatedBeforeReady = false;
 
-function persist(state: ResearchStore) {
+function parseSectionJson(raw: string | undefined): unknown {
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return undefined;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+function serializeSection(state: ResearchStore, section: ResearchSectionKey): string {
+  switch (section) {
+    case 'read_ids':
+      return JSON.stringify(state.readIds);
+    case 'sources':
+      return JSON.stringify({
+        disabledSources: state.disabledSources,
+        customSources: state.customSources,
+      });
+    case 'watchlist':
+      return JSON.stringify(state.watchlist);
+    case 'search':
+      return JSON.stringify({
+        searchHistory: state.searchHistory,
+        savedSearches: state.savedSearches,
+        lastSearch: state.lastSearch,
+      });
+    case 'saved_videos':
+      return JSON.stringify(state.savedVideos);
+    case 'annotations':
+      return JSON.stringify(state.annotations);
+    case 'projects':
+      return JSON.stringify(state.projects);
+    case 'glossary':
+      return JSON.stringify(state.glossary);
+    case 'timestamp_notes':
+      return JSON.stringify(state.timestampNotes);
+    case 'settings':
+      return JSON.stringify({
+        quota: state.quota,
+        themeMode: state.themeMode,
+        dailyReminderEnabled: state.dailyReminderEnabled,
+        dailyReminderHour: state.dailyReminderHour,
+        watchlistAlertsEnabled: state.watchlistAlertsEnabled,
+      });
+    default:
+      return 'null';
+  }
+}
+
+function hydrateFromSections(sections: Partial<Record<ResearchSectionKey, string>>): Persisted {
+  const assembled: Record<string, unknown> = {};
+
+  const readIds = parseSectionJson(sections.read_ids);
+  if (readIds !== undefined) assembled.readIds = readIds;
+
+  const sourcesSection = parseSectionJson(sections.sources);
+  if (isRecord(sourcesSection)) {
+    if (sourcesSection.disabledSources !== undefined) {
+      assembled.disabledSources = sourcesSection.disabledSources;
+    }
+    if (sourcesSection.customSources !== undefined) {
+      assembled.customSources = sourcesSection.customSources;
+    }
+  }
+
+  const watchlist = parseSectionJson(sections.watchlist);
+  if (watchlist !== undefined) assembled.watchlist = watchlist;
+
+  const searchSection = parseSectionJson(sections.search);
+  if (isRecord(searchSection)) {
+    if (searchSection.searchHistory !== undefined) {
+      assembled.searchHistory = searchSection.searchHistory;
+    }
+    if (searchSection.savedSearches !== undefined) {
+      assembled.savedSearches = searchSection.savedSearches;
+    }
+    if (searchSection.lastSearch !== undefined) {
+      assembled.lastSearch = searchSection.lastSearch;
+    }
+  }
+
+  const savedVideos = parseSectionJson(sections.saved_videos);
+  if (savedVideos !== undefined) assembled.savedVideos = savedVideos;
+
+  const annotations = parseSectionJson(sections.annotations);
+  if (annotations !== undefined) assembled.annotations = annotations;
+
+  const projects = parseSectionJson(sections.projects);
+  if (projects !== undefined) assembled.projects = projects;
+
+  const glossary = parseSectionJson(sections.glossary);
+  if (glossary !== undefined) assembled.glossary = glossary;
+
+  const timestampNotes = parseSectionJson(sections.timestamp_notes);
+  if (timestampNotes !== undefined) assembled.timestampNotes = timestampNotes;
+
+  const settingsSection = parseSectionJson(sections.settings);
+  if (isRecord(settingsSection)) {
+    if (settingsSection.quota !== undefined) assembled.quota = settingsSection.quota;
+    if (settingsSection.themeMode !== undefined) assembled.themeMode = settingsSection.themeMode;
+    if (settingsSection.dailyReminderEnabled !== undefined) {
+      assembled.dailyReminderEnabled = settingsSection.dailyReminderEnabled;
+    }
+    if (settingsSection.dailyReminderHour !== undefined) {
+      assembled.dailyReminderHour = settingsSection.dailyReminderHour;
+    }
+    if (settingsSection.watchlistAlertsEnabled !== undefined) {
+      assembled.watchlistAlertsEnabled = settingsSection.watchlistAlertsEnabled;
+    }
+  }
+
+  const parsed = persistedSchema.safeParse(assembled);
+  return parsed.success ? parsed.data : emptyPersisted;
+}
+
+function flushDirtySections(getState: () => ResearchStore) {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = undefined;
+  }
+  if (!dirtySections.size) return;
+  const state = getState();
+  const payload: Partial<Record<ResearchSectionKey, string>> = {};
+  for (const section of dirtySections) {
+    payload[section] = serializeSection(state, section);
+  }
+  dirtySections.clear();
+  persistQueue = persistQueue
+    .then(() => writeResearchSections(payload))
+    .catch(() => undefined);
+}
+
+function persist(
+  state: ResearchStore,
+  sections: ResearchSectionKey | readonly ResearchSectionKey[],
+  immediate = false,
+) {
+  const list = Array.isArray(sections) ? sections : [sections];
+  for (const section of list) dirtySections.add(section);
+
   if (!state.ready) {
     mutatedBeforeReady = true;
     return;
   }
-  const payload: Persisted = {
-    readIds: state.readIds,
-    disabledSources: state.disabledSources,
-    customSources: state.customSources,
-    watchlist: state.watchlist,
-    searchHistory: state.searchHistory,
-    savedSearches: state.savedSearches,
-    lastSearch: state.lastSearch,
-    savedVideos: state.savedVideos,
-    annotations: state.annotations,
-    projects: state.projects,
-    glossary: state.glossary,
-    timestampNotes: state.timestampNotes,
-    quota: state.quota,
-    themeMode: state.themeMode,
-    dailyReminderEnabled: state.dailyReminderEnabled,
-    dailyReminderHour: state.dailyReminderHour,
-    watchlistAlertsEnabled: state.watchlistAlertsEnabled,
-  };
-  const serialized = JSON.stringify(payload);
-  persistQueue = persistQueue
-    .then(() => AsyncStorage.setItem(STORAGE_KEY, serialized))
-    .catch(() => undefined);
+  if (immediate) {
+    flushDirtySections(() => useResearch.getState());
+    return;
+  }
+  if (persistTimer) clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    flushDirtySections(() => useResearch.getState());
+  }, PERSIST_DEBOUNCE_MS);
 }
 
 export const useResearch = create<ResearchStore>((set, get) => ({
   ...emptyPersisted,
   ready: false,
+  readIdSet: new Set<string>(),
 
   load() {
     if (get().ready) return Promise.resolve();
     loadJob ??= (async () => {
       try {
-        const json = await AsyncStorage.getItem(STORAGE_KEY);
-        if (json) {
-          const parsed = persistedSchema.parse(JSON.parse(json));
+        let parsed: Persisted | undefined;
+        let migratedFromLegacy = false;
+
+        const sections = await readAllResearchSections();
+        if (Object.keys(sections).length > 0) {
+          parsed = hydrateFromSections(sections);
+        } else {
+          // One-time seamless migration from monolithic AsyncStorage blob to structured SQLite sections
+          const json = await AsyncStorage.getItem(STORAGE_KEY);
+          if (json) {
+            parsed = persistedSchema.parse(JSON.parse(json));
+            migratedFromLegacy = true;
+          }
+        }
+
+        if (parsed) {
           const today = todayKey();
           const quota = parsed.quota.date === today ? parsed.quota : { date: today, used: 0 };
           if (mutatedBeforeReady) {
@@ -295,10 +460,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
             const cur = get();
             const mergedVideoIds = new Set(cur.savedVideos.map((v) => v.id));
             const mergedProjectIds = new Set(cur.projects.map((p) => p.id));
+            const mergedReadIds = mergeUniqueStrings(cur.readIds, parsed.readIds, MAX_READ_IDS);
             set({
               ...parsed,
               quota: { date: today, used: Math.max(quota.used, cur.quota.used) },
-              readIds: mergeUniqueStrings(cur.readIds, parsed.readIds, MAX_READ_IDS),
+              readIds: mergedReadIds,
+              readIdSet: new Set(mergedReadIds),
               watchlist: mergeUniqueStrings(cur.watchlist, parsed.watchlist, 30),
               searchHistory: mergeUniqueStrings(cur.searchHistory, parsed.searchHistory, MAX_HISTORY),
               savedVideos: [
@@ -313,15 +480,24 @@ export const useResearch = create<ResearchStore>((set, get) => ({
               ready: true,
             });
             mutatedBeforeReady = false;
-            persist(get());
+            persist(get(), ALL_SECTIONS, true);
           } else {
-            set({ ...parsed, quota, ready: true });
+            set({ ...parsed, quota, readIdSet: new Set(parsed.readIds), ready: true });
+            if (migratedFromLegacy) {
+              persist(get(), ALL_SECTIONS, true);
+            }
+          }
+
+          if (migratedFromLegacy) {
+            persistQueue = persistQueue
+              .then(() => AsyncStorage.removeItem(STORAGE_KEY))
+              .catch(() => undefined);
           }
         } else {
           set({ ready: true });
           if (mutatedBeforeReady) {
             mutatedBeforeReady = false;
-            persist(get());
+            persist(get(), ALL_SECTIONS, true);
           }
         }
       } catch {
@@ -334,31 +510,30 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   markRead(id) {
-    const current = get().readIds;
-    if (current.includes(id)) return;
-    const next = [id, ...current].slice(0, MAX_READ_IDS);
-    set({ readIds: next });
-    persist(get());
+    if (get().readIdSet.has(id)) return;
+    const next = [id, ...get().readIds].slice(0, MAX_READ_IDS);
+    set({ readIds: next, readIdSet: new Set(next) });
+    persist(get(), 'read_ids');
   },
 
   toggleRead(id) {
     const current = get().readIds;
-    const next = current.includes(id)
+    const next = get().readIdSet.has(id)
       ? current.filter((item) => item !== id)
       : [id, ...current].slice(0, MAX_READ_IDS);
-    set({ readIds: next });
-    persist(get());
+    set({ readIds: next, readIdSet: new Set(next) });
+    persist(get(), 'read_ids');
   },
 
   markAllRead(ids) {
     if (!ids.length) return;
-    const existing = new Set(get().readIds);
+    const existing = get().readIdSet;
     const merged = [...ids.filter((id) => !existing.has(id)), ...get().readIds].slice(
       0,
       MAX_READ_IDS,
     );
-    set({ readIds: merged });
-    persist(get());
+    set({ readIds: merged, readIdSet: new Set(merged) });
+    persist(get(), 'read_ids');
   },
 
   toggleSourceEnabled(desk, name) {
@@ -372,7 +547,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         [desk]: nextDesk,
       },
     });
-    persist(get());
+    persist(get(), 'sources');
   },
 
   addCustomSource(desk, source) {
@@ -385,7 +560,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         [desk]: [...existing, source],
       },
     });
-    persist(get());
+    persist(get(), 'sources', true);
   },
 
   removeCustomSource(desk, name) {
@@ -399,7 +574,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         [desk]: get().disabledSources[desk].filter((item) => item !== name),
       },
     });
-    persist(get());
+    persist(get(), 'sources', true);
   },
 
   getAllSources(desk) {
@@ -419,12 +594,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     const exists = get().watchlist.some((w) => w.toLowerCase() === clean.toLowerCase());
     if (exists) return;
     set({ watchlist: [clean, ...get().watchlist].slice(0, 30) });
-    persist(get());
+    persist(get(), 'watchlist');
   },
 
   removeKeyword(keyword) {
     set({ watchlist: get().watchlist.filter((w) => w !== keyword) });
-    persist(get());
+    persist(get(), 'watchlist');
   },
 
   pushSearchHistory(query) {
@@ -432,17 +607,17 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     if (!clean) return;
     const filtered = get().searchHistory.filter((q) => q.toLowerCase() !== clean.toLowerCase());
     set({ searchHistory: [clean, ...filtered].slice(0, MAX_HISTORY) });
-    persist(get());
+    persist(get(), 'search');
   },
 
   removeSearchHistory(query) {
     set({ searchHistory: get().searchHistory.filter((q) => q !== query) });
-    persist(get());
+    persist(get(), 'search');
   },
 
   clearSearchHistory() {
     set({ searchHistory: [] });
-    persist(get());
+    persist(get(), 'search');
   },
 
   saveSearch(query, options) {
@@ -453,17 +628,17 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     set({
       savedSearches: [{ id, query: clean, options: { ...defaultOptions, ...options } }, ...existing],
     });
-    persist(get());
+    persist(get(), 'search');
   },
 
   removeSavedSearch(id) {
     set({ savedSearches: get().savedSearches.filter((s) => s.id !== id) });
-    persist(get());
+    persist(get(), 'search');
   },
 
   setLastSearch(session) {
     set({ lastSearch: session });
-    persist(get());
+    persist(get(), 'search');
   },
 
   toggleSavedVideo(video) {
@@ -472,7 +647,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       ? get().savedVideos.filter((v) => v.id !== video.id)
       : [video, ...get().savedVideos];
     set({ savedVideos: next });
-    persist(get());
+    persist(get(), 'saved_videos');
   },
 
   setAnnotation(key, patch) {
@@ -487,7 +662,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       next[key] = merged;
     }
     set({ annotations: next });
-    persist(get());
+    persist(get(), 'annotations');
   },
 
   createProject(name, description) {
@@ -502,13 +677,13 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       updatedAt: now,
     };
     set({ projects: [project, ...get().projects] });
-    persist(get());
+    persist(get(), 'projects', true);
     return project;
   },
 
   deleteProject(projectId) {
     set({ projects: get().projects.filter((p) => p.id !== projectId) });
-    persist(get());
+    persist(get(), 'projects', true);
   },
 
   toggleItemInProject(projectId, kind, itemId) {
@@ -523,7 +698,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       };
     });
     set({ projects: next });
-    persist(get());
+    persist(get(), 'projects');
   },
 
   addGlossaryEntry(source, target) {
@@ -539,17 +714,17 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       target: cleanTarget,
     };
     set({ glossary: [entry, ...existing].slice(0, 80) });
-    persist(get());
+    persist(get(), 'glossary');
   },
 
   removeGlossaryEntry(id) {
     set({ glossary: get().glossary.filter((g) => g.id !== id) });
-    persist(get());
+    persist(get(), 'glossary');
   },
 
   resetGlossary() {
     set({ glossary: DEFAULT_GLOSSARY });
-    persist(get());
+    persist(get(), 'glossary');
   },
 
   addTimestampNote(videoId, seconds, text) {
@@ -569,7 +744,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         [videoId]: sorted,
       },
     });
-    persist(get());
+    persist(get(), 'timestamp_notes');
   },
 
   removeTimestampNote(videoId, noteId) {
@@ -579,7 +754,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     if (filtered.length) next[videoId] = filtered;
     else delete next[videoId];
     set({ timestampNotes: next });
-    persist(get());
+    persist(get(), 'timestamp_notes');
   },
 
   recordQuotaUsage(units) {
@@ -587,28 +762,28 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     const current = get().quota;
     const used = (current.date === today ? current.used : 0) + Math.max(0, Math.round(units));
     set({ quota: { date: today, used } });
-    persist(get());
+    persist(get(), 'settings');
   },
 
   setThemeMode(themeMode) {
     set({ themeMode });
-    persist(get());
+    persist(get(), 'settings');
   },
 
   setDailyReminderEnabled(dailyReminderEnabled) {
     set({ dailyReminderEnabled });
-    persist(get());
+    persist(get(), 'settings');
   },
 
   setDailyReminderHour(hour) {
     const clamped = Math.max(0, Math.min(23, Math.trunc(hour)));
     set({ dailyReminderHour: clamped });
-    persist(get());
+    persist(get(), 'settings');
   },
 
   setWatchlistAlertsEnabled(watchlistAlertsEnabled) {
     set({ watchlistAlertsEnabled });
-    persist(get());
+    persist(get(), 'settings');
   },
 
   toggleStoryQuote(storyId, quote) {
@@ -633,7 +808,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       delete nextMap[itemKey];
     }
     set({ annotations: nextMap });
-    persist(get());
+    persist(get(), 'annotations');
   },
 
   exportBackup(savedStories) {
@@ -664,8 +839,10 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   async importBackup(raw, mode = 'merge') {
     const parsed = backupSchema.parse(JSON.parse(raw));
     if (mode === 'replace') {
+      const nextReadIds = parsed.readIds.slice(0, MAX_READ_IDS);
       set({
-        readIds: parsed.readIds.slice(0, MAX_READ_IDS),
+        readIds: nextReadIds,
+        readIdSet: new Set(nextReadIds),
         disabledSources: parsed.disabledSources,
         customSources: parsed.customSources,
         watchlist: parsed.watchlist.slice(0, 30),
@@ -678,7 +855,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         glossary: parsed.glossary.length ? parsed.glossary : DEFAULT_GLOSSARY,
         timestampNotes: parsed.timestampNotes,
       });
-      persist(get());
+      persist(get(), ALL_SECTIONS, true);
       return parsed.savedStories;
     }
     const current = get();
@@ -717,8 +894,10 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       );
     }
 
+    const nextReadIds = mergeUniqueStrings(parsed.readIds, current.readIds, MAX_READ_IDS);
     set({
-      readIds: mergeUniqueStrings(parsed.readIds, current.readIds, MAX_READ_IDS),
+      readIds: nextReadIds,
+      readIdSet: new Set(nextReadIds),
       disabledSources: {
         space: mergeUniqueStrings(parsed.disabledSources.space, current.disabledSources.space),
         youtube: mergeUniqueStrings(parsed.disabledSources.youtube, current.disabledSources.youtube),
@@ -736,7 +915,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       glossary: mergedGlossary,
       timestampNotes: mergedNotes,
     });
-    persist(get());
+    persist(get(), ALL_SECTIONS, true);
     return parsed.savedStories;
   },
 }));

@@ -1,19 +1,25 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchFullArticle } from './article-reader';
-import { getFeedStorageBytes } from './db';
+import {
+  getDbStorageStats,
+  getMetaValue,
+  pruneCachedArticles,
+  pruneCachedTranslations,
+  setMetaValue,
+} from './db';
 import type { Story } from './feed';
 import { useSaved } from './news-store';
 import { useResearch } from './research-store';
 import { translateArticleText, translateStory } from './translation';
 
-const MAINTENANCE_KEY = 'scout:maintenance:last';
+const META_MAINTENANCE_KEY = 'maintenance:last';
+const LEGACY_MAINTENANCE_KEY = 'scout:maintenance:last';
 const MAINTENANCE_INTERVAL_MS = 24 * 60 * 60 * 1000;
 
-const FEED_PREFIX = 'scout:feed:';
-const ARTICLE_PREFIX = 'scout:article:v1:';
-const STORY_FA_PREFIX = 'scout:fa:v1:';
-const VIDEO_FA_PREFIX = 'scout:fa:vid:v1:';
-const ARTICLE_FA_PREFIX = 'scout:fa:art:v1:';
+const LEGACY_ARTICLE_PREFIX = 'scout:article:v1:';
+const LEGACY_STORY_FA_PREFIX = 'scout:fa:v1:';
+const LEGACY_VIDEO_FA_PREFIX = 'scout:fa:vid:v1:';
+const LEGACY_ARTICLE_FA_PREFIX = 'scout:fa:art:v1:';
 
 const MAX_UNPROTECTED_ARTICLES = 80;
 const MAX_ARTICLE_AGE_MS = 21 * 24 * 60 * 60 * 1000;
@@ -56,19 +62,6 @@ export function formatBytes(bytes: number): string {
   return `${(kb / 1024).toFixed(1)} MB`;
 }
 
-async function readChunked(keys: readonly string[]): Promise<[string, string | null][]> {
-  const results: [string, string | null][] = [];
-  const chunkSize = 60;
-  for (let i = 0; i < keys.length; i += chunkSize) {
-    const slice = keys.slice(i, i + chunkSize);
-    const entries = await AsyncStorage.multiGet(slice);
-    for (const entry of entries) {
-      results.push([entry[0], entry[1]]);
-    }
-  }
-  return results;
-}
-
 function getProtectedIds() {
   const savedStories = useSaved.getState().items;
   const { savedVideos, projects } = useResearch.getState();
@@ -83,45 +76,26 @@ function getProtectedIds() {
 
 export async function getStorageReport(): Promise<StorageReport> {
   await Promise.all([useSaved.getState().load(), useResearch.getState().load()]);
-  const allKeys = await AsyncStorage.getAllKeys();
-  const scoutKeys = allKeys.filter((k) => k.startsWith('scout:'));
-  const pairs = await readChunked(scoutKeys);
 
-  let feedBytes = 0;
-  let articleBytes = 0;
-  let articleCount = 0;
-  let translationBytes = 0;
-  let translationCount = 0;
-  let libraryBytes = 0;
+  const [breakdown, metaLast, legacyLast] = await Promise.all([
+    getDbStorageStats(),
+    getMetaValue(META_MAINTENANCE_KEY).catch(() => null),
+    AsyncStorage.getItem(LEGACY_MAINTENANCE_KEY).catch(() => null),
+  ]);
+
   let lastOptimizedAt: number | null = null;
-
-  for (const [k, val] of pairs) {
-    const size = (val?.length ?? 0) * 2;
-    if (k === MAINTENANCE_KEY && val) {
-      const ts = Number(val);
-      if (Number.isFinite(ts) && ts > 0) lastOptimizedAt = ts;
-      continue;
-    }
-    if (k.startsWith(FEED_PREFIX)) {
-      feedBytes += size;
-    } else if (k.startsWith(ARTICLE_PREFIX)) {
-      articleBytes += size;
-      articleCount += 1;
-    } else if (
-      k.startsWith(STORY_FA_PREFIX) ||
-      k.startsWith(VIDEO_FA_PREFIX) ||
-      k.startsWith(ARTICLE_FA_PREFIX)
-    ) {
-      translationBytes += size;
-      translationCount += 1;
-    } else {
-      libraryBytes += size;
-    }
+  const rawTs = metaLast ?? legacyLast;
+  if (rawTs) {
+    const ts = Number(rawTs);
+    if (Number.isFinite(ts) && ts > 0) lastOptimizedAt = ts;
   }
 
-  const sqliteFeedBytes = await getFeedStorageBytes();
-  feedBytes += sqliteFeedBytes;
-  const totalBytes = feedBytes + articleBytes + translationBytes + libraryBytes;
+  const totalBytes =
+    breakdown.feedBytes +
+    breakdown.articleBytes +
+    breakdown.translationBytes +
+    breakdown.libraryBytes;
+
   const health: StorageReport['health'] =
     totalBytes > 10 * 1024 * 1024
       ? 'heavy'
@@ -131,12 +105,12 @@ export async function getStorageReport(): Promise<StorageReport> {
 
   return {
     totalBytes,
-    feedBytes,
-    articleBytes,
-    articleCount,
-    translationBytes,
-    translationCount,
-    libraryBytes,
+    feedBytes: breakdown.feedBytes,
+    articleBytes: breakdown.articleBytes,
+    articleCount: breakdown.articleCount,
+    translationBytes: breakdown.translationBytes,
+    translationCount: breakdown.translationCount,
+    libraryBytes: breakdown.libraryBytes,
     savedStoriesCount: useSaved.getState().items.length,
     savedVideosCount: useResearch.getState().savedVideos.length,
     projectsCount: useResearch.getState().projects.length,
@@ -153,7 +127,9 @@ export async function runStorageMaintenance(options?: {
   const aggressive = options?.aggressive ?? false;
 
   if (!force) {
-    const rawLast = await AsyncStorage.getItem(MAINTENANCE_KEY).catch(() => null);
+    const rawLast =
+      (await getMetaValue(META_MAINTENANCE_KEY).catch(() => null)) ??
+      (await AsyncStorage.getItem(LEGACY_MAINTENANCE_KEY).catch(() => null));
     const last = rawLast ? Number(rawLast) : 0;
     if (Number.isFinite(last) && Date.now() - last < MAINTENANCE_INTERVAL_MS) {
       return { removedKeys: 0, freedBytes: 0 };
@@ -169,78 +145,81 @@ export async function runStorageMaintenance(options?: {
     research.setLastSearch(null);
   }
 
-  const allKeys = await AsyncStorage.getAllKeys();
-  const articleKeys = allKeys.filter((k) => k.startsWith(ARTICLE_PREFIX));
-  const storyFaKeys = allKeys.filter((k) => k.startsWith(STORY_FA_PREFIX));
-  const videoFaKeys = allKeys.filter((k) => k.startsWith(VIDEO_FA_PREFIX));
-  const articleFaKeys = allKeys.filter((k) => k.startsWith(ARTICLE_FA_PREFIX));
+  // 1. Prune SQLite caches using indexed SQL queries
+  const [articlesPruned, storyFaPruned, videoFaPruned, articleFaPruned] = await Promise.all([
+    pruneCachedArticles(storyIds, {
+      maxUnprotected: MAX_UNPROTECTED_ARTICLES,
+      maxAgeMs: MAX_ARTICLE_AGE_MS,
+      aggressive,
+    }),
+    pruneCachedTranslations('story', storyIds, {
+      maxUnprotected: MAX_UNPROTECTED_STORY_FA,
+      aggressive,
+    }),
+    pruneCachedTranslations('video', videoIds, {
+      maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
+      aggressive,
+    }),
+    pruneCachedTranslations('article', storyIds, {
+      maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
+      aggressive,
+    }),
+  ]);
 
-  const toRemove: string[] = [];
-  let freedBytes = 0;
+  let removedKeys =
+    articlesPruned.removedCount +
+    storyFaPruned.removedCount +
+    videoFaPruned.removedCount +
+    articleFaPruned.removedCount;
+  let freedBytes =
+    articlesPruned.freedBytes +
+    storyFaPruned.freedBytes +
+    videoFaPruned.freedBytes +
+    articleFaPruned.freedBytes;
 
-  // 1. Prune unprotected articles (by age & cap, or all non-protected if aggressive)
-  const unprotectedArticles = articleKeys.filter((k) => !storyIds.has(k.slice(ARTICLE_PREFIX.length)));
-  if (unprotectedArticles.length > 0) {
-    const pairs = await readChunked(unprotectedArticles);
-    if (aggressive) {
-      for (const [k, val] of pairs) {
-        toRemove.push(k);
-        freedBytes += (val?.length ?? 0) * 2;
-      }
-    } else {
-      const now = Date.now();
-      const parsed = pairs.map(([k, val]) => {
-        let fetchedAt = 0;
-        if (val) {
-          try {
-            const raw: unknown = JSON.parse(val);
-            if (raw && typeof raw === 'object' && 'fetchedAt' in raw) {
-              const candidate = raw.fetchedAt;
-              if (typeof candidate === 'number') fetchedAt = candidate;
-            }
-          } catch {
-            fetchedAt = 0;
-          }
+  // 2. Sweep any leftover legacy AsyncStorage article/translation cache keys from v1
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const legacyToRemove: string[] = [];
+    for (const k of allKeys) {
+      if (k.startsWith(LEGACY_ARTICLE_PREFIX)) {
+        if (aggressive || !storyIds.has(k.slice(LEGACY_ARTICLE_PREFIX.length))) {
+          legacyToRemove.push(k);
         }
-        return { key: k, size: (val?.length ?? 0) * 2, fetchedAt };
-      });
-      parsed.sort((a, b) => b.fetchedAt - a.fetchedAt);
-      for (let i = 0; i < parsed.length; i++) {
-        const item = parsed[i];
-        if (i >= MAX_UNPROTECTED_ARTICLES || (item.fetchedAt > 0 && now - item.fetchedAt > MAX_ARTICLE_AGE_MS)) {
-          toRemove.push(item.key);
-          freedBytes += item.size;
+      } else if (k.startsWith(LEGACY_STORY_FA_PREFIX)) {
+        if (aggressive || !storyIds.has(k.slice(LEGACY_STORY_FA_PREFIX.length))) {
+          legacyToRemove.push(k);
+        }
+      } else if (k.startsWith(LEGACY_VIDEO_FA_PREFIX)) {
+        if (aggressive || !videoIds.has(k.slice(LEGACY_VIDEO_FA_PREFIX.length))) {
+          legacyToRemove.push(k);
+        }
+      } else if (k.startsWith(LEGACY_ARTICLE_FA_PREFIX)) {
+        if (aggressive || !storyIds.has(k.slice(LEGACY_ARTICLE_FA_PREFIX.length))) {
+          legacyToRemove.push(k);
         }
       }
     }
+
+    if (legacyToRemove.length > 0) {
+      const chunkSize = 80;
+      for (let i = 0; i < legacyToRemove.length; i += chunkSize) {
+        const chunk = legacyToRemove.slice(i, i + chunkSize);
+        const entries = await AsyncStorage.multiGet(chunk);
+        for (const [, val] of entries) {
+          freedBytes += (val?.length ?? 0) * 2;
+        }
+        await AsyncStorage.multiRemove(chunk).catch(() => undefined);
+      }
+      removedKeys += legacyToRemove.length;
+    }
+  } catch {
+    // Legacy sweep is best-effort
   }
 
-  // 2. Prune unprotected translation caches
-  const prunePrefix = async (keys: string[], prefix: string, protectedSet: Set<string>, limit: number) => {
-    const unprotected = keys.filter((k) => !protectedSet.has(k.slice(prefix.length)));
-    if (!unprotected.length) return;
-    const excess = aggressive ? unprotected : unprotected.slice(limit);
-    if (!excess.length) return;
-    const pairs = await readChunked(excess);
-    for (const [k, val] of pairs) {
-      toRemove.push(k);
-      freedBytes += (val?.length ?? 0) * 2;
-    }
-  };
-
-  await prunePrefix(storyFaKeys, STORY_FA_PREFIX, storyIds, MAX_UNPROTECTED_STORY_FA);
-  await prunePrefix(videoFaKeys, VIDEO_FA_PREFIX, videoIds, MAX_UNPROTECTED_VIDEO_FA);
-  await prunePrefix(articleFaKeys, ARTICLE_FA_PREFIX, storyIds, MAX_UNPROTECTED_ARTICLE_FA);
-
-  if (toRemove.length > 0) {
-    const chunkSize = 80;
-    for (let i = 0; i < toRemove.length; i += chunkSize) {
-      await AsyncStorage.multiRemove(toRemove.slice(i, i + chunkSize)).catch(() => undefined);
-    }
-  }
-
-  await AsyncStorage.setItem(MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
-  return { removedKeys: toRemove.length, freedBytes };
+  await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
+  await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
+  return { removedKeys, freedBytes };
 }
 
 export async function downloadProjectOfflinePack(

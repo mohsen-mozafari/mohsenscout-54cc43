@@ -84,9 +84,9 @@ export const NewsCard = memo(function NewsCard({
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [error, setError] = useState('');
 
-  const saved = useSaved((state) => state.items.some((item) => item.id === story.id));
+  const saved = useSaved((state) => state.idSet.has(story.id));
   const store = useSaved((state) => state.toggle);
-  const isRead = useResearch((state) => state.readIds.includes(story.id));
+  const isRead = useResearch((state) => state.readIdSet.has(story.id));
   const markRead = useResearch((state) => state.markRead);
   const toggleRead = useResearch((state) => state.toggleRead);
   const watchlist = useResearch((state) => state.watchlist);

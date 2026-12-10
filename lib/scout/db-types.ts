@@ -1,0 +1,76 @@
+import type { Desk } from './sources';
+
+export type StoredSnapshotRow = {
+  desk: Desk;
+  source: string;
+  payload: string;
+  updated: number | null;
+  latencyMs: number | null;
+  problem: string | null;
+  resolvedUrl: string | null;
+};
+
+export type CrashLogEntry = {
+  id: string;
+  level: 'error' | 'warn';
+  category: 'crash' | 'feed' | 'image' | 'storage' | 'runtime';
+  message: string;
+  detail?: string;
+  createdAt: number;
+};
+
+export type ResearchSectionKey =
+  | 'read_ids'
+  | 'sources'
+  | 'watchlist'
+  | 'search'
+  | 'saved_videos'
+  | 'annotations'
+  | 'projects'
+  | 'glossary'
+  | 'timestamp_notes'
+  | 'settings';
+
+export type CachedArticleRow = {
+  storyId: string;
+  title: string;
+  paragraphsJson: string;
+  url: string;
+  fetchedAt: number;
+};
+
+export type TranslationKind = 'story' | 'video' | 'article';
+
+export type CachedTranslationRow = {
+  kind: TranslationKind;
+  itemId: string;
+  fingerprint: string;
+  payloadJson: string;
+  updatedAt: number;
+};
+
+export type DbStorageStats = {
+  feedBytes: number;
+  articleBytes: number;
+  articleCount: number;
+  translationBytes: number;
+  translationCount: number;
+  libraryBytes: number;
+};
+
+export type DbPruneResult = {
+  removedCount: number;
+  freedBytes: number;
+};
+
+export type SavedStoryEntry = {
+  id: string;
+  storyJson: string;
+  savedAt: number;
+};
+
+export const DB_SCHEMA_VERSION = 2;
+
+export function utf16ByteSize(value: string): number {
+  return value.length * 2;
+}

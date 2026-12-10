@@ -94,7 +94,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
       <View style={styles.engineRow}>
         <Text style={styles.engineLabel}>Local DB Engine</Text>
         <Text style={styles.engineValue}>
-          {storageEngine === 'sqlite' ? 'SQLite (On-Device)' : 'AsyncStorage (Web)'}
+          {storageEngine === 'sqlite' ? 'SQLite v2 WAL (On-Device)' : 'AsyncStorage v2 (Web)'}
         </Text>
       </View>
 

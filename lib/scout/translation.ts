@@ -3,6 +3,14 @@ import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { z } from 'zod';
+import {
+  clearCachedTranslations,
+  getMetaValue,
+  readCachedTranslation,
+  setMetaValue,
+  writeCachedTranslation,
+  type TranslationKind,
+} from './db';
 import { storySchema, type Story } from './feed';
 import { translatePartsOnline } from './online-translate';
 import {
@@ -34,6 +42,11 @@ export type TranslatedVideo = {
   description: string;
   engine?: TranslationEngine;
 };
+export type TranslatedArticle = {
+  title: string;
+  paragraphs: string[];
+  engine?: TranslationEngine;
+};
 export type ModelStatus =
   | 'Checking'
   | 'Not Downloaded'
@@ -46,10 +59,29 @@ const unavailable = 'On-device offline pack requires the installed Android app. 
 const message = (error: unknown) =>
   error instanceof Error ? error.message : 'Translation could not finish.';
 
-const prefix = 'scout:fa:v1:';
-const videoPrefix = 'scout:fa:vid:v1:';
-const articlePrefix = 'scout:fa:art:v1:';
-const modeKey = 'scout:translation:mode:v1';
+const LEGACY_STORY_PREFIX = 'scout:fa:v1:';
+const LEGACY_VIDEO_PREFIX = 'scout:fa:vid:v1:';
+const LEGACY_ARTICLE_PREFIX = 'scout:fa:art:v1:';
+const LEGACY_MODE_KEY = 'scout:translation:mode:v1';
+const META_MODE_KEY = 'translation:mode';
+
+const MEMORY_CACHE_LIMIT = 120;
+
+const storyTranslationSchema = storySchema
+  .pick({ title: true, summary: true, body: true })
+  .extend({ engine: z.enum(['offline', 'online']).optional() });
+
+const videoTranslationSchema = z.object({
+  title: z.string(),
+  description: z.string(),
+  engine: z.enum(['offline', 'online']).optional(),
+});
+
+const articleTranslationSchema = z.object({
+  title: z.string(),
+  paragraphs: z.array(z.string()),
+  engine: z.enum(['offline', 'online']).optional(),
+});
 
 const glossarySignature = () =>
   useResearch
@@ -57,9 +89,42 @@ const glossarySignature = () =>
     .glossary.map((g) => `${g.source}=${g.target}`)
     .join('|');
 
-const cacheKey = (s: Story) => `${prefix}${s.id}`;
-const fingerprint = (s: Story) => JSON.stringify([s.title, s.summary, s.body, glossarySignature()]);
-const inFlight = new Map<string, Promise<Translated>>();
+const storyFingerprint = (s: Story) =>
+  JSON.stringify([s.title, s.summary, s.body, glossarySignature()]);
+
+const videoFingerprint = (v: Video) =>
+  JSON.stringify([v.title, v.description, glossarySignature()]);
+
+type MemoryEntry = { fingerprint: string; payload: unknown };
+const memoryCache = new Map<string, MemoryEntry>();
+
+function memoryKey(kind: TranslationKind, itemId: string) {
+  return `${kind}:${itemId}`;
+}
+
+function getFromMemory(kind: TranslationKind, itemId: string, fp: string): unknown {
+  const key = memoryKey(kind, itemId);
+  const hit = memoryCache.get(key);
+  if (!hit || hit.fingerprint !== fp) return undefined;
+  // Refresh LRU recency
+  memoryCache.delete(key);
+  memoryCache.set(key, hit);
+  return hit.payload;
+}
+
+function putInMemory(kind: TranslationKind, itemId: string, fp: string, payload: unknown) {
+  const key = memoryKey(kind, itemId);
+  if (memoryCache.has(key)) memoryCache.delete(key);
+  memoryCache.set(key, { fingerprint: fp, payload });
+  if (memoryCache.size > MEMORY_CACHE_LIMIT) {
+    const oldest = memoryCache.keys().next().value;
+    if (oldest) memoryCache.delete(oldest);
+  }
+}
+
+const inFlightStory = new Map<string, Promise<Translated>>();
+const inFlightVideo = new Map<string, Promise<TranslatedVideo>>();
+const inFlightArticle = new Map<string, Promise<TranslatedArticle>>();
 let operationQueue = Promise.resolve();
 
 function queueOperation<T>(operation: () => Promise<T>) {
@@ -86,16 +151,26 @@ export const useModel = create<{
   problem: bridge ? '' : unavailable,
   async setMode(mode) {
     set({ mode, problem: '' });
-    await AsyncStorage.setItem(modeKey, mode).catch(() => undefined);
+    await setMetaValue(META_MODE_KEY, mode).catch(() => undefined);
   },
   check() {
-    void AsyncStorage.getItem(modeKey)
-      .then((saved) => {
+    void (async () => {
+      try {
+        let saved = await getMetaValue(META_MODE_KEY);
+        if (!saved) {
+          saved = await AsyncStorage.getItem(LEGACY_MODE_KEY);
+          if (saved === 'auto' || saved === 'offline' || saved === 'online') {
+            await setMetaValue(META_MODE_KEY, saved).catch(() => undefined);
+            await AsyncStorage.removeItem(LEGACY_MODE_KEY).catch(() => undefined);
+          }
+        }
         if (saved === 'auto' || saved === 'offline' || saved === 'online') {
           set({ mode: saved });
         }
-      })
-      .catch(() => undefined);
+      } catch {
+        // Ignore mode read errors
+      }
+    })();
 
     if (modelJob) return modelJob;
     if (!bridge) return Promise.resolve();
@@ -177,26 +252,50 @@ async function runTranslationWithGlossary(
 }
 
 export async function cachedTranslation(story: Story): Promise<Translated | undefined> {
-  const json = await AsyncStorage.getItem(cacheKey(story));
-  if (!json) return undefined;
-  const record = z.object({
-    content: z.string(),
-    translation: storySchema.pick({ title: true, summary: true, body: true }).extend({
-      engine: z.enum(['offline', 'online']).optional(),
-    }),
-  });
+  const fp = storyFingerprint(story);
+  const mem = getFromMemory('story', story.id, fp);
+  if (mem) {
+    const parsed = storyTranslationSchema.safeParse(mem);
+    if (parsed.success) return parsed.data;
+  }
+
   try {
-    const saved = record.parse(JSON.parse(json));
-    return saved.content === fingerprint(story) ? saved.translation : undefined;
+    const row = await readCachedTranslation('story', story.id);
+    if (row && row.fingerprint === fp) {
+      const parsed = storyTranslationSchema.parse(JSON.parse(row.payloadJson));
+      putInMemory('story', story.id, fp, parsed);
+      return parsed;
+    }
+
+    // Lazy migration from legacy AsyncStorage key
+    const legacyKey = `${LEGACY_STORY_PREFIX}${story.id}`;
+    const json = await AsyncStorage.getItem(legacyKey);
+    if (!json) return undefined;
+    const legacyRecord = z.object({
+      content: z.string(),
+      translation: storyTranslationSchema,
+    });
+    const saved = legacyRecord.parse(JSON.parse(json));
+    if (saved.content !== fp) return undefined;
+    putInMemory('story', story.id, fp, saved.translation);
+    await writeCachedTranslation({
+      kind: 'story',
+      itemId: story.id,
+      fingerprint: fp,
+      payloadJson: JSON.stringify(saved.translation),
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
+    await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    return saved.translation;
   } catch {
     return undefined;
   }
 }
 
 export function translateStory(story: Story): Promise<Translated> {
-  const content = fingerprint(story);
+  const content = storyFingerprint(story);
   const jobKey = `${story.id}\n${content}`;
-  const existing = inFlight.get(jobKey);
+  const existing = inFlightStory.get(jobKey);
   if (existing) return existing;
 
   const job = queueOperation(async () => {
@@ -204,39 +303,69 @@ export function translateStory(story: Story): Promise<Translated> {
     if (cached) return cached;
 
     const translation = await runTranslationWithGlossary(story);
-    await AsyncStorage.setItem(cacheKey(story), JSON.stringify({ content, translation })).catch(
-      () => undefined,
-    );
+    putInMemory('story', story.id, content, translation);
+    await writeCachedTranslation({
+      kind: 'story',
+      itemId: story.id,
+      fingerprint: content,
+      payloadJson: JSON.stringify(translation),
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
     return translation;
-  }).finally(() => inFlight.delete(jobKey));
+  }).finally(() => inFlightStory.delete(jobKey));
 
-  inFlight.set(jobKey, job);
+  inFlightStory.set(jobKey, job);
   return job;
 }
 
 export async function cachedVideoTranslation(video: Video): Promise<TranslatedVideo | undefined> {
-  const json = await AsyncStorage.getItem(`${videoPrefix}${video.id}`);
-  if (!json) return undefined;
-  const schema = z.object({
-    content: z.string(),
-    translation: z.object({
-      title: z.string(),
-      description: z.string(),
-      engine: z.enum(['offline', 'online']).optional(),
-    }),
-  });
-  const content = JSON.stringify([video.title, video.description, glossarySignature()]);
+  const fp = videoFingerprint(video);
+  const mem = getFromMemory('video', video.id, fp);
+  if (mem) {
+    const parsed = videoTranslationSchema.safeParse(mem);
+    if (parsed.success) return parsed.data;
+  }
+
   try {
-    const saved = schema.parse(JSON.parse(json));
-    return saved.content === content ? saved.translation : undefined;
+    const row = await readCachedTranslation('video', video.id);
+    if (row && row.fingerprint === fp) {
+      const parsed = videoTranslationSchema.parse(JSON.parse(row.payloadJson));
+      putInMemory('video', video.id, fp, parsed);
+      return parsed;
+    }
+
+    // Lazy migration from legacy AsyncStorage key
+    const legacyKey = `${LEGACY_VIDEO_PREFIX}${video.id}`;
+    const json = await AsyncStorage.getItem(legacyKey);
+    if (!json) return undefined;
+    const legacySchema = z.object({
+      content: z.string(),
+      translation: videoTranslationSchema,
+    });
+    const saved = legacySchema.parse(JSON.parse(json));
+    if (saved.content !== fp) return undefined;
+    putInMemory('video', video.id, fp, saved.translation);
+    await writeCachedTranslation({
+      kind: 'video',
+      itemId: video.id,
+      fingerprint: fp,
+      payloadJson: JSON.stringify(saved.translation),
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
+    await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    return saved.translation;
   } catch {
     return undefined;
   }
 }
 
 export function translateVideo(video: Video): Promise<TranslatedVideo> {
-  const content = JSON.stringify([video.title, video.description, glossarySignature()]);
-  return queueOperation(async () => {
+  const content = videoFingerprint(video);
+  const jobKey = `${video.id}\n${content}`;
+  const existing = inFlightVideo.get(jobKey);
+  if (existing) return existing;
+
+  const job = queueOperation(async () => {
     const cached = await cachedVideoTranslation(video).catch(() => undefined);
     if (cached) return cached;
 
@@ -250,25 +379,51 @@ export function translateVideo(video: Video): Promise<TranslatedVideo> {
       description: out.summary,
       engine: out.engine,
     };
-    await AsyncStorage.setItem(
-      `${videoPrefix}${video.id}`,
-      JSON.stringify({ content, translation }),
-    ).catch(() => undefined);
+    putInMemory('video', video.id, content, translation);
+    await writeCachedTranslation({
+      kind: 'video',
+      itemId: video.id,
+      fingerprint: content,
+      payloadJson: JSON.stringify(translation),
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
     return translation;
-  });
+  }).finally(() => inFlightVideo.delete(jobKey));
+
+  inFlightVideo.set(jobKey, job);
+  return job;
 }
 
 export function translateArticleText(
   storyId: string,
   title: string,
   paragraphs: string[],
-): Promise<{ title: string; paragraphs: string[]; engine?: TranslationEngine }> {
+): Promise<TranslatedArticle> {
   const body = paragraphs.join('\n\n');
   const content = JSON.stringify([title, body, glossarySignature()]);
-  return queueOperation(async () => {
-    const raw = await AsyncStorage.getItem(`${articlePrefix}${storyId}`).catch(() => null);
-    if (raw) {
-      try {
+  const jobKey = `${storyId}\n${content}`;
+  const existing = inFlightArticle.get(jobKey);
+  if (existing) return existing;
+
+  const job = queueOperation(async () => {
+    const mem = getFromMemory('article', storyId, content);
+    if (mem) {
+      const parsed = articleTranslationSchema.safeParse(mem);
+      if (parsed.success) return parsed.data;
+    }
+
+    try {
+      const row = await readCachedTranslation('article', storyId);
+      if (row && row.fingerprint === content) {
+        const parsed = articleTranslationSchema.parse(JSON.parse(row.payloadJson));
+        putInMemory('article', storyId, content, parsed);
+        return parsed;
+      }
+
+      // Lazy migration from legacy AsyncStorage key
+      const legacyKey = `${LEGACY_ARTICLE_PREFIX}${storyId}`;
+      const raw = await AsyncStorage.getItem(legacyKey).catch(() => null);
+      if (raw) {
         const parsed = z
           .object({
             content: z.string(),
@@ -278,11 +433,25 @@ export function translateArticleText(
           })
           .parse(JSON.parse(raw));
         if (parsed.content === content) {
-          return { title: parsed.title, paragraphs: parsed.paragraphs, engine: parsed.engine };
+          const migrated: TranslatedArticle = {
+            title: parsed.title,
+            paragraphs: parsed.paragraphs,
+            engine: parsed.engine,
+          };
+          putInMemory('article', storyId, content, migrated);
+          await writeCachedTranslation({
+            kind: 'article',
+            itemId: storyId,
+            fingerprint: content,
+            payloadJson: JSON.stringify(migrated),
+            updatedAt: Date.now(),
+          }).catch(() => undefined);
+          await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+          return migrated;
         }
-      } catch {
-        // Ignore corrupt cache
       }
+    } catch {
+      // Ignore corrupt cache
     }
 
     const out = await runTranslationWithGlossary({ title, summary: '', body });
@@ -290,26 +459,40 @@ export function translateArticleText(
       .split(/\n{2,}/)
       .map((p) => p.trim())
       .filter(Boolean);
-    const result = {
+    const result: TranslatedArticle = {
       title: out.title,
       paragraphs: translatedParagraphs.length ? translatedParagraphs : [out.body],
       engine: out.engine,
     };
-    await AsyncStorage.setItem(
-      `${articlePrefix}${storyId}`,
-      JSON.stringify({ content, ...result }),
-    ).catch(() => undefined);
+    putInMemory('article', storyId, content, result);
+    await writeCachedTranslation({
+      kind: 'article',
+      itemId: storyId,
+      fingerprint: content,
+      payloadJson: JSON.stringify(result),
+      updatedAt: Date.now(),
+    }).catch(() => undefined);
     return result;
-  });
+  }).finally(() => inFlightArticle.delete(jobKey));
+
+  inFlightArticle.set(jobKey, job);
+  return job;
 }
 
 export function clearTranslationCache(saved: Story[]) {
   return queueOperation(async () => {
-    const keep = new Set(saved.map(cacheKey));
+    const keepIds = new Set(saved.map((s) => s.id));
+    memoryCache.clear();
+    await clearCachedTranslations(keepIds).catch(() => undefined);
+
+    // Also sweep any leftover legacy AsyncStorage translation keys
+    const keepLegacy = new Set(saved.map((s) => `${LEGACY_STORY_PREFIX}${s.id}`));
     const remove = (await AsyncStorage.getAllKeys()).filter(
       (key) =>
-        (key.startsWith(prefix) || key.startsWith(videoPrefix) || key.startsWith(articlePrefix)) &&
-        !keep.has(key),
+        (key.startsWith(LEGACY_STORY_PREFIX) ||
+          key.startsWith(LEGACY_VIDEO_PREFIX) ||
+          key.startsWith(LEGACY_ARTICLE_PREFIX)) &&
+        !keepLegacy.has(key),
     );
     if (remove.length) await AsyncStorage.multiRemove(remove);
   });

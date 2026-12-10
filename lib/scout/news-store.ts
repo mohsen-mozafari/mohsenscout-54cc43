@@ -1,7 +1,18 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { recordDiagnostic } from './crash-log';
-import { clearDeskSnapshots, readDeskSnapshots, writeDeskSnapshots, type StoredSnapshotRow } from './db';
+import {
+  clearDeskSnapshots,
+  deleteSavedStory,
+  getMetaValue,
+  readDeskSnapshots,
+  readSavedStories,
+  replaceSavedStories,
+  setMetaValue,
+  upsertSavedStory,
+  writeDeskSnapshots,
+  type StoredSnapshotRow,
+} from './db';
 import type { Story } from './feed';
 import { retainDeskCache, type Snapshot } from './feed-cache';
 import { fetchAndParseFeed, feedProblem } from './network';
@@ -331,7 +342,7 @@ export const useNews = create<NewsStore>((set, get) => ({
       if (flushTimer) return;
       flushTimer = setTimeout(() => {
         if (dirty) flush(false);
-      }, 320);
+      }, 450);
     };
 
     const nextIndex = { value: 0 };
@@ -475,6 +486,7 @@ export const useNews = create<NewsStore>((set, get) => ({
 
 type SavedStore = {
   items: Story[];
+  idSet: ReadonlySet<string>;
   ready: boolean;
   error: string;
   load: () => Promise<void>;
@@ -484,58 +496,112 @@ type SavedStore = {
   replace: (next: Story[]) => Promise<void>;
 };
 
+const SAVED_MIGRATION_META_KEY = 'migrated:saved_stories';
+let savedLoadJob: Promise<void> | undefined;
+
+function toSavedEntries(items: Story[]) {
+  const base = Date.now();
+  return items.map((story, idx) => ({
+    id: story.id,
+    storyJson: JSON.stringify(story),
+    // Preserve newest-first ordering in ORDER BY saved_at DESC
+    savedAt: base - idx,
+  }));
+}
+
 export const useSaved = create<SavedStore>((set, get) => ({
   items: [],
+  idSet: new Set<string>(),
   ready: false,
   error: '',
 
-  async load() {
-    if (get().ready) return;
-    try {
-      const raw = await AsyncStorage.getItem(SAVED_KEY);
-      if (raw) {
-        const parsed: unknown = JSON.parse(raw);
-        if (Array.isArray(parsed)) {
-          set({ items: parsed.filter(isStory), ready: true, error: '' });
+  load() {
+    if (get().ready) return Promise.resolve();
+    savedLoadJob ??= (async () => {
+      try {
+        const rows = await readSavedStories();
+        if (rows.length > 0) {
+          const parsed: Story[] = [];
+          for (const raw of rows) {
+            try {
+              const candidate: unknown = JSON.parse(raw);
+              if (isStory(candidate)) parsed.push(candidate);
+            } catch {
+              // Skip malformed row
+            }
+          }
+          set({ items: parsed, idSet: new Set(parsed.map((s) => s.id)), ready: true, error: '' });
           return;
         }
+
+        // One-time seamless migration from legacy AsyncStorage array
+        const migrated = await getMetaValue(SAVED_MIGRATION_META_KEY);
+        if (migrated !== '1') {
+          const raw = await AsyncStorage.getItem(SAVED_KEY);
+          if (raw) {
+            const parsed: unknown = JSON.parse(raw);
+            if (Array.isArray(parsed)) {
+              const valid = parsed.filter(isStory);
+              set({ items: valid, idSet: new Set(valid.map((s) => s.id)), ready: true, error: '' });
+              if (valid.length > 0) {
+                await replaceSavedStories(toSavedEntries(valid));
+              }
+              await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
+              await AsyncStorage.removeItem(SAVED_KEY).catch(() => undefined);
+              return;
+            }
+          }
+          await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
+        }
+        set({ ready: true, error: '' });
+      } catch {
+        set({ ready: true, error: 'Could not read saved stories.' });
       }
-      set({ ready: true, error: '' });
-    } catch {
-      set({ ready: true, error: 'Could not read saved stories.' });
-    }
+    })().finally(() => {
+      savedLoadJob = undefined;
+    });
+    return savedLoadJob;
   },
 
   async toggle(story) {
     const previous = get().items;
-    const exists = previous.some((s) => s.id === story.id);
+    const previousSet = get().idSet;
+    const exists = previousSet.has(story.id);
     const next = exists ? previous.filter((s) => s.id !== story.id) : [story, ...previous];
-    set({ items: next });
+    const nextSet = new Set(previousSet);
+    if (exists) nextSet.delete(story.id);
+    else nextSet.add(story.id);
+
+    set({ items: next, idSet: nextSet });
     try {
-      await AsyncStorage.setItem(SAVED_KEY, JSON.stringify(next));
+      if (exists) {
+        await deleteSavedStory(story.id);
+      } else {
+        await upsertSavedStory(story.id, JSON.stringify(story), Date.now());
+      }
     } catch (error) {
-      set({ items: previous });
+      set({ items: previous, idSet: previousSet });
       throw error;
     }
   },
 
   has(id) {
-    return get().items.some((s) => s.id === id);
+    return get().idSet.has(id);
   },
 
   async merge(incoming) {
     if (!incoming.length) return;
     const existing = get().items;
-    const seen = new Set(existing.map((s) => s.id));
+    const seen = get().idSet;
     const added = incoming.filter((s) => !seen.has(s.id));
     if (!added.length) return;
     const next = [...added, ...existing];
-    set({ items: next });
-    await AsyncStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    set({ items: next, idSet: new Set(next.map((s) => s.id)) });
+    await replaceSavedStories(toSavedEntries(next));
   },
 
   async replace(next) {
-    set({ items: next });
-    await AsyncStorage.setItem(SAVED_KEY, JSON.stringify(next));
+    set({ items: next, idSet: new Set(next.map((s) => s.id)) });
+    await replaceSavedStories(toSavedEntries(next));
   },
 }));

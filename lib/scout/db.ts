@@ -1,30 +1,79 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { Desk } from './sources';
+import {
+  DB_SCHEMA_VERSION,
+  utf16ByteSize,
+  type CachedArticleRow,
+  type CachedTranslationRow,
+  type CrashLogEntry,
+  type DbPruneResult,
+  type DbStorageStats,
+  type ResearchSectionKey,
+  type SavedStoryEntry,
+  type StoredSnapshotRow,
+  type TranslationKind,
+} from './db-types';
 
-export type StoredSnapshotRow = {
-  desk: Desk;
-  source: string;
-  payload: string;
-  updated: number | null;
-  latencyMs: number | null;
-  problem: string | null;
-  resolvedUrl: string | null;
-};
-
-export type CrashLogEntry = {
-  id: string;
-  level: 'error' | 'warn';
-  category: 'crash' | 'feed' | 'image' | 'storage' | 'runtime';
-  message: string;
-  detail?: string;
-  createdAt: number;
-};
+export type {
+  CachedArticleRow,
+  CachedTranslationRow,
+  CrashLogEntry,
+  DbPruneResult,
+  DbStorageStats,
+  ResearchSectionKey,
+  SavedStoryEntry,
+  StoredSnapshotRow,
+  TranslationKind,
+} from './db-types';
 
 const FEED_ROWS_KEY = (desk: Desk) => `scout:db:feed:${desk}`;
+const SAVED_ROWS_KEY = 'scout:db:saved_stories';
+const RESEARCH_SECTION_KEY = (section: ResearchSectionKey) => `scout:db:research:${section}`;
+const ARTICLE_ROW_KEY = (storyId: string) => `scout:db:article:${storyId}`;
+const ARTICLE_PREFIX = 'scout:db:article:';
+const TRANSLATION_ROW_KEY = (kind: TranslationKind, itemId: string) =>
+  `scout:db:tr:${kind}:${itemId}`;
+const TRANSLATION_KIND_PREFIX = (kind: TranslationKind) => `scout:db:tr:${kind}:`;
+const TRANSLATION_ANY_PREFIX = 'scout:db:tr:';
+const RESEARCH_ANY_PREFIX = 'scout:db:research:';
+const META_KEY = (key: string) => `scout:db:meta:${key}`;
 const CRASH_LOGS_KEY = 'scout:db:crash_logs';
 const MAX_CRASH_LOGS = 50;
 
+const ALL_RESEARCH_SECTIONS: readonly ResearchSectionKey[] = [
+  'read_ids',
+  'sources',
+  'watchlist',
+  'search',
+  'saved_videos',
+  'annotations',
+  'projects',
+  'glossary',
+  'timestamp_notes',
+  'settings',
+];
+
 export const storageEngine: 'sqlite' | 'async-storage' = 'async-storage';
+export const schemaVersion = DB_SCHEMA_VERSION;
+
+// Serialize read-modify-write operations per logical namespace so concurrent updates never race.
+const writeQueues = new Map<string, Promise<unknown>>();
+
+function enqueueWrite<T>(namespace: string, task: () => Promise<T>): Promise<T> {
+  const prev = writeQueues.get(namespace) ?? Promise.resolve();
+  const next = prev.then(task, task);
+  const cleanup = next.then(
+    () => undefined,
+    () => undefined,
+  );
+  writeQueues.set(namespace, cleanup);
+  void cleanup.finally(() => {
+    if (writeQueues.get(namespace) === cleanup) {
+      writeQueues.delete(namespace);
+    }
+  });
+  return next;
+}
 
 function isStoredSnapshotRow(value: unknown): value is StoredSnapshotRow {
   if (!value || typeof value !== 'object') return false;
@@ -52,6 +101,22 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
   );
 }
 
+function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'storyJson' in value &&
+    typeof value.storyJson === 'string' &&
+    'savedAt' in value &&
+    typeof value.savedAt === 'number'
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Feed Snapshots
+// ---------------------------------------------------------------------------
+
 export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
   try {
     const raw = await AsyncStorage.getItem(FEED_ROWS_KEY(desk));
@@ -63,35 +128,410 @@ export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]
   }
 }
 
-export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
-  await AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(rows));
+export function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
+  return enqueueWrite(FEED_ROWS_KEY(desk), () =>
+    AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(rows)),
+  );
 }
 
-export async function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> {
-  const existing = await readDeskSnapshots(row.desk);
-  const next = existing.filter((item) => item.source !== row.source);
-  next.push(row);
-  await writeDeskSnapshots(row.desk, next);
+export function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> {
+  return enqueueWrite(FEED_ROWS_KEY(row.desk), async () => {
+    const existing = await readDeskSnapshots(row.desk);
+    const next = existing.filter((item) => item.source !== row.source);
+    next.push(row);
+    await AsyncStorage.setItem(FEED_ROWS_KEY(row.desk), JSON.stringify(next));
+  });
 }
 
-export async function clearDeskSnapshots(): Promise<void> {
-  await AsyncStorage.multiRemove([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]);
+export function clearDeskSnapshots(): Promise<void> {
+  return enqueueWrite('feed:clear', () =>
+    AsyncStorage.multiRemove([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]),
+  );
 }
 
 export async function getFeedStorageBytes(): Promise<number> {
   try {
     const pairs = await AsyncStorage.multiGet([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]);
-    return pairs.reduce((sum, [, value]) => sum + (value?.length ?? 0) * 2, 0);
+    return pairs.reduce((sum, [, value]) => sum + (value ? utf16ByteSize(value) : 0), 0);
   } catch {
     return 0;
   }
 }
 
+// ---------------------------------------------------------------------------
+// Saved Stories
+// ---------------------------------------------------------------------------
+
+async function readSavedEntries(): Promise<SavedStoryEntry[]> {
+  try {
+    const raw = await AsyncStorage.getItem(SAVED_ROWS_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(isSavedStoryEntry).sort((a, b) => b.savedAt - a.savedAt);
+  } catch {
+    return [];
+  }
+}
+
+export async function readSavedStories(): Promise<string[]> {
+  const entries = await readSavedEntries();
+  return entries.map((e) => e.storyJson);
+}
+
+export function upsertSavedStory(
+  id: string,
+  storyJson: string,
+  savedAt = Date.now(),
+): Promise<void> {
+  return enqueueWrite(SAVED_ROWS_KEY, async () => {
+    const existing = await readSavedEntries();
+    const next = [{ id, storyJson, savedAt }, ...existing.filter((e) => e.id !== id)];
+    await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
+  });
+}
+
+export function deleteSavedStory(id: string): Promise<void> {
+  return enqueueWrite(SAVED_ROWS_KEY, async () => {
+    const existing = await readSavedEntries();
+    const next = existing.filter((e) => e.id !== id);
+    await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
+  });
+}
+
+export function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
+  return enqueueWrite(SAVED_ROWS_KEY, () =>
+    AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(entries)),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Research Library Sections
+// ---------------------------------------------------------------------------
+
+export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+  try {
+    const keys = ALL_RESEARCH_SECTIONS.map(RESEARCH_SECTION_KEY);
+    const pairs = await AsyncStorage.multiGet(keys);
+    const out: Partial<Record<ResearchSectionKey, string>> = {};
+    for (let i = 0; i < ALL_RESEARCH_SECTIONS.length; i++) {
+      const value = pairs[i]?.[1];
+      if (typeof value === 'string') {
+        out[ALL_RESEARCH_SECTIONS[i]] = value;
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function writeResearchSections(
+  entries: Partial<Record<ResearchSectionKey, string>>,
+): Promise<void> {
+  const pairs: [string, string][] = [];
+  for (const section of ALL_RESEARCH_SECTIONS) {
+    const payload = entries[section];
+    if (typeof payload === 'string') {
+      pairs.push([RESEARCH_SECTION_KEY(section), payload]);
+    }
+  }
+  if (!pairs.length) return Promise.resolve();
+  return enqueueWrite('research:sections', () => AsyncStorage.multiSet(pairs));
+}
+
+// ---------------------------------------------------------------------------
+// Articles Cache
+// ---------------------------------------------------------------------------
+
+export async function readCachedArticle(storyId: string): Promise<CachedArticleRow | null> {
+  try {
+    const raw = await AsyncStorage.getItem(ARTICLE_ROW_KEY(storyId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = parsed as Partial<CachedArticleRow>;
+    if (
+      typeof candidate.storyId === 'string' &&
+      typeof candidate.title === 'string' &&
+      typeof candidate.paragraphsJson === 'string' &&
+      typeof candidate.url === 'string' &&
+      typeof candidate.fetchedAt === 'number'
+    ) {
+      return {
+        storyId: candidate.storyId,
+        title: candidate.title,
+        paragraphsJson: candidate.paragraphsJson,
+        url: candidate.url,
+        fetchedAt: candidate.fetchedAt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
+  return enqueueWrite(ARTICLE_ROW_KEY(row.storyId), () =>
+    AsyncStorage.setItem(ARTICLE_ROW_KEY(row.storyId), JSON.stringify(row)),
+  );
+}
+
+export async function pruneCachedArticles(
+  protectedIds: ReadonlySet<string>,
+  options: { maxUnprotected: number; maxAgeMs: number; aggressive: boolean },
+): Promise<DbPruneResult> {
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const articleKeys = allKeys.filter((k) => k.startsWith(ARTICLE_PREFIX));
+    if (!articleKeys.length) return { removedCount: 0, freedBytes: 0 };
+
+    const pairs = await AsyncStorage.multiGet(articleKeys);
+    const now = Date.now();
+    const parsed = pairs.map(([key, raw]) => {
+      const storyId = key.slice(ARTICLE_PREFIX.length);
+      let fetchedAt = 0;
+      if (raw) {
+        try {
+          const obj: unknown = JSON.parse(raw);
+          if (obj && typeof obj === 'object' && 'fetchedAt' in obj && typeof obj.fetchedAt === 'number') {
+            fetchedAt = obj.fetchedAt;
+          }
+        } catch {
+          fetchedAt = 0;
+        }
+      }
+      return { key, storyId, fetchedAt, size: raw ? utf16ByteSize(raw) : 0 };
+    });
+
+    parsed.sort((a, b) => b.fetchedAt - a.fetchedAt);
+    const toRemove: string[] = [];
+    let freedBytes = 0;
+    let unprotectedSeen = 0;
+
+    for (const item of parsed) {
+      if (protectedIds.has(item.storyId)) continue;
+      const expired = item.fetchedAt > 0 && now - item.fetchedAt > options.maxAgeMs;
+      if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
+        toRemove.push(item.key);
+        freedBytes += item.size;
+      } else {
+        unprotectedSeen += 1;
+      }
+    }
+
+    if (toRemove.length > 0) {
+      await AsyncStorage.multiRemove(toRemove);
+    }
+    return { removedCount: toRemove.length, freedBytes };
+  } catch {
+    return { removedCount: 0, freedBytes: 0 };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Translations Cache
+// ---------------------------------------------------------------------------
+
+export async function readCachedTranslation(
+  kind: TranslationKind,
+  itemId: string,
+): Promise<CachedTranslationRow | null> {
+  try {
+    const raw = await AsyncStorage.getItem(TRANSLATION_ROW_KEY(kind, itemId));
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    const candidate = parsed as Partial<CachedTranslationRow>;
+    if (
+      typeof candidate.itemId === 'string' &&
+      typeof candidate.fingerprint === 'string' &&
+      typeof candidate.payloadJson === 'string' &&
+      typeof candidate.updatedAt === 'number'
+    ) {
+      return {
+        kind,
+        itemId: candidate.itemId,
+        fingerprint: candidate.fingerprint,
+        payloadJson: candidate.payloadJson,
+        updatedAt: candidate.updatedAt,
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function writeCachedTranslation(row: CachedTranslationRow): Promise<void> {
+  return enqueueWrite(TRANSLATION_ROW_KEY(row.kind, row.itemId), () =>
+    AsyncStorage.setItem(TRANSLATION_ROW_KEY(row.kind, row.itemId), JSON.stringify(row)),
+  );
+}
+
+export async function clearCachedTranslations(
+  protectedStoryIds: ReadonlySet<string>,
+): Promise<void> {
+  const allKeys = await AsyncStorage.getAllKeys();
+  const storyPrefix = TRANSLATION_KIND_PREFIX('story');
+  const toRemove = allKeys.filter((key) => {
+    if (!key.startsWith(TRANSLATION_ANY_PREFIX)) return false;
+    if (key.startsWith(storyPrefix)) {
+      const id = key.slice(storyPrefix.length);
+      return !protectedStoryIds.has(id);
+    }
+    return true;
+  });
+  if (toRemove.length > 0) {
+    await AsyncStorage.multiRemove(toRemove);
+  }
+}
+
+export async function pruneCachedTranslations(
+  kind: TranslationKind,
+  protectedIds: ReadonlySet<string>,
+  options: { maxUnprotected: number; aggressive: boolean },
+): Promise<DbPruneResult> {
+  try {
+    const prefix = TRANSLATION_KIND_PREFIX(kind);
+    const allKeys = await AsyncStorage.getAllKeys();
+    const matching = allKeys.filter((k) => k.startsWith(prefix));
+    if (!matching.length) return { removedCount: 0, freedBytes: 0 };
+
+    const pairs = await AsyncStorage.multiGet(matching);
+    const parsed = pairs.map(([key, raw]) => {
+      const itemId = key.slice(prefix.length);
+      let updatedAt = 0;
+      if (raw) {
+        try {
+          const obj: unknown = JSON.parse(raw);
+          if (obj && typeof obj === 'object' && 'updatedAt' in obj && typeof obj.updatedAt === 'number') {
+            updatedAt = obj.updatedAt;
+          }
+        } catch {
+          updatedAt = 0;
+        }
+      }
+      return { key, itemId, updatedAt, size: raw ? utf16ByteSize(raw) : 0 };
+    });
+
+    parsed.sort((a, b) => b.updatedAt - a.updatedAt);
+    const toRemove: string[] = [];
+    let freedBytes = 0;
+    let unprotectedSeen = 0;
+
+    for (const item of parsed) {
+      if (protectedIds.has(item.itemId)) continue;
+      if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
+        toRemove.push(item.key);
+        freedBytes += item.size;
+      } else {
+        unprotectedSeen += 1;
+      }
+    }
+
+    if (toRemove.length > 0) {
+      await AsyncStorage.multiRemove(toRemove);
+    }
+    return { removedCount: toRemove.length, freedBytes };
+  } catch {
+    return { removedCount: 0, freedBytes: 0 };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Metadata, Storage Stats & Optimization
+// ---------------------------------------------------------------------------
+
+export async function getMetaValue(key: string): Promise<string | null> {
+  try {
+    return await AsyncStorage.getItem(META_KEY(key));
+  } catch {
+    return null;
+  }
+}
+
+export async function setMetaValue(key: string, value: string): Promise<void> {
+  await AsyncStorage.setItem(META_KEY(key), value).catch(() => undefined);
+}
+
+export async function getDbStorageStats(): Promise<DbStorageStats> {
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const dbKeys = allKeys.filter((k) => k.startsWith('scout:db:'));
+    if (!dbKeys.length) {
+      return {
+        feedBytes: 0,
+        articleBytes: 0,
+        articleCount: 0,
+        translationBytes: 0,
+        translationCount: 0,
+        libraryBytes: 0,
+      };
+    }
+
+    let feedBytes = 0;
+    let articleBytes = 0;
+    let articleCount = 0;
+    let translationBytes = 0;
+    let translationCount = 0;
+    let libraryBytes = 0;
+
+    const chunkSize = 60;
+    for (let i = 0; i < dbKeys.length; i += chunkSize) {
+      const pairs = await AsyncStorage.multiGet(dbKeys.slice(i, i + chunkSize));
+      for (const [key, value] of pairs) {
+        const size = value ? utf16ByteSize(value) : 0;
+        if (key === FEED_ROWS_KEY('space') || key === FEED_ROWS_KEY('youtube')) {
+          feedBytes += size;
+        } else if (key.startsWith(ARTICLE_PREFIX)) {
+          articleBytes += size;
+          articleCount += 1;
+        } else if (key.startsWith(TRANSLATION_ANY_PREFIX)) {
+          translationBytes += size;
+          translationCount += 1;
+        } else if (key === SAVED_ROWS_KEY || key.startsWith(RESEARCH_ANY_PREFIX)) {
+          libraryBytes += size;
+        }
+      }
+    }
+
+    return {
+      feedBytes,
+      articleBytes,
+      articleCount,
+      translationBytes,
+      translationCount,
+      libraryBytes,
+    };
+  } catch {
+    return {
+      feedBytes: 0,
+      articleBytes: 0,
+      articleCount: 0,
+      translationBytes: 0,
+      translationCount: 0,
+      libraryBytes: 0,
+    };
+  }
+}
+
+export async function optimizeDatabase(): Promise<void> {
+  // No-op on AsyncStorage web fallback
+}
+
+// ---------------------------------------------------------------------------
+// Crash & Diagnostic Logs
+// ---------------------------------------------------------------------------
+
 export async function appendCrashLog(entry: CrashLogEntry): Promise<void> {
   try {
-    const existing = await readCrashLogs(MAX_CRASH_LOGS);
-    const next = [entry, ...existing].slice(0, MAX_CRASH_LOGS);
-    await AsyncStorage.setItem(CRASH_LOGS_KEY, JSON.stringify(next));
+    await enqueueWrite(CRASH_LOGS_KEY, async () => {
+      const existing = await readCrashLogs(MAX_CRASH_LOGS);
+      const next = [entry, ...existing].slice(0, MAX_CRASH_LOGS);
+      await AsyncStorage.setItem(CRASH_LOGS_KEY, JSON.stringify(next));
+    });
   } catch {
     // Never throw from crash logging
   }
