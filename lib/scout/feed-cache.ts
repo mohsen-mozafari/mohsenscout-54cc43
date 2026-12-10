@@ -34,17 +34,15 @@ export function retainDeskCache(
     for (const story of snapshot.stories) bucket.push({ source, story });
   }
 
-  const seenIds = new Set<string>();
-  const seenCanonicalUrls = new Set<string>();
+  const seenKeys = new Set<string>();
   const items: Story[] = [];
   for (const bucket of [enabled, inactive]) {
     bucket.sort((a, b) => compareStories(a.story, b.story));
     for (const { source, story } of bucket) {
-      if (seenIds.size === MAX_STORIES_PER_DESK) break;
-      const canonical = canonicalStoryUrl(story.url);
-      if (seenIds.has(story.id) || seenCanonicalUrls.has(canonical)) continue;
-      seenIds.add(story.id);
-      seenCanonicalUrls.add(canonical);
+      if (seenKeys.size === MAX_STORIES_PER_DESK) break;
+      const dedupeKey = story.id === story.url ? canonicalStoryUrl(story.url) : story.id;
+      if (seenKeys.has(dedupeKey)) continue;
+      seenKeys.add(dedupeKey);
       snapshots[source].stories.push(story);
       if (bucket === enabled) items.push(story);
     }

@@ -1127,15 +1127,15 @@ const quality = (s: Story) =>
   Math.min(5, (s.body || s.summary).length / 500);
 export function compareStories(a: Story, b: Story, now = Date.now()) {
   const maxAllowed = now + FUTURE_SKEW_MS;
-  const sortDate = (d: number | null) => {
-    if (d === null || !Number.isFinite(d)) return Number.NEGATIVE_INFINITY;
-    return d > maxAllowed ? 0 : d;
+  const rankBucket = (d: number | null) => {
+    if (d === null || !Number.isFinite(d)) return 0;
+    return d > maxAllowed ? 1 : 2;
   };
-  return (
-    sortDate(b.date) - sortDate(a.date) ||
-    a.source.localeCompare(b.source) ||
-    a.url.localeCompare(b.url)
-  );
+  const bucketDiff = rankBucket(b.date) - rankBucket(a.date);
+  if (bucketDiff !== 0) return bucketDiff;
+  const dateDiff = (b.date ?? Number.NEGATIVE_INFINITY) - (a.date ?? Number.NEGATIVE_INFINITY);
+  if (Number.isFinite(dateDiff) && dateDiff !== 0) return dateDiff;
+  return a.source.localeCompare(b.source) || a.url.localeCompare(b.url);
 }
 export function rankStories(items: Story[]) {
   const unique: Story[] = [];
