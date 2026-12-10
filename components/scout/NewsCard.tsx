@@ -273,6 +273,7 @@ export const NewsCard = memo(function NewsCard({
               <NewsStoryImage
                 uri={story.image}
                 alternatives={story.imageAlternatives}
+                articleUrl={story.url}
                 featured={false}
                 compact
               />
@@ -350,6 +351,7 @@ export const NewsCard = memo(function NewsCard({
             <NewsStoryImage
               uri={story.image}
               alternatives={story.imageAlternatives}
+              articleUrl={story.url}
               featured={featured}
             />
             {trendingSources >= 2 && (

@@ -10,6 +10,7 @@ import {
   Image as ImageIcon,
   Languages,
   Play,
+  RotateCw,
   TrendingUp,
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -18,6 +19,7 @@ import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { formatCount } from '@/lib/scout/format-count';
+import { imageProxyFallback } from '@/lib/scout/photo-quality';
 import {
   computeViewVelocity,
   formatVideoBrief,
@@ -50,6 +52,8 @@ export const VideoCard = memo(function VideoCard({
   const [translation, setTranslation] = useState<TranslatedVideo | undefined>(undefined);
   const [translateError, setTranslateError] = useState('');
   const [thumbOpen, setThumbOpen] = useState(false);
+  const [thumbIndex, setThumbIndex] = useState(0);
+  const [thumbAttempt, setThumbAttempt] = useState(0);
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -61,7 +65,26 @@ export const VideoCard = memo(function VideoCard({
     if (video.image && !urls.includes(video.image)) urls.push(video.image);
     return urls;
   }, [video.id, video.image]);
+  const cardThumbCandidates = useMemo(() => {
+    const list: string[] = [];
+    if (video.image) list.push(video.image);
+    for (const u of thumbGallery) {
+      if (!list.includes(u)) list.push(u);
+    }
+    const primary = list[0];
+    if (primary) {
+      const proxied = imageProxyFallback(primary, 800, thumbAttempt);
+      if (proxied) list.push(proxied);
+    }
+    return list;
+  }, [video.image, thumbGallery, thumbAttempt]);
+  const activeThumbUri = cardThumbCandidates[thumbIndex];
   const hdThumbUri = thumbGallery[0] ?? '';
+
+  useEffect(() => {
+    setThumbIndex(0);
+    setThumbAttempt(0);
+  }, [video.id, video.image]);
 
   useEffect(() => {
     return () => {
@@ -119,19 +142,46 @@ export const VideoCard = memo(function VideoCard({
           accessibilityLabel={`Play ${video.title}`}
           style={styles.thumbPress}
         >
-          {video.image ? (
+          {activeThumbUri ? (
             <Image
-              source={{ uri: video.image }}
-              recyclingKey={video.image}
-              cachePolicy="memory-disk"
+              key={`${thumbAttempt}:${thumbIndex}:${activeThumbUri}`}
+              source={{ uri: activeThumbUri }}
+              recyclingKey={`${thumbAttempt}:${activeThumbUri}`}
+              cachePolicy={thumbAttempt > 0 ? 'none' : 'memory-disk'}
               contentFit="cover"
               transition={120}
               style={styles.thumbImage}
+              onLoad={({ source }) => {
+                const isYtPlaceholder =
+                  source.width > 0 &&
+                  source.width <= 120 &&
+                  source.height > 0 &&
+                  source.height <= 90 &&
+                  activeThumbUri.includes('ytimg.com');
+                if (isYtPlaceholder && thumbIndex + 1 < cardThumbCandidates.length) {
+                  setThumbIndex((i) => i + 1);
+                }
+              }}
+              onError={() => {
+                setThumbIndex((i) => i + 1);
+              }}
             />
           ) : (
-            <View style={[styles.thumbImage, styles.thumbFallback]}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Reload video thumbnail"
+              onPress={() => {
+                setThumbAttempt((a) => a + 1);
+                setThumbIndex(0);
+              }}
+              style={[styles.thumbImage, styles.thumbFallback]}
+            >
               <Play size={22} color={ink.accent} strokeWidth={1.8} />
-            </View>
+              <View style={styles.thumbRetryRow}>
+                <RotateCw size={12} color={ink.quiet} strokeWidth={2} />
+                <Text style={ui.small}>Reload thumbnail</Text>
+              </View>
+            </PressableFeedback>
           )}
         </PressableFeedback>
 
@@ -320,6 +370,12 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#000000',
+    gap: 6,
+  },
+  thumbRetryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
   hdThumbBtn: {
     position: 'absolute',

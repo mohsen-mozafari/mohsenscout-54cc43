@@ -9,6 +9,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { markUiBusy } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 
 interface TabRoute {
@@ -190,6 +191,7 @@ export function LiquidGlassTabBar({
                     event.defaultPrevented === true,
                 );
                 if (!isFocused && !prevented) {
+                  markUiBusy(380);
                   if (navigateToTab) {
                     navigateToTab(route.key);
                   } else {

@@ -1,7 +1,7 @@
-import { memo, useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native';
-import { ImageOff } from 'lucide-react-native';
+import { ImageOff, RotateCw } from 'lucide-react-native';
 import { Platform, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -13,11 +13,12 @@ import Animated, {
 } from 'react-native-reanimated';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { httpUrl } from '@/lib/scout/feed';
+import { recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
   cardPhotoCandidates,
   dedupeGalleryUris,
   expandHighResCandidates,
-  NATIVE_IMAGE_HEADERS,
+  nativeImageHeadersFor,
   photoIdentityKey,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
@@ -25,26 +26,41 @@ import { ink } from '@/lib/scout/theme';
 import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
 
-const MAX_CARD_ATTEMPTS = 5;
-const ATTEMPT_TIMEOUT_MS = 4_000;
+const MAX_CARD_ATTEMPTS = 8;
+const ATTEMPT_TIMEOUT_MS = 9_000;
+const RETRY_TIMEOUT_MS = 12_000;
 const preferredImages = new Map<string, string>();
 
 export const NewsStoryImage = memo(function NewsStoryImage({
   uri,
   alternatives,
+  articleUrl,
   featured,
   compact = false,
 }: {
   uri?: string;
   alternatives?: string[];
+  articleUrl?: string;
   featured: boolean;
   compact?: boolean;
 }) {
   const originals = useMemo(() => {
-    return [...new Set([uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])))];
+    return [
+      ...new Set(
+        [uri, ...(alternatives ?? [])].flatMap((value) => (value ? (httpUrl(value) ?? []) : [])),
+      ),
+    ];
   }, [uri, alternatives]);
   if (!originals.length) return null;
-  return <Photo key={originals.join('\n')} originals={originals} featured={featured} compact={compact} />;
+  return (
+    <Photo
+      key={originals.join('\n')}
+      originals={originals}
+      articleUrl={articleUrl}
+      featured={featured}
+      compact={compact}
+    />
+  );
 });
 
 function DarkPulsePlaceholder() {
@@ -71,16 +87,44 @@ function DarkPulsePlaceholder() {
   );
 }
 
-function Photo({ originals, featured, compact }: { originals: string[]; featured: boolean; compact: boolean }) {
+function buildCandidates(originals: string[], key: string, attempt: number): string[] {
+  const urls = cardPhotoCandidates(originals, attempt);
+  const preferred = attempt === 0 ? preferredImages.get(key) : undefined;
+  return (
+    preferred && urls.includes(preferred)
+      ? [preferred, ...urls.filter((u) => u !== preferred)]
+      : urls
+  ).slice(0, MAX_CARD_ATTEMPTS);
+}
+
+function Photo({
+  originals,
+  articleUrl,
+  featured,
+  compact,
+}: {
+  originals: string[];
+  articleUrl?: string;
+  featured: boolean;
+  compact: boolean;
+}) {
+  const key = originals[0];
   const [attempt, setAttempt] = useState(0);
+  const [extraOriginals, setExtraOriginals] = useState<string[]>([]);
+  const [recovering, setRecovering] = useState(false);
   const [state, setState] = useState<{ index: number; loaded?: LoadedPhoto }>({ index: 0 });
   const [viewerOpen, setViewerOpen] = useState(false);
-  const key = originals[0];
-  const [candidates] = useState(() => {
-    const urls = cardPhotoCandidates(originals);
-    const preferred = preferredImages.get(key);
-    return (preferred && urls.includes(preferred) ? [preferred, ...urls.filter((u) => u !== preferred)] : urls).slice(0, MAX_CARD_ATTEMPTS);
-  });
+  const recoveryAttemptedRef = useRef(false);
+
+  const allOriginals = useMemo(
+    () => (extraOriginals.length ? [...new Set([...originals, ...extraOriginals])] : originals),
+    [originals, extraOriginals],
+  );
+  const candidates = useMemo(
+    () => buildCandidates(allOriginals, key, attempt),
+    [allOriginals, key, attempt],
+  );
+
   const { index, loaded } = state;
   const uri = candidates[index];
 
@@ -104,19 +148,50 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
       ? ({ top: '47%', left: '50%' } as const)
       : 'center';
 
+  // Automatic article OG-image recovery when RSS candidates are all exhausted.
   useEffect(() => {
-    if (loaded) return undefined;
-    if (!uri) {
-      recordDiagnostic('image', `Image unavailable after ${candidates.length} attempts: ${key}`, {
-        level: 'warn',
-      });
-      return undefined;
+    if (loaded || uri || recovering) return undefined;
+    if (articleUrl && !recoveryAttemptedRef.current) {
+      recoveryAttemptedRef.current = true;
+      setRecovering(true);
+      let cancelled = false;
+      void recoverArticleImages(articleUrl, attempt > 0)
+        .then((found) => {
+          if (cancelled) return;
+          const fresh = found.filter((u) => !allOriginals.includes(u));
+          if (fresh.length > 0) {
+            setExtraOriginals((prev) => [...new Set([...prev, ...fresh])]);
+          } else {
+            recordDiagnostic('image', `Image unavailable after ${candidates.length} attempts: ${key}`, {
+              level: 'warn',
+            });
+          }
+        })
+        .finally(() => {
+          if (!cancelled) setRecovering(false);
+        });
+      return () => {
+        cancelled = true;
+      };
     }
+
+    recordDiagnostic('image', `Image unavailable after ${candidates.length} attempts: ${key}`, {
+      level: 'warn',
+    });
+    return undefined;
+  }, [allOriginals, articleUrl, attempt, candidates.length, key, loaded, recovering, uri]);
+
+  // Per-candidate load timeout (longer on manual retry so slow connections can finish).
+  useEffect(() => {
+    if (loaded || !uri) return undefined;
+    const timeoutMs = attempt > 0 ? RETRY_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS;
     const timer = setTimeout(() => {
-      setState((current) => current.index === index && !current.loaded ? { index: index + 1 } : current);
-    }, ATTEMPT_TIMEOUT_MS);
+      setState((current) =>
+        current.index === index && !current.loaded ? { index: index + 1 } : current,
+      );
+    }, timeoutMs);
     return () => clearTimeout(timer);
-  }, [candidates.length, index, key, loaded, uri]);
+  }, [attempt, index, loaded, uri]);
 
   useEffect(() => {
     if (!loaded) return;
@@ -128,42 +203,75 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
     }
   }, [key, loaded]);
 
+  const handleManualRetry = useCallback(() => {
+    preferredImages.delete(key);
+    recoveryAttemptedRef.current = false;
+    setRecovering(false);
+    setAttempt((a) => a + 1);
+    setState({ index: 0 });
+  }, [key]);
+
   if (!uri) {
+    if (recovering) {
+      return (
+        <View
+          style={[
+            compact ? styles.compactPreview : styles.preview,
+            !compact && { aspectRatio: featured ? 16 / 10 : 16 / 9 },
+          ]}
+        >
+          <DarkPulsePlaceholder />
+        </View>
+      );
+    }
     if (compact) {
       return (
-        <View style={styles.compactPlaceholder}>
-          <ImageOff size={16} color={ink.quiet} strokeWidth={1.8} />
-        </View>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Retry image"
+          onPress={handleManualRetry}
+          style={styles.compactPlaceholder}
+        >
+          <RotateCw size={15} color={ink.quiet} strokeWidth={1.9} />
+        </PressableFeedback>
       );
     }
     return (
       <View style={[styles.placeholder, { aspectRatio: featured ? 16 / 10 : 16 / 9 }]}>
         <ImageOff size={22} color={ink.quiet} strokeWidth={1.8} />
         <Text style={ui.small}>Image unavailable</Text>
-        <Action title="Retry image" onPress={() => {
-          setAttempt((a) => a + 1);
-          setState({ index: 0 });
-        }} />
+        <Action title="Retry image" onPress={handleManualRetry} />
       </View>
     );
   }
 
   const nextImage = () => {
-    setState((current) => current.index === index ? { index: index + 1 } : current);
+    setState((current) => (current.index === index ? { index: index + 1 } : current));
   };
-  const viewer = viewerOpen && loaded ? (() => {
-    const identity = photoIdentityKey(loaded.uri);
-    const matching = originals.filter((original) => photoIdentityKey(original) === identity);
-    const fallbacks = expandHighResCandidates(matching).concat(loaded.uri);
-    return (
-      <StoryPhotoViewer
-        photo={{ ...loaded, uri: fallbacks[0] }}
-        uris={dedupeGalleryUris(loaded.uri, originals).slice(1)}
-        fallbacks={fallbacks}
-        onClose={() => setViewerOpen(false)}
-      />
-    );
-  })() : null;
+
+  const viewer =
+    viewerOpen && loaded
+      ? (() => {
+          const identity = photoIdentityKey(loaded.uri);
+          const matching = allOriginals.filter(
+            (original) => photoIdentityKey(original) === identity,
+          );
+          const fallbacks = expandHighResCandidates(matching).concat(loaded.uri);
+          return (
+            <StoryPhotoViewer
+              photo={{ ...loaded, uri: fallbacks[0] }}
+              uris={dedupeGalleryUris(loaded.uri, allOriginals).slice(1)}
+              fallbacks={fallbacks}
+              onClose={() => setViewerOpen(false)}
+            />
+          );
+        })()
+      : null;
+
+  const source =
+    Platform.OS === 'web'
+      ? { uri }
+      : { uri, headers: nativeImageHeadersFor(uri, articleUrl) };
 
   return (
     <>
@@ -175,32 +283,42 @@ function Photo({ originals, featured, compact }: { originals: string[]; featured
         style={[compact ? styles.compactPreview : styles.preview, !compact && { aspectRatio }]}
       >
         <Image
-          key={`${attempt}:${index}`}
-          source={Platform.OS === 'web' ? { uri } : { uri, headers: NATIVE_IMAGE_HEADERS }}
-          recyclingKey={uri}
-          cachePolicy="disk"
+          key={`${attempt}:${index}:${uri}`}
+          source={source}
+          recyclingKey={`${attempt}:${uri}`}
+          cachePolicy={attempt > 0 ? 'none' : 'memory-disk'}
           priority={featured ? 'high' : 'normal'}
           contentFit={contentFit}
           contentPosition={contentPosition}
           transition={120}
           style={styles.image}
-          onLoad={({ source }) => {
-            const { width, height: imageHeight } = source;
-            const isTinyPixel = (width > 0 && width <= 2) || (imageHeight > 0 && imageHeight <= 2);
-            const isYtPlaceholder = width > 0 && width <= 120 && imageHeight > 0 && imageHeight <= 90 && uri.includes('ytimg.com');
+          onLoad={({ source: imgSource }) => {
+            const { width, height: imageHeight } = imgSource;
+            const isTinyPixel =
+              (width > 0 && width <= 2) || (imageHeight > 0 && imageHeight <= 2);
+            const isYtPlaceholder =
+              width > 0 &&
+              width <= 120 &&
+              imageHeight > 0 &&
+              imageHeight <= 90 &&
+              uri.includes('ytimg.com');
             if (isTinyPixel || (isYtPlaceholder && index + 1 < candidates.length)) {
               nextImage();
               return;
             }
-            setState((current) => current.index === index ? {
-              index,
-              loaded: {
-                uri,
-                width: width || 1280,
-                height: imageHeight || 720,
-                mimeType: source.mediaType ?? undefined,
-              },
-            } : current);
+            setState((current) =>
+              current.index === index
+                ? {
+                    index,
+                    loaded: {
+                      uri,
+                      width: width || 1280,
+                      height: imageHeight || 720,
+                      mimeType: imgSource.mediaType ?? undefined,
+                    },
+                  }
+                : current,
+            );
           }}
           onError={nextImage}
         />

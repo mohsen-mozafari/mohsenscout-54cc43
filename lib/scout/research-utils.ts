@@ -413,7 +413,11 @@ export type ClusteredStory = {
   related: Story[];
 };
 
+const clusterCache = new WeakMap<Story[], ClusteredStory[]>();
+
 export function clusterStories(stories: Story[]): ClusteredStory[] {
+  const cached = clusterCache.get(stories);
+  if (cached) return cached;
   const ordered = [...stories].sort(compareStories);
   const clusters: { primary: Story; tokenCount: number; related: Story[] }[] = [];
   // Inverted index: token -> indices of clusters containing that token (O(N) average instead of O(N^2))
@@ -474,9 +478,11 @@ export function clusterStories(stories: Story[]): ClusteredStory[] {
     }
   }
 
-  return clusters
+  const result = clusters
     .map((c) => ({ story: c.primary, related: c.related.sort(compareStories) }))
     .sort((a, b) => compareStories(a.story, b.story));
+  clusterCache.set(stories, result);
+  return result;
 }
 
 export type ViewVelocity = {

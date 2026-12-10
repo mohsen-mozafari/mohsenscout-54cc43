@@ -19,6 +19,7 @@ import {
   FlatList,
   KeyboardAvoidingView,
   Platform,
+  RefreshControl,
   ScrollView,
   StyleSheet,
   Switch,
@@ -39,7 +40,6 @@ import Animated, {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from 'expo-router';
 import { subscribeActiveTabPress } from '@/lib/navigation';
-import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { matches, type Filters } from '@/lib/scout/feed';
 import { feedProblem, fetchAndParseFeed } from '@/lib/scout/network';
@@ -232,10 +232,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const allDeskSources = useMemo(() => [...sources[desk], ...customList], [desk, customList]);
   const disabledSet = useMemo(() => new Set(disabledList), [disabledList]);
 
+  // Defer heavy list clustering/filtering behind urgent UI updates so the pinned top bar
+  // (refresh button, Brief, Feeds pill) always paints immediately on launch and tab switch.
+  const deferredDeskItems = useDeferredValue(deskItems);
+
   const baseList = useMemo(() => {
-    const raw = !deskItems.length && isSpace ? [webbArchive] : deskItems;
+    const raw = !deferredDeskItems.length && isSpace ? [webbArchive] : deferredDeskItems;
     return raw;
-  }, [deskItems, isSpace]);
+  }, [deferredDeskItems, isSpace]);
 
   const baseClusters = useMemo(() => clusterStories(baseList), [baseList]);
 
@@ -265,9 +269,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     return map;
   }, [trendingClusters]);
 
+  // Compute daily briefing lazily only when the drawer is open so startup/refresh never pays for it.
   const briefing = useMemo(
-    () => buildDailyBriefing(baseList, watchlist, undefined, baseClusters),
-    [baseList, watchlist, baseClusters],
+    () => (showBriefingDrawer ? buildDailyBriefing(baseList, watchlist, undefined, baseClusters) : null),
+    [showBriefingDrawer, baseList, watchlist, baseClusters],
   );
 
   const watchlistCount = useMemo(
@@ -586,7 +591,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       )}
 
       {/* Unified Daily Briefing & Trending Radar Drawer */}
-      {showBriefingDrawer && (
+      {showBriefingDrawer && briefing && (
         <Animated.View
           entering={FadeInDown.duration(160).easing(Easing.out(Easing.cubic))}
           exiting={FadeOut.duration(110)}
@@ -1053,7 +1058,6 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   return (
     <View style={styles.screen}>
-      <CosmicBackdrop />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <View style={styles.pinnedBar}>
           <Text accessibilityRole="header" style={styles.title}>
@@ -1155,6 +1159,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               styles.list,
               { paddingBottom: Math.max(insets.bottom, 16) + 92 },
             ]}
+            refreshControl={
+              <RefreshControl
+                refreshing={deskPending && deskItems.length > 0}
+                onRefresh={handleForceRefresh}
+                tintColor={ink.accent}
+                colors={[ink.accent]}
+                progressBackgroundColor={ink.panel}
+              />
+            }
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             removeClippedSubviews={Platform.OS === 'android'}
@@ -1195,7 +1208,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: 'transparent',
   },
   safeArea: {
     flex: 1,

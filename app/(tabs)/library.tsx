@@ -42,7 +42,6 @@ import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { AnnotationEditor } from '@/components/scout/AnnotationEditor';
 import { subscribeActiveTabPress } from '@/lib/navigation';
-import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import {
   Action,
   Choices,
@@ -130,9 +129,26 @@ export default function Library() {
     });
   }, [navigation]);
 
-  const { items, ready, error: savedError, load, merge, replace: replaceStories } = useSaved();
-  const { status, mode, problem, check, download, setMode } = useModel();
-  const { configured, status: connection, initialize, mark, remove, replace } = useConnection();
+  const items = useSaved((s) => s.items);
+  const ready = useSaved((s) => s.ready);
+  const savedError = useSaved((s) => s.error);
+  const load = useSaved((s) => s.load);
+  const merge = useSaved((s) => s.merge);
+  const replaceStories = useSaved((s) => s.replace);
+
+  const status = useModel((s) => s.status);
+  const mode = useModel((s) => s.mode);
+  const problem = useModel((s) => s.problem);
+  const check = useModel((s) => s.check);
+  const download = useModel((s) => s.download);
+  const setMode = useModel((s) => s.setMode);
+
+  const configured = useConnection((s) => s.configured);
+  const connection = useConnection((s) => s.status);
+  const initialize = useConnection((s) => s.initialize);
+  const mark = useConnection((s) => s.mark);
+  const remove = useConnection((s) => s.remove);
+  const replace = useConnection((s) => s.replace);
   const spaceAt = useNews((s) => s.space.updated);
   const youtubeAt = useNews((s) => s.youtube.updated);
   const clearFeed = useNews((s) => s.clear);
@@ -203,13 +219,28 @@ export default function Library() {
     useCallback(() => {
       void load();
       void loadResearch();
-      void check();
-      refreshStorageReport();
-      void initialize().catch(() => {
-        setKeyError('Could not read the saved key.');
+      let tailTimer: ReturnType<typeof setTimeout> | null = null;
+      const frame = requestAnimationFrame(() => {
+        tailTimer = setTimeout(() => {
+          void check();
+          void initialize().catch(() => {
+            setKeyError('Could not read the saved key.');
+          });
+        }, 0);
       });
-    }, [load, loadResearch, check, initialize, refreshStorageReport]),
+      return () => {
+        cancelAnimationFrame(frame);
+        if (tailTimer !== null) clearTimeout(tailTimer);
+      };
+    }, [load, loadResearch, check, initialize]),
   );
+
+  // Load storage stats lazily only when the user actually opens the Storage settings accordion.
+  useEffect(() => {
+    if (section === 'settings' && openSetting === 'storage') {
+      refreshStorageReport();
+    }
+  }, [section, openSetting, refreshStorageReport]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === projectFilter) ?? null,
@@ -637,7 +668,6 @@ export default function Library() {
 
   return (
     <View style={styles.screen}>
-      <CosmicBackdrop />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <KeyboardAvoidingView
           style={styles.safeArea}
@@ -1367,7 +1397,7 @@ export default function Library() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: 'transparent',
   },
   safeArea: {
     flex: 1,

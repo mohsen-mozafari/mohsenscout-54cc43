@@ -1,4 +1,5 @@
 import { discoverFeedUrl, parseFeedAsync, type Story } from './feed';
+import { waitForUiIdle } from './scheduler';
 import type { Source } from './sources';
 
 export class HttpError extends Error {
@@ -184,12 +185,10 @@ function urlHost(url: string): string {
   return m?.[1]?.toLowerCase() ?? '';
 }
 
-const yieldBeforeParse = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
-
 // Serialize CPU-heavy XML/JSON parsing across concurrent network workers so only
 // one feed ever uses the JS thread at a time while other feeds download in parallel.
 let parseQueue: Promise<unknown> = Promise.resolve();
-async function withParseSlot<T>(task: () => Promise<T>): Promise<T> {
+async function withParseSlot<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   const prev = parseQueue;
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
@@ -198,7 +197,9 @@ async function withParseSlot<T>(task: () => Promise<T>): Promise<T> {
   parseQueue = prev.then(() => gate);
   await prev;
   try {
-    await yieldBeforeParse();
+    if (signal?.aborted) throw new Error('Aborted');
+    await waitForUiIdle(signal);
+    if (signal?.aborted) throw new Error('Aborted');
     return await task();
   } finally {
     release();
@@ -216,8 +217,9 @@ async function trySingleFeedUrl(
   const raw = await feedText(url, signal, { timeout, retries: allowAlternateProfile ? 1 : 0 });
   if (signal?.aborted) throw new Error('Aborted');
   try {
-    const stories = await withParseSlot(() =>
-      parseFeedAsync(raw, source, { maxEntries, signal }),
+    const stories = await withParseSlot(
+      () => parseFeedAsync(raw, source, { maxEntries, signal }),
+      signal,
     );
     return { stories, resolvedUrl: url };
   } catch (parseError) {
@@ -228,8 +230,9 @@ async function trySingleFeedUrl(
           timeout: Math.min(4_500, timeout),
           retries: 0,
         });
-        const stories = await withParseSlot(() =>
-          parseFeedAsync(discoveredRaw, source, { maxEntries, signal }),
+        const stories = await withParseSlot(
+          () => parseFeedAsync(discoveredRaw, source, { maxEntries, signal }),
+          signal,
         );
         return { stories, resolvedUrl: discovered };
       } catch {
@@ -244,8 +247,9 @@ async function trySingleFeedUrl(
           retries: 0,
           profile: 'browser',
         });
-        const stories = await withParseSlot(() =>
-          parseFeedAsync(browserRaw, source, { maxEntries, signal }),
+        const stories = await withParseSlot(
+          () => parseFeedAsync(browserRaw, source, { maxEntries, signal }),
+          signal,
         );
         return { stories, resolvedUrl: url };
       } catch {

@@ -17,6 +17,7 @@ import type { Story } from './feed';
 import { retainDeskCache, type Snapshot } from './feed-cache';
 import { fetchAndParseFeed, feedProblem } from './network';
 import { useResearch } from './research-store';
+import { runWhenUiIdle, waitForUiIdle, yieldCooperative } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 
@@ -25,19 +26,7 @@ const LEGACY_URL_KEY = (desk: Desk) => `scout:feed-urls:${desk}`;
 const SAVED_KEY = 'scout:saved';
 const MAX_STORIES_PER_SOURCE = 24;
 const WORKER_COUNT = 2;
-const COLD_FLUSH_INTERVAL_MS = 550;
-
-const yieldToUi = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-
-function runWhenUiIdle(task: () => void) {
-  if (typeof requestAnimationFrame === 'function') {
-    requestAnimationFrame(() => {
-      setTimeout(task, 0);
-    });
-  } else {
-    setTimeout(task, 16);
-  }
-}
+const COLD_FLUSH_INTERVAL_MS = 650;
 
 export type DeskState = {
   items: Story[];
@@ -306,16 +295,24 @@ export const useNews = create<NewsStore>((set, get) => ({
     set({ sessionBootstrapped: true });
 
     const generation = cacheGeneration;
-    await Promise.all([get().hydrate('space'), get().hydrate('youtube')]);
+    // Hydrate the initial Space tab first so it paints cached stories right away,
+    // then yield before hydrating YouTube in the background.
+    await get().hydrate('space');
     if (generation !== cacheGeneration) return;
-    // Yield so the first screen paints and becomes interactive before background sync begins.
-    await yieldToUi(120);
+    await yieldCooperative(60);
+    if (generation !== cacheGeneration) return;
+    await get().hydrate('youtube');
+    if (generation !== cacheGeneration) return;
+    // Let the initial screen, top bar, and any early tab switches settle before network/XML work starts.
+    await waitForUiIdle();
+    await yieldCooperative(420);
     if (generation !== cacheGeneration) return;
     // Stagger desk refreshes so only one desk's worker pool runs at a time,
     // keeping article reading, translation, search, and scrolling completely responsive.
     await get().refresh('space');
     if (generation !== cacheGeneration) return;
-    await yieldToUi(1600);
+    await waitForUiIdle();
+    await yieldCooperative(1600);
     if (generation !== cacheGeneration) return;
     await get().refresh('youtube');
   },
@@ -446,8 +443,8 @@ export const useNews = create<NewsStore>((set, get) => ({
             scheduleFlush();
           }
         }
-        // Yield a frame between sources so touches, scrolling, and other tabs never stutter.
-        await yieldToUi(24);
+        // Yield cooperatively between sources so touches, scrolling, and tab switches never stutter.
+        await yieldCooperative(36, ctrl.signal);
       }
     };
 
@@ -458,9 +455,7 @@ export const useNews = create<NewsStore>((set, get) => ({
       return;
     }
 
-    await new Promise<void>((resolve) => {
-      runWhenUiIdle(resolve);
-    });
+    await waitForUiIdle(ctrl.signal);
     if (ctrl.signal.aborted) return;
 
     flush(true);

@@ -11,17 +11,74 @@ export const NATIVE_IMAGE_HEADERS: Readonly<Record<string, string>> = {
   Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
 };
 
+export function nativeImageHeadersFor(
+  uri: string,
+  articleUrl?: string,
+): Record<string, string> {
+  const refererSource = articleUrl || uri;
+  try {
+    const parsed = new URL(refererSource);
+    return {
+      ...NATIVE_IMAGE_HEADERS,
+      Referer: `${parsed.origin}/`,
+    };
+  } catch {
+    return { ...NATIVE_IMAGE_HEADERS };
+  }
+}
+
+const PROXY_HOST = 'wsrv.nl';
+
+export function imageProxyFallback(uri: string, width = 1000, bustAttempt = 0): string | null {
+  try {
+    const parsed = new URL(uri);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      host === PROXY_HOST ||
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host.endsWith('.local')
+    ) {
+      return null;
+    }
+    const bust = bustAttempt > 0 ? `&cb=${bustAttempt}` : '';
+    return `https://${PROXY_HOST}/?url=${encodeURIComponent(parsed.href)}&w=${width}&output=jpg&q=84&we${bust}`;
+  } catch {
+    return null;
+  }
+}
+
 const PHYS_IMAGE_HOSTS = new Set(['scx1.b-cdn.net', 'scx2.b-cdn.net']);
 
-export function cardPhotoCandidates(uris: string[]): string[] {
+export function cardPhotoCandidates(uris: string[], bustAttempt = 0): string[] {
   const primary: string[] = [];
   const backups: string[] = [];
+  const proxyCandidates: string[] = [];
+
   for (const uri of uris) {
     try {
       const url = new URL(uri);
-      if (url.protocol === 'http:') url.protocol = 'https:';
+      const wasHttp = url.protocol === 'http:';
+      const rawHttp = wasHttp ? url.href : null;
+      if (wasHttp) url.protocol = 'https:';
       const host = url.hostname.toLowerCase();
       const original = url.href;
+
+      if (host.endsWith('ytimg.com')) {
+        const ytMatch = url.pathname.match(/\/(?:vi|vi_webp)\/([^/]+)\//i);
+        if (ytMatch?.[1]) {
+          const videoId = ytMatch[1];
+          primary.push(original);
+          backups.push(
+            `https://i.ytimg.com/vi/${videoId}/sddefault.jpg`,
+            `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+            `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`,
+          );
+          continue;
+        }
+      }
+
       if (PHYS_IMAGE_HOSTS.has(host) && !url.search) {
         const match = url.pathname.match(/^\/(?:csz|gfx)\/news\/(?:hires|tmb|\d+a?)\/(.+)$/i);
         if (match?.[1]) {
@@ -29,21 +86,32 @@ export function cardPhotoCandidates(uris: string[]): string[] {
           primary.push(`https://scx1.b-cdn.net/csz/news/800a/${asset}`);
           (url.pathname.includes('/hires/') ? backups : primary).push(original);
           backups.push(`https://scx1.b-cdn.net/csz/news/tmb/${asset}`);
+          const proxied = imageProxyFallback(`https://scx1.b-cdn.net/csz/news/800a/${asset}`, 900, bustAttempt);
+          if (proxied) proxyCandidates.push(proxied);
           continue;
         }
       }
+
       if (host.endsWith('.futurecdn.net') && !url.search) {
         const match = url.pathname.match(/^\/(.+)-(\d{2,4})-(\d{2})\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i);
         if (match && (Number(match[2]) > 900 || /\.(?:avif|webp)$/i.test(url.pathname))) {
           primary.push(`https://${host}/${match[1]}-768-${match[3]}.jpg`);
         }
       }
+
       primary.push(original);
+      if (rawHttp && rawHttp !== original) {
+        backups.push(rawHttp);
+      }
+      if (proxyCandidates.length < 2) {
+        const proxied = imageProxyFallback(original, 1000, bustAttempt);
+        if (proxied) proxyCandidates.push(proxied);
+      }
     } catch {
       // Invalid image URLs are not candidates.
     }
   }
-  return [...new Set([...primary, ...backups])];
+  return [...new Set([...primary, ...backups, ...proxyCandidates])];
 }
 
 export function highResPhotoVariants(uri: string): string[] {

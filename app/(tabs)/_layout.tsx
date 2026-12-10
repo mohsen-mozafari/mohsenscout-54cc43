@@ -4,7 +4,9 @@ import { useCallback, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
+import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { LiquidGlassTabBar } from '@/components/scout/LiquidGlassTabBar';
+import { markUiBusy } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 
 const views = [
@@ -43,6 +45,7 @@ export default function TabLayout() {
       if (nextIndex < 0 || nextIndex >= views.length) return;
       const target = views[nextIndex];
       if (!target) return;
+      markUiBusy(380);
       router.navigate(target.href);
     },
     [activeIndex, router],
@@ -56,15 +59,16 @@ export default function TabLayout() {
   return (
     <View style={styles.root}>
       <StatusBar style="light" />
+      <CosmicBackdrop />
       <GestureDetector gesture={swipeGesture}>
-        <View style={styles.root}>
+        <View style={styles.tabsHost}>
           <Tabs
             backBehavior="history"
             tabBar={(props) => <LiquidGlassTabBar {...props} />}
             screenOptions={{
               headerShown: false,
               freezeOnBlur: true,
-              sceneStyle: { backgroundColor: ink.bg },
+              sceneStyle: { backgroundColor: 'transparent' },
             }}
           >
             {views.map(({ name, title, label }) => (
@@ -88,5 +92,9 @@ const styles = StyleSheet.create({
   root: {
     flex: 1,
     backgroundColor: ink.bg,
+  },
+  tabsHost: {
+    flex: 1,
+    backgroundColor: 'transparent',
   },
 });

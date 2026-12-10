@@ -7,7 +7,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -20,7 +20,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { Action, ErrorText, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
@@ -88,17 +87,34 @@ export default function YouTubeSearchScreen() {
   const [playing, setPlaying] = useState<Video | null>(null);
   const [hydratedFrom, setHydratedFrom] = useState<number | null>(() => lastSearch?.savedAt ?? null);
   const [userEdited, setUserEdited] = useState(false);
+  const [listReady, setListReady] = useState(() => (lastSearch?.items.length ?? 0) === 0);
 
   const searchAbortRef = useRef<AbortController | null>(null);
 
-  if (!userEdited && hydratedFrom === null && lastSearch) {
-    setHydratedFrom(lastSearch.savedAt);
-    setQuery(lastSearch.query);
-    setOptions({ ...defaultOptions, ...lastSearch.options });
-    setItems(lastSearch.items);
-    setNextPage(lastSearch.next);
-    if (lastSearch.items.length > 0) setSearchedOnce(true);
-  }
+  // Hydrate saved search asynchronously if it arrives after initial mount.
+  useEffect(() => {
+    if (userEdited || hydratedFrom !== null || !lastSearch) return undefined;
+    const frame = requestAnimationFrame(() => {
+      setHydratedFrom(lastSearch.savedAt);
+      setQuery(lastSearch.query);
+      setOptions({ ...defaultOptions, ...lastSearch.options });
+      setItems(lastSearch.items);
+      setNextPage(lastSearch.next);
+      if (lastSearch.items.length > 0) setSearchedOnce(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [userEdited, hydratedFrom, lastSearch]);
+
+  // Let the tab transition and pinned top bar paint on frame 1 before mounting rich VideoCards.
+  useEffect(() => {
+    if (listReady) return undefined;
+    const frame = requestAnimationFrame(() => {
+      setListReady(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [listReady]);
+
+  const deferredItems = useDeferredValue(listReady ? items : []);
 
   useEffect(() => {
     void initializeConnection();
@@ -326,38 +342,6 @@ export default function YouTubeSearchScreen() {
 
   const header = (
     <View style={styles.header}>
-      {/* Top Bar: Title + API Key Pill */}
-      <View style={styles.titleRow}>
-        <Text style={styles.pageTitle}>YouTube</Text>
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Configure YouTube API key"
-          onPress={() => setShowKeyEditor((v) => !v)}
-          style={[
-            styles.keyPill,
-            configured && status !== 'Invalid' ? styles.keyPillReady : styles.keyPillMissing,
-          ]}
-        >
-          <KeyRound
-            size={12.5}
-            color={configured && status !== 'Invalid' ? ink.live : ink.amber}
-            strokeWidth={2}
-          />
-          <Text
-            style={[
-              styles.keyPillText,
-              { color: configured && status !== 'Invalid' ? ink.live : ink.amber },
-            ]}
-          >
-            {configured
-              ? status === 'Invalid'
-                ? 'Key Invalid'
-                : 'API Ready'
-              : 'Set API Key'}
-          </Text>
-        </PressableFeedback>
-      </View>
-
       {/* Collapsible API Key Editor */}
       {showKeyEditor && (
         <Animated.View
@@ -560,20 +544,52 @@ export default function YouTubeSearchScreen() {
 
   return (
     <View style={styles.screen}>
-      <CosmicBackdrop />
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        {/* Pinned Top Bar: paints immediately on frame 1 without waiting for list cards */}
+        <View style={styles.pinnedBar}>
+          <Text accessibilityRole="header" style={styles.pageTitle}>
+            YouTube
+          </Text>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Configure YouTube API key"
+            onPress={() => setShowKeyEditor((v) => !v)}
+            style={[
+              styles.keyPill,
+              configured && status !== 'Invalid' ? styles.keyPillReady : styles.keyPillMissing,
+            ]}
+          >
+            <KeyRound
+              size={12.5}
+              color={configured && status !== 'Invalid' ? ink.live : ink.amber}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.keyPillText,
+                { color: configured && status !== 'Invalid' ? ink.live : ink.amber },
+              ]}
+            >
+              {configured
+                ? status === 'Invalid'
+                  ? 'Key Invalid'
+                  : 'API Ready'
+                : 'Set API Key'}
+            </Text>
+          </PressableFeedback>
+        </View>
         {searching && (
           <View pointerEvents="none" style={styles.searchProgressTrack}>
             <Animated.View style={[styles.searchProgressFill, searchBarStyle]} />
           </View>
         )}
         <FlatList
-          data={items}
+          data={deferredItems}
           keyExtractor={videoKeyExtractor}
           renderItem={renderVideo}
           ListHeaderComponent={header}
-          initialNumToRender={4}
-          maxToRenderPerBatch={4}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
@@ -665,10 +681,19 @@ function ListGap() {
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: 'transparent',
   },
   safeArea: {
     flex: 1,
+  },
+  pinnedBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 6,
   },
   searchProgressTrack: {
     height: 2.5,
