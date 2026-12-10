@@ -134,6 +134,10 @@
     {
       "files": ["lib/notifications.ts"],
       "rules": { "import/no-unassigned-import": "off" }
+    },
+    {
+      "files": ["components/scout/StoryPhotoViewer.tsx"],
+      "rules": { "react/capitalized-calls": "off" }
     }
   ]
 }
