@@ -106,6 +106,8 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
         PRAGMA journal_mode = WAL;
         PRAGMA synchronous = NORMAL;
         PRAGMA temp_store = MEMORY;
+        PRAGMA busy_timeout = 5000;
+        PRAGMA cache_size = -8000;
 
         CREATE TABLE IF NOT EXISTS feed_sources (
           desk TEXT NOT NULL,
@@ -245,37 +247,57 @@ export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]
 
 export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
   const db = await getDb();
+  // Pre-parse payloads outside the SQLite write transaction to minimize write lock duration.
+  const preparedRows = rows.map((row) => ({
+    row,
+    stories: parseStoriesFromPayload(row.payload),
+  }));
+
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM feed_stories WHERE desk = ?', [desk]);
     await db.runAsync('DELETE FROM feed_sources WHERE desk = ?', [desk]);
-    for (const row of rows) {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
+
+    const sourceStmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    );
+    const storyStmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    try {
+      for (const { row, stories } of preparedRows) {
+        await sourceStmt.executeAsync([
           desk,
           row.source,
           row.updated,
           row.latencyMs,
           row.problem,
           row.resolvedUrl,
-        ],
-      );
-      const stories = parseStoriesFromPayload(row.payload);
-      for (let idx = 0; idx < stories.length; idx++) {
-        const story = stories[idx];
-        await db.runAsync(
-          `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
-           VALUES (?, ?, ?, ?, ?, ?, ?)`,
-          [desk, row.source, story.id, story.date, idx, story.json, utf16ByteSize(story.json)],
-        );
+        ]);
+        for (let idx = 0; idx < stories.length; idx++) {
+          const story = stories[idx];
+          await storyStmt.executeAsync([
+            desk,
+            row.source,
+            story.id,
+            story.date,
+            idx,
+            story.json,
+            utf16ByteSize(story.json),
+          ]);
+        }
       }
+    } finally {
+      await sourceStmt.finalizeAsync();
+      await storyStmt.finalizeAsync();
     }
   });
 }
 
 export async function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> {
   const db = await getDb();
+  const stories = parseStoriesFromPayload(row.payload);
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `INSERT OR REPLACE INTO feed_sources (desk, source, updated, latency_ms, problem, resolved_url)
@@ -293,14 +315,25 @@ export async function upsertDeskSnapshot(row: StoredSnapshotRow): Promise<void> 
       row.desk,
       row.source,
     ]);
-    const stories = parseStoriesFromPayload(row.payload);
-    for (let idx = 0; idx < stories.length; idx++) {
-      const story = stories[idx];
-      await db.runAsync(
-        `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [row.desk, row.source, story.id, story.date, idx, story.json, utf16ByteSize(story.json)],
-      );
+    const storyStmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    try {
+      for (let idx = 0; idx < stories.length; idx++) {
+        const story = stories[idx];
+        await storyStmt.executeAsync([
+          row.desk,
+          row.source,
+          story.id,
+          story.date,
+          idx,
+          story.json,
+          utf16ByteSize(story.json),
+        ]);
+      }
+    } finally {
+      await storyStmt.finalizeAsync();
     }
   });
 }
@@ -363,12 +396,21 @@ export async function replaceSavedStories(entries: SavedStoryEntry[]): Promise<v
   const db = await getDb();
   await db.withTransactionAsync(async () => {
     await db.runAsync('DELETE FROM saved_stories');
-    for (const entry of entries) {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
-         VALUES (?, ?, ?, ?)`,
-        [entry.id, entry.storyJson, entry.savedAt, utf16ByteSize(entry.storyJson)],
-      );
+    const stmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
+       VALUES (?, ?, ?, ?)`,
+    );
+    try {
+      for (const entry of entries) {
+        await stmt.executeAsync([
+          entry.id,
+          entry.storyJson,
+          entry.savedAt,
+          utf16ByteSize(entry.storyJson),
+        ]);
+      }
+    } finally {
+      await stmt.finalizeAsync();
     }
   });
 }
@@ -419,12 +461,16 @@ export async function writeResearchSections(
   const db = await getDb();
   const now = Date.now();
   await db.withTransactionAsync(async () => {
-    for (const [section, payload] of pairs) {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
-         VALUES (?, ?, ?, ?)`,
-        [section, payload, now, utf16ByteSize(payload)],
-      );
+    const stmt = await db.prepareAsync(
+      `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
+       VALUES (?, ?, ?, ?)`,
+    );
+    try {
+      for (const [section, payload] of pairs) {
+        await stmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
+      }
+    } finally {
+      await stmt.finalizeAsync();
     }
   });
 }

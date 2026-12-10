@@ -43,6 +43,7 @@ import { subscribeActiveTabPress } from '@/lib/navigation';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { matches, type Filters } from '@/lib/scout/feed';
 import { feedProblem, fetchAndParseFeed } from '@/lib/scout/network';
+import { setActiveDesk } from '@/lib/scout/scheduler';
 import {
   buildDailyBriefing,
   clusterStories,
@@ -217,8 +218,20 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     });
   }, [navigation]);
 
+  const [listMounted, setListMounted] = useState(false);
+
+  useEffect(() => {
+    if (listMounted) return undefined;
+    const frame = requestAnimationFrame(() => {
+      setListMounted(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [listMounted]);
+
   useFocusEffect(
     useCallback(() => {
+      // Elevate this desk's priority in the global scheduler immediately on tab focus.
+      setActiveDesk(desk);
       // Hydrate from local SQLite cache only; feeds refresh once per session on launch
       // or manually via pull-to-refresh / Sources drawer.
       void loadResearch().then(() => hydrate(desk));
@@ -232,9 +245,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const allDeskSources = useMemo(() => [...sources[desk], ...customList], [desk, customList]);
   const disabledSet = useMemo(() => new Set(disabledList), [disabledList]);
 
-  // Defer heavy list clustering/filtering behind urgent UI updates so the pinned top bar
-  // (refresh button, Brief, Feeds pill) always paints immediately on launch and tab switch.
-  const deferredDeskItems = useDeferredValue(deskItems);
+  // Defer heavy list clustering/filtering behind urgent UI updates AND wait 1 frame on cold mount
+  // so the pinned top bar (Refresh, Compact, Brief, Feeds) always paints immediately on frame 1.
+  const deferredDeskItems = useDeferredValue(listMounted ? deskItems : []);
 
   const baseList = useMemo(() => {
     const raw = !deferredDeskItems.length && isSpace ? [webbArchive] : deferredDeskItems;

@@ -1,21 +1,42 @@
 import { Platform } from 'react-native';
 import { httpUrl } from './feed';
+import { imagePool } from './scheduler';
 import { URL } from './urls';
 
-const RECOVERY_TIMEOUT_MS = 6_000;
+const RECOVERY_TIMEOUT_MS = 5_500;
 const MAX_CACHE_ENTRIES = 150;
 const MAX_HTML_SLICE = 64_000;
+const POSITIVE_CACHE_TTL_MS = 30 * 60 * 1000;
+const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000;
 
-const cache = new Map<string, string[]>();
+type RecoveryCacheEntry = {
+  images: string[];
+  expiresAt: number;
+};
+
+const cache = new Map<string, RecoveryCacheEntry>();
 const inFlight = new Map<string, Promise<string[]>>();
 
 function remember(articleUrl: string, images: string[]) {
   cache.delete(articleUrl);
-  cache.set(articleUrl, images);
+  cache.set(articleUrl, {
+    images,
+    expiresAt: Date.now() + (images.length > 0 ? POSITIVE_CACHE_TTL_MS : NEGATIVE_CACHE_TTL_MS),
+  });
   if (cache.size > MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
     if (oldest) cache.delete(oldest);
   }
+}
+
+function readCache(articleUrl: string): string[] | undefined {
+  const entry = cache.get(articleUrl);
+  if (!entry) return undefined;
+  if (Date.now() >= entry.expiresAt) {
+    cache.delete(articleUrl);
+    return undefined;
+  }
+  return entry.images;
 }
 
 function extractMetaImages(html: string, baseUrl: string): string[] {
@@ -57,61 +78,82 @@ function extractMetaImages(html: string, baseUrl: string): string[] {
 
 /**
  * Lazily fetches an article page's OpenGraph / Twitter Card image metadata when RSS image
- * candidates all fail. Memoized per article URL and deduplicated across concurrent cards.
+ * candidates all fail. Runs through the bounded `imagePool`, supports AbortSignal cancellation
+ * when a card unmounts, and caches failures with a 5-minute TTL.
  */
 export async function recoverArticleImages(
   articleUrl: string,
   forceRefresh = false,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  if (signal?.aborted) return [];
   const normalized = httpUrl(articleUrl);
   if (!normalized) return [];
 
-  if (!forceRefresh && cache.has(normalized)) {
-    return cache.get(normalized) ?? [];
+  if (!forceRefresh) {
+    const cached = readCache(normalized);
+    if (cached !== undefined) return cached;
   }
   const existing = inFlight.get(normalized);
   if (existing) return existing;
 
-  const task = (async () => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), RECOVERY_TIMEOUT_MS);
-    try {
-      const origin = (() => {
+  const task = imagePool
+    .enqueue(
+      async (jobSignal) => {
+        if (jobSignal.aborted) return [];
+        const controller = new AbortController();
+        const onAbort = () => controller.abort();
+        jobSignal.addEventListener('abort', onAbort, { once: true });
+        const timer = setTimeout(() => controller.abort(), RECOVERY_TIMEOUT_MS);
         try {
-          return new URL(normalized).origin;
+          const origin = (() => {
+            try {
+              return new URL(normalized).origin;
+            } catch {
+              return undefined;
+            }
+          })();
+          const headers: Record<string, string> =
+            Platform.OS === 'web'
+              ? { Accept: 'text/html,application/xhtml+xml' }
+              : {
+                  Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+                  'User-Agent':
+                    'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
+                  ...(origin ? { Referer: `${origin}/` } : {}),
+                };
+          const response = await fetch(normalized, {
+            signal: controller.signal,
+            headers,
+          });
+          if (!response.ok) {
+            remember(normalized, []);
+            return [];
+          }
+          const html = await response.text();
+          const images = extractMetaImages(html, normalized);
+          remember(normalized, images);
+          return images;
         } catch {
-          return undefined;
+          if (!jobSignal.aborted) {
+            remember(normalized, []);
+          }
+          return [];
+        } finally {
+          clearTimeout(timer);
+          jobSignal.removeEventListener('abort', onAbort);
         }
-      })();
-      const headers: Record<string, string> =
-        Platform.OS === 'web'
-          ? { Accept: 'text/html,application/xhtml+xml' }
-          : {
-              Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
-              'User-Agent':
-                'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
-              ...(origin ? { Referer: `${origin}/` } : {}),
-            };
-      const response = await fetch(normalized, {
-        signal: controller.signal,
-        headers,
-      });
-      if (!response.ok) {
-        remember(normalized, []);
-        return [];
-      }
-      const html = await response.text();
-      const images = extractMetaImages(html, normalized);
-      remember(normalized, images);
-      return images;
-    } catch {
-      remember(normalized, []);
-      return [];
-    } finally {
-      clearTimeout(timer);
+      },
+      {
+        priority: forceRefresh ? 'high' : 'normal',
+        signal,
+        dedupeKey: `og:${normalized}`,
+      },
+    )
+    .catch(() => [])
+    .finally(() => {
       inFlight.delete(normalized);
-    }
-  })();
+    });
 
   inFlight.set(normalized, task);
   return task;

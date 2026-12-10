@@ -107,9 +107,77 @@ export function cardPhotoCandidates(uris: string[]): string[] {
   return [...new Set([...primary, ...backups])];
 }
 
-export function cardPhotoCandidatesWithProxy(uris: string[], bustAttempt = 0): string[] {
+export type ImageFailureReason =
+  | 'timeout'
+  | 'network_error'
+  | 'tiny_pixel'
+  | 'yt_placeholder'
+  | 'cdn_error'
+  | 'deadline_exceeded';
+
+type FailedImageEntry = {
+  reason: ImageFailureReason;
+  expiresAt: number;
+};
+
+const DEFAULT_FAILURE_TTL_MS = 5 * 60 * 1000;
+const MAX_FAILED_IMAGE_ENTRIES = 400;
+const failedImageCache = new Map<string, FailedImageEntry>();
+
+export function recordImageFailure(
+  uri: string,
+  reason: ImageFailureReason,
+  ttlMs = DEFAULT_FAILURE_TTL_MS,
+  now = Date.now(),
+): void {
+  if (!uri) return;
+  failedImageCache.delete(uri);
+  failedImageCache.set(uri, { reason, expiresAt: now + Math.max(1_000, ttlMs) });
+  if (failedImageCache.size > MAX_FAILED_IMAGE_ENTRIES) {
+    const oldest = failedImageCache.keys().next().value;
+    if (oldest) failedImageCache.delete(oldest);
+  }
+}
+
+export function isImageRecentlyFailed(uri: string, now = Date.now()): boolean {
+  const entry = failedImageCache.get(uri);
+  if (!entry) return false;
+  if (now >= entry.expiresAt) {
+    failedImageCache.delete(uri);
+    return false;
+  }
+  return true;
+}
+
+export function getImageFailureReason(uri: string, now = Date.now()): ImageFailureReason | undefined {
+  const entry = failedImageCache.get(uri);
+  if (!entry) return undefined;
+  if (now >= entry.expiresAt) {
+    failedImageCache.delete(uri);
+    return undefined;
+  }
+  return entry.reason;
+}
+
+export function clearImageFailures(uris?: string[]): void {
+  if (!uris) {
+    failedImageCache.clear();
+    return;
+  }
+  for (const uri of uris) {
+    failedImageCache.delete(uri);
+  }
+}
+
+export function cardPhotoCandidatesWithProxy(
+  uris: string[],
+  bustAttempt = 0,
+  maxTotal = 8,
+): string[] {
   const direct = cardPhotoCandidates(uris);
   const proxyCandidates: string[] = [];
+  const seenProxyIdentities = new Set<string>();
+
   for (const candidate of direct) {
     if (proxyCandidates.length >= 2) break;
     try {
@@ -118,10 +186,20 @@ export function cardPhotoCandidatesWithProxy(uris: string[], bustAttempt = 0): s
     } catch {
       continue;
     }
+    const identity = photoIdentityKey(candidate);
+    if (seenProxyIdentities.has(identity) && direct.length > 2) continue;
+    seenProxyIdentities.add(identity);
     const proxied = imageProxyFallback(candidate, 1000, bustAttempt);
-    if (proxied) proxyCandidates.push(proxied);
+    if (proxied && !direct.includes(proxied)) {
+      proxyCandidates.push(proxied);
+    }
   }
-  return [...new Set([...direct, ...proxyCandidates])];
+
+  // Always reserve slots for proxy fallbacks so direct CDN variants never silently push
+  // independent recovery URLs past the candidate cap.
+  const limit = Math.max(proxyCandidates.length + 1, maxTotal);
+  const directBudget = Math.max(1, limit - proxyCandidates.length);
+  return [...new Set([...direct.slice(0, directBudget), ...proxyCandidates])];
 }
 
 export function highResPhotoVariants(uri: string): string[] {

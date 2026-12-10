@@ -1,5 +1,11 @@
 import { discoverFeedUrl, parseFeedAsync, type Story } from './feed';
-import { waitForUiIdle } from './scheduler';
+import { hasOffThreadFeedParser } from './feed-worker';
+import {
+  feedParsePool,
+  networkPool,
+  waitForUiIdle,
+  type TaskPriority,
+} from './scheduler';
 import type { Source } from './sources';
 
 export class HttpError extends Error {
@@ -185,25 +191,33 @@ function urlHost(url: string): string {
   return m?.[1]?.toLowerCase() ?? '';
 }
 
-// Serialize CPU-heavy XML/JSON parsing across concurrent network workers so only
-// one feed ever uses the JS thread at a time while other feeds download in parallel.
-let parseQueue: Promise<unknown> = Promise.resolve();
-async function withParseSlot<T>(task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  const prev = parseQueue;
-  let release!: () => void;
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  parseQueue = prev.then(() => gate);
-  await prev;
-  try {
-    if (signal?.aborted) throw new Error('Aborted');
-    await waitForUiIdle(signal);
-    if (signal?.aborted) throw new Error('Aborted');
-    return await task();
-  } finally {
-    release();
-  }
+export type FeedTaskContext = {
+  priority?: TaskPriority;
+  desk?: 'space' | 'youtube';
+};
+
+async function runPrioritizedParse<T>(
+  task: (signal: AbortSignal) => Promise<T>,
+  signal: AbortSignal | undefined,
+  ctx: FeedTaskContext,
+): Promise<T> {
+  return feedParsePool.enqueue(
+    async (jobSignal) => {
+      if (jobSignal.aborted) throw new Error('Aborted');
+      // Only wait for UI idle when falling back to JS-thread parsing; native Kotlin / Web Worker
+      // parsing runs off the JS thread and should not stall behind UI animations.
+      if (!hasOffThreadFeedParser() && ctx.priority !== 'critical') {
+        await waitForUiIdle(jobSignal);
+        if (jobSignal.aborted) throw new Error('Aborted');
+      }
+      return task(jobSignal);
+    },
+    {
+      priority: ctx.priority ?? 'normal',
+      desk: ctx.desk,
+      signal,
+    },
+  );
 }
 
 async function trySingleFeedUrl(
@@ -212,27 +226,47 @@ async function trySingleFeedUrl(
   signal: AbortSignal | undefined,
   timeout: number,
   allowAlternateProfile: boolean,
+  ctx: FeedTaskContext,
 ): Promise<{ stories: Story[]; resolvedUrl: string }> {
   const maxEntries = source.relevance ? 60 : 32;
-  const raw = await feedText(url, signal, { timeout, retries: allowAlternateProfile ? 1 : 0 });
+  const raw = await networkPool.enqueue(
+    (jobSignal) => feedText(url, jobSignal, { timeout, retries: allowAlternateProfile ? 1 : 0 }),
+    {
+      priority: ctx.priority ?? 'normal',
+      desk: ctx.desk,
+      signal,
+      dedupeKey: `feed:get:${url}`,
+    },
+  );
   if (signal?.aborted) throw new Error('Aborted');
   try {
-    const stories = await withParseSlot(
-      () => parseFeedAsync(raw, source, { maxEntries, signal }),
+    const stories = await runPrioritizedParse(
+      (jobSignal) => parseFeedAsync(raw, source, { maxEntries, signal: jobSignal }),
       signal,
+      ctx,
     );
     return { stories, resolvedUrl: url };
   } catch (parseError) {
     const discovered = discoverFeedUrl(raw, url);
     if (discovered && discovered !== url && !signal?.aborted) {
       try {
-        const discoveredRaw = await feedText(discovered, signal, {
-          timeout: Math.min(4_500, timeout),
-          retries: 0,
-        });
-        const stories = await withParseSlot(
-          () => parseFeedAsync(discoveredRaw, source, { maxEntries, signal }),
+        const discoveredRaw = await networkPool.enqueue(
+          (jobSignal) =>
+            feedText(discovered, jobSignal, {
+              timeout: Math.min(4_500, timeout),
+              retries: 0,
+            }),
+          {
+            priority: ctx.priority ?? 'normal',
+            desk: ctx.desk,
+            signal,
+            dedupeKey: `feed:get:${discovered}`,
+          },
+        );
+        const stories = await runPrioritizedParse(
+          (jobSignal) => parseFeedAsync(discoveredRaw, source, { maxEntries, signal: jobSignal }),
           signal,
+          ctx,
         );
         return { stories, resolvedUrl: discovered };
       } catch {
@@ -242,14 +276,24 @@ async function trySingleFeedUrl(
     // On native, a server may return an HTTP 200 HTML page to an RSS UA; retry once with browser UA.
     if (typeof document === 'undefined' && allowAlternateProfile && !signal?.aborted) {
       try {
-        const browserRaw = await feedText(url, signal, {
-          timeout: Math.min(4_500, timeout),
-          retries: 0,
-          profile: 'browser',
-        });
-        const stories = await withParseSlot(
-          () => parseFeedAsync(browserRaw, source, { maxEntries, signal }),
+        const browserRaw = await networkPool.enqueue(
+          (jobSignal) =>
+            feedText(url, jobSignal, {
+              timeout: Math.min(4_500, timeout),
+              retries: 0,
+              profile: 'browser',
+            }),
+          {
+            priority: ctx.priority ?? 'normal',
+            desk: ctx.desk,
+            signal,
+            dedupeKey: `feed:browser:${url}`,
+          },
+        );
+        const stories = await runPrioritizedParse(
+          (jobSignal) => parseFeedAsync(browserRaw, source, { maxEntries, signal: jobSignal }),
           signal,
+          ctx,
         );
         return { stories, resolvedUrl: url };
       } catch {
@@ -268,6 +312,7 @@ export async function fetchAndParseFeed(
   url: string,
   signal?: AbortSignal,
   preferredUrl?: string,
+  ctx: FeedTaskContext = {},
 ): Promise<{ stories: Story[]; resolvedUrl: string; latencyMs: number }> {
   const startedAt = Date.now();
   const candidates = buildFeedCandidates(source, url, preferredUrl);
@@ -289,7 +334,7 @@ export async function fetchAndParseFeed(
     const fallbackStep = source.official ? 5_500 : 4_500;
     const stepTimeout = Math.min(i === 0 ? primaryStep : fallbackStep, Math.max(1_500, remaining));
     try {
-      const result = await trySingleFeedUrl(source, candidate, signal, stepTimeout, i === 0);
+      const result = await trySingleFeedUrl(source, candidate, signal, stepTimeout, i === 0, ctx);
       return { ...result, latencyMs: Math.max(1, Date.now() - startedAt) };
     } catch (error) {
       lastError = error;
@@ -316,20 +361,40 @@ export async function fetchAndParseFeed(
     !signal?.aborted
   ) {
     try {
-      const siteHtml = await feedText(source.site, signal, {
-        timeout: Math.min(3_500, remainingForSite),
-        retries: 0,
-      });
+      const siteHtml = await networkPool.enqueue(
+        (jobSignal) =>
+          feedText(source.site, jobSignal, {
+            timeout: Math.min(3_500, remainingForSite),
+            retries: 0,
+          }),
+        {
+          priority: ctx.priority ?? 'normal',
+          desk: ctx.desk,
+          signal,
+          dedupeKey: `feed:site:${source.site}`,
+        },
+      );
       const discovered = discoverFeedUrl(siteHtml, source.site);
       const afterSite = deadline - Date.now();
       if (discovered && !candidates.includes(discovered) && afterSite >= 1_500 && !signal?.aborted) {
-        const discoveredRaw = await feedText(discovered, signal, {
-          timeout: Math.min(3_500, afterSite),
-          retries: 0,
-        });
+        const discoveredRaw = await networkPool.enqueue(
+          (jobSignal) =>
+            feedText(discovered, jobSignal, {
+              timeout: Math.min(3_500, afterSite),
+              retries: 0,
+            }),
+          {
+            priority: ctx.priority ?? 'normal',
+            desk: ctx.desk,
+            signal,
+            dedupeKey: `feed:get:${discovered}`,
+          },
+        );
         return {
-          stories: await withParseSlot(() =>
-            parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal }),
+          stories: await runPrioritizedParse(
+            (jobSignal) => parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal: jobSignal }),
+            signal,
+            ctx,
           ),
           resolvedUrl: discovered,
           latencyMs: Math.max(1, Date.now() - startedAt),

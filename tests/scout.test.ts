@@ -7,6 +7,7 @@ import {
   httpUrl,
   matches,
   parseFeed,
+  parseFeedAsync,
   parseFeedDate,
   rankStories,
 } from '../lib/scout/feed';
@@ -27,11 +28,17 @@ import {
 import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
 import {
   cardPhotoCandidates,
+  cardPhotoCandidatesWithProxy,
+  clearImageFailures,
   expandHighResCandidates,
+  getImageFailureReason,
+  isImageRecentlyFailed,
   photoQuality,
   preferPhoto,
+  recordImageFailure,
   shouldDismissPhoto,
 } from '../lib/scout/photo-quality';
+import { PriorityTaskPool, setActiveDesk } from '../lib/scout/scheduler';
 import {
   buildDailyBriefing,
   clusterStories,
@@ -834,4 +841,163 @@ void test('clusterStories always orders clusters newest first regardless of inpu
     clusters.map((c) => c.story.id),
     ['new', 'old'],
   );
+});
+
+void test('PriorityTaskPool enforces priority ordering, dynamic active-desk boost, cancellation, and deduplication', async () => {
+  const pool = new PriorityTaskPool({ name: 'test-pool', maxConcurrency: 1 });
+  const order: string[] = [];
+
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+
+  // Occupy the single worker slot so subsequent enqueued tasks sit in the priority queue.
+  const p0 = pool.enqueue(
+    async () => {
+      order.push('blocker');
+      await firstGate;
+      return 'blocker';
+    },
+    { priority: 'normal' },
+  );
+
+  const abortCtrl = new AbortController();
+  const pCancelled = pool.enqueue(
+    async () => {
+      order.push('cancelled');
+      return 'cancelled';
+    },
+    { priority: 'high', signal: abortCtrl.signal },
+  );
+
+  setActiveDesk('space');
+  const pYoutube = pool.enqueue(
+    async () => {
+      order.push('youtube');
+      return 'youtube';
+    },
+    { priority: 'normal', desk: 'youtube' },
+  );
+  const pSpace = pool.enqueue(
+    async () => {
+      order.push('space');
+      return 'space';
+    },
+    { priority: 'normal', desk: 'space' },
+  );
+  const pCritical = pool.enqueue(
+    async () => {
+      order.push('critical');
+      return 'critical';
+    },
+    { priority: 'critical' },
+  );
+
+  // Deduplication: two callers sharing dedupeKey execute only once
+  let dedupeRuns = 0;
+  const d1 = pool.enqueue(
+    async () => {
+      dedupeRuns += 1;
+      order.push('dedupe');
+      return 42;
+    },
+    { priority: 'low', dedupeKey: 'same-key' },
+  );
+  const d2 = pool.enqueue(
+    async () => {
+      dedupeRuns += 1;
+      return 99;
+    },
+    { priority: 'high', dedupeKey: 'same-key' },
+  );
+
+  // Cancel queued job before it ever reaches the head (no head-of-line blocking)
+  abortCtrl.abort();
+  await assert.rejects(pCancelled, /Aborted/);
+
+  // Switch active desk to youtube before releasing blocker -> youtube jumps ahead of space
+  setActiveDesk('youtube');
+  releaseFirst();
+
+  const results = await Promise.all([p0, pCritical, pYoutube, pSpace, d1, d2]);
+  assert.equal(results[4], 42);
+  assert.equal(results[5], 42);
+  assert.equal(dedupeRuns, 1);
+  assert.equal(order[0], 'blocker');
+  assert.equal(order[1], 'critical');
+  assert.ok(order.indexOf('youtube') < order.indexOf('space'));
+  assert.ok(!order.includes('cancelled'));
+});
+
+void test('cardPhotoCandidatesWithProxy preserves proxy fallbacks even with 8+ direct variants', () => {
+  const originals = [
+    'https://cdn.mos.cms.futurecdn.net/photo1-1920-80.jpg.webp',
+    'https://cdn.mos.cms.futurecdn.net/photo2-1920-80.jpg.webp',
+    'https://cdn.mos.cms.futurecdn.net/photo3-1920-80.jpg.webp',
+    'https://cdn.mos.cms.futurecdn.net/photo4-1920-80.jpg.webp',
+    'https://scx1.b-cdn.net/csz/news/tmb/2026/a.jpg',
+  ];
+  const direct = cardPhotoCandidates(originals);
+  assert.ok(direct.length >= 8, 'Fixture must produce at least 8 direct candidates');
+
+  const withProxy = cardPhotoCandidatesWithProxy(originals, 0, 8);
+  assert.ok(withProxy.length <= 8);
+  const proxyUrls = withProxy.filter((u) => u.startsWith('https://wsrv.nl/'));
+  assert.ok(proxyUrls.length >= 1, 'Proxy fallback must never be truncated by candidate cap');
+});
+
+void test('image failure TTL cache records, expires, and clears failures cleanly', () => {
+  const uri = 'https://example.test/broken-image.jpg';
+  clearImageFailures();
+  assert.equal(isImageRecentlyFailed(uri, 1000), false);
+
+  recordImageFailure(uri, 'timeout', 5000, 1000);
+  assert.equal(isImageRecentlyFailed(uri, 3000), true);
+  assert.equal(getImageFailureReason(uri, 3000), 'timeout');
+
+  // Expired after TTL
+  assert.equal(isImageRecentlyFailed(uri, 7000), false);
+
+  recordImageFailure(uri, 'network_error', 5000, 10000);
+  clearImageFailures([uri]);
+  assert.equal(isImageRecentlyFailed(uri, 11000), false);
+});
+
+void test('Android native ScoutFeedParserModule is registered in expo-module.config.json', async () => {
+  const configRaw = await readFile(
+    new URL('../modules/scout-translation/expo-module.config.json', import.meta.url),
+    'utf8',
+  );
+  const config = JSON.parse(configRaw) as { android?: { modules?: string[] } };
+  const modules = config.android?.modules ?? [];
+  assert.ok(modules.includes('me.bilt.scout.translation.ScoutTranslationModule'));
+  assert.ok(modules.includes('me.bilt.scout.translation.ScoutFeedParserModule'));
+});
+
+void test('Benchmark: parseFeedAsync + clusterStories handles 150-item feed accurately', async () => {
+  const itemsXml = Array.from({ length: 150 }, (_, i) => {
+    const day = String((i % 28) + 1).padStart(2, '0');
+    return `<item>
+      <title>Artemis Lunar Mission Update #${i + 1} from Kennedy Space Center</title>
+      <link>https://example.test/space/artemis-${i + 1}</link>
+      <description><![CDATA[<p>Detailed telemetry report for mission ${i + 1} with orbital trajectory data.</p><img src="https://example.test/img/${i + 1}.jpg" width="1200" height="675"/>]]></description>
+      <pubDate>Tue, ${day} Nov 2026 12:00:00 +0000</pubDate>
+    </item>`;
+  }).join('\n');
+  const feedXml = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Space Bench</title>${itemsXml}</channel></rss>`;
+  const benchSource = {
+    name: 'Space Bench',
+    official: true,
+    site: 'https://example.test/',
+  };
+
+  const startedAt = Date.now();
+  const parsed = await parseFeedAsync(feedXml, benchSource, { maxEntries: 150 });
+  const clustered = clusterStories(parsed);
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal(parsed.length, 150);
+  assert.ok(clustered.length > 0);
+  assert.ok(elapsedMs < 10_000, `Large feed parse + cluster took too long: ${elapsedMs}ms`);
 });

@@ -17,7 +17,12 @@ import type { Story } from './feed';
 import { retainDeskCache, type Snapshot } from './feed-cache';
 import { fetchAndParseFeed, feedProblem } from './network';
 import { useResearch } from './research-store';
-import { runWhenUiIdle, waitForUiIdle, yieldCooperative } from './scheduler';
+import {
+  effectiveDeskPriority,
+  storagePool,
+  waitForUiIdle,
+  yieldCooperative,
+} from './scheduler';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 
@@ -25,8 +30,8 @@ const LEGACY_FEED_KEY = (desk: Desk) => `scout:feed:${desk}`;
 const LEGACY_URL_KEY = (desk: Desk) => `scout:feed-urls:${desk}`;
 const SAVED_KEY = 'scout:saved';
 const MAX_STORIES_PER_SOURCE = 24;
-const WORKER_COUNT = 2;
-const COLD_FLUSH_INTERVAL_MS = 650;
+const WORKER_COUNT = 3;
+const COLD_FLUSH_INTERVAL_MS = 550;
 
 export type DeskState = {
   items: Story[];
@@ -53,13 +58,17 @@ const controllers: Partial<Record<Desk, AbortController>> = {};
 const hydrating: Partial<Record<Desk, Promise<void>>> = {};
 const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
 const hostQueues = new Map<string, Promise<unknown>>();
-let feedWrites = Promise.resolve();
+const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
 let cacheGeneration = 0;
 
-function queueFeedWrite(write: () => Promise<void>): Promise<void> {
-  const next = feedWrites.then(write);
-  feedWrites = next.catch(() => undefined);
-  return next;
+function queueFeedWrite(
+  write: () => Promise<void>,
+  options: { priority?: 'critical' | 'high' | 'low'; dedupeKey?: string } = {},
+): Promise<void> {
+  return storagePool.enqueue(() => write(), {
+    priority: options.priority ?? 'low',
+    dedupeKey: options.dedupeKey,
+  });
 }
 
 function hostOf(url: string): string {
@@ -295,26 +304,20 @@ export const useNews = create<NewsStore>((set, get) => ({
     set({ sessionBootstrapped: true });
 
     const generation = cacheGeneration;
-    // Hydrate the initial Space tab first so it paints cached stories right away,
-    // then yield before hydrating YouTube in the background.
+    // Hydrate both desks from local SQLite cache right away: Space first so the initial tab paints immediately.
     await get().hydrate('space');
-    if (generation !== cacheGeneration) return;
-    await yieldCooperative(60);
     if (generation !== cacheGeneration) return;
     await get().hydrate('youtube');
     if (generation !== cacheGeneration) return;
-    // Let the initial screen, top bar, and any early tab switches settle before network/XML work starts.
+
+    // Allow the initial frame and top bar to paint before launching background network/parse pools.
     await waitForUiIdle();
-    await yieldCooperative(420);
     if (generation !== cacheGeneration) return;
-    // Stagger desk refreshes so only one desk's worker pool runs at a time,
-    // keeping article reading, translation, search, and scrolling completely responsive.
-    await get().refresh('space');
-    if (generation !== cacheGeneration) return;
-    await waitForUiIdle();
-    await yieldCooperative(1600);
-    if (generation !== cacheGeneration) return;
-    await get().refresh('youtube');
+
+    // Launch both desks concurrently through the global prioritized scheduler (no artificial 1600ms serial delay).
+    // The currently visible desk automatically receives 'high' priority while the inactive desk runs at 'low'
+    // priority and dynamically promotes if the user switches tabs mid-refresh.
+    await Promise.allSettled([get().refresh('space'), get().refresh('youtube')]);
   },
 
   async refresh(desk, force = false) {
@@ -328,6 +331,11 @@ export const useNews = create<NewsStore>((set, get) => ({
     controllers[desk]?.abort();
     const ctrl = new AbortController();
     controllers[desk] = ctrl;
+    const myRefreshGen = ++refreshGeneration[desk];
+    const isStale = () =>
+      ctrl.signal.aborted ||
+      generation !== cacheGeneration ||
+      refreshGeneration[desk] !== myRefreshGen;
 
     const { active } = activeSourcesForDesk(desk);
     const totalSources = Math.max(1, active.length);
@@ -351,7 +359,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     let lastReportedProgress = 0.08;
 
     const flush = (final = false) => {
-      if (ctrl.signal.aborted) return;
+      if (isStale()) return;
       if (flushTimer) {
         clearTimeout(flushTimer);
         flushTimer = undefined;
@@ -373,7 +381,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     };
 
     const reportProgress = () => {
-      if (ctrl.signal.aborted) return;
+      if (isStale()) return;
       const nextProgress = Math.min(0.95, 0.08 + (completed / totalSources) * 0.87);
       if (nextProgress - lastReportedProgress < 0.07) return;
       lastReportedProgress = nextProgress;
@@ -395,7 +403,7 @@ export const useNews = create<NewsStore>((set, get) => ({
       if (flushTimer) return;
       flushTimer = setTimeout(() => {
         flushTimer = undefined;
-        if (!dirty || ctrl.signal.aborted) return;
+        if (!dirty || isStale()) return;
         flush(false);
       }, COLD_FLUSH_INTERVAL_MS);
     };
@@ -403,7 +411,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     const nextIndex = { value: 0 };
     const worker = async () => {
       while (nextIndex.value < active.length) {
-        if (ctrl.signal.aborted) return;
+        if (isStale()) return;
         const src = active[nextIndex.value++];
         if (!src.feed) {
           completed += 1;
@@ -411,11 +419,12 @@ export const useNews = create<NewsStore>((set, get) => ({
         }
         const preferred = snapshots[src.name]?.resolvedUrl;
         const targetUrl = preferred || src.feed;
+        const priority = effectiveDeskPriority(desk, force);
         try {
           const { stories, resolvedUrl, latencyMs } = await withHostThrottle(targetUrl, () =>
-            fetchAndParseFeed(src, src.feed!, ctrl.signal, preferred),
+            fetchAndParseFeed(src, src.feed!, ctrl.signal, preferred, { priority, desk }),
           );
-          if (ctrl.signal.aborted) return;
+          if (isStale()) return;
           snapshots[src.name] = {
             stories: stories.slice(0, MAX_STORIES_PER_SOURCE),
             updated: Date.now(),
@@ -424,7 +433,7 @@ export const useNews = create<NewsStore>((set, get) => ({
             resolvedUrl,
           };
         } catch (error) {
-          if (ctrl.signal.aborted) return;
+          if (isStale()) return;
           const problem = feedProblem(error);
           if (src.official) {
             recordDiagnostic('feed', `${src.name} (${desk}): ${problem}`, { level: 'warn' });
@@ -439,38 +448,35 @@ export const useNews = create<NewsStore>((set, get) => ({
           };
         } finally {
           completed += 1;
-          if (!ctrl.signal.aborted) {
+          if (!isStale()) {
             scheduleFlush();
           }
         }
-        // Yield cooperatively between sources so touches, scrolling, and tab switches never stutter.
-        await yieldCooperative(36, ctrl.signal);
+        await yieldCooperative(16, ctrl.signal);
       }
     };
 
     const workerCount = Math.min(WORKER_COUNT, Math.max(1, active.length));
     await Promise.all(Array.from({ length: workerCount }, worker));
-    if (ctrl.signal.aborted) {
+    if (isStale()) {
       clearTimeout(flushTimer);
       return;
     }
 
     await waitForUiIdle(ctrl.signal);
-    if (ctrl.signal.aborted) return;
+    if (isStale()) return;
 
     flush(true);
     delete working[desk];
     const retained = get()[desk].snapshots;
-    // Defer SQLite persistence until active frames finish so scrolling stays 60fps.
-    setTimeout(() => {
-      if (generation !== cacheGeneration) return;
-      runWhenUiIdle(() => {
-        if (generation !== cacheGeneration) return;
-        void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained))).catch(
-          () => undefined,
-        );
-      });
-    }, 350);
+    // Schedule low-priority SQLite persistence through storagePool so user actions always preempt it.
+    void queueFeedWrite(
+      async () => {
+        if (generation !== cacheGeneration || refreshGeneration[desk] !== myRefreshGen) return;
+        await writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained));
+      },
+      { priority: 'low', dedupeKey: `feed:write:${desk}:${myRefreshGen}` },
+    ).catch(() => undefined);
   },
 
   async refreshSource(desk, sourceName) {
@@ -496,7 +502,7 @@ export const useNews = create<NewsStore>((set, get) => ({
 
     try {
       const { stories, resolvedUrl, latencyMs } = await withHostThrottle(src.feed, () =>
-        fetchAndParseFeed(src, src.feed!),
+        fetchAndParseFeed(src, src.feed!, undefined, undefined, { priority: 'critical', desk }),
       );
       nextSnap = {
         stories: stories.slice(0, MAX_STORIES_PER_SOURCE),
@@ -543,7 +549,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     delete working.space;
     delete working.youtube;
     await Promise.all([hydrating.space, hydrating.youtube]);
-    await queueFeedWrite(clearDeskSnapshots);
+    await queueFeedWrite(clearDeskSnapshots, { priority: 'critical' });
     await AsyncStorage.multiRemove([
       LEGACY_FEED_KEY('space'),
       LEGACY_FEED_KEY('youtube'),

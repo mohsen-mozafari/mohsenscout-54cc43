@@ -1,6 +1,7 @@
 import { XMLParser, XMLValidator } from 'fast-xml-parser';
 import { decodeHTML } from 'entities';
 import { z } from 'zod';
+import { parseFeedXmlOffThread } from './feed-worker';
 import type { Source } from './sources';
 import { URL } from './urls';
 
@@ -962,8 +963,12 @@ export function parseFeed(raw: string, source: Source, maxEntries = 120): Story[
 const yieldParseFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 /**
- * Cooperative async feed parser that yields to the UI thread between XML stages
- * and every 6 entries so background refreshes never stutter scrolling or touches.
+ * Off-thread + cooperative async feed parser.
+ *
+ * 1. On Android native, delegates XML parsing to Kotlin's XmlPullParser background thread pool.
+ * 2. On Web, delegates XML parsing to a real Web Worker off the main thread.
+ * 3. Falls back to cooperative JS parsing with frame yields only when off-thread parsing is
+ *    unavailable (e.g. Node tests / iOS without native module) or for malformed XML recovery.
  */
 export async function parseFeedAsync(
   raw: string,
@@ -982,6 +987,30 @@ export async function parseFeedAsync(
     await yieldParseFrame();
     checkAborted();
     return parseJsonFeed(trimmed, source).slice(0, maxEntries);
+  }
+
+  // Try real off-thread XML parsing first (Android Kotlin XmlPullParser / Web Worker).
+  try {
+    const offThread = await parseFeedXmlOffThread(trimmed, maxEntries, signal);
+    checkAborted();
+    if (offThread && offThread.foundRoot && offThread.entries.length > 0) {
+      const stories: Story[] = [];
+      const CHUNK_SIZE = 8;
+      for (let i = 0; i < offThread.entries.length; i++) {
+        if (i > 0 && i % CHUNK_SIZE === 0) {
+          await yieldParseFrame();
+          checkAborted();
+        }
+        const mapped = mapFeedEntry(offThread.entries[i], source);
+        if (mapped) stories.push(mapped);
+      }
+      if (stories.length > 0 || source.relevance) {
+        return stories;
+      }
+    }
+  } catch (err) {
+    if (signal?.aborted) throw err;
+    // Malformed XML or native/worker error: fall through to resilient JS parser + loose recovery.
   }
 
   const sanitized = sanitizeXmlFeed(trimmed);

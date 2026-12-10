@@ -1,12 +1,12 @@
 import { Tabs, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { LiquidGlassTabBar } from '@/components/scout/LiquidGlassTabBar';
-import { markUiBusy } from '@/lib/scout/scheduler';
+import { markUiBusy, setActiveDesk } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 
 const views = [
@@ -15,6 +15,8 @@ const views = [
   { name: 'youtube-search', href: '/youtube-search', title: 'YouTube', label: 'YouTube Search' },
   { name: 'library', href: '/library', title: 'Library', label: 'Research Library' },
 ] as const;
+
+let currentTabIndex = 0;
 
 function createTabSwipeGesture(onDelta: (delta: number) => void) {
   return Gesture.Pan()
@@ -39,16 +41,29 @@ export default function TabLayout() {
   const foundIndex = views.findIndex((view) => view.name === tabSegment);
   const activeIndex = foundIndex >= 0 ? foundIndex : 0;
 
+  useEffect(() => {
+    currentTabIndex = activeIndex;
+    const scope =
+      tabSegment === 'index'
+        ? 'space'
+        : tabSegment === 'youtube-news'
+          ? 'youtube'
+          : 'other';
+    setActiveDesk(scope);
+  }, [activeIndex, tabSegment]);
+
+  // Keep gesture callback identity 100% stable across tab switches so GestureDetector
+  // never tears down and recreates its native Pan recognizer on navigation.
   const switchTabByDelta = useCallback(
     (delta: number) => {
-      const nextIndex = activeIndex + delta;
+      const nextIndex = currentTabIndex + delta;
       if (nextIndex < 0 || nextIndex >= views.length) return;
       const target = views[nextIndex];
       if (!target) return;
-      markUiBusy(380);
+      markUiBusy(320);
       router.navigate(target.href);
     },
-    [activeIndex, router],
+    [router],
   );
 
   const swipeGesture = useMemo(
@@ -67,6 +82,7 @@ export default function TabLayout() {
             tabBar={(props) => <LiquidGlassTabBar {...props} />}
             screenOptions={{
               headerShown: false,
+              lazy: true,
               freezeOnBlur: true,
               sceneStyle: { backgroundColor: 'transparent' },
             }}

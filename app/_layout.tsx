@@ -36,7 +36,7 @@ import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
 import { recordException } from '@/lib/scout/crash-log';
 import { useNews } from '@/lib/scout/news-store';
-import { waitForUiIdle } from '@/lib/scout/scheduler';
+import { storagePool } from '@/lib/scout/scheduler';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
 
@@ -135,7 +135,12 @@ export default function RootLayout() {
     // Refresh all feeds once per session on launch; switching tabs afterwards never auto-refreshes.
     void useNews.getState().bootstrapSession();
     const timer = setTimeout(() => {
-      void waitForUiIdle().then(() => runStorageMaintenance()).catch(() => undefined);
+      void storagePool
+        .enqueue(() => runStorageMaintenance(), {
+          priority: 'background',
+          dedupeKey: 'storage:maintenance',
+        })
+        .catch(() => undefined);
     }, 8000);
     return () => {
       clearTimeout(fallbackSplash);

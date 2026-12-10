@@ -16,10 +16,14 @@ import { httpUrl } from '@/lib/scout/feed';
 import { recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
   cardPhotoCandidatesWithProxy,
+  clearImageFailures,
   dedupeGalleryUris,
   expandHighResCandidates,
+  isImageRecentlyFailed,
   nativeImageHeadersFor,
   photoIdentityKey,
+  recordImageFailure,
+  type ImageFailureReason,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import { ink } from '@/lib/scout/theme';
@@ -27,8 +31,10 @@ import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
 
 const MAX_CARD_ATTEMPTS = 8;
-const ATTEMPT_TIMEOUT_MS = 9_000;
-const RETRY_TIMEOUT_MS = 12_000;
+const ATTEMPT_TIMEOUT_MS = 5_500;
+const RETRY_TIMEOUT_MS = 7_500;
+const OVERALL_DEADLINE_MS = 16_000;
+const RETRY_OVERALL_DEADLINE_MS = 22_000;
 const preferredImages = new Map<string, string>();
 
 export const NewsStoryImage = memo(function NewsStoryImage({
@@ -88,13 +94,17 @@ function DarkPulsePlaceholder() {
 }
 
 function buildCandidates(originals: string[], key: string, attempt: number): string[] {
-  const urls = cardPhotoCandidatesWithProxy(originals, attempt);
+  const urls = cardPhotoCandidatesWithProxy(originals, attempt, MAX_CARD_ATTEMPTS);
   const preferred = attempt === 0 ? preferredImages.get(key) : undefined;
-  return (
+  const ordered =
     preferred && urls.includes(preferred)
       ? [preferred, ...urls.filter((u) => u !== preferred)]
-      : urls
-  ).slice(0, MAX_CARD_ATTEMPTS);
+      : urls;
+  if (attempt === 0) {
+    const healthy = ordered.filter((u) => !isImageRecentlyFailed(u));
+    if (healthy.length > 0) return healthy;
+  }
+  return ordered;
 }
 
 function Photo({
@@ -112,9 +122,11 @@ function Photo({
   const [attempt, setAttempt] = useState(0);
   const [extraOriginals, setExtraOriginals] = useState<string[]>([]);
   const [recovering, setRecovering] = useState(false);
+  const [deadlineExceeded, setDeadlineExceeded] = useState(false);
   const [state, setState] = useState<{ index: number; loaded?: LoadedPhoto }>({ index: 0 });
   const [viewerOpen, setViewerOpen] = useState(false);
   const recoveryAttemptedRef = useRef(false);
+  const failureReasonsRef = useRef<ImageFailureReason[]>([]);
 
   const allOriginals = useMemo(
     () => (extraOriginals.length ? [...new Set([...originals, ...extraOriginals])] : originals),
@@ -126,7 +138,7 @@ function Photo({
   );
 
   const { index, loaded } = state;
-  const uri = candidates[index];
+  const uri = deadlineExceeded ? undefined : candidates[index];
 
   const naturalRatio = loaded ? loaded.width / Math.max(1, loaded.height) : null;
   const isVeryTallOrTiny = Boolean(
@@ -148,44 +160,67 @@ function Photo({
       ? ({ top: '47%', left: '50%' } as const)
       : 'center';
 
+  // Hard overall deadline per image attempt so no card ever remains stuck in Loading indefinitely.
+  useEffect(() => {
+    if (loaded || deadlineExceeded) return undefined;
+    const overallMs = attempt > 0 ? RETRY_OVERALL_DEADLINE_MS : OVERALL_DEADLINE_MS;
+    const timer = setTimeout(() => {
+      failureReasonsRef.current.push('deadline_exceeded');
+      setDeadlineExceeded(true);
+      setRecovering(false);
+      recordDiagnostic(
+        'image',
+        `Image deadline exceeded (${overallMs}ms, reasons=${failureReasonsRef.current.join(',')}): ${key}`,
+        { level: 'warn' },
+      );
+    }, overallMs);
+    return () => clearTimeout(timer);
+  }, [attempt, deadlineExceeded, key, loaded]);
+
   // Automatic article OG-image recovery when RSS candidates are all exhausted.
   useEffect(() => {
-    if (loaded || uri || recovering) return undefined;
+    if (loaded || uri || recovering || deadlineExceeded) return undefined;
     if (articleUrl && !recoveryAttemptedRef.current) {
       recoveryAttemptedRef.current = true;
       setRecovering(true);
-      let cancelled = false;
-      void recoverArticleImages(articleUrl, attempt > 0)
+      const controller = new AbortController();
+      void recoverArticleImages(articleUrl, attempt > 0, controller.signal)
         .then((found) => {
-          if (cancelled) return;
+          if (controller.signal.aborted) return;
           const fresh = found.filter((u) => !allOriginals.includes(u));
           if (fresh.length > 0) {
             setExtraOriginals((prev) => [...new Set([...prev, ...fresh])]);
           } else {
-            recordDiagnostic('image', `Image unavailable after ${candidates.length} attempts: ${key}`, {
-              level: 'warn',
-            });
+            recordDiagnostic(
+              'image',
+              `Image unavailable after ${candidates.length} attempts (${failureReasonsRef.current.join(',') || 'exhausted'}): ${key}`,
+              { level: 'warn' },
+            );
           }
         })
         .finally(() => {
-          if (!cancelled) setRecovering(false);
+          if (!controller.signal.aborted) setRecovering(false);
         });
       return () => {
-        cancelled = true;
+        controller.abort();
       };
     }
 
-    recordDiagnostic('image', `Image unavailable after ${candidates.length} attempts: ${key}`, {
-      level: 'warn',
-    });
+    recordDiagnostic(
+      'image',
+      `Image unavailable after ${candidates.length} attempts (${failureReasonsRef.current.join(',') || 'exhausted'}): ${key}`,
+      { level: 'warn' },
+    );
     return undefined;
-  }, [allOriginals, articleUrl, attempt, candidates.length, key, loaded, recovering, uri]);
+  }, [allOriginals, articleUrl, attempt, candidates.length, deadlineExceeded, key, loaded, recovering, uri]);
 
   // Per-candidate load timeout (longer on manual retry so slow connections can finish).
   useEffect(() => {
     if (loaded || !uri) return undefined;
     const timeoutMs = attempt > 0 ? RETRY_TIMEOUT_MS : ATTEMPT_TIMEOUT_MS;
     const timer = setTimeout(() => {
+      recordImageFailure(uri, 'timeout');
+      failureReasonsRef.current.push('timeout');
       setState((current) =>
         current.index === index && !current.loaded ? { index: index + 1 } : current,
       );
@@ -205,11 +240,14 @@ function Photo({
 
   const handleManualRetry = useCallback(() => {
     preferredImages.delete(key);
+    clearImageFailures(candidates);
+    failureReasonsRef.current = [];
     recoveryAttemptedRef.current = false;
+    setDeadlineExceeded(false);
     setRecovering(false);
     setAttempt((a) => a + 1);
     setState({ index: 0 });
-  }, [key]);
+  }, [candidates, key]);
 
   if (!uri) {
     if (recovering) {
@@ -245,7 +283,9 @@ function Photo({
     );
   }
 
-  const nextImage = () => {
+  const nextImage = (reason: ImageFailureReason) => {
+    if (uri) recordImageFailure(uri, reason);
+    failureReasonsRef.current.push(reason);
     setState((current) => (current.index === index ? { index: index + 1 } : current));
   };
 
@@ -302,8 +342,12 @@ function Photo({
               imageHeight > 0 &&
               imageHeight <= 90 &&
               uri.includes('ytimg.com');
-            if (isTinyPixel || (isYtPlaceholder && index + 1 < candidates.length)) {
-              nextImage();
+            if (isTinyPixel) {
+              nextImage('tiny_pixel');
+              return;
+            }
+            if (isYtPlaceholder && index + 1 < candidates.length) {
+              nextImage('yt_placeholder');
               return;
             }
             setState((current) =>
@@ -320,7 +364,7 @@ function Photo({
                 : current,
             );
           }}
-          onError={nextImage}
+          onError={() => nextImage('network_error')}
         />
         {!loaded && <DarkPulsePlaceholder />}
       </PressableFeedback>

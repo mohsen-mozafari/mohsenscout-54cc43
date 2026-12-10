@@ -18,8 +18,14 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, ErrorText, openLink, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
+import { recordDiagnostic } from '@/lib/scout/crash-log';
 import { formatCount } from '@/lib/scout/format-count';
-import { imageProxyFallback } from '@/lib/scout/photo-quality';
+import {
+  clearImageFailures,
+  imageProxyFallback,
+  isImageRecentlyFailed,
+  recordImageFailure,
+} from '@/lib/scout/photo-quality';
 import {
   computeViewVelocity,
   formatVideoBrief,
@@ -34,6 +40,10 @@ import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
 
 const EMPTY_NOTES: never[] = [];
+const THUMB_ATTEMPT_TIMEOUT_MS = 5_500;
+const THUMB_RETRY_TIMEOUT_MS = 7_500;
+const THUMB_OVERALL_DEADLINE_MS = 14_000;
+const THUMB_RETRY_DEADLINE_MS = 20_000;
 
 export const VideoCard = memo(function VideoCard({
   video,
@@ -54,6 +64,8 @@ export const VideoCard = memo(function VideoCard({
   const [thumbOpen, setThumbOpen] = useState(false);
   const [thumbIndex, setThumbIndex] = useState(0);
   const [thumbAttempt, setThumbAttempt] = useState(0);
+  const [thumbLoaded, setThumbLoaded] = useState(false);
+  const [thumbDeadlineHit, setThumbDeadlineHit] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -74,17 +86,47 @@ export const VideoCard = memo(function VideoCard({
     const primary = list[0];
     if (primary) {
       const proxied = imageProxyFallback(primary, 800, thumbAttempt);
-      if (proxied) list.push(proxied);
+      if (proxied && !list.includes(proxied)) list.push(proxied);
+    }
+    if (thumbAttempt === 0) {
+      const healthy = list.filter((u) => !isImageRecentlyFailed(u));
+      if (healthy.length > 0) return healthy;
     }
     return list;
   }, [video.image, thumbGallery, thumbAttempt]);
-  const activeThumbUri = cardThumbCandidates[thumbIndex];
+  const activeThumbUri = thumbDeadlineHit ? undefined : cardThumbCandidates[thumbIndex];
   const hdThumbUri = thumbGallery[0] ?? '';
 
   useEffect(() => {
     setThumbIndex(0);
     setThumbAttempt(0);
+    setThumbLoaded(false);
+    setThumbDeadlineHit(false);
   }, [video.id, video.image]);
+
+  // Per-candidate thumbnail timeout so a stalled CDN/ytimg socket never blocks the card.
+  useEffect(() => {
+    if (thumbLoaded || !activeThumbUri) return undefined;
+    const timeoutMs = thumbAttempt > 0 ? THUMB_RETRY_TIMEOUT_MS : THUMB_ATTEMPT_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      recordImageFailure(activeThumbUri, 'timeout');
+      setThumbIndex((i) => i + 1);
+    }, timeoutMs);
+    return () => clearTimeout(timer);
+  }, [activeThumbUri, thumbAttempt, thumbLoaded]);
+
+  // Hard overall deadline for video thumbnail loading.
+  useEffect(() => {
+    if (thumbLoaded || thumbDeadlineHit) return undefined;
+    const deadlineMs = thumbAttempt > 0 ? THUMB_RETRY_DEADLINE_MS : THUMB_OVERALL_DEADLINE_MS;
+    const timer = setTimeout(() => {
+      setThumbDeadlineHit(true);
+      recordDiagnostic('image', `YouTube thumbnail deadline exceeded for ${video.id}`, {
+        level: 'warn',
+      });
+    }, deadlineMs);
+    return () => clearTimeout(timer);
+  }, [thumbAttempt, thumbDeadlineHit, thumbLoaded, video.id]);
 
   useEffect(() => {
     return () => {
@@ -152,17 +194,29 @@ export const VideoCard = memo(function VideoCard({
               transition={120}
               style={styles.thumbImage}
               onLoad={({ source }) => {
+                const isTinyPixel =
+                  (source.width > 0 && source.width <= 2) ||
+                  (source.height > 0 && source.height <= 2);
                 const isYtPlaceholder =
                   source.width > 0 &&
                   source.width <= 120 &&
                   source.height > 0 &&
                   source.height <= 90 &&
                   activeThumbUri.includes('ytimg.com');
-                if (isYtPlaceholder && thumbIndex + 1 < cardThumbCandidates.length) {
+                if (isTinyPixel) {
+                  recordImageFailure(activeThumbUri, 'tiny_pixel');
                   setThumbIndex((i) => i + 1);
+                  return;
                 }
+                if (isYtPlaceholder && thumbIndex + 1 < cardThumbCandidates.length) {
+                  recordImageFailure(activeThumbUri, 'yt_placeholder');
+                  setThumbIndex((i) => i + 1);
+                  return;
+                }
+                setThumbLoaded(true);
               }}
               onError={() => {
+                recordImageFailure(activeThumbUri, 'network_error');
                 setThumbIndex((i) => i + 1);
               }}
             />
@@ -171,6 +225,9 @@ export const VideoCard = memo(function VideoCard({
               accessibilityRole="button"
               accessibilityLabel="Reload video thumbnail"
               onPress={() => {
+                clearImageFailures(cardThumbCandidates);
+                setThumbDeadlineHit(false);
+                setThumbLoaded(false);
                 setThumbAttempt((a) => a + 1);
                 setThumbIndex(0);
               }}

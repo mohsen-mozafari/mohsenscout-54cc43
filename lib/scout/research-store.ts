@@ -7,6 +7,7 @@ import {
   type ResearchSectionKey,
 } from './db';
 import { storySchema, type Story } from './feed';
+import { storagePool } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
@@ -391,7 +392,11 @@ function flushDirtySections(getState: () => ResearchStore) {
   }
   dirtySections.clear();
   persistQueue = persistQueue
-    .then(() => writeResearchSections(payload))
+    .then(() =>
+      storagePool.enqueue(() => writeResearchSections(payload), {
+        priority: 'high',
+      }),
+    )
     .catch(() => undefined);
 }
 
