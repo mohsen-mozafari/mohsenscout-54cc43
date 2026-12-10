@@ -1,5 +1,5 @@
-import { getImageTelemetry, type ImageTelemetry } from '@/lib/scout/photo-quality';
-import { getSchedulerSnapshot, type PoolStats } from '@/lib/scout/scheduler';
+import { getImageTelemetry, type ImageTelemetry } from './photo-quality';
+import { getSchedulerSnapshot, type PoolStats } from './scheduler';
 
 /**
  * Lightweight, bounded runtime performance telemetry for MOHSEN SCOUT.

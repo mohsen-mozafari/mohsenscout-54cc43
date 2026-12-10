@@ -170,7 +170,11 @@ export function validateLoadedPhoto(
   width: number,
   height: number,
 ): ImageFailureReason | null {
-  if ((width > 0 && width <= 2) || (height > 0 && height <= 2)) {
+  if (
+    (width > 0 && width <= 2) ||
+    (height > 0 && height <= 2) ||
+    (width > 0 && height > 0 && width <= 24 && height <= 24)
+  ) {
     return 'tiny_pixel';
   }
   if (isYouTubePlaceholderPhoto(uri, width, height)) {

@@ -2,7 +2,6 @@ package me.bilt.scout.translation
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.kxml2.io.KXmlParser
@@ -55,15 +54,15 @@ class ScoutFeedParserCoreTest {
 
     val story = result.stories[0]
     assertEquals("Artemis & Orion Mission Update", story["title"])
-    assertEquals("https://example.test/artemis?ref=1", story["link"])
+    assertEquals("https://example.test/artemis?ref=1", story["url"])
     assertEquals("NASA Test", story["source"])
     assertEquals(true, story["official"])
     assertTrue((story["body"] as String).contains("First paragraph"))
     assertTrue((story["body"] as String).contains("Second paragraph"))
-    assertNotNull(story["image"])
+    assertEquals("https://example.test/hero.jpg", story["image"])
     @Suppress("UNCHECKED_CAST")
-    val images = story["images"] as List<String>
-    assertTrue(images.contains("https://example.test/hero.jpg"))
+    val alternatives = story["imageAlternatives"] as List<String>
+    assertTrue(alternatives.contains("https://example.test/inline.jpg"))
   }
 
   @Test
@@ -90,8 +89,8 @@ class ScoutFeedParserCoreTest {
     assertEquals(1, result.stories.size)
     val story = result.stories[0]
     assertEquals("Starship Flight Analysis", story["title"])
-    assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", story["link"])
-    assertTrue((story["published"] as Long) > 0L)
+    assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", story["url"])
+    assertTrue((story["date"] as Double) > 0.0)
   }
 
   @Test
@@ -112,7 +111,7 @@ class ScoutFeedParserCoreTest {
     assertEquals("xml", result.format)
     assertEquals(1, result.stories.size)
     assertEquals("RDF Space Report", result.stories[0]["title"])
-    assertEquals("https://example.test/rdf-1", result.stories[0]["link"])
+    assertEquals("https://example.test/rdf-1", result.stories[0]["url"])
   }
 
   @Test
@@ -140,7 +139,7 @@ class ScoutFeedParserCoreTest {
     assertEquals(1, result.stories.size)
     val story = result.stories[0]
     assertEquals("Europa Clipper Telemetry", story["title"])
-    assertEquals("https://example.test/europa", story["link"])
+    assertEquals("https://example.test/europa", story["url"])
     assertEquals("https://example.test/europa-hero.jpg", story["image"])
     assertTrue((story["body"] as String).contains("Full telemetry report"))
   }

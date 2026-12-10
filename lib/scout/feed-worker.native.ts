@@ -101,16 +101,16 @@ export async function parseFeedOffThread(
       nativeParseMs: result.nativeParseMs,
     };
   } catch (err) {
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw new Error('Aborted', { cause: err });
     const code =
       err && typeof err === 'object' && 'code' in err
         ? String((err as { code?: unknown }).code)
         : '';
     if (code === 'PARSE_CANCELLED') {
-      throw new Error('Aborted');
+      throw new Error('Aborted', { cause: err });
     }
     if (code === 'INVALID_FEED') {
-      throw new Error(err instanceof Error ? err.message : 'Invalid feed');
+      throw new Error(err instanceof Error ? err.message : 'Invalid feed', { cause: err });
     }
     throw err;
   } finally {

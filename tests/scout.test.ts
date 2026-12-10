@@ -1023,7 +1023,7 @@ void test('Scheduler enforces strict maxQueueSize and rejects excess low-priorit
   // Queue is now full with 2 high-priority tasks; adding a low-priority task must reject immediately
   await assert.rejects(
     pool.enqueue(async () => 'overflow', { priority: 'low' }),
-    /Queue full/,
+    /queue full/i,
   );
   assert.equal(pool.getStats().queued, 2);
   assert.equal(pool.getStats().active, 1);
