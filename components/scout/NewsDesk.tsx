@@ -14,7 +14,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   KeyboardAvoidingView,
@@ -90,10 +90,92 @@ function CompactListGap() {
   return <View style={{ height: 9 }} />;
 }
 
+/**
+ * Isolated progress bar subscribed ONLY to `pending` and `progress` so
+ * background sync progress updates never re-render NewsDesk or its FlatList.
+ */
+const DeskSyncProgressBar = memo(function DeskSyncProgressBar({ desk }: { desk: Desk }) {
+  const pending = useNews((s) => s[desk].pending);
+  const progress = useNews((s) => s[desk].progress);
+  const barProgress = useSharedValue(0);
+
+  useEffect(() => {
+    const target = pending ? Math.max(0.12, Math.min(1, progress || 0.12)) : 0;
+    barProgress.value = withTiming(target, {
+      duration: pending ? 260 : 160,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [barProgress, pending, progress]);
+
+  const syncBarStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(barProgress.value * 100)}%`,
+  }));
+
+  if (!pending) return null;
+  return (
+    <View style={styles.syncTrack} accessibilityLabel="Refreshing feeds">
+      <Animated.View style={[styles.syncBar, syncBarStyle]} />
+    </View>
+  );
+});
+
+const DeskRefreshButton = memo(function DeskRefreshButton({
+  desk,
+  onRefresh,
+}: {
+  desk: Desk;
+  onRefresh: () => void;
+}) {
+  const pending = useNews((s) => s[desk].pending);
+  const spinDeg = useSharedValue(0);
+
+  useEffect(() => {
+    if (pending) {
+      spinDeg.value = 0;
+      spinDeg.value = withRepeat(
+        withTiming(360, { duration: 1100, easing: Easing.linear }),
+        -1,
+        false,
+      );
+    } else {
+      cancelAnimation(spinDeg);
+      spinDeg.value = withTiming(0, { duration: 160 });
+    }
+  }, [spinDeg, pending]);
+
+  const refreshSpinStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${spinDeg.value}deg` }],
+  }));
+
+  return (
+    <PressableFeedback
+      accessibilityRole="button"
+      accessibilityLabel="Refresh feeds"
+      isDisabled={pending}
+      onPress={onRefresh}
+      style={[styles.iconPill, pending && styles.iconPillBusy]}
+    >
+      <Animated.View style={refreshSpinStyle}>
+        <RefreshCw
+          size={13.5}
+          color={pending ? ink.accent : ink.secondary}
+          strokeWidth={2}
+        />
+      </Animated.View>
+    </PressableFeedback>
+  );
+});
+
 export function NewsDesk({ desk }: { desk: Desk }) {
   const isSpace = desk === 'space';
   const insets = useSafeAreaInsets();
-  const state = useNews((s) => s[desk]);
+  const deskItems = useNews((s) => s[desk].items);
+  const deskSnapshots = useNews((s) => s[desk].snapshots);
+  const deskUpdated = useNews((s) => s[desk].updated);
+  const deskPending = useNews((s) => s[desk].pending);
+  const deskHydrated = useNews((s) => s[desk].hydrated);
+  const deskStorageError = useNews((s) => s[desk].storageError);
+  const deskRetryingSources = useNews((s) => s[desk].retryingSources);
   const hydrate = useNews((s) => s.hydrate);
   const refresh = useNews((s) => s.refresh);
   const refreshSource = useNews((s) => s.refreshSource);
@@ -125,38 +207,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const [linkError, setLinkError] = useState('');
   const listRef = useRef<FlatList>(null);
   const navigation = useNavigation();
-
-  const barProgress = useSharedValue(0);
-  const spinDeg = useSharedValue(0);
-  useEffect(() => {
-    const target = state.pending ? Math.max(0.12, Math.min(1, state.progress || 0.12)) : 0;
-    barProgress.value = withTiming(target, {
-      duration: state.pending ? 260 : 160,
-      easing: Easing.out(Easing.cubic),
-    });
-  }, [barProgress, state.pending, state.progress]);
-
-  useEffect(() => {
-    if (state.pending) {
-      spinDeg.value = 0;
-      spinDeg.value = withRepeat(
-        withTiming(360, { duration: 1100, easing: Easing.linear }),
-        -1,
-        false,
-      );
-    } else {
-      cancelAnimation(spinDeg);
-      spinDeg.value = withTiming(0, { duration: 160 });
-    }
-  }, [spinDeg, state.pending]);
-
-  const syncBarStyle = useAnimatedStyle(() => ({
-    width: `${Math.round(barProgress.value * 100)}%`,
-  }));
-
-  const refreshSpinStyle = useAnimatedStyle(() => ({
-    transform: [{ rotate: `${spinDeg.value}deg` }],
-  }));
+  const handleForceRefresh = useCallback(() => {
+    void refresh(desk, true);
+  }, [desk, refresh]);
 
   useEffect(() => {
     return subscribeActiveTabPress(navigation, () => {
@@ -180,9 +233,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const disabledSet = useMemo(() => new Set(disabledList), [disabledList]);
 
   const baseList = useMemo(() => {
-    const raw = !state.items.length && isSpace ? [webbArchive] : state.items;
+    const raw = !deskItems.length && isSpace ? [webbArchive] : deskItems;
     return raw;
-  }, [state.items, isSpace]);
+  }, [deskItems, isSpace]);
 
   const baseClusters = useMemo(() => clusterStories(baseList), [baseList]);
 
@@ -286,12 +339,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     let errCount = 0;
     let actCount = 0;
     for (const source of avail) {
-      const snap = state.snapshots[source.name];
+      const snap = deskSnapshots[source.name];
       if (snap?.problem) errCount += 1;
       else if (snap?.updated) actCount += 1;
     }
     return { availability: avail, errors: errCount, active: actCount };
-  }, [allDeskSources, disabledSet, state.snapshots]);
+  }, [allDeskSources, disabledSet, deskSnapshots]);
 
   const clearAllFilters = () => {
     setFilters(defaults);
@@ -364,7 +417,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   }
   const hasDrawerFilters = Boolean(filters.days || filters.topic || filters.publisher);
 
-  const dotColor = state.pending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
+  const dotColor = deskPending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
 
   const togglePanel = (panel: 'briefing' | 'filters' | 'sources' | 'watchlist') => {
     setShowBriefingDrawer((v) => (panel === 'briefing' ? !v : false));
@@ -788,8 +841,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 Feed health · {active}/{availability.length} live
                 {errors > 0 ? ` · ${errors} issues` : ''}
               </Text>
-              {state.updated ? (
-                <Text style={ui.small}>Last sync {latestTime(state.updated)}</Text>
+              {deskUpdated ? (
+                <Text style={ui.small}>Last sync {latestTime(deskUpdated)}</Text>
               ) : null}
             </View>
             <View style={styles.statusStart}>
@@ -798,14 +851,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 variant="secondary"
                 size="sm"
                 isIconOnly
-                isDisabled={state.pending}
+                isDisabled={deskPending}
                 style={styles.sourceOpen}
                 onPress={() => void refresh(desk, true)}
               >
                 <RefreshCw
                   size={14}
                   strokeWidth={1.9}
-                  color={state.pending ? ink.quiet : ink.accent}
+                  color={deskPending ? ink.quiet : ink.accent}
                 />
               </Button>
               <PressableFeedback
@@ -821,8 +874,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           {allDeskSources.map((source) => {
             const isCustom = customList.some((c) => c.name === source.name);
             const enabled = !disabledSet.has(source.name);
-            const snap = state.snapshots[source.name];
-            const isRetrying = state.retryingSources.includes(source.name);
+            const snap = deskSnapshots[source.name];
+            const isRetrying = deskRetryingSources.includes(source.name);
             const sourceDot = !source.feed || !enabled
               ? ink.quiet
               : snap?.problem
@@ -962,9 +1015,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         </Animated.View>
       )}
 
-      {state.storageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
+      {deskStorageError && <ErrorText>Could not read or save the feed cache.</ErrorText>}
 
-      {!state.pending && errors > 0 && (
+      {!deskPending && errors > 0 && (
         <View style={styles.notice}>
           <CircleAlert size={13} color={ink.quiet} strokeWidth={1.8} />
           <Text style={[ui.small, { flex: 1 }]}>
@@ -974,11 +1027,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         </View>
       )}
 
-      {state.updated && !items[0]?.archive && (
+      {deskUpdated && !items[0]?.archive && (
         <View style={styles.metaCaption}>
           <Text style={styles.metaCaptionText}>
             {clusteredItems.length === 1 ? '1 story' : `${clusteredItems.length} stories`} · Updated{' '}
-            {latestTime(state.updated)}
+            {latestTime(deskUpdated)}
           </Text>
         </View>
       )}
@@ -1007,21 +1060,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             {isSpace ? 'Space' : 'YT News'}
           </Text>
           <View style={styles.headerRight}>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Refresh feeds"
-              isDisabled={state.pending}
-              onPress={() => void refresh(desk, true)}
-              style={[styles.iconPill, state.pending && styles.iconPillBusy]}
-            >
-              <Animated.View style={refreshSpinStyle}>
-                <RefreshCw
-                  size={13.5}
-                  color={state.pending ? ink.accent : ink.secondary}
-                  strokeWidth={2}
-                />
-              </Animated.View>
-            </PressableFeedback>
+            <DeskRefreshButton desk={desk} onRefresh={handleForceRefresh} />
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel={compactView ? 'Switch to card view' : 'Switch to compact view'}
@@ -1084,11 +1123,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             </PressableFeedback>
           </View>
         </View>
-        {state.pending && (
-          <View style={styles.syncTrack} accessibilityLabel="Refreshing feeds">
-            <Animated.View style={[styles.syncBar, syncBarStyle]} />
-          </View>
-        )}
+        <DeskSyncProgressBar desk={desk} />
         <KeyboardAvoidingView
           style={styles.safeArea}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -1129,7 +1164,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             windowSize={5}
             ItemSeparatorComponent={compactView ? CompactListGap : ListGap}
             ListEmptyComponent={
-              state.pending || !state.hydrated ? (
+              deskPending || !deskHydrated ? (
                 <View style={styles.skeleton}>
                   <Skeleton className="h-44 w-full rounded-2xl" />
                   <Skeleton className="h-5 w-4/5 rounded-md" />

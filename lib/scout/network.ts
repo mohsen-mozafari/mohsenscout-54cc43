@@ -1,4 +1,4 @@
-import { discoverFeedUrl, parseFeed, type Story } from './feed';
+import { discoverFeedUrl, parseFeedAsync, type Story } from './feed';
 import type { Source } from './sources';
 
 export class HttpError extends Error {
@@ -186,6 +186,25 @@ function urlHost(url: string): string {
 
 const yieldBeforeParse = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
+// Serialize CPU-heavy XML/JSON parsing across concurrent network workers so only
+// one feed ever uses the JS thread at a time while other feeds download in parallel.
+let parseQueue: Promise<unknown> = Promise.resolve();
+async function withParseSlot<T>(task: () => Promise<T>): Promise<T> {
+  const prev = parseQueue;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  parseQueue = prev.then(() => gate);
+  await prev;
+  try {
+    await yieldBeforeParse();
+    return await task();
+  } finally {
+    release();
+  }
+}
+
 async function trySingleFeedUrl(
   source: Source,
   url: string,
@@ -193,12 +212,14 @@ async function trySingleFeedUrl(
   timeout: number,
   allowAlternateProfile: boolean,
 ): Promise<{ stories: Story[]; resolvedUrl: string }> {
+  const maxEntries = source.relevance ? 60 : 32;
   const raw = await feedText(url, signal, { timeout, retries: allowAlternateProfile ? 1 : 0 });
   if (signal?.aborted) throw new Error('Aborted');
-  await yieldBeforeParse();
-  if (signal?.aborted) throw new Error('Aborted');
   try {
-    return { stories: parseFeed(raw, source), resolvedUrl: url };
+    const stories = await withParseSlot(() =>
+      parseFeedAsync(raw, source, { maxEntries, signal }),
+    );
+    return { stories, resolvedUrl: url };
   } catch (parseError) {
     const discovered = discoverFeedUrl(raw, url);
     if (discovered && discovered !== url && !signal?.aborted) {
@@ -207,8 +228,10 @@ async function trySingleFeedUrl(
           timeout: Math.min(4_500, timeout),
           retries: 0,
         });
-        await yieldBeforeParse();
-        return { stories: parseFeed(discoveredRaw, source), resolvedUrl: discovered };
+        const stories = await withParseSlot(() =>
+          parseFeedAsync(discoveredRaw, source, { maxEntries, signal }),
+        );
+        return { stories, resolvedUrl: discovered };
       } catch {
         // Fall through to alternate profile or original parse error
       }
@@ -221,8 +244,10 @@ async function trySingleFeedUrl(
           retries: 0,
           profile: 'browser',
         });
-        await yieldBeforeParse();
-        return { stories: parseFeed(browserRaw, source), resolvedUrl: url };
+        const stories = await withParseSlot(() =>
+          parseFeedAsync(browserRaw, source, { maxEntries, signal }),
+        );
+        return { stories, resolvedUrl: url };
       } catch {
         // Fall through to original parse error
       }
@@ -299,7 +324,9 @@ export async function fetchAndParseFeed(
           retries: 0,
         });
         return {
-          stories: parseFeed(discoveredRaw, source),
+          stories: await withParseSlot(() =>
+            parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal }),
+          ),
           resolvedUrl: discovered,
           latencyMs: Math.max(1, Date.now() - startedAt),
         };

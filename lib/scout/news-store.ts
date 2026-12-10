@@ -25,8 +25,7 @@ const LEGACY_URL_KEY = (desk: Desk) => `scout:feed-urls:${desk}`;
 const SAVED_KEY = 'scout:saved';
 const MAX_STORIES_PER_SOURCE = 24;
 const WORKER_COUNT = 2;
-const WARM_FLUSH_INTERVAL_MS = 2_200;
-const COLD_FLUSH_INTERVAL_MS = 350;
+const COLD_FLUSH_INTERVAL_MS = 550;
 
 const yieldToUi = (ms = 0) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -393,19 +392,15 @@ export const useNews = create<NewsStore>((set, get) => ({
     const scheduleFlush = () => {
       dirty = true;
       reportProgress();
+      // When the desk already has warm stories on screen, never trigger mid-refresh
+      // list/cluster/briefing recomputations — apply one clean atomic update when done.
+      if (hasWarmCache || get()[desk].items.length > 0) return;
       if (flushTimer) return;
-      const isWarm = get()[desk].items.length > 0;
-      const interval = isWarm ? WARM_FLUSH_INTERVAL_MS : COLD_FLUSH_INTERVAL_MS;
       flushTimer = setTimeout(() => {
+        flushTimer = undefined;
         if (!dirty || ctrl.signal.aborted) return;
-        if (isWarm) {
-          runWhenUiIdle(() => {
-            if (dirty && !ctrl.signal.aborted) flush(false);
-          });
-        } else {
-          flush(false);
-        }
-      }, interval);
+        flush(false);
+      }, COLD_FLUSH_INTERVAL_MS);
     };
 
     const nextIndex = { value: 0 };
@@ -463,7 +458,9 @@ export const useNews = create<NewsStore>((set, get) => ({
       return;
     }
 
-    await yieldToUi(0);
+    await new Promise<void>((resolve) => {
+      runWhenUiIdle(resolve);
+    });
     if (ctrl.signal.aborted) return;
 
     flush(true);

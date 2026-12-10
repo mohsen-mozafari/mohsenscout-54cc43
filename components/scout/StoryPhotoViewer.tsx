@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react-native';
@@ -8,6 +8,8 @@ import Animated, { useAnimatedStyle, useSharedValue, withTiming } from 'react-na
 import { scheduleOnRN } from 'react-native-worklets';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import {
+  cardPhotoCandidates,
+  highResPhotoVariants,
   NATIVE_IMAGE_HEADERS,
   photoIdentityKey,
   shouldDismissPhoto,
@@ -20,6 +22,30 @@ import { Action } from './DeskUI';
 
 const maxZoom = 4;
 const controlsHeight = 56;
+const CANDIDATE_TIMEOUT_MS = 7_000;
+
+type GalleryEntry = {
+  photo: LoadedPhoto;
+  candidates: string[];
+};
+
+function buildGalleryCandidates(uri: string, extra?: string[]): string[] {
+  const ordered = [
+    ...(extra ?? []),
+    ...cardPhotoCandidates([uri]),
+    ...highResPhotoVariants(uri),
+    uri,
+  ];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of ordered) {
+    if (item && !seen.has(item)) {
+      seen.add(item);
+      out.push(item);
+    }
+  }
+  return out;
+}
 
 function clamp(value: number, image: number, area: number, zoom: number) {
   'worklet';
@@ -49,12 +75,19 @@ export function StoryPhotoViewer({
   credit,
   onClose,
 }: StoryPhotoViewerProps) {
-  const gallery = useMemo<LoadedPhoto[]>(() => {
+  const gallery = useMemo<GalleryEntry[]>(() => {
     const primary = photo ?? (rawUri ? { uri: rawUri, width: 1280, height: 720 } : undefined);
-    const list: LoadedPhoto[] = [];
+    const list: GalleryEntry[] = [];
     const seenKeys = new Set<string>();
     if (primary) {
-      list.push(primary);
+      const primaryCandidates = buildGalleryCandidates(
+        primary.uri,
+        [primary.uri, ...(fallbacks ?? [])],
+      );
+      list.push({
+        photo: { ...primary, uri: primaryCandidates[0] ?? primary.uri },
+        candidates: primaryCandidates,
+      });
       seenKeys.add(photoIdentityKey(primary.uri));
     }
     if (uris) {
@@ -63,19 +96,22 @@ export function StoryPhotoViewer({
         const key = photoIdentityKey(u);
         if (!seenKeys.has(key)) {
           seenKeys.add(key);
-          list.push({ uri: u, width: 1280, height: 720 });
+          const itemCandidates = buildGalleryCandidates(u);
+          list.push({
+            photo: { uri: itemCandidates[0] ?? u, width: 1280, height: 720 },
+            candidates: itemCandidates,
+          });
         }
       }
     }
     return list;
-  }, [photo, rawUri, uris]);
+  }, [fallbacks, photo, rawUri, uris]);
 
   if (!visible || gallery.length === 0) return null;
 
   return (
     <StoryPhotoViewerInner
       gallery={gallery}
-      fallbacks={fallbacks}
       title={title}
       credit={credit}
       onClose={onClose}
@@ -85,19 +121,18 @@ export function StoryPhotoViewer({
 
 function StoryPhotoViewerInner({
   gallery,
-  fallbacks,
   title,
   credit,
   onClose,
 }: {
-  gallery: LoadedPhoto[];
-  fallbacks?: string[];
+  gallery: GalleryEntry[];
   title?: string;
   credit?: string;
   onClose: () => void;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
-  const photo = gallery[activeIndex] ?? gallery[0];
+  const entry = gallery[activeIndex] ?? gallery[0];
+  const photo = entry.photo;
   const { uri } = photo;
   const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
   const [savedUris, setSavedUris] = useState<Record<string, boolean>>({});
@@ -105,6 +140,35 @@ function StoryPhotoViewerInner({
   const [progress, setProgress] = useState<number | null>(null);
   const [saveError, setSaveError] = useState('');
   const [displayed, setDisplayed] = useState<LoadedPhoto>();
+  const prefetchedRef = useRef<Set<string>>(new Set());
+
+  // Prefetch adjacent and remaining gallery photos immediately so swiping past photo #1 is instant.
+  useEffect(() => {
+    if (gallery.length <= 1) return;
+    const priorityIndices: number[] = [];
+    if (activeIndex + 1 < gallery.length) priorityIndices.push(activeIndex + 1);
+    if (activeIndex - 1 >= 0) priorityIndices.push(activeIndex - 1);
+    for (let i = 0; i < gallery.length; i++) {
+      if (i !== activeIndex && !priorityIndices.includes(i)) {
+        priorityIndices.push(i);
+      }
+    }
+    const urlsToPrefetch: string[] = [];
+    for (const idx of priorityIndices) {
+      const primaryCandidate = gallery[idx]?.candidates[0];
+      if (primaryCandidate && !prefetchedRef.current.has(primaryCandidate)) {
+        prefetchedRef.current.add(primaryCandidate);
+        urlsToPrefetch.push(primaryCandidate);
+      }
+    }
+    if (!urlsToPrefetch.length) return;
+    void Image.prefetch(
+      urlsToPrefetch,
+      Platform.OS === 'web'
+        ? { cachePolicy: 'memory-disk' }
+        : { cachePolicy: 'memory-disk', headers: { ...NATIVE_IMAGE_HEADERS } },
+    ).catch(() => undefined);
+  }, [activeIndex, gallery]);
 
   const isSaved = savedUris[uri] || isPhotoSaved(uri);
   const isSaving = savingUri === uri;
@@ -207,9 +271,9 @@ function StoryPhotoViewerInner({
           >
             {viewport.width > 0 && viewport.height > 0 && (
               <ZoomablePhoto
-                key={uri}
+                key={`${activeIndex}:${uri}`}
                 uri={uri}
-                fallbacks={activeIndex === 0 ? fallbacks : undefined}
+                candidates={entry.candidates}
                 dimensions={photo}
                 viewport={viewport}
                 canPrev={activeIndex > 0}
@@ -234,7 +298,7 @@ function StoryPhotoViewerInner({
 
 function ZoomablePhoto({
   uri,
-  fallbacks,
+  candidates,
   dimensions,
   viewport,
   canPrev,
@@ -245,7 +309,7 @@ function ZoomablePhoto({
   onLoad,
 }: {
   uri: string;
-  fallbacks?: string[];
+  candidates: string[];
   dimensions: Size;
   viewport: Size;
   canPrev: boolean;
@@ -255,20 +319,26 @@ function ZoomablePhoto({
   onClose: () => void;
   onLoad: (photo: LoadedPhoto | undefined) => void;
 }) {
-  const candidateUris = useMemo(() => {
-    const out = [uri];
-    if (fallbacks) {
-      for (const f of fallbacks) {
-        if (f && !out.includes(f)) out.push(f);
-      }
-    }
-    return out;
-  }, [fallbacks, uri]);
+  const candidateUris = useMemo(() => (candidates.length ? candidates : [uri]), [candidates, uri]);
   const [fallbackIndex, setFallbackIndex] = useState(0);
   const activeUri = candidateUris[fallbackIndex] ?? uri;
   const [intrinsic, setIntrinsic] = useState(dimensions);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
+
+  // Advance to the next candidate if the current CDN URL stalls while loading.
+  useEffect(() => {
+    if (state !== 'loading') return undefined;
+    const timer = setTimeout(() => {
+      if (fallbackIndex + 1 < candidateUris.length) {
+        setFallbackIndex((i) => i + 1);
+      } else {
+        onLoad(undefined);
+        setState('error');
+      }
+    }, CANDIDATE_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [candidateUris.length, fallbackIndex, onLoad, state]);
   const scale = useSharedValue(1);
   const x = useSharedValue(0);
   const y = useSharedValue(0);
@@ -488,6 +558,7 @@ function ZoomablePhoto({
                   : { uri: activeUri, headers: NATIVE_IMAGE_HEADERS }
               }
               cachePolicy="memory-disk"
+              priority="high"
               contentFit="contain"
               style={[styles.image, state !== 'ready' && styles.hidden]}
               onLoad={({ source }) => {
@@ -534,15 +605,14 @@ function ZoomablePhoto({
               <Text accessibilityRole="alert" style={styles.error}>
                 Could not load this photo.
               </Text>
-              {attempt === 0 && (
-                <Action
-                  title="Retry photo"
-                  onPress={() => {
-                    setState('loading');
-                    setAttempt(1);
-                  }}
-                />
-              )}
+              <Action
+                title="Retry photo"
+                onPress={() => {
+                  setFallbackIndex(0);
+                  setState('loading');
+                  setAttempt((a) => a + 1);
+                }}
+              />
             </View>
           )}
         </View>

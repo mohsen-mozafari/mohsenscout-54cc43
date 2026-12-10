@@ -518,20 +518,15 @@ function protectStopNodeContent(xml: string): string {
   );
 }
 
+// Match illegal XML 1.0 control characters in a single native regex pass instead of a char-by-char loop.
+// eslint-disable-next-line no-control-regex
+const INVALID_XML_CHAR_RE = /[\x00-\x08\x0B\x0C\x0E-\x1F\uFFFE\uFFFF]/g;
+
 function stripInvalidXmlChars(input: string): string {
-  let out = '';
-  for (let i = 0; i < input.length; i++) {
-    const code = input.charCodeAt(i);
-    const isIllegalControl =
-      code <= 0x08 ||
-      code === 0x0b ||
-      code === 0x0c ||
-      (code >= 0x0e && code <= 0x1f) ||
-      code === 0xfffe ||
-      code === 0xffff;
-    if (!isIllegalControl) out += input[i];
-  }
-  return out;
+  INVALID_XML_CHAR_RE.lastIndex = 0;
+  if (!INVALID_XML_CHAR_RE.test(input)) return input;
+  INVALID_XML_CHAR_RE.lastIndex = 0;
+  return input.replace(INVALID_XML_CHAR_RE, '');
 }
 
 function sanitizeXmlFeed(raw: string): string {
@@ -785,23 +780,99 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
   });
 }
 
-export function parseFeed(raw: string, source: Source): Story[] {
+function mapFeedEntry(entry: unknown, source: Source): Story | null {
+  const item = node(entry);
+  const url = extractEntryUrl(item, source.site);
+  const mediaGroup = node(pick(item, 'media:group'));
+  const title = plain(
+    decoded(
+      pick(item, 'title', 'atom:title', 'dc:title', 'media:title') ??
+        pick(mediaGroup, 'media:title'),
+    ),
+  );
+  const summaryHtml = decoded(
+    pick(
+      item,
+      'description',
+      'summary',
+      'atom:summary',
+      'subtitle',
+      'dc:description',
+      'itunes:summary',
+      'media:description',
+    ) ?? pick(mediaGroup, 'media:description'),
+  );
+  const bodyHtml = decoded(
+    pick(item, 'content:encoded', 'content', 'atom:content', 'body', 'fulltext'),
+  );
+  const body = plain(bodyHtml);
+  const summary = plain(summaryHtml);
+  const categories = pickAll(item, 'category', 'dc:subject')
+    .map((c) => str(c) || str(node(c)['@_term']) || str(node(c)['@_label']))
+    .join(' ');
+  if (
+    !url ||
+    !title ||
+    (source.relevance &&
+      !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body} ${categories}`))
+  ) {
+    return null;
+  }
+  const [image, ...alternatives] = storyImages(item, url, `${bodyHtml}\n${summaryHtml}`);
+  const imageAlternatives = alternatives.length ? alternatives : undefined;
+  const credit = [item, ...pickAll(item, 'media:group').map(node)]
+    .flatMap((parent) => pickAll(parent, 'media:credit'))
+    .map((value) => plain(decoded(value)))
+    .find(Boolean);
+  const date = parseFeedDate(
+    str(
+      pick(
+        item,
+        'pubDate',
+        'published',
+        'atom:published',
+        'dc:date',
+        'dcterms:created',
+        'dcterms:modified',
+        'updated',
+        'atom:updated',
+        'modified',
+        'issued',
+        'a10:updated',
+        'date',
+        'created',
+      ),
+    ),
+  );
+  return {
+    id: url,
+    title,
+    summary: summary || body.split(/\n+/)[0] || '',
+    body,
+    date,
+    image,
+    imageAlternatives,
+    credit,
+    source: source.name,
+    official: source.official,
+    url,
+    publisher: source.site,
+  };
+}
+
+function precheckRawFeed(raw: string): { trimmed: string; isJson: boolean } {
   const trimmed = raw.replace(/^\uFEFF/, '').trim();
   if (!trimmed || trimmed.length > 5_000_000) {
     throw new Error('Invalid feed');
   }
-
-  // Support JSON Feed 1.0/1.1 and common JSON news feed formats.
   if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-    return parseJsonFeed(trimmed, source);
+    return { trimmed, isJson: true };
   }
-
   // Reject XML entity / internal DTD subset attacks outside CDATA blocks.
   const withoutCdata = trimmed.replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '');
   if (/<!ENTITY/i.test(withoutCdata) || /<!DOCTYPE[^>]*\[/i.test(withoutCdata)) {
     throw new Error('Invalid feed');
   }
-
   // Reject plain HTML documents (error pages, Cloudflare challenges, homepages).
   if (
     /^(?:<!DOCTYPE\s+html\b|<html\b)/i.test(trimmed) &&
@@ -809,124 +880,134 @@ export function parseFeed(raw: string, source: Source): Story[] {
   ) {
     throw new Error('Invalid feed');
   }
+  return { trimmed, isJson: false };
+}
 
-  let xml = sanitizeXmlFeed(trimmed);
-  let isValidXml = XMLValidator.validate(xml) === true;
-
-  if (!isValidXml) {
-    const protectedXml = protectStopNodeContent(xml);
-    if (protectedXml !== xml) {
-      xml = protectedXml;
-      isValidXml = XMLValidator.validate(xml) === true;
-    }
-  }
-
+function parseXmlDocument(xmlInput: string, source: Source): {
+  xml: string;
+  entries?: unknown[];
+  looseFallback?: Story[];
+  isValidXml: boolean;
+} {
+  let xml = xmlInput;
   let parsedRoot: Node | undefined;
+  let isValidXml = true;
+
   try {
     parsedRoot = node(parser.parse(xml));
   } catch {
-    const loose = parseLooseXmlFeed(xml, source);
-    if (loose.length > 0) return loose;
-    throw new Error('Invalid feed');
+    isValidXml = false;
   }
 
-  const { foundRoot, entries } = findFeedEntries(parsedRoot);
-  if (!foundRoot) {
+  let found = parsedRoot ? findFeedEntries(parsedRoot) : { foundRoot: false, entries: [] };
+
+  // Only run heavier protectStopNodeContent + XMLValidator when the fast parse failed or yielded no entries.
+  if (!found.foundRoot || found.entries.length === 0) {
+    isValidXml = XMLValidator.validate(xml) === true;
+    if (!isValidXml) {
+      const protectedXml = protectStopNodeContent(xml);
+      if (protectedXml !== xml) {
+        xml = protectedXml;
+        isValidXml = XMLValidator.validate(xml) === true;
+      }
+      try {
+        parsedRoot = node(parser.parse(xml));
+        found = findFeedEntries(parsedRoot);
+      } catch {
+        const loose = parseLooseXmlFeed(xml, source);
+        if (loose.length > 0) return { xml, looseFallback: loose, isValidXml };
+        throw new Error('Invalid feed');
+      }
+    }
+  }
+
+  if (!found.foundRoot) {
     const loose = parseLooseXmlFeed(xml, source);
-    if (loose.length > 0) return loose;
+    if (loose.length > 0) return { xml, looseFallback: loose, isValidXml };
     throw new Error('Not an RSS or Atom feed');
   }
-  if (!isValidXml && entries.length === 0) {
+  if (!isValidXml && found.entries.length === 0) {
     const loose = parseLooseXmlFeed(xml, source);
-    if (loose.length > 0) return loose;
+    if (loose.length > 0) return { xml, looseFallback: loose, isValidXml };
     throw new Error('Invalid feed');
   }
 
-  const stories = entries
-    .slice(0, 120)
-    .flatMap((entry) => {
-      const item = node(entry);
-      const url = extractEntryUrl(item, source.site);
-      const mediaGroup = node(pick(item, 'media:group'));
-      const title = plain(
-        decoded(
-          pick(item, 'title', 'atom:title', 'dc:title', 'media:title') ??
-            pick(mediaGroup, 'media:title'),
-        ),
-      );
-      const summaryHtml = decoded(
-        pick(
-          item,
-          'description',
-          'summary',
-          'atom:summary',
-          'subtitle',
-          'dc:description',
-          'itunes:summary',
-          'media:description',
-        ) ?? pick(mediaGroup, 'media:description'),
-      );
-      const bodyHtml = decoded(
-        pick(item, 'content:encoded', 'content', 'atom:content', 'body', 'fulltext'),
-      );
-      const body = plain(bodyHtml);
-      const summary = plain(summaryHtml);
-      const categories = pickAll(item, 'category', 'dc:subject')
-        .map((c) => str(c) || str(node(c)['@_term']) || str(node(c)['@_label']))
-        .join(' ');
-      if (
-        !url ||
-        !title ||
-        (source.relevance &&
-          !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body} ${categories}`))
-      )
-        return [];
-      const [image, ...alternatives] = storyImages(item, url, `${bodyHtml}\n${summaryHtml}`);
-      const imageAlternatives = alternatives.length ? alternatives : undefined;
-      const credit = [item, ...pickAll(item, 'media:group').map(node)]
-        .flatMap((parent) => pickAll(parent, 'media:credit'))
-        .map((value) => plain(decoded(value)))
-        .find(Boolean);
-      const date = parseFeedDate(
-        str(
-          pick(
-            item,
-            'pubDate',
-            'published',
-            'atom:published',
-            'dc:date',
-            'dcterms:created',
-            'dcterms:modified',
-            'updated',
-            'atom:updated',
-            'modified',
-            'issued',
-            'a10:updated',
-            'date',
-            'created',
-          ),
-        ),
-      );
-      return [
-        {
-          id: url,
-          title,
-          summary: summary || body.split(/\n+/)[0] || '',
-          body,
-          date,
-          image,
-          imageAlternatives,
-          credit,
-          source: source.name,
-          official: source.official,
-          url,
-          publisher: source.site,
-        },
-      ];
-    });
-  if (stories.length === 0 && (!isValidXml || (entries.length > 0 && !source.relevance))) {
+  return { xml, entries: found.entries, isValidXml };
+}
+
+export function parseFeed(raw: string, source: Source, maxEntries = 120): Story[] {
+  const { trimmed, isJson } = precheckRawFeed(raw);
+  if (isJson) {
+    return parseJsonFeed(trimmed, source).slice(0, maxEntries);
+  }
+
+  const sanitized = sanitizeXmlFeed(trimmed);
+  const { xml, entries, looseFallback, isValidXml } = parseXmlDocument(sanitized, source);
+  if (looseFallback) return looseFallback.slice(0, maxEntries);
+
+  const slice = (entries ?? []).slice(0, maxEntries);
+  const stories: Story[] = [];
+  for (let i = 0; i < slice.length; i++) {
+    const mapped = mapFeedEntry(slice[i], source);
+    if (mapped) stories.push(mapped);
+  }
+
+  if (stories.length === 0 && (!isValidXml || (slice.length > 0 && !source.relevance))) {
     const loose = parseLooseXmlFeed(xml, source);
-    if (loose.length > 0) return loose;
+    if (loose.length > 0) return loose.slice(0, maxEntries);
+  }
+  return stories;
+}
+
+const yieldParseFrame = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/**
+ * Cooperative async feed parser that yields to the UI thread between XML stages
+ * and every 6 entries so background refreshes never stutter scrolling or touches.
+ */
+export async function parseFeedAsync(
+  raw: string,
+  source: Source,
+  options: { maxEntries?: number; signal?: AbortSignal } = {},
+): Promise<Story[]> {
+  const maxEntries = options.maxEntries ?? 120;
+  const signal = options.signal;
+  const checkAborted = () => {
+    if (signal?.aborted) throw new Error('Aborted');
+  };
+
+  checkAborted();
+  const { trimmed, isJson } = precheckRawFeed(raw);
+  if (isJson) {
+    await yieldParseFrame();
+    checkAborted();
+    return parseJsonFeed(trimmed, source).slice(0, maxEntries);
+  }
+
+  const sanitized = sanitizeXmlFeed(trimmed);
+  await yieldParseFrame();
+  checkAborted();
+
+  const { xml, entries, looseFallback, isValidXml } = parseXmlDocument(sanitized, source);
+  if (looseFallback) return looseFallback.slice(0, maxEntries);
+
+  const slice = (entries ?? []).slice(0, maxEntries);
+  const stories: Story[] = [];
+  const CHUNK_SIZE = 6;
+  for (let i = 0; i < slice.length; i++) {
+    if (i > 0 && i % CHUNK_SIZE === 0) {
+      await yieldParseFrame();
+      checkAborted();
+    }
+    const mapped = mapFeedEntry(slice[i], source);
+    if (mapped) stories.push(mapped);
+  }
+
+  if (stories.length === 0 && (!isValidXml || (slice.length > 0 && !source.relevance))) {
+    await yieldParseFrame();
+    checkAborted();
+    const loose = parseLooseXmlFeed(xml, source);
+    if (loose.length > 0) return loose.slice(0, maxEntries);
   }
   return stories;
 }
