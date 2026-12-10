@@ -3,22 +3,11 @@ import { create } from 'zustand';
 import { z } from 'zod';
 import {
   readAllResearchSectionsStrict,
-  restoreLibrarySnapshot,
   setMetaValue,
   writeResearchSections,
   type ResearchSectionKey,
-  type SavedStoryEntry,
 } from './db';
 import { recordDiagnostic } from './crash-log';
-import { storySchema, type Story } from './feed';
-import {
-  getRestoreEpoch,
-  getSavedStoreAdapter,
-  isRestoreInProgress,
-  registerResearchRestoreHooks,
-  runExclusiveLibraryRestore,
-  waitForRestoreBarrier,
-} from './library-barrier';
 import { recordStorageRetry, recordStorageWriteError } from './perf-metrics';
 import { storagePool } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
@@ -74,11 +63,6 @@ export {
   type TimestampNote,
   type ViewVelocity,
 } from './research-utils';
-
-function mergeUniqueStrings(a: string[], b: string[], limit?: number) {
-  const merged = [...new Set([...a, ...b])];
-  return limit ? merged.slice(0, limit) : merged;
-}
 
 const STORAGE_KEY = 'scout:research:v1';
 const MAX_HISTORY = 15;
@@ -159,6 +143,8 @@ const quotaBucketsSchema = z.object({
   keyTests: z.number().default(0),
   paginationRequests: z.number().default(0),
   uncertainRequests: z.number().default(0),
+  uncertainSearchCalls: z.number().default(0),
+  uncertainGeneralRequests: z.number().default(0),
 });
 
 const quotaSchema = z.object({
@@ -235,72 +221,6 @@ const emptyPersisted: Persisted = {
   watchlistAlertsEnabled: false,
 };
 
-const backupSchemaV1 = persistedSchema.extend({
-  version: z.literal(1).default(1),
-  exportedAt: z.number().optional(),
-  savedStories: z.array(storySchema).default([]),
-});
-
-const backupSchemaV2 = persistedSchema.extend({
-  version: z.literal(2),
-  exportedAt: z.number().optional(),
-  excluded: z.array(z.string()).optional(),
-  savedStories: z.array(storySchema).default([]),
-});
-
-export type BackupErrorCode = 'invalid_json' | 'invalid_version' | 'invalid_schema' | 'storage_error';
-
-export class BackupError extends Error {
-  readonly code: BackupErrorCode;
-
-  constructor(code: BackupErrorCode, message: string) {
-    super(message);
-    this.name = 'BackupError';
-    this.code = code;
-  }
-}
-
-export const BACKUP_EXCLUDED_FIELDS = [
-  'youtubeApiKey',
-  'signingSecrets',
-  'feedCache',
-  'articleCache',
-  'translationCache',
-  'offlineTranslationModel',
-] as const;
-
-export type ParsedBackup = z.infer<typeof backupSchemaV1> | z.infer<typeof backupSchemaV2>;
-
-export function parseAndValidateBackup(raw: string): ParsedBackup {
-  let decoded: unknown;
-  try {
-    decoded = JSON.parse(raw);
-  } catch {
-    throw new BackupError('invalid_json', 'Invalid backup JSON. Check the pasted text and try again.');
-  }
-  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
-    throw new BackupError('invalid_schema', 'Backup payload must be a JSON object.');
-  }
-  const version = 'version' in decoded ? (decoded as { version?: unknown }).version : 1;
-  if (version !== undefined && version !== 1 && version !== 2) {
-    const versionLabel =
-      typeof version === 'number' || typeof version === 'string' ? String(version) : 'unknown';
-    throw new BackupError(
-      'invalid_version',
-      `Unsupported backup version (${versionLabel}). Supported versions: 1, 2.`,
-    );
-  }
-  const result =
-    version === 2 ? backupSchemaV2.safeParse(decoded) : backupSchemaV1.safeParse({ ...decoded, version: 1 });
-  if (!result.success) {
-    throw new BackupError(
-      'invalid_schema',
-      'Backup data is missing required fields or contains invalid records.',
-    );
-  }
-  return result.data;
-}
-
 type ResearchStore = Persisted & {
   ready: boolean;
   storageError: string;
@@ -337,12 +257,6 @@ type ResearchStore = Persisted & {
   setDailyReminderHour: (hour: number) => void;
   setWatchlistAlertsEnabled: (enabled: boolean) => void;
   toggleStoryQuote: (storyId: string, quote: string) => void;
-  exportBackup: (savedStories: Story[]) => string;
-  importBackup: (
-    raw: string,
-    mode?: 'merge' | 'replace',
-    existingSavedStories?: Story[],
-  ) => Promise<Story[]>;
 };
 
 const ALL_SECTIONS: readonly ResearchSectionKey[] = [
@@ -359,10 +273,10 @@ const ALL_SECTIONS: readonly ResearchSectionKey[] = [
 
 const PERSIST_DEBOUNCE_MS = 250;
 const RETRY_DELAYS_MS = [800, 2000, 5000] as const;
-const CORRUPT_LEGACY_BACKUP_KEY = `${STORAGE_KEY}:corrupt_backup`;
+const CORRUPT_LEGACY_PRESERVATION_KEY = `${STORAGE_KEY}:corrupt_backup`;
 
-type PreReadyMutation =
-  | { section: 'sources'; op: 'toggleSourceEnabled'; desk: Desk; name: string }
+export type PreReadyMutation =
+  | { section: 'sources'; op: 'setSourceEnabled'; desk: Desk; name: string; enabled: boolean }
   | { section: 'sources'; op: 'addCustomSource'; desk: Desk; source: Source }
   | { section: 'sources'; op: 'removeCustomSource'; desk: Desk; name: string }
   | { section: 'watchlist'; op: 'addKeyword'; keyword: string }
@@ -373,12 +287,19 @@ type PreReadyMutation =
   | { section: 'search'; op: 'saveSearch'; query: string; options: Options }
   | { section: 'search'; op: 'removeSavedSearch'; id: string }
   | { section: 'search'; op: 'setLastSearch'; session: LastSearchSession | null }
-  | { section: 'saved_videos'; op: 'toggleSavedVideo'; video: Video }
+  | { section: 'saved_videos'; op: 'setSavedVideo'; video: Video; saved: boolean }
   | { section: 'annotations'; op: 'setAnnotation'; key: string; patch: Partial<ItemAnnotation> }
-  | { section: 'annotations'; op: 'toggleStoryQuote'; storyId: string; quote: string }
+  | { section: 'annotations'; op: 'setStoryQuote'; storyId: string; quote: string; included: boolean }
   | { section: 'projects'; op: 'createProject'; project: ResearchProject }
   | { section: 'projects'; op: 'deleteProject'; projectId: string }
-  | { section: 'projects'; op: 'toggleItemInProject'; projectId: string; kind: 'story' | 'video'; itemId: string }
+  | {
+      section: 'projects';
+      op: 'setProjectMembership';
+      projectId: string;
+      kind: 'story' | 'video';
+      itemId: string;
+      included: boolean;
+    }
   | { section: 'glossary'; op: 'addGlossaryEntry'; entry: GlossaryEntry }
   | { section: 'glossary'; op: 'removeGlossaryEntry'; id: string }
   | { section: 'glossary'; op: 'resetGlossary' }
@@ -395,7 +316,6 @@ let persistQueue: Promise<void> = Promise.resolve();
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryAttempt = 0;
-let activeImportCount = 0;
 const dirtySections = new Set<ResearchSectionKey>();
 const sectionVersions = new Map<ResearchSectionKey, number>();
 const preReadyMutationJournal: PreReadyMutation[] = [];
@@ -404,10 +324,6 @@ function recordPreReadyMutation(ready: boolean, mutation: PreReadyMutation): voi
   if (!ready) {
     preReadyMutationJournal.push(mutation);
   }
-}
-
-export function isLibraryImportActive(): boolean {
-  return activeImportCount > 0;
 }
 
 const sourcesSectionSchema = z.object({
@@ -581,67 +497,9 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
   }
 }
 
-function serializeAllSections(state: Persisted): Partial<Record<ResearchSectionKey, string>> {
-  const out: Partial<Record<ResearchSectionKey, string>> = {};
-  for (const section of ALL_SECTIONS) {
-    out[section] = serializeSectionFromPersisted(state, section);
-  }
-  return out;
-}
-
-function dedupeById<T extends { id: string }>(items: readonly T[]): T[] {
-  const seen = new Set<string>();
-  const out: T[] = [];
-  for (const item of items) {
-    if (seen.has(item.id)) continue;
-    seen.add(item.id);
-    out.push(item);
-  }
-  return out;
-}
-
 type CustomSource = z.infer<typeof customSourceSchema>;
 
-function dedupeCustomSources(items: readonly CustomSource[]): CustomSource[] {
-  const seen = new Set<string>();
-  const out: CustomSource[] = [];
-  for (const item of items) {
-    const key = item.name.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-  }
-  return out;
-}
-
-function dedupeGlossary(items: readonly GlossaryEntry[]): GlossaryEntry[] {
-  const seen = new Set<string>();
-  const out: GlossaryEntry[] = [];
-  for (const item of items) {
-    const key = item.source.toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(item);
-  }
-  return out;
-}
-
-function mergeTimestampNotesMap(
-  base: Record<string, TimestampNote[]>,
-  incoming: Record<string, TimestampNote[]>,
-): Record<string, TimestampNote[]> {
-  const merged: Record<string, TimestampNote[]> = {};
-  const allVideoIds = new Set([...Object.keys(base), ...Object.keys(incoming)]);
-  for (const vid of allVideoIds) {
-    const combined = dedupeById([...(base[vid] ?? []), ...(incoming[vid] ?? [])]);
-    if (combined.length > 0) {
-      merged[vid] = combined.sort((a, b) => a.seconds - b.seconds);
-    }
-  }
-  return merged;
-}
-
-function replayPreReadyMutations(
+export function replayPreReadyMutations(
   persisted: Persisted,
   journal: readonly PreReadyMutation[],
 ): { state: Persisted; sections: ResearchSectionKey[] } {
@@ -672,11 +530,13 @@ function replayPreReadyMutations(
   for (const m of journal) {
     affected.add(m.section);
     switch (m.op) {
-      case 'toggleSourceEnabled': {
+      case 'setSourceEnabled': {
         const list = state.disabledSources[m.desk];
-        const nextDesk = list.includes(m.name)
+        const nextDesk = m.enabled
           ? list.filter((item) => item !== m.name)
-          : [...list, m.name];
+          : list.includes(m.name)
+            ? list
+            : [...list, m.name];
         state = { ...state, disabledSources: { ...state.disabledSources, [m.desk]: nextDesk } };
         break;
       }
@@ -756,13 +616,11 @@ function replayPreReadyMutations(
         state = { ...state, lastSearch: m.session };
         break;
       }
-      case 'toggleSavedVideo': {
-        const exists = state.savedVideos.some((v) => v.id === m.video.id);
+      case 'setSavedVideo': {
+        const filtered = state.savedVideos.filter((v) => v.id !== m.video.id);
         state = {
           ...state,
-          savedVideos: exists
-            ? state.savedVideos.filter((v) => v.id !== m.video.id)
-            : [m.video, ...state.savedVideos],
+          savedVideos: m.saved ? [m.video, ...filtered] : filtered,
         };
         break;
       }
@@ -781,14 +639,16 @@ function replayPreReadyMutations(
         state = { ...state, annotations: nextMap };
         break;
       }
-      case 'toggleStoryQuote': {
+      case 'setStoryQuote': {
         const itemKey = `story:${m.storyId}`;
         const existing = state.annotations[itemKey];
         const currentQuotes = existing?.quotes ?? [];
         const hasQuote = currentQuotes.includes(m.quote);
-        const nextQuotes = hasQuote
-          ? currentQuotes.filter((q) => q !== m.quote)
-          : [...currentQuotes, m.quote];
+        const nextQuotes = m.included
+          ? hasQuote
+            ? currentQuotes
+            : [...currentQuotes, m.quote]
+          : currentQuotes.filter((q) => q !== m.quote);
         const nextAnn: ItemAnnotation = {
           tag: existing?.tag,
           note: existing?.note,
@@ -815,16 +675,21 @@ function replayPreReadyMutations(
         state = { ...state, projects: state.projects.filter((p) => p.id !== m.projectId) };
         break;
       }
-      case 'toggleItemInProject': {
+      case 'setProjectMembership': {
         state = {
           ...state,
           projects: state.projects.map((p) => {
             if (p.id !== m.projectId) return p;
             const listKey = m.kind === 'story' ? 'storyIds' : 'videoIds';
             const exists = p[listKey].includes(m.itemId);
+            const nextList = m.included
+              ? exists
+                ? p[listKey]
+                : [m.itemId, ...p[listKey]]
+              : p[listKey].filter((id) => id !== m.itemId);
             return {
               ...p,
-              [listKey]: exists ? p[listKey].filter((id) => id !== m.itemId) : [m.itemId, ...p[listKey]],
+              [listKey]: nextList,
               updatedAt: Date.now(),
             };
           }),
@@ -883,6 +748,12 @@ function replayPreReadyMutations(
                 prevBuckets.paginationRequests + (m.bucketDelta?.paginationRequests ?? 0),
               uncertainRequests:
                 (prevBuckets.uncertainRequests ?? 0) + (m.bucketDelta?.uncertainRequests ?? 0),
+              uncertainSearchCalls:
+                (prevBuckets.uncertainSearchCalls ?? 0) +
+                (m.bucketDelta?.uncertainSearchCalls ?? 0),
+              uncertainGeneralRequests:
+                (prevBuckets.uncertainGeneralRequests ?? 0) +
+                (m.bucketDelta?.uncertainGeneralRequests ?? 0),
             },
           },
         };
@@ -913,7 +784,6 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   }
   if (!dirtySections.size) return Promise.resolve(true);
 
-  const scheduledEpoch = getRestoreEpoch();
   const state = getState();
   const snapshotVersions = new Map<ResearchSectionKey, number>();
   const payload: Partial<Record<ResearchSectionKey, string>> = {};
@@ -924,22 +794,10 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
 
   let succeeded = false;
   const run = persistQueue.then(async () => {
-    if (isRestoreInProgress()) {
-      await waitForRestoreBarrier();
-    }
-    // If a backup restore started or completed after this flush was scheduled, discard the stale write.
-    if (getRestoreEpoch() !== scheduledEpoch) {
-      succeeded = true;
-      return;
-    }
     try {
       await storagePool.enqueue(() => writeResearchSections(payload), {
         priority: 'critical',
       });
-      if (getRestoreEpoch() !== scheduledEpoch) {
-        succeeded = true;
-        return;
-      }
       // Clear ONLY sections whose write succeeded and that were not re-dirtied while writing.
       for (const [section, version] of snapshotVersions.entries()) {
         if ((sectionVersions.get(section) ?? 0) === version) {
@@ -954,10 +812,6 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
         failedSections: remainingFailed,
       });
     } catch (err) {
-      if (getRestoreEpoch() !== scheduledEpoch) {
-        succeeded = true;
-        return;
-      }
       succeeded = false;
       recordStorageWriteError();
       const msg =
@@ -977,7 +831,6 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
         if (retryTimer) clearTimeout(retryTimer);
         retryTimer = setTimeout(() => {
           retryTimer = undefined;
-          if (getRestoreEpoch() !== scheduledEpoch) return;
           void flushDirtySections(getState);
         }, delay);
       }
@@ -990,21 +843,6 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   );
   return run.then(() => succeeded);
 }
-
-registerResearchRestoreHooks({
-  async cancelTimersAndDrain() {
-    if (persistTimer) {
-      clearTimeout(persistTimer);
-      persistTimer = undefined;
-    }
-    if (retryTimer) {
-      clearTimeout(retryTimer);
-      retryTimer = undefined;
-    }
-    retryAttempt = 0;
-    await persistQueue;
-  },
-});
 
 function persistImmediate(
   sections: readonly ResearchSectionKey[],
@@ -1099,12 +937,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
                 migratedFromLegacy = true;
               } else {
                 // Preserve corrupt legacy blob so data is never silently discarded
-                await AsyncStorage.setItem(CORRUPT_LEGACY_BACKUP_KEY, json).catch(() => undefined);
-                recordDiagnostic('storage', 'Legacy research blob failed validation; preserved backup copy');
+                await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(() => undefined);
+                recordDiagnostic('storage', 'Legacy research blob failed validation; preserved raw copy');
               }
             } catch {
-              await AsyncStorage.setItem(CORRUPT_LEGACY_BACKUP_KEY, json).catch(() => undefined);
-              recordDiagnostic('storage', 'Legacy research blob is invalid JSON; preserved backup copy');
+              await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(() => undefined);
+              recordDiagnostic('storage', 'Legacy research blob is invalid JSON; preserved raw copy');
             }
           }
         }
@@ -1157,9 +995,16 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   toggleSourceEnabled(desk, name) {
-    recordPreReadyMutation(get().ready, { section: 'sources', op: 'toggleSourceEnabled', desk, name });
     const current = get().disabledSources[desk];
-    const nextDesk = current.includes(name)
+    const desiredEnabled = current.includes(name);
+    recordPreReadyMutation(get().ready, {
+      section: 'sources',
+      op: 'setSourceEnabled',
+      desk,
+      name,
+      enabled: desiredEnabled,
+    });
+    const nextDesk = desiredEnabled
       ? current.filter((item) => item !== name)
       : [...current, name];
     set({
@@ -1281,11 +1126,17 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   toggleSavedVideo(video) {
-    recordPreReadyMutation(get().ready, { section: 'saved_videos', op: 'toggleSavedVideo', video });
     const exists = get().savedVideos.some((v) => v.id === video.id);
-    const next = exists
-      ? get().savedVideos.filter((v) => v.id !== video.id)
-      : [video, ...get().savedVideos];
+    const desiredSaved = !exists;
+    recordPreReadyMutation(get().ready, {
+      section: 'saved_videos',
+      op: 'setSavedVideo',
+      video,
+      saved: desiredSaved,
+    });
+    const next = desiredSaved
+      ? [video, ...get().savedVideos.filter((v) => v.id !== video.id)]
+      : get().savedVideos.filter((v) => v.id !== video.id);
     set({ savedVideos: next });
     persist(get(), 'saved_videos');
   },
@@ -1331,20 +1182,27 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   toggleItemInProject(projectId, kind, itemId) {
+    const target = get().projects.find((p) => p.id === projectId);
+    const listKey = kind === 'story' ? 'storyIds' : 'videoIds';
+    const desiredIncluded = target ? !target[listKey].includes(itemId) : true;
     recordPreReadyMutation(get().ready, {
       section: 'projects',
-      op: 'toggleItemInProject',
+      op: 'setProjectMembership',
       projectId,
       kind,
       itemId,
+      included: desiredIncluded,
     });
     const next = get().projects.map((p) => {
       if (p.id !== projectId) return p;
-      const listKey = kind === 'story' ? 'storyIds' : 'videoIds';
-      const exists = p[listKey].includes(itemId);
+      const nextList = desiredIncluded
+        ? p[listKey].includes(itemId)
+          ? p[listKey]
+          : [itemId, ...p[listKey]]
+        : p[listKey].filter((id) => id !== itemId);
       return {
         ...p,
-        [listKey]: exists ? p[listKey].filter((id) => id !== itemId) : [itemId, ...p[listKey]],
+        [listKey]: nextList,
         updatedAt: Date.now(),
       };
     });
@@ -1435,7 +1293,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     const isSameDay = current.date === today;
     const prevBuckets = isSameDay && current.buckets ? current.buckets : emptyQuotaBuckets();
     const searchDelta = bucketDelta?.searchRequests ?? 0;
-    const nextBuckets: QuotaBuckets = {
+    const nextBuckets = {
       searchRequests: prevBuckets.searchRequests + searchDelta,
       detailRequests: prevBuckets.detailRequests + (bucketDelta?.detailRequests ?? 0),
       directLookups: prevBuckets.directLookups + (bucketDelta?.directLookups ?? 0),
@@ -1443,6 +1301,10 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       paginationRequests: prevBuckets.paginationRequests + (bucketDelta?.paginationRequests ?? 0),
       uncertainRequests:
         (prevBuckets.uncertainRequests ?? 0) + (bucketDelta?.uncertainRequests ?? 0),
+      uncertainSearchCalls:
+        (prevBuckets.uncertainSearchCalls ?? 0) + (bucketDelta?.uncertainSearchCalls ?? 0),
+      uncertainGeneralRequests:
+        (prevBuckets.uncertainGeneralRequests ?? 0) + (bucketDelta?.uncertainGeneralRequests ?? 0),
     };
     const used = (isSameDay ? current.used : 0) + Math.max(0, Math.round(units));
     const searchCalls =
@@ -1491,19 +1353,20 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   toggleStoryQuote(storyId, quote) {
     const clean = quote.trim();
     if (!clean) return;
-    recordPreReadyMutation(get().ready, {
-      section: 'annotations',
-      op: 'toggleStoryQuote',
-      storyId,
-      quote: clean,
-    });
     const itemKey = `story:${storyId}`;
     const existing = get().annotations[itemKey];
     const currentQuotes = existing?.quotes ?? [];
-    const hasQuote = currentQuotes.includes(clean);
-    const nextQuotes = hasQuote
-      ? currentQuotes.filter((q) => q !== clean)
-      : [...currentQuotes, clean];
+    const desiredIncluded = !currentQuotes.includes(clean);
+    recordPreReadyMutation(get().ready, {
+      section: 'annotations',
+      op: 'setStoryQuote',
+      storyId,
+      quote: clean,
+      included: desiredIncluded,
+    });
+    const nextQuotes = desiredIncluded
+      ? [...currentQuotes, clean]
+      : currentQuotes.filter((q) => q !== clean);
     const nextAnn: ItemAnnotation = {
       tag: existing?.tag,
       note: existing?.note,
@@ -1518,201 +1381,6 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     }
     set({ annotations: nextMap });
     persist(get(), 'annotations');
-  },
-
-  exportBackup(savedStories) {
-    const state = get();
-    return JSON.stringify(
-      {
-        version: 2,
-        exportedAt: Date.now(),
-        excluded: [...BACKUP_EXCLUDED_FIELDS],
-        savedStories: dedupeById(savedStories),
-        savedVideos: dedupeById(state.savedVideos),
-        annotations: state.annotations,
-        watchlist: state.watchlist,
-        disabledSources: state.disabledSources,
-        customSources: state.customSources,
-        savedSearches: dedupeById(state.savedSearches),
-        searchHistory: state.searchHistory,
-        lastSearch: state.lastSearch,
-        projects: dedupeById(state.projects),
-        glossary: dedupeGlossary(state.glossary),
-        timestampNotes: state.timestampNotes,
-        themeMode: state.themeMode,
-        dailyReminderEnabled: state.dailyReminderEnabled,
-        dailyReminderHour: state.dailyReminderHour,
-        watchlistAlertsEnabled: state.watchlistAlertsEnabled,
-      },
-      null,
-      2,
-    );
-  },
-
-  async importBackup(raw, mode = 'merge', existingSavedStories) {
-    // 1. Validate complete backup payload BEFORE touching store, barrier, or DB
-    const parsed = parseAndValidateBackup(raw);
-
-    return runExclusiveLibraryRestore(async () => {
-      // 2. Ensure Research store is fully hydrated and error-free before any restore
-      if (!get().ready || get().storageError) {
-        await get().load();
-      }
-      const current = get();
-      if (!current.ready || current.storageError || current.failedSections.length > 0) {
-        const detail =
-          current.storageError || 'Research library storage could not be read cleanly.';
-        recordDiagnostic('storage', 'Backup import aborted: Research store not ready', detail);
-        throw new BackupError(
-          'storage_error',
-          `Cannot import backup while Research storage is unreadable: ${detail}`,
-        );
-      }
-
-      // 3. Ensure Saved Stories store is fully hydrated and error-free
-      const savedAdapter = getSavedStoreAdapter();
-      let preImportSavedStories: Story[];
-      if (savedAdapter) {
-        const savedBefore = savedAdapter.getState();
-        if (!savedBefore.ready || savedBefore.error) {
-          await savedAdapter.load();
-        }
-        const savedAfter = savedAdapter.getState();
-        if (!savedAfter.ready || savedAfter.error) {
-          const detail = savedAfter.error || 'Saved stories storage could not be read cleanly.';
-          recordDiagnostic('storage', 'Backup import aborted: Saved stories store not ready', detail);
-          throw new BackupError(
-            'storage_error',
-            `Cannot import backup while Saved Stories storage is unreadable: ${detail}`,
-          );
-        }
-        // Prefer live post-drain Saved Stories state for merge mode so no queued toggles are lost.
-        preImportSavedStories =
-          existingSavedStories !== undefined && existingSavedStories.length > 0
-            ? dedupeById([...savedAfter.items, ...existingSavedStories])
-            : savedAfter.items;
-      } else {
-        preImportSavedStories = existingSavedStories ?? [];
-      }
-
-      let nextPersisted: Persisted;
-      let nextStories: Story[];
-
-      if (mode === 'replace') {
-        nextPersisted = {
-          disabledSources: {
-            space: mergeUniqueStrings(parsed.disabledSources.space, []),
-            youtube: mergeUniqueStrings(parsed.disabledSources.youtube, []),
-          },
-          customSources: {
-            space: dedupeCustomSources(parsed.customSources.space),
-            youtube: dedupeCustomSources(parsed.customSources.youtube),
-          },
-          watchlist: mergeUniqueStrings(parsed.watchlist, [], 30),
-          searchHistory: mergeUniqueStrings(parsed.searchHistory, [], MAX_HISTORY),
-          savedSearches: dedupeById(parsed.savedSearches),
-          lastSearch: parsed.lastSearch,
-          savedVideos: dedupeById(parsed.savedVideos),
-          annotations: parsed.annotations,
-          projects: dedupeById(parsed.projects),
-          glossary: parsed.glossary.length ? dedupeGlossary(parsed.glossary) : DEFAULT_GLOSSARY,
-          timestampNotes: mergeTimestampNotesMap({}, parsed.timestampNotes),
-          quota: current.quota,
-          themeMode: parsed.themeMode,
-          dailyReminderEnabled: parsed.dailyReminderEnabled,
-          dailyReminderHour: parsed.dailyReminderHour,
-          watchlistAlertsEnabled: parsed.watchlistAlertsEnabled,
-        };
-        nextStories = dedupeById(parsed.savedStories);
-      } else {
-        const mergedLastSearch =
-          current.lastSearch && parsed.lastSearch
-            ? current.lastSearch.savedAt >= parsed.lastSearch.savedAt
-              ? current.lastSearch
-              : parsed.lastSearch
-            : (current.lastSearch ?? parsed.lastSearch);
-
-        nextPersisted = {
-          disabledSources: {
-            space: mergeUniqueStrings(current.disabledSources.space, parsed.disabledSources.space),
-            youtube: mergeUniqueStrings(current.disabledSources.youtube, parsed.disabledSources.youtube),
-          },
-          customSources: {
-            space: dedupeCustomSources([...current.customSources.space, ...parsed.customSources.space]),
-            youtube: dedupeCustomSources([
-              ...current.customSources.youtube,
-              ...parsed.customSources.youtube,
-            ]),
-          },
-          watchlist: mergeUniqueStrings(current.watchlist, parsed.watchlist, 30),
-          searchHistory: mergeUniqueStrings(current.searchHistory, parsed.searchHistory, MAX_HISTORY),
-          savedSearches: dedupeById([...current.savedSearches, ...parsed.savedSearches]),
-          lastSearch: mergedLastSearch,
-          savedVideos: dedupeById([...current.savedVideos, ...parsed.savedVideos]),
-          annotations: { ...parsed.annotations, ...current.annotations },
-          projects: dedupeById([...current.projects, ...parsed.projects]),
-          glossary: dedupeGlossary([...current.glossary, ...parsed.glossary]).slice(0, 80),
-          timestampNotes: mergeTimestampNotesMap(current.timestampNotes, parsed.timestampNotes),
-          quota: current.quota,
-          themeMode: current.themeMode,
-          dailyReminderEnabled: current.dailyReminderEnabled || parsed.dailyReminderEnabled,
-          dailyReminderHour: current.dailyReminderEnabled
-            ? current.dailyReminderHour
-            : parsed.dailyReminderHour,
-          watchlistAlertsEnabled: current.watchlistAlertsEnabled || parsed.watchlistAlertsEnabled,
-        };
-        nextStories = dedupeById([...preImportSavedStories, ...parsed.savedStories]);
-      }
-
-      const baseTime = Date.now();
-      const savedStoryEntries: SavedStoryEntry[] = nextStories.map((story, idx) => ({
-        id: story.id,
-        storyJson: JSON.stringify(story),
-        savedAt: baseTime - idx,
-      }));
-
-      // 4. Persist BOTH Research sections and Saved Stories atomically BEFORE mutating state
-      activeImportCount += 1;
-      try {
-        await storagePool.enqueue(
-          () =>
-            restoreLibrarySnapshot({
-              researchSections: serializeAllSections(nextPersisted),
-              savedStories: savedStoryEntries,
-            }),
-          { priority: 'critical' },
-        );
-      } catch (err) {
-        recordStorageWriteError();
-        const msg = err instanceof Error ? err.message : 'Database write failed during backup restore.';
-        recordDiagnostic('storage', 'Atomic backup restore failed', msg);
-        throw new BackupError('storage_error', `Could not save restored backup to storage: ${msg}`);
-      } finally {
-        activeImportCount = Math.max(0, activeImportCount - 1);
-      }
-
-      // 5. Commit BOTH Zustand stores only after durable atomic persistence succeeded,
-      //    while still holding the exclusive restore barrier.
-      if (persistTimer) {
-        clearTimeout(persistTimer);
-        persistTimer = undefined;
-      }
-      if (retryTimer) {
-        clearTimeout(retryTimer);
-        retryTimer = undefined;
-      }
-      retryAttempt = 0;
-      dirtySections.clear();
-      preReadyMutationJournal.length = 0;
-      set({
-        ...nextPersisted,
-        ready: true,
-        storageError: '',
-        failedSections: [],
-      });
-      savedAdapter?.syncFromRestored(nextStories);
-      return nextStories;
-    });
   },
 }));
 

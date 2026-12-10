@@ -1,3 +1,5 @@
+> **Historical Record:** This document describes Release 1.0.4 (an earlier codebase state) and is retained only for historical reference. Manual Backup & Transfer and `lib/scout/library-barrier.ts` were permanently removed in Release 1.0.5; see `docs/final-audit-1.0.5.md` for the current architecture.
+
 # MOHSEN SCOUT — Residual Defect Audit & Coverage Matrix (Release 1.0.4)
 
 - **Repository:** `mohsen-mozafari/mohsenscout-54cc43`

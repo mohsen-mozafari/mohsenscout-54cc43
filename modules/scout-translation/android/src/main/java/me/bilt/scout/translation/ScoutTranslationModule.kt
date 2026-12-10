@@ -41,6 +41,7 @@ class ScoutTranslationModule : Module() {
   private var job: Job? = null
   private var destroyed = false
   private var client: Translator? = null
+  private var savedCutoutMode: Int? = null
 
   private fun translator(): Translator = client ?: Translation.getClient(
     TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
@@ -268,6 +269,9 @@ class ScoutTranslationModule : Module() {
             val controller = WindowCompat.getInsetsController(window, window.decorView)
             if (enabled) {
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                if (savedCutoutMode == null) {
+                  savedCutoutMode = window.attributes.layoutInDisplayCutoutMode
+                }
                 window.attributes = window.attributes.apply {
                   layoutInDisplayCutoutMode =
                     WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
@@ -277,6 +281,14 @@ class ScoutTranslationModule : Module() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
               controller.hide(WindowInsetsCompat.Type.systemBars())
             } else {
+              if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                savedCutoutMode?.let { previousMode ->
+                  window.attributes = window.attributes.apply {
+                    layoutInDisplayCutoutMode = previousMode
+                  }
+                }
+                savedCutoutMode = null
+              }
               controller.show(WindowInsetsCompat.Type.systemBars())
             }
           }

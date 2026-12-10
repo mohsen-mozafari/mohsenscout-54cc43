@@ -19,7 +19,6 @@ import {
 } from './db';
 import type { Story } from './feed';
 import { retainDeskCache, type Snapshot, type SourceHealthStatus } from './feed-cache';
-import { registerSavedStoreAdapter, waitForRestoreBarrier } from './library-barrier';
 import { classifyFeedError, fetchAndParseFeed, type FeedOutcomeKind } from './network';
 import {
   markStartupPhase,
@@ -960,25 +959,15 @@ type SavedStore = {
   has: (id: string) => boolean;
   merge: (incoming: Story[]) => Promise<void>;
   replace: (next: Story[]) => Promise<void>;
-  syncFromRestored: (stories: Story[]) => void;
 };
 
 const SAVED_MIGRATION_META_KEY = 'migrated:saved_stories';
-const SAVED_CORRUPT_BACKUP_KEY = `${SAVED_KEY}:corrupt_backup`;
+const SAVED_CORRUPT_PRESERVATION_KEY = `${SAVED_KEY}:corrupt_backup`;
 let savedLoadJob: Promise<void> | undefined;
 let savedMutationQueue: Promise<unknown> = Promise.resolve();
 
 function enqueueSavedMutation<T>(task: () => Promise<T>): Promise<T> {
-  const next = savedMutationQueue.then(
-    async () => {
-      await waitForRestoreBarrier();
-      return task();
-    },
-    async () => {
-      await waitForRestoreBarrier();
-      return task();
-    },
-  );
+  const next = savedMutationQueue.then(task, task);
   savedMutationQueue = next.then(
     () => undefined,
     () => undefined,
@@ -1070,8 +1059,8 @@ export const useSaved = create<SavedStore>((set, get) => ({
                 return;
               }
             } catch {
-              await AsyncStorage.setItem(SAVED_CORRUPT_BACKUP_KEY, raw).catch(() => undefined);
-              recordDiagnostic('storage', 'Legacy saved stories payload invalid; preserved backup');
+              await AsyncStorage.setItem(SAVED_CORRUPT_PRESERVATION_KEY, raw).catch(() => undefined);
+              recordDiagnostic('storage', 'Legacy saved stories payload invalid; preserved raw copy');
             }
           }
           await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
@@ -1173,8 +1162,14 @@ export const useSaved = create<SavedStore>((set, get) => ({
 
   replace(next) {
     return enqueueSavedMutation(async () => {
-      if (!get().ready) {
+      if (!get().ready || get().error) {
         await get().load();
+      }
+      const current = get();
+      if (!current.ready || current.error) {
+        const detail = current.error || 'Saved stories storage is not ready.';
+        recordDiagnostic('storage', 'Saved stories replace aborted: storage unreadable', detail);
+        throw new Error(`Cannot replace saved stories while storage is unreadable: ${detail}`);
       }
       const unique = dedupeStories(next);
       try {
@@ -1190,19 +1185,4 @@ export const useSaved = create<SavedStore>((set, get) => ({
       }
     });
   },
-
-  syncFromRestored(stories) {
-    const unique = dedupeStories(stories);
-    set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });
-  },
 }));
-
-registerSavedStoreAdapter({
-  getState: () => {
-    const s = useSaved.getState();
-    return { items: s.items, ready: s.ready, error: s.error };
-  },
-  load: () => useSaved.getState().load(),
-  drainMutations: () => savedMutationQueue.then(() => undefined, () => undefined),
-  syncFromRestored: (stories) => useSaved.getState().syncFromRestored(stories),
-});

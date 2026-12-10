@@ -64,6 +64,8 @@ export type QuotaBuckets = {
   keyTests: number;
   paginationRequests: number;
   uncertainRequests: number;
+  uncertainSearchCalls?: number;
+  uncertainGeneralRequests?: number;
 };
 
 export type QuotaTracker = {
@@ -83,6 +85,8 @@ export function emptyQuotaBuckets(): QuotaBuckets {
     keyTests: 0,
     paginationRequests: 0,
     uncertainRequests: 0,
+    uncertainSearchCalls: 0,
+    uncertainGeneralRequests: 0,
   };
 }
 
@@ -94,22 +98,23 @@ export const DAILY_YOUTUBE_QUOTA_LIMIT = 10_000;
 export const DAILY_YOUTUBE_SEARCH_LIMIT = 100;
 
 /**
- * Builds a deterministic normalized identity key for a saved YouTube search across
- * every meaningful filter option so distinct searches never collide or overwrite each other.
+ * Builds a deterministic, collision-safe normalized identity key for a saved YouTube search
+ * across every meaningful filter option using a structured serialized tuple (safe even when
+ * query text contains delimiter characters like `|`).
  */
 export function savedSearchKey(query: string, options: Options): string {
-  return [
+  return JSON.stringify([
     query.trim().toLowerCase(),
     options.order,
     options.duration,
-    String(options.days),
-    String(options.count),
+    options.days,
+    options.count,
     options.definition ?? 'any',
     options.caption ?? 'any',
     options.eventType ?? 'any',
     options.language ?? '',
     options.regionCode ?? '',
-  ].join('|');
+  ]);
 }
 
 export function isSameSavedSearch(
@@ -130,31 +135,70 @@ export const DEFAULT_GLOSSARY: GlossaryEntry[] = [
   { id: 'monetization', source: 'Monetization', target: 'درآمدزایی' },
 ];
 
+export type PacificDateResult = {
+  key: string;
+  exact: boolean;
+  isDst?: boolean;
+};
+
+function nthSundayOfMonthUtcDay(year: number, monthIndex0: number, nth: number): number {
+  const firstDow = new Date(Date.UTC(year, monthIndex0, 1)).getUTCDay();
+  const firstSunday = 1 + ((7 - firstDow) % 7);
+  return firstSunday + (nth - 1) * 7;
+}
+
+/**
+ * US Pacific DST rules (2007+):
+ * - Starts 2nd Sunday in March at 02:00 PST (= 10:00 UTC)
+ * - Ends 1st Sunday in November at 02:00 PDT (= 09:00 UTC)
+ */
+export function isPacificDstFallback(timestampMs: number): boolean {
+  const probe = new Date(timestampMs);
+  const year = probe.getUTCFullYear();
+  const marchSecondSunday = nthSundayOfMonthUtcDay(year, 2, 2);
+  const novFirstSunday = nthSundayOfMonthUtcDay(year, 10, 1);
+  const dstStartUtc = Date.UTC(year, 2, marchSecondSunday, 10, 0, 0);
+  const dstEndUtc = Date.UTC(year, 10, novFirstSunday, 9, 0, 0);
+  return timestampMs >= dstStartUtc && timestampMs < dstEndUtc;
+}
+
 /**
  * Returns the current date key (YYYY-MM-DD) in America/Los_Angeles (Pacific Time),
  * matching YouTube Data API v3's midnight PT daily quota reset including DST transitions.
+ * When Intl timezone data is unavailable, uses a DST-aware Pacific fallback and marks `exact: false`.
  */
-export function todayKey(now = Date.now()): string {
+export function pacificDateKey(
+  now = Date.now(),
+  options?: { forceFallback?: boolean },
+): PacificDateResult {
   const safeNow = Number.isFinite(now) ? now : Date.now();
-  try {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone: 'America/Los_Angeles',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).formatToParts(new Date(safeNow));
-    const y = parts.find((p) => p.type === 'year')?.value;
-    const m = parts.find((p) => p.type === 'month')?.value;
-    const day = parts.find((p) => p.type === 'day')?.value;
-    if (y && m && day) return `${y}-${m}-${day}`;
-  } catch {
-    // Fallback to UTC-8 approximation if Intl timezone data is unavailable.
+  if (!options?.forceFallback) {
+    try {
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: 'America/Los_Angeles',
+        year: 'numeric',
+        month: '2-digit',
+        day: '2-digit',
+      }).formatToParts(new Date(safeNow));
+      const y = parts.find((p) => p.type === 'year')?.value;
+      const m = parts.find((p) => p.type === 'month')?.value;
+      const day = parts.find((p) => p.type === 'day')?.value;
+      if (y && m && day) return { key: `${y}-${m}-${day}`, exact: true };
+    } catch {
+      // Fall through to DST-aware Pacific fallback.
+    }
   }
-  const d = new Date(safeNow - 8 * 60 * 60 * 1000);
+  const isDst = isPacificDstFallback(safeNow);
+  const offsetHours = isDst ? 7 : 8;
+  const d = new Date(safeNow - offsetHours * 60 * 60 * 1000);
   const y = d.getUTCFullYear();
   const m = String(d.getUTCMonth() + 1).padStart(2, '0');
   const day = String(d.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${day}`;
+  return { key: `${y}-${m}-${day}`, exact: false, isDst };
+}
+
+export function todayKey(now = Date.now()): string {
+  return pacificDateKey(now).key;
 }
 
 export function normalizeCustomFeedInput(raw: string): {

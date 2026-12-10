@@ -1,3 +1,5 @@
+> **Historical Record:** This document describes Release 1.0.3 (an earlier codebase state) and is retained only for historical reference. Manual Backup & Transfer was permanently removed in Release 1.0.5; see `docs/final-audit-1.0.5.md` for the current architecture.
+
 # MOHSEN SCOUT — Full Engineering Audit & Release 1.0.3 Architecture Report
 
 - **Repository**: `mohsen-mozafari/mohsenscout-54cc43`

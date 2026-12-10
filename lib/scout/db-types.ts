@@ -97,14 +97,14 @@ export type SavedStoryEntry = {
   savedAt: number;
 };
 
-export type DbReadResult<T> =
-  | { ok: true; data: T }
-  | { ok: false; error: string };
-
-export type LibraryRestoreSnapshot = {
-  researchSections: Partial<Record<ResearchSectionKey, string>>;
-  savedStories: SavedStoryEntry[];
+export type DbPartialCorruption = {
+  invalidCount: number;
+  quarantinedKey?: string;
 };
+
+export type DbReadResult<T> =
+  | { ok: true; data: T; partialCorruption?: DbPartialCorruption }
+  | { ok: false; error: string };
 
 export const DB_SCHEMA_VERSION = 3;
 

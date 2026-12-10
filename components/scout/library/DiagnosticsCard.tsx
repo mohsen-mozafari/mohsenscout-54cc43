@@ -62,6 +62,9 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
       const rows = await getDiagnosticLogs(30);
       setLogs(rows);
       setPerfDiag(getFullRuntimeDiagnostics());
+      setStatusMessage('');
+    } catch {
+      setStatusMessage('Could not load diagnostic logs.');
     } finally {
       setBusy(false);
     }
@@ -70,11 +73,17 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   useEffect(() => {
     if (!expanded) return undefined;
     let active = true;
-    void getDiagnosticLogs(30).then((rows) => {
-      if (!active) return;
-      setLogs(rows);
-      setPerfDiag(getFullRuntimeDiagnostics());
-    });
+    void getDiagnosticLogs(30)
+      .then((rows) => {
+        if (!active) return;
+        setLogs(rows);
+        setPerfDiag(getFullRuntimeDiagnostics());
+      })
+      .catch(() => {
+        if (!active) return;
+        setPerfDiag(getFullRuntimeDiagnostics());
+        setStatusMessage('Could not load diagnostic logs.');
+      });
     const timer = setInterval(() => {
       if (active) setPerfDiag(getFullRuntimeDiagnostics());
     }, 1500);
@@ -102,6 +111,8 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
       await clearDiagnosticLogs();
       setLogs([]);
       setStatusMessage('Diagnostics log cleared.');
+    } catch {
+      setStatusMessage('Could not clear diagnostic logs.');
     } finally {
       setBusy(false);
     }

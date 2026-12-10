@@ -192,6 +192,10 @@ export function ArticleReaderModal({
           signal: controller.signal,
         });
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
+        setReadMode('en');
+        setFaTitle('');
+        setFaParagraphs(null);
+        setTranslating(false);
         setError('');
         setScrollProgress(0);
         setParagraphs(result.paragraphs);
@@ -199,6 +203,10 @@ export function ArticleReaderModal({
       } catch (err) {
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
         const fallback = [story.body || story.summary].filter(Boolean);
+        setReadMode('en');
+        setFaTitle('');
+        setFaParagraphs(null);
+        setTranslating(false);
         setScrollProgress(0);
         setParagraphs(fallback);
         setLoadedStoryId(story.id);
@@ -230,21 +238,27 @@ export function ArticleReaderModal({
       setReadMode(mode);
       return;
     }
+    const reqId = requestIdRef.current;
+    const targetStoryId = story.id;
     setTranslating(true);
     setError('');
     try {
       const translated = await translateArticleText(
-        story.id,
+        targetStoryId,
         story.title,
         paragraphs.slice(0, 24),
       );
+      if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
       setFaTitle(translated.title);
       setFaParagraphs(translated.paragraphs);
       setReadMode(mode);
     } catch (err) {
+      if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
       setError(err instanceof Error ? err.message : 'Could not translate article.');
     } finally {
-      setTranslating(false);
+      if (requestIdRef.current === reqId && story.id === targetStoryId) {
+        setTranslating(false);
+      }
     }
   };
 

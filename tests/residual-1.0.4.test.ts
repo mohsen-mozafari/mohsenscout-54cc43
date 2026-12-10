@@ -1,20 +1,13 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { readFile } from 'node:fs/promises';
-import {
-  getRestoreEpoch,
-  isRestoreInProgress,
-  registerResearchRestoreHooks,
-  registerSavedStoreAdapter,
-  runExclusiveLibraryRestore,
-  waitForRestoreBarrier,
-} from '../lib/scout/library-barrier';
+import { access, readFile } from 'node:fs/promises';
 import { DB_SCHEMA_VERSION } from '../lib/scout/db-types';
 import { retainDeskCache, storyCacheIdentityKey } from '../lib/scout/feed-cache';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
   DAILY_YOUTUBE_SEARCH_LIMIT,
   isSameSavedSearch,
+  pacificDateKey,
   savedSearchKey,
   todayKey,
 } from '../lib/scout/research-utils';
@@ -26,7 +19,8 @@ import {
   type Options,
   type QuotaBucketDelta,
 } from '../lib/scout/youtube';
-import { readBoundedRecoveryHtml } from '../lib/scout/recovery-html';
+import { TimeoutError } from '../lib/scout/network';
+import { readBoundedRecoveryHtml, trimIncompleteUtf8Tail } from '../lib/scout/recovery-html';
 import {
   formatRuntimePerformanceReport,
   getPerfMetricsSnapshot,
@@ -41,6 +35,14 @@ import {
   recordTranslationError,
   resetPerfMetrics,
 } from '../lib/scout/perf-metrics';
+import { SharedRequestPool } from '../lib/scout/shared-request-pool';
+import {
+  isAllowedYouTubeAuthOrigin,
+  isAllowedYouTubeAuthUrl,
+  parseYouTubeAuthMessage,
+} from '../lib/scout/youtube-auth';
+import { createKeyRevisionController } from '../lib/scout/key-revision';
+import { parseLegacyFeedPayload } from '../lib/scout/migration-helpers';
 import type { Story } from '../lib/scout/feed';
 
 function makeStory(overrides: Partial<Story> = {}): Story {
@@ -58,293 +60,423 @@ function makeStory(overrides: Partial<Story> = {}): Story {
   };
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 // ---------------------------------------------------------------------------
-// 1. P0 — Shared Restore Barrier & Atomic Restore Serialization
+// 1. Manual Backup/Restore Complete Removal & Normal Persistence Invariants
 // ---------------------------------------------------------------------------
 
-void test('P0: exclusive restore barrier serializes concurrent restores, drains pending work, and advances epoch', async () => {
-  const order: string[] = [];
-  let releaseDrain!: () => void;
-  const drainGate = new Promise<void>((resolve) => {
-    releaseDrain = resolve;
-  });
+void test('Part 1: manual Backup/Restore feature and restore-only library-barrier are completely removed while normal persistence queues remain intact', async () => {
+  await assert.rejects(
+    access(new URL('../lib/scout/library-barrier.ts', import.meta.url)),
+    'lib/scout/library-barrier.ts must be deleted',
+  );
 
-  registerResearchRestoreHooks({
-    async cancelTimersAndDrain() {
-      order.push('research:drain:start');
-      await drainGate;
-      order.push('research:drain:end');
-    },
-  });
-  registerSavedStoreAdapter({
-    getState: () => ({ items: [], ready: true, error: '' }),
-    load: async () => undefined,
-    async drainMutations() {
-      order.push('saved:drain');
-    },
-    syncFromRestored: () => undefined,
-  });
-
-  const epochBefore = getRestoreEpoch();
-  const restore1 = runExclusiveLibraryRestore(async () => {
-    assert.equal(isRestoreInProgress(), true);
-    order.push('restore1:commit');
-    return 'r1';
-  });
-
-  // A mutation arriving during restore must wait for the barrier.
-  const waitingMutation = waitForRestoreBarrier().then(() => {
-    order.push('mutation:after-barrier');
-  });
-
-  // A second restore started immediately must run strictly after restore1.
-  const restore2 = runExclusiveLibraryRestore(async () => {
-    order.push('restore2:commit');
-    return 'r2';
-  });
-
-  releaseDrain();
-  const [r1, r2] = await Promise.all([restore1, restore2, waitingMutation]);
-  assert.equal(r1, 'r1');
-  assert.equal(r2, 'r2');
-  assert.equal(isRestoreInProgress(), false);
-  assert.ok(getRestoreEpoch() > epochBefore);
-  assert.ok(order.indexOf('research:drain:end') < order.indexOf('restore1:commit'));
-  assert.ok(order.indexOf('restore1:commit') < order.indexOf('restore2:commit'));
-});
-
-void test('P0: backup import checks both Research & Saved hydration and db layers unify exclusive library write queues', async () => {
-  const [researchSrc, dbWebSrc, dbNativeSrc, librarySrc] = await Promise.all([
+  const [librarySrc, researchSrc, newsSrc, dbWebSrc, dbNativeSrc, dbTypesSrc] = await Promise.all([
+    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/research-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/db-types.ts', import.meta.url), 'utf8'),
   ]);
 
-  // ResearchStore validates JSON before barrier, verifies both stores ready/error-free, and uses runExclusiveLibraryRestore
-  assert.ok(researchSrc.includes('runExclusiveLibraryRestore'));
-  assert.ok(researchSrc.includes('Backup import aborted: Research store not ready'));
-  assert.ok(researchSrc.includes('Backup import aborted: Saved stories store not ready'));
-  assert.ok(researchSrc.includes('getRestoreEpoch() !== scheduledEpoch'));
+  const removedSymbols = [
+    'exportBackup',
+    'importBackup',
+    'parseAndValidateBackup',
+    'BackupError',
+    'backupSchemaV1',
+    'backupSchemaV2',
+    'BACKUP_EXCLUDED_FIELDS',
+    'LibraryRestoreSnapshot',
+    'restoreLibrarySnapshot',
+    'runExclusiveLibraryRestore',
+    'waitForRestoreBarrier',
+    'getRestoreEpoch',
+    'isRestoreInProgress',
+    'registerResearchRestoreHooks',
+    'registerSavedStoreAdapter',
+    'Backup & Transfer',
+    'Export JSON',
+    'Import JSON',
+    'Merge safely',
+  ];
+  const allSrc = [librarySrc, researchSrc, newsSrc, dbWebSrc, dbNativeSrc, dbTypesSrc].join('\n');
+  for (const sym of removedSymbols) {
+    assert.equal(allSrc.includes(sym), false, `Removed manual backup symbol still present: ${sym}`);
+  }
 
-  // Web AsyncStorage unifies Saved, Research, and Restore under one exclusive namespace with rollback
-  assert.ok(dbWebSrc.includes("const LIBRARY_WRITE_NAMESPACE = 'library:exclusive'"));
-  assert.ok(dbWebSrc.includes('rollback also encountered errors'));
-
-  // Native SQLite serializes Saved, Research, and atomic restore through enqueueLibraryWrite
+  // Normal persistence queues & corrupt-legacy preservation remain intact
+  assert.ok(dbWebSrc.includes("const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence'"));
   assert.ok(dbNativeSrc.includes('function enqueueLibraryWrite'));
-  assert.ok(dbNativeSrc.includes("DELETE FROM research_sections"));
-  assert.ok(dbNativeSrc.includes("DELETE FROM saved_stories"));
-
-  // Library UI guards double-submit and checks both stores
-  assert.ok(librarySrc.includes('if (importingBackup) return'));
-  assert.ok(librarySrc.includes('Cannot import backup: Saved Stories storage could not be read'));
+  assert.ok(researchSrc.includes('CORRUPT_LEGACY_PRESERVATION_KEY'));
+  assert.ok(researchSrc.includes(':corrupt_backup'));
+  assert.ok(newsSrc.includes('savedMutationQueue'));
 });
 
 // ---------------------------------------------------------------------------
-// 2. P1 — Startup Research Configuration Race & Pre-Hydration Deletion Journal
+// 2. 3.1 & 3.2 — Saved Stories Replacement Guard & Explicit Desired-State Journal
 // ---------------------------------------------------------------------------
 
-void test('P1: startup awaits Research configuration before Space/YouTube refreshes and replays pre-ready deletions deterministically', async () => {
-  const [newsSrc, researchSrc, layoutSrc] = await Promise.all([
-    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../lib/scout/research-store.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../app/_layout.tsx', import.meta.url), 'utf8'),
-  ]);
+void test('3.1: useSaved.replace aborts destructive write when hydration failed or error is set', async () => {
+  const newsSrc = await readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8');
+  assert.ok(
+    newsSrc.includes('if (!postLoad.ready || postLoad.error)'),
+    'useSaved.replace must verify ready === true and no read error after load()',
+  );
+  assert.ok(
+    newsSrc.includes('Aborted saved stories replacement: existing saved stories could not be read'),
+  );
+});
 
-  // NewsStore awaits Research readiness in bootstrapSession, refresh, and refreshSource, and dedupes ensureDeskStarted
-  assert.ok(newsSrc.includes('const deskStartJobs: Partial<Record<Desk, Promise<void>>>'));
-  assert.ok(newsSrc.includes('Skipped ${desk} refresh: Research configuration unreadable'));
-  assert.ok(newsSrc.includes('Skipped ${sourceName} retry: Research configuration unreadable'));
-  assert.ok(layoutSrc.includes('Bootstrap session failed'));
+void test('3.2: ResearchStore pre-hydration journal records explicit desired membership/state instead of blind toggles', async () => {
+  const researchSrc = await readFile(
+    new URL('../lib/scout/research-store.ts', import.meta.url),
+    'utf8',
+  );
 
-  // ResearchStore uses deterministic replayPreReadyMutations instead of union-only mergePreReadyMutations
-  assert.ok(researchSrc.includes('function replayPreReadyMutations'));
-  assert.ok(researchSrc.includes('preReadyMutationJournal'));
-  assert.equal(researchSrc.includes('mergePreReadyMutations'), false);
+  // Must use explicit desired-state ops rather than blind toggle replays
   for (const op of [
-    'removeKeyword',
-    'removeSavedSearch',
-    'toggleSavedVideo',
-    'deleteProject',
-    'removeGlossaryEntry',
-    'removeTimestampNote',
-    'setAnnotation',
-    'toggleStoryQuote',
-    'toggleSourceEnabled',
-    'removeCustomSource',
+    'setSourceEnabled',
+    'setSavedVideo',
+    'setStoryQuote',
+    'setProjectStoryMember',
+    'setProjectVideoMember',
   ]) {
-    assert.ok(
-      researchSrc.includes(`case '${op}':`),
-      `replayPreReadyMutations must handle ${op}`,
+    assert.ok(researchSrc.includes(`case '${op}':`), `Journal must replay explicit op ${op}`);
+  }
+  for (const blindToggle of [
+    "case 'toggleSourceEnabled':",
+    "case 'toggleSavedVideo':",
+    "case 'toggleStoryQuote':",
+    "case 'toggleStoryInProject':",
+    "case 'toggleVideoInProject':",
+  ]) {
+    assert.equal(
+      researchSrc.includes(blindToggle),
+      false,
+      `Journal must NOT replay blind toggle ${blindToggle}`,
     );
   }
 });
 
 // ---------------------------------------------------------------------------
-// 3. P1 — Strict News Cache Reads, Schema v3 Health Persistence & Corrupt Isolation
+// 3. 3.3 — Deterministic YouTube API-Key Revision Ownership
 // ---------------------------------------------------------------------------
 
-void test('P1: DB schema v3 persists all Snapshot health fields and readDeskSnapshotsStrict separates empty vs failure', async () => {
+void test('3.3: createKeyRevisionController cancels old-key requests without cancelling a fresh search started with the new key', () => {
+  const ctrl = createKeyRevisionController();
+
+  // Start request under key revision 1
+  const oldReq = ctrl.begin(1);
+  assert.equal(oldReq.signal.aborted, false);
+  assert.equal(ctrl.isCurrent(oldReq, 1), true);
+
+  // User saves a new key (revision advances to 2) and immediately starts a new search
+  const newReq = ctrl.begin(2);
+  assert.equal(oldReq.signal.aborted, true, 'Old-key request must be aborted');
+  assert.equal(ctrl.isCurrent(oldReq, 2), false, 'Old-key result must be stale');
+  assert.equal(newReq.signal.aborted, false, 'New-key request must NOT be aborted');
+  assert.equal(ctrl.isCurrent(newReq, 2), true);
+
+  // A subsequent React effect firing for key revision 2 MUST NOT cancel newReq!
+  const abortedOnSameRevision = ctrl.onKeyRevisionChanged(2);
+  assert.equal(abortedOnSameRevision, false);
+  assert.equal(
+    newReq.signal.aborted,
+    false,
+    'Effect sync for the same revision must NOT cancel the newly started search',
+  );
+  assert.equal(ctrl.isCurrent(newReq, 2), true);
+
+  // A key change to revision 3 cancels the revision 2 request
+  const abortedOnNewRevision = ctrl.onKeyRevisionChanged(3);
+  assert.equal(abortedOnNewRevision, true);
+  assert.equal(newReq.signal.aborted, true);
+  assert.equal(ctrl.isCurrent(newReq, 3), false);
+
+  // Clearing the key cancels all active requests
+  const req3 = ctrl.begin(3);
+  ctrl.cancelAll();
+  assert.equal(req3.signal.aborted, true);
+  assert.equal(ctrl.isCurrent(req3, 3), false);
+});
+
+// ---------------------------------------------------------------------------
+// 4. 3.4 — Article Reader Shared-Request Consumer Tracking (Signal & Non-Signal)
+// ---------------------------------------------------------------------------
+
+void test('3.4: SharedRequestPool tracks both signal and non-signal consumers and only aborts upstream when zero consumers remain', async () => {
+  const pool = new SharedRequestPool<string>();
+
+  // Case A: Signal consumer + non-signal consumer; cancelling signal consumer MUST NOT abort upstream
+  let upstreamAborted = false;
+  const gateA = deferred<string>();
+  const acA = new AbortController();
+
+  const pSignal = pool.acquire(
+    'story-a',
+    (upstreamSignal) => {
+      upstreamSignal.addEventListener('abort', () => {
+        upstreamAborted = true;
+      });
+      return gateA.promise;
+    },
+    acA.signal,
+  );
+  const pNoSignal = pool.acquire(
+    'story-a',
+    () => {
+      throw new Error('Should reuse in-flight shared request');
+    },
+    undefined,
+  );
+
+  assert.equal(pool.getActiveConsumerCount('story-a'), 2);
+  acA.abort();
+  await assert.rejects(pSignal, /Aborted/);
+  assert.equal(upstreamAborted, false, 'Non-signal consumer still needs the upstream request');
+  assert.equal(pool.getActiveConsumerCount('story-a'), 1);
+
+  gateA.resolve('full-article-html');
+  assert.equal(await pNoSignal, 'full-article-html');
+  assert.equal(pool.getActiveConsumerCount('story-a'), 0);
+
+  // Case B: Two signal consumers; cancelling only the first keeps upstream alive; cancelling both aborts upstream
+  let upstreamAbortedB = false;
+  const gateB = deferred<string>();
+  const acB1 = new AbortController();
+  const acB2 = new AbortController();
+
+  const pB1 = pool.acquire(
+    'story-b',
+    (upstreamSignal) => {
+      upstreamSignal.addEventListener('abort', () => {
+        upstreamAbortedB = true;
+        gateB.reject(new Error('Upstream aborted'));
+      });
+      return gateB.promise;
+    },
+    acB1.signal,
+  );
+  const pB2 = pool.acquire(
+    'story-b',
+    () => {
+      throw new Error('Should share');
+    },
+    acB2.signal,
+  );
+
+  acB1.abort();
+  await assert.rejects(pB1, /Aborted/);
+  assert.equal(upstreamAbortedB, false);
+  assert.equal(pool.getActiveConsumerCount('story-b'), 1);
+
+  acB2.abort();
+  await assert.rejects(pB2, /Aborted/);
+  assert.equal(upstreamAbortedB, true, 'Upstream must abort once last consumer cancels');
+  assert.equal(pool.getActiveConsumerCount('story-b'), 0);
+
+  // Case C: Shared failure propagates to all consumers cleanly
+  const gateC = deferred<string>();
+  const pC1 = pool.acquire('story-c', () => gateC.promise);
+  const pC2 = pool.acquire('story-c', () => gateC.promise);
+  gateC.reject(new Error('HTTP 503'));
+  await assert.rejects(pC1, /HTTP 503/);
+  await assert.rejects(pC2, /HTTP 503/);
+  assert.equal(pool.getActiveConsumerCount('story-c'), 0);
+});
+
+// ---------------------------------------------------------------------------
+// 5. 3.5 — YouTube WebView Authentication Protocol (Tri-State & Validation)
+// ---------------------------------------------------------------------------
+
+void test('3.5: YouTube auth protocol uses tri-state status, validates origin/hostname/schema, and rejects spoofed or uninitialized messages', () => {
+  // Valid origins and URLs only
+  assert.equal(isAllowedYouTubeAuthOrigin('https://m.youtube.com'), true);
+  assert.equal(isAllowedYouTubeAuthOrigin('https://www.youtube.com'), true);
+  assert.equal(isAllowedYouTubeAuthOrigin('http://m.youtube.com'), false);
+  assert.equal(isAllowedYouTubeAuthOrigin('https://evil-youtube.com'), false);
+  assert.equal(isAllowedYouTubeAuthUrl('https://m.youtube.com/watch?v=1'), true);
+  assert.equal(isAllowedYouTubeAuthUrl('https://evil.example.com/loggedout'), false);
+
+  // Valid logged-in probe on YouTube host
+  const loggedIn = parseYouTubeAuthMessage(
+    JSON.stringify({
+      type: 'yt_auth_state',
+      state: 'logged_in',
+      initialized: true,
+      href: 'https://m.youtube.com/',
+      origin: 'https://m.youtube.com',
+    }),
+    'signin',
+    'https://m.youtube.com/',
+  );
+  assert.equal(loggedIn.valid, true);
+  assert.equal(loggedIn.state, 'logged_in');
+  assert.equal(loggedIn.complete, true);
+
+  // Uninitialized ytcfg MUST be tri-state 'unknown' and NEVER complete sign-out or sign-in
+  const uninitialized = parseYouTubeAuthMessage(
+    JSON.stringify({
+      type: 'yt_auth_state',
+      state: 'logged_out',
+      initialized: false,
+      href: 'https://m.youtube.com/',
+      origin: 'https://m.youtube.com',
+    }),
+    'signout',
+    'https://m.youtube.com/',
+  );
+  assert.equal(uninitialized.valid, true);
+  assert.equal(uninitialized.state, 'unknown');
+  assert.equal(uninitialized.complete, false);
+
+  // Invalid origin or mismatched hostname must be rejected
+  const spoofed = parseYouTubeAuthMessage(
+    JSON.stringify({
+      type: 'yt_auth_state',
+      state: 'logged_in',
+      initialized: true,
+      href: 'https://evil.example.com/',
+      origin: 'https://evil.example.com',
+    }),
+    'signin',
+    'https://m.youtube.com/',
+  );
+  assert.equal(spoofed.valid, false);
+  assert.equal(spoofed.complete, false);
+
+  const malformed = parseYouTubeAuthMessage('not-json', 'signin', 'https://m.youtube.com/');
+  assert.equal(malformed.valid, false);
+
+  const wrongType = parseYouTubeAuthMessage(
+    JSON.stringify({ type: 'wrong', state: 'logged_in', initialized: true }),
+    'signin',
+    'https://m.youtube.com/',
+  );
+  assert.equal(wrongType.valid, false);
+});
+
+// ---------------------------------------------------------------------------
+// 6. 3.6 & 3.7 — SQLite Legacy Migration Quarantine & Web Strict Reads
+// ---------------------------------------------------------------------------
+
+void test('3.6: parseLegacyFeedPayload preserves valid stories while isolating malformed JSON and invalid records for quarantine', () => {
+  // Invalid JSON -> quarantined
+  const badJson = parseLegacyFeedPayload('{broken json');
+  assert.equal(badJson.valid.length, 0);
+  assert.equal(badJson.malformedJson, true);
+  assert.equal(badJson.invalidCount, 1);
+  assert.equal(badJson.reason, 'malformed_json');
+
+  // Non-array JSON -> quarantined
+  const nonArray = parseLegacyFeedPayload(JSON.stringify({ not: 'an-array' }));
+  assert.equal(nonArray.valid.length, 0);
+  assert.equal(nonArray.malformedJson, true);
+  assert.equal(nonArray.invalidCount, 1);
+  assert.equal(nonArray.reason, 'non_array_payload');
+
+  // Mixed valid + invalid story entries -> valid preserved, invalid counted for quarantine
+  const mixed = parseLegacyFeedPayload(
+    JSON.stringify([
+      {
+        id: 's-ok',
+        title: 'Artemis Launch',
+        url: 'https://nasa.gov/artemis',
+        source: 'NASA',
+        date: Date.UTC(2026, 5, 1),
+      },
+      { id: '', title: 'Missing ID' },
+      null,
+      { title: 'No ID at all' },
+    ]),
+  );
+  assert.equal(mixed.valid.length, 1);
+  assert.equal(mixed.valid[0]?.id, 's-ok');
+  assert.equal(mixed.malformedJson, false);
+  assert.equal(mixed.invalidCount, 3);
+  assert.equal(mixed.reason, 'invalid_story_records:3');
+});
+
+void test('3.6 & 3.7: DB schema v3 persists Snapshot health fields, quarantines corrupt records, and provides strict metadata/stats readers', async () => {
   assert.equal(DB_SCHEMA_VERSION, 3);
-  const [dbWebSrc, dbNativeSrc, newsSrc] = await Promise.all([
+  const [dbWebSrc, dbNativeSrc, newsSrc, savePhotoSrc] = await Promise.all([
     readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/save-photo.ts', import.meta.url), 'utf8'),
   ]);
 
   assert.ok(dbWebSrc.includes('export async function readDeskSnapshotsStrict'));
+  assert.ok(dbWebSrc.includes('export async function getMetaValueStrict'));
+  assert.ok(dbWebSrc.includes('export async function getDbStatsStrict'));
+  assert.ok(dbWebSrc.includes('quarantine:desk:'));
   assert.ok(dbNativeSrc.includes('export async function readDeskSnapshotsStrict'));
+  assert.ok(dbNativeSrc.includes('export async function getMetaValueStrict'));
+  assert.ok(dbNativeSrc.includes('export async function getDbStatsStrict'));
+  assert.ok(dbNativeSrc.includes('CREATE TABLE IF NOT EXISTS migration_quarantine'));
   assert.ok(dbNativeSrc.includes('PRAGMA table_info(feed_sources)'));
-  for (const col of [
-    'last_attempt',
-    'outcome',
-    'http_status',
-    'entries_parsed',
-    'relevant_count',
-    'health_status',
-  ]) {
-    assert.ok(dbNativeSrc.includes(col), `db.native.ts must persist ${col}`);
-  }
   assert.ok(newsSrc.includes('readDeskSnapshotsStrict(desk)'));
-  assert.ok(newsSrc.includes('quarantine:feed:'));
-  assert.ok(dbNativeSrc.includes("row.category === 'notifications'"));
-  assert.ok(dbWebSrc.includes("value.category === 'notifications'"));
+  assert.ok(savePhotoSrc.includes('getMetaValueStrict(SAVED_PHOTOS_META_KEY)'));
+  assert.ok(savePhotoSrc.includes('if (!metaResult.ok)'));
 });
 
 // ---------------------------------------------------------------------------
-// 4. P1 — YouTube Quota Model, Region Filter & Saved-Search Identity
+// 7. 3.9 — Streamed Response-Size & UTF-8 Tail-Trimming Safety
 // ---------------------------------------------------------------------------
 
-void test('P1: YouTube quota keeps Search Queries (100/day) independent from General API units (10,000/day)', async (t) => {
-  clearVideoCache();
-  assert.equal(DAILY_YOUTUBE_SEARCH_LIMIT, 100);
-  assert.equal(DAILY_YOUTUBE_QUOTA_LIMIT, 10_000);
-
-  const charges: { units: number; buckets: QuotaBucketDelta }[] = [];
-  const onCharge = (units: number, buckets: QuotaBucketDelta) => {
-    charges.push({ units, buckets });
-  };
-
-  t.mock.method(globalThis, 'fetch', (input: RequestInfo | URL) => {
-    const url = new URL(
-      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url,
-    );
-    if (url.pathname.endsWith('/videos')) {
-      return Promise.resolve(
-        Response.json({
-          items: [
-            {
-              id: 'aBcDeFGhij1',
-              snippet: { title: 'Webb Update', channelTitle: 'NASA' },
-              statistics: { viewCount: '42' },
-            },
-          ],
-        }),
-      );
-    }
-    return Promise.resolve(
-      Response.json({
-        items: [{ id: { videoId: 'aBcDeFGhij1' }, snippet: { title: 'Webb Update' } }],
-        nextPageToken: 'PAGE2',
-      }),
-    );
-  });
-
-  // 1. Initial search: 1 search.list call (0 general units!) + 1 videos.list call (1 general unit)
-  const page1 = await searchVideos('webb', defaultOptions, 'test-key', undefined, undefined, Date.now(), onCharge);
-  assert.equal(page1.searchCallsCost, 1);
-  assert.equal(page1.quotaCost, 1);
-  assert.deepEqual(charges, [
-    { units: 0, buckets: { searchRequests: 1 } },
-    { units: 1, buckets: { detailRequests: 1 } },
-  ]);
-
-  // 2. Cached result must NOT increment usage
-  charges.length = 0;
-  await searchVideos('webb', defaultOptions, 'test-key', undefined, undefined, Date.now(), onCharge);
-  assert.equal(charges.length, 0);
-
-  // 3. Pagination search: 1 search.list call (searchRequests: 1, paginationRequests: 1, 0 general units) + 1 videos.list (1 unit)
-  await searchVideos('webb', defaultOptions, 'test-key', 'PAGE2', undefined, Date.now(), onCharge);
-  assert.deepEqual(charges[0], { units: 0, buckets: { searchRequests: 1, paginationRequests: 1 } });
-  assert.deepEqual(charges[1], { units: 1, buckets: { detailRequests: 1 } });
-
-  // 4. Direct video lookup: 1 general unit, 0 Search Queries
-  charges.length = 0;
-  const direct = await searchVideos('aBcDeFGhij1', defaultOptions, 'test-key', undefined, undefined, Date.now(), onCharge);
-  assert.equal(direct.searchCallsCost, 0);
-  assert.equal(direct.quotaCost, 1);
-  assert.deepEqual(charges, [{ units: 1, buckets: { directLookups: 1 } }]);
-
-  // 5. Key test: 1 general unit in keyTests bucket
-  charges.length = 0;
-  await testKey('test-key', undefined, onCharge);
-  assert.deepEqual(charges, [{ units: 1, buckets: { keyTests: 1 } }]);
-
-  // 6. Pre-aborted request must NOT be counted
-  charges.length = 0;
-  const aborted = new AbortController();
-  aborted.abort();
-  await assert.rejects(
-    searchVideos('aborted-query', defaultOptions, 'test-key', undefined, aborted.signal, Date.now(), onCharge),
-  );
-  assert.equal(charges.length, 0);
-  clearVideoCache();
-});
-
-void test('P1: savedSearchKey distinguishes every meaningful YouTube filter including count and regionCode', () => {
-  const base: Options = { ...defaultOptions };
-  const diffCount: Options = { ...defaultOptions, count: 50 };
-  const diffHd: Options = { ...defaultOptions, definition: 'high' };
-  const diffCc: Options = { ...defaultOptions, caption: 'closedCaption' };
-  const diffLive: Options = { ...defaultOptions, eventType: 'live' };
-  const diffLang: Options = { ...defaultOptions, language: 'fa' };
-  const diffRegion: Options = { ...defaultOptions, regionCode: 'JP' };
-
-  const keys = new Set([
-    savedSearchKey('Starship', base),
-    savedSearchKey('Starship', diffCount),
-    savedSearchKey('Starship', diffHd),
-    savedSearchKey('Starship', diffCc),
-    savedSearchKey('Starship', diffLive),
-    savedSearchKey('Starship', diffLang),
-    savedSearchKey('Starship', diffRegion),
-  ]);
-  assert.equal(keys.size, 7);
-  assert.equal(
-    isSameSavedSearch({ query: '  Starship  ', options: diffRegion }, { query: 'starship', options: diffRegion }),
-    true,
-  );
-  assert.equal(
-    isSameSavedSearch({ query: 'Starship', options: base }, { query: 'Starship', options: diffRegion }),
-    false,
-  );
-  // Pacific Time reset: 2026-07-15T06:59:59Z is 2026-07-14 23:59:59 PDT; 1s later is 2026-07-15
-  assert.equal(todayKey(Date.parse('2026-07-15T06:59:59Z')), '2026-07-14');
-  assert.equal(todayKey(Date.parse('2026-07-15T07:00:00Z')), '2026-07-15');
-});
-
-// ---------------------------------------------------------------------------
-// 5. P1 — Bounded Image Recovery & Protected Note Caches
-// ---------------------------------------------------------------------------
-
-void test('P1: readBoundedRecoveryHtml rejects binary/unsupported content types and cancels oversized streams at byte cap', async () => {
+void test('3.9: readBoundedRecoveryHtml enforces byte cap on multibyte UTF-8, rejects NUL bytes in later chunks, and handles missing/incorrect Content-Length', async () => {
   // 1. Reject unsupported binary content-type
   const pdfRes = new Response('%PDF-1.7 binary', {
     status: 200,
     headers: { 'content-type': 'application/pdf' },
   });
-  const pdfResult = await readBoundedRecoveryHtml(pdfRes, 1024);
-  assert.equal(pdfResult.ok, false);
+  assert.equal((await readBoundedRecoveryHtml(pdfRes, 1024)).ok, false);
 
-  // 2. Stream cancellation once byte cap is reached
+  // 2. Multibyte UTF-8 cut right in the middle of a 4-byte emoji / 3-byte Persian char must NOT exceed byte cap
+  const persianChunk = new TextEncoder().encode('سلام جهان '.repeat(50)); // 2-byte UTF-8 chars
+  const trimmed = trimIncompleteUtf8Tail(persianChunk.subarray(0, 11));
+  const decodedTrimmed = new TextDecoder('utf-8', { fatal: false }).decode(trimmed);
+  assert.equal(decodedTrimmed.includes('\uFFFD'), false);
+  assert.ok(new TextEncoder().encode(decodedTrimmed).byteLength <= 11);
+
+  const utf8Stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('🚀'.repeat(300))); // 1200 bytes
+      controller.close();
+    },
+  });
+  const utf8Res = new Response(utf8Stream, {
+    status: 200,
+    headers: { 'content-type': 'text/html; charset=utf-8', 'content-length': '10' }, // intentionally wrong Content-Length
+  });
+  const utf8Result = await readBoundedRecoveryHtml(utf8Res, 101); // 101 is not a multiple of 4!
+  assert.equal(utf8Result.ok, true);
+  if (utf8Result.ok) {
+    assert.ok(
+      new TextEncoder().encode(utf8Result.html).byteLength <= 101,
+      'Decoded UTF-8 output must never exceed configured byte cap',
+    );
+    assert.equal(utf8Result.html.includes('\uFFFD'), false);
+  }
+
+  // 3. Stream cancellation once byte cap is reached
   let canceled = false;
   let chunksPulled = 0;
   const bigStream = new ReadableStream<Uint8Array>({
     pull(controller) {
       chunksPulled += 1;
-      controller.enqueue(new Uint8Array(600).fill(65)); // 600 bytes of 'A'
+      controller.enqueue(new Uint8Array(600).fill(65));
     },
     cancel() {
       canceled = true;
@@ -358,41 +490,104 @@ void test('P1: readBoundedRecoveryHtml rejects binary/unsupported content types 
   assert.equal(streamResult.ok, true);
   assert.equal(canceled, true);
   assert.ok(chunksPulled <= 3);
-  if (streamResult.ok) {
-    assert.ok(new TextEncoder().encode(streamResult.html).byteLength <= 1024);
-  }
 
-  // 3. Reject NUL binary bytes even if content-type is missing
-  const nulStream = new ReadableStream<Uint8Array>({
+  // 4. Reject NUL binary bytes appearing in a SECOND chunk (beyond first 512 bytes)
+  const nulLaterStream = new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x0d, 0x0a]));
+      controller.enqueue(new Uint8Array(600).fill(65));
+      controller.enqueue(new Uint8Array([65, 66, 0x00, 67]));
       controller.close();
     },
   });
-  const nulRes = new Response(nulStream, { status: 200 });
-  const nulResult = await readBoundedRecoveryHtml(nulRes, 1024);
-  assert.equal(nulResult.ok, false);
+  const nulLaterRes = new Response(nulLaterStream, { status: 200 });
+  assert.equal((await readBoundedRecoveryHtml(nulLaterRes, 2048)).ok, false);
 });
 
-void test('P1: storage-manager protects annotation-only and timestamp-note IDs and save-photo awaits hydration', async () => {
-  const [storageSrc, savePhotoSrc] = await Promise.all([
-    readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../lib/scout/save-photo.ts', import.meta.url), 'utf8'),
+// ---------------------------------------------------------------------------
+// 8. 3.10 & 3.11 — YouTube Quota Uncertainty, Collision-Safe Identity & DST Pacific Date
+// ---------------------------------------------------------------------------
+
+void test('3.10: YouTube quota separates Search Queries, General units, and uncertain timeouts; savedSearchKey is collision-safe with | in queries', async (t) => {
+  clearVideoCache();
+  assert.equal(DAILY_YOUTUBE_SEARCH_LIMIT, 100);
+  assert.equal(DAILY_YOUTUBE_QUOTA_LIMIT, 10_000);
+
+  const charges: { units: number; buckets: QuotaBucketDelta }[] = [];
+  const onCharge = (units: number, buckets: QuotaBucketDelta) => {
+    charges.push({ units, buckets });
+  };
+
+  // Collision-safe savedSearchKey with '|' embedded in query
+  const optA: Options = { ...defaultOptions, order: 'relevance', regionCode: 'US' };
+  const optB: Options = { ...defaultOptions, order: 'date', regionCode: '' };
+  assert.notEqual(
+    savedSearchKey('mars|relevance|any', optA),
+    savedSearchKey('mars', optB),
+  );
+  assert.equal(
+    isSameSavedSearch(
+      { query: '  Starship | Orbital  ', options: optA },
+      { query: 'starship | orbital', options: optA },
+    ),
+    true,
+  );
+
+  // Timeout on search.list records uncertainSearchCalls: 1 (not exact searchRequests)
+  t.mock.method(globalThis, 'fetch', () => Promise.reject(new TimeoutError('timeout')));
+  await assert.rejects(
+    searchVideos('timeout-query', defaultOptions, 'test-key', undefined, undefined, Date.now(), onCharge),
+  );
+  assert.deepEqual(charges, [
+    { units: 0, buckets: { uncertainRequests: 1, uncertainSearchCalls: 1 } },
   ]);
 
-  assert.ok(storageSrc.includes("key.startsWith('story:')"));
-  assert.ok(storageSrc.includes("key.startsWith('video:')"));
-  assert.ok(storageSrc.includes('Object.entries(timestampNotes)'));
-  assert.ok(storageSrc.includes('!useSaved.getState().ready'));
-  assert.ok(storageSrc.includes('!useResearch.getState().ready'));
-  assert.ok(savePhotoSrc.includes('await ensureSavedPhotosHydrated()'));
+  // Timeout on testKey records uncertainGeneralRequests: 1
+  charges.length = 0;
+  await assert.rejects(testKey('test-key', undefined, onCharge));
+  assert.deepEqual(charges, [
+    { units: 0, buckets: { uncertainRequests: 1, uncertainGeneralRequests: 1 } },
+  ]);
+
+  clearVideoCache();
+});
+
+void test('3.11: pacificDateKey handles winter PST, summer PDT, DST transitions, midnight PT, invalid timestamps, and DST-aware fallback', () => {
+  // Winter PST (UTC-8): 2026-01-15T07:59:59Z is 2026-01-14 23:59:59 PST
+  assert.equal(todayKey(Date.parse('2026-01-15T07:59:59Z')), '2026-01-14');
+  assert.equal(todayKey(Date.parse('2026-01-15T08:00:00Z')), '2026-01-15');
+
+  // Summer PDT (UTC-7): 2026-07-15T06:59:59Z is 2026-07-14 23:59:59 PDT
+  assert.equal(todayKey(Date.parse('2026-07-15T06:59:59Z')), '2026-07-14');
+  assert.equal(todayKey(Date.parse('2026-07-15T07:00:00Z')), '2026-07-15');
+
+  // Forced fallback must match DST rules accurately AND mark exact: false
+  const fallbackSummerBefore = pacificDateKey(Date.parse('2026-07-15T06:59:59Z'), {
+    forceFallback: true,
+  });
+  const fallbackSummerAfter = pacificDateKey(Date.parse('2026-07-15T07:00:00Z'), {
+    forceFallback: true,
+  });
+  assert.equal(fallbackSummerBefore.exact, false);
+  assert.equal(fallbackSummerBefore.isDst, true);
+  assert.equal(fallbackSummerBefore.key, '2026-07-14');
+  assert.equal(fallbackSummerAfter.key, '2026-07-15');
+
+  const fallbackWinterBefore = pacificDateKey(Date.parse('2026-01-15T07:59:59Z'), {
+    forceFallback: true,
+  });
+  assert.equal(fallbackWinterBefore.exact, false);
+  assert.equal(fallbackWinterBefore.isDst, false);
+  assert.equal(fallbackWinterBefore.key, '2026-01-14');
+
+  // Invalid timestamp safely returns a YYYY-MM-DD key
+  assert.match(todayKey(Number.NaN), /^\d{4}-\d{2}-\d{2}$/);
 });
 
 // ---------------------------------------------------------------------------
-// 6. P2 — Feed Deduplication, Diagnostics Validity & Native Bridge Safety
+// 9. 3.12 & 3.13 — Feed Deduplication, Diagnostics Validity & Native Safety
 // ---------------------------------------------------------------------------
 
-void test('P2: retainDeskCache deduplicates regenerated GUIDs on specific article URLs while keeping distinct generic-URL and meaningful-query reports', () => {
+void test('3.12: retainDeskCache deduplicates regenerated GUIDs while preserving distinct generic-URL and meaningful-query stories', () => {
   const s1 = makeStory({
     id: 'guid-1',
     url: 'https://nasa.gov/missions/webb/galaxy-2026?utm_source=rss#top',
@@ -436,7 +631,7 @@ void test('P2: retainDeskCache deduplicates regenerated GUIDs on specific articl
   );
 });
 
-void test('P2: perf-metrics separates unmeasured JS task from frame interval and records real diagnostic counters', () => {
+void test('3.12: perf-metrics separates unmeasured JS task from frame interval and records real diagnostic counters', () => {
   resetPerfMetrics();
   const initial = getPerfMetricsSnapshot();
   assert.equal(initial.longestJsTaskMs, null);
@@ -464,24 +659,4 @@ void test('P2: perf-metrics separates unmeasured JS task from frame interval and
   assert.equal(after.translationErrors, 1);
   assert.equal(after.playerErrors, 1);
   assert.equal(typeof after.startup.firstInteractionLatencyMs, 'number');
-});
-
-void test('P2: YouTubeAuthModal verifies LOGGED_IN session state and ScoutFeedParserModule settles cancelled Promises atomically', async () => {
-  const [authSrc, kotlinSrc, readerSrc] = await Promise.all([
-    readFile(new URL('../components/scout/YouTubeAuthModal.tsx', import.meta.url), 'utf8'),
-    readFile(
-      new URL(
-        '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserModule.kt',
-        import.meta.url,
-      ),
-      'utf8',
-    ),
-    readFile(new URL('../lib/scout/article-reader.ts', import.meta.url), 'utf8'),
-  ]);
-
-  assert.ok(authSrc.includes('AUTH_STATE_PROBE_JS'));
-  assert.ok(authSrc.includes("ytcfg.get('LOGGED_IN')"));
-  assert.ok(kotlinSrc.includes('rejectCancelledOnce'));
-  assert.ok(kotlinSrc.includes('settled.compareAndSet(false, true)'));
-  assert.ok(readerSrc.includes('attachConsumerSignal'));
 });

@@ -10,7 +10,6 @@ import {
   type DbReadResult,
   type DbStorageStats,
   type DeskSnapshotWriteRow,
-  type LibraryRestoreSnapshot,
   type ResearchSectionKey,
   type SavedStoryEntry,
   type StoredSnapshotRow,
@@ -25,7 +24,6 @@ export type {
   DbReadResult,
   DbStorageStats,
   DeskSnapshotWriteRow,
-  LibraryRestoreSnapshot,
   ResearchSectionKey,
   SavedStoryEntry,
   StoredSnapshotRow,
@@ -129,15 +127,37 @@ function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
 // Feed Snapshots
 // ---------------------------------------------------------------------------
 
+const FEED_QUARANTINE_KEY = (desk: Desk) => `scout:db:quarantine:feeds:${desk}`;
+
 export async function readDeskSnapshotsStrict(desk: Desk): Promise<DbReadResult<StoredSnapshotRow[]>> {
   try {
     const raw = await AsyncStorage.getItem(FEED_ROWS_KEY(desk));
     if (raw === null) return { ok: true, data: [] };
-    const parsed: unknown = JSON.parse(raw);
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      const qKey = FEED_QUARANTINE_KEY(desk);
+      await AsyncStorage.setItem(qKey, raw).catch(() => undefined);
+      return { ok: false, error: `Feed cache payload for ${desk} is malformed JSON.` };
+    }
     if (!Array.isArray(parsed)) {
+      const qKey = FEED_QUARANTINE_KEY(desk);
+      await AsyncStorage.setItem(qKey, raw).catch(() => undefined);
       return { ok: false, error: `Feed cache payload for ${desk} is corrupted.` };
     }
-    return { ok: true, data: parsed.filter(isStoredSnapshotRow) };
+    const valid = parsed.filter(isStoredSnapshotRow);
+    const invalidCount = parsed.length - valid.length;
+    if (invalidCount > 0) {
+      const qKey = FEED_QUARANTINE_KEY(desk);
+      await AsyncStorage.setItem(qKey, raw).catch(() => undefined);
+      return {
+        ok: true,
+        data: valid,
+        partialCorruption: { invalidCount, quarantinedKey: qKey },
+      };
+    }
+    return { ok: true, data: valid };
   } catch (err) {
     return {
       ok: false,
@@ -180,8 +200,11 @@ function toStoredRow(row: StoredSnapshotRow | DeskSnapshotWriteRow): StoredSnaps
 
 export function upsertDeskSnapshot(row: StoredSnapshotRow | DeskSnapshotWriteRow): Promise<void> {
   return enqueueWrite(FEED_ROWS_KEY(row.desk), async () => {
-    const existing = await readDeskSnapshots(row.desk);
-    const next = existing.filter((item) => item.source !== row.source);
+    const existingRes = await readDeskSnapshotsStrict(row.desk);
+    if (!existingRes.ok) {
+      throw new Error(existingRes.error);
+    }
+    const next = existingRes.data.filter((item) => item.source !== row.source);
     next.push(toStoredRow(row));
     await AsyncStorage.setItem(FEED_ROWS_KEY(row.desk), JSON.stringify(next));
   });
@@ -193,9 +216,12 @@ export function upsertDeskSnapshotsBatch(
 ): Promise<void> {
   if (!changedRows.length) return Promise.resolve();
   return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
-    const existing = await readDeskSnapshots(desk);
+    const existingRes = await readDeskSnapshotsStrict(desk);
+    if (!existingRes.ok) {
+      throw new Error(existingRes.error);
+    }
     const bySource = new Map<string, StoredSnapshotRow>();
-    for (const item of existing) bySource.set(item.source, item);
+    for (const item of existingRes.data) bySource.set(item.source, item);
     for (const row of changedRows) bySource.set(row.source, toStoredRow(row));
     await AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(Array.from(bySource.values())));
   });
@@ -206,10 +232,11 @@ export function pruneDeskSourcesNotIn(
   keepSources: readonly string[],
 ): Promise<void> {
   return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
-    const existing = await readDeskSnapshots(desk);
+    const existingRes = await readDeskSnapshotsStrict(desk);
+    if (!existingRes.ok) return;
     const keepSet = new Set(keepSources);
-    const next = existing.filter((item) => keepSet.has(item.source));
-    if (next.length !== existing.length) {
+    const next = existingRes.data.filter((item) => keepSet.has(item.source));
+    if (next.length !== existingRes.data.length) {
       await AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(next));
     }
   });
@@ -269,14 +296,14 @@ export async function readSavedStories(): Promise<string[]> {
   return result.ok ? result.data : [];
 }
 
-const LIBRARY_WRITE_NAMESPACE = 'library:exclusive';
+const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence';
 
 export function upsertSavedStory(
   id: string,
   storyJson: string,
   savedAt = Date.now(),
 ): Promise<void> {
-  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, async () => {
+  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, async () => {
     const existing = await readSavedEntries();
     const next = [{ id, storyJson, savedAt }, ...existing.filter((e) => e.id !== id)];
     await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
@@ -284,7 +311,7 @@ export function upsertSavedStory(
 }
 
 export function deleteSavedStory(id: string): Promise<void> {
-  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, async () => {
+  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, async () => {
     const existing = await readSavedEntries();
     const next = existing.filter((e) => e.id !== id);
     await AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(next));
@@ -292,7 +319,7 @@ export function deleteSavedStory(id: string): Promise<void> {
 }
 
 export function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
-  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, () =>
+  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, () =>
     AsyncStorage.setItem(SAVED_ROWS_KEY, JSON.stringify(entries)),
   );
 }
@@ -339,61 +366,7 @@ export function writeResearchSections(
     }
   }
   if (!pairs.length) return Promise.resolve();
-  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, () => AsyncStorage.multiSet(pairs));
-}
-
-/**
- * Staged atomic-equivalent restore for web AsyncStorage: shares the same exclusive
- * library write queue as Research and Saved Stories mutations, snapshots all existing
- * library keys, writes everything together, and rolls back on failure.
- */
-export function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
-  return enqueueWrite(LIBRARY_WRITE_NAMESPACE, async () => {
-    const pairs: [string, string][] = [[SAVED_ROWS_KEY, JSON.stringify(snapshot.savedStories)]];
-    const removeSectionKeys: string[] = [];
-    for (const section of ALL_RESEARCH_SECTIONS) {
-      const payload = snapshot.researchSections[section];
-      if (typeof payload === 'string') {
-        pairs.push([RESEARCH_SECTION_KEY(section), payload]);
-      } else {
-        removeSectionKeys.push(RESEARCH_SECTION_KEY(section));
-      }
-    }
-    const allLibraryKeys = [SAVED_ROWS_KEY, ...ALL_RESEARCH_SECTIONS.map(RESEARCH_SECTION_KEY)];
-    const prior = await AsyncStorage.multiGet(allLibraryKeys);
-    try {
-      await AsyncStorage.multiSet(pairs);
-      if (removeSectionKeys.length) {
-        await AsyncStorage.multiRemove(removeSectionKeys);
-      }
-    } catch (err) {
-      // Best-effort rollback to previous state across all library keys
-      const restorePairs: [string, string][] = [];
-      const removeKeys: string[] = [];
-      for (const [k, v] of prior) {
-        if (typeof v === 'string') restorePairs.push([k, v]);
-        else removeKeys.push(k);
-      }
-      const rollbackErrors: string[] = [];
-      if (restorePairs.length) {
-        await AsyncStorage.multiSet(restorePairs).catch((rbErr: unknown) => {
-          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : 'rollback multiSet failed');
-        });
-      }
-      if (removeKeys.length) {
-        await AsyncStorage.multiRemove(removeKeys).catch((rbErr: unknown) => {
-          rollbackErrors.push(rbErr instanceof Error ? rbErr.message : 'rollback multiRemove failed');
-        });
-      }
-      if (rollbackErrors.length) {
-        const baseMsg = err instanceof Error ? err.message : 'Storage write failed';
-        throw new Error(`${baseMsg} (rollback also encountered errors: ${rollbackErrors.join('; ')})`, {
-          cause: err,
-        });
-      }
-      throw err;
-    }
-  });
+  return enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, () => AsyncStorage.multiSet(pairs));
 }
 
 // ---------------------------------------------------------------------------
@@ -600,30 +573,42 @@ export async function pruneCachedTranslations(
 // Metadata, Storage Stats & Optimization
 // ---------------------------------------------------------------------------
 
-export async function getMetaValue(key: string): Promise<string | null> {
+export async function getMetaValueStrict(key: string): Promise<DbReadResult<string | null>> {
   try {
-    return await AsyncStorage.getItem(META_KEY(key));
-  } catch {
-    return null;
+    const value = await AsyncStorage.getItem(META_KEY(key));
+    return { ok: true, data: value };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : `Could not read metadata key ${key}.`,
+    };
   }
+}
+
+export async function getMetaValue(key: string): Promise<string | null> {
+  const res = await getMetaValueStrict(key);
+  return res.ok ? res.data : null;
 }
 
 export async function setMetaValue(key: string, value: string): Promise<void> {
   await AsyncStorage.setItem(META_KEY(key), value).catch(() => undefined);
 }
 
-export async function getDbStorageStats(): Promise<DbStorageStats> {
+export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageStats>> {
   try {
     const allKeys = await AsyncStorage.getAllKeys();
     const dbKeys = allKeys.filter((k) => k.startsWith('scout:db:'));
     if (!dbKeys.length) {
       return {
-        feedBytes: 0,
-        articleBytes: 0,
-        articleCount: 0,
-        translationBytes: 0,
-        translationCount: 0,
-        libraryBytes: 0,
+        ok: true,
+        data: {
+          feedBytes: 0,
+          articleBytes: 0,
+          articleCount: 0,
+          translationBytes: 0,
+          translationCount: 0,
+          libraryBytes: 0,
+        },
       };
     }
 
@@ -654,23 +639,35 @@ export async function getDbStorageStats(): Promise<DbStorageStats> {
     }
 
     return {
-      feedBytes,
-      articleBytes,
-      articleCount,
-      translationBytes,
-      translationCount,
-      libraryBytes,
+      ok: true,
+      data: {
+        feedBytes,
+        articleBytes,
+        articleCount,
+        translationBytes,
+        translationCount,
+        libraryBytes,
+      },
     };
-  } catch {
+  } catch (err) {
     return {
-      feedBytes: 0,
-      articleBytes: 0,
-      articleCount: 0,
-      translationBytes: 0,
-      translationCount: 0,
-      libraryBytes: 0,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not measure web storage statistics.',
     };
   }
+}
+
+export async function getDbStorageStats(): Promise<DbStorageStats> {
+  const res = await getDbStorageStatsStrict();
+  if (res.ok) return res.data;
+  return {
+    feedBytes: 0,
+    articleBytes: 0,
+    articleCount: 0,
+    translationBytes: 0,
+    translationCount: 0,
+    libraryBytes: 0,
+  };
 }
 
 export async function optimizeDatabase(): Promise<void> {

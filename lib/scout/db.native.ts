@@ -1,4 +1,5 @@
 import * as SQLite from 'expo-sqlite';
+import { parseLegacyFeedPayload } from './migration-helpers';
 import {
   recordSqliteWrite,
   recordStartupDuration,
@@ -15,7 +16,6 @@ import {
   type DbReadResult,
   type DbStorageStats,
   type DeskSnapshotWriteRow,
-  type LibraryRestoreSnapshot,
   type ResearchSectionKey,
   type SavedStoryEntry,
   type StoredSnapshotRow,
@@ -30,7 +30,6 @@ export type {
   DbReadResult,
   DbStorageStats,
   DeskSnapshotWriteRow,
-  LibraryRestoreSnapshot,
   ResearchSectionKey,
   SavedStoryEntry,
   StoredSnapshotRow,
@@ -45,7 +44,7 @@ export const schemaVersion = DB_SCHEMA_VERSION;
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | undefined;
 
-// Common persistence fence serializing Saved Stories, Research sections, and atomic restores.
+// Common persistence fence serializing Saved Stories and Research section writes.
 let libraryWriteChain: Promise<unknown> = Promise.resolve();
 
 function enqueueLibraryWrite<T>(task: () => Promise<T>): Promise<T> {
@@ -68,31 +67,13 @@ function enqueueLibraryWrite<T>(task: () => Promise<T>): Promise<T> {
   return next;
 }
 
-function parseStoriesFromPayload(payload: string): { id: string; date: number | null; json: string }[] {
-  try {
-    const parsed: unknown = JSON.parse(payload);
-    if (!Array.isArray(parsed)) return [];
-    const out: { id: string; date: number | null; json: string }[] = [];
-    for (const item of parsed) {
-      if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string') {
-        continue;
-      }
-      const rawDate = 'date' in item ? item.date : undefined;
-      const date = typeof rawDate === 'number' && Number.isFinite(rawDate) ? rawDate : null;
-      out.push({ id: item.id, date, json: JSON.stringify(item) });
-    }
-    return out;
-  } catch {
-    return [];
-  }
-}
-
 async function migrateSchemaIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
   const versionRow = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
   const currentVersion = versionRow?.user_version ?? 0;
   if (currentVersion >= DB_SCHEMA_VERSION) return;
 
   // v1 -> v2: migrate monolithic feed_snapshots into normalized feed_sources + feed_stories
+  // while quarantining any malformed JSON or invalid story payloads before dropping legacy table.
   if (currentVersion < 2) {
     const legacyTable = await db.getFirstAsync<{ name: string }>(
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'feed_snapshots'",
@@ -110,6 +91,7 @@ async function migrateSchemaIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
       }>('SELECT desk, source, payload, updated, latency_ms, problem, resolved_url FROM feed_snapshots');
 
       await db.withTransactionAsync(async () => {
+        const now = Date.now();
         for (const row of legacyRows) {
           const desk: Desk = row.desk === 'youtube' ? 'youtube' : 'space';
           await db.runAsync(
@@ -117,13 +99,26 @@ async function migrateSchemaIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
              VALUES (?, ?, ?, ?, ?, ?)`,
             [desk, row.source, row.updated, row.latency_ms, row.problem, row.resolved_url],
           );
-          const stories = parseStoriesFromPayload(row.payload);
-          for (let idx = 0; idx < stories.length; idx++) {
-            const story = stories[idx];
+          const parsed = parseLegacyFeedPayload(row.payload);
+          for (let idx = 0; idx < parsed.valid.length; idx++) {
+            const story = parsed.valid[idx];
             await db.runAsync(
               `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
                VALUES (?, ?, ?, ?, ?, ?, ?)`,
               [desk, row.source, story.id, story.date, idx, story.json, utf16ByteSize(story.json)],
+            );
+          }
+          if (parsed.malformedJson || parsed.invalidCount > 0) {
+            await db.runAsync(
+              `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+               VALUES (?, ?, ?, ?, ?)`,
+              [
+                'feed_snapshots',
+                `${desk}:${row.source}`,
+                parsed.reason ?? 'invalid_payload',
+                row.payload,
+                now,
+              ],
             );
           }
         }
@@ -132,7 +127,7 @@ async function migrateSchemaIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
     }
   }
 
-  // v2 -> v3: add persistent source-health columns without touching existing feed_stories
+  // v2 -> v3: add persistent source-health columns idempotently without touching existing feed_stories
   if (currentVersion < 3) {
     const cols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(feed_sources)');
     const existingCols = new Set(cols.map((c) => c.name));
@@ -230,6 +225,15 @@ async function getDb(): Promise<SQLite.SQLiteDatabase> {
           PRIMARY KEY (kind, item_id)
         );
         CREATE INDEX IF NOT EXISTS idx_translations_cache_kind_updated ON translations_cache(kind, updated_at DESC);
+
+        CREATE TABLE IF NOT EXISTS migration_quarantine (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          source_table TEXT NOT NULL,
+          row_context TEXT NOT NULL,
+          reason TEXT NOT NULL,
+          raw_payload TEXT NOT NULL,
+          created_at INTEGER NOT NULL
+        );
 
         CREATE TABLE IF NOT EXISTS kv_meta (
           key TEXT PRIMARY KEY,
@@ -348,7 +352,7 @@ export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]):
   // Pre-parse payloads outside the SQLite write transaction to minimize write lock duration.
   const preparedRows = rows.map((row) => ({
     row,
-    stories: parseStoriesFromPayload(row.payload),
+    stories: parseLegacyFeedPayload(row.payload).valid,
   }));
 
   await db.withTransactionAsync(async () => {
@@ -412,7 +416,7 @@ export async function upsertDeskSnapshot(
           date: typeof story.date === 'number' ? story.date : null,
           json: JSON.stringify(story),
         }))
-      : parseStoriesFromPayload(row.payload);
+      : parseLegacyFeedPayload(row.payload).valid;
   await db.withTransactionAsync(async () => {
     await db.runAsync(
       `INSERT OR REPLACE INTO feed_sources (
@@ -729,58 +733,6 @@ export function writeResearchSections(
   });
 }
 
-/**
- * Atomic single-transaction restore of both Research sections and Saved Stories,
- * serialized through the common library persistence fence.
- * If any statement fails, SQLite rolls back the entire transaction so the library
- * is never left in a half-restored state.
- */
-export function restoreLibrarySnapshot(snapshot: LibraryRestoreSnapshot): Promise<void> {
-  const sectionPairs = Object.entries(snapshot.researchSections).filter(
-    (pair): pair is [string, string] => typeof pair[1] === 'string',
-  );
-  return enqueueLibraryWrite(async () => {
-    const db = await getDb();
-    const now = Date.now();
-    await db.withTransactionAsync(async () => {
-      await db.runAsync('DELETE FROM research_sections');
-      if (sectionPairs.length > 0) {
-        const sectionStmt = await db.prepareAsync(
-          `INSERT OR REPLACE INTO research_sections (section, payload_json, updated_at, byte_size)
-           VALUES (?, ?, ?, ?)`,
-        );
-        try {
-          for (const [section, payload] of sectionPairs) {
-            await sectionStmt.executeAsync([section, payload, now, utf16ByteSize(payload)]);
-          }
-        } finally {
-          await sectionStmt.finalizeAsync();
-        }
-      }
-
-      await db.runAsync('DELETE FROM saved_stories');
-      if (snapshot.savedStories.length > 0) {
-        const storyStmt = await db.prepareAsync(
-          `INSERT OR REPLACE INTO saved_stories (id, story_json, saved_at, byte_size)
-           VALUES (?, ?, ?, ?)`,
-        );
-        try {
-          for (const entry of snapshot.savedStories) {
-            await storyStmt.executeAsync([
-              entry.id,
-              entry.storyJson,
-              entry.savedAt,
-              utf16ByteSize(entry.storyJson),
-            ]);
-          }
-        } finally {
-          await storyStmt.finalizeAsync();
-        }
-      }
-    });
-  });
-}
-
 // ---------------------------------------------------------------------------
 // Articles Cache
 // ---------------------------------------------------------------------------
@@ -974,17 +926,25 @@ export async function pruneCachedTranslations(
 // Metadata, Storage Stats & Optimization
 // ---------------------------------------------------------------------------
 
-export async function getMetaValue(key: string): Promise<string | null> {
+export async function getMetaValueStrict(key: string): Promise<DbReadResult<string | null>> {
   try {
     const db = await getDb();
     const row = await db.getFirstAsync<{ value: string }>(
       'SELECT value FROM kv_meta WHERE key = ?',
       [key],
     );
-    return row?.value ?? null;
-  } catch {
-    return null;
+    return { ok: true, data: row?.value ?? null };
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : `Could not read metadata key ${key}.`,
+    };
   }
+}
+
+export async function getMetaValue(key: string): Promise<string | null> {
+  const res = await getMetaValueStrict(key);
+  return res.ok ? res.data : null;
 }
 
 export async function setMetaValue(key: string, value: string): Promise<void> {
@@ -996,7 +956,7 @@ export async function setMetaValue(key: string, value: string): Promise<void> {
   }
 }
 
-export async function getDbStorageStats(): Promise<DbStorageStats> {
+export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageStats>> {
   try {
     const db = await getDb();
     const [feeds, articles, translations, saved, research] = await Promise.all([
@@ -1014,23 +974,35 @@ export async function getDbStorageStats(): Promise<DbStorageStats> {
     ]);
 
     return {
-      feedBytes: feeds?.bytes ?? 0,
-      articleBytes: articles?.bytes ?? 0,
-      articleCount: articles?.count ?? 0,
-      translationBytes: translations?.bytes ?? 0,
-      translationCount: translations?.count ?? 0,
-      libraryBytes: (saved?.bytes ?? 0) + (research?.bytes ?? 0),
+      ok: true,
+      data: {
+        feedBytes: feeds?.bytes ?? 0,
+        articleBytes: articles?.bytes ?? 0,
+        articleCount: articles?.count ?? 0,
+        translationBytes: translations?.bytes ?? 0,
+        translationCount: translations?.count ?? 0,
+        libraryBytes: (saved?.bytes ?? 0) + (research?.bytes ?? 0),
+      },
     };
-  } catch {
+  } catch (err) {
     return {
-      feedBytes: 0,
-      articleBytes: 0,
-      articleCount: 0,
-      translationBytes: 0,
-      translationCount: 0,
-      libraryBytes: 0,
+      ok: false,
+      error: err instanceof Error ? err.message : 'Could not measure SQLite database statistics.',
     };
   }
+}
+
+export async function getDbStorageStats(): Promise<DbStorageStats> {
+  const res = await getDbStorageStatsStrict();
+  if (res.ok) return res.data;
+  return {
+    feedBytes: 0,
+    articleBytes: 0,
+    articleCount: 0,
+    translationBytes: 0,
+    translationCount: 0,
+    libraryBytes: 0,
+  };
 }
 
 export async function optimizeDatabase(): Promise<void> {

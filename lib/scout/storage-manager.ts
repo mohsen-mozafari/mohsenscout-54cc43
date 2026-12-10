@@ -1,7 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { fetchFullArticle } from './article-reader';
 import {
-  getDbStorageStats,
+  getDbStorageStatsStrict,
   getMetaValue,
   pruneCachedArticles,
   pruneCachedTranslations,
@@ -39,7 +39,8 @@ export type StorageReport = {
   savedVideosCount: number;
   projectsCount: number;
   lastOptimizedAt: number | null;
-  health: 'healthy' | 'moderate' | 'heavy';
+  health: 'healthy' | 'moderate' | 'heavy' | 'unavailable';
+  statsError?: string;
 };
 
 export type MaintenanceResult = {
@@ -92,8 +93,8 @@ export function getProtectedIds() {
 export async function getStorageReport(): Promise<StorageReport> {
   await Promise.all([useSaved.getState().load(), useResearch.getState().load()]);
 
-  const [breakdown, metaLast, legacyLast] = await Promise.all([
-    getDbStorageStats(),
+  const [statsRes, metaLast, legacyLast] = await Promise.all([
+    getDbStorageStatsStrict(),
     getMetaValue(META_MAINTENANCE_KEY).catch(() => null),
     AsyncStorage.getItem(LEGACY_MAINTENANCE_KEY).catch(() => null),
   ]);
@@ -105,6 +106,25 @@ export async function getStorageReport(): Promise<StorageReport> {
     if (Number.isFinite(ts) && ts > 0) lastOptimizedAt = ts;
   }
 
+  if (!statsRes.ok) {
+    return {
+      totalBytes: 0,
+      feedBytes: 0,
+      articleBytes: 0,
+      articleCount: 0,
+      translationBytes: 0,
+      translationCount: 0,
+      libraryBytes: 0,
+      savedStoriesCount: useSaved.getState().items.length,
+      savedVideosCount: useResearch.getState().savedVideos.length,
+      projectsCount: useResearch.getState().projects.length,
+      lastOptimizedAt,
+      health: 'unavailable',
+      statsError: statsRes.error,
+    };
+  }
+
+  const breakdown = statsRes.data;
   const totalBytes =
     breakdown.feedBytes +
     breakdown.articleBytes +

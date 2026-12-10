@@ -2,7 +2,7 @@ import { Image } from 'expo-image';
 import * as FileSystem from 'expo-file-system/legacy';
 import { Album, requestPermissionsAsync } from 'expo-media-library';
 import { Platform } from 'react-native';
-import { getMetaValue, setMetaValue } from './db';
+import { getMetaValueStrict, setMetaValue } from './db';
 import type { LoadedPhoto } from './photo-quality';
 
 const formats: Record<string, string> = {
@@ -23,7 +23,12 @@ export function ensureSavedPhotosHydrated(): Promise<void> {
   if (hydrated) return Promise.resolve();
   hydrationJob ??= (async () => {
     try {
-      const raw = await getMetaValue(SAVED_PHOTOS_META_KEY);
+      const res = await getMetaValueStrict(SAVED_PHOTOS_META_KEY);
+      if (!res.ok) {
+        // Leave hydrated = false so a failed DB read is never mistaken for an empty history.
+        return;
+      }
+      const raw = res.data;
       if (raw) {
         const parsed: unknown = JSON.parse(raw);
         if (Array.isArray(parsed)) {
@@ -34,7 +39,7 @@ export function ensureSavedPhotosHydrated(): Promise<void> {
       }
       hydrated = true;
     } catch {
-      // Allow retry on subsequent call if metadata read failed
+      // Allow retry on subsequent call if metadata read or parse failed
     } finally {
       hydrationJob = undefined;
     }
@@ -45,6 +50,8 @@ export function ensureSavedPhotosHydrated(): Promise<void> {
 void ensureSavedPhotosHydrated();
 
 function persistSavedPhotos() {
+  // Never overwrite persisted saved-photo history with an incomplete Set after a failed read.
+  if (!hydrated) return Promise.resolve();
   const list = Array.from(saved).slice(-MAX_SAVED_PHOTO_HISTORY);
   return setMetaValue(SAVED_PHOTOS_META_KEY, JSON.stringify(list)).catch(() => undefined);
 }

@@ -35,10 +35,18 @@ function makeAbortError(): Error {
 }
 
 function attachConsumerSignal(entry: InFlightEntry, signal?: AbortSignal): Promise<FullArticle> {
-  if (!signal) return entry.promise;
-  if (signal.aborted) return Promise.reject(makeAbortError());
+  if (signal?.aborted) return Promise.reject(makeAbortError());
 
+  // Count EVERY active consumer (both signal-based and non-signal callers such as offline packs)
+  // so cancelling a single signal consumer never aborts work still needed by another caller.
   entry.consumers += 1;
+
+  if (!signal) {
+    return entry.promise.finally(() => {
+      entry.consumers = Math.max(0, entry.consumers - 1);
+    });
+  }
+
   return new Promise<FullArticle>((resolve, reject) => {
     let settled = false;
     const onAbort = () => {

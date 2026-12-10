@@ -26,6 +26,7 @@ import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
+import { createKeyRevisionController } from '@/lib/scout/key-revision';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
   DAILY_YOUTUBE_SEARCH_LIMIT,
@@ -93,8 +94,7 @@ export default function YouTubeSearchScreen() {
   const [userEdited, setUserEdited] = useState(false);
   const [listReady, setListReady] = useState(() => (lastSearch?.items.length ?? 0) === 0);
 
-  const searchAbortRef = useRef<AbortController | null>(null);
-  const requestGenRef = useRef(0);
+  const requestCtrlRef = useRef(createKeyRevisionController());
   const activeSearchSigRef = useRef<string>(
     lastSearch ? JSON.stringify([lastSearch.query.trim().toLowerCase(), lastSearch.options]) : '',
   );
@@ -130,16 +130,20 @@ export default function YouTubeSearchScreen() {
 
   useEffect(() => {
     void initializeConnection();
+    const ctrl = requestCtrlRef.current;
     return () => {
-      searchAbortRef.current?.abort();
+      ctrl.cancelAll();
     };
   }, [initializeConnection]);
 
-  // Cancel any in-flight search request whenever the API key changes or is removed.
+  // Cancel any in-flight search request belonging to an older API-key revision,
+  // without cancelling a fresh search already started with the new revision.
   useEffect(() => {
     if (keyRevision === 0) return;
-    searchAbortRef.current?.abort();
-    requestGenRef.current += 1;
+    if (requestCtrlRef.current.onKeyRevisionChanged(keyRevision)) {
+      setSearching(false);
+      setLoadingMore(false);
+    }
   }, [keyRevision]);
 
   const activeFilterCount = useMemo(() => {
@@ -170,6 +174,8 @@ export default function YouTubeSearchScreen() {
   const todaySearchCalls = isQuotaToday
     ? (quota.searchCalls ?? quota.buckets?.searchRequests ?? 0)
     : 0;
+  const uncertainSearchToday = isQuotaToday ? (quota.buckets?.uncertainSearchCalls ?? 0) : 0;
+  const uncertainGeneralToday = isQuotaToday ? (quota.buckets?.uncertainGeneralRequests ?? 0) : 0;
 
   const runSearch = useCallback(
     async (
@@ -177,6 +183,7 @@ export default function YouTubeSearchScreen() {
       nextOpts = options,
       pageToken?: string,
       keyOverride?: string,
+      keyRevisionOverride?: number,
     ) => {
       const cleanQuery = nextQuery.trim();
       if (!cleanQuery) return;
@@ -185,6 +192,7 @@ export default function YouTubeSearchScreen() {
       const effectiveToken = pageToken && activeSearchSigRef.current === searchSig ? pageToken : undefined;
       if (effectiveToken && (loadingMore || searching)) return;
 
+      const requestKeyRev = keyRevisionOverride ?? useConnection.getState().revision;
       let activeKey = '';
       try {
         activeKey = (keyOverride ?? (await getKey())).trim();
@@ -201,11 +209,10 @@ export default function YouTubeSearchScreen() {
         setError('Add your YouTube Data API v3 key to search.');
         return;
       }
+      // If the key revision changed while awaiting getKey(), abort before dispatching.
+      if (useConnection.getState().revision !== requestKeyRev) return;
 
-      searchAbortRef.current?.abort();
-      const controller = new AbortController();
-      searchAbortRef.current = controller;
-      const gen = ++requestGenRef.current;
+      const reqToken = requestCtrlRef.current.begin(requestKeyRev);
 
       setError('');
       if (!effectiveToken) {
@@ -223,7 +230,7 @@ export default function YouTubeSearchScreen() {
           nextOpts,
           activeKey,
           effectiveToken,
-          controller.signal,
+          reqToken.signal,
           Date.now(),
           (units, buckets) => {
             const hasBucket =
@@ -232,12 +239,13 @@ export default function YouTubeSearchScreen() {
               (buckets.directLookups ?? 0) > 0 ||
               (buckets.keyTests ?? 0) > 0 ||
               (buckets.paginationRequests ?? 0) > 0 ||
-              (buckets.uncertainRequests ?? 0) > 0;
+              (buckets.uncertainRequests ?? 0) > 0 ||
+              (buckets.uncertainSearchCalls ?? 0) > 0;
             if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
           },
         );
 
-        if (controller.signal.aborted || gen !== requestGenRef.current) return;
+        if (!requestCtrlRef.current.isCurrent(reqToken, useConnection.getState().revision)) return;
 
         markConnection('Connected');
         setEnrichmentWarning(res.partiallyEnriched ? (res.enrichmentWarning ?? '') : '');
@@ -267,11 +275,11 @@ export default function YouTubeSearchScreen() {
           savedAt: Date.now(),
         });
       } catch (err) {
-        if (controller.signal.aborted || gen !== requestGenRef.current) return;
+        if (!requestCtrlRef.current.isCurrent(reqToken, useConnection.getState().revision)) return;
         if (invalidKey(err)) markConnection('Invalid');
         setError(apiProblem(err));
       } finally {
-        if (gen === requestGenRef.current) {
+        if (requestCtrlRef.current.finish(reqToken)) {
           setSearching(false);
           setLoadingMore(false);
         }
@@ -294,10 +302,11 @@ export default function YouTubeSearchScreen() {
     if (!clean) return;
     try {
       await replaceKey(clean);
+      const nextRev = useConnection.getState().revision;
       setKeyInput('');
       setShowKeyEditor(false);
       setError('');
-      if (query.trim()) void runSearch(query, options, undefined, clean);
+      if (query.trim()) void runSearch(query, options, undefined, clean, nextRev);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : 'Could not save the API key. Try again.',
@@ -306,8 +315,7 @@ export default function YouTubeSearchScreen() {
   }, [keyInput, options, query, replaceKey, runSearch]);
 
   const handleClearKey = useCallback(async () => {
-    searchAbortRef.current?.abort();
-    requestGenRef.current += 1;
+    requestCtrlRef.current.cancelAll();
     setSearching(false);
     setLoadingMore(false);
     try {
@@ -588,11 +596,11 @@ export default function YouTubeSearchScreen() {
         <View style={styles.resultsBar}>
           <Text style={ui.small}>
             {items.length} {items.length === 1 ? 'video' : 'videos'}
-            {todaySearchCalls > 0
-              ? ` · ${todaySearchCalls}/${DAILY_YOUTUBE_SEARCH_LIMIT} searches`
+            {todaySearchCalls > 0 || uncertainSearchToday > 0
+              ? ` · ${uncertainSearchToday > 0 ? `~${todaySearchCalls}+ (${uncertainSearchToday} uncertain)` : todaySearchCalls}/${DAILY_YOUTUBE_SEARCH_LIMIT} searches`
               : ''}
-            {todayGeneralUnits > 0
-              ? ` · ${todayGeneralUnits.toLocaleString()}/${DAILY_YOUTUBE_QUOTA_LIMIT.toLocaleString()} units`
+            {todayGeneralUnits > 0 || uncertainGeneralToday > 0
+              ? ` · ${uncertainGeneralToday > 0 ? `~${todayGeneralUnits.toLocaleString()}+ (${uncertainGeneralToday} uncertain)` : todayGeneralUnits.toLocaleString()}/${DAILY_YOUTUBE_QUOTA_LIMIT.toLocaleString()} units`
               : ''}
           </Text>
           {!!query.trim() && (

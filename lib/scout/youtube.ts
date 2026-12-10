@@ -87,6 +87,8 @@ export type QuotaBucketDelta = {
   keyTests?: number;
   paginationRequests?: number;
   uncertainRequests?: number;
+  uncertainSearchCalls?: number;
+  uncertainGeneralRequests?: number;
 };
 export type VideoPage = {
   items: Video[];
@@ -191,7 +193,7 @@ export async function testKey(
       if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
         chargeOnce(1, { keyTests: 1 });
       } else if (err instanceof TimeoutError) {
-        chargeOnce(0, { uncertainRequests: 1 });
+        chargeOnce(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
       }
     }
     throw err;
@@ -321,7 +323,7 @@ export async function searchVideos(
         if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
           chargeDirect(1, { directLookups: 1 });
         } else if (err instanceof TimeoutError) {
-          chargeDirect(0, { uncertainRequests: 1 });
+          chargeDirect(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
         }
       }
       throw err;
@@ -389,7 +391,7 @@ export async function searchVideos(
       if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
         chargeSearch(searchBuckets);
       } else if (err instanceof TimeoutError) {
-        chargeSearch({ uncertainRequests: 1 });
+        chargeSearch({ uncertainRequests: 1, uncertainSearchCalls: 1 });
       }
     }
     throw err;
@@ -433,7 +435,7 @@ export async function searchVideos(
         detailRequests = 1;
         chargeDetail(1, { detailRequests: 1 });
       } else if (enrichErr instanceof TimeoutError) {
-        chargeDetail(0, { uncertainRequests: 1 });
+        chargeDetail(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
       }
       // Preserve primary search.list results even when optional videos.list enrichment fails.
       partiallyEnriched = true;

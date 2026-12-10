@@ -7,7 +7,6 @@ import {
   Check,
   Copy,
   Database,
-  Download,
   ExternalLink,
   FolderKanban,
   FolderPlus,
@@ -20,7 +19,6 @@ import {
   Sparkles,
   StickyNote,
   Trash2,
-  Upload,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { setLocal } from '@biltme/notifications-expo';
@@ -92,13 +90,7 @@ type LibraryEntry =
 
 type SectionView = 'saved' | 'notes' | 'projects' | 'settings';
 type FilterTab = 'all' | 'stories' | 'videos';
-type SettingsPanelKey =
-  | 'translation'
-  | 'api'
-  | 'reminder'
-  | 'backup'
-  | 'storage'
-  | 'diagnostics';
+type SettingsPanelKey = 'translation' | 'api' | 'reminder' | 'storage' | 'diagnostics';
 
 const translationModes: { label: string; value: TranslationMode }[] = [
   { label: 'Auto (Offline + Online)', value: 'auto' },
@@ -168,8 +160,6 @@ export default function Library() {
   const setDailyReminderEnabled = useResearch((s) => s.setDailyReminderEnabled);
   const reminderHour = useResearch((s) => s.dailyReminderHour);
   const setDailyReminderHour = useResearch((s) => s.setDailyReminderHour);
-  const exportBackup = useResearch((s) => s.exportBackup);
-  const importBackup = useResearch((s) => s.importBackup);
 
   const [libQuery, setLibQuery] = useState('');
   const [libTab, setLibTab] = useState<FilterTab>('all');
@@ -200,13 +190,6 @@ export default function Library() {
   const [optimizing, setOptimizing] = useState(false);
   const [storageReport, setStorageReport] = useState<StorageReport | null>(null);
   const [resourcesError, setResourcesError] = useState('');
-
-  const [showImport, setShowImport] = useState(false);
-  const [importDraft, setImportDraft] = useState('');
-  const [importMode, setImportMode] = useState<'merge' | 'replace'>('merge');
-  const [importingBackup, setImportingBackup] = useState(false);
-  const [backupMessage, setBackupMessage] = useState('');
-  const [backupError, setBackupError] = useState('');
   const [reminderMessage, setReminderMessage] = useState('');
 
   const refreshStorageReport = useCallback(() => {
@@ -328,30 +311,6 @@ export default function Library() {
     setGlossaryTarget('');
   };
 
-  const handleExportBackup = async () => {
-    setBackupError('');
-    setBackupMessage('');
-    try {
-      const json = exportBackup(items);
-      await Clipboard.setStringAsync(json);
-      if (Platform.OS === 'web' && typeof document !== 'undefined') {
-        const blob = new Blob([json], { type: 'application/json' });
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = `mohsen-scout-backup-${todayKey()}.json`;
-        anchor.click();
-        URL.revokeObjectURL(url);
-        setBackupMessage('Backup file downloaded & copied to clipboard.');
-      } else {
-        await Share.share({ message: json, title: 'MOHSEN SCOUT Backup' }).catch(() => undefined);
-        setBackupMessage('Backup JSON shared & copied to clipboard.');
-      }
-      } catch {
-      setBackupError('Could not export backup.');
-    }
-  };
-
   const handlePackProject = async (projectId: string) => {
     if (packingProjectId) return;
     const project = projects.find((p) => p.id === projectId);
@@ -382,56 +341,6 @@ export default function Library() {
       setPackProgress('Could not finish downloading the offline pack.');
     } finally {
       setPackingProjectId('');
-    }
-  };
-
-  const handleImportBackup = async () => {
-    if (importingBackup) return;
-    setBackupError('');
-    setBackupMessage('');
-    if (!importDraft.trim()) {
-      setBackupError('Paste a backup JSON first.');
-      return;
-    }
-    setImportingBackup(true);
-    try {
-      await Promise.all([load(), loadResearch()]);
-      const researchState = useResearch.getState();
-      if (!researchState.ready || researchState.storageError) {
-        setBackupError(
-          `Cannot import backup: Research storage could not be read (${
-            researchState.storageError || 'not ready'
-          }). Retry after storage recovers.`,
-        );
-        return;
-      }
-      const savedState = useSaved.getState();
-      if (!savedState.ready || savedState.error) {
-        setBackupError(
-          `Cannot import backup: Saved Stories storage could not be read (${
-            savedState.error || 'not ready'
-          }). Retry after storage recovers.`,
-        );
-        return;
-      }
-      const restoredStories = await importBackup(importDraft.trim(), importMode);
-      useSaved.getState().syncFromRestored(restoredStories);
-      setImportDraft('');
-      setShowImport(false);
-      refreshStorageReport();
-      setBackupMessage(
-        importMode === 'replace'
-          ? 'Backup restored atomically (replaced previous data).'
-          : 'Backup imported and merged safely.',
-      );
-    } catch (err) {
-      setBackupError(
-        err instanceof Error
-          ? err.message
-          : 'Could not import backup. Check the pasted text and storage status.',
-      );
-    } finally {
-      setImportingBackup(false);
     }
   };
 
@@ -1174,10 +1083,16 @@ export default function Library() {
                   onToggle={() => toggleSetting('api')}
                 >
                   <Text style={ui.small}>
-                    Search Queries (default daily cap): {searchCallsToday.toLocaleString()} / 100 calls
+                    Search Queries (default daily cap):{' '}
+                    {(quotaBucketsToday?.uncertainSearchCalls ?? 0) > 0
+                      ? `~${searchCallsToday.toLocaleString()}+ (${quotaBucketsToday?.uncertainSearchCalls} uncertain) / 100 calls`
+                      : `${searchCallsToday.toLocaleString()} / 100 calls`}
                   </Text>
                   <Text style={ui.small}>
-                    General API units (default daily cap): {quotaToday.toLocaleString()} / 10,000 units
+                    General API units (default daily cap):{' '}
+                    {(quotaBucketsToday?.uncertainGeneralRequests ?? 0) > 0
+                      ? `~${quotaToday.toLocaleString()}+ (${quotaBucketsToday?.uncertainGeneralRequests} uncertain) / 10,000 units`
+                      : `${quotaToday.toLocaleString()} / 10,000 units`}
                   </Text>
                   {quotaBucketsToday && (
                     <Text style={ui.small}>
@@ -1267,80 +1182,36 @@ export default function Library() {
                 </AccordionCard>
 
                 <AccordionCard
-                  heading="Backup & Transfer"
-                  icon={<Download color={ink.accent} size={17} strokeWidth={1.85} />}
-                  expanded={openSetting === 'backup'}
-                  onToggle={() => toggleSetting('backup')}
-                >
-                  <Text style={ui.small}>
-                    Export or import your saved stories, saved videos, projects, glossary, timestamp
-                    notes, tags, watchlist, and custom sources as JSON.
-                  </Text>
-                  {!!backupMessage && <Text style={styles.successText}>{backupMessage}</Text>}
-                  {!!backupError && <ErrorText>{backupError}</ErrorText>}
-                  <View style={ui.wrap}>
-                    <Action
-                      title="Export JSON"
-                      primary
-                      onPress={() => void handleExportBackup()}
-                      icon={<Upload size={14} color={ink.black} strokeWidth={1.9} />}
-                    />
-                    <Action
-                      title={showImport ? 'Hide import' : 'Import JSON'}
-                      onPress={() => setShowImport((v) => !v)}
-                      icon={<Download size={14} color={ink.secondary} strokeWidth={1.8} />}
-                    />
-                  </View>
-                  {showImport && (
-                    <View style={styles.importBox}>
-                      <Choices<'merge' | 'replace'>
-                        label="Import mode"
-                        choices={[
-                          { label: 'Merge safely', value: 'merge' },
-                          { label: 'Replace all', value: 'replace' },
-                        ]}
-                        value={importMode}
-                        onChange={setImportMode}
-                      />
-                      <TextInput
-                        value={importDraft}
-                        onChangeText={setImportDraft}
-                        placeholder="Paste exported backup JSON here..."
-                        placeholderTextColor={ink.quiet}
-                        multiline
-                        style={styles.importInput}
-                      />
-                      <View style={ui.wrap}>
-                        <Action
-                          title={importMode === 'replace' ? 'Replace with Backup' : 'Merge Backup'}
-                          primary
-                          onPress={() => void handleImportBackup()}
-                        />
-                      </View>
-                    </View>
-                  )}
-                </AccordionCard>
-
-                <AccordionCard
                   heading="Database & App"
                   badge={
                     storageReport
-                      ? `${formatBytes(storageReport.totalBytes)} · ${
-                          storageReport.health === 'healthy' ? 'Healthy' : 'Optimize'
-                        }`
+                      ? storageReport.health === 'unavailable'
+                        ? 'Unavailable'
+                        : `${formatBytes(storageReport.totalBytes)} · ${
+                            storageReport.health === 'healthy' ? 'Healthy' : 'Optimize'
+                          }`
                       : undefined
                   }
-                  tone={storageReport?.health === 'heavy' ? 'amber' : 'live'}
+                  tone={
+                    storageReport?.health === 'heavy' || storageReport?.health === 'unavailable'
+                      ? 'amber'
+                      : 'live'
+                  }
                   icon={<Database color={ink.accent} size={17} strokeWidth={1.85} />}
                   expanded={openSetting === 'storage'}
                   onToggle={() => toggleSetting('storage')}
                 >
-                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.3'}</Text>
+                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.5'}</Text>
                   <Text style={ui.small}>
                     Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                     {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}
                   </Text>
-                  {storageReport && (
+                  {storageReport?.health === 'unavailable' ? (
+                    <Text style={[ui.small, { color: ink.amber }]}>
+                      Storage statistics unavailable:{' '}
+                      {storageReport.statsError || 'Database read failed.'}
+                    </Text>
+                  ) : storageReport ? (
                     <View style={styles.storageGrid}>
                       <View style={styles.storageCell}>
                         <Text style={styles.storageCellLabel}>Saved & Research</Text>
@@ -1371,7 +1242,7 @@ export default function Library() {
                         </Text>
                       </View>
                     </View>
-                  )}
+                  ) : null}
                   <Text style={ui.small}>
                     Automatic daily maintenance prunes stale caches while protecting saved stories,
                     notes, and project offline packs.
@@ -1757,21 +1628,6 @@ const styles = StyleSheet.create({
     color: ink.live,
     fontSize: 12,
     fontWeight: '600',
-  },
-  importBox: {
-    gap: 8,
-    marginTop: 4,
-  },
-  importInput: {
-    minHeight: 90,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: 10,
-    color: ink.text,
-    fontSize: 12,
-    textAlignVertical: 'top',
   },
   switchRow: {
     flexDirection: 'row',
