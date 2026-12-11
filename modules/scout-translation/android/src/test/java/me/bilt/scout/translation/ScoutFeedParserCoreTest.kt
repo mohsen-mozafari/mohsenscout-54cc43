@@ -247,8 +247,6 @@ class ScoutFeedParserCoreTest {
     assertEquals(1, result.stories.size)
     assertEquals("https://example.test/story?sig=Ab%2BC%201", result.stories[0]["url"])
   }
-}
-
 
   @Test
   fun rejectsAlternativePrivateIpFormsFromNativeImageCandidates() {
@@ -279,3 +277,4 @@ class ScoutFeedParserCoreTest {
     assertFalse(alternatives.any { it.contains("2130706433") || it.contains("0x7f000001") || it.contains("::7f00:1") ||
       it.contains("ffff:7f00:1") || it.contains("7f00:1") || it.contains("fe80:") })
   }
+}
