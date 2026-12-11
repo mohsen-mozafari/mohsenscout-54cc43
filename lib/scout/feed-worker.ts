@@ -157,7 +157,8 @@ function isPrivateOrLocalHostname(hostname) {
     if (
       host === '::' ||
       host === '::1' ||
-      /^fe[89ab][0-9a-f]:/.test(host) ||
+      /^fe[89a-f][0-9a-f]:/.test(host) ||
+      /^ff[0-9a-f]{2}:/.test(host) ||
       host.startsWith('fc') ||
       host.startsWith('fd')
     ) {
@@ -335,17 +336,19 @@ function extractXmlCategories(block) {
 }
 
 function extractJsonCategories(entry) {
-  const raw = entry.tags || entry.categories || entry.category;
-  if (!raw) return '';
-  const list = Array.isArray(raw) ? raw : [raw];
-  return list
-    .map((item) => {
-      if (typeof item === 'string') return item;
-      if (item && typeof item === 'object') return item.term || item.name || item.label || '';
-      return '';
-    })
-    .filter(Boolean)
-    .join(' ');
+  const parts = [];
+  for (const field of [entry.tags, entry.categories, entry.category]) {
+    if (!field) continue;
+    const list = Array.isArray(field) ? field : [field];
+    for (const item of list) {
+      if (typeof item === 'string' && item) parts.push(item);
+      else if (item && typeof item === 'object') {
+        const val = item.name || item.term || item.label || '';
+        if (val) parts.push(val);
+      }
+    }
+  }
+  return parts.join(' ');
 }
 
 async function parseJsonFeedInWorker(id, raw, source, maxEntries) {

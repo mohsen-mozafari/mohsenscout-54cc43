@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.URI
+import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -1188,7 +1189,12 @@ class ScoutFeedParserCore(
         null
       } else {
         val kept = resolved.rawQuery.split('&').filter { pair ->
-          val key = pair.substringBefore('=').replace('+', ' ')
+          val rawKey = pair.substringBefore('=')
+          val key = try {
+            URLDecoder.decode(rawKey, "UTF-8")
+          } catch (_: Exception) {
+            rawKey.replace('+', ' ')
+          }
           !TRACKING_PARAM_RE.matches(key)
         }
         if (kept.isEmpty()) null else kept.joinToString("&")

@@ -92,7 +92,7 @@ function extractMetaImages(html: string, baseUrl: string): string[] {
     const raw = contentMatch?.[1]?.trim();
     if (!raw) continue;
     const resolved = httpUrl(decodeHTML(raw), baseUrl);
-    if (resolved) found.push(resolved);
+    if (resolved && isPublicHttpUrl(resolved)) found.push(resolved);
   }
 
   const linkMatch = headSlice.match(
@@ -100,7 +100,7 @@ function extractMetaImages(html: string, baseUrl: string): string[] {
   );
   if (linkMatch?.[1]) {
     const resolved = httpUrl(decodeHTML(linkMatch[1].trim()), baseUrl);
-    if (resolved) found.push(resolved);
+    if (resolved && isPublicHttpUrl(resolved)) found.push(resolved);
   }
 
   return [...new Set(found)];

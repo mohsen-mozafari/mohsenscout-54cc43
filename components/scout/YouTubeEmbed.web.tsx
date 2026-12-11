@@ -12,6 +12,7 @@ const ALLOWED_YT_ORIGINS = new Set([
 export function YouTubeEmbed({
   videoId,
   initialTime = 0,
+  initialAutoplay = true,
   seekRequest,
   command,
   onLoadEnd,
@@ -231,7 +232,8 @@ export function YouTubeEmbed({
     typeof window !== 'undefined' && window.location?.origin
       ? `&origin=${encodeURIComponent(window.location.origin)}`
       : '';
-  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&playsinline=1&controls=1&fs=1&rel=0&modestbranding=1&cc_load_policy=0&enablejsapi=1${originParam}${startParam}`;
+  const autoplayParam = initialAutoplay ? 1 : 0;
+  const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=${autoplayParam}&playsinline=1&controls=1&fs=1&rel=0&modestbranding=1&cc_load_policy=0&enablejsapi=1${originParam}${startParam}`;
 
   return (
     <View

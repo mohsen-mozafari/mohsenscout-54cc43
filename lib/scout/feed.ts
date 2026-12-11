@@ -145,7 +145,8 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
     if (
       host === '::' ||
       host === '::1' ||
-      /^fe[89ab][0-9a-f]:/.test(host) ||
+      /^fe[89a-f][0-9a-f]:/.test(host) ||
+      /^ff[0-9a-f]{2}:/.test(host) ||
       host.startsWith('fc') ||
       host.startsWith('fd')
     ) {

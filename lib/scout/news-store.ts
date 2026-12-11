@@ -512,17 +512,21 @@ export const useNews = create<NewsStore>((set, get) => ({
             : Array.isArray(cached.stories)
               ? cached.stories
               : [];
+          const snapshotMap = new Map<string, Snapshot>();
           for (const story of list) {
-            const existing = snapshots[story.source];
+            const existing = snapshotMap.get(story.source);
             if (existing) existing.stories.push(story);
             else {
-              snapshots[story.source] = {
+              snapshotMap.set(story.source, {
                 stories: [story],
                 updated: cached.updated,
-                resolvedUrl: legacyUrls[story.source],
-              };
+                resolvedUrl: Object.prototype.hasOwnProperty.call(legacyUrls, story.source)
+                  ? legacyUrls[story.source]
+                  : undefined,
+              });
             }
           }
+          snapshots = Object.fromEntries(snapshotMap);
         }
         const { items, snapshots: retained } = retain(desk, snapshots);
         if (Object.keys(retained).length > 0) {

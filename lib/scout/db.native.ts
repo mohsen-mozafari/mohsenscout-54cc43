@@ -332,17 +332,21 @@ export async function readDeskSnapshotsStrict(
               `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
                VALUES (?, ?, ?, ?, ?)`,
             );
-            const delStmt = await db.prepareAsync('DELETE FROM feed_stories WHERE rowid = ?');
+            const delStmt = await db.prepareAsync(
+              'DELETE FROM feed_stories WHERE rowid = ? AND source = ? AND payload_json = ?',
+            );
             try {
               for (const item of corruptRows) {
-                await qStmt.executeAsync([
-                  'feed_stories',
-                  `${desk}:${item.source}`,
-                  'malformed_feed_story_json',
-                  item.payload,
-                  now,
-                ]);
-                await delStmt.executeAsync([item.rowid]);
+                const delRes = await delStmt.executeAsync([item.rowid, item.source, item.payload]);
+                if (delRes.changes > 0) {
+                  await qStmt.executeAsync([
+                    'feed_stories',
+                    `${desk}:${item.source}`,
+                    'malformed_feed_story_json',
+                    item.payload,
+                    now,
+                  ]);
+                }
               }
             } finally {
               await qStmt.finalizeAsync();
