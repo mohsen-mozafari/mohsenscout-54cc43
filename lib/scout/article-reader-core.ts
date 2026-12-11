@@ -181,7 +181,6 @@ export function createArticleReader(deps: ArticleReaderDeps) {
 
     try {
       const row = await deps.readCachedArticle(storyId);
-      if (!isCacheGenerationCurrent(storyId, generation)) return memoryCache.get(storyId);
       if (row) {
         const parsedParagraphs = z.array(z.string()).parse(JSON.parse(row.paragraphsJson));
         const article: FullArticle = {
@@ -190,7 +189,11 @@ export function createArticleReader(deps: ArticleReaderDeps) {
           fetchedAt: row.fetchedAt,
           url: row.url,
         };
-        if (!isCacheGenerationCurrent(storyId, generation)) return memoryCache.get(storyId);
+        if (!isCacheGenerationCurrent(storyId, generation)) {
+          // A reader that lost ownership may still serve its snapshot to its caller
+          // (stale-while-refresh/offline fallback), but must never hydrate shared memory.
+          return memoryCache.get(storyId) ?? article;
+        }
         rememberInMemory(storyId, article);
         return article;
       }
@@ -199,7 +202,9 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         const raw = await deps.readLegacyArticle(storyId);
         if (!raw) return undefined;
         const legacy = cachedArticleSchema.parse(JSON.parse(raw));
-        if (!isCacheGenerationCurrent(storyId, generation)) return memoryCache.get(storyId);
+        if (!isCacheGenerationCurrent(storyId, generation)) {
+          return memoryCache.get(storyId) ?? legacy;
+        }
 
         let migrated = false;
         try {
@@ -218,7 +223,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         }
         return isCacheGenerationCurrent(storyId, generation)
           ? (memoryCache.get(storyId) ?? legacy)
-          : memoryCache.get(storyId);
+          : (memoryCache.get(storyId) ?? legacy);
       }
       return undefined;
     } catch {
