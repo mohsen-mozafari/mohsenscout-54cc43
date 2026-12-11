@@ -556,6 +556,7 @@ void test('1.0.7 regression — a delayed legacy cache migration cannot overwrit
 void test('1.0.7 regression — distinct Saved Stories corruption events remain independently recoverable', async () => {
   const data = new Map<string, string>();
   const storage = {
+    getAllKeys: async () => Array.from(data.keys()),
     getItem: async (key: string) => data.get(key) ?? null,
     setItem: async (key: string, value: string) => {
       data.set(key, value);
@@ -583,11 +584,11 @@ void test('1.0.7 regression — distinct Saved Stories corruption events remain 
     return entry.raw;
   });
   assert.deepEqual(
-    quarantinedRaw,
-    ['{broken:first', '{"not":"an array"}'],
+    quarantinedRaw.sort(),
+    ['{broken:first', '{"not":"an array"}'].sort(),
     'a later corruption event must append instead of destroying the first raw payload',
   );
-  assert.ok(firstQuarantine !== data.get(SAVED_QUARANTINE_KEY));
+  assert.equal(data.get(SAVED_QUARANTINE_KEY), firstQuarantine, 'the first quarantine record must remain unchanged');
 });
 
 void test('1.0.7 regression — quarantine storage failure prevents malformed Saved Stories from being rewritten', async () => {
@@ -607,4 +608,153 @@ void test('1.0.7 regression — quarantine storage failure prevents malformed Sa
 
   await assert.rejects(() => store.upsertSavedStory('new', '{"id":"new"}'), /quarantine/i);
   assert.equal(data.get(SAVED_ROWS_KEY), original, 'failed quarantine must leave the original corrupt payload untouched');
+});
+
+
+void test('1.0.7 regression — force-refresh failure does not destroy an offline cache hit', async () => {
+  const cachedRow = {
+    storyId: sampleStory.id,
+    title: 'Offline cached article',
+    url: sampleStory.url,
+    paragraphsJson: JSON.stringify(['Offline cached paragraph one.', 'Offline cached paragraph two.']),
+    fetchedAt: Date.now() - 10_000,
+  };
+  const reader = createArticleReader({
+    readCachedArticle: async () => cachedRow,
+    writeCachedArticle: async () => undefined,
+    fetchArticleHtml: async () => { throw new Error('offline'); },
+  });
+
+  const before = await reader.getCachedArticle(sampleStory.id);
+  assert.equal(before?.title, 'Offline cached article');
+  await assert.rejects(
+    () => reader.fetchFullArticle(sampleStory, { forceRefresh: true }),
+    /offline/,
+  );
+  const after = await reader.fetchFullArticle(sampleStory);
+  assert.equal(after.title, 'Offline cached article');
+  assert.deepEqual(after.paragraphs, cachedRow.paragraphsJson ? JSON.parse(cachedRow.paragraphsJson) : []);
+});
+
+void test('1.0.7 regression — concurrent readers can share a valid cache snapshot without issuing network requests', async () => {
+  let reads = 0;
+  let networkCalls = 0;
+  const row = {
+    storyId: sampleStory.id,
+    title: 'Shared cached article',
+    url: sampleStory.url,
+    paragraphsJson: JSON.stringify(['Shared paragraph one.', 'Shared paragraph two.']),
+    fetchedAt: Date.now(),
+  };
+  const reader = createArticleReader({
+    readCachedArticle: async () => {
+      reads += 1;
+      await Promise.resolve();
+      return row;
+    },
+    writeCachedArticle: async () => undefined,
+    fetchArticleHtml: async () => {
+      networkCalls += 1;
+      throw new Error('must not fetch');
+    },
+  });
+  const results = await Promise.all([
+    reader.fetchFullArticle(sampleStory),
+    reader.fetchFullArticle(sampleStory),
+  ]);
+  assert.equal(results.length, 2);
+  assert.ok(results.every((result) => result.title === 'Shared cached article'));
+  assert.equal(networkCalls, 0);
+});
+
+void test('1.0.7 regression — cancellation during a delayed cache read aborts without starting a network request', async () => {
+  const read = deferred<typeof sampleStory extends never ? never : {
+    storyId: string; title: string; url: string; paragraphsJson: string; fetchedAt: number;
+  } | null>();
+  let networkCalls = 0;
+  const controller = new AbortController();
+  const reader = createArticleReader({
+    readCachedArticle: () => read.promise,
+    writeCachedArticle: async () => undefined,
+    fetchArticleHtml: async () => {
+      networkCalls += 1;
+      return '';
+    },
+  });
+  const pending = reader.fetchFullArticle(sampleStory, { signal: controller.signal });
+  controller.abort();
+  read.resolve({
+    storyId: sampleStory.id,
+    title: 'Cancelled cache read',
+    url: sampleStory.url,
+    paragraphsJson: JSON.stringify(['Cancelled content']),
+    fetchedAt: Date.now(),
+  });
+  await assert.rejects(pending, { name: 'AbortError' });
+  assert.equal(networkCalls, 0);
+});
+
+void test('1.0.7 regression — replaceSavedStories refuses to overwrite a malformed payload without quarantine', async () => {
+  const raw = '{preserve me';
+  const data = new Map<string, string>([[SAVED_ROWS_KEY, raw]]);
+  const storage = {
+    getAllKeys: async () => Array.from(data.keys()),
+    getItem: async (key: string) => data.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+  const store = createWebSavedStoriesStore(storage);
+  await assert.rejects(() => store.replaceSavedStories([]), /malformed JSON/i);
+  assert.equal(data.get(SAVED_ROWS_KEY), raw);
+  assert.equal(data.get(SAVED_QUARANTINE_KEY), raw);
+});
+
+void test('1.0.7 regression — quarantine retention limit aborts without deleting earlier recoverable payloads', async () => {
+  const initial: Record<string, string> = { [SAVED_ROWS_KEY]: '{new-corruption' };
+  for (let i = 0; i < 25; i += 1) {
+    initial[`${SAVED_QUARANTINE_KEY}:${i}`] = `preserved-${i}`;
+  }
+  const data = new Map<string, string>(Object.entries(initial));
+  const storage = {
+    getAllKeys: async () => Array.from(data.keys()),
+    getItem: async (key: string) => data.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+  const store = createWebSavedStoriesStore(storage);
+  await assert.rejects(() => store.upsertSavedStory('new', '{}'), /retention limit/i);
+  assert.equal(data.get(SAVED_ROWS_KEY), '{new-corruption');
+  for (let i = 0; i < 25; i += 1) {
+    assert.equal(data.get(`${SAVED_QUARANTINE_KEY}:${i}`), `preserved-${i}`);
+  }
+});
+
+void test('1.0.7 regression — concurrent quarantine operations preserve both distinct raw payloads', async () => {
+  const payloads = ['{corruption-one', '{corruption-two'];
+  let readCount = 0;
+  const data = new Map<string, string>();
+  const storage = {
+    getAllKeys: async () => Array.from(data.keys()),
+    getItem: async (key: string) => {
+      if (key === SAVED_ROWS_KEY) {
+        const payload = payloads[Math.min(readCount, payloads.length - 1)];
+        readCount += 1;
+        return payload;
+      }
+      return data.get(key) ?? null;
+    },
+    setItem: async (key: string, value: string) => {
+      await Promise.resolve();
+      data.set(key, value);
+    },
+  };
+  const store = createWebSavedStoriesStore(storage);
+  await Promise.all([store.readEntriesStrict(), store.readEntriesStrict()]);
+  const preserved = Array.from(data.entries())
+    .filter(([key]) => key === SAVED_QUARANTINE_KEY || key.startsWith(`${SAVED_QUARANTINE_KEY}:`))
+    .map(([, value]) => value)
+    .sort();
+  assert.deepEqual(preserved, payloads.slice().sort());
 });
