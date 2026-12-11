@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
-import { isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
+import { isPrivateOrLocalHostname, isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
 import { isAllowedYouTubeAuthNavigationUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { request } from '../lib/scout/network';
 import { dedupeGalleryUris, imageProxyFallback, photoIdentityKey } from '../lib/scout/photo-quality';
@@ -782,6 +782,11 @@ void test('1.0.7 security regression — public URL validation rejects credentia
   for (const url of blocked) {
     assert.equal(isPublicHttpUrl(url), false, `must reject non-public URL: ${url}`);
   }
+  for (const host of ['127.1', '2130706433', '0x7f000001', '0177.0.0.1', '999.1.1.1', '8.8.8']) {
+    assert.equal(isPrivateOrLocalHostname(host), true, `must reject noncanonical IP host: ${host}`);
+  }
+  assert.equal(isPrivateOrLocalHostname('8.8.8.8'), false);
+  assert.equal(isPrivateOrLocalHostname('1.1.1.1'), false);
   assert.equal(isPublicHttpUrl('https://images-assets.nasa.gov/image/test.jpg'), true);
   assert.equal(imageProxyFallback('http://[::7f00:1]/private.jpg'), null);
   assert.equal(imageProxyFallback('http://2130706433/private.jpg'), null);
