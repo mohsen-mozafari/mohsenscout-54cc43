@@ -1123,6 +1123,9 @@ class ScoutFeedParserCore(
       val a = ipv4.groupValues[1].toIntOrNull() ?: return true
       val b = ipv4.groupValues[2].toIntOrNull() ?: return true
       val c = ipv4.groupValues[3].toIntOrNull() ?: return true
+      val d = ipv4.groupValues[4].toIntOrNull() ?: return true
+      if (listOf(a, b, c, d).any { it > 255 }) return true
+      if (ipv4.groupValues.drop(1).any { it.length > 1 && it.startsWith("0") }) return true
       if (a == 0 || a == 10 || a == 127 || a >= 224) return true
       if (a == 169 && b == 254) return true
       if (a == 172 && b in 16..31) return true
