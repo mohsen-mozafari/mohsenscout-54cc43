@@ -158,6 +158,7 @@ export async function recoverArticleImages(
                   ...(origin ? { Referer: `${origin}/` } : {}),
                 };
           const response = await fetch(normalized, {
+            redirect: 'error',
             signal: controller.signal,
             headers,
           });
