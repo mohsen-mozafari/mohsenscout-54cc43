@@ -102,6 +102,7 @@ export default function YouTubeSearchScreen() {
   const activeSearchSigRef = useRef<string>(
     lastSearch ? JSON.stringify([lastSearch.query.trim().toLowerCase(), lastSearch.options]) : '',
   );
+  const activeDateAnchorRef = useRef<number | null>(null);
   const itemsRef = useRef<Video[]>(items);
   useEffect(() => {
     itemsRef.current = items;
@@ -263,6 +264,14 @@ export default function YouTubeSearchScreen() {
         setLoadingMore(true);
       }
 
+      const requestDateAnchor =
+        effectiveToken && activeDateAnchorRef.current !== null
+          ? activeDateAnchorRef.current
+          : Date.now();
+      if (!effectiveToken || activeDateAnchorRef.current === null) {
+        activeDateAnchorRef.current = requestDateAnchor;
+      }
+
       try {
         const res = await searchVideos(
           cleanQuery,
@@ -270,7 +279,7 @@ export default function YouTubeSearchScreen() {
           activeKey,
           effectiveToken,
           reqToken.signal,
-          Date.now(),
+          requestDateAnchor,
           (units, buckets) => {
             const hasBucket =
               (buckets.searchRequests ?? 0) > 0 ||

@@ -137,9 +137,13 @@ function scheduleIncrementalDeskPersist(
 ): void {
   const keepSources = Object.keys(snapshots);
   const rowsToWrite: DeskSnapshotWriteRow[] = [];
+  const expectedSourceRevisions = new Map<string, number>();
   for (const source of changedSources) {
     const snap = snapshots[source];
-    if (snap) rowsToWrite.push(writeRowFromSnapshot(desk, source, snap));
+    if (snap) {
+      rowsToWrite.push(writeRowFromSnapshot(desk, source, snap));
+      expectedSourceRevisions.set(source, getSourceWriteRevision(desk, source));
+    }
   }
 
   const isStillCurrent = () =>
@@ -151,7 +155,11 @@ function scheduleIncrementalDeskPersist(
     void queueFeedWrite(
       async () => {
         if (!isStillCurrent()) return;
-        await upsertDeskSnapshotsBatch(desk, batch);
+        const currentBatch = batch.filter(
+          (row) => getSourceWriteRevision(desk, row.source) === expectedSourceRevisions.get(row.source),
+        );
+        if (currentBatch.length === 0) return;
+        await upsertDeskSnapshotsBatch(desk, currentBatch);
       },
       { priority: 'low', dedupeKey: `feed:batch:${desk}:${expectedRefreshGen}:${batchIndex}` },
     ).catch((err: unknown) => {
@@ -973,7 +981,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     }
 
     if (!nextSnap || isStale()) return;
-    bumpSourceWriteRevision(desk, sourceName);
+    const mySourceRev = bumpSourceWriteRevision(desk, sourceName);
     const pendingSnapshots = working[desk];
     const raw = pendingSnapshots ?? { ...get()[desk].snapshots, [sourceName]: nextSnap };
     if (pendingSnapshots) pendingSnapshots[sourceName] = nextSnap;
@@ -990,7 +998,13 @@ export const useNews = create<NewsStore>((set, get) => ({
       const writeRow = writeRowFromSnapshot(desk, sourceName, retained.snapshots[sourceName]);
       void queueFeedWrite(
         async () => {
-          if (generation !== cacheGeneration || refreshGeneration[desk] !== myRefreshGen) return;
+          if (
+            generation !== cacheGeneration ||
+            refreshGeneration[desk] !== myRefreshGen ||
+            getSourceWriteRevision(desk, sourceName) !== mySourceRev
+          ) {
+            return;
+          }
           await upsertDeskSnapshot(writeRow);
         },
         { priority: 'high', dedupeKey: `feed:upsert:${desk}:${sourceName}` },

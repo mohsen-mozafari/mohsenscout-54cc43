@@ -353,7 +353,7 @@ class ScoutFeedParserCore(
             val type = attr(parser, "type").lowercase(Locale.US)
             val width = parseDim(attr(parser, "width"))
             val height = parseDim(attr(parser, "height"))
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             links.add(LinkItem(href, text, rel, type, width, height))
           }
           local == "enclosure" -> {
@@ -362,7 +362,7 @@ class ScoutFeedParserCore(
             val medium = attr(parser, "medium").lowercase(Locale.US)
             val width = parseDim(attr(parser, "width"))
             val height = parseDim(attr(parser, "height"))
-            skipCurrentElement(parser)
+            skipCurrentElement(parser, cancelled)
             if (url.isNotEmpty()) enclosures.add(MediaItem(url, type, medium, width, height))
           }
           qName == "media:content" -> {
@@ -372,7 +372,7 @@ class ScoutFeedParserCore(
             val width = parseDim(attr(parser, "width"))
             val height = parseDim(attr(parser, "height"))
             if (url.isNotEmpty()) mediaContents.add(MediaItem(url, type, medium, width, height))
-            parseNestedThumbnails(parser, mediaThumbnails)
+            parseNestedThumbnails(parser, mediaThumbnails, cancelled)
           }
           qName == "media:thumbnail" || local == "thumbnail" -> {
             val url = attr(parser, "url").ifEmpty { attr(parser, "href") }
@@ -380,77 +380,77 @@ class ScoutFeedParserCore(
             val medium = attr(parser, "medium").lowercase(Locale.US)
             val width = parseDim(attr(parser, "width"))
             val height = parseDim(attr(parser, "height"))
-            skipCurrentElement(parser)
+            skipCurrentElement(parser, cancelled)
             if (url.isNotEmpty()) mediaThumbnails.add(MediaItem(url, type, medium, width, height))
           }
           qName == "media:credit" -> {
-            val credit = readElementTextSafe(parser)
+            val credit = readElementTextSafe(parser, cancelled)
             if (credit.isNotEmpty()) credits.add(credit)
           }
           local == "category" || qName == "dc:subject" -> {
             val term = attr(parser, "term")
             val label = attr(parser, "label")
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             val cat = text.ifEmpty { term.ifEmpty { label } }
             if (cat.isNotEmpty()) categories.add(cat)
           }
           qName == "itunes:image" -> {
             val href = attr(parser, "href").ifEmpty { attr(parser, "url") }
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             val img = href.ifEmpty { text }
             if (img.isNotEmpty()) itunesImages.add(img)
           }
           local == "image" || local == "featuredimage" || qName == "og:image" -> {
-            val imgUrl = readNestedImageUrl(parser)
+            val imgUrl = readNestedImageUrl(parser, cancelled)
             if (imgUrl.isNotEmpty()) extraImages.add(MediaItem(imgUrl, "", "", 0, 0))
           }
           local == "title" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && titleRaw.isEmpty()) titleRaw = text
           }
           qName == "media:title" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && mediaTitleRaw.isEmpty()) mediaTitleRaw = text
           }
           local == "description" || local == "summary" || local == "subtitle" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && summaryRaw.isEmpty()) summaryRaw = text
           }
           qName == "media:description" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && mediaDescRaw.isEmpty()) mediaDescRaw = text
           }
           qName == "content:encoded" || local == "content" || local == "body" || local == "fulltext" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && (bodyRaw.isEmpty() || qName == "content:encoded")) {
               bodyRaw = text
             }
           }
           local == "guid" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && guidRaw.isEmpty()) guidRaw = text
           }
           local == "id" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && idRaw.isEmpty()) idRaw = text
           }
           local == "url" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && directUrl.isEmpty()) directUrl = text
           }
           qName == "yt:videoid" || local == "videoid" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && ytVideoId.isEmpty()) ytVideoId = text
           }
           qName == "feedburner:origlink" || local == "origlink" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty() && origLink.isEmpty()) origLink = text
           }
           local == "pubdate" || local == "published" || local == "updated" ||
             qName == "dc:date" || qName == "dcterms:created" || qName == "dcterms:modified" ||
             qName == "a10:updated" ||
             local == "date" || local == "modified" || local == "issued" || local == "created" -> {
-            val text = readElementTextSafe(parser)
+            val text = readElementTextSafe(parser, cancelled)
             if (text.isNotEmpty()) {
               val priority = when {
                 local == "pubdate" -> 1
@@ -470,7 +470,7 @@ class ScoutFeedParserCore(
             }
           }
           else -> {
-            skipCurrentElement(parser)
+            skipCurrentElement(parser, cancelled)
           }
         }
       }
@@ -557,7 +557,7 @@ class ScoutFeedParserCore(
                 ),
               )
             }
-            parseNestedThumbnails(parser, mediaThumbnails)
+            parseNestedThumbnails(parser, mediaThumbnails, cancelled)
           }
           "media:thumbnail" -> {
             val url = attr(parser, "url").ifEmpty { attr(parser, "href") }
@@ -572,31 +572,36 @@ class ScoutFeedParserCore(
                 ),
               )
             }
-            skipCurrentElement(parser)
+            skipCurrentElement(parser, cancelled)
           }
           "media:credit" -> {
-            val c = readElementTextSafe(parser)
+            val c = readElementTextSafe(parser, cancelled)
             if (c.isNotEmpty()) credits.add(c)
           }
           "media:description" -> {
-            val d = readElementTextSafe(parser)
+            val d = readElementTextSafe(parser, cancelled)
             if (d.isNotEmpty()) onDesc(d)
           }
           "media:title" -> {
-            val t = readElementTextSafe(parser)
+            val t = readElementTextSafe(parser, cancelled)
             if (t.isNotEmpty()) onTitle(t)
           }
-          else -> skipCurrentElement(parser)
+          else -> skipCurrentElement(parser, cancelled)
         }
       }
       eventType = parser.next()
     }
   }
 
-  private fun parseNestedThumbnails(parser: XmlPullParser, thumbs: MutableList<MediaItem>) {
+  private fun parseNestedThumbnails(
+    parser: XmlPullParser,
+    thumbs: MutableList<MediaItem>,
+    cancelled: AtomicBoolean = AtomicBoolean(false),
+  ) {
     val startDepth = parser.depth
     var eventType = parser.next()
     while (eventType != XmlPullParser.END_DOCUMENT) {
+      checkCancelled(cancelled)
       if (eventType == XmlPullParser.END_TAG && parser.depth == startDepth) break
       if (eventType == XmlPullParser.START_TAG) {
         val local = parser.name?.lowercase(Locale.US) ?: ""
@@ -613,9 +618,9 @@ class ScoutFeedParserCore(
               ),
             )
           }
-          skipCurrentElement(parser)
+          skipCurrentElement(parser, cancelled)
         } else {
-          skipCurrentElement(parser)
+          skipCurrentElement(parser, cancelled)
         }
       }
       eventType = parser.next()
@@ -845,7 +850,9 @@ class ScoutFeedParserCore(
       val bodyHtml = decodeField(extractLooseTag(block, listOf("content:encoded", "content", "atom:content")))
       val body = plain(bodyHtml)
       val summary = plain(summaryHtml)
-      val categories = extractLooseTags(block, listOf("category", "dc:subject")).joinToString(" ") { plain(decodeField(it)) }
+      val categoryTerms = extractLooseCategoryTerms(block)
+      val categories = (extractLooseTags(block, listOf("category", "dc:subject")) + categoryTerms)
+        .joinToString(" ") { plain(decodeField(it)) }
 
       if (source.relevance && !YOUTUBE_RELEVANCE_RE.containsMatchIn("$title $summary $body $categories")) continue
 
@@ -908,6 +915,16 @@ class ScoutFeedParserCore(
         val v = m.groupValues.getOrNull(1)?.trim()
         if (!v.isNullOrEmpty()) out.add(v)
       }
+    }
+    return out
+  }
+
+  private fun extractLooseCategoryTerms(block: String): List<String> {
+    val out = ArrayList<String>()
+    val re = Regex("<(?:atom:)?category\\b[^>]*\\b(?:term|label)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*/?>", RegexOption.IGNORE_CASE)
+    for (m in re.findAll(block)) {
+      val v = m.groupValues.getOrNull(1)?.trim()
+      if (!v.isNullOrEmpty()) out.add(v)
     }
     return out
   }
@@ -1263,16 +1280,20 @@ class ScoutFeedParserCore(
     return ""
   }
 
-  private fun readNestedImageUrl(parser: XmlPullParser): String {
+  private fun readNestedImageUrl(
+    parser: XmlPullParser,
+    cancelled: AtomicBoolean = AtomicBoolean(false),
+  ): String {
     val href = attr(parser, "href").ifEmpty { attr(parser, "url") }
     val startDepth = parser.depth
     var foundUrl = href
     val textBuf = StringBuilder()
     var eventType = parser.next()
     while (eventType != XmlPullParser.END_DOCUMENT) {
+      checkCancelled(cancelled)
       if (eventType == XmlPullParser.END_TAG && parser.depth == startDepth) break
       if (eventType == XmlPullParser.START_TAG && (parser.name?.lowercase(Locale.US) == "url")) {
-        val urlText = readElementTextSafe(parser)
+        val urlText = readElementTextSafe(parser, cancelled)
         if (urlText.isNotEmpty()) foundUrl = urlText
       } else if (eventType == XmlPullParser.TEXT || eventType == XmlPullParser.CDSECT) {
         textBuf.append(parser.text ?: "")
@@ -1282,11 +1303,15 @@ class ScoutFeedParserCore(
     return if (foundUrl.isNotEmpty()) foundUrl.trim() else textBuf.toString().trim()
   }
 
-  private fun readElementTextSafe(parser: XmlPullParser): String {
+  private fun readElementTextSafe(
+    parser: XmlPullParser,
+    cancelled: AtomicBoolean = AtomicBoolean(false),
+  ): String {
     val startDepth = parser.depth
     val sb = StringBuilder()
     var eventType = parser.next()
     while (eventType != XmlPullParser.END_DOCUMENT) {
+      checkCancelled(cancelled)
       if (eventType == XmlPullParser.END_TAG && parser.depth == startDepth) break
       when (eventType) {
         XmlPullParser.TEXT, XmlPullParser.CDSECT -> sb.append(parser.text ?: "")
@@ -1312,10 +1337,14 @@ class ScoutFeedParserCore(
     return sb.toString().trim()
   }
 
-  private fun skipCurrentElement(parser: XmlPullParser) {
+  private fun skipCurrentElement(
+    parser: XmlPullParser,
+    cancelled: AtomicBoolean = AtomicBoolean(false),
+  ) {
     val startDepth = parser.depth
     var eventType = parser.next()
     while (eventType != XmlPullParser.END_DOCUMENT) {
+      checkCancelled(cancelled)
       if (eventType == XmlPullParser.END_TAG && parser.depth == startDepth) break
       eventType = parser.next()
     }

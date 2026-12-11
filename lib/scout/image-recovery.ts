@@ -1,3 +1,4 @@
+import { decodeHTML } from 'entities';
 import { Platform } from 'react-native';
 import { recordDiagnostic } from './crash-log';
 import { httpUrl } from './feed';
@@ -18,14 +19,19 @@ type RecoveryCacheEntry = {
 };
 
 const cache = new Map<string, RecoveryCacheEntry>();
+const recoveryGeneration = new Map<string, number>();
 
 export function clearRecoveryCache(articleUrl?: string): void {
   if (!articleUrl) {
     cache.clear();
+    recoveryGeneration.clear();
     return;
   }
   const normalized = httpUrl(articleUrl);
-  if (normalized) cache.delete(normalized);
+  if (normalized) {
+    cache.delete(normalized);
+    recoveryGeneration.set(normalized, (recoveryGeneration.get(normalized) ?? 0) + 1);
+  }
 }
 
 function remember(articleUrl: string, images: string[]) {
@@ -72,7 +78,7 @@ function extractMetaImages(html: string, baseUrl: string): string[] {
     const contentMatch = tag.match(/\bcontent\s*=\s*["']([^"']+)["']/i);
     const raw = contentMatch?.[1]?.trim();
     if (!raw) continue;
-    const resolved = httpUrl(raw, baseUrl);
+    const resolved = httpUrl(decodeHTML(raw), baseUrl);
     if (resolved) found.push(resolved);
   }
 
@@ -80,7 +86,7 @@ function extractMetaImages(html: string, baseUrl: string): string[] {
     /<link\b[^>]*\brel\s*=\s*["']image_src["'][^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>/i,
   );
   if (linkMatch?.[1]) {
-    const resolved = httpUrl(linkMatch[1].trim(), baseUrl);
+    const resolved = httpUrl(decodeHTML(linkMatch[1].trim()), baseUrl);
     if (resolved) found.push(resolved);
   }
 
@@ -101,10 +107,14 @@ export async function recoverArticleImages(
   const normalized = httpUrl(articleUrl);
   if (!normalized) return [];
 
-  if (!forceRefresh) {
+  if (forceRefresh) {
+    cache.delete(normalized);
+    recoveryGeneration.set(normalized, (recoveryGeneration.get(normalized) ?? 0) + 1);
+  } else {
     const cached = readCache(normalized);
     if (cached !== undefined) return cached;
   }
+  const myGen = recoveryGeneration.get(normalized) ?? 0;
 
   return imagePool
     .enqueue(
@@ -136,7 +146,7 @@ export async function recoverArticleImages(
             headers,
           });
           if (!response.ok) {
-            remember(normalized, []);
+            if ((recoveryGeneration.get(normalized) ?? 0) === myGen) remember(normalized, []);
             return [];
           }
           const bounded = await readBoundedRecoveryHtml(response, undefined, controller.signal);
@@ -145,10 +155,10 @@ export async function recoverArticleImages(
             return [];
           }
           const images = extractMetaImages(bounded.html, normalized);
-          remember(normalized, images);
+          if ((recoveryGeneration.get(normalized) ?? 0) === myGen) remember(normalized, images);
           return images;
         } catch {
-          if (!jobSignal.aborted) {
+          if (!jobSignal.aborted && (recoveryGeneration.get(normalized) ?? 0) === myGen) {
             remember(normalized, []);
           }
           return [];

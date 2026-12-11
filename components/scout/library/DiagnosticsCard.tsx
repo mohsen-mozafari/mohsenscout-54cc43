@@ -1,6 +1,6 @@
 import * as Clipboard from 'expo-clipboard';
 import { Activity, Copy, RefreshCw, Trash2 } from 'lucide-react-native';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Action, ui } from '@/components/scout/DeskUI';
 import { AccordionCard } from '@/components/scout/library/AccordionCard';
@@ -55,18 +55,29 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   const [perfDiag, setPerfDiag] = useState<FullRuntimeDiagnostics | null>(null);
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
       const rows = await getDiagnosticLogs(30);
+      if (!mountedRef.current) return;
       setLogs(rows);
       setPerfDiag(getFullRuntimeDiagnostics());
       setStatusMessage('');
     } catch {
-      setStatusMessage('Could not load diagnostic logs.');
+      if (mountedRef.current) {
+        setStatusMessage('Could not load diagnostic logs.');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }, []);
 
@@ -96,12 +107,17 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   const handleCopy = useCallback(async () => {
     try {
       const rows = await getDiagnosticLogs(50);
+      if (!mountedRef.current) return;
       const perfText = formatRuntimePerformanceReport();
       const baseReport = formatDiagnosticsReport(rows, { engine: storageEngine });
       await Clipboard.setStringAsync(`${perfText}\n\n${baseReport}`);
-      setStatusMessage('Diagnostics & performance report copied.');
+      if (mountedRef.current) {
+        setStatusMessage('Diagnostics & performance report copied.');
+      }
     } catch {
-      setStatusMessage('Could not copy diagnostics report.');
+      if (mountedRef.current) {
+        setStatusMessage('Could not copy diagnostics report.');
+      }
     }
   }, []);
 
@@ -109,12 +125,15 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
     setBusy(true);
     try {
       await clearDiagnosticLogs();
+      if (!mountedRef.current) return;
       setLogs([]);
       setStatusMessage('Diagnostics log cleared.');
     } catch {
-      setStatusMessage('Could not clear diagnostic logs.');
+      if (mountedRef.current) {
+        setStatusMessage('Could not clear diagnostic logs.');
+      }
     } finally {
-      setBusy(false);
+      if (mountedRef.current) setBusy(false);
     }
   }, []);
 

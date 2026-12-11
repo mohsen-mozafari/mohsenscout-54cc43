@@ -89,6 +89,7 @@ export function ArticleReaderModal({
   const hasNoteOrQuotes = Boolean(annotation?.note?.trim() || savedQuotes.length > 0);
 
   const requestIdRef = useRef(0);
+  const modeIntentRef = useRef<ReadMode>('en');
   const articleAbortRef = useRef<AbortController | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -150,7 +151,8 @@ export function ArticleReaderModal({
       setTranslating(false);
       setError('');
       if (force) {
-        setReadMode('en');
+        modeIntentRef.current = 'en';
+    setReadMode('en');
         setFaParagraphs(null);
         setFaTitle('');
       }
@@ -198,7 +200,8 @@ export function ArticleReaderModal({
           signal: controller.signal,
         });
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
-        setReadMode('en');
+        modeIntentRef.current = 'en';
+    setReadMode('en');
         setFaTitle('');
         setFaParagraphs(null);
         setTranslating(false);
@@ -209,7 +212,8 @@ export function ArticleReaderModal({
       } catch (err) {
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
         const fallback = [story.body || story.summary].filter(Boolean);
-        setReadMode('en');
+        modeIntentRef.current = 'en';
+    setReadMode('en');
         setFaTitle('');
         setFaParagraphs(null);
         setTranslating(false);
@@ -235,6 +239,7 @@ export function ArticleReaderModal({
   }, [visible, story]);
 
   const handleSelectMode = async (mode: ReadMode) => {
+    modeIntentRef.current = mode;
     if (mode === 'en') {
       setReadMode('en');
       return;
@@ -253,7 +258,9 @@ export function ArticleReaderModal({
       if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
       setFaTitle(translated.title);
       setFaParagraphs(translated.paragraphs);
-      setReadMode(mode);
+      if (modeIntentRef.current === mode) {
+        setReadMode(mode);
+      }
     } catch (err) {
       if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
       setError(err instanceof Error ? err.message : 'Could not translate article.');
@@ -473,6 +480,7 @@ export function ArticleReaderModal({
                 <NewsStoryImage
                   uri={story.image}
                   alternatives={story.imageAlternatives}
+                  articleUrl={story.url}
                   featured
                 />
                 {!!story.credit && <Text style={styles.creditText}>Image: {story.credit}</Text>}

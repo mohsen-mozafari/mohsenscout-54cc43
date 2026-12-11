@@ -149,6 +149,21 @@ function parseAttrs(attrStr) {
   return out;
 }
 
+function bestFromSrcset(srcset) {
+  let best;
+  for (const part of srcset.split(',')) {
+    const tokens = part.trim().split(/\\s+/);
+    const url = tokens[0];
+    if (!url) continue;
+    const desc = tokens[1] || '';
+    let w = 0;
+    if (/^\\d+w$/i.test(desc)) w = Number.parseInt(desc, 10);
+    else if (/^[\\d.]+x$/i.test(desc)) w = Math.round(Number.parseFloat(desc) * 800);
+    if (!best || w > best.w) best = { url, w };
+  }
+  return best;
+}
+
 function extractImagesFromHtml(html, base, add) {
   if (!html) return;
   const re = /<(img|source)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
@@ -158,6 +173,11 @@ function extractImagesFromHtml(html, base, add) {
     const w = Number(attrs.width) || 0;
     const h = Number(attrs.height) || 0;
     if ((w && w <= 2) || (h && h <= 2)) continue;
+    const srcset = attrs.srcset || attrs['data-srcset'];
+    if (srcset) {
+      const best = bestFromSrcset(srcset);
+      if (best) add(best.url, 530, best.w || w, h);
+    }
     if (m[1].toLowerCase() === 'img') {
       if (attrs['data-src']) add(attrs['data-src'], 510, w, h);
       if (attrs['data-lazy-src']) add(attrs['data-lazy-src'], 505, w, h);

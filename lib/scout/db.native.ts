@@ -286,19 +286,24 @@ export async function readDeskSnapshotsStrict(
   desk: Desk,
 ): Promise<DbReadResult<StoredSnapshotRow[]>> {
   try {
-    const db = await getDb();
-    const [sourceRows, storyRows] = await Promise.all([
-      db.getAllAsync<RawSourceRow>(
-        `SELECT desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
-                outcome, http_status, entries_parsed, relevant_count, health_status
-         FROM feed_sources WHERE desk = ? ORDER BY source ASC`,
-        [desk],
-      ),
-      db.getAllAsync<RawStoryRow>(
-        'SELECT source, payload_json FROM feed_stories WHERE desk = ? ORDER BY source ASC, sort_order ASC',
-        [desk],
-      ),
-    ]);
+    const { sourceRows, storyRows } = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      let sources: RawSourceRow[] = [];
+      let stories: RawStoryRow[] = [];
+      await db.withTransactionAsync(async () => {
+        sources = await db.getAllAsync<RawSourceRow>(
+          `SELECT desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+                  outcome, http_status, entries_parsed, relevant_count, health_status
+           FROM feed_sources WHERE desk = ? ORDER BY source ASC`,
+          [desk],
+        );
+        stories = await db.getAllAsync<RawStoryRow>(
+          'SELECT source, payload_json FROM feed_stories WHERE desk = ? ORDER BY source ASC, sort_order ASC',
+          [desk],
+        );
+      });
+      return { sourceRows: sources, storyRows: stories };
+    });
 
     const bySource = new Map<string, string[]>();
     const corruptBySource = new Map<string, number>();
@@ -318,6 +323,7 @@ export async function readDeskSnapshotsStrict(
 
     if (corruptRows.length > 0) {
       await enqueueLibraryWrite(async () => {
+        const db = await getDb();
         const now = Date.now();
         await db.withTransactionAsync(async () => {
           const qStmt = await db.prepareAsync(

@@ -5,11 +5,14 @@ import android.util.Xml
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -36,8 +39,12 @@ class ScoutFeedParserModule : Module() {
   private val core = ScoutFeedParserCore { Xml.newPullParser() }
   private val activeTasks = ConcurrentHashMap<String, ActiveParseTask>()
 
-  private val executor: ExecutorService = Executors.newFixedThreadPool(
+  private val executor: ExecutorService = ThreadPoolExecutor(
     3,
+    3,
+    0L,
+    TimeUnit.MILLISECONDS,
+    ArrayBlockingQueue(24),
     ThreadFactory { runnable ->
       Thread(
         {
@@ -79,35 +86,43 @@ class ScoutFeedParserModule : Module() {
       )
 
       val startedAt = System.nanoTime()
-      val future = executor.submit {
-        try {
-          val output = core.parseFeed(raw, sourceMeta, maxEntries, cancelled)
-          val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000.0
-          if (cancelled.get()) {
+      val future = try {
+        executor.submit {
+          try {
+            val output = core.parseFeed(raw, sourceMeta, maxEntries, cancelled)
+            val elapsedMs = (System.nanoTime() - startedAt) / 1_000_000.0
+            if (cancelled.get()) {
+              rejectCancelledOnce(task)
+            } else if (settled.compareAndSet(false, true)) {
+              promise.resolve(
+                mapOf(
+                  "engine" to "android-native",
+                  "format" to output.format,
+                  "nativeParseMs" to elapsedMs,
+                  "stories" to output.stories,
+                ),
+              )
+            }
+          } catch (_: ParseCancelledException) {
             rejectCancelledOnce(task)
-          } else if (settled.compareAndSet(false, true)) {
-            promise.resolve(
-              mapOf(
-                "engine" to "android-native",
-                "format" to output.format,
-                "nativeParseMs" to elapsedMs,
-                "stories" to output.stories,
-              ),
-            )
+          } catch (err: InvalidFeedException) {
+            if (settled.compareAndSet(false, true)) {
+              promise.reject("INVALID_FEED", err.message ?: "Invalid feed", err)
+            }
+          } catch (err: Exception) {
+            if (settled.compareAndSet(false, true)) {
+              promise.reject("FEED_PARSE_ERROR", err.message ?: "Failed to parse feed", err)
+            }
+          } finally {
+            activeTasks.remove(requestId, task)
           }
-        } catch (_: ParseCancelledException) {
-          rejectCancelledOnce(task)
-        } catch (err: InvalidFeedException) {
-          if (settled.compareAndSet(false, true)) {
-            promise.reject("INVALID_FEED", err.message ?: "Invalid feed", err)
-          }
-        } catch (err: Exception) {
-          if (settled.compareAndSet(false, true)) {
-            promise.reject("FEED_PARSE_ERROR", err.message ?: "Failed to parse feed", err)
-          }
-        } finally {
-          activeTasks.remove(requestId, task)
         }
+      } catch (err: RejectedExecutionException) {
+        activeTasks.remove(requestId, task)
+        if (settled.compareAndSet(false, true)) {
+          promise.reject("PARSE_QUEUE_FULL", "Feed parse queue is full", err)
+        }
+        return@AsyncFunction
       }
       task.future = future
     }

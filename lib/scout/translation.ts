@@ -87,7 +87,7 @@ const articleTranslationSchema = z.object({
 });
 
 const glossarySignatureFor = (glossary: ReturnType<typeof useResearch.getState>['glossary']) =>
-  glossary.map((g) => `${g.source}=${g.target}`).join('|');
+  JSON.stringify(glossary.map((g) => [g.source, g.target]));
 
 const glossarySignature = () => glossarySignatureFor(useResearch.getState().glossary);
 

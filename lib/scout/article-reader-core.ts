@@ -156,16 +156,22 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         if (!raw) return undefined;
         const legacy = cachedArticleSchema.parse(JSON.parse(raw));
         rememberInMemory(storyId, legacy);
-        await deps
-          .writeCachedArticle({
+        let migrated = false;
+        try {
+          await deps.writeCachedArticle({
             storyId,
             title: legacy.title,
             url: legacy.url,
             paragraphsJson: JSON.stringify(legacy.paragraphs),
             fetchedAt: legacy.fetchedAt,
-          })
-          .catch(() => undefined);
-        await deps.removeLegacyArticle?.(storyId).catch(() => undefined);
+          });
+          migrated = true;
+        } catch {
+          // Keep legacy cache entry intact if durable migration write fails.
+        }
+        if (migrated) {
+          await deps.removeLegacyArticle?.(storyId).catch(() => undefined);
+        }
         return legacy;
       }
       return undefined;

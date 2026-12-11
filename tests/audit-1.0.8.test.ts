@@ -182,6 +182,79 @@ void test('1.0.8 — structural regressions: ArticleReaderModal, YouTube Search,
 
   assert.ok(kotlinParser.includes('sdf.isLenient = false'), 'Kotlin parser must use strict SimpleDateFormat parsing');
   assert.ok(kotlinParser.includes('extractLooseTags(block, listOf("category", "dc:subject"))'), 'Kotlin loose XML parser must check category tags for relevance');
+  assert.ok(kotlinParser.includes('extractLooseCategoryTerms(block)'), 'Kotlin loose XML parser must also check Atom category term/label attributes');
 
   assert.ok(checkFeeds.includes('isGoogleOrYouTubeUrl(url)'), 'check-feeds.mjs must scope SOCS cookie to Google/YouTube hosts');
+});
+
+void test('1.0.8 — article-reader-core preserves legacy cache entry when durable migration write fails', async () => {
+  let legacyRemoved = false;
+  const legacyPayload = JSON.stringify({
+    title: 'Legacy Story',
+    url: sampleStory.url,
+    paragraphs: ['Paragraph one from legacy storage.', 'Paragraph two from legacy storage.'],
+    fetchedAt: Date.now() - 10_000,
+  });
+
+  const reader = createArticleReader({
+    readCachedArticle: async () => null,
+    readLegacyArticle: async () => legacyPayload,
+    writeCachedArticle: async () => {
+      throw new Error('SQLITE_FULL');
+    },
+    removeLegacyArticle: async () => {
+      legacyRemoved = true;
+    },
+    fetchArticleHtml: async () => '',
+  });
+
+  const cached = await reader.getCachedArticle(sampleStory.id);
+  assert.ok(cached);
+  assert.equal(cached.title, 'Legacy Story');
+  assert.equal(legacyRemoved, false, 'legacy entry must NOT be deleted when durable migration write fails');
+});
+
+void test('1.0.8 — second-pass structural regressions: dateAnchor, modeIntent, articleUrl, DiagnosticsCard, bounded Kotlin queue, srcset, glossary JSON signature, SQLite read fence', async () => {
+  const [
+    articleModal,
+    ytSearch,
+    diagnostics,
+    newsStore,
+    imageRecovery,
+    translation,
+    feedWorker,
+    dbNative,
+    kotlinModule,
+    pkgJson,
+  ] = await Promise.all([
+    readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/library/DiagnosticsCard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/image-recovery.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/translation.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
+    readFile(
+      new URL(
+        '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserModule.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    readFile(new URL('../package.json', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(articleModal.includes('modeIntentRef'), 'ArticleReaderModal must respect newer EN mode selection while translation is in flight');
+  assert.ok(articleModal.includes('articleUrl={story.url}'), 'ArticleReaderModal hero image must pass articleUrl for OG-image recovery');
+  assert.ok(ytSearch.includes('activeDateAnchorRef'), 'YouTube Search pagination must reuse page-1 dateAnchor');
+  assert.ok(diagnostics.includes('mountedRef'), 'DiagnosticsCard must guard async state updates against unmount');
+  assert.ok(newsStore.includes('expectedSourceRevisions'), 'scheduleIncrementalDeskPersist must check per-source write revisions');
+  assert.ok(imageRecovery.includes('decodeHTML('), 'image-recovery must HTML-decode OG/Twitter image URLs');
+  assert.ok(imageRecovery.includes('recoveryGeneration'), 'image-recovery must prevent stale non-forced fetches from overwriting newer forceRefresh cache');
+  assert.ok(translation.includes('JSON.stringify(glossary.map'), 'translation glossary signature must avoid delimiter collisions');
+  assert.ok(feedWorker.includes('bestFromSrcset'), 'Web Worker feed parser must extract srcset/data-srcset candidates');
+  assert.ok(dbNative.includes('enqueueLibraryWrite(async () => {'), 'readDeskSnapshotsStrict must serialize with the SQLite write fence');
+  assert.ok(kotlinModule.includes('ArrayBlockingQueue(24)'), 'ScoutFeedParserModule must use a bounded work queue');
+  assert.ok(pkgJson.includes('tests/audit-1.0.8.test.ts'), 'package.json test script must include tests/audit-1.0.8.test.ts');
 });
