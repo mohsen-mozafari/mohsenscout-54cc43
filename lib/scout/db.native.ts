@@ -396,7 +396,8 @@ export async function readDeskSnapshotsStrict(
 
 export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
   const res = await readDeskSnapshotsStrict(desk);
-  return res.ok ? res.data : [];
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
@@ -641,17 +642,13 @@ export async function clearDeskSnapshots(): Promise<void> {
 }
 
 export async function getFeedStorageBytes(): Promise<number> {
-  try {
-    return await enqueueLibraryWrite(async () => {
-      const db = await getDb();
-      const row = await db.getFirstAsync<{ total: number | null }>(
-        'SELECT SUM(byte_size) as total FROM feed_stories',
-      );
-      return row?.total ?? 0;
-    });
-  } catch {
-    return 0;
-  }
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    const row = await db.getFirstAsync<{ total: number | null }>(
+      'SELECT SUM(byte_size) as total FROM feed_stories',
+    );
+    return row?.total ?? 0;
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -774,7 +771,8 @@ export async function readAllResearchSectionsStrict(): Promise<
 
 export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
   const res = await readAllResearchSectionsStrict();
-  return res.ok ? res.data : {};
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export function writeResearchSections(
@@ -1012,7 +1010,8 @@ export async function getMetaValueStrict(key: string): Promise<DbReadResult<stri
 
 export async function getMetaValue(key: string): Promise<string | null> {
   const res = await getMetaValueStrict(key);
-  return res.ok ? res.data : null;
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export function quarantineSavedStoriesPayload(raw: string): Promise<void> {
@@ -1100,11 +1099,7 @@ export function setMetaValueStrict(key: string, value: string): Promise<void> {
 }
 
 export async function setMetaValue(key: string, value: string): Promise<void> {
-  try {
-    await setMetaValueStrict(key, value);
-  } catch {
-    // Ignore metadata write failure
-  }
+  await setMetaValueStrict(key, value);
 }
 
 export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageStats>> {
