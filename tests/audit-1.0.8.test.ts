@@ -8,7 +8,7 @@ import { request } from '../lib/scout/network';
 import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
-import { createWebSavedStoriesStore, SAVED_QUARANTINE_KEY, SAVED_ROWS_KEY } from '../lib/scout/web-saved-stories';
+import { createAppendOnlyQuarantineStore, createWebSavedStoriesStore, SAVED_QUARANTINE_KEY, SAVED_ROWS_KEY } from '../lib/scout/web-saved-stories';
 import { defaultOptions, searchVideos, testKey, type QuotaBucketDelta } from '../lib/scout/youtube';
 
 const sampleStory: Story = {
@@ -817,4 +817,46 @@ void test('1.0.7 security regression — network requests reject redirects befor
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+void test('1.0.7 regression — generic feed quarantine appends, deduplicates retries, and refuses retention overflow', async () => {
+  const values = new Map<string, string>();
+  const adapter = {
+    getAllKeys: async () => Array.from(values.keys()),
+    getItem: async (key: string) => values.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      values.set(key, value);
+    },
+  };
+  const quarantine = createAppendOnlyQuarantineStore(adapter, 'scout:test:feed-quarantine', {
+    maxRecords: 2,
+    maxBytes: 1024,
+  });
+
+  const first = await quarantine.preserveRaw('{feed-corruption-one');
+  const second = await quarantine.preserveRaw('{feed-corruption-two');
+  const duplicate = await quarantine.preserveRaw('{feed-corruption-one');
+  const overflow = await quarantine.preserveRaw('{feed-corruption-three');
+
+  assert.equal(first.ok, true);
+  assert.equal(second.ok, true);
+  assert.deepEqual(duplicate, first, 'retrying the same corrupt payload must be idempotent');
+  assert.equal(overflow.ok, false, 'retention overflow must abort instead of deleting older evidence');
+  assert.equal(values.get(first.ok ? first.key : ''), '{feed-corruption-one');
+  assert.equal(values.get(second.ok ? second.key : ''), '{feed-corruption-two');
+  assert.equal(values.size, 2);
+});
+
+void test('1.0.7 regression — feed quarantine write failure is surfaced without overwriting existing evidence', async () => {
+  const values = new Map<string, string>([['scout:test:feed-quarantine', '{first-feed-corruption']]);
+  const adapter = {
+    getAllKeys: async () => Array.from(values.keys()),
+    getItem: async (key: string) => values.get(key) ?? null,
+    setItem: async () => { throw new Error('quota exceeded'); },
+  };
+  const quarantine = createAppendOnlyQuarantineStore(adapter, 'scout:test:feed-quarantine');
+  const result = await quarantine.preserveRaw('{second-feed-corruption');
+  assert.equal(result.ok, false);
+  assert.equal(values.get('scout:test:feed-quarantine'), '{first-feed-corruption');
 });
