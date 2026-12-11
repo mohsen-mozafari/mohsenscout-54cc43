@@ -367,20 +367,18 @@ function snapshotsFromRows(
     });
   }
   const snapshots = Object.fromEntries(snapshotMap);
-  if (corruptSources.length > 0) {
-    for (const item of corruptSources) {
-      recordDiagnostic(
-        'storage',
-        `Malformed cached feed payload for ${item.source} (${desk})`,
-        item.corruptRows
-          ? `Skipped ${item.corruptRows} corrupt story row(s); preserved valid sources.`
-          : 'Preserved recoverable copy in quarantine.',
+  for (const item of corruptSources) {
+    recordDiagnostic(
+      'storage',
+      `Malformed cached feed payload for ${item.source} (${desk})`,
+      item.corruptRows
+        ? `Skipped ${item.corruptRows} corrupt story row(s); preserved valid sources.`
+        : 'Preserved recoverable copy in quarantine.',
+    );
+    if (item.rawPayload) {
+      void setMetaValue(`quarantine:feed:${desk}:${item.source}`, item.rawPayload).catch(
+        () => undefined,
       );
-      if (item.rawPayload) {
-        void setMetaValue(`quarantine:feed:${desk}:${item.source}`, item.rawPayload).catch(
-          () => undefined,
-        );
-      }
     }
   }
   return { snapshots, updated: latestUpdated, corruptSources };

@@ -3,6 +3,9 @@
   "version": "1.0.7",
   "main": "expo-router/entry",
   "scripts": {
+    "dev": "expo start --web --port 3000",
+    "build": "expo export -p web",
+    "start": "expo serve --port 3000",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "expo-check": "expo install --check --npm",
@@ -97,7 +100,6 @@
   "engines": {
     "node": ">=20.19.4"
   },
-  "packageManager": "npm@10.9.0",
   "expo": {
     "install": {
       "exclude": [

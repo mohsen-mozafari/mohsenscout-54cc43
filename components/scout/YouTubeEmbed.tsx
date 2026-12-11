@@ -856,7 +856,10 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     }
   }, []);
 
+  const lastResetVideoIdRef = useRef<string | null>(videoId);
   useEffect(() => {
+    if (lastResetVideoIdRef.current === videoId) return;
+    lastResetVideoIdRef.current = videoId;
     bridgeReadyRef.current = false;
     pendingSeekRef.current = null;
     pendingCommandsRef.current = [];
@@ -880,24 +883,26 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     onRequestFullscreenToggle,
     onUserActivity,
   });
-  callbacksRef.current = {
-    onLoadStart,
-    onLoadEnd,
-    onReady,
-    onError,
-    onSignInRequired,
-    onTimeUpdate,
-    onDurationChange,
-    onPlaybackChange,
-    onEnded,
-    onCaptionsChange,
-    onCaptionsUnavailable,
-    onSpeedChange,
-    onQualitiesChange,
-    onVideoDimensions,
-    onRequestFullscreenToggle,
-    onUserActivity,
-  };
+  useEffect(() => {
+    callbacksRef.current = {
+      onLoadStart,
+      onLoadEnd,
+      onReady,
+      onError,
+      onSignInRequired,
+      onTimeUpdate,
+      onDurationChange,
+      onPlaybackChange,
+      onEnded,
+      onCaptionsChange,
+      onCaptionsUnavailable,
+      onSpeedChange,
+      onQualitiesChange,
+      onVideoDimensions,
+      onRequestFullscreenToggle,
+      onUserActivity,
+    };
+  });
 
   useEffect(() => {
     if (!seekRequest) return;
@@ -954,7 +959,10 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
 
   const mountedRef = useRef(true);
   const activeVideoIdRef = useRef(videoId);
-  activeVideoIdRef.current = videoId;
+
+  useEffect(() => {
+    activeVideoIdRef.current = videoId;
+  }, [videoId]);
 
   useEffect(() => {
     mountedRef.current = true;

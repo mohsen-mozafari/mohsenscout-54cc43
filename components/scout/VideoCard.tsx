@@ -165,7 +165,10 @@ export const VideoCard = memo(function VideoCard({
 
   const mountedRef = useRef(true);
   const activeVideoIdRef = useRef(video.id);
-  activeVideoIdRef.current = video.id;
+
+  useEffect(() => {
+    activeVideoIdRef.current = video.id;
+  }, [video.id]);
 
   useEffect(() => {
     mountedRef.current = true;
