@@ -65,6 +65,12 @@ jobs:
       - name: Install locked JavaScript dependencies
         run: npm ci
 
+      - name: Export production web application
+        run: npx expo export -p web
+
+      - name: Generate the production PWA service worker
+        run: npx workbox generateSW workbox-config.js
+
       - name: Type-check and lint source
         run: npm run lint
 
