@@ -68,7 +68,7 @@ export function isAllowedYouTubeAuthOrigin(rawOrigin: string): boolean {
   if (!rawOrigin || typeof rawOrigin !== 'string') return false;
   try {
     const parsed = new URL(rawOrigin);
-    if (parsed.protocol !== 'https:') return false;
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) return false;
     if (!ALLOWED_YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase())) return false;
     return parsed.origin === rawOrigin;
   } catch {
