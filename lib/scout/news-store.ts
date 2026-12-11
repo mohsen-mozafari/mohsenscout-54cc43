@@ -1064,7 +1064,6 @@ type SavedStore = {
 };
 
 const SAVED_MIGRATION_META_KEY = 'migrated:saved_stories';
-const SAVED_CORRUPT_PRESERVATION_KEY = `${SAVED_KEY}:corrupt_backup`;
 let savedLoadJob: Promise<void> | undefined;
 let savedMutationQueue: Promise<unknown> = Promise.resolve();
 
