@@ -145,7 +145,7 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
     if (
       host === '::' ||
       host === '::1' ||
-      host.startsWith('fe80:') ||
+      /^fe[89ab][0-9a-f]:/.test(host) ||
       host.startsWith('fc') ||
       host.startsWith('fd')
     ) {
@@ -280,7 +280,7 @@ const JUNK_IMAGE_RE =
   /(?:s\.w\.org\/images\/core\/emoji|feeds\.feedburner\.com\/~|doubleclick\.net|gravatar\.com\/avatar|\/(?:1x1|pixel|spacer|blank|transparent)\.(?:gif|png)|\.svg(?:[?#]|$))/i;
 
 function isUsableImageUrl(uri: string): boolean {
-  return !JUNK_IMAGE_RE.test(uri);
+  return isPublicHttpUrl(uri) && !JUNK_IMAGE_RE.test(uri);
 }
 
 function storyImages(item: Node, base: string, html: string) {
@@ -469,8 +469,9 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     const categories = [
       ...array(entry.tags),
       ...array(entry.categories),
+      ...array(entry.category),
     ]
-      .map((c) => str(c) || str(node(c).name) || str(node(c).term))
+      .map((c) => str(c) || str(node(c).name) || str(node(c).term) || str(node(c).label))
       .join(' ');
     if (
       !url ||

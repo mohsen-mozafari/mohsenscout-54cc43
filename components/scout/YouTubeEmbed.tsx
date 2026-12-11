@@ -1014,13 +1014,6 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
           callbacksRef.current.onLoadStart?.();
         }
       }}
-      onLoadProgress={(event) => {
-        if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
-        if (event.nativeEvent.progress >= 0.85) {
-          loadedKeyRef.current = videoId;
-          callbacksRef.current.onReady?.();
-        }
-      }}
       onLoad={() => {
         if (!mountedRef.current || activeVideoIdRef.current !== videoId) return;
         loadedKeyRef.current = videoId;

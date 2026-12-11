@@ -278,6 +278,7 @@ type RawSourceRow = {
 };
 
 type RawStoryRow = {
+  rowid: number;
   source: string;
   payload_json: string;
 };
@@ -298,7 +299,7 @@ export async function readDeskSnapshotsStrict(
           [desk],
         );
         stories = await db.getAllAsync<RawStoryRow>(
-          'SELECT source, payload_json FROM feed_stories WHERE desk = ? ORDER BY source ASC, sort_order ASC',
+          'SELECT rowid, source, payload_json FROM feed_stories WHERE desk = ? ORDER BY source ASC, sort_order ASC',
           [desk],
         );
       });
@@ -307,7 +308,7 @@ export async function readDeskSnapshotsStrict(
 
     const bySource = new Map<string, string[]>();
     const corruptBySource = new Map<string, number>();
-    const corruptRows: { source: string; payload: string }[] = [];
+    const corruptRows: { rowid: number; source: string; payload: string }[] = [];
     for (const row of storyRows) {
       // Validate each story row individually so one corrupt row never invalidates the whole source.
       try {
@@ -317,7 +318,7 @@ export async function readDeskSnapshotsStrict(
         else bySource.set(row.source, [row.payload_json]);
       } catch {
         corruptBySource.set(row.source, (corruptBySource.get(row.source) ?? 0) + 1);
-        corruptRows.push({ source: row.source, payload: row.payload_json });
+        corruptRows.push({ rowid: row.rowid, source: row.source, payload: row.payload_json });
       }
     }
 
@@ -331,6 +332,7 @@ export async function readDeskSnapshotsStrict(
               `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
                VALUES (?, ?, ?, ?, ?)`,
             );
+            const delStmt = await db.prepareAsync('DELETE FROM feed_stories WHERE rowid = ?');
             try {
               for (const item of corruptRows) {
                 await qStmt.executeAsync([
@@ -340,9 +342,11 @@ export async function readDeskSnapshotsStrict(
                   item.payload,
                   now,
                 ]);
+                await delStmt.executeAsync([item.rowid]);
               }
             } finally {
               await qStmt.finalizeAsync();
+              await delStmt.finalizeAsync();
             }
           });
         });

@@ -131,6 +131,66 @@ function plainText(html) {
     .trim();
 }
 
+function isPrivateOrLocalHostname(hostname) {
+  const host = String(hostname || '').replace(/^\\[|\\]$/g, '').toLowerCase();
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4Match = host.match(/^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (host.includes(':')) {
+    if (
+      host === '::' ||
+      host === '::1' ||
+      /^fe[89ab][0-9a-f]:/.test(host) ||
+      host.startsWith('fc') ||
+      host.startsWith('fd')
+    ) {
+      return true;
+    }
+    if (host.startsWith('::ffff:')) {
+      const mapped = host.slice(7);
+      if (/^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(mapped)) {
+        return isPrivateOrLocalHostname(mapped);
+      }
+      const hexPair = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hexPair) {
+        const hi = parseInt(hexPair[1], 16);
+        const lo = parseInt(hexPair[2], 16);
+        const dotted = ((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff);
+        return isPrivateOrLocalHostname(dotted);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
+function isPublicHttpUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return !isPrivateOrLocalHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function httpUrl(value, base, clean) {
   if (!value || !String(value).trim()) return undefined;
   try {
@@ -321,7 +381,7 @@ async function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     const add = (img, prio, w, h) => {
       if ((w && w <= 2) || (h && h <= 2)) return;
       const uri = httpUrl(decodeBasicEntities(img), url, false);
-      if (!uri || JUNK_IMG_RE.test(uri)) return;
+      if (!uri || !isPublicHttpUrl(uri) || JUNK_IMG_RE.test(uri)) return;
       const res = w && h ? Math.sqrt(w * h) : (w || h || 0) * 0.8;
       const score = (res || prio) + prio / 1000;
       if (score > (cands.get(uri) || 0)) cands.set(uri, score);
@@ -474,7 +534,7 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     const add = (img, prio, w, h) => {
       if ((w && w <= 2) || (h && h <= 2)) return;
       const uri = httpUrl(decodeBasicEntities(img), url, false);
-      if (!uri || JUNK_IMG_RE.test(uri)) return;
+      if (!uri || !isPublicHttpUrl(uri) || JUNK_IMG_RE.test(uri)) return;
       const res = w && h ? Math.sqrt(w * h) : (w || h || 0) * 0.8;
       const score = (res || prio) + prio / 1000;
       if (score > (cands.get(uri) || 0)) cands.set(uri, score);
@@ -490,6 +550,17 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
       if (!u) continue;
       if (!type && /\\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)/i.test(u)) continue;
       add(u, 600, Number(attrs.width) || 0, Number(attrs.height) || 0);
+    }
+    const itemImgRe = /<(image|featuredImage|og:image)\\b((?:[^>"']|"[^"]*"|'[^']*')*)(?:\\/>|>([\\s\\S]*?)<\\/\\1>)/gi;
+    let im;
+    while ((im = itemImgRe.exec(block))) {
+      const attrs = parseAttrs(im[2] || '');
+      const inner = im[3] || '';
+      const nestedUrl = firstTagText(inner, ['url']);
+      const w = Number(attrs.width || firstTagText(inner, ['width'])) || 0;
+      const h = Number(attrs.height || firstTagText(inner, ['height'])) || 0;
+      const u = nestedUrl || attrs.url || attrs.href || plainText(decodeBasicEntities(inner));
+      if (u) add(u, 520, w, h);
     }
     extractImagesFromHtml(bodyHtml + '\\n' + sumHtml, url, add);
     const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);

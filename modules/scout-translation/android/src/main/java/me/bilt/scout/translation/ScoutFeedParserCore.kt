@@ -706,8 +706,9 @@ class ScoutFeedParserCore(
 
       if (source.relevance) {
         val cats = buildString {
-          appendJsonTags(entry.optJSONArray("tags"), this)
-          appendJsonTags(entry.optJSONArray("categories"), this)
+          appendJsonTagField(entry.opt("tags"), this)
+          appendJsonTagField(entry.opt("categories"), this)
+          appendJsonTagField(entry.opt("category"), this)
         }
         if (!YOUTUBE_RELEVANCE_RE.containsMatchIn("$title $summary $body $cats")) continue
       }
@@ -1099,7 +1100,70 @@ class ScoutFeedParserCore(
     }
   }
 
-  private fun isUsableImageUrl(uri: String): Boolean = !JUNK_IMAGE_RE.containsMatchIn(uri)
+  private fun isPrivateOrLocalHostname(hostname: String): Boolean {
+    val host = hostname.removePrefix("[").removeSuffix("]").lowercase(Locale.US)
+    if (host.isEmpty()) return true
+    if (
+      host == "localhost" ||
+      host.endsWith(".localhost") ||
+      host.endsWith(".local") ||
+      host.endsWith(".internal")
+    ) {
+      return true
+    }
+    val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(host)
+    if (ipv4 != null) {
+      val a = ipv4.groupValues[1].toIntOrNull() ?: return true
+      val b = ipv4.groupValues[2].toIntOrNull() ?: return true
+      if (a == 0 || a == 10 || a == 127) return true
+      if (a == 169 && b == 254) return true
+      if (a == 172 && b in 16..31) return true
+      if (a == 192 && b == 168) return true
+      if (a == 100 && b in 64..127) return true
+      return false
+    }
+    if (host.contains(':')) {
+      if (
+        host == "::" ||
+        host == "::1" ||
+        Regex("^fe[89ab][0-9a-f]:").containsMatchIn(host) ||
+        host.startsWith("fc") ||
+        host.startsWith("fd")
+      ) {
+        return true
+      }
+      if (host.startsWith("::ffff:")) {
+        val mapped = host.substring(7)
+        if (Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(mapped)) {
+          return isPrivateOrLocalHostname(mapped)
+        }
+        val hexPair = Regex("^([0-9a-f]{1,4}):([0-9a-f]{1,4})$").matchEntire(mapped)
+        if (hexPair != null) {
+          val hi = hexPair.groupValues[1].toIntOrNull(16) ?: return true
+          val lo = hexPair.groupValues[2].toIntOrNull(16) ?: return true
+          val dotted = "${(hi ushr 8) and 0xff}.${hi and 0xff}.${(lo ushr 8) and 0xff}.${lo and 0xff}"
+          return isPrivateOrLocalHostname(dotted)
+        }
+        return true
+      }
+    }
+    return false
+  }
+
+  private fun isPublicHttpUrl(uri: String): Boolean {
+    return try {
+      val parsed = URI(uri)
+      val scheme = parsed.scheme?.lowercase(Locale.US) ?: return false
+      if (scheme != "http" && scheme != "https") return false
+      val host = parsed.host ?: return false
+      !isPrivateOrLocalHostname(host)
+    } catch (_: Exception) {
+      false
+    }
+  }
+
+  private fun isUsableImageUrl(uri: String): Boolean =
+    isPublicHttpUrl(uri) && !JUNK_IMAGE_RE.containsMatchIn(uri)
 
   private fun httpUrl(value: String, base: String?, clean: Boolean): String? {
     val trimmed = value.trim()
@@ -1271,13 +1335,19 @@ class ScoutFeedParserCore(
     }
   }
 
-  private fun appendJsonTags(arr: JSONArray?, sb: StringBuilder) {
-    if (arr == null) return
-    for (i in 0 until arr.length()) {
-      val v = arr.opt(i)
-      when (v) {
-        is String -> sb.append(' ').append(v)
-        is JSONObject -> sb.append(' ').append(v.optString("name", v.optString("term", "")))
+  private fun appendJsonTagField(raw: Any?, sb: StringBuilder) {
+    when (raw) {
+      is JSONArray -> {
+        for (i in 0 until raw.length()) {
+          appendJsonTagField(raw.opt(i), sb)
+        }
+      }
+      is String -> if (raw.isNotBlank()) sb.append(' ').append(raw)
+      is JSONObject -> {
+        val term = raw.optString("name", "")
+          .ifEmpty { raw.optString("term", "") }
+          .ifEmpty { raw.optString("label", "") }
+        if (term.isNotBlank()) sb.append(' ').append(term)
       }
     }
   }

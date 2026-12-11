@@ -323,7 +323,7 @@ function snapshotsFromRows(
   updated?: number;
   corruptSources: { source: string; rawPayload?: string; corruptRows?: number }[];
 } {
-  const snapshots: Record<string, Snapshot> = {};
+  const snapshotMap = new Map<string, Snapshot>();
   let latestUpdated: number | undefined;
   const corruptSources: { source: string; rawPayload?: string; corruptRows?: number }[] = [];
   for (const row of rows) {
@@ -352,7 +352,7 @@ function snapshotsFromRows(
     }
     const outcome = isFeedOutcomeKind(row.outcome) ? row.outcome : undefined;
     const healthStatus = isSourceHealthStatus(row.healthStatus) ? row.healthStatus : undefined;
-    snapshots[row.source] = {
+    snapshotMap.set(row.source, {
       stories,
       updated: row.updated ?? undefined,
       lastAttempt: row.lastAttempt ?? undefined,
@@ -364,8 +364,9 @@ function snapshotsFromRows(
       entriesParsed: row.entriesParsed ?? undefined,
       relevantCount: row.relevantCount ?? undefined,
       healthStatus,
-    };
+    });
   }
+  const snapshots = Object.fromEntries(snapshotMap);
   if (corruptSources.length > 0) {
     for (const item of corruptSources) {
       recordDiagnostic(

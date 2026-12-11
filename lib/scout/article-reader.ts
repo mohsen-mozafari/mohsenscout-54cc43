@@ -8,6 +8,7 @@ import {
   type FullArticle,
 } from './article-reader-core';
 import { readCachedArticle, writeCachedArticle } from './db';
+import { isPublicHttpUrl } from './feed';
 import { HttpError, request, TimeoutError } from './network';
 
 export {
@@ -36,6 +37,9 @@ const defaultReader = createArticleReader({
       return await request(
         safeUrl,
         async (res, requestSignal) => {
+          if (res.url && !isPublicHttpUrl(res.url)) {
+            throw new Error('Article redirected to a non-public address.');
+          }
           if (!res.ok) throw new HttpError(res.status);
           return readBoundedResponseText(res, MAX_ARTICLE_HTML_BYTES, requestSignal);
         },
@@ -62,7 +66,8 @@ const defaultReader = createArticleReader({
         error instanceof Error &&
         (error.message.includes('content type') ||
           error.message.includes('size limit') ||
-          error.message.includes('too large'))
+          error.message.includes('too large') ||
+          error.message.includes('non-public address'))
       ) {
         throw error;
       }
