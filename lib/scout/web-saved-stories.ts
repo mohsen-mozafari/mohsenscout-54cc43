@@ -27,7 +27,7 @@ function quarantineRecordKey(existing: Set<string>): string {
 export type KeyValueStorageAdapter = {
   getItem: (key: string) => Promise<string | null>;
   setItem: (key: string, value: string) => Promise<void>;
-  getAllKeys?: () => Promise<string[]>;
+  getAllKeys?: () => Promise<readonly string[]>;
 };
 
 export function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
