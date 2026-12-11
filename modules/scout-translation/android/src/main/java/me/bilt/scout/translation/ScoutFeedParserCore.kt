@@ -99,10 +99,19 @@ class ScoutFeedParserCore(
       "amp" to "&", "lt" to "<", "gt" to ">", "quot" to "\"", "apos" to "'",
       "nbsp" to " ", "ndash" to "\u2013", "mdash" to "\u2014", "hellip" to "\u2026",
       "lsquo" to "\u2018", "rsquo" to "\u2019", "ldquo" to "\u201C", "rdquo" to "\u201D",
+      "sbquo" to "\u201A", "bdquo" to "\u201E", "minus" to "\u2212",
       "copy" to "\u00A9", "reg" to "\u00AE", "trade" to "\u2122", "deg" to "\u00B0",
       "middot" to "\u00B7", "bull" to "\u2022", "laquo" to "\u00AB", "raquo" to "\u00BB",
       "times" to "\u00D7", "divide" to "\u00F7", "plusmn" to "\u00B1", "euro" to "\u20AC",
       "pound" to "\u00A3", "yen" to "\u00A5", "cent" to "\u00A2", "sect" to "\u00A7",
+      "para" to "\u00B6", "frac12" to "\u00BD", "frac14" to "\u00BC", "frac34" to "\u00BE",
+      "eacute" to "\u00E9", "egrave" to "\u00E8", "ecirc" to "\u00EA", "euml" to "\u00EB",
+      "aacute" to "\u00E1", "agrave" to "\u00E0", "acirc" to "\u00E2", "atilde" to "\u00E3", "auml" to "\u00E4", "aring" to "\u00E5", "aelig" to "\u00E6",
+      "iacute" to "\u00ED", "igrave" to "\u00EC", "icirc" to "\u00EE", "iuml" to "\u00EF",
+      "oacute" to "\u00F3", "ograve" to "\u00F2", "ocirc" to "\u00F4", "otilde" to "\u00F5", "ouml" to "\u00F6", "oslash" to "\u00F8",
+      "uacute" to "\u00FA", "ugrave" to "\u00F9", "ucirc" to "\u00FB", "uuml" to "\u00FC",
+      "ntilde" to "\u00F1", "ccedil" to "\u00E7", "szlig" to "\u00DF", "yacute" to "\u00FD", "yuml" to "\u00FF",
+      "ensp" to " ", "emsp" to " ", "thinsp" to " ",
     )
   }
 

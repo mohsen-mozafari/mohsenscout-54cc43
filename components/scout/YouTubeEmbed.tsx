@@ -42,6 +42,9 @@ export type YouTubeEmbedProps = {
   onUserActivity?: () => void;
 };
 
+const INITIAL_AUTOPLAY_TRUE_JS = 'window.__scoutInitialAutoplay = true; true;';
+const INITIAL_AUTOPLAY_FALSE_JS = 'window.__scoutInitialAutoplay = false; true;';
+
 /**
  * Dedicated Cinema-mode YouTube engine for m.youtube.com/watch.
  *
@@ -971,10 +974,9 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     [videoId, startSec],
   );
 
-  const injectedBeforeLoad = useMemo(
-    () => `window.__scoutInitialAutoplay = ${initialAutoplay ? 'true' : 'false'}; true;`,
-    [initialAutoplay],
-  );
+  const injectedBeforeLoad = initialAutoplay
+    ? INITIAL_AUTOPLAY_TRUE_JS
+    : INITIAL_AUTOPLAY_FALSE_JS;
 
   return (
     <WebView

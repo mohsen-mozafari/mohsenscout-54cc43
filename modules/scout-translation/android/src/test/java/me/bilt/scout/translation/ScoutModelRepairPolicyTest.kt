@@ -163,13 +163,9 @@ class ScoutModelRepairPolicyTest {
 
   @Test
   fun downloadFailureAfterConfirmedCorruptModelDoesNotReportReady() {
-    var deleted = false
-    var installed = true
-    var downloadSucceeded = false
-
     val decision = ScoutModelRepairPolicy.decideRepair(
       playServicesAvailable = true,
-      modelInstalled = installed,
+      modelInstalled = true,
       explicitRepair = true,
       hasInternet = true,
       verification = ScoutModelRepairPolicy.VerificationOutcome.CORRUPT_MODEL,
@@ -177,14 +173,18 @@ class ScoutModelRepairPolicyTest {
     )
     assertEquals(ScoutModelRepairPolicy.RepairAction.DeleteAndRedownload, decision)
 
-    // Simulate delete followed by a failed re-download.
-    deleted = true
-    installed = false
-    downloadSucceeded = false
-
-    assertTrue(deleted)
-    assertFalse(installed)
-    assertFalse(downloadSucceeded)
+    // After deleting the corrupt model, if the subsequent re-download fails (modelInstalled = false),
+    // a follow-up check must NOT report AlreadyHealthy.
+    val postFailureDecision = ScoutModelRepairPolicy.decideRepair(
+      playServicesAvailable = true,
+      modelInstalled = false,
+      explicitRepair = false,
+      hasInternet = true,
+      verification = null,
+      verificationMlKitCode = null,
+    )
+    assertEquals(ScoutModelRepairPolicy.RepairAction.FreshDownload, postFailureDecision)
+    assertNotEquals(ScoutModelRepairPolicy.RepairAction.AlreadyHealthy, postFailureDecision)
   }
 
   @Test

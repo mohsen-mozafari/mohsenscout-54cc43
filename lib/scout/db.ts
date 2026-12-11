@@ -374,18 +374,18 @@ export async function pruneCachedArticles(
           fetchedAt = 0;
         }
       }
-      return { key, storyId, fetchedAt, size: raw ? utf16ByteSize(raw) : 0 };
+      return { key, storyId, fetchedAt, size: raw ? utf16ByteSize(raw) : 0, raw: raw ?? null };
     });
 
     parsed.sort((a, b) => b.fetchedAt - a.fetchedAt);
-    const toRemove: { key: string; fetchedAt: number; size: number }[] = [];
+    const toRemove: { key: string; fetchedAt: number; size: number; raw: string | null }[] = [];
     let unprotectedSeen = 0;
 
     for (const item of parsed) {
       if (protectedIds.has(item.storyId)) continue;
       const expired = item.fetchedAt > 0 && now - item.fetchedAt > options.maxAgeMs;
       if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
-        toRemove.push({ key: item.key, fetchedAt: item.fetchedAt, size: item.size });
+        toRemove.push({ key: item.key, fetchedAt: item.fetchedAt, size: item.size, raw: item.raw });
       } else {
         unprotectedSeen += 1;
       }
@@ -406,8 +406,13 @@ export async function pruneCachedArticles(
         } catch {
           currentFetchedAt = 0;
         }
-        // Skip removal if a concurrent write refreshed this entry after candidate selection.
-        if (currentFetchedAt > candidate.fetchedAt) return;
+        // Skip removal if a concurrent write refreshed this entry after candidate selection (even within the same ms).
+        if (
+          currentFetchedAt > candidate.fetchedAt ||
+          (candidate.raw !== null && currentRaw !== candidate.raw)
+        ) {
+          return;
+        }
         await AsyncStorage.removeItem(candidate.key);
         removedCount += 1;
         freedBytes += candidate.size;
@@ -502,17 +507,17 @@ export async function pruneCachedTranslations(
           updatedAt = 0;
         }
       }
-      return { key, itemId, updatedAt, size: raw ? utf16ByteSize(raw) : 0 };
+      return { key, itemId, updatedAt, size: raw ? utf16ByteSize(raw) : 0, raw: raw ?? null };
     });
 
     parsed.sort((a, b) => b.updatedAt - a.updatedAt);
-    const toRemove: { key: string; updatedAt: number; size: number }[] = [];
+    const toRemove: { key: string; updatedAt: number; size: number; raw: string | null }[] = [];
     let unprotectedSeen = 0;
 
     for (const item of parsed) {
       if (protectedIds.has(item.itemId)) continue;
       if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
-        toRemove.push({ key: item.key, updatedAt: item.updatedAt, size: item.size });
+        toRemove.push({ key: item.key, updatedAt: item.updatedAt, size: item.size, raw: item.raw });
       } else {
         unprotectedSeen += 1;
       }
@@ -533,8 +538,13 @@ export async function pruneCachedTranslations(
         } catch {
           currentUpdatedAt = 0;
         }
-        // Skip removal if a concurrent write refreshed this entry after candidate selection.
-        if (currentUpdatedAt > candidate.updatedAt) return;
+        // Skip removal if a concurrent write refreshed this entry after candidate selection (even within the same ms).
+        if (
+          currentUpdatedAt > candidate.updatedAt ||
+          (candidate.raw !== null && currentRaw !== candidate.raw)
+        ) {
+          return;
+        }
         await AsyncStorage.removeItem(candidate.key);
         removedCount += 1;
         freedBytes += candidate.size;

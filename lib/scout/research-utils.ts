@@ -453,10 +453,15 @@ export function protectGlossaryTerms(
   if (!active.length) return { parts, tokens: [] };
 
   const tokens: { token: string; target: string }[] = [];
+  const wordCharStart = /^[\p{L}\p{N}_]/u;
+  const wordCharEnd = /[\p{L}\p{N}_]$/u;
   const nextParts = parts.map((text) => {
     let current = text;
     for (const entry of active) {
-      const pattern = new RegExp(`\\b${escapeRegExp(entry.source.trim())}\\b`, 'gi');
+      const source = entry.source.trim();
+      const leftBound = wordCharStart.test(source) ? '(?<![\\p{L}\\p{N}_])' : '';
+      const rightBound = wordCharEnd.test(source) ? '(?![\\p{L}\\p{N}_])' : '';
+      const pattern = new RegExp(`${leftBound}${escapeRegExp(source)}${rightBound}`, 'giu');
       if (pattern.test(current)) {
         const index = tokens.length;
         const token = `XGLOSS${index}X`;

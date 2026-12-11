@@ -11,37 +11,39 @@ export function useAsyncStorage<T>(
   key: string,
   initialValue?: T,
 ): [T | null, (value: T | null) => Promise<void>, () => Promise<void>, boolean] {
-  const [storedValue, setStoredValue] = useState<T | null>(initialValue ?? null);
-  const [isLoading, setIsLoading] = useState(true);
+  const [state, setState] = useState<{ key: string; value: T | null; isLoading: boolean }>({
+    key,
+    value: initialValue ?? null,
+    isLoading: true,
+  });
 
   // Load initial value from storage
   useEffect(() => {
+    let cancelled = false;
     const loadStoredValue = async () => {
       try {
         const item = await AsyncStorage.getItem(key);
-        if (item !== null) {
-          setStoredValue(JSON.parse(item));
-        } else if (initialValue !== undefined) {
-          setStoredValue(initialValue);
-        }
+        if (cancelled) return;
+        const nextValue = item !== null ? (JSON.parse(item) as T) : (initialValue ?? null);
+        setState({ key, value: nextValue, isLoading: false });
       } catch (error) {
+        if (cancelled) return;
         console.error(`Error loading ${key} from AsyncStorage:`, error);
-        if (initialValue !== undefined) {
-          setStoredValue(initialValue);
-        }
-      } finally {
-        setIsLoading(false);
+        setState({ key, value: initialValue ?? null, isLoading: false });
       }
     };
 
     void loadStoredValue();
+    return () => {
+      cancelled = true;
+    };
   }, [key, initialValue]);
 
   // Set value in storage
   const setValue = useCallback(
     async (value: T | null) => {
       try {
-        setStoredValue(value);
+        setState({ key, value, isLoading: false });
         if (value === null) {
           await AsyncStorage.removeItem(key);
         } else {
@@ -58,13 +60,17 @@ export function useAsyncStorage<T>(
   // Remove value from storage
   const removeValue = useCallback(async () => {
     try {
-      setStoredValue(null);
+      setState({ key, value: null, isLoading: false });
       await AsyncStorage.removeItem(key);
     } catch (error) {
       console.error(`Error removing ${key} from AsyncStorage:`, error);
       throw error;
     }
   }, [key]);
+
+  const isCurrentKey = state.key === key;
+  const storedValue = isCurrentKey ? state.value : (initialValue ?? null);
+  const isLoading = !isCurrentKey || state.isLoading;
 
   return [storedValue, setValue, removeValue, isLoading];
 }

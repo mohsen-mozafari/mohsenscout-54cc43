@@ -298,6 +298,19 @@ const TZ_OFFSETS: Readonly<Record<string, string>> = {
   AEDT: '+1100',
 };
 
+function isValidCalendarDate(yearStr: string, monthStr: string, dayStr: string): boolean {
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false;
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return (
+    check.getUTCFullYear() === year &&
+    check.getUTCMonth() + 1 === month &&
+    check.getUTCDate() === day
+  );
+}
+
 export function parseFeedDate(raw: string | number): number | null {
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw <= 0) return null;
@@ -315,6 +328,7 @@ export function parseFeedDate(raw: string | number): number | null {
   // Handle date-only ISO strings like "2026-12-03" or "2026/12/03"
   const dateOnly = cleaned.match(/^(\d{4})[-/](\d{2})[-/](\d{2})$/);
   if (dateOnly) {
+    if (!isValidCalendarDate(dateOnly[1], dateOnly[2], dateOnly[3])) return null;
     const parsed = Date.parse(`${dateOnly[1]}-${dateOnly[2]}-${dateOnly[3]}T00:00:00Z`);
     if (Number.isFinite(parsed)) return parsed;
   }
@@ -325,6 +339,7 @@ export function parseFeedDate(raw: string | number): number | null {
   );
   if (isoSpace) {
     const [, y, m, d, timePart, tz] = isoSpace;
+    if (!isValidCalendarDate(y, m, d)) return null;
     const rawTz = tz ? tz.toUpperCase() : 'Z';
     const normalizedTz = TZ_OFFSETS[rawTz] ?? rawTz;
     const parsed = Date.parse(`${y}-${m}-${d}T${timePart}${normalizedTz}`);

@@ -910,7 +910,25 @@ export const useResearch = create<ResearchStore>((set, get) => ({
 
         const sections = sectionsRes.data;
         if (Object.keys(sections).length > 0) {
-          const hydrated = hydrateResearchSections(sections);
+          const mergedSections: Partial<Record<ResearchSectionKey, string>> = { ...sections };
+          const missingSections = ALL_SECTIONS.filter((k) => mergedSections[k] === undefined);
+          if (missingSections.length > 0) {
+            const legacyJson = await AsyncStorage.getItem(STORAGE_KEY).catch(() => null);
+            if (legacyJson) {
+              try {
+                const legacyParsed = persistedSchema.safeParse(JSON.parse(legacyJson));
+                if (legacyParsed.success) {
+                  for (const key of missingSections) {
+                    mergedSections[key] = serializeSectionFromPersisted(legacyParsed.data, key);
+                  }
+                  migratedFromLegacy = true;
+                }
+              } catch {
+                // Legacy blob is malformed; keep the structured sections that succeeded.
+              }
+            }
+          }
+          const hydrated = hydrateResearchSections(mergedSections);
           parsed = hydrated.state;
           corruptSections = hydrated.corruptSections;
           if (corruptSections.length > 0) {

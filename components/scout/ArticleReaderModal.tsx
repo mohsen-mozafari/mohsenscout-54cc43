@@ -99,6 +99,7 @@ export function ArticleReaderModal({
   const articleAbortRef = useRef<AbortController | null>(null);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
 
   const isLoadingArticle = loading || (visible && loadedStoryId !== story.id);
 
@@ -122,7 +123,9 @@ export function ArticleReaderModal({
   }, [paragraphs]);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
     };
@@ -308,11 +311,14 @@ export function ArticleReaderModal({
       .join('\n\n');
     try {
       await Clipboard.setStringAsync(content);
+      if (!mountedRef.current) return;
       setCopied(true);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = setTimeout(() => setCopied(false), 1800);
+      copiedTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false);
+      }, 1800);
     } catch {
-      setError('Could not copy article to clipboard.');
+      if (mountedRef.current) setError('Could not copy article to clipboard.');
     }
   };
 

@@ -65,6 +65,31 @@ const NAMED_ENTITIES = {
   uuml: '\u00fc',
   ouml: '\u00f6',
   auml: '\u00e4',
+  euml: '\u00eb',
+  iuml: '\u00ef',
+  iacute: '\u00ed',
+  igrave: '\u00ec',
+  icirc: '\u00ee',
+  ecirc: '\u00ea',
+  acirc: '\u00e2',
+  ocirc: '\u00f4',
+  ucirc: '\u00fb',
+  ugrave: '\u00f9',
+  ograve: '\u00f2',
+  atilde: '\u00e3',
+  otilde: '\u00f5',
+  aring: '\u00e5',
+  aelig: '\u00e6',
+  oslash: '\u00f8',
+  szlig: '\u00df',
+  yuml: '\u00ff',
+  yacute: '\u00fd',
+  sect: '\u00a7',
+  para: '\u00b6',
+  divide: '\u00f7',
+  ensp: ' ',
+  emsp: ' ',
+  thinsp: ' ',
 };
 
 function decodeBasicEntities(s) {
@@ -124,6 +149,15 @@ function httpUrl(value, base, clean) {
   }
 }
 
+function isValidCalendarDate(yStr, mStr, dStr) {
+  const y = Number(yStr);
+  const m = Number(mStr);
+  const d = Number(dStr);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const check = new Date(Date.UTC(y, m - 1, d));
+  return check.getUTCFullYear() === y && check.getUTCMonth() + 1 === m && check.getUTCDate() === d;
+}
+
 function parseDateMs(raw) {
   if (typeof raw === 'number') {
     if (!Number.isFinite(raw) || raw <= 0) return null;
@@ -134,6 +168,10 @@ function parseDateMs(raw) {
   if (/^\\d{10,13}$/.test(s)) {
     const n = Number(s);
     return s.length <= 10 ? n * 1000 : n;
+  }
+  const isoPrefix = s.match(/^(\\d{4})[-/](\\d{2})[-/](\\d{2})(?:$|[ T])/);
+  if (isoPrefix && !isValidCalendarDate(isoPrefix[1], isoPrefix[2], isoPrefix[3])) {
+    return null;
   }
   const d = Date.parse(s);
   return Number.isFinite(d) ? d : null;
@@ -272,7 +310,7 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     const titleRaw = (e.title && typeof e.title === 'object' ? e.title.rendered : e.title) || e.headline || '';
     const title = plainText(decodeBasicEntities(String(titleRaw)));
     if (!url || !title) continue;
-    const sumRaw = (e.summary && typeof e.summary === 'object' ? e.summary.rendered : e.summary) || e.description || e.excerpt || '';
+    const sumRaw = (e.summary && typeof e.summary === 'object' ? e.summary.rendered : e.summary) || e.description || e.excerpt || e.subtitle || '';
     const bodyRaw = e.content_html || e.content_text || (e.content && typeof e.content === 'object' ? e.content.rendered : e.content) || e.body || '';
     const summary = plainText(decodeBasicEntities(String(sumRaw)));
     const body = plainText(decodeBasicEntities(String(bodyRaw)));
@@ -327,6 +365,9 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
         break;
       }
     }
+    const firstAuthor = Array.isArray(e.authors) && e.authors[0] && typeof e.authors[0] === 'object' ? e.authors[0].name : (Array.isArray(e.authors) && typeof e.authors[0] === 'string' ? e.authors[0] : '');
+    const authorName = (e.author && typeof e.author === 'object' ? e.author.name : e.author) || firstAuthor || '';
+    const credit = plainText(decodeBasicEntities(String(e.credit || authorName || ''))) || undefined;
     stories.push({
       id: url,
       title,
@@ -335,6 +376,7 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
       date,
       image: ranked[0],
       imageAlternatives: ranked.length > 1 ? ranked.slice(1) : undefined,
+      credit,
       source: source.name,
       official: source.official,
       url,
@@ -364,14 +406,31 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     seen++;
     const block = m[2] || '';
     const title = plainText(decodeBasicEntities(firstTagText(block, ['title', 'atom:title', 'dc:title', 'media:title'])));
-    const hrefMatch =
+    const altHrefMatch =
       block.match(/<(?:atom:)?link\\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i) ||
-      block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["']/i) ||
-      block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["']/i);
-    const linkText = firstTagText(block, ['link', 'feedburner:origLink', 'guid', 'id']);
-    const ytId = firstTagText(block, ['yt:videoId']);
-    const rawUrl = (hrefMatch && hrefMatch[1]) || linkText || (ytId ? 'https://www.youtube.com/watch?v=' + ytId : '');
-    const url = httpUrl(decodeBasicEntities(rawUrl), source.site, true);
+      block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["']/i);
+    const anyHrefMatch = block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["']/i);
+    const ytId = firstTagText(block, ['yt:videoId', 'videoId']);
+    const ytWatch = ytId && /^[\\w-]{6,20}$/.test(ytId.trim()) ? 'https://www.youtube.com/watch?v=' + ytId.trim() : '';
+    const urlCandidates = [
+      altHrefMatch && altHrefMatch[1],
+      anyHrefMatch && anyHrefMatch[1],
+      firstTagText(block, ['link']),
+      firstTagText(block, ['feedburner:origLink', 'origLink']),
+      firstTagText(block, ['url']),
+      ytWatch,
+      firstTagText(block, ['guid']),
+      firstTagText(block, ['id']),
+    ];
+    let url;
+    for (const cand of urlCandidates) {
+      if (!cand) continue;
+      const cleaned = httpUrl(decodeBasicEntities(cand), source.site, true);
+      if (cleaned) {
+        url = cleaned;
+        break;
+      }
+    }
     if (!url || !title) continue;
     const sumHtml = decodeBasicEntities(firstTagText(block, ['description', 'summary', 'atom:summary', 'subtitle', 'dc:description', 'itunes:summary', 'media:description']));
     const bodyHtml = decodeBasicEntities(firstTagText(block, ['content:encoded', 'content', 'atom:content']));

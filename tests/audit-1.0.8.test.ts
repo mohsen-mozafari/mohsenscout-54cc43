@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
-import type { Story } from '../lib/scout/feed';
+import { parseFeedDate, type Story } from '../lib/scout/feed';
 import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
-import { restoreGlossaryTerms } from '../lib/scout/research-utils';
+import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
 import { defaultOptions, searchVideos, testKey, type QuotaBucketDelta } from '../lib/scout/youtube';
 
@@ -306,4 +306,57 @@ void test('1.0.8 — third-pass structural regressions: workingChanged, recovery
   assert.ok(dbWeb.includes('enqueueWrite(CRASH_LOGS_KEY, () => AsyncStorage.removeItem(CRASH_LOGS_KEY))'), 'clearCrashLogs must serialize with appendCrashLog');
   assert.ok(ytSearch.includes('options.count !== defaultOptions.count'), 'activeFilterCount must include results count changes');
   assert.ok(kotlinModule.includes('raw.length > ScoutFeedParserCore.MAX_RAW_LENGTH'), 'ScoutFeedParserModule must reject oversized feeds before queuing');
+});
+
+void test('1.0.8 — fourth-pass functional regressions: impossible calendar dates and Unicode glossary matching', () => {
+  // Impossible calendar dates must be rejected rather than silently rolling over.
+  assert.equal(parseFeedDate('2026-02-31'), null);
+  assert.equal(parseFeedDate('2026-04-31 12:00:00Z'), null);
+  assert.equal(parseFeedDate('2026-13-01'), null);
+  assert.ok(parseFeedDate('2024-02-29') !== null, 'valid leap day must still parse');
+  assert.equal(parseFeedDate('2025-02-29'), null, 'non-leap Feb 29 must be rejected');
+
+  // Non-Latin (Persian) and punctuation-bounded glossary terms must match and restore cleanly.
+  const protectedRes = protectGlossaryTerms(
+    ['پرتاب موشک فضایی با C++ انجام شد و James Webb در مدار است.'],
+    [
+      { id: 'g1', source: 'موشک فضایی', target: 'فضاپیما' },
+      { id: 'g2', source: 'C++', target: 'سی‌پلاس‌پلاس' },
+      { id: 'g3', source: 'James Webb', target: 'جیمز وب' },
+    ],
+  );
+  assert.equal(protectedRes.tokens.length, 3);
+  const restored = restoreGlossaryTerms(protectedRes.parts, protectedRes.tokens);
+  assert.deepEqual(restored, ['پرتاب فضاپیما با سی‌پلاس‌پلاس انجام شد و جیمز وب در مدار است.']);
+});
+
+void test('1.0.8 — fourth-pass structural regressions: partial legacy backfill, same-ms prune guard, ArticleReaderModal unmount guard, Worker URL fallback, duplicate test removal', async () => {
+  const [researchStore, dbWeb, articleModal, feedWorker, scoutTest] = await Promise.all([
+    readFile(new URL('../lib/scout/research-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
+    readFile(new URL('./scout.test.ts', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    researchStore.includes('const missingSections = ALL_SECTIONS.filter'),
+    'research-store must backfill missing sections from preserved legacy blob',
+  );
+  assert.ok(
+    dbWeb.includes('candidate.raw !== null && currentRaw !== candidate.raw'),
+    'web db pruning must guard against same-millisecond concurrent refresh',
+  );
+  assert.ok(
+    articleModal.includes('if (!mountedRef.current) return;'),
+    'ArticleReaderModal must guard async clipboard completion against unmount',
+  );
+  assert.ok(
+    feedWorker.includes('const urlCandidates = ['),
+    'Web Worker XML parser must iterate URL candidates before dropping an item',
+  );
+  assert.ok(
+    !scoutTest.includes("import './residual-1.0.4.test'"),
+    'tests/scout.test.ts must not duplicate residual-1.0.4.test registration',
+  );
 });
