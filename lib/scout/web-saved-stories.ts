@@ -15,6 +15,27 @@ function withQuarantineLock<T>(task: () => Promise<T>): Promise<T> {
   return result;
 }
 
+function utf8ByteLength(value: string): number {
+  let bytes = 0;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    if (code < 0x80) bytes += 1;
+    else if (code < 0x800) bytes += 2;
+    else if (code >= 0xd800 && code <= 0xdbff && index + 1 < value.length) {
+      const next = value.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        bytes += 4;
+        index += 1;
+      } else {
+        bytes += 3;
+      }
+    } else {
+      bytes += 3;
+    }
+  }
+  return bytes;
+}
+
 function quarantineRecordKey(existing: Set<string>): string {
   for (;;) {
     quarantineSequence += 1;
@@ -59,23 +80,16 @@ export function createWebSavedStoriesStore(
         );
 
         // Without key enumeration, the legacy single-key slot can be used once only.
-        // Once it exists, refusing another destructive recovery is safer than overwriting
-        // a quarantined payload whose sibling records cannot be discovered.
+        // If it already contains this exact payload, repeated reads are idempotent.
         if (!storage.getAllKeys) {
           const legacy = await storage.getItem(SAVED_QUARANTINE_KEY);
+          if (legacy === raw) return { ok: true, key: SAVED_QUARANTINE_KEY };
           if (legacy !== null) {
             return {
               ok: false,
               error: 'Cannot safely append quarantine data because storage key enumeration is unavailable.',
             };
           }
-        }
-
-        if (quarantineKeys.length >= MAX_QUARANTINE_RECORDS) {
-          return {
-            ok: false,
-            error: `Quarantine retention limit reached (${MAX_QUARANTINE_RECORDS} records); old payloads were retained and recovery was aborted.`,
-          };
         }
 
         let retainedBytes = 0;
@@ -87,9 +101,17 @@ export function createWebSavedStoriesStore(
               error: `Could not verify existing quarantine record ${key}; recovery was aborted.`,
             };
           }
-          retainedBytes += retained.length * 2;
+          if (retained === raw) return { ok: true, key };
+          retainedBytes += utf8ByteLength(retained);
         }
-        const incomingBytes = raw.length * 2;
+        if (quarantineKeys.length >= MAX_QUARANTINE_RECORDS) {
+          return {
+            ok: false,
+            error: `Quarantine retention limit reached (${MAX_QUARANTINE_RECORDS} records); old payloads were retained and recovery was aborted.`,
+          };
+        }
+
+        const incomingBytes = utf8ByteLength(raw);
         if (retainedBytes + incomingBytes > MAX_QUARANTINE_BYTES) {
           return {
             ok: false,
