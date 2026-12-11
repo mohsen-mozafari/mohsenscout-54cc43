@@ -867,3 +867,53 @@ void test('1.0.7 regression — feed quarantine write failure is surfaced withou
   assert.equal(result.ok, false);
   assert.equal(values.get('scout:test:feed-quarantine'), '{first-feed-corruption');
 });
+
+
+void test('1.0.7 regression — an article cache read error is not treated as a cache miss or legacy migration trigger', async () => {
+  let legacyReads = 0;
+  let cacheWrites = 0;
+  const reader = createArticleReader({
+    readCachedArticle: async () => {
+      throw new Error('SQLite read unavailable');
+    },
+    readLegacyArticle: async () => {
+      legacyReads += 1;
+      return JSON.stringify({
+        title: 'Legacy backup',
+        paragraphs: ['Stale legacy data'],
+        fetchedAt: Date.now() - 10_000,
+        url: sampleStory.url,
+      });
+    },
+    writeCachedArticle: async () => {
+      cacheWrites += 1;
+    },
+    fetchArticleHtml: async () => '',
+  });
+
+  assert.equal(await reader.getCachedArticle(sampleStory.id), undefined);
+  assert.equal(legacyReads, 0, 'a storage read error must not be interpreted as an absent DB row');
+  assert.equal(cacheWrites, 0, 'a read failure must not trigger legacy migration writes');
+});
+
+void test('1.0.7 regression — a cache hydration completed before refresh remains a normal cache hit', async () => {
+  let networkCalls = 0;
+  const reader = createArticleReader({
+    readCachedArticle: async () => ({
+      storyId: sampleStory.id,
+      title: 'Existing cached article',
+      url: sampleStory.url,
+      paragraphsJson: JSON.stringify(['Existing cache paragraph one.', 'Existing cache paragraph two.']),
+      fetchedAt: Date.now() - 5_000,
+    }),
+    writeCachedArticle: async () => undefined,
+    fetchArticleHtml: async () => {
+      networkCalls += 1;
+      throw new Error('network should not be used for a cache hit');
+    },
+  });
+
+  const cached = await reader.fetchFullArticle(sampleStory);
+  assert.equal(cached.title, 'Existing cached article');
+  assert.equal(networkCalls, 0);
+});
