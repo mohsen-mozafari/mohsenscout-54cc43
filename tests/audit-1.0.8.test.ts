@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
-import { parseFeedDate, type Story } from '../lib/scout/feed';
+import { isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
 import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
@@ -755,4 +755,30 @@ void test('1.0.7 regression — concurrent quarantine operations preserve both d
     .map(([, value]) => value)
     .sort();
   assert.deepEqual(preserved, payloads.slice().sort());
+});
+
+
+void test('1.0.7 security regression — public URL validation rejects credentials and non-public IP encodings', () => {
+  const blocked = [
+    'http://user:pass@example.com/feed.xml',
+    'http://127.0.0.1/feed.xml',
+    'http://127.1/feed.xml',
+    'http://2130706433/feed.xml',
+    'http://0x7f000001/feed.xml',
+    'http://0177.0.0.1/feed.xml',
+    'http://169.254.169.254/latest/meta-data/',
+    'http://192.168.1.1./admin',
+    'http://[::1]/feed.xml',
+    'http://[::ffff:7f00:1]/feed.xml',
+    'http://[::7f00:1]/feed.xml',
+    'http://[fc00::1]/feed.xml',
+    'http://[fd12:3456::1]/feed.xml',
+    'http://[fe80::1]/feed.xml',
+    'http://[ff02::1]/feed.xml',
+    'http://localhost./feed.xml',
+  ];
+  for (const url of blocked) {
+    assert.equal(isPublicHttpUrl(url), false, `must reject non-public URL: ${url}`);
+  }
+  assert.equal(isPublicHttpUrl('https://images-assets.nasa.gov/image/test.jpg'), true);
 });
