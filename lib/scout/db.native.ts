@@ -848,7 +848,8 @@ export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
 export async function pruneCachedArticles(
   protectedIds: ReadonlySet<string>,
   options: { maxUnprotected: number; maxAgeMs: number; aggressive: boolean },
-): Promise<DbPruneResult> {    return await enqueueLibraryWrite(async () => {
+): Promise<DbPruneResult> {
+  return enqueueLibraryWrite(async () => {
       const db = await getDb();
       let removedCount = 0;
       let freedBytes = 0;
@@ -945,7 +946,8 @@ export async function pruneCachedTranslations(
   kind: TranslationKind,
   protectedIds: ReadonlySet<string>,
   options: { maxUnprotected: number; aggressive: boolean },
-): Promise<DbPruneResult> {    return await enqueueLibraryWrite(async () => {
+): Promise<DbPruneResult> {
+  return enqueueLibraryWrite(async () => {
       const db = await getDb();
       let removedCount = 0;
       let freedBytes = 0;
