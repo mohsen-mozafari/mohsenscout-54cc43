@@ -891,9 +891,10 @@ void test('1.0.7 regression — an article cache read error is not treated as a 
     fetchArticleHtml: async () => '',
   });
 
-  assert.equal(await reader.getCachedArticle(sampleStory.id), undefined);
+  await assert.rejects(() => reader.getCachedArticle(sampleStory.id), /SQLite read unavailable/);
+  await assert.rejects(() => reader.fetchFullArticle(sampleStory), /SQLite read unavailable/);
   assert.equal(legacyReads, 0, 'a storage read error must not be interpreted as an absent DB row');
-  assert.equal(cacheWrites, 0, 'a read failure must not trigger legacy migration writes');
+  assert.equal(cacheWrites, 0, 'a read failure must not trigger legacy migration or network cache writes');
 });
 
 void test('1.0.7 regression — a cache hydration completed before refresh remains a normal cache hit', async () => {
