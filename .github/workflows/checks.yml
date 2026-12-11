@@ -26,7 +26,7 @@ jobs:
           npm run format:check
           status=$?
           if [[ "$status" -ne 0 ]]; then
-            echo "**Formatting status:** Non-conforming — the baseline formatter reports 56 files. This is informational; lint, tests, web export and Kotlin tests remain required." >> "$GITHUB_STEP_SUMMARY"
+            echo "**Formatting status:** Non-conforming baseline. Review the formatter file list in the step log; this is informational, while lint, tests, web export and Kotlin tests remain required." >> "$GITHUB_STEP_SUMMARY"
           else
             echo "**Formatting status:** Clean" >> "$GITHUB_STEP_SUMMARY"
           fi
