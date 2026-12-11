@@ -475,11 +475,11 @@ void test('1.0.7 regression — a delayed article cache hydration cannot replace
     paragraphsJson: string;
     fetchedAt: number;
   } | null>();
-  let persisted: { title: string; paragraphsJson: string } | null = null;
+  const persisted: { current: { title: string; paragraphsJson: string } | null } = { current: null };
   const reader = createArticleReader({
     readCachedArticle: () => delayedRow.promise,
     writeCachedArticle: async (row) => {
-      persisted = { title: row.title, paragraphsJson: row.paragraphsJson };
+      persisted.current = { title: row.title, paragraphsJson: row.paragraphsJson };
     },
     fetchArticleHtml: async () =>
       '<html><body><article><p>Fresh article paragraph one is long enough to pass extraction checks and remain readable.</p><p>Fresh article paragraph two confirms the newly fetched article replaces the older cached contents.</p></article></body></html>',
@@ -504,7 +504,7 @@ void test('1.0.7 regression — a delayed article cache hydration cannot replace
     'late cache hydration must not replace the fresh in-memory article',
   );
   assert.match(
-    JSON.parse(persisted?.paragraphsJson ?? '[]').join(' '),
+    JSON.parse(persisted.current?.paragraphsJson ?? '[]').join(' '),
     /Fresh article paragraph one/,
     'late cache hydration must not change the newer persistent article',
   );
@@ -576,11 +576,14 @@ void test('1.0.7 regression — distinct Saved Stories corruption events remain 
 
   data.set(SAVED_ROWS_KEY, '{"not":"an array"}');
   await assert.rejects(() => store.upsertSavedStory('two', '{"id":"two"}'));
-  const quarantine = JSON.parse(data.get(SAVED_QUARANTINE_KEY) ?? 'null') as {
-    entries?: Array<{ raw: string }>;
-  };
+  const quarantine: unknown = JSON.parse(data.get(SAVED_QUARANTINE_KEY) ?? 'null');
+  assert.ok(quarantine && typeof quarantine === 'object' && 'entries' in quarantine && Array.isArray(quarantine.entries));
+  const quarantinedRaw = quarantine.entries.map((entry: unknown) => {
+    assert.ok(entry && typeof entry === 'object' && 'raw' in entry && typeof entry.raw === 'string');
+    return entry.raw;
+  });
   assert.deepEqual(
-    quarantine.entries?.map((entry) => entry.raw),
+    quarantinedRaw,
     ['{broken:first', '{"not":"an array"}'],
     'a later corruption event must append instead of destroying the first raw payload',
   );
