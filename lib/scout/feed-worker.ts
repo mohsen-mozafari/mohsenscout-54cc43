@@ -185,7 +185,11 @@ function isPrivateOrLocalHostname(hostname) {
 function isPublicHttpUrl(rawUrl) {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username ||
+      parsed.password
+    ) return false;
     return !isPrivateOrLocalHostname(parsed.hostname);
   } catch {
     return false;
