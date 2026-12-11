@@ -417,7 +417,8 @@ export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
 export async function pruneCachedArticles(
   protectedIds: ReadonlySet<string>,
   options: { maxUnprotected: number; maxAgeMs: number; aggressive: boolean },
-): Promise<DbPruneResult> {    const allKeys = await AsyncStorage.getAllKeys();
+): Promise<DbPruneResult> {
+  const allKeys = await AsyncStorage.getAllKeys();
     const articleKeys = allKeys.filter((k) => k.startsWith(ARTICLE_PREFIX));
     if (!articleKeys.length) return { removedCount: 0, freedBytes: 0 };
 
@@ -550,7 +551,8 @@ export async function pruneCachedTranslations(
   kind: TranslationKind,
   protectedIds: ReadonlySet<string>,
   options: { maxUnprotected: number; aggressive: boolean },
-): Promise<DbPruneResult> {    const prefix = TRANSLATION_KIND_PREFIX(kind);
+): Promise<DbPruneResult> {
+  const prefix = TRANSLATION_KIND_PREFIX(kind);
     const allKeys = await AsyncStorage.getAllKeys();
     const matching = allKeys.filter((k) => k.startsWith(prefix));
     if (!matching.length) return { removedCount: 0, freedBytes: 0 };
