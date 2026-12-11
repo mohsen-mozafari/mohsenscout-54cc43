@@ -86,17 +86,20 @@ const articleTranslationSchema = z.object({
   engine: z.enum(['offline', 'online']).optional(),
 });
 
-const glossarySignature = () =>
-  useResearch
-    .getState()
-    .glossary.map((g) => `${g.source}=${g.target}`)
-    .join('|');
+const glossarySignatureFor = (glossary: ReturnType<typeof useResearch.getState>['glossary']) =>
+  glossary.map((g) => `${g.source}=${g.target}`).join('|');
 
-const storyFingerprint = (s: Story) =>
-  JSON.stringify([s.title, s.summary, s.body, glossarySignature()]);
+const glossarySignature = () => glossarySignatureFor(useResearch.getState().glossary);
 
-const videoFingerprint = (v: Video) =>
-  JSON.stringify([v.title, v.description, glossarySignature()]);
+const storyFingerprint = (
+  s: Story,
+  glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
+) => JSON.stringify([s.title, s.summary, s.body, glossarySignatureFor(glossary)]);
+
+const videoFingerprint = (
+  v: Video,
+  glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
+) => JSON.stringify([v.title, v.description, glossarySignatureFor(glossary)]);
 
 type MemoryEntry = { fingerprint: string; payload: unknown };
 const memoryCache = new Map<string, MemoryEntry>();
@@ -205,9 +208,9 @@ export const useModel = create<{
 
 async function runTranslationWithGlossary(
   fields: { title: string; summary: string; body: string },
+  glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
 ): Promise<Translated> {
   await modeController.ensureHydrated();
-  const glossary = useResearch.getState().glossary;
   const wrap =
     (fn: (parts: string[]) => Promise<string[]>) =>
     async (parts: string[]): Promise<string[]> => {
@@ -292,16 +295,18 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
 }
 
 export function translateStory(story: Story): Promise<Translated> {
-  const content = storyFingerprint(story);
-  const jobKey = `${story.id}\n${content}`;
+  const initialContent = storyFingerprint(story);
+  const jobKey = `${story.id}\n${initialContent}`;
   const existing = inFlightStory.get(jobKey);
   if (existing) return existing;
 
   const job = queueOperation(async () => {
+    const glossary = useResearch.getState().glossary;
+    const content = storyFingerprint(story, glossary);
     const cached = await cachedTranslation(story).catch(() => undefined);
     if (cached) return cached;
 
-    const translation = await runTranslationWithGlossary(story).catch((err) => {
+    const translation = await runTranslationWithGlossary(story, glossary).catch((err) => {
       recordTranslationError();
       throw err;
     });
@@ -362,20 +367,25 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
 }
 
 export function translateVideo(video: Video): Promise<TranslatedVideo> {
-  const content = videoFingerprint(video);
-  const jobKey = `${video.id}\n${content}`;
+  const initialContent = videoFingerprint(video);
+  const jobKey = `${video.id}\n${initialContent}`;
   const existing = inFlightVideo.get(jobKey);
   if (existing) return existing;
 
   const job = queueOperation(async () => {
+    const glossary = useResearch.getState().glossary;
+    const content = videoFingerprint(video, glossary);
     const cached = await cachedVideoTranslation(video).catch(() => undefined);
     if (cached) return cached;
 
-    const out = await runTranslationWithGlossary({
-      title: video.title,
-      summary: video.description.slice(0, 1200),
-      body: '',
-    });
+    const out = await runTranslationWithGlossary(
+      {
+        title: video.title,
+        summary: video.description.slice(0, 1200),
+        body: '',
+      },
+      glossary,
+    );
     const translation: TranslatedVideo = {
       title: out.title,
       description: out.summary,
@@ -402,12 +412,14 @@ export function translateArticleText(
   paragraphs: string[],
 ): Promise<TranslatedArticle> {
   const body = paragraphs.join('\n\n');
-  const content = JSON.stringify([title, body, glossarySignature()]);
-  const jobKey = `${storyId}\n${content}`;
+  const initialContent = JSON.stringify([title, body, glossarySignature()]);
+  const jobKey = `${storyId}\n${initialContent}`;
   const existing = inFlightArticle.get(jobKey);
   if (existing) return existing;
 
   const job = queueOperation(async () => {
+    const glossary = useResearch.getState().glossary;
+    const content = JSON.stringify([title, body, glossarySignatureFor(glossary)]);
     const mem = getFromMemory('article', storyId, content);
     if (mem) {
       const parsed = articleTranslationSchema.safeParse(mem);
@@ -456,7 +468,7 @@ export function translateArticleText(
       // Ignore corrupt cache
     }
 
-    const out = await runTranslationWithGlossary({ title, summary: '', body });
+    const out = await runTranslationWithGlossary({ title, summary: '', body }, glossary);
     const translatedParagraphs = out.body
       .split(/\n{2,}/)
       .map((p) => p.trim())

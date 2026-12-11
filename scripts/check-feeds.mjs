@@ -56,18 +56,33 @@ async function readBoundedText(res, maxBytes) {
   return text;
 }
 
+const GOOGLE_OR_YOUTUBE_HOSTS = ['youtube.com', 'blog.youtube', 'blog.google', 'news.google.com'];
+
+function isGoogleOrYouTubeUrl(url) {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return GOOGLE_OR_YOUTUBE_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
+}
+
 async function checkUrl(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   const started = Date.now();
   try {
+    const headers = {
+      'User-Agent': READER_UA,
+      Accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, */*',
+    };
+    if (isGoogleOrYouTubeUrl(url)) {
+      headers.Cookie = 'SOCS=CAI';
+    }
     const res = await fetch(url, {
       signal: controller.signal,
-      headers: {
-        'User-Agent': READER_UA,
-        Accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, */*',
-        Cookie: 'SOCS=CAI',
-      },
+      headers,
     });
     const text = await readBoundedText(res, MAX_FEED_HEALTH_BYTES);
     const ok = res.ok && looksLikeNonEmptyFeed(text);

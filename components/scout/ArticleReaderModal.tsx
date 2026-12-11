@@ -147,7 +147,13 @@ export function ArticleReaderModal({
       articleAbortRef.current = controller;
       const reqId = ++requestIdRef.current;
       setLoading(true);
+      setTranslating(false);
       setError('');
+      if (force) {
+        setReadMode('en');
+        setFaParagraphs(null);
+        setFaTitle('');
+      }
       try {
         const result = await fetchFullArticle(story, {
           forceRefresh: force,

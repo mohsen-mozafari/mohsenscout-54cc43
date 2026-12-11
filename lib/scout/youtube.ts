@@ -197,7 +197,7 @@ export async function testKey(
     if (!signal?.aborted) {
       if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
         chargeOnce(1, { keyTests: 1 });
-      } else if (err instanceof TimeoutError) {
+      } else if (!(err instanceof Error && err.name === 'AbortError')) {
         chargeOnce(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
       }
     }
@@ -328,7 +328,7 @@ export async function searchVideos(
       if (!signal?.aborted) {
         if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
           chargeDirect(1, { directLookups: 1 });
-        } else if (err instanceof TimeoutError) {
+        } else if (!(err instanceof Error && err.name === 'AbortError')) {
           chargeDirect(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
         }
       }
@@ -396,7 +396,7 @@ export async function searchVideos(
     if (!signal?.aborted) {
       if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
         chargeSearch(searchBuckets);
-      } else if (err instanceof TimeoutError) {
+      } else if (!(err instanceof Error && err.name === 'AbortError')) {
         chargeSearch({ uncertainRequests: 1, uncertainSearchCalls: 1 });
       }
     }
@@ -440,7 +440,7 @@ export async function searchVideos(
         detailUnits = 1;
         detailRequests = 1;
         chargeDetail(1, { detailRequests: 1 });
-      } else if (enrichErr instanceof TimeoutError) {
+      } else if (!(enrichErr instanceof Error && enrichErr.name === 'AbortError')) {
         chargeDetail(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
       }
       // Preserve primary search.list results even when optional videos.list enrichment fails.

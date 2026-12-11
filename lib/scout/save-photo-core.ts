@@ -26,6 +26,16 @@ export function createPhotoSaver(deps: {
   let lastHydrationError = '';
   let hydrationJob: Promise<{ ok: boolean; error?: string }> | undefined;
 
+  function rememberSavedUri(uri: string) {
+    if (saved.has(uri)) saved.delete(uri);
+    saved.add(uri);
+    while (saved.size > MAX_SAVED_PHOTO_HISTORY) {
+      const oldest = saved.values().next().value;
+      if (oldest === undefined) break;
+      saved.delete(oldest);
+    }
+  }
+
   function ensureSavedPhotosHydrated(): Promise<{ ok: boolean; error?: string }> {
     if (hydrated) return Promise.resolve({ ok: true });
     hydrationJob ??= (async () => {
@@ -49,7 +59,7 @@ export function createPhotoSaver(deps: {
             return { ok: false, error: lastHydrationError };
           }
           for (const item of parsed) {
-            if (typeof item === 'string' && item) saved.add(item);
+            if (typeof item === 'string' && item) rememberSavedUri(item);
           }
         }
         hydrated = true;
@@ -127,7 +137,7 @@ export function createPhotoSaver(deps: {
 
       // Always allow saving to the device even if local history metadata could not be read.
       await deps.saveOriginal(photo, onProgress);
-      saved.add(uri);
+      rememberSavedUri(uri);
 
       const persisted = await persistSavedPhotos();
       return {

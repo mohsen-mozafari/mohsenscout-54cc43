@@ -17,7 +17,7 @@ import {
   type DeskSnapshotWriteRow,
   type StoredSnapshotRow,
 } from './db';
-import type { Story } from './feed';
+import { storySchema, type Story } from './feed';
 import { retainDeskCache, type Snapshot, type SourceHealthStatus } from './feed-cache';
 import { classifyFeedError, fetchAndParseFeed, type FeedOutcomeKind } from './network';
 import {
@@ -71,7 +71,19 @@ const deskStartJobs: Partial<Record<Desk, Promise<void>>> = {};
 const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
 const hostQueues = new Map<string, Promise<unknown>>();
 const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
+const sourceWriteRevisions = new Map<string, number>();
 let cacheGeneration = 0;
+
+function getSourceWriteRevision(desk: Desk, sourceName: string): number {
+  return sourceWriteRevisions.get(retryKey(desk, sourceName)) ?? 0;
+}
+
+function bumpSourceWriteRevision(desk: Desk, sourceName: string): number {
+  const key = retryKey(desk, sourceName);
+  const next = (sourceWriteRevisions.get(key) ?? 0) + 1;
+  sourceWriteRevisions.set(key, next);
+  return next;
+}
 
 const DB_PERSIST_BATCH_SIZE = 5;
 
@@ -142,7 +154,13 @@ function scheduleIncrementalDeskPersist(
         await upsertDeskSnapshotsBatch(desk, batch);
       },
       { priority: 'low', dedupeKey: `feed:batch:${desk}:${expectedRefreshGen}:${batchIndex}` },
-    ).catch(() => undefined);
+    ).catch((err: unknown) => {
+      recordDiagnostic(
+        'storage',
+        `Failed to persist ${desk} feed batch ${batchIndex}`,
+        err instanceof Error ? err.message : String(err),
+      );
+    });
   }
 
   void queueFeedWrite(
@@ -151,7 +169,13 @@ function scheduleIncrementalDeskPersist(
       await pruneDeskSourcesNotIn(desk, keepSources);
     },
     { priority: 'low', dedupeKey: `feed:prune:${desk}:${expectedRefreshGen}` },
-  ).catch(() => undefined);
+  ).catch((err: unknown) => {
+    recordDiagnostic(
+      'storage',
+      `Failed to prune stale ${desk} feed snapshots`,
+      err instanceof Error ? err.message : String(err),
+    );
+  });
 }
 
 function queueFeedWrite(
@@ -172,11 +196,41 @@ function hostOf(url: string): string {
   }
 }
 
+function makeAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function waitForPromiseOrAbort(promise: Promise<unknown>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return promise.then(() => undefined);
+  if (signal.aborted) return Promise.reject(makeAbortError());
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => reject(makeAbortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      () => {
+        signal.removeEventListener('abort', onAbort);
+        resolve();
+      },
+    );
+  });
+}
+
 /**
  * Serialize requests to the same hostname (especially nasa.gov / jpl.nasa.gov)
  * so parallel workers never hammer one origin with simultaneous bursts.
  */
-async function withHostThrottle<T>(url: string, task: () => Promise<T>): Promise<T> {
+async function withHostThrottle<T>(
+  url: string,
+  task: () => Promise<T>,
+  signal?: AbortSignal,
+): Promise<T> {
+  if (signal?.aborted) throw makeAbortError();
   const host = hostOf(url);
   if (!host) return task();
   const prev = hostQueues.get(host) ?? Promise.resolve();
@@ -186,8 +240,9 @@ async function withHostThrottle<T>(url: string, task: () => Promise<T>): Promise
   });
   const chained = prev.then(() => gate);
   hostQueues.set(host, chained);
-  await prev;
   try {
+    await waitForPromiseOrAbort(prev, signal);
+    if (signal?.aborted) throw makeAbortError();
     return await task();
   } finally {
     release();
@@ -214,18 +269,18 @@ function retain(desk: Desk, snapshots: Record<string, Snapshot>) {
   return retainDeskCache(snapshots, configured, disabledSet);
 }
 
-function isStory(value: unknown): value is Story {
-  if (!value || typeof value !== 'object') return false;
-  return (
-    'id' in value &&
-    typeof value.id === 'string' &&
-    'title' in value &&
-    typeof value.title === 'string' &&
-    'url' in value &&
-    typeof value.url === 'string' &&
-    'source' in value &&
-    typeof value.source === 'string'
-  );
+function parseValidatedStories(items: unknown[]): { valid: Story[]; invalidCount: number } {
+  const valid: Story[] = [];
+  let invalidCount = 0;
+  for (const item of items) {
+    const parsed = storySchema.safeParse(item);
+    if (parsed.success) {
+      valid.push(parsed.data);
+    } else {
+      invalidCount += 1;
+    }
+  }
+  return { valid, invalidCount };
 }
 
 function isFeedOutcomeKind(value: string | null | undefined): value is FeedOutcomeKind {
@@ -270,7 +325,11 @@ function snapshotsFromRows(
     try {
       const parsed: unknown = JSON.parse(row.payload);
       if (Array.isArray(parsed)) {
-        stories = parsed.filter(isStory);
+        const checked = parseValidatedStories(parsed);
+        stories = checked.valid;
+        if (checked.invalidCount > 0) {
+          corruptSources.push({ source: row.source, corruptRows: checked.invalidCount });
+        }
       } else {
         corruptSources.push({ source: row.source, rawPayload: row.payload });
         stories = [];
@@ -676,11 +735,18 @@ export const useNews = create<NewsStore>((set, get) => ({
         const preferred = snapshots[src.name]?.resolvedUrl;
         const targetUrl = preferred || src.feed;
         const priority = effectiveDeskPriority(desk, force);
+        const startSourceRev = getSourceWriteRevision(desk, src.name);
         try {
-          const result = await withHostThrottle(targetUrl, () =>
-            fetchAndParseFeed(src, src.feed!, ctrl.signal, preferred, { priority, desk }),
+          const result = await withHostThrottle(
+            targetUrl,
+            () => fetchAndParseFeed(src, src.feed!, ctrl.signal, preferred, { priority, desk }),
+            ctrl.signal,
           );
           if (isStale()) return;
+          if (getSourceWriteRevision(desk, src.name) !== startSourceRev) {
+            // A manual refreshSource completed for this source while the desk worker was in flight.
+            continue;
+          }
           const prev = snapshots[src.name];
           const nowTs = Date.now();
           if (result.stories.length === 0) {
@@ -729,9 +795,13 @@ export const useNews = create<NewsStore>((set, get) => ({
               healthStatus: 'ok',
             };
           }
+          bumpSourceWriteRevision(desk, src.name);
           changedSources.add(src.name);
         } catch (error) {
           if (isStale()) return;
+          if (getSourceWriteRevision(desk, src.name) !== startSourceRev) {
+            continue;
+          }
           const classified = classifyFeedError(error);
           if (src.official) {
             recordDiagnostic('feed', `${src.name} (${desk}): ${classified.problem}`, { level: 'warn' });
@@ -749,6 +819,7 @@ export const useNews = create<NewsStore>((set, get) => ({
             httpStatus: classified.httpStatus,
             healthStatus: hasCached ? 'stale' : 'unavailable',
           };
+          bumpSourceWriteRevision(desk, src.name);
           changedSources.add(src.name);
         } finally {
           completed += 1;
@@ -832,8 +903,10 @@ export const useNews = create<NewsStore>((set, get) => ({
     let nextSnap: Snapshot | undefined;
 
     try {
-      const result = await withHostThrottle(src.feed, () =>
-        fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
+      const result = await withHostThrottle(
+        src.feed,
+        () => fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
+        ctrl.signal,
       );
       if (isStale()) return;
       const nowTs = Date.now();
@@ -900,6 +973,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     }
 
     if (!nextSnap || isStale()) return;
+    bumpSourceWriteRevision(desk, sourceName);
     const pendingSnapshots = working[desk];
     const raw = pendingSnapshots ?? { ...get()[desk].snapshots, [sourceName]: nextSnap };
     if (pendingSnapshots) pendingSnapshots[sourceName] = nextSnap;
@@ -1018,7 +1092,8 @@ export const useSaved = create<SavedStore>((set, get) => ({
           for (const raw of rows) {
             try {
               const candidate: unknown = JSON.parse(raw);
-              if (isStory(candidate)) parsed.push(candidate);
+              const validated = storySchema.safeParse(candidate);
+              if (validated.success) parsed.push(validated.data);
               else malformedRows.push(raw);
             } catch {
               malformedRows.push(raw);
@@ -1060,7 +1135,12 @@ export const useSaved = create<SavedStore>((set, get) => ({
             try {
               const parsed: unknown = JSON.parse(raw);
               if (Array.isArray(parsed)) {
-                const valid = dedupeStories(parsed.filter(isStory));
+                const validStories: Story[] = [];
+                for (const item of parsed) {
+                  const validated = storySchema.safeParse(item);
+                  if (validated.success) validStories.push(validated.data);
+                }
+                const valid = dedupeStories(validStories);
                 if (valid.length > 0) {
                   await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(valid)), {
                     priority: 'critical',

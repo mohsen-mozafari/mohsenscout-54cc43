@@ -21,9 +21,56 @@ const cancelledIds = new Set();
 const YT_REL_RE = /\\byoutube\\b|\\byoutubers?\\b|creator economy/i;
 const JUNK_IMG_RE = /(?:s\\.w\\.org\\/images\\/core\\/emoji|feeds\\.feedburner\\.com\\/~|doubleclick\\.net|gravatar\\.com\\/avatar|\\/(?:1x1|pixel|spacer|blank|transparent)\\.(?:gif|png)|\\.svg(?:[?#]|$))/i;
 
+const NAMED_ENTITIES = {
+  nbsp: ' ',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  rsquo: '\u2019',
+  lsquo: '\u2018',
+  ldquo: '\u201c',
+  rdquo: '\u201d',
+  mdash: '\u2014',
+  ndash: '\u2013',
+  hellip: '\u2026',
+  bull: '\u2022',
+  middot: '\u00b7',
+  copy: '\u00a9',
+  reg: '\u00ae',
+  trade: '\u2122',
+  times: '\u00d7',
+  minus: '\u2212',
+  deg: '\u00b0',
+  laquo: '\u00ab',
+  raquo: '\u00bb',
+  sbquo: '\u201a',
+  bdquo: '\u201e',
+  euro: '\u20ac',
+  pound: '\u00a3',
+  yen: '\u00a5',
+  cent: '\u00a2',
+  plusmn: '\u00b1',
+  frac12: '\u00bd',
+  frac14: '\u00bc',
+  frac34: '\u00be',
+  eacute: '\u00e9',
+  egrave: '\u00e8',
+  aacute: '\u00e1',
+  agrave: '\u00e0',
+  oacute: '\u00f3',
+  uacute: '\u00fa',
+  ntilde: '\u00f1',
+  ccedil: '\u00e7',
+  uuml: '\u00fc',
+  ouml: '\u00f6',
+  auml: '\u00e4',
+};
+
 function decodeBasicEntities(s) {
   if (!s || s.indexOf('&') === -1) return s || '';
   return s
+    .replace(/&amp;/gi, '&')
     .replace(/&#x([0-9a-fA-F]+);/g, (_, h) => {
       const cp = parseInt(h, 16);
       return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
@@ -32,12 +79,10 @@ function decodeBasicEntities(s) {
       const cp = parseInt(d, 10);
       return cp > 0 && cp <= 0x10ffff ? String.fromCodePoint(cp) : _;
     })
-    .replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<')
-    .replace(/&gt;/gi, '>')
-    .replace(/&quot;/gi, '"')
-    .replace(/&apos;/gi, "'")
-    .replace(/&nbsp;/gi, ' ');
+    .replace(/&([a-zA-Z0-9]+);/g, (match, name) => {
+      const key = name.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, key) ? NAMED_ENTITIES[key] : match;
+    });
 }
 
 function unwrapCdata(text) {

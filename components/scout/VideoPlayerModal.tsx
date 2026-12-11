@@ -604,13 +604,13 @@ function VideoPlayerSheet({
     [queue, video.id],
   );
 
-  const reloadPlayer = useCallback(() => {
+  const reloadPlayer = useCallback((autoplay = true) => {
     setPlayerError(false);
     setSignInPrompt(false);
     setLoading(true);
     setSpeed(1);
     setFitMode('contain');
-    setResumeConfig({ time: Math.max(0, Math.floor(currentTimeRef.current)), autoplay: true });
+    setResumeConfig({ time: Math.max(0, Math.floor(currentTimeRef.current)), autoplay });
     if (Platform.OS === 'android') {
       lastWebViewTeardownAt = Date.now();
       setStageMounted(false);
@@ -1674,7 +1674,7 @@ function VideoPlayerSheet({
         visible={authVisible}
         onClose={() => {
           setAuthVisible(false);
-          reloadPlayer();
+          reloadPlayer(isPlayingRef.current || signInPrompt);
         }}
         onSignedIn={() => {
           setSignInPrompt(false);

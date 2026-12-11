@@ -81,10 +81,17 @@ const BROWSER_USER_AGENT =
 
 type HeaderProfile = 'reader' | 'browser';
 
+const GOOGLE_OR_YOUTUBE_HOSTS = ['youtube.com', 'blog.youtube', 'blog.google', 'news.google.com'];
+
 function isGoogleOrYouTubeUrl(url: string): boolean {
-  return /^https?:\/\/(?:[^/]+\.)?(?:youtube\.com|blog\.youtube|blog\.google|news\.google\.com)\b/i.test(
-    url,
-  );
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return GOOGLE_OR_YOUTUBE_HOSTS.some((domain) => host === domain || host.endsWith(`.${domain}`));
+  } catch {
+    return false;
+  }
 }
 
 function buildFeedHeaders(url: string, profile: HeaderProfile): Record<string, string> {

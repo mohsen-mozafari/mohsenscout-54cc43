@@ -176,7 +176,9 @@ export function createArticleReader(deps: ArticleReaderDeps) {
 
   async function fetchFullArticle(
     story: Story,
-    forceRefreshOrOptions: boolean | { forceRefresh?: boolean; signal?: AbortSignal } = false,
+    forceRefreshOrOptions:
+      | boolean
+      | { forceRefresh?: boolean; signal?: AbortSignal; requirePersist?: boolean } = false,
   ): Promise<FullArticle> {
     const forceRefresh =
       typeof forceRefreshOrOptions === 'boolean'
@@ -184,6 +186,10 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         : Boolean(forceRefreshOrOptions.forceRefresh);
     const signal =
       typeof forceRefreshOrOptions === 'object' ? forceRefreshOrOptions.signal : undefined;
+    const requirePersist =
+      typeof forceRefreshOrOptions === 'object'
+        ? Boolean(forceRefreshOrOptions.requirePersist)
+        : false;
 
     if (signal?.aborted) {
       throw makeArticleAbortError();
@@ -231,16 +237,20 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         // Guard against any stale request (including ABA-reordered completions) overwriting
         // memory cache or persistent cache.
         if (latestStoryToken.get(story.id) === token) {
-          rememberInMemory(story.id, article);
-          await deps
-            .writeCachedArticle({
-              storyId: story.id,
-              title: article.title,
-              url: article.url,
-              paragraphsJson: JSON.stringify(article.paragraphs),
-              fetchedAt: article.fetchedAt,
-            })
-            .catch(() => undefined);
+          const writePromise = deps.writeCachedArticle({
+            storyId: story.id,
+            title: article.title,
+            url: article.url,
+            paragraphsJson: JSON.stringify(article.paragraphs),
+            fetchedAt: article.fetchedAt,
+          });
+          if (requirePersist) {
+            await writePromise;
+            rememberInMemory(story.id, article);
+          } else {
+            rememberInMemory(story.id, article);
+            await writePromise.catch(() => undefined);
+          }
         }
 
         return article;
@@ -250,9 +260,14 @@ export function createArticleReader(deps: ArticleReaderDeps) {
     );
   }
 
+  function clearMemoryCache() {
+    memoryCache.clear();
+  }
+
   return {
     getCachedArticle,
     fetchFullArticle,
+    clearMemoryCache,
     getActiveConsumerCount: (storyId: string) => requestPool.getActiveConsumerCount(storyId),
     getMemoryCachedArticle: (storyId: string) => memoryCache.get(storyId),
   };

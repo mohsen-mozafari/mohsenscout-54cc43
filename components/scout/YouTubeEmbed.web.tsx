@@ -16,6 +16,8 @@ export function YouTubeEmbed({
   command,
   onLoadEnd,
   onReady,
+  onError,
+  onSignInRequired,
   onTimeUpdate,
   onDurationChange,
   onPlaybackChange,
@@ -37,6 +39,8 @@ export function YouTubeEmbed({
   const callbacksRef = useRef({
     onLoadEnd,
     onReady,
+    onError,
+    onSignInRequired,
     onTimeUpdate,
     onDurationChange,
     onPlaybackChange,
@@ -48,6 +52,8 @@ export function YouTubeEmbed({
     callbacksRef.current = {
       onLoadEnd,
       onReady,
+      onError,
+      onSignInRequired,
       onTimeUpdate,
       onDurationChange,
       onPlaybackChange,
@@ -57,6 +63,8 @@ export function YouTubeEmbed({
   }, [
     onLoadEnd,
     onReady,
+    onError,
+    onSignInRequired,
     onTimeUpdate,
     onDurationChange,
     onPlaybackChange,
@@ -99,6 +107,10 @@ export function YouTubeEmbed({
       const msg = payload as { event?: string; info?: unknown };
       if (msg.event === 'onReady') {
         callbacksRef.current.onReady?.();
+        return;
+      }
+      if (msg.event === 'onError') {
+        callbacksRef.current.onError?.();
         return;
       }
       if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
@@ -220,6 +232,10 @@ export function YouTubeEmbed({
           }
           callbacksRef.current.onLoadEnd?.();
           callbacksRef.current.onReady?.();
+        }}
+        onError={() => {
+          callbacksRef.current.onLoadEnd?.();
+          callbacksRef.current.onError?.();
         }}
         style={{
           width: '100%',

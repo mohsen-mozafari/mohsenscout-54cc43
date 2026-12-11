@@ -96,6 +96,9 @@ export default function YouTubeSearchScreen() {
 
   const requestCtrlRef = useRef(createKeyRevisionController());
   const runSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const searchingRef = useRef(false);
+  const loadingMoreRef = useRef(false);
   const activeSearchSigRef = useRef<string>(
     lastSearch ? JSON.stringify([lastSearch.query.trim().toLowerCase(), lastSearch.options]) : '',
   );
@@ -130,9 +133,14 @@ export default function YouTubeSearchScreen() {
   const deferredItems = useDeferredValue(listReady ? items : []);
 
   useEffect(() => {
+    mountedRef.current = true;
     void initializeConnection();
     const ctrl = requestCtrlRef.current;
     return () => {
+      mountedRef.current = false;
+      runSeqRef.current += 1;
+      searchingRef.current = false;
+      loadingMoreRef.current = false;
       ctrl.cancelAll();
     };
   }, [initializeConnection]);
@@ -142,6 +150,8 @@ export default function YouTubeSearchScreen() {
   useEffect(() => {
     if (keyRevision === 0) return;
     if (requestCtrlRef.current.onKeyRevisionChanged(keyRevision)) {
+      searchingRef.current = false;
+      loadingMoreRef.current = false;
       setSearching(false);
       setLoadingMore(false);
     }
@@ -191,7 +201,9 @@ export default function YouTubeSearchScreen() {
       const searchSig = JSON.stringify([cleanQuery.toLowerCase(), nextOpts]);
       // Prevent stale page tokens from being used with a changed query or filter set.
       const effectiveToken = pageToken && activeSearchSigRef.current === searchSig ? pageToken : undefined;
-      if (effectiveToken && (loadingMore || searching)) return;
+      if (effectiveToken && (loadingMoreRef.current || searchingRef.current || loadingMore || searching)) {
+        return;
+      }
 
       const requestKeyRev = keyRevisionOverride ?? useConnection.getState().revision;
       const myRunSeq = ++runSeqRef.current;
@@ -199,14 +211,20 @@ export default function YouTubeSearchScreen() {
       // can never allow stale results from a previous query to overwrite the screen.
       if (!effectiveToken) {
         requestCtrlRef.current.cancelAll();
+        searchingRef.current = true;
+        loadingMoreRef.current = false;
         setSearching(false);
         setLoadingMore(false);
+      } else {
+        loadingMoreRef.current = true;
       }
       let activeKey = '';
       try {
         activeKey = (keyOverride ?? (await getKey())).trim();
       } catch (err) {
-        if (runSeqRef.current !== myRunSeq) return;
+        if (!mountedRef.current || runSeqRef.current !== myRunSeq) return;
+        searchingRef.current = false;
+        loadingMoreRef.current = false;
         setSearching(false);
         setLoadingMore(false);
         setError(
@@ -216,8 +234,10 @@ export default function YouTubeSearchScreen() {
         );
         return;
       }
-      if (runSeqRef.current !== myRunSeq) return;
+      if (!mountedRef.current || runSeqRef.current !== myRunSeq) return;
       if (!activeKey) {
+        searchingRef.current = false;
+        loadingMoreRef.current = false;
         setSearching(false);
         setLoadingMore(false);
         setShowKeyEditor(true);
@@ -225,7 +245,11 @@ export default function YouTubeSearchScreen() {
         return;
       }
       // If the key revision changed while awaiting getKey(), abort before dispatching.
-      if (useConnection.getState().revision !== requestKeyRev) return;
+      if (useConnection.getState().revision !== requestKeyRev) {
+        searchingRef.current = false;
+        loadingMoreRef.current = false;
+        return;
+      }
 
       const reqToken = requestCtrlRef.current.begin(requestKeyRev);
 
@@ -305,8 +329,12 @@ export default function YouTubeSearchScreen() {
         setError(apiProblem(err));
       } finally {
         if (requestCtrlRef.current.finish(reqToken) && runSeqRef.current === myRunSeq) {
-          setSearching(false);
-          setLoadingMore(false);
+          searchingRef.current = false;
+          loadingMoreRef.current = false;
+          if (mountedRef.current) {
+            setSearching(false);
+            setLoadingMore(false);
+          }
         }
       }
     },

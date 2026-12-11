@@ -76,3 +76,4 @@ const defaultReader = createArticleReader({
 
 export const getCachedArticle = defaultReader.getCachedArticle;
 export const fetchFullArticle = defaultReader.fetchFullArticle;
+export const clearMemoryArticleCache = defaultReader.clearMemoryCache;

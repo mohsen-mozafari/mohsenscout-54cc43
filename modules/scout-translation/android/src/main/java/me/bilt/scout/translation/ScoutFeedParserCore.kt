@@ -845,8 +845,9 @@ class ScoutFeedParserCore(
       val bodyHtml = decodeField(extractLooseTag(block, listOf("content:encoded", "content", "atom:content")))
       val body = plain(bodyHtml)
       val summary = plain(summaryHtml)
+      val categories = extractLooseTags(block, listOf("category", "dc:subject")).joinToString(" ") { plain(decodeField(it)) }
 
-      if (source.relevance && !YOUTUBE_RELEVANCE_RE.containsMatchIn("$title $summary $body")) continue
+      if (source.relevance && !YOUTUBE_RELEVANCE_RE.containsMatchIn("$title $summary $body $categories")) continue
 
       val candidates = LinkedHashMap<String, Double>()
       fun addCandidate(rawImg: String, priority: Int, width: Int = 0, height: Int = 0) {
@@ -863,9 +864,12 @@ class ScoutFeedParserCore(
       }
       addHtmlImages("$bodyHtml\n$summaryHtml", ::addCandidate)
       val ranked = candidates.entries.sortedByDescending { it.value }.take(4).map { it.key }
-      val dateRaw = decodeField(
-        extractLooseTag(block, listOf("pubDate", "published", "atom:published", "dc:date", "updated", "atom:updated", "dcterms:created", "date")),
-      )
+      val dateMs = listOf("pubDate", "published", "atom:published", "dc:date", "updated", "atom:updated", "dcterms:created", "date")
+        .asSequence()
+        .map { decodeField(extractLooseTag(block, listOf(it))) }
+        .filter { it.isNotEmpty() }
+        .mapNotNull { parseFeedDate(it) }
+        .firstOrNull()
 
       stories.add(
         buildStoryMap(
@@ -873,7 +877,7 @@ class ScoutFeedParserCore(
           title = title,
           summary = summary.ifEmpty { body.split(Regex("\\n+")).firstOrNull() ?: "" },
           body = body,
-          dateMs = parseFeedDate(dateRaw),
+          dateMs = dateMs,
           image = ranked.firstOrNull(),
           imageAlternatives = if (ranked.size > 1) ranked.drop(1) else null,
           credit = null,
@@ -893,6 +897,19 @@ class ScoutFeedParserCore(
       if (!v.isNullOrEmpty()) return v
     }
     return ""
+  }
+
+  private fun extractLooseTags(block: String, tags: List<String>): List<String> {
+    val out = ArrayList<String>()
+    for (tag in tags) {
+      val escaped = Regex.escape(tag)
+      val re = Regex("<$escaped\\b[^>]*>([\\s\\S]*?)</$escaped\\s*>", RegexOption.IGNORE_CASE)
+      for (m in re.findAll(block)) {
+        val v = m.groupValues.getOrNull(1)?.trim()
+        if (!v.isNullOrEmpty()) out.add(v)
+      }
+    }
+    return out
   }
 
   private fun buildStoryMap(
@@ -1155,9 +1172,10 @@ class ScoutFeedParserCore(
       try {
         val sdf = SimpleDateFormat(p, Locale.US)
         sdf.timeZone = TimeZone.getTimeZone("UTC")
-        sdf.isLenient = true
-        val parsed = sdf.parse(normalized)
-        if (parsed != null) return parsed.time
+        sdf.isLenient = false
+        val pos = java.text.ParsePosition(0)
+        val parsed = sdf.parse(normalized, pos)
+        if (parsed != null && pos.index == normalized.length) return parsed.time
       } catch (_: Exception) {
         // try next pattern
       }

@@ -57,6 +57,8 @@ import { NewsCard } from '@/components/scout/NewsCard';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
+import { clearMemoryArticleCache } from '@/lib/scout/article-reader';
+import { pruneCachedArticles } from '@/lib/scout/db';
 import { type Story } from '@/lib/scout/feed';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { getKey, useConnection, webSession } from '@/lib/scout/connection';
@@ -447,8 +449,15 @@ export default function Library() {
     try {
       await load();
       if (!useSaved.getState().ready) throw new Error();
+      const savedItems = useSaved.getState().items;
       await clearFeed();
-      await clearTranslationCache(useSaved.getState().items);
+      await clearTranslationCache(savedItems);
+      await pruneCachedArticles(new Set(savedItems.map((s) => s.id)), {
+        maxUnprotected: 0,
+        maxAgeMs: 0,
+        aggressive: true,
+      });
+      clearMemoryArticleCache();
       clearVideoCache();
       if (Platform.OS !== 'web') {
         await Image.clearDiskCache();

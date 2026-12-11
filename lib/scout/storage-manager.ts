@@ -289,7 +289,7 @@ export async function downloadProjectOfflinePack(
 
   for (const story of stories) {
     try {
-      const article = await fetchFullArticle(story, false);
+      const article = await fetchFullArticle(story, { forceRefresh: false, requirePersist: true });
       let storyTranslateFailed = false;
       try {
         await translateStory(story);
