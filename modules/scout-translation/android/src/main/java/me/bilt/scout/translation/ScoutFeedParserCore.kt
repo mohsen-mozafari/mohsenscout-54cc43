@@ -5,6 +5,7 @@ import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.io.StringReader
 import java.net.URI
+import java.net.InetAddress
 import java.net.URLDecoder
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -1120,59 +1121,71 @@ class ScoutFeedParserCore(
 
     val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(host)
     if (ipv4 != null) {
-      val a = ipv4.groupValues[1].toIntOrNull() ?: return true
-      val b = ipv4.groupValues[2].toIntOrNull() ?: return true
-      val c = ipv4.groupValues[3].toIntOrNull() ?: return true
-      val d = ipv4.groupValues[4].toIntOrNull() ?: return true
-      if (listOf(a, b, c, d).any { it > 255 }) return true
+      val octets = ipv4.groupValues.drop(1).map { it.toIntOrNull() ?: return true }
+      if (octets.any { it !in 0..255 }) return true
       if (ipv4.groupValues.drop(1).any { it.length > 1 && it.startsWith("0") }) return true
-      if (a == 0 || a == 10 || a == 127 || a >= 224) return true
-      if (a == 169 && b == 254) return true
-      if (a == 172 && b in 16..31) return true
-      if (a == 192 && (b == 0 || b == 168 || (b == 88 && c == 99))) return true
-      if (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) return true
-      if (a == 203 && b == 0 && c == 113) return true
-      if (a == 100 && b in 64..127) return true
-      return false
+      return isPrivateIpv4(octets[0], octets[1], octets[2], octets[3])
     }
 
-    // Reject non-canonical numeric IPv4 forms (127.1, integer, octal and hex)
-    // instead of relying on java.net.URI's hostname parser to normalize them.
-    val numericIpv4Form = Regex(
-      "(?i)^(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+)){0,3}$"
-    )
-    if (numericIpv4Form.matches(host)) return true
+    // Reject integer, shortened, octal and hexadecimal IPv4 syntax before URI/URL
+    // implementation differences can reinterpret it as a routable hostname.
+    if (Regex("(?i)^(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+)){0,3}$").matches(host)) {
+      return true
+    }
 
     if (host.contains(':')) {
-      if (
-        host == "::" ||
-        host == "::1" ||
-        Regex("^fe[89a-f][0-9a-f]:").containsMatchIn(host) ||
-        Regex("^ff[0-9a-f]{2}:").containsMatchIn(host) ||
-        Regex("^fec[0-9a-f]:").containsMatchIn(host) ||
-        host.startsWith("fc") ||
-        host.startsWith("fd") ||
-        host.startsWith("2001:db8:") ||
-        host.startsWith("100:")
-      ) {
-        return true
-      }
-      if (host.startsWith("::ffff:") || host.startsWith("::")) {
-        val mapped = if (host.startsWith("::ffff:")) host.substring(7) else host.substring(2)
-        if (Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(mapped)) {
-          return isPrivateOrLocalHostname(mapped)
-        }
-        val hexPair = Regex("^([0-9a-f]{1,4}):([0-9a-f]{1,4})$").matchEntire(mapped)
-        if (hexPair != null) {
-          val hi = hexPair.groupValues[1].toIntOrNull(16) ?: return true
-          val lo = hexPair.groupValues[2].toIntOrNull(16) ?: return true
-          val dotted = "${(hi ushr 8) and 0xff}.${hi and 0xff}.${(lo ushr 8) and 0xff}.${lo and 0xff}"
-          return isPrivateOrLocalHostname(dotted)
-        }
-        if (host.startsWith("::ffff:")) return true
-      }
+      return isNonPublicIpv6(host)
     }
     return false
+  }
+
+  private fun isPrivateIpv4(a: Int, b: Int, c: Int, d: Int): Boolean {
+    if (a == 0 || a == 10 || a == 127 || a >= 224) return true
+    if (a == 169 && b == 254) return true
+    if (a == 172 && b in 16..31) return true
+    if (a == 192 && (b == 0 || (b == 88 && c == 99) || b == 168)) return true
+    if (a == 192 && b == 0 && c == 2) return true
+    if (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) return true
+    if (a == 203 && b == 0 && c == 113) return true
+    if (a == 100 && b in 64..127) return true
+    return false
+  }
+
+  private fun isNonPublicIpv6(host: String): Boolean {
+    return try {
+      // Only called for colon-bearing host strings. InetAddress parses IPv6 literals
+      // locally; this path does not resolve ordinary DNS hostnames.
+      val bytes = InetAddress.getByName(host).address
+      if (bytes.size != 16) return true
+      val octets = bytes.map { it.toInt() and 0xff }
+      val allZero = octets.all { it == 0 }
+      val loopback = octets.dropLast(1).all { it == 0 } && octets.last() == 1
+      if (allZero || loopback) return true
+
+      val first = octets[0]
+      val second = octets[1]
+      // IPv6 unspecified/loopback, ULA, link-local, site-local and multicast.
+      if ((first and 0xfe) == 0xfc) return true
+      if (first == 0xfe && (second and 0xc0) == 0x80) return true
+      if (first == 0xfe && (second and 0xc0) == 0xc0) return true
+      if (first == 0xff) return true
+      // Documentation, benchmarking, discard-only and tunnel ranges.
+      if (first == 0x20 && second == 0x01 && octets[2] == 0x0d && octets[3] == 0xb8) return true
+      if (first == 0x20 && second == 0x01 && octets[2] == 0x00 && octets[3] == 0x02) return true
+      if (first == 0x01 && second == 0x00 && octets.drop(2).all { it == 0 }) return true
+      if (first == 0x20 && second == 0x02) return true // 6to4 embeds an IPv4 destination
+      if (first == 0x20 && second == 0x01 && octets[2] == 0 && octets[3] == 0) return true // Teredo
+
+      val mapped = octets.take(10).all { it == 0 } && octets[10] == 0xff && octets[11] == 0xff
+      val compatible = octets.take(12).all { it == 0 }
+      if (mapped || compatible) {
+        return isPrivateIpv4(octets[12], octets[13], octets[14], octets[15])
+      }
+      false
+    } catch (_: Exception) {
+      // Malformed IPv6 authorities are not safe public destinations.
+      true
+    }
   }
 
   private fun isPublicHttpUrl(uri: String): Boolean {
