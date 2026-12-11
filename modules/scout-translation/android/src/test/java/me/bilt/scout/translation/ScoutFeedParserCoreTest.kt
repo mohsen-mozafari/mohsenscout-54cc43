@@ -262,6 +262,9 @@ class ScoutFeedParserCoreTest {
             <description><![CDATA[<img src="http://2130706433/private.jpg"/>]]></description>
             <media:content url="http://0x7f000001/private-hex.jpg" width="1600" height="900"/>
             <media:thumbnail url="http://[::7f00:1]/private-ipv6.jpg"/>
+            <media:content url="http://[0:0:0:0:0:ffff:7f00:1]/private-expanded-mapped.jpg" width="1600" height="900"/>
+            <media:content url="http://[0:0:0:0:0:0:7f00:1]/private-expanded-compatible.jpg" width="1600" height="900"/>
+            <media:content url="http://[fe80:0:0:0:0:0:0:1]/private-expanded-link-local.jpg" width="1600" height="900"/>
           </item>
         </channel>
       </rss>
@@ -273,5 +276,6 @@ class ScoutFeedParserCoreTest {
     assertEquals(null, story["image"])
     @Suppress("UNCHECKED_CAST")
     val alternatives = (story["imageAlternatives"] as? List<String>).orEmpty()
-    assertFalse(alternatives.any { it.contains("2130706433") || it.contains("0x7f000001") || it.contains("::7f00:1") })
+    assertFalse(alternatives.any { it.contains("2130706433") || it.contains("0x7f000001") || it.contains("::7f00:1") ||
+      it.contains("ffff:7f00:1") || it.contains("7f00:1") || it.contains("fe80:") })
   }
