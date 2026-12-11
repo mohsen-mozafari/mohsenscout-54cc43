@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
 import { isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
+import { isAllowedYouTubeAuthNavigationUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
@@ -781,4 +782,14 @@ void test('1.0.7 security regression — public URL validation rejects credentia
     assert.equal(isPublicHttpUrl(url), false, `must reject non-public URL: ${url}`);
   }
   assert.equal(isPublicHttpUrl('https://images-assets.nasa.gov/image/test.jpg'), true);
+});
+
+
+void test('1.0.7 security regression — YouTube WebView allowlists reject credentials and nonstandard ports', () => {
+  assert.equal(isAllowedYouTubeAuthNavigationUrl('https://www.youtube.com/signin'), true);
+  assert.equal(isAllowedYouTubeAuthNavigationUrl('https://user:pass@www.youtube.com/signin'), false);
+  assert.equal(isAllowedYouTubeAuthNavigationUrl('https://www.youtube.com:8443/signin'), false);
+  assert.equal(isAllowedYouTubeEmbedMessageUrl('https://m.youtube.com/watch?v=abc123'), true);
+  assert.equal(isAllowedYouTubeEmbedMessageUrl('https://attacker@youtube.com/watch?v=abc123'), false);
+  assert.equal(isAllowedYouTubeEmbedMessageUrl('https://youtube.com:9443/watch?v=abc123'), false);
 });
