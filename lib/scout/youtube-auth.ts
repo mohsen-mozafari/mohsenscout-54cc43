@@ -84,8 +84,8 @@ export function parseYouTubeAuthMessage(
   const invalid: AuthMessageResult = { valid: false, state: 'unknown', complete: false };
   if (typeof rawData !== 'string' || !rawData.trim()) return invalid;
 
-  // If the WebView event carries a source URL, require it to be on an allowed YouTube HTTPS host.
-  if (eventUrl !== undefined && !isAllowedYouTubeAuthUrl(eventUrl)) {
+  // A WebView auth message is never trusted without a concrete HTTPS YouTube source URL.
+  if (!eventUrl || !isAllowedYouTubeAuthUrl(eventUrl)) {
     return invalid;
   }
 
