@@ -118,8 +118,8 @@ void test('Part 1: manual Backup/Restore feature and restore-only library-barrie
   // Normal persistence queues & corrupt-legacy preservation remain intact
   assert.ok(dbWebSrc.includes("const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence'"));
   assert.ok(dbNativeSrc.includes('function enqueueLibraryWrite'));
-  assert.ok(researchSrc.includes('CORRUPT_LEGACY_PRESERVATION_KEY'));
-  assert.ok(researchSrc.includes(':corrupt_backup'));
+  assert.ok(researchSrc.includes("quarantineResearchSectionPayload('legacy', json)"));
+  assert.ok(researchSrc.includes('quarantineResearchSectionPayload(`quarantine:research:${sec}`, rawPayload)'));
   assert.ok(newsSrc.includes('savedMutationQueue'));
 });
 
