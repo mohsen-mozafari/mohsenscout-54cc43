@@ -339,6 +339,7 @@ export async function searchVideos(
       }
       throw err;
     }
+    if (signal?.aborted) throw new Error('Aborted');
     const hits: Hit[] = (detail.items ?? []).map((d) => ({
       id: { videoId: d.id },
       snippet: d.snippet,

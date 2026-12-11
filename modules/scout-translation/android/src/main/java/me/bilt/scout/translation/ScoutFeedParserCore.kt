@@ -46,7 +46,7 @@ class ScoutFeedParserCore(
     private val FEED_ROOT_RE = Regex("<(?:rss|rss:rss|feed|atom:feed|rdf:rdf|channel)\\b", RegexOption.IGNORE_CASE)
     private val EXTERNAL_DOCTYPE_RE = Regex("<!DOCTYPE\\s+[^\\[>]*>", RegexOption.IGNORE_CASE)
     private val FIRST_FEED_TAG_RE = Regex("<\\?xml\\b|<(?:rss|rss:rss|feed|atom:feed|rdf:rdf|rdf|channel)\\b", RegexOption.IGNORE_CASE)
-    private val BARE_AMP_RE = Regex("&(?!#(?:\\d+|x[0-9a-fA-F]+);|[a-zA-Z][\\w.-]{0,30};)")
+    private val BARE_AMP_RE = Regex("&(?!#(?:\\d+|x[0-9a-fA-F]+);|(?:amp|lt|gt|quot|apos);)")
     private val STOP_NODE_RE = Regex(
       "<((?:atom:)?(?:description|summary|content|subtitle)|content:encoded|media:description|itunes:summary|dc:description)(\\b[^>]*)>([\\s\\S]*?)</\\1\\s*>",
       RegexOption.IGNORE_CASE,
@@ -112,6 +112,15 @@ class ScoutFeedParserCore(
       "uacute" to "\u00FA", "ugrave" to "\u00F9", "ucirc" to "\u00FB", "uuml" to "\u00FC",
       "ntilde" to "\u00F1", "ccedil" to "\u00E7", "szlig" to "\u00DF", "yacute" to "\u00FD", "yuml" to "\u00FF",
       "ensp" to " ", "emsp" to " ", "thinsp" to " ",
+      "alpha" to "\u03B1", "beta" to "\u03B2", "gamma" to "\u03B3", "delta" to "\u03B4",
+      "epsilon" to "\u03B5", "zeta" to "\u03B6", "eta" to "\u03B7", "theta" to "\u03B8",
+      "lambda" to "\u03BB", "mu" to "\u03BC", "nu" to "\u03BD", "xi" to "\u03BE",
+      "pi" to "\u03C0", "rho" to "\u03C1", "sigma" to "\u03C3", "tau" to "\u03C4",
+      "phi" to "\u03C6", "chi" to "\u03C7", "psi" to "\u03C8", "omega" to "\u03C9",
+      "prime" to "\u2032", "approx" to "\u2248", "ne" to "\u2260", "le" to "\u2264",
+      "ge" to "\u2265", "infin" to "\u221E", "larr" to "\u2190", "rarr" to "\u2192",
+      "uarr" to "\u2191", "darr" to "\u2193", "harr" to "\u2194", "sup2" to "\u00B2",
+      "sup3" to "\u00B3", "micro" to "\u00B5", "permil" to "\u2030", "dagger" to "\u2020",
     )
   }
 

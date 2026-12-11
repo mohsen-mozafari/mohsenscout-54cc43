@@ -1,4 +1,4 @@
-import { discoverFeedUrl, parseFeedAsync, type Story } from './feed';
+import { discoverFeedUrl, isPublicHttpUrl, parseFeedAsync, type Story } from './feed';
 import { hasOffThreadFeedParser } from './feed-worker';
 import { recordNetworkError, recordNetworkTimeout } from './perf-metrics';
 import { readBoundedTextResponse } from './recovery-html';
@@ -154,7 +154,25 @@ export async function feedText(
         error instanceof HttpError &&
         (error.status === 408 || error.status === 429 || error.status >= 500);
       if (signal?.aborted || !retry || attempt >= maxRetries) throw error;
-      await new Promise((resolve) => setTimeout(resolve, retryDelays[attempt] ?? 250));
+      await new Promise<void>((resolve, reject) => {
+        const delayMs = retryDelays[attempt] ?? 250;
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(new Error('Aborted'));
+        };
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, delayMs);
+        if (signal) {
+          if (signal.aborted) {
+            clearTimeout(timer);
+            reject(new Error('Aborted'));
+          } else {
+            signal.addEventListener('abort', onAbort, { once: true });
+          }
+        }
+      });
     }
   }
 }
@@ -260,12 +278,20 @@ async function trySingleFeedUrl(
   url: string,
   signal: AbortSignal | undefined,
   timeout: number,
+  deadline: number,
   allowAlternateProfile: boolean,
   ctx: FeedTaskContext,
 ): Promise<{ stories: Story[]; resolvedUrl: string }> {
   const maxEntries = source.relevance ? 60 : 32;
   const raw = await networkPool.enqueue(
-    (jobSignal) => feedText(url, jobSignal, { timeout, retries: allowAlternateProfile ? 1 : 0 }),
+    (jobSignal) => {
+      const remainingMs = deadline - Date.now();
+      if (remainingMs <= 0) throw new TimeoutError();
+      return feedText(url, jobSignal, {
+        timeout: Math.min(timeout, Math.max(1_000, remainingMs)),
+        retries: allowAlternateProfile ? 1 : 0,
+      });
+    },
     {
       priority: ctx.priority ?? 'normal',
       desk: ctx.desk,
@@ -283,14 +309,17 @@ async function trySingleFeedUrl(
     return { stories, resolvedUrl: url };
   } catch (parseError) {
     const discovered = discoverFeedUrl(raw, url);
-    if (discovered && discovered !== url && !signal?.aborted) {
+    if (discovered && discovered !== url && isPublicHttpUrl(discovered) && !signal?.aborted) {
       try {
         const discoveredRaw = await networkPool.enqueue(
-          (jobSignal) =>
-            feedText(discovered, jobSignal, {
-              timeout: Math.min(4_500, timeout),
+          (jobSignal) => {
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) throw new TimeoutError();
+            return feedText(discovered, jobSignal, {
+              timeout: Math.min(4_500, timeout, Math.max(1_000, remainingMs)),
               retries: 0,
-            }),
+            });
+          },
           {
             priority: ctx.priority ?? 'normal',
             desk: ctx.desk,
@@ -312,12 +341,15 @@ async function trySingleFeedUrl(
     if (typeof document === 'undefined' && allowAlternateProfile && !signal?.aborted) {
       try {
         const browserRaw = await networkPool.enqueue(
-          (jobSignal) =>
-            feedText(url, jobSignal, {
-              timeout: Math.min(4_500, timeout),
+          (jobSignal) => {
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) throw new TimeoutError();
+            return feedText(url, jobSignal, {
+              timeout: Math.min(4_500, timeout, Math.max(1_000, remainingMs)),
               retries: 0,
               profile: 'browser',
-            }),
+            });
+          },
           {
             priority: ctx.priority ?? 'normal',
             desk: ctx.desk,
@@ -370,7 +402,15 @@ export async function fetchAndParseFeed(
     const fallbackStep = source.official ? 5_500 : 4_500;
     const stepTimeout = Math.min(i === 0 ? primaryStep : fallbackStep, Math.max(1_500, remaining));
     try {
-      const result = await trySingleFeedUrl(source, candidate, signal, stepTimeout, i === 0, ctx);
+      const result = await trySingleFeedUrl(
+        source,
+        candidate,
+        signal,
+        stepTimeout,
+        deadline,
+        i === 0,
+        ctx,
+      );
       if (result.stories.length > 0) {
         return {
           ...result,
@@ -421,13 +461,22 @@ export async function fetchAndParseFeed(
       );
       const discovered = discoverFeedUrl(siteHtml, source.site);
       const afterSite = deadline - Date.now();
-      if (discovered && !candidates.includes(discovered) && afterSite >= 1_500 && !signal?.aborted) {
+      if (
+        discovered &&
+        isPublicHttpUrl(discovered) &&
+        !candidates.includes(discovered) &&
+        afterSite >= 1_500 &&
+        !signal?.aborted
+      ) {
         const discoveredRaw = await networkPool.enqueue(
-          (jobSignal) =>
-            feedText(discovered, jobSignal, {
-              timeout: Math.min(3_500, afterSite),
+          (jobSignal) => {
+            const remainingMs = deadline - Date.now();
+            if (remainingMs <= 0) throw new TimeoutError();
+            return feedText(discovered, jobSignal, {
+              timeout: Math.min(3_500, Math.max(1_000, remainingMs)),
               retries: 0,
-            }),
+            });
+          },
           {
             priority: ctx.priority ?? 'normal',
             desk: ctx.desk,

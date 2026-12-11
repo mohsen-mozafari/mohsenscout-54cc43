@@ -20,7 +20,7 @@ function looksLikeNonEmptyFeed(text) {
       return false;
     }
   }
-  return /<(?:rss|feed|rdf:RDF)\b/i.test(trimmed) && /<(?:item|entry|atom:entry|rss:item)\b/i.test(trimmed);
+  return /<(?:rss|rss:rss|feed|atom:feed|rdf:RDF)\b/i.test(trimmed) && /<(?:item|entry|atom:entry|rss:item)\b/i.test(trimmed);
 }
 
 const MAX_FEED_HEALTH_BYTES = 5 * 1024 * 1024;

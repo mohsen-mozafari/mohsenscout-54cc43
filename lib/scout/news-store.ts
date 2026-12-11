@@ -1160,15 +1160,27 @@ export const useSaved = create<SavedStore>((set, get) => ({
               const parsed: unknown = JSON.parse(raw);
               if (Array.isArray(parsed)) {
                 const validStories: Story[] = [];
+                const invalidStories: unknown[] = [];
                 for (const item of parsed) {
                   const validated = storySchema.safeParse(item);
                   if (validated.success) validStories.push(validated.data);
+                  else invalidStories.push(item);
                 }
                 const valid = dedupeStories(validStories);
                 if (valid.length > 0) {
                   await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(valid)), {
                     priority: 'critical',
                   });
+                }
+                if (invalidStories.length > 0) {
+                  await AsyncStorage.setItem(
+                    SAVED_CORRUPT_PRESERVATION_KEY,
+                    JSON.stringify(invalidStories),
+                  );
+                  recordDiagnostic(
+                    'storage',
+                    `Preserved ${invalidStories.length} invalid legacy saved story entry(ies)`,
+                  );
                 }
                 set({
                   items: valid,

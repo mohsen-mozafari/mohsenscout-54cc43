@@ -322,29 +322,39 @@ export async function readDeskSnapshotsStrict(
     }
 
     if (corruptRows.length > 0) {
-      await enqueueLibraryWrite(async () => {
-        const db = await getDb();
-        const now = Date.now();
-        await db.withTransactionAsync(async () => {
-          const qStmt = await db.prepareAsync(
-            `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
-             VALUES (?, ?, ?, ?, ?)`,
-          );
-          try {
-            for (const item of corruptRows) {
-              await qStmt.executeAsync([
-                'feed_stories',
-                `${desk}:${item.source}`,
-                'malformed_feed_story_json',
-                item.payload,
-                now,
-              ]);
+      try {
+        await enqueueLibraryWrite(async () => {
+          const db = await getDb();
+          const now = Date.now();
+          await db.withTransactionAsync(async () => {
+            const qStmt = await db.prepareAsync(
+              `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+               VALUES (?, ?, ?, ?, ?)`,
+            );
+            try {
+              for (const item of corruptRows) {
+                await qStmt.executeAsync([
+                  'feed_stories',
+                  `${desk}:${item.source}`,
+                  'malformed_feed_story_json',
+                  item.payload,
+                  now,
+                ]);
+              }
+            } finally {
+              await qStmt.finalizeAsync();
             }
-          } finally {
-            await qStmt.finalizeAsync();
-          }
+          });
         });
-      }).catch(() => undefined);
+      } catch (quarantineErr) {
+        return {
+          ok: false,
+          error:
+            quarantineErr instanceof Error
+              ? `Could not quarantine malformed feed rows: ${quarantineErr.message}`
+              : 'Could not quarantine malformed feed rows.',
+        };
+      }
     }
 
     const data: StoredSnapshotRow[] = sourceRows.map((row) => {

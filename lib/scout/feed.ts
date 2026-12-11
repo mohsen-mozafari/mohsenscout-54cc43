@@ -119,6 +119,55 @@ export function httpUrl(value: string, base?: string, clean = false): string | u
   }
 }
 
+export function isPrivateOrLocalHostname(hostname: string): boolean {
+  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal')
+  ) {
+    return true;
+  }
+  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    const a = Number(ipv4Match[1]);
+    const b = Number(ipv4Match[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (host.includes(':')) {
+    if (
+      host === '::' ||
+      host === '::1' ||
+      host.startsWith('fe80:') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd')
+    ) {
+      return true;
+    }
+    if (host.startsWith('::ffff:')) {
+      return isPrivateOrLocalHostname(host.slice(7));
+    }
+  }
+  return false;
+}
+
+export function isPublicHttpUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    return !isPrivateOrLocalHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 export function canonicalStoryUrl(rawUrl: string): string {
   const cleaned = httpUrl(rawUrl, undefined, true);
   if (!cleaned) return rawUrl.split('#')[0].trim().toLowerCase();
@@ -699,7 +748,7 @@ export function discoverFeedUrl(html: string, baseUrl: string): string | undefin
     if (/comment/i.test(title) || /\/comments\/feed/i.test(href)) priority -= 20;
 
     const resolved = httpUrl(decodeHTML(href), baseUrl);
-    if (resolved && resolved !== baseUrl) {
+    if (resolved && resolved !== baseUrl && isPublicHttpUrl(resolved)) {
       candidates.push({ url: resolved, priority });
     }
   }

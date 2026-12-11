@@ -139,8 +139,9 @@ function httpUrl(value, base, clean) {
       return undefined;
     }
     if (clean) {
+      u.hash = '';
       for (const key of Array.from(u.searchParams.keys())) {
-        if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid)$/i.test(key)) u.searchParams.delete(key);
+        if (/^utm_|^(fbclid|gclid|mc_cid|mc_eid|ref_src|ref_url|yclid|igshid)$/i.test(key)) u.searchParams.delete(key);
       }
     }
     return u.href;
@@ -560,7 +561,12 @@ function getWebWorker(): Worker | null {
   try {
     const blob = new Blob([WORKER_SOURCE], { type: 'application/javascript' });
     const url = URL.createObjectURL(blob);
-    const worker = new Worker(url);
+    let worker: Worker;
+    try {
+      worker = new Worker(url);
+    } finally {
+      URL.revokeObjectURL(url);
+    }
     worker.addEventListener(
       'message',
       (

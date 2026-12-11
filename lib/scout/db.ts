@@ -459,27 +459,29 @@ export async function readCachedTranslation(
 }
 
 export function writeCachedTranslation(row: CachedTranslationRow): Promise<void> {
-  return enqueueWrite(TRANSLATION_ROW_KEY(row.kind, row.itemId), () =>
+  return enqueueWrite(TRANSLATION_ANY_PREFIX, () =>
     AsyncStorage.setItem(TRANSLATION_ROW_KEY(row.kind, row.itemId), JSON.stringify(row)),
   );
 }
 
-export async function clearCachedTranslations(
+export function clearCachedTranslations(
   protectedStoryIds: ReadonlySet<string>,
 ): Promise<void> {
-  const allKeys = await AsyncStorage.getAllKeys();
-  const storyPrefix = TRANSLATION_KIND_PREFIX('story');
-  const toRemove = allKeys.filter((key) => {
-    if (!key.startsWith(TRANSLATION_ANY_PREFIX)) return false;
-    if (key.startsWith(storyPrefix)) {
-      const id = key.slice(storyPrefix.length);
-      return !protectedStoryIds.has(id);
+  return enqueueWrite(TRANSLATION_ANY_PREFIX, async () => {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const storyPrefix = TRANSLATION_KIND_PREFIX('story');
+    const toRemove = allKeys.filter((key) => {
+      if (!key.startsWith(TRANSLATION_ANY_PREFIX)) return false;
+      if (key.startsWith(storyPrefix)) {
+        const id = key.slice(storyPrefix.length);
+        return !protectedStoryIds.has(id);
+      }
+      return true;
+    });
+    if (toRemove.length > 0) {
+      await AsyncStorage.multiRemove(toRemove);
     }
-    return true;
   });
-  if (toRemove.length > 0) {
-    await AsyncStorage.multiRemove(toRemove);
-  }
 }
 
 export async function pruneCachedTranslations(
@@ -526,7 +528,7 @@ export async function pruneCachedTranslations(
     let removedCount = 0;
     let freedBytes = 0;
     for (const candidate of toRemove) {
-      await enqueueWrite(candidate.key, async () => {
+      await enqueueWrite(TRANSLATION_ANY_PREFIX, async () => {
         const currentRaw = await AsyncStorage.getItem(candidate.key);
         if (!currentRaw) return;
         let currentUpdatedAt = 0;

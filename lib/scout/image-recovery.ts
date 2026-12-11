@@ -1,7 +1,7 @@
 import { decodeHTML } from 'entities';
 import { Platform } from 'react-native';
 import { recordDiagnostic } from './crash-log';
-import { httpUrl } from './feed';
+import { httpUrl, isPublicHttpUrl } from './feed';
 import { readBoundedRecoveryHtml } from './recovery-html';
 import { imagePool } from './scheduler';
 import { URL } from './urls';
@@ -12,49 +12,6 @@ const RECOVERY_TIMEOUT_MS = 5_500;
 const MAX_CACHE_ENTRIES = 150;
 const POSITIVE_CACHE_TTL_MS = 30 * 60 * 1000;
 const NEGATIVE_CACHE_TTL_MS = 5 * 60 * 1000;
-
-function isPrivateOrLocalHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
-  if (!host) return true;
-  if (
-    host === 'localhost' ||
-    host.endsWith('.localhost') ||
-    host.endsWith('.local') ||
-    host.endsWith('.internal')
-  ) {
-    return true;
-  }
-  const ipv4Match = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    const a = Number(ipv4Match[1]);
-    const b = Number(ipv4Match[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    if (a === 100 && b >= 64 && b <= 127) return true;
-    return false;
-  }
-  if (host.includes(':')) {
-    if (host === '::' || host === '::1' || host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
-      return true;
-    }
-    if (host.startsWith('::ffff:')) {
-      return isPrivateOrLocalHostname(host.slice(7));
-    }
-  }
-  return false;
-}
-
-function isPublicRecoveryUrl(rawUrl: string): boolean {
-  try {
-    const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
-    return !isPrivateOrLocalHostname(parsed.hostname);
-  } catch {
-    return false;
-  }
-}
 
 type RecoveryCacheEntry = {
   images: string[];
@@ -161,7 +118,7 @@ export async function recoverArticleImages(
 ): Promise<string[]> {
   if (signal?.aborted) return [];
   const normalized = httpUrl(articleUrl);
-  if (!normalized || !isPublicRecoveryUrl(normalized)) return [];
+  if (!normalized || !isPublicHttpUrl(normalized)) return [];
 
   if (forceRefresh) {
     cache.delete(normalized);
@@ -204,7 +161,7 @@ export async function recoverArticleImages(
             signal: controller.signal,
             headers,
           });
-          if (response.url && !isPublicRecoveryUrl(response.url)) {
+          if (response.url && !isPublicHttpUrl(response.url)) {
             if (isCurrentGeneration()) remember(normalized, []);
             return [];
           }
@@ -217,7 +174,8 @@ export async function recoverArticleImages(
             recordDiagnostic('image', `OG recovery rejected (${bounded.reason})`, { level: 'warn' });
             return [];
           }
-          const images = extractMetaImages(bounded.html, normalized);
+          const baseUrl = response.url || normalized;
+          const images = extractMetaImages(bounded.html, baseUrl);
           if (isCurrentGeneration()) remember(normalized, images);
           return images;
         } catch {
