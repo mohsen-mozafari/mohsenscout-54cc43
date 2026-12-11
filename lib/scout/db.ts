@@ -114,6 +114,12 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
 // Feed Snapshots
 // ---------------------------------------------------------------------------
 
+const asyncStorageAdapter = {
+  getItem: (key: string) => AsyncStorage.getItem(key),
+  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+  getAllKeys: () => AsyncStorage.getAllKeys(),
+};
+
 const FEED_QUARANTINE_KEY = (desk: Desk) => `scout:db:quarantine:feeds:${desk}`;
 const feedQuarantineStores = {
   space: createAppendOnlyQuarantineStore(asyncStorageAdapter, FEED_QUARANTINE_KEY('space')),
@@ -267,12 +273,6 @@ export async function getFeedStorageBytes(): Promise<number> {
 // ---------------------------------------------------------------------------
 
 const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence';
-
-const asyncStorageAdapter = {
-  getItem: (key: string) => AsyncStorage.getItem(key),
-  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
-  getAllKeys: () => AsyncStorage.getAllKeys(),
-};
 
 const webSavedStoriesStore = createWebSavedStoriesStore(
   asyncStorageAdapter,
