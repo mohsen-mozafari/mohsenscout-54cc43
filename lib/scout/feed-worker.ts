@@ -146,12 +146,20 @@ function isPrivateOrLocalHostname(hostname) {
   if (ipv4Match) {
     const a = Number(ipv4Match[1]);
     const b = Number(ipv4Match[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
+    const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if ([a, b, c, d].some((part) => part > 255)) return true;
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
+    if (a === 192 && (b === 0 || b === 168 || (b === 88 && c === 99))) return true;
+    if (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
     return false;
+  }
+  if (/^(?:(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+)){0,3})$/i.test(host)) {
+    return true;
   }
   if (host.includes(':')) {
     if (
@@ -159,13 +167,16 @@ function isPrivateOrLocalHostname(hostname) {
       host === '::1' ||
       /^fe[89a-f][0-9a-f]:/.test(host) ||
       /^ff[0-9a-f]{2}:/.test(host) ||
+      /^fec[0-9a-f]:/.test(host) ||
       host.startsWith('fc') ||
-      host.startsWith('fd')
+      host.startsWith('fd') ||
+      host.startsWith('2001:db8:') ||
+      host.startsWith('100:')
     ) {
       return true;
     }
-    if (host.startsWith('::ffff:')) {
-      const mapped = host.slice(7);
+    if (host.startsWith('::ffff:') || host.startsWith('::')) {
+      const mapped = host.startsWith('::ffff:') ? host.slice(7) : host.slice(2);
       if (/^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$/.test(mapped)) {
         return isPrivateOrLocalHostname(mapped);
       }
@@ -176,7 +187,7 @@ function isPrivateOrLocalHostname(hostname) {
         const dotted = ((hi >> 8) & 0xff) + '.' + (hi & 0xff) + '.' + ((lo >> 8) & 0xff) + '.' + (lo & 0xff);
         return isPrivateOrLocalHostname(dotted);
       }
-      return true;
+      if (host.startsWith('::ffff:')) return true;
     }
   }
   return false;
