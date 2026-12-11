@@ -269,13 +269,13 @@ export async function runStorageMaintenance(options?: {
         removedKeys += chunk.length;
       }
     }
-  } catch (error) {
+  } catch {
     recordStorageWriteError();
   }
 
   try {
     await setMetaValue(META_MAINTENANCE_KEY, String(Date.now()));
-  } catch (error) {
+  } catch {
     recordStorageWriteError();
   }
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
