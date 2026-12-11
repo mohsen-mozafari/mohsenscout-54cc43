@@ -816,7 +816,7 @@ void test('1.0.7 security regression — network requests reject redirects befor
     const body = await request(
       'https://example.test/feed.xml',
       async (response) => response.text(),
-      {},
+      { redirect: 'follow' },
       1000,
     );
     assert.equal(body, 'safe response');
