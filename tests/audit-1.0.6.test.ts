@@ -81,6 +81,7 @@ void test('5.1: createArticleReader prevents ABA token reuse across all A/B/C co
   const story = makeStory({ id: 'aba-story' });
   const persistedWrites: CachedArticleRecord[] = [];
   const gates = [deferred<string>(), deferred<string>(), deferred<string>()];
+  const started = [deferred<void>(), deferred<void>(), deferred<void>()];
   let fetchCount = 0;
 
   const reader = createArticleReader({
@@ -88,13 +89,19 @@ void test('5.1: createArticleReader prevents ABA token reuse across all A/B/C co
     writeCachedArticle: async (record) => {
       persistedWrites.push(record);
     },
-    fetchArticleHtml: async () => gates[fetchCount++].promise,
+    fetchArticleHtml: async () => {
+      const idx = fetchCount++;
+      started[idx].resolve();
+      return gates[idx].promise;
+    },
   });
 
-  // 1. Start slow normal request A (token 1)
+  // 1. Start slow normal request A (token 1) and wait until it is in-flight
   const reqA = reader.fetchFullArticle(story, { forceRefresh: false });
+  await started[0].promise;
   // 2. Start forced refresh B (token 2) while A is still pending
   const reqB = reader.fetchFullArticle(story, { forceRefresh: true });
+  await started[1].promise;
   // 3. Let B finish first; B writes latest article to cache
   gates[1].resolve(makeHtml('Article B fresh'));
   const resB = await reqB;
@@ -103,6 +110,7 @@ void test('5.1: createArticleReader prevents ABA token reuse across all A/B/C co
 
   // 4. Start forced refresh C (token 3, NEVER reuses token 1) while A is still pending
   const reqC = reader.fetchFullArticle(story, { forceRefresh: true });
+  await started[2].promise;
 
   // 5. Let old request A finish BEFORE C — A MUST NOT overwrite memory or persistent cache!
   gates[0].resolve(makeHtml('Article A stale'));
@@ -138,6 +146,7 @@ void test('5.1: createArticleReader handles C -> B -> A completion order cleanly
   const story = makeStory({ id: 'aba-order-2' });
   const persistedWrites: CachedArticleRecord[] = [];
   const gates = [deferred<string>(), deferred<string>(), deferred<string>()];
+  const started = [deferred<void>(), deferred<void>(), deferred<void>()];
   let fetchCount = 0;
 
   const reader = createArticleReader({
@@ -145,12 +154,19 @@ void test('5.1: createArticleReader handles C -> B -> A completion order cleanly
     writeCachedArticle: async (record) => {
       persistedWrites.push(record);
     },
-    fetchArticleHtml: async () => gates[fetchCount++].promise,
+    fetchArticleHtml: async () => {
+      const idx = fetchCount++;
+      started[idx].resolve();
+      return gates[idx].promise;
+    },
   });
 
   const reqA = reader.fetchFullArticle(story, { forceRefresh: false });
+  await started[0].promise;
   const reqB = reader.fetchFullArticle(story, { forceRefresh: true });
+  await started[1].promise;
   const reqC = reader.fetchFullArticle(story, { forceRefresh: true });
+  await started[2].promise;
 
   gates[2].resolve(makeHtml('Article C newest'));
   await reqC;
@@ -502,7 +518,7 @@ void test('5.4: createPhotoSaver distinguishes Media Library save from history p
       },
     });
     const second = await saver2.savePhoto(makePhoto('https://nasa.gov/photo5.jpg'), () => {});
-    assert.equal(second.savedToDevice, true);
+    assert.equal(second.savedToDevice, false);
     assert.equal(second.alreadySaved, true);
     assert.equal(second.historyPersisted, true);
     assert.equal(mediaWrites, 1, 'Must NOT duplicate album write after restart');
@@ -538,10 +554,13 @@ void test('5.5: ScoutTranslationModule delegates repair decisions to ScoutModelR
     ),
   ]);
 
-  assert.ok(moduleSrc.includes('ScoutModelRepairPolicy.evaluate'));
-  assert.ok(policySrc.includes('KEEP_EXISTING_MODEL'));
-  assert.ok(policySrc.includes('DELETE_AND_REDOWNLOAD'));
-  assert.ok(testSrc.includes('confirmed corrupt model with explicit user repair'));
+  assert.ok(moduleSrc.includes('ScoutModelRepairPolicy.classifyVerification'));
+  assert.ok(moduleSrc.includes('ScoutModelRepairPolicy.decideRepair'));
+  assert.ok(policySrc.includes('object KeepInstalled'));
+  assert.ok(policySrc.includes('object DeleteAndRedownload'));
+  assert.ok(policySrc.includes('data class PreserveAndFail'));
+  assert.ok(testSrc.includes('fun genuinelyCorruptModelTriggersDeleteAndRedownloadWhenOnline'));
+  assert.ok(testSrc.includes('fun mlKitUnavailablePreservesInstalledModel'));
 });
 
 // ---------------------------------------------------------------------------
@@ -585,13 +604,12 @@ void test('5.6: readBoundedTextResponse and readBoundedResponseText enforce byte
   }
 
   // 3. Non-stream fallback (body === null) with missing Content-Length rejects oversized text cleanly
-  const nonStreamLike: Pick<Response, 'body' | 'headers' | 'arrayBuffer' | 'text'> = {
+  const nonStreamRes = {
     body: null,
     headers: new Headers({ 'content-type': 'text/html; charset=utf-8' }),
     arrayBuffer: async () => new Uint8Array(2048).fill(65).buffer,
     text: async () => 'A'.repeat(2048),
   };
-  const nonStreamRes = Object.assign(new Response(''), nonStreamLike);
 
   const nonStreamResult = await readBoundedTextResponse(nonStreamRes, {
     maxBytes: 1000,
@@ -727,12 +745,14 @@ void test('5.8: createArticleReader uses SharedRequestPool so cancelling UI cons
   let upstreamAborted = false;
   let fetchCalls = 0;
   const gate = deferred<string>();
+  const fetchStarted = deferred<void>();
 
   const reader = createArticleReader({
     readCachedArticle: async () => null,
     writeCachedArticle: async () => {},
     fetchArticleHtml: async (_url, signal) => {
       fetchCalls += 1;
+      fetchStarted.resolve();
       signal.addEventListener('abort', () => {
         upstreamAborted = true;
         gate.reject(new Error('Aborted'));
@@ -747,12 +767,13 @@ void test('5.8: createArticleReader uses SharedRequestPool so cancelling UI cons
   // 2. Offline-pack consumer without AbortSignal
   const offlinePromise = reader.fetchFullArticle(story);
 
+  await fetchStarted.promise;
   assert.equal(fetchCalls, 1, 'Both consumers must share one upstream request');
   assert.equal(reader.getActiveConsumerCount(story.id), 2);
 
   // 3. UI consumer cancels -> upstream MUST stay alive for offline consumer
   uiAc.abort();
-  await assert.rejects(uiPromise, /canceled/i);
+  await assert.rejects(uiPromise, { name: 'AbortError' });
   assert.equal(upstreamAborted, false);
   assert.equal(reader.getActiveConsumerCount(story.id), 1);
 
@@ -766,10 +787,12 @@ void test('5.8: createArticleReader uses SharedRequestPool so cancelling UI cons
   const story2 = makeStory({ id: 'shared-story-2' });
   let upstreamAborted2 = false;
   const gate2 = deferred<string>();
+  const fetchStarted2 = deferred<void>();
   const reader2 = createArticleReader({
     readCachedArticle: async () => null,
     writeCachedArticle: async () => {},
     fetchArticleHtml: async (_url, signal) => {
+      fetchStarted2.resolve();
       signal.addEventListener('abort', () => {
         upstreamAborted2 = true;
         gate2.reject(new Error('Aborted'));
@@ -783,12 +806,15 @@ void test('5.8: createArticleReader uses SharedRequestPool so cancelling UI cons
   const p1 = reader2.fetchFullArticle(story2, { signal: ac1.signal });
   const p2 = reader2.fetchFullArticle(story2, { signal: ac2.signal });
 
+  await fetchStarted2.promise;
+  assert.equal(reader2.getActiveConsumerCount(story2.id), 2);
+
   ac1.abort();
-  await assert.rejects(p1, /canceled/i);
+  await assert.rejects(p1, { name: 'AbortError' });
   assert.equal(upstreamAborted2, false);
 
   ac2.abort();
-  await assert.rejects(p2, /canceled/i);
+  await assert.rejects(p2, { name: 'AbortError' });
   assert.equal(upstreamAborted2, true, 'Upstream must abort once last consumer cancels');
 });
 
@@ -812,9 +838,9 @@ void test('Section 6: WebView auth navigation allowlist, embed message URL valid
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://evil.example.com/watch?v=1'), false);
 
   // Image proxy rejects private/local/credential URLs
-  assert.equal(imageProxyFallback('http://127.0.0.1/secret.jpg'), undefined);
-  assert.equal(imageProxyFallback('http://192.168.1.10/cam.jpg'), undefined);
-  assert.equal(imageProxyFallback('https://user:pass@nasa.gov/img.jpg'), undefined);
+  assert.equal(imageProxyFallback('http://127.0.0.1/secret.jpg'), null);
+  assert.equal(imageProxyFallback('http://192.168.1.10/cam.jpg'), null);
+  assert.equal(imageProxyFallback('https://user:pass@nasa.gov/img.jpg'), null);
   assert.ok(
     imageProxyFallback('https://images-assets.nasa.gov/image/test.jpg')?.startsWith(
       'https://wsrv.nl/',

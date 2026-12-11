@@ -128,7 +128,14 @@ function decodeWithinByteCap(bytes: Uint8Array, maxBytes: number): string {
   return truncateStringToUtf8Bytes(text, maxBytes);
 }
 
-function parseContentLength(response: Response): number {
+export type BoundedResponseLike = {
+  headers?: Pick<Headers, 'get'>;
+  body?: ReadableStream<Uint8Array> | null;
+  arrayBuffer?: () => Promise<ArrayBuffer>;
+  text?: () => Promise<string>;
+};
+
+function parseContentLength(response: BoundedResponseLike): number {
   const raw = response.headers?.get?.('content-length');
   if (!raw) return NaN;
   const parsed = Number(raw.trim());
@@ -152,7 +159,7 @@ function isAbortLikeError(error: unknown): boolean {
  *   before JS receives it when `Content-Length` is omitted or understated.
  */
 export async function readBoundedTextResponse(
-  response: Response,
+  response: BoundedResponseLike,
   options: BoundedReadOptions,
 ): Promise<BoundedReadResult> {
   const {
@@ -169,7 +176,7 @@ export async function readBoundedTextResponse(
   }
 
   const contentLength = parseContentLength(response);
-  const body = response.body as ReadableStream<Uint8Array> | null | undefined;
+  const body = response.body;
   const reader = body && typeof body.getReader === 'function' ? body.getReader() : undefined;
 
   if (!reader) {
@@ -218,6 +225,9 @@ export async function readBoundedTextResponse(
     }
 
     // Minimal Response polyfill without arrayBuffer() or getReader(): fallback to text().
+    if (typeof response.text !== 'function') {
+      return { ok: false, reason: 'oversized_non_stream_body' };
+    }
     let text: string;
     try {
       text = await response.text();
