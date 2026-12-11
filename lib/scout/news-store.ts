@@ -464,12 +464,12 @@ export const useNews = create<NewsStore>((set, get) => ({
             const reason = quarantineErr instanceof Error
               ? quarantineErr.message
               : 'Could not preserve malformed feed payload.';
-            recordDiagnostic('storage', \`Feed quarantine failed (\${desk}/\${item.source})\`, reason);
+            recordDiagnostic('storage', `Feed quarantine failed (${desk}/${item.source})`, reason);
             set((s) => ({
               [desk]: {
                 ...s[desk],
                 hydrated: false,
-                storageError: \`Feed cache contains malformed data and quarantine preservation failed (\${reason}). Cache writes are paused.\`,
+                storageError: `Feed cache contains malformed data and quarantine preservation failed (${reason}). Cache writes are paused.`,
               },
             }));
             return;
