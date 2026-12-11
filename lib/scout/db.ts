@@ -496,30 +496,33 @@ export async function readCachedTranslation(
   kind: TranslationKind,
   itemId: string,
 ): Promise<CachedTranslationRow | null> {
+  const raw = await AsyncStorage.getItem(TRANSLATION_ROW_KEY(kind, itemId));
+  if (raw === null) return null;
+  let parsed: unknown;
   try {
-    const raw = await AsyncStorage.getItem(TRANSLATION_ROW_KEY(kind, itemId));
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed as Partial<CachedTranslationRow>;
-    if (
-      typeof candidate.itemId === 'string' &&
-      typeof candidate.fingerprint === 'string' &&
-      typeof candidate.payloadJson === 'string' &&
-      typeof candidate.updatedAt === 'number'
-    ) {
-      return {
-        kind,
-        itemId: candidate.itemId,
-        fingerprint: candidate.fingerprint,
-        payloadJson: candidate.payloadJson,
-        updatedAt: candidate.updatedAt,
-      };
-    }
-    return null;
+    parsed = JSON.parse(raw);
   } catch {
-    return null;
+    throw new Error(`Cached translation ${kind}/${itemId} is malformed JSON.`);
   }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error(`Cached translation ${kind}/${itemId} is malformed.`);
+  }
+  const candidate = parsed as Partial<CachedTranslationRow>;
+  if (
+    typeof candidate.itemId !== 'string' ||
+    typeof candidate.fingerprint !== 'string' ||
+    typeof candidate.payloadJson !== 'string' ||
+    typeof candidate.updatedAt !== 'number'
+  ) {
+    throw new Error(`Cached translation ${kind}/${itemId} has an invalid record shape.`);
+  }
+  return {
+    kind,
+    itemId,
+    fingerprint: candidate.fingerprint,
+    payloadJson: candidate.payloadJson,
+    updatedAt: candidate.updatedAt,
+  };
 }
 
 export function writeCachedTranslation(row: CachedTranslationRow): Promise<void> {
