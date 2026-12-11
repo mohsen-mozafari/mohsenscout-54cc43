@@ -360,3 +360,65 @@ void test('1.0.8 — fourth-pass structural regressions: partial legacy backfill
     'tests/scout.test.ts must not duplicate residual-1.0.4.test registration',
   );
 });
+
+void test('1.0.8 — fifth-pass regressions: glossary token collision, native test policy names, DB read fencing, migration generation guard, photo viewer candidate guard, worker rel/srcset parity', async () => {
+  // Literal XGLOSS0X in source text must not be corrupted during glossary protection/restoration.
+  const collisionInput = ['Literal XGLOSS0X stays intact while Starship launches.'];
+  const protectedCollision = protectGlossaryTerms(collisionInput, [
+    { id: 'g-col', source: 'Starship', target: 'استارشیپ' },
+  ]);
+  assert.equal(protectedCollision.tokens.length, 1);
+  assert.notEqual(protectedCollision.tokens[0]?.token, 'XGLOSS0X');
+  assert.deepEqual(
+    restoreGlossaryTerms(protectedCollision.parts, protectedCollision.tokens),
+    ['Literal XGLOSS0X stays intact while استارشیپ launches.'],
+  );
+
+  const [repairTest, dbNative, newsStore, photoViewer, feedWorker, youtubeTs] = await Promise.all([
+    readFile(
+      new URL(
+        '../modules/scout-translation/android/src/test/java/me/bilt/scout/translation/ScoutModelRepairPolicyTest.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/StoryPhotoViewer.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/youtube.ts', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    repairTest.includes('import org.junit.Assert.assertNotEquals') &&
+      repairTest.includes('RepairAction.DownloadFresh') &&
+      repairTest.includes('RepairAction.KeepInstalled') &&
+      !repairTest.includes('RepairAction.FreshDownload') &&
+      !repairTest.includes('RepairAction.AlreadyHealthy'),
+    'ScoutModelRepairPolicyTest must compile against actual RepairAction names and import assertNotEquals',
+  );
+  assert.ok(
+    dbNative.includes('readSavedStoriesStrict') &&
+      dbNative.includes('readAllResearchSectionsStrict') &&
+      dbNative.indexOf('enqueueLibraryWrite', dbNative.indexOf('readSavedStoriesStrict')) > 0 &&
+      dbNative.indexOf('enqueueLibraryWrite', dbNative.indexOf('readAllResearchSectionsStrict')) > 0,
+    'native SQLite saved-stories and research-section reads must serialize through enqueueLibraryWrite',
+  );
+  assert.ok(
+    newsStore.includes('const migrationGen = cacheGeneration;'),
+    'legacy cache migration write must guard against interleaved clear() via cacheGeneration',
+  );
+  assert.ok(
+    photoViewer.includes('const activeCandidateRef = useRef('),
+    'StoryPhotoViewer must ignore stale image onLoad/onError callbacks from prior candidates',
+  );
+  assert.ok(
+    feedWorker.includes('function addFromSrcset(') &&
+      feedWorker.includes('self|enclosure|replies|hub'),
+    'Web Worker parser must retain all srcset candidates and skip non-article link relations',
+  );
+  assert.ok(
+    youtubeTs.indexOf('if (signal?.aborted)') < youtubeTs.indexOf('const cached = cache.get(cacheId)'),
+    'searchVideos must honor an already-aborted signal before returning cached pages',
+  );
+});

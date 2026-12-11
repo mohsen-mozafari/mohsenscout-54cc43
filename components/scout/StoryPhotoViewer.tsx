@@ -357,6 +357,10 @@ function ZoomablePhoto({
   const [intrinsic, setIntrinsic] = useState(dimensions);
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
+  const activeCandidateRef = useRef({ attempt, fallbackIndex, uri: activeUri });
+  useEffect(() => {
+    activeCandidateRef.current = { attempt, fallbackIndex, uri: activeUri };
+  }, [attempt, fallbackIndex, activeUri]);
 
   // Advance to the next candidate if the current CDN URL stalls while loading.
   useEffect(() => {
@@ -594,6 +598,14 @@ function ZoomablePhoto({
               contentFit="contain"
               style={[styles.image, state !== 'ready' && styles.hidden]}
               onLoad={({ source }) => {
+                const current = activeCandidateRef.current;
+                if (
+                  current.attempt !== attempt ||
+                  current.fallbackIndex !== fallbackIndex ||
+                  current.uri !== activeUri
+                ) {
+                  return;
+                }
                 const w = source.width || 0;
                 const h = source.height || 0;
                 // YouTube returns a 120x90 gray placeholder for missing maxresdefault.jpg; fall back silently.
@@ -605,7 +617,7 @@ function ZoomablePhoto({
                   activeUri.includes('ytimg.com') &&
                   fallbackIndex + 1 < candidateUris.length
                 ) {
-                  setFallbackIndex((i) => i + 1);
+                  setFallbackIndex(fallbackIndex + 1);
                   return;
                 }
                 const loaded = {
@@ -618,8 +630,16 @@ function ZoomablePhoto({
                 onLoad({ ...loaded, mimeType: source.mediaType ?? undefined });
               }}
               onError={() => {
+                const current = activeCandidateRef.current;
+                if (
+                  current.attempt !== attempt ||
+                  current.fallbackIndex !== fallbackIndex ||
+                  current.uri !== activeUri
+                ) {
+                  return;
+                }
                 if (fallbackIndex + 1 < candidateUris.length) {
-                  setFallbackIndex((i) => i + 1);
+                  setFallbackIndex(fallbackIndex + 1);
                   return;
                 }
                 onLoad(undefined);

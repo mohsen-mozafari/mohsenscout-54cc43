@@ -187,8 +187,7 @@ function parseAttrs(attrStr) {
   return out;
 }
 
-function bestFromSrcset(srcset) {
-  let best;
+function addFromSrcset(srcset, add, fallbackW, fallbackH) {
   const re = /(?:^|[\\s,])([^\\s]+?)(?:\\s+([\\d.]+)([wx])(?=\\s|,|$)|(?=,\\s|\\s|$))/g;
   let m;
   while ((m = re.exec(srcset))) {
@@ -199,9 +198,8 @@ function bestFromSrcset(srcset) {
     let w = 0;
     if (unit === 'w') w = Math.round(value);
     else if (unit === 'x') w = Math.round(value * 800);
-    if (!best || w > best.w) best = { url, w };
+    add(url, 530, w || fallbackW, fallbackH);
   }
-  return best;
 }
 
 function extractImagesFromHtml(html, base, add) {
@@ -215,8 +213,7 @@ function extractImagesFromHtml(html, base, add) {
     if ((w && w <= 2) || (h && h <= 2)) continue;
     const srcset = attrs.srcset || attrs['data-srcset'];
     if (srcset) {
-      const best = bestFromSrcset(srcset);
-      if (best) add(best.url, 530, best.w || w, h);
+      addFromSrcset(srcset, add, w, h);
     }
     if (m[1].toLowerCase() === 'img') {
       if (attrs['data-src']) add(attrs['data-src'], 510, w, h);
@@ -409,12 +406,29 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     const altHrefMatch =
       block.match(/<(?:atom:)?link\\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i) ||
       block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["']/i);
-    const anyHrefMatch = block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["']/i);
+    let fallbackHref = '';
+    const linkTagRe = /<(?:atom:)?link\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+    let linkMatch;
+    while ((linkMatch = linkTagRe.exec(block))) {
+      const attrs = parseAttrs(linkMatch[1] || '');
+      const rel = (attrs.rel || '').toLowerCase();
+      if (
+        rel &&
+        rel !== 'alternate' &&
+        /\\b(?:self|enclosure|replies|hub|edit|via|payment|license|related|icon|logo|stylesheet)\\b/.test(rel)
+      ) {
+        continue;
+      }
+      if (attrs.href) {
+        fallbackHref = attrs.href;
+        break;
+      }
+    }
     const ytId = firstTagText(block, ['yt:videoId', 'videoId']);
     const ytWatch = ytId && /^[\\w-]{6,20}$/.test(ytId.trim()) ? 'https://www.youtube.com/watch?v=' + ytId.trim() : '';
     const urlCandidates = [
       altHrefMatch && altHrefMatch[1],
-      anyHrefMatch && anyHrefMatch[1],
+      fallbackHref,
       firstTagText(block, ['link']),
       firstTagText(block, ['feedburner:origLink', 'origLink']),
       firstTagText(block, ['url']),

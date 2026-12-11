@@ -535,7 +535,9 @@ export const useNews = create<NewsStore>((set, get) => ({
               storageError: undefined,
             },
           }));
+          const migrationGen = cacheGeneration;
           void queueFeedWrite(async () => {
+            if (cacheGeneration !== migrationGen) return;
             await writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained));
             await AsyncStorage.multiRemove([LEGACY_FEED_KEY(desk), LEGACY_URL_KEY(desk)]);
           }).catch(() => undefined);

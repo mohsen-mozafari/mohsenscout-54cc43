@@ -453,6 +453,12 @@ export function protectGlossaryTerms(
   if (!active.length) return { parts, tokens: [] };
 
   const tokens: { token: string; target: string }[] = [];
+  let tokenPrefix = 'XGLOSS';
+  let salt = 0;
+  while (parts.some((p) => p.toUpperCase().includes(tokenPrefix))) {
+    salt += 1;
+    tokenPrefix = `XGLOSS${salt}Q`;
+  }
   const wordCharStart = /^[\p{L}\p{N}_]/u;
   const wordCharEnd = /[\p{L}\p{N}_]$/u;
   const nextParts = parts.map((text) => {
@@ -464,7 +470,7 @@ export function protectGlossaryTerms(
       const pattern = new RegExp(`${leftBound}${escapeRegExp(source)}${rightBound}`, 'giu');
       if (pattern.test(current)) {
         const index = tokens.length;
-        const token = `XGLOSS${index}X`;
+        const token = `${tokenPrefix}${index}X`;
         tokens.push({ token, target: entry.target.trim() });
         current = current.replace(pattern, token);
       }

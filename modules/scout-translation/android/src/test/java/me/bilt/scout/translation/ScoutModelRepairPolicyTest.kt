@@ -2,6 +2,7 @@ package me.bilt.scout.translation
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -174,7 +175,7 @@ class ScoutModelRepairPolicyTest {
     assertEquals(ScoutModelRepairPolicy.RepairAction.DeleteAndRedownload, decision)
 
     // After deleting the corrupt model, if the subsequent re-download fails (modelInstalled = false),
-    // a follow-up check must NOT report AlreadyHealthy.
+    // a follow-up check must NOT report KeepInstalled.
     val postFailureDecision = ScoutModelRepairPolicy.decideRepair(
       playServicesAvailable = true,
       modelInstalled = false,
@@ -183,8 +184,8 @@ class ScoutModelRepairPolicyTest {
       verification = null,
       verificationMlKitCode = null,
     )
-    assertEquals(ScoutModelRepairPolicy.RepairAction.FreshDownload, postFailureDecision)
-    assertNotEquals(ScoutModelRepairPolicy.RepairAction.AlreadyHealthy, postFailureDecision)
+    assertEquals(ScoutModelRepairPolicy.RepairAction.DownloadFresh, postFailureDecision)
+    assertNotEquals(ScoutModelRepairPolicy.RepairAction.KeepInstalled, postFailureDecision)
   }
 
   @Test

@@ -293,6 +293,11 @@ export async function searchVideos(
   onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
 ): Promise<VideoPage> {
   const startCacheEpoch = cacheEpoch;
+  if (signal?.aborted) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
   const directId = !token ? extractYouTubeVideoId(query) : undefined;
   const cacheId = JSON.stringify([
     directId ?? query,

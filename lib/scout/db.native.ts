@@ -640,10 +640,12 @@ export async function getFeedStorageBytes(): Promise<number> {
 
 export async function readSavedStoriesStrict(): Promise<DbReadResult<string[]>> {
   try {
-    const db = await getDb();
-    const rows = await db.getAllAsync<{ story_json: string }>(
-      'SELECT story_json FROM saved_stories ORDER BY saved_at DESC',
-    );
+    const rows = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      return db.getAllAsync<{ story_json: string }>(
+        'SELECT story_json FROM saved_stories ORDER BY saved_at DESC',
+      );
+    });
     return { ok: true, data: rows.map((r) => r.story_json) };
   } catch (err) {
     return {
@@ -729,10 +731,12 @@ export async function readAllResearchSectionsStrict(): Promise<
   DbReadResult<Partial<Record<ResearchSectionKey, string>>>
 > {
   try {
-    const db = await getDb();
-    const rows = await db.getAllAsync<{ section: string; payload_json: string }>(
-      'SELECT section, payload_json FROM research_sections',
-    );
+    const rows = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      return db.getAllAsync<{ section: string; payload_json: string }>(
+        'SELECT section, payload_json FROM research_sections',
+      );
+    });
     const out: Partial<Record<ResearchSectionKey, string>> = {};
     for (const row of rows) {
       if (isResearchSectionKey(row.section)) {
