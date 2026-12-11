@@ -749,9 +749,7 @@ export const useNews = create<NewsStore>((set, get) => ({
             httpStatus: classified.httpStatus,
             healthStatus: hasCached ? 'stale' : 'unavailable',
           };
-          if (prev?.problem !== classified.problem) {
-            changedSources.add(src.name);
-          }
+          changedSources.add(src.name);
         } finally {
           completed += 1;
           if (!isStale()) {

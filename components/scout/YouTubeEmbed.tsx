@@ -753,7 +753,7 @@ function isAllowedCinemaNavigation(req: WebViewNavigation, expectedVideoId: stri
       return false;
     }
   }
-  if (!/^https?:\/\//i.test(url)) return false;
+  if (!/^https:\/\//i.test(url)) return false;
 
   try {
     const parsed = new URL(url);

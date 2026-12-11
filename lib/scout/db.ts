@@ -230,8 +230,10 @@ export function pruneDeskSourcesNotIn(
 }
 
 export function clearDeskSnapshots(): Promise<void> {
-  return enqueueWrite('feed:clear', () =>
-    AsyncStorage.multiRemove([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]),
+  return enqueueWrite(FEED_ROWS_KEY('space'), () =>
+    enqueueWrite(FEED_ROWS_KEY('youtube'), () =>
+      AsyncStorage.multiRemove([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]),
+    ),
   );
 }
 

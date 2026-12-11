@@ -801,14 +801,17 @@ export async function readCachedArticle(storyId: string): Promise<CachedArticleR
   }
 }
 
-export async function writeCachedArticle(row: CachedArticleRow): Promise<void> {
-  const db = await getDb();
-  const byteSize = utf16ByteSize(row.title) + utf16ByteSize(row.paragraphsJson) + utf16ByteSize(row.url);
-  await db.runAsync(
-    `INSERT OR REPLACE INTO articles_cache (story_id, title, paragraphs_json, url, fetched_at, byte_size)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [row.storyId, row.title, row.paragraphsJson, row.url, row.fetchedAt, byteSize],
-  );
+export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    const byteSize =
+      utf16ByteSize(row.title) + utf16ByteSize(row.paragraphsJson) + utf16ByteSize(row.url);
+    await db.runAsync(
+      `INSERT OR REPLACE INTO articles_cache (story_id, title, paragraphs_json, url, fetched_at, byte_size)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [row.storyId, row.title, row.paragraphsJson, row.url, row.fetchedAt, byteSize],
+    );
+  });
 }
 
 export async function pruneCachedArticles(
@@ -888,14 +891,16 @@ export async function readCachedTranslation(
   }
 }
 
-export async function writeCachedTranslation(row: CachedTranslationRow): Promise<void> {
-  const db = await getDb();
-  const byteSize = utf16ByteSize(row.fingerprint) + utf16ByteSize(row.payloadJson);
-  await db.runAsync(
-    `INSERT OR REPLACE INTO translations_cache (kind, item_id, fingerprint, payload_json, updated_at, byte_size)
-     VALUES (?, ?, ?, ?, ?, ?)`,
-    [row.kind, row.itemId, row.fingerprint, row.payloadJson, row.updatedAt, byteSize],
-  );
+export function writeCachedTranslation(row: CachedTranslationRow): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    const byteSize = utf16ByteSize(row.fingerprint) + utf16ByteSize(row.payloadJson);
+    await db.runAsync(
+      `INSERT OR REPLACE INTO translations_cache (kind, item_id, fingerprint, payload_json, updated_at, byte_size)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [row.kind, row.itemId, row.fingerprint, row.payloadJson, row.updatedAt, byteSize],
+    );
+  });
 }
 
 export async function clearCachedTranslations(
@@ -991,9 +996,11 @@ export async function getMetaValue(key: string): Promise<string | null> {
   return res.ok ? res.data : null;
 }
 
-export async function setMetaValueStrict(key: string, value: string): Promise<void> {
-  const db = await getDb();
-  await db.runAsync('INSERT OR REPLACE INTO kv_meta (key, value) VALUES (?, ?)', [key, value]);
+export function setMetaValueStrict(key: string, value: string): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.runAsync('INSERT OR REPLACE INTO kv_meta (key, value) VALUES (?, ?)', [key, value]);
+  });
 }
 
 export async function setMetaValue(key: string, value: string): Promise<void> {
@@ -1055,8 +1062,10 @@ export async function getDbStorageStats(): Promise<DbStorageStats> {
 
 export async function optimizeDatabase(): Promise<void> {
   try {
-    const db = await getDb();
-    await db.execAsync('PRAGMA optimize;');
+    await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      await db.execAsync('PRAGMA optimize;');
+    });
   } catch {
     // Ignore optimization error
   }
@@ -1077,26 +1086,28 @@ type RawCrashRow = {
 
 export async function appendCrashLog(entry: CrashLogEntry): Promise<void> {
   try {
-    const db = await getDb();
-    await db.withTransactionAsync(async () => {
-      await db.runAsync(
-        `INSERT OR REPLACE INTO crash_logs (id, level, category, message, detail, created_at)
-         VALUES (?, ?, ?, ?, ?, ?)`,
-        [
-          entry.id,
-          entry.level,
-          entry.category,
-          entry.message,
-          entry.detail ?? null,
-          entry.createdAt,
-        ],
-      );
-      await db.runAsync(
-        `DELETE FROM crash_logs WHERE id NOT IN (
-           SELECT id FROM crash_logs ORDER BY created_at DESC LIMIT ?
-         )`,
-        [MAX_CRASH_LOGS],
-      );
+    await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `INSERT OR REPLACE INTO crash_logs (id, level, category, message, detail, created_at)
+           VALUES (?, ?, ?, ?, ?, ?)`,
+          [
+            entry.id,
+            entry.level,
+            entry.category,
+            entry.message,
+            entry.detail ?? null,
+            entry.createdAt,
+          ],
+        );
+        await db.runAsync(
+          `DELETE FROM crash_logs WHERE id NOT IN (
+             SELECT id FROM crash_logs ORDER BY created_at DESC LIMIT ?
+           )`,
+          [MAX_CRASH_LOGS],
+        );
+      });
     });
   } catch {
     // Never throw from crash logging
@@ -1132,8 +1143,10 @@ export async function readCrashLogs(limit = MAX_CRASH_LOGS): Promise<CrashLogEnt
 
 export async function clearCrashLogs(): Promise<void> {
   try {
-    const db = await getDb();
-    await db.runAsync('DELETE FROM crash_logs');
+    await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      await db.runAsync('DELETE FROM crash_logs');
+    });
   } catch {
     // Ignore
   }

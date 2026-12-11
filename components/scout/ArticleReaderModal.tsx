@@ -266,15 +266,22 @@ export function ArticleReaderModal({
   }, []);
 
   const handleCopyAll = async () => {
-    const showFa = readMode !== 'en';
+    const copyEn = readMode === 'en' || readMode === 'both';
+    const copyFa = readMode !== 'en';
+    const titleLines =
+      readMode === 'fa' && faTitle
+        ? [`# ${faTitle}`]
+        : [`# ${story.title}`, copyFa && faTitle ? faTitle : ''];
     const content = [
-      `# ${story.title}`,
-      showFa && faTitle ? faTitle : '',
+      ...titleLines,
       `${story.source} · ${prettyDate(story.date)}`,
       '',
-      ...paragraphs.map((p, idx) =>
-        showFa && faParagraphs?.[idx] ? `${p}\n\n${faParagraphs[idx]}` : p,
-      ),
+      ...paragraphs.map((p, idx) => {
+        const fa = faParagraphs?.[idx];
+        if (!copyEn && copyFa && fa) return fa;
+        if (copyEn && copyFa && fa) return `${p}\n\n${fa}`;
+        return p;
+      }),
       '',
       `Source: ${story.url}`,
     ]

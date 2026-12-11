@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import type { YouTubeEmbedProps } from './YouTubeEmbed';
+import type { VideoFitMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
 export type { PlayerCommand, VideoFitMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
@@ -25,6 +25,15 @@ export function YouTubeEmbed({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const currentTimeRef = useRef(Math.max(0, Math.floor(initialTime)));
   const isPlayingRef = useRef(false);
+  const [fitState, setFitState] = useState<{ key: number; fit: VideoFitMode }>({
+    key: -1,
+    fit: 'contain',
+  });
+  if (command?.type === 'setFitMode' && command.key !== fitState.key) {
+    setFitState({ key: command.key, fit: command.fit });
+  }
+  const fitMode = fitState.fit;
+  const [layoutSize, setLayoutSize] = useState({ width: 0, height: 0 });
   const callbacksRef = useRef({
     onLoadEnd,
     onReady,
@@ -159,6 +168,17 @@ export function YouTubeEmbed({
     }
   }, [command, postYouTubeCommand]);
 
+  const coverScale = (() => {
+    if (fitMode !== 'cover') return 1;
+    const { width, height } = layoutSize;
+    if (width <= 0 || height <= 0) return 1.33;
+    const containerRatio = width / height;
+    const videoRatio = 16 / 9;
+    const ratio =
+      containerRatio > videoRatio ? containerRatio / videoRatio : videoRatio / containerRatio;
+    return Math.min(2.2, Math.max(1.01, ratio));
+  })();
+
   const startSec = Math.max(0, Math.floor(initialTime));
   const startParam = startSec > 0 ? `&start=${startSec}` : '';
   const originParam =
@@ -168,7 +188,17 @@ export function YouTubeEmbed({
   const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(videoId)}?autoplay=1&playsinline=1&controls=1&fs=1&rel=0&modestbranding=1&cc_load_policy=0&enablejsapi=1${originParam}${startParam}`;
 
   return (
-    <View style={styles.container}>
+    <View
+      style={styles.container}
+      onLayout={(e) => {
+        const { width, height } = e.nativeEvent.layout;
+        setLayoutSize((prev) =>
+          Math.abs(prev.width - width) < 1 && Math.abs(prev.height - height) < 1
+            ? prev
+            : { width, height },
+        );
+      }}
+    >
       <iframe
         ref={iframeRef}
         key={videoId}
@@ -196,6 +226,8 @@ export function YouTubeEmbed({
           height: '100%',
           border: 'none',
           backgroundColor: '#000000',
+          transform: coverScale > 1 ? `scale(${coverScale.toFixed(3)})` : undefined,
+          transformOrigin: 'center center',
         }}
       />
     </View>
@@ -205,6 +237,7 @@ export function YouTubeEmbed({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    overflow: 'hidden',
     backgroundColor: '#000000',
   },
 });

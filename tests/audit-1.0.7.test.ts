@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { parseFeed } from '../lib/scout/feed';
 
 void test('1.0.7 — feed-worker preserves XML/JSON category relevance and fallback date parsing', async () => {
   const src = await readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8');
@@ -122,5 +123,96 @@ void test('1.0.7 — Native SQLite serializes all write transactions and quarant
   assert.ok(
     storeSrc.includes('Aborting load to prevent data loss.'),
     'useSaved.load must refuse to mark ready if quarantine preservation fails',
+  );
+});
+
+void test('1.0.7 — parseFeed JSON fallback date parsing skips invalid earlier fields', () => {
+  const payload = JSON.stringify({
+    items: [
+      {
+        title: 'JWST deep field observation confirms distant galaxy',
+        url: 'https://example.org/jwst-galaxy',
+        summary: 'Webb telescope reveals early universe structures.',
+        date_published: 'not-a-date',
+        date_modified: '2026-05-01T12:30:00Z',
+      },
+    ],
+  });
+  const stories = parseFeed(payload, {
+    name: 'ESA Webb',
+    site: 'https://example.org',
+    feed: 'https://example.org/feed.json',
+    official: true,
+  });
+  assert.equal(stories.length, 1);
+  assert.equal(stories[0].date, Date.parse('2026-05-01T12:30:00Z'));
+});
+
+void test('1.0.7 — SQLite cache/meta/crash writes and web clearDeskSnapshots are serialized', async () => {
+  const nativeDbSrc = await readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8');
+  for (const fnName of [
+    'export function writeCachedArticle(',
+    'export function writeCachedTranslation(',
+    'export function setMetaValueStrict(',
+    'export async function optimizeDatabase(',
+    'export async function appendCrashLog(',
+    'export async function clearCrashLogs(',
+  ]) {
+    const start = nativeDbSrc.indexOf(fnName);
+    assert.ok(start >= 0, `${fnName} must exist in db.native.ts`);
+    const slice = nativeDbSrc.slice(start, start + 350);
+    assert.ok(
+      slice.includes('enqueueLibraryWrite('),
+      `${fnName} must serialize through enqueueLibraryWrite`,
+    );
+  }
+
+  const webDbSrc = await readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8');
+  const clearIdx = webDbSrc.indexOf('export function clearDeskSnapshots()');
+  assert.ok(clearIdx >= 0, 'clearDeskSnapshots must exist in db.ts');
+  const clearSlice = webDbSrc.slice(clearIdx, clearIdx + 300);
+  assert.ok(
+    clearSlice.includes("enqueueWrite(FEED_ROWS_KEY('space')") &&
+      clearSlice.includes("enqueueWrite(FEED_ROWS_KEY('youtube')"),
+    'clearDeskSnapshots must serialize against both space and youtube feed write queues',
+  );
+});
+
+void test('1.0.7 — Repeated feed failures persist metadata, FA copy respects readMode, cinema is HTTPS-only, web supports setFitMode', async () => {
+  const newsStoreSrc = await readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8');
+  assert.ok(
+    !newsStoreSrc.includes('if (prev?.problem !== classified.problem) {\n            changedSources.add(src.name);'),
+    'news-store must persist repeated failure metadata even when the problem message is unchanged',
+  );
+
+  const readerSrc = await readFile(
+    new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    readerSrc.includes("const copyEn = readMode === 'en' || readMode === 'both';") &&
+      readerSrc.includes('if (!copyEn && copyFa && fa) return fa;'),
+    'ArticleReaderModal handleCopyAll must respect FA-only mode',
+  );
+
+  const ytNativeSrc = await readFile(
+    new URL('../components/scout/YouTubeEmbed.tsx', import.meta.url),
+    'utf8',
+  );
+  const navIdx = ytNativeSrc.indexOf('function isAllowedCinemaNavigation(');
+  assert.ok(navIdx >= 0, 'isAllowedCinemaNavigation must exist');
+  const navSlice = ytNativeSrc.slice(navIdx, navIdx + 1200);
+  assert.ok(
+    !navSlice.includes('/^https?:\\/\\//i'),
+    'isAllowedCinemaNavigation must not allow plain HTTP for top-frame navigation',
+  );
+
+  const ytWebSrc = await readFile(
+    new URL('../components/scout/YouTubeEmbed.web.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    ytWebSrc.includes("command?.type === 'setFitMode'") && ytWebSrc.includes("overflow: 'hidden'"),
+    'Web YouTubeEmbed must handle setFitMode and clip cover scaling cleanly',
   );
 });

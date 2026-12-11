@@ -462,26 +462,37 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     const imageAlternatives = alternatives.length ? alternatives : undefined;
 
     const rawGmtDate = entry.date_gmt ?? entry.modified_gmt;
-    const rawDate =
-      entry.date_published ??
-      entry.published_at ??
-      entry.published ??
-      entry.pubDate ??
-      (typeof rawGmtDate === 'string' && rawGmtDate.trim()
+    const normalizedGmtDate =
+      typeof rawGmtDate === 'string' && rawGmtDate.trim()
         ? /[zZ]|[+-]\d{2}:?\d{2}$/.test(rawGmtDate.trim())
           ? rawGmtDate.trim()
           : `${rawGmtDate.trim()}Z`
-        : undefined) ??
-      entry.date ??
-      entry.date_modified ??
-      entry.updated_at ??
-      entry.updated ??
-      entry.modified ??
-      entry.created_at;
-    const date =
-      typeof rawDate === 'number'
-        ? parseFeedDate(rawDate)
-        : parseFeedDate(str(rawDate));
+        : undefined;
+    const dateCandidates: unknown[] = [
+      entry.date_published,
+      entry.published_at,
+      entry.published,
+      entry.pubDate,
+      normalizedGmtDate,
+      entry.date,
+      entry.date_modified,
+      entry.updated_at,
+      entry.updated,
+      entry.modified,
+      entry.created_at,
+    ];
+    let date: number | null = null;
+    for (const candidate of dateCandidates) {
+      if (candidate === null || candidate === undefined) continue;
+      const parsedDate =
+        typeof candidate === 'number'
+          ? parseFeedDate(candidate)
+          : parseFeedDate(str(candidate));
+      if (parsedDate !== null) {
+        date = parsedDate;
+        break;
+      }
+    }
 
     const credit = plain(
       decoded(
