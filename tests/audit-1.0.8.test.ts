@@ -4,6 +4,7 @@ import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
 import { isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
 import { isAllowedYouTubeAuthNavigationUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
+import { request } from '../lib/scout/network';
 import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
@@ -782,6 +783,8 @@ void test('1.0.7 security regression — public URL validation rejects credentia
     assert.equal(isPublicHttpUrl(url), false, `must reject non-public URL: ${url}`);
   }
   assert.equal(isPublicHttpUrl('https://images-assets.nasa.gov/image/test.jpg'), true);
+  assert.equal(imageProxyFallback('http://[::7f00:1]/private.jpg'), null);
+  assert.equal(imageProxyFallback('http://2130706433/private.jpg'), null);
 });
 
 
@@ -792,4 +795,26 @@ void test('1.0.7 security regression — YouTube WebView allowlists reject crede
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://m.youtube.com/watch?v=abc123'), true);
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://attacker@youtube.com/watch?v=abc123'), false);
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://youtube.com:9443/watch?v=abc123'), false);
+});
+
+
+void test('1.0.7 security regression — network requests reject redirects before following them', async () => {
+  const originalFetch = globalThis.fetch;
+  let redirectMode: RequestRedirect | undefined;
+  try {
+    globalThis.fetch = async (_input, init) => {
+      redirectMode = init?.redirect;
+      return new Response('safe response', { status: 200 });
+    };
+    const body = await request(
+      'https://example.test/feed.xml',
+      async (response) => response.text(),
+      {},
+      1000,
+    );
+    assert.equal(body, 'safe response');
+    assert.equal(redirectMode, 'error');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
