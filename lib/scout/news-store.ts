@@ -7,6 +7,7 @@ import {
   quarantineSavedStoriesPayload,
   getMetaValue,
   pruneDeskSourcesNotIn,
+  quarantineFeedPayload,
   readDeskSnapshotsStrict,
   readSavedStoriesStrict,
   replaceSavedStories,
@@ -338,7 +339,7 @@ function snapshotsFromRows(
         const checked = parseValidatedStories(parsed);
         stories = checked.valid;
         if (checked.invalidCount > 0) {
-          corruptSources.push({ source: row.source, corruptRows: checked.invalidCount });
+          corruptSources.push({ source: row.source, rawPayload: row.payload, corruptRows: checked.invalidCount });
         }
       } else {
         corruptSources.push({ source: row.source, rawPayload: row.payload });
@@ -372,16 +373,11 @@ function snapshotsFromRows(
     for (const item of corruptSources) {
       recordDiagnostic(
         'storage',
-        `Malformed cached feed payload for ${item.source} (${desk})`,
+        `Malformed cached feed payload detected for ${item.source} (${desk})`,
         item.corruptRows
-          ? `Skipped ${item.corruptRows} corrupt story row(s); preserved valid sources.`
-          : 'Preserved recoverable copy in quarantine.',
+          ? `Detected ${item.corruptRows} malformed story row(s); quarantine must complete before cache rewrite.`
+          : 'Malformed story payload detected; quarantine must complete before cache rewrite.',
       );
-      if (item.rawPayload) {
-        void setMetaValue(`quarantine:feed:${desk}:${item.source}`, item.rawPayload).catch(
-          () => undefined,
-        );
-      }
     }
   }
   return { snapshots, updated: latestUpdated, corruptSources };
@@ -459,7 +455,26 @@ export const useNews = create<NewsStore>((set, get) => ({
       const rows = rowsRes.data;
       if (rows.length > 0) {
         const parseStart = Date.now();
-        const { snapshots: raw, updated } = snapshotsFromRows(desk, rows);
+        const { snapshots: raw, updated, corruptSources } = snapshotsFromRows(desk, rows);
+        for (const item of corruptSources) {
+          if (!item.rawPayload) continue; // Native SQLite has already transactionally quarantined malformed feed_stories rows.
+          try {
+            await quarantineFeedPayload(desk, item.source, item.rawPayload);
+          } catch (quarantineErr) {
+            const reason = quarantineErr instanceof Error
+              ? quarantineErr.message
+              : 'Could not preserve malformed feed payload.';
+            recordDiagnostic('storage', \`Feed quarantine failed (\${desk}/\${item.source})\`, reason);
+            set((s) => ({
+              [desk]: {
+                ...s[desk],
+                hydrated: false,
+                storageError: \`Feed cache contains malformed data and quarantine preservation failed (\${reason}). Cache writes are paused.\`,
+              },
+            }));
+            return;
+          }
+        }
         const { items, snapshots } = retain(desk, raw);
         const parseElapsed = Date.now() - parseStart;
         if (desk === 'space') recordStartupDuration('spaceJsonParseMs', parseElapsed);
