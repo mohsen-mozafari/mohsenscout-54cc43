@@ -848,9 +848,7 @@ export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
 export async function pruneCachedArticles(
   protectedIds: ReadonlySet<string>,
   options: { maxUnprotected: number; maxAgeMs: number; aggressive: boolean },
-): Promise<DbPruneResult> {
-  try {
-    return await enqueueLibraryWrite(async () => {
+): Promise<DbPruneResult> {    return await enqueueLibraryWrite(async () => {
       const db = await getDb();
       let removedCount = 0;
       let freedBytes = 0;
@@ -878,9 +876,6 @@ export async function pruneCachedArticles(
       });
       return { removedCount, freedBytes };
     });
-  } catch (error) {
-    throw error;
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -950,9 +945,7 @@ export async function pruneCachedTranslations(
   kind: TranslationKind,
   protectedIds: ReadonlySet<string>,
   options: { maxUnprotected: number; aggressive: boolean },
-): Promise<DbPruneResult> {
-  try {
-    return await enqueueLibraryWrite(async () => {
+): Promise<DbPruneResult> {    return await enqueueLibraryWrite(async () => {
       const db = await getDb();
       let removedCount = 0;
       let freedBytes = 0;
@@ -980,9 +973,6 @@ export async function pruneCachedTranslations(
       });
       return { removedCount, freedBytes };
     });
-  } catch (error) {
-    throw error;
-  }
 }
 
 // ---------------------------------------------------------------------------
