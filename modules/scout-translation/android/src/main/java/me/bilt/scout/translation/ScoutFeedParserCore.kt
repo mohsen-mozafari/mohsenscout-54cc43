@@ -1117,30 +1117,45 @@ class ScoutFeedParserCore(
     ) {
       return true
     }
+
     val ipv4 = Regex("^(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})\\.(\\d{1,3})$").matchEntire(host)
     if (ipv4 != null) {
       val a = ipv4.groupValues[1].toIntOrNull() ?: return true
       val b = ipv4.groupValues[2].toIntOrNull() ?: return true
-      if (a == 0 || a == 10 || a == 127) return true
+      val c = ipv4.groupValues[3].toIntOrNull() ?: return true
+      if (a == 0 || a == 10 || a == 127 || a >= 224) return true
       if (a == 169 && b == 254) return true
       if (a == 172 && b in 16..31) return true
-      if (a == 192 && b == 168) return true
+      if (a == 192 && (b == 0 || b == 168 || (b == 88 && c == 99))) return true
+      if (a == 198 && (b == 18 || b == 19 || (b == 51 && c == 100))) return true
+      if (a == 203 && b == 0 && c == 113) return true
       if (a == 100 && b in 64..127) return true
       return false
     }
+
+    // Reject non-canonical numeric IPv4 forms (127.1, integer, octal and hex)
+    // instead of relying on java.net.URI's hostname parser to normalize them.
+    val numericIpv4Form = Regex(
+      "(?i)^(?:0x[0-9a-f]+|[0-9]+)(?:\\.(?:0x[0-9a-f]+|[0-9]+)){0,3}$"
+    )
+    if (numericIpv4Form.matches(host)) return true
+
     if (host.contains(':')) {
       if (
         host == "::" ||
         host == "::1" ||
         Regex("^fe[89a-f][0-9a-f]:").containsMatchIn(host) ||
         Regex("^ff[0-9a-f]{2}:").containsMatchIn(host) ||
+        Regex("^fec[0-9a-f]:").containsMatchIn(host) ||
         host.startsWith("fc") ||
-        host.startsWith("fd")
+        host.startsWith("fd") ||
+        host.startsWith("2001:db8:") ||
+        host.startsWith("100:")
       ) {
         return true
       }
-      if (host.startsWith("::ffff:")) {
-        val mapped = host.substring(7)
+      if (host.startsWith("::ffff:") || host.startsWith("::")) {
+        val mapped = if (host.startsWith("::ffff:")) host.substring(7) else host.substring(2)
         if (Regex("^\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}$").matches(mapped)) {
           return isPrivateOrLocalHostname(mapped)
         }
@@ -1151,7 +1166,7 @@ class ScoutFeedParserCore(
           val dotted = "${(hi ushr 8) and 0xff}.${hi and 0xff}.${(lo ushr 8) and 0xff}.${lo and 0xff}"
           return isPrivateOrLocalHostname(dotted)
         }
-        return true
+        if (host.startsWith("::ffff:")) return true
       }
     }
     return false
