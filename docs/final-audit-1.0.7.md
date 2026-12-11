@@ -11,18 +11,19 @@
 | HEAD مبنای ممیزی | `0b75b4dff1b1c555dc3fa4bc7fbee1c9eb76d8e3` |
 | والد HEAD مبنا | `d9b9dc67f8058b80bfe2a4d46e2b4fc8be9d2100` |
 | شاخه اصلاحات ممیزی | `audit/1.0.7-integrity-tdd` |
-| آخرین SHA اصلاحات ثبت‌شده هنگام تهیه سند | `f3b395a85d482ef90472dcf551fdf8953e168912` |
+| SHA نهایی کدِ بررسی‌شده و CI سبز | `7b972cc8473a99658b5849d9d38964e50d6ae624` |
+| سند ممیزی | `docs/final-audit-1.0.7.md`؛ commit مستندات پس از SHA کد و بدون تغییر source |
 | نسخه package / Expo | `1.0.7` |
 | Android versionCode | `8` |
 | Android applicationId | `me.bilt.mohsenscout.standalone` |
 | Certificate SHA-256 مورد انتظار | `f0907312e5e874dd69c6d142b7160dd2ffac739e332203929776a0feb485f24a` |
 | تعداد فایل‌های tracked در HEAD مبنا | **140** |
-| تعداد فایل‌های tracked در شاخه اصلاحات پیش از افزودن این سند | **140** |
+| تعداد فایل‌های tracked در شاخه ممیزی پس از افزودن این سند | **141** (140 فایل قبلی + همین گزارش) |
 | تغییر نسخه | انجام نشد |
 | تغییر package ID یا کلید امضا | انجام نشد |
 | انتشار یا merge به main | انجام نشد؛ main دست‌نخورده باقی ماند |
 
-توجه: SHA نهایی شاخه پس از commit همین سند ممکن است تغییر کند؛ نتیجه‌ی CI مربوط به SHA مستندشده فقط وقتی به آن تعمیم داده می‌شود که همان SHA را در صفحه Actions ببینید. این سند وضعیت را به‌عنوان ممیزی شاخه‌ای ثبت می‌کند و ادعای اینکه تمام 140 فایل line-by-line خوانده شده‌اند ندارد.
+توجه: SHA کد بررسی‌شده `7b972cc…` است. commit مستندات پس از آن فقط این Markdown را تغییر می‌دهد؛ هیچ source/config/script/test اجرایی بعد از SHA کد تغییر نکرده است. این سند ادعای اینکه تمام 140 فایل اولیه line-by-line خوانده شده‌اند ندارد.
 
 ## 2) خلاصه نتیجه
 
@@ -37,8 +38,8 @@
 | اصلاحات اعمال‌شده روی شاخه ممیزی | 10 مورد اصلی، به‌علاوه سخت‌سازی‌های مرتبط |
 | نقص حل‌نشده / ریسک باقیمانده | چند مورد مهم در بخش 7 |
 | تست‌های JavaScript در CI | 118 مورد؛ اجرای موفق روی SHA `1b53c021c4fdec23f6d12500e1171979be5f36f5` |
-| native Kotlin JUnit | اجرای gate به CI اضافه شد؛ نتیجه نهایی همان SHA باید از run جاری دیده شود |
-| Production Web export + Workbox | روی SHAهای قبلی audit branch موفق؛ اجرای آخرین SHA باید کامل شود |
+| native Kotlin JUnit | **PASS** روی SHA `7b972cc…`: Parser 11/11 + ModelRepairPolicy 9/9 = **20/20**، بدون skip/failure |
+| Production Web export + Workbox | **PASS** روی run `48838793364` (SHA `7b972cc…`)؛ artifact وب تولید شد |
 | Android Release APK روی SHA اصلاحات | انجام نشده |
 | Android Release APK روی HEAD مرجع | run اصلی با موفقیت build/sign/verify شد |
 | تست Android روی دستگاه واقعی | NOT TESTED |
@@ -146,7 +147,7 @@ README به version 1.0.7/versionCode 8 هم‌تراز شد. گزارش قبل�
 | بررسی | نتیجه مستند |
 |---|---|
 | `npm ci` | در Checks چند run موفق |
-| `npm test` | 118 tests / 118 pass / 0 fail در run 48837534481 روی SHA `1b53c021...`؛ run 48837785395 روی SHA `f3b395a...` نیز types-and-fixtures success |
+| `npm test` | **118 tests / 118 pass / 0 fail** در run `48838793364` روی SHA `7b972cc…` |
 | `npm run lint` | موفق در run 48837534481 و run 48837785395 |
 | `npm run lint:css` | موفق در همان runs |
 | `npm run expo-check` | موفق در همان runs |
@@ -155,13 +156,13 @@ README به version 1.0.7/versionCode 8 هم‌تراز شد. گزارش قبل�
 | SPA shell / manifest / service worker checks | موفق در همان runs |
 | `npx expo-modules-autolinking resolve --platform android --json` | هر دو `ScoutTranslationModule` و `ScoutFeedParserModule` در Checks موفق |
 | `cd android && ./gradlew :scout-translation:testDebugUnitTest` | در حال اجرا در runهای جدید؛ نتیجه نهایی را فقط از step نتیجه‌دار Gradle اعلام کنید |
-| `npm run format:check` | baseline non-conforming؛ در log formatter 57 فایل گزارش شده، به‌صورت informational ثبت می‌شود و به‌عنوان pass فرمت گزارش نمی‌شود |
+| `npm run format:check` | baseline non-conforming؛ در run نهایی formatter **58 فایل** را گزارش کرد؛ به‌صورت informational ثبت می‌شود و pass فرمت محسوب نمی‌شود |
 | `scripts/android-release.sh` روی SHA اصلاحات | هنوز اجرا نشده |
 | Android Release build/signature روی HEAD مرجع `0b75b4d...` | در run 48816156896 موفق |
 
 ### نتایج Release مرجع (نه SHA اصلاحات)
 
-در run اصلی Primary Signed Release APK، build بومی روی HEAD مرجع موفق بود؛ Kotlin JUnit نیز اجرا شد و Gradle موفق گزارش شد. APK نهایی arm64-v8a تنها بود، package identity و versionCode 8 بررسی شدند و fingerprint امضا با مقدار مورد انتظار برابر بود. Artifact و SHA256 همان APK در workflow run موجود است. این نتیجه به SHA اصلاحات تعمیم داده نمی‌شود.
+در run اصلی Primary Signed Release APK، build بومی روی HEAD مرجع موفق بود؛ Kotlin JUnit نیز اجرا شد و Gradle موفق گزارش شد. APK نهایی arm64-v8a تنها بود، package identity و versionCode 8 بررسی شدند و fingerprint امضا با مقدار مورد انتظار برابر بود. Artifact و SHA256 همان APK در workflow run موجود است. این نتیجه به SHA اصلاحات تعمیم داده نمی‌شود؛ build امضاشده روی SHA `7b972cc…` هنوز اجرا نشده است.
 
 ## 5) Feature verification matrix
 
@@ -248,6 +249,7 @@ README به version 1.0.7/versionCode 8 هم‌تراز شد. گزارش قبل�
 | `docs/engineering-audit.md` | یادداشت‌های مهندسی/ممیزی قبلی | بازبینی متادیتا؛ صحت کل ادعاها تأیید نشده |
 | `docs/final-audit-1.0.5.md` | گزارش ممیزی قدیمی 1.0.5 | محتوای کامل بازبینی نشده؛ منبع نسخه جاری نیست |
 | `docs/final-audit-1.0.6.md` | گزارش ممیزی قدیمی 1.0.6 | تاریخچه‌ای/منسوخ نسبت به 1.0.7 |
+| `docs/final-audit-1.0.7.md` | گزارش همین ممیزی | سند جدید؛ فقط مستندات، روی SHA کد بررسی‌شده تأثیر ندارد |
 | `docs/residual-audit-1.0.4.md` | ممیزی باقیمانده قدیمی | محتوای کامل بازبینی نشده |
 | `eslint-rules/expo-env-vars.js` | قانون lint متغیر Expo | فقط فهرست‌برداری |
 | `eslint-rules/no-to-sorted.js` | قانون lint برای toSorted | فقط فهرست‌برداری |
@@ -360,6 +362,8 @@ README به version 1.0.7/versionCode 8 هم‌تراز شد. گزارش قبل�
 - ادعای bug-free بودن وجود ندارد.
 
 ## 9) GitHub Actions و منابع قابل بررسی
+
+- [Checks نهایی روی SHA 7b972cc…؛ شامل JS 118/118، Kotlin 20/20 و Web/PWA](https://github.com/mohsen-mozafari/mohsenscout-54cc43/actions/runs/48838793364)
 
 - [Checks روی HEAD مبنا](https://github.com/mohsen-mozafari/mohsenscout-54cc43/actions/runs/48816156864)
 - [Primary Signed Release روی HEAD مبنا](https://github.com/mohsen-mozafari/mohsenscout-54cc43/actions/runs/48816156896)
