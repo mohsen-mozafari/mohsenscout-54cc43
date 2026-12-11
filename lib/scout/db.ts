@@ -252,8 +252,13 @@ export async function getFeedStorageBytes(): Promise<number> {
 
 const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence';
 
-const webSavedStoriesStore = createWebSavedStoriesStore(AsyncStorage, (task) =>
-  enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, task),
+const webSavedStoriesStore = createWebSavedStoriesStore(
+  {
+    getItem: (key) => AsyncStorage.getItem(key),
+    setItem: (key, value) => AsyncStorage.setItem(key, value),
+    getAllKeys: () => AsyncStorage.getAllKeys(),
+  },
+  (task) => enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, task),
 );
 
 export const readSavedStoriesStrict = webSavedStoriesStore.readSavedStoriesStrict;
