@@ -5,7 +5,7 @@ import { createArticleReader } from '../lib/scout/article-reader-core';
 import { isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
 import { isAllowedYouTubeAuthNavigationUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { request } from '../lib/scout/network';
-import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
+import { dedupeGalleryUris, imageProxyFallback, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
 import { createAppendOnlyQuarantineStore, createWebSavedStoriesStore, SAVED_QUARANTINE_KEY, SAVED_ROWS_KEY } from '../lib/scout/web-saved-stories';
