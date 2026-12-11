@@ -2,10 +2,32 @@ import type { DbReadResult, SavedStoryEntry } from './db-types';
 
 export const SAVED_ROWS_KEY = 'scout:db:saved_stories';
 export const SAVED_QUARANTINE_KEY = 'scout:db:quarantine:saved_stories';
+const SAVED_QUARANTINE_PREFIX = `${SAVED_QUARANTINE_KEY}:`;
+const MAX_QUARANTINE_RECORDS = 25;
+const MAX_QUARANTINE_BYTES = 4 * 1024 * 1024;
+
+let quarantineSequence = 0;
+let quarantineWriteTail: Promise<void> = Promise.resolve();
+
+function withQuarantineLock<T>(task: () => Promise<T>): Promise<T> {
+  const result = quarantineWriteTail.then(task, task);
+  quarantineWriteTail = result.then(() => undefined, () => undefined);
+  return result;
+}
+
+function quarantineRecordKey(existing: Set<string>): string {
+  for (;;) {
+    quarantineSequence += 1;
+    const random = Math.random().toString(36).slice(2, 12);
+    const key = `${SAVED_QUARANTINE_PREFIX}${Date.now().toString(36)}-${quarantineSequence.toString(36)}-${random}`;
+    if (!existing.has(key)) return key;
+  }
+}
 
 export type KeyValueStorageAdapter = {
   getItem: (key: string) => Promise<string | null>;
   setItem: (key: string, value: string) => Promise<void>;
+  getAllKeys?: () => Promise<string[]>;
 };
 
 export function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
@@ -26,16 +48,70 @@ export function createWebSavedStoriesStore(
   storage: KeyValueStorageAdapter,
   enqueue: <T>(task: () => Promise<T>) => Promise<T> = (task) => task(),
 ) {
-  async function preserveRawToQuarantine(raw: string): Promise<{ ok: true } | { ok: false; error: string }> {
-    try {
-      await storage.setItem(SAVED_QUARANTINE_KEY, raw);
-      return { ok: true };
-    } catch (err) {
-      return {
-        ok: false,
-        error: err instanceof Error ? err.message : 'Could not write quarantine backup.',
-      };
-    }
+  async function preserveRawToQuarantine(
+    raw: string,
+  ): Promise<{ ok: true; key: string } | { ok: false; error: string }> {
+    return withQuarantineLock(async () => {
+      try {
+        const existingKeys = storage.getAllKeys ? await storage.getAllKeys() : [];
+        const quarantineKeys = existingKeys.filter(
+          (key) => key === SAVED_QUARANTINE_KEY || key.startsWith(SAVED_QUARANTINE_PREFIX),
+        );
+
+        // Without key enumeration, the legacy single-key slot can be used once only.
+        // Once it exists, refusing another destructive recovery is safer than overwriting
+        // a quarantined payload whose sibling records cannot be discovered.
+        if (!storage.getAllKeys) {
+          const legacy = await storage.getItem(SAVED_QUARANTINE_KEY);
+          if (legacy !== null) {
+            return {
+              ok: false,
+              error: 'Cannot safely append quarantine data because storage key enumeration is unavailable.',
+            };
+          }
+        }
+
+        if (quarantineKeys.length >= MAX_QUARANTINE_RECORDS) {
+          return {
+            ok: false,
+            error: `Quarantine retention limit reached (${MAX_QUARANTINE_RECORDS} records); old payloads were retained and recovery was aborted.`,
+          };
+        }
+
+        let retainedBytes = 0;
+        for (const key of quarantineKeys) {
+          const retained = await storage.getItem(key);
+          if (retained === null) {
+            return {
+              ok: false,
+              error: `Could not verify existing quarantine record ${key}; recovery was aborted.`,
+            };
+          }
+          retainedBytes += retained.length * 2;
+        }
+        const incomingBytes = raw.length * 2;
+        if (retainedBytes + incomingBytes > MAX_QUARANTINE_BYTES) {
+          return {
+            ok: false,
+            error: `Quarantine storage limit reached (${MAX_QUARANTINE_BYTES} bytes); old payloads were retained and recovery was aborted.`,
+          };
+        }
+
+        // Preserve the historical fixed key for the first event for backwards compatibility.
+        // Every subsequent event receives a unique append-only key; no prior payload is replaced.
+        const targetKey =
+          quarantineKeys.length === 0
+            ? SAVED_QUARANTINE_KEY
+            : quarantineRecordKey(new Set(existingKeys));
+        await storage.setItem(targetKey, raw);
+        return { ok: true, key: targetKey };
+      } catch (err) {
+        return {
+          ok: false,
+          error: err instanceof Error ? err.message : 'Could not write quarantine backup.',
+        };
+      }
+    });
   }
 
   async function readEntriesStrict(): Promise<DbReadResult<SavedStoryEntry[]>> {
@@ -62,7 +138,7 @@ export function createWebSavedStoriesStore(
       return {
         ok: false,
         error: q.ok
-          ? `Saved stories payload is malformed JSON. Raw payload preserved under ${SAVED_QUARANTINE_KEY}.`
+          ? `Saved stories payload is malformed JSON. Raw payload preserved under ${q.key}.`
           : `Saved stories payload is malformed JSON and quarantine preservation failed (${q.error}).`,
       };
     }
@@ -72,7 +148,7 @@ export function createWebSavedStoriesStore(
       return {
         ok: false,
         error: q.ok
-          ? `Saved stories payload is corrupted (expected array). Raw payload preserved under ${SAVED_QUARANTINE_KEY}.`
+          ? `Saved stories payload is corrupted (expected array). Raw payload preserved under ${q.key}.`
           : `Saved stories payload is corrupted (expected array) and quarantine preservation failed (${q.error}).`,
       };
     }
@@ -98,7 +174,7 @@ export function createWebSavedStoriesStore(
         data: valid,
         partialCorruption: {
           invalidCount,
-          quarantinedKey: SAVED_QUARANTINE_KEY,
+          quarantinedKey: q.key,
         },
       };
     }
@@ -139,7 +215,13 @@ export function createWebSavedStoriesStore(
   }
 
   function replaceSavedStories(entries: SavedStoryEntry[]): Promise<void> {
-    return enqueue(() => storage.setItem(SAVED_ROWS_KEY, JSON.stringify(entries)));
+    return enqueue(async () => {
+      const current = await readEntriesStrict();
+      if (!current.ok) {
+        throw new Error(`Aborted saved story replacement: ${current.error}`);
+      }
+      await storage.setItem(SAVED_ROWS_KEY, JSON.stringify(entries));
+    });
   }
 
   return {
