@@ -252,5 +252,6 @@ export function createWebSavedStoriesStore(
     upsertSavedStory,
     deleteSavedStory,
     replaceSavedStories,
+    preserveRawPayload: preserveRawToQuarantine,
   };
 }
