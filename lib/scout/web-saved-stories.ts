@@ -51,39 +51,28 @@ export type KeyValueStorageAdapter = {
   getAllKeys?: () => Promise<readonly string[]>;
 };
 
-export function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
-  if (!value || typeof value !== 'object') return false;
-  return (
-    'id' in value &&
-    typeof value.id === 'string' &&
-    value.id.length > 0 &&
-    'storyJson' in value &&
-    typeof value.storyJson === 'string' &&
-    'savedAt' in value &&
-    typeof value.savedAt === 'number' &&
-    Number.isFinite(value.savedAt)
-  );
-}
 
-export function createWebSavedStoriesStore(
+export function createAppendOnlyQuarantineStore(
   storage: KeyValueStorageAdapter,
-  enqueue: <T>(task: () => Promise<T>) => Promise<T> = (task) => task(),
+  baseKey: string,
+  limits: { maxRecords?: number; maxBytes?: number } = {},
 ) {
-  async function preserveRawToQuarantine(
+  const prefix = `${baseKey}:`;
+  const maxRecords = limits.maxRecords ?? MAX_QUARANTINE_RECORDS;
+  const maxBytes = limits.maxBytes ?? MAX_QUARANTINE_BYTES;
+
+  async function preserveRaw(
     raw: string,
   ): Promise<{ ok: true; key: string } | { ok: false; error: string }> {
     return withQuarantineLock(async () => {
       try {
         const existingKeys = storage.getAllKeys ? await storage.getAllKeys() : [];
         const quarantineKeys = existingKeys.filter(
-          (key) => key === SAVED_QUARANTINE_KEY || key.startsWith(SAVED_QUARANTINE_PREFIX),
+          (key) => key === baseKey || key.startsWith(prefix),
         );
-
-        // Without key enumeration, the legacy single-key slot can be used once only.
-        // If it already contains this exact payload, repeated reads are idempotent.
         if (!storage.getAllKeys) {
-          const legacy = await storage.getItem(SAVED_QUARANTINE_KEY);
-          if (legacy === raw) return { ok: true, key: SAVED_QUARANTINE_KEY };
+          const legacy = await storage.getItem(baseKey);
+          if (legacy === raw) return { ok: true, key: baseKey };
           if (legacy !== null) {
             return {
               ok: false,
@@ -104,27 +93,28 @@ export function createWebSavedStoriesStore(
           if (retained === raw) return { ok: true, key };
           retainedBytes += utf8ByteLength(retained);
         }
-        if (quarantineKeys.length >= MAX_QUARANTINE_RECORDS) {
+        if (quarantineKeys.length >= maxRecords) {
           return {
             ok: false,
-            error: `Quarantine retention limit reached (${MAX_QUARANTINE_RECORDS} records); old payloads were retained and recovery was aborted.`,
+            error: `Quarantine retention limit reached (${maxRecords} records); old payloads were retained and recovery was aborted.`,
           };
         }
 
         const incomingBytes = utf8ByteLength(raw);
-        if (retainedBytes + incomingBytes > MAX_QUARANTINE_BYTES) {
+        if (retainedBytes + incomingBytes > maxBytes) {
           return {
             ok: false,
-            error: `Quarantine storage limit reached (${MAX_QUARANTINE_BYTES} bytes); old payloads were retained and recovery was aborted.`,
+            error: `Quarantine storage limit reached (${maxBytes} bytes); old payloads were retained and recovery was aborted.`,
           };
         }
 
-        // Preserve the historical fixed key for the first event for backwards compatibility.
-        // Every subsequent event receives a unique append-only key; no prior payload is replaced.
         const targetKey =
           quarantineKeys.length === 0
-            ? SAVED_QUARANTINE_KEY
-            : quarantineRecordKey(new Set(existingKeys));
+            ? baseKey
+            : `${prefix}${Date.now().toString(36)}-${(++quarantineSequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+        if (existingKeys.includes(targetKey)) {
+          return { ok: false, error: 'Could not allocate a unique quarantine key; recovery was aborted.' };
+        }
         await storage.setItem(targetKey, raw);
         return { ok: true, key: targetKey };
       } catch (err) {
@@ -135,6 +125,31 @@ export function createWebSavedStoriesStore(
       }
     });
   }
+
+  return { preserveRaw };
+}
+
+
+export function isSavedStoryEntry(value: unknown): value is SavedStoryEntry {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    'id' in value &&
+    typeof value.id === 'string' &&
+    value.id.length > 0 &&
+    'storyJson' in value &&
+    typeof value.storyJson === 'string' &&
+    'savedAt' in value &&
+    typeof value.savedAt === 'number' &&
+    Number.isFinite(value.savedAt)
+  );
+}
+
+export function createWebSavedStoriesStore(
+  storage: KeyValueStorageAdapter,
+  enqueue: <T>(task: () => Promise<T>) => Promise<T> = (task) => task(),
+) {
+  const quarantineStore = createAppendOnlyQuarantineStore(storage, SAVED_QUARANTINE_KEY);
+  const preserveRawToQuarantine = quarantineStore.preserveRaw;
 
   async function readEntriesStrict(): Promise<DbReadResult<SavedStoryEntry[]>> {
     let raw: string | null;
