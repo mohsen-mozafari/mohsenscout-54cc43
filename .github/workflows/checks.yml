@@ -19,8 +19,13 @@ jobs:
       - run: npm run expo-check
       - run: npm test
       - run: npm run format:check
-      - run: npx expo-modules-autolinking resolve --platform android | grep ScoutTranslationModule
-      - run: npx expo-modules-autolinking resolve --platform android | grep ScoutFeedParserModule
+      - name: Verify native module autolinking from the JSON resolution
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx expo-modules-autolinking resolve --platform android --json > "$RUNNER_TEMP/expo-autolinking-android.json"
+          grep -Fq 'me.bilt.scout.translation.ScoutTranslationModule' "$RUNNER_TEMP/expo-autolinking-android.json"
+          grep -Fq 'me.bilt.scout.translation.ScoutFeedParserModule' "$RUNNER_TEMP/expo-autolinking-android.json"
   feed-health:
     name: External feed health (informational)
     runs-on: ubuntu-latest
@@ -67,7 +72,7 @@ jobs:
       - name: Export the production Expo web application
         run: npx expo export -p web
       - name: Generate the production PWA service worker
-        run: npx workbox-cli generateSW workbox-config.js
+        run: npx workbox generateSW workbox-config.js
       - name: Verify the SPA shell and generated service worker
         shell: bash
         run: |
@@ -99,16 +104,30 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v4
-      - name: Install Android SDK packages required by Expo SDK 58
+      - name: Install Android SDK packages required by Expo SDK 58 / React Native 0.88
         shell: bash
         run: |
           set -euo pipefail
-          yes | sdkmanager --licenses >/dev/null 2>&1 || true
-          sdkmanager --channel=3 \
-            "platforms;android-37" \
-            "build-tools;37.0.0" \
-            "ndk;27.1.12297006" \
-            "cmake;3.22.1"
+          if command -v android >/dev/null 2>&1; then
+            package_list="$RUNNER_TEMP/android-sdk-packages.txt"
+            android sdk list --all --canary | tee "$package_list"
+            grep -Fq "platforms/android-37" "$package_list" || {
+              echo "::error::Android SDK Platform 37 is not available in the configured Android SDK channels."
+              exit 1
+            }
+            android sdk install --canary \
+              platforms/android-37 \
+              build-tools/37.0.0 \
+              ndk/27.1.12297006 \
+              cmake/3.22.1
+          else
+            yes | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
+            sdkmanager --channel=3 \
+              "platforms;android-37" \
+              "build-tools;37.0.0" \
+              "ndk;27.1.12297006" \
+              "cmake;3.22.1"
+          fi
       - run: npm ci
       - name: Generate the native Android project
         run: npx expo prebuild --clean --platform android --no-install
