@@ -6,6 +6,7 @@ import { parseFeedDate, type Story } from '../lib/scout/feed';
 import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
+import { createWebSavedStoriesStore, SAVED_QUARANTINE_KEY, SAVED_ROWS_KEY } from '../lib/scout/web-saved-stories';
 import { defaultOptions, searchVideos, testKey, type QuotaBucketDelta } from '../lib/scout/youtube';
 
 const sampleStory: Story = {
@@ -453,4 +454,154 @@ void test('1.0.8 — sixth-pass regressions: dual srcset extraction, NewsStoryIm
     relPrimary.includes('sdkmanager --channel=3') && relFallback.includes('sdkmanager --channel=3'),
     'Android release workflows must fall back to sdkmanager when the android CLI is absent',
   );
+});
+
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+void test('1.0.7 regression — a delayed article cache hydration cannot replace a newer forced refresh', async () => {
+  const delayedRow = deferred<{
+    storyId: string;
+    title: string;
+    url: string;
+    paragraphsJson: string;
+    fetchedAt: number;
+  } | null>();
+  let persisted: { title: string; paragraphsJson: string } | null = null;
+  const reader = createArticleReader({
+    readCachedArticle: () => delayedRow.promise,
+    writeCachedArticle: async (row) => {
+      persisted = { title: row.title, paragraphsJson: row.paragraphsJson };
+    },
+    fetchArticleHtml: async () =>
+      '<html><body><article><p>Fresh article paragraph one is long enough to pass extraction checks and remain readable.</p><p>Fresh article paragraph two confirms the newly fetched article replaces the older cached contents.</p></article></body></html>',
+  });
+
+  const olderRequest = reader.fetchFullArticle(sampleStory);
+  const refreshed = await reader.fetchFullArticle(sampleStory, { forceRefresh: true });
+  assert.match(refreshed.paragraphs.join(' '), /Fresh article paragraph one/);
+
+  delayedRow.resolve({
+    storyId: sampleStory.id,
+    title: 'Stale cached article',
+    url: sampleStory.url,
+    paragraphsJson: JSON.stringify(['STALE CACHE CONTENT']),
+    fetchedAt: Date.now() - 60_000,
+  });
+  await olderRequest;
+
+  assert.match(
+    reader.getMemoryCachedArticle(sampleStory.id)?.paragraphs.join(' ') ?? '',
+    /Fresh article paragraph one/,
+    'late cache hydration must not replace the fresh in-memory article',
+  );
+  assert.match(
+    JSON.parse(persisted?.paragraphsJson ?? '[]').join(' '),
+    /Fresh article paragraph one/,
+    'late cache hydration must not change the newer persistent article',
+  );
+});
+
+void test('1.0.7 regression — a delayed legacy cache migration cannot overwrite a forced-refresh record or delete its legacy source', async () => {
+  const legacyRead = deferred<string | null>();
+  const legacyStarted = deferred<void>();
+  let persisted: { title: string; paragraphsJson: string } | null = null;
+  let legacyRemoved = false;
+  const legacyPayload = JSON.stringify({
+    title: 'Stale legacy article',
+    url: sampleStory.url,
+    paragraphs: ['STALE LEGACY CONTENT'],
+    fetchedAt: Date.now() - 120_000,
+  });
+  const reader = createArticleReader({
+    readCachedArticle: async () => null,
+    readLegacyArticle: async () => {
+      legacyStarted.resolve();
+      return legacyRead.promise;
+    },
+    writeCachedArticle: async (row) => {
+      persisted = { title: row.title, paragraphsJson: row.paragraphsJson };
+    },
+    removeLegacyArticle: async () => {
+      legacyRemoved = true;
+    },
+    fetchArticleHtml: async () =>
+      '<html><body><article><p>Fresh article paragraph one is long enough to pass extraction checks and remain readable.</p><p>Fresh article paragraph two confirms the newly fetched article replaces the older cached contents.</p></article></body></html>',
+  });
+
+  const olderRequest = reader.fetchFullArticle(sampleStory);
+  await legacyStarted.promise;
+  const refreshed = await reader.fetchFullArticle(sampleStory, { forceRefresh: true });
+  assert.match(refreshed.paragraphs.join(' '), /Fresh article paragraph one/);
+
+  legacyRead.resolve(legacyPayload);
+  await olderRequest;
+
+  assert.match(
+    JSON.parse(persisted?.paragraphsJson ?? '[]').join(' '),
+    /Fresh article paragraph one/,
+    'late legacy migration must not overwrite the forced-refresh database record',
+  );
+  assert.equal(legacyRemoved, false, 'a stale migration must not remove its legacy source');
+});
+
+void test('1.0.7 regression — distinct Saved Stories corruption events remain independently recoverable', async () => {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: async (key: string) => data.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      data.set(key, value);
+    },
+  };
+  let tail = Promise.resolve();
+  const serial = <T>(task: () => Promise<T>): Promise<T> => {
+    const next = tail.then(task, task);
+    tail = next.then(() => undefined, () => undefined);
+    return next;
+  };
+  const store = createWebSavedStoriesStore(storage, serial);
+
+  data.set(SAVED_ROWS_KEY, '{broken:first');
+  await assert.rejects(() => store.upsertSavedStory('one', '{"id":"one"}'));
+  const firstQuarantine = data.get(SAVED_QUARANTINE_KEY);
+  assert.ok(firstQuarantine);
+
+  data.set(SAVED_ROWS_KEY, '{"not":"an array"}');
+  await assert.rejects(() => store.upsertSavedStory('two', '{"id":"two"}'));
+  const quarantine = JSON.parse(data.get(SAVED_QUARANTINE_KEY) ?? 'null') as {
+    entries?: Array<{ raw: string }>;
+  };
+  assert.deepEqual(
+    quarantine.entries?.map((entry) => entry.raw),
+    ['{broken:first', '{"not":"an array"}'],
+    'a later corruption event must append instead of destroying the first raw payload',
+  );
+  assert.ok(firstQuarantine !== data.get(SAVED_QUARANTINE_KEY));
+});
+
+void test('1.0.7 regression — quarantine storage failure prevents malformed Saved Stories from being rewritten', async () => {
+  const original = JSON.stringify([
+    { id: 'valid', storyJson: '{"id":"valid"}', savedAt: 1 },
+    { malformed: true },
+  ]);
+  const data = new Map<string, string>([[SAVED_ROWS_KEY, original]]);
+  const storage = {
+    getItem: async (key: string) => data.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      if (key === SAVED_QUARANTINE_KEY) throw new Error('quota exceeded');
+      data.set(key, value);
+    },
+  };
+  const store = createWebSavedStoriesStore(storage);
+
+  await assert.rejects(() => store.upsertSavedStory('new', '{"id":"new"}'), /quarantine/i);
+  assert.equal(data.get(SAVED_ROWS_KEY), original, 'failed quarantine must leave the original corrupt payload untouched');
 });
