@@ -281,6 +281,37 @@ const webSavedStoriesStore = createWebSavedStoriesStore(
 
 export const readSavedStoriesStrict = webSavedStoriesStore.readSavedStoriesStrict;
 
+const researchQuarantineStores = new Map<
+  string,
+  ReturnType<typeof createAppendOnlyQuarantineStore>
+>();
+
+function getResearchQuarantineStore(section: string) {
+  let store = researchQuarantineStores.get(section);
+  if (!store) {
+    store = createAppendOnlyQuarantineStore(
+      asyncStorageAdapter,
+      `scout:db:quarantine:research:${section}`,
+    );
+    researchQuarantineStores.set(section, store);
+  }
+  return store;
+}
+
+export async function quarantineResearchSectionPayload(section: string, raw: string): Promise<void> {
+  const result = await getResearchQuarantineStore(section).preserveRaw(raw);
+  if (!result.ok) throw new Error(result.error);
+}
+
+export async function quarantineFeedPayload(
+  desk: Desk,
+  _source: string,
+  raw: string,
+): Promise<void> {
+  const result = await feedQuarantineStores[desk].preserveRaw(raw);
+  if (!result.ok) throw new Error(result.error);
+}
+
 export async function quarantineSavedStoriesPayload(raw: string): Promise<void> {
   const result = await webSavedStoriesStore.preserveRawPayload(raw);
   if (!result.ok) throw new Error(result.error);
