@@ -280,6 +280,7 @@ export class PriorityTaskPool {
   private attachConsumer<T>(job: QueuedJob, signal?: AbortSignal): Promise<T> {
     return new Promise<T>((resolve, reject) => {
       const handle: ConsumerHandle = {
+        // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- PriorityTaskPool stores heterogeneous jobs keyed by matching caller type
         resolve: (value) => resolve(value as T),
         reject,
         signal,

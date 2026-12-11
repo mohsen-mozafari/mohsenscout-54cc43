@@ -211,6 +211,10 @@ function Photo({
     : stage === 'failed' || stage === 'og_fetch'
       ? undefined
       : stageList[index];
+  const activeUriRef = useRef<string | undefined>(uri);
+  useEffect(() => {
+    activeUriRef.current = uri;
+  }, [uri]);
 
   const advanceStage = useCallback(
     (from: ImageStage) => {
@@ -438,8 +442,10 @@ function Photo({
     );
   }
 
-  const nextImage = (reason: ImageFailureReason) => {
-    recordImageFailure(uri, reason);
+  const nextImage = (reason: ImageFailureReason, expectedUri?: string) => {
+    const targetUri = expectedUri ?? uri;
+    if (!targetUri || targetUri !== activeUriRef.current) return;
+    recordImageFailure(targetUri, reason);
     failureReasonsRef.current.push(reason);
     setIndex((current) => current + 1);
   };
@@ -463,7 +469,9 @@ function Photo({
         })()
       : null;
 
+  const capturedUri = uri;
   const handleImageError = () => {
+    if (capturedUri !== activeUriRef.current) return;
     if (pinnedPhoto) {
       // Cached bitmap/URL became unavailable (e.g. OS purged disk cache while offline);
       // evict and fall back cleanly through the normal recovery stages.
@@ -475,7 +483,7 @@ function Photo({
       setIndex(0);
       return;
     }
-    nextImage('network_error');
+    nextImage('network_error', capturedUri);
   };
 
   return (
@@ -498,8 +506,9 @@ function Photo({
           transition={initialCached && pinnedPhoto ? 0 : 120}
           style={styles.image}
           onLoad={({ source: imgSource }) => {
+            if (capturedUri !== activeUriRef.current) return;
             const { width, height: imageHeight } = imgSource;
-            const invalidReason = validateLoadedPhoto(uri, width, imageHeight);
+            const invalidReason = validateLoadedPhoto(capturedUri, width, imageHeight);
             if (invalidReason) {
               // Unconditionally reject tiny tracking pixels and 120x90 YouTube gray placeholders,
               // even on the final candidate, so OG recovery or Retry is shown cleanly.
@@ -508,11 +517,11 @@ function Photo({
                 setPinnedPhoto(undefined);
                 setLoaded(undefined);
               }
-              nextImage(invalidReason);
+              nextImage(invalidReason, capturedUri);
               return;
             }
             const resolved: LoadedPhoto = {
-              uri,
+              uri: capturedUri,
               width: width || 1280,
               height: imageHeight || 720,
               mimeType: imgSource.mediaType ?? undefined,

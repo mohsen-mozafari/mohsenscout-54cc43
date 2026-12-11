@@ -255,7 +255,7 @@ void test('1.0.8 — second-pass structural regressions: dateAnchor, modeIntent,
   assert.ok(imageRecovery.includes('decodeHTML('), 'image-recovery must HTML-decode OG/Twitter image URLs');
   assert.ok(imageRecovery.includes('recoveryGeneration'), 'image-recovery must prevent stale non-forced fetches from overwriting newer forceRefresh cache');
   assert.ok(translation.includes('JSON.stringify(glossary.map'), 'translation glossary signature must avoid delimiter collisions');
-  assert.ok(feedWorker.includes('bestFromSrcset'), 'Web Worker feed parser must extract srcset/data-srcset candidates');
+  assert.ok(feedWorker.includes('addFromSrcset'), 'Web Worker feed parser must extract srcset/data-srcset candidates');
   assert.ok(dbNative.includes('enqueueLibraryWrite(async () => {'), 'readDeskSnapshotsStrict must serialize with the SQLite write fence');
   assert.ok(kotlinModule.includes('ArrayBlockingQueue(24)'), 'ScoutFeedParserModule must use a bounded work queue');
   assert.ok(pkgJson.includes('tests/audit-1.0.8.test.ts'), 'package.json test script must include tests/audit-1.0.8.test.ts');
@@ -420,5 +420,37 @@ void test('1.0.8 — fifth-pass regressions: glossary token collision, native te
   assert.ok(
     youtubeTs.indexOf('if (signal?.aborted)') < youtubeTs.indexOf('const cached = cache.get(cacheId)'),
     'searchVideos must honor an already-aborted signal before returning cached pages',
+  );
+});
+
+void test('1.0.8 — sixth-pass regressions: dual srcset extraction, NewsStoryImage activeUri guard, NotesHub unmount guard, useAsyncStorage write revision, Android SDK fallback', async () => {
+  const [feedWorker, storyImg, notesHub, useAsync, relPrimary, relFallback] = await Promise.all([
+    readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/NewsStoryImage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../hooks/useAsyncStorage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../.github/workflows/android-release-primary.yml', import.meta.url), 'utf8'),
+    readFile(new URL('../.github/workflows/android-release.yml', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    feedWorker.includes("if (attrs['data-srcset'])") && feedWorker.includes('if (attrs.srcset)'),
+    'Web Worker must extract both data-srcset and srcset independently',
+  );
+  assert.ok(
+    storyImg.includes('activeUriRef') && storyImg.includes('capturedUri !== activeUriRef.current'),
+    'NewsStoryImage must ignore stale onLoad/onError callbacks from prior candidates',
+  );
+  assert.ok(
+    notesHub.includes('if (!mountedRef.current) return;'),
+    'NotesHub must guard async clipboard completion against unmount',
+  );
+  assert.ok(
+    useAsync.includes('writeRevRef'),
+    'useAsyncStorage must prevent a pending initial read from overwriting a newer setValue/removeValue',
+  );
+  assert.ok(
+    relPrimary.includes('sdkmanager --channel=3') && relFallback.includes('sdkmanager --channel=3'),
+    'Android release workflows must fall back to sdkmanager when the android CLI is absent',
   );
 });

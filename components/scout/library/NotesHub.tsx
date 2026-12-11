@@ -179,8 +179,11 @@ export function NotesHub({
   }, [allItems, filter, query]);
 
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     };
   }, []);
@@ -195,9 +198,12 @@ export function NotesHub({
     ].filter(Boolean);
     try {
       await Clipboard.setStringAsync(parts.join('\n\n'));
+      if (!mountedRef.current) return;
       setCopiedKey(item.key);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = setTimeout(() => setCopiedKey(''), 1800);
+      copiedTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedKey('');
+      }, 1800);
     } catch {
       // ignore clipboard errors
     }

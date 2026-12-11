@@ -211,9 +211,11 @@ function extractImagesFromHtml(html, base, add) {
     const w = Number(attrs.width) || 0;
     const h = Number(attrs.height) || 0;
     if ((w && w <= 2) || (h && h <= 2)) continue;
-    const srcset = attrs.srcset || attrs['data-srcset'];
-    if (srcset) {
-      addFromSrcset(srcset, add, w, h);
+    if (attrs['data-srcset']) {
+      addFromSrcset(attrs['data-srcset'], add, w, h);
+    }
+    if (attrs.srcset) {
+      addFromSrcset(attrs.srcset, add, w, h);
     }
     if (m[1].toLowerCase() === 'img') {
       if (attrs['data-src']) add(attrs['data-src'], 510, w, h);
@@ -625,6 +627,7 @@ export async function parseFeedOffThread(
     const id = requestCounter++;
     const onAbort = () => {
       try {
+        // oxlint-disable-next-line unicorn/require-post-message-target-origin -- DedicatedWorker.postMessage does not accept a targetOrigin parameter
         worker.postMessage({ type: 'cancel', id });
       } catch {
         // ignore
@@ -645,7 +648,7 @@ export async function parseFeedOffThread(
       },
     });
     try {
-      worker.postMessage({
+      const payload = {
         type: 'parse',
         id,
         raw,
@@ -656,7 +659,9 @@ export async function parseFeedOffThread(
           relevance: Boolean(source.relevance),
         },
         maxEntries,
-      });
+      };
+      // oxlint-disable-next-line unicorn/require-post-message-target-origin -- DedicatedWorker.postMessage does not accept a targetOrigin parameter
+      worker.postMessage(payload);
     } catch (err) {
       const req = pendingRequests.get(id);
       if (req) {
