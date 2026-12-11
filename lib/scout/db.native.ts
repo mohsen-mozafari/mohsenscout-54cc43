@@ -886,31 +886,27 @@ export async function readCachedTranslation(
   kind: TranslationKind,
   itemId: string,
 ): Promise<CachedTranslationRow | null> {
-  try {
-    const row = await enqueueLibraryWrite(async () => {
-      const db = await getDb();
-      return db.getFirstAsync<{
-        kind: string;
-        item_id: string;
-        fingerprint: string;
-        payload_json: string;
-        updated_at: number;
-      }>(
-        'SELECT kind, item_id, fingerprint, payload_json, updated_at FROM translations_cache WHERE kind = ? AND item_id = ?',
-        [kind, itemId],
-      );
-    });
-    if (!row) return null;
-    return {
-      kind,
-      itemId: row.item_id,
-      fingerprint: row.fingerprint,
-      payloadJson: row.payload_json,
-      updatedAt: row.updated_at,
-    };
-  } catch {
-    return null;
-  }
+  const row = await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    return db.getFirstAsync<{
+      kind: string;
+      item_id: string;
+      fingerprint: string;
+      payload_json: string;
+      updated_at: number;
+    }>(
+      'SELECT kind, item_id, fingerprint, payload_json, updated_at FROM translations_cache WHERE kind = ? AND item_id = ?',
+      [kind, itemId],
+    );
+  });
+  if (!row) return null;
+  return {
+    kind,
+    itemId: row.item_id,
+    fingerprint: row.fingerprint,
+    payloadJson: row.payload_json,
+    updatedAt: row.updated_at,
+  };
 }
 
 export function writeCachedTranslation(row: CachedTranslationRow): Promise<void> {
