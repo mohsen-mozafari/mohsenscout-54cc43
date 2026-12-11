@@ -36,11 +36,11 @@ function utf8ByteLength(value: string): number {
   return bytes;
 }
 
-function quarantineRecordKey(existing: Set<string>): string {
+function quarantineRecordKey(existing: Set<string>, prefix: string): string {
   for (;;) {
     quarantineSequence += 1;
     const random = Math.random().toString(36).slice(2, 12);
-    const key = `${SAVED_QUARANTINE_PREFIX}${Date.now().toString(36)}-${quarantineSequence.toString(36)}-${random}`;
+    const key = `${prefix}${Date.now().toString(36)}-${quarantineSequence.toString(36)}-${random}`;
     if (!existing.has(key)) return key;
   }
 }
@@ -111,10 +111,7 @@ export function createAppendOnlyQuarantineStore(
         const targetKey =
           quarantineKeys.length === 0
             ? baseKey
-            : `${prefix}${Date.now().toString(36)}-${(++quarantineSequence).toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
-        if (existingKeys.includes(targetKey)) {
-          return { ok: false, error: 'Could not allocate a unique quarantine key; recovery was aborted.' };
-        }
+            : quarantineRecordKey(new Set(existingKeys), prefix);
         await storage.setItem(targetKey, raw);
         return { ok: true, key: targetKey };
       } catch (err) {
