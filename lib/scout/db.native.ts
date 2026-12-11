@@ -1038,6 +1038,60 @@ export function quarantineSavedStoriesPayload(raw: string): Promise<void> {
   });
 }
 
+export function quarantineResearchSectionPayload(section: string, raw: string): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      const rowContext = section;
+      const existing = await db.getAllAsync<{ raw_payload: string }>(
+        "SELECT raw_payload FROM migration_quarantine WHERE source_table = 'research' AND row_context = ?",
+        [rowContext],
+      );
+      if (existing.some((row) => row.raw_payload === raw)) return;
+      const retainedBytes = existing.reduce((sum, row) => sum + utf16ByteSize(row.raw_payload), 0);
+      if (existing.length >= 25 || retainedBytes + utf16ByteSize(raw) > 4 * 1024 * 1024) {
+        throw new Error(
+          `Research quarantine retention limit reached for ${section}; existing recovery records were retained.`,
+        );
+      }
+      await db.runAsync(
+        `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        ['research', rowContext, 'invalid_research_section_payload', raw, Date.now()],
+      );
+    });
+  });
+}
+
+export function quarantineFeedPayload(
+  desk: Desk,
+  source: string,
+  raw: string,
+): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      const rowContext = `${desk}:${source}`;
+      const existing = await db.getAllAsync<{ raw_payload: string }>(
+        "SELECT raw_payload FROM migration_quarantine WHERE source_table = 'feed_payload' AND row_context = ?",
+        [rowContext],
+      );
+      if (existing.some((row) => row.raw_payload === raw)) return;
+      const retainedBytes = existing.reduce((sum, row) => sum + utf16ByteSize(row.raw_payload), 0);
+      if (existing.length >= 25 || retainedBytes + utf16ByteSize(raw) > 4 * 1024 * 1024) {
+        throw new Error(
+          `Feed quarantine retention limit reached for ${rowContext}; existing recovery records were retained.`,
+        );
+      }
+      await db.runAsync(
+        `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        ['feed_payload', rowContext, 'invalid_feed_payload', raw, Date.now()],
+      );
+    });
+  });
+}
+
 export function setMetaValueStrict(key: string, value: string): Promise<void> {
   return enqueueLibraryWrite(async () => {
     const db = await getDb();
