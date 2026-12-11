@@ -1,4 +1,5 @@
 import { URL } from './urls';
+import { isPublicHttpUrl } from './feed';
 
 export type PhotoSize = { width: number; height: number };
 export type LoadedPhoto = PhotoSize & { uri: string; mimeType?: string };
@@ -29,51 +30,13 @@ export function nativeImageHeadersFor(
 
 const PROXY_HOST = 'wsrv.nl';
 
-function isPrivateOrReservedHost(host: string): boolean {
-  const clean = host.toLowerCase().replace(/^\[|\]$/g, '');
-  if (
-    !clean ||
-    clean === 'localhost' ||
-    clean.endsWith('.local') ||
-    clean.endsWith('.internal') ||
-    clean === '::1' ||
-    clean === '::' ||
-    clean.startsWith('fe80:') ||
-    clean.startsWith('fc') ||
-    clean.startsWith('fd') ||
-    clean.startsWith('::ffff:')
-  ) {
-    return true;
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(clean);
-  if (ipv4) {
-    const a = Number(ipv4[1]);
-    const b = Number(ipv4[2]);
-    if (
-      a === 0 ||
-      a === 10 ||
-      a === 127 ||
-      (a === 169 && b === 254) ||
-      (a === 172 && b >= 16 && b <= 31) ||
-      (a === 192 && b === 168) ||
-      (a === 100 && b >= 64 && b <= 127)
-    ) {
-      return true;
-    }
-  }
-  return false;
-}
-
 export function imageProxyFallback(uri: string, width = 1000, bustAttempt = 0): string | null {
   try {
     const parsed = new URL(uri);
     const host = parsed.hostname.toLowerCase();
     if (
-      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
-      parsed.username ||
-      parsed.password ||
-      host === PROXY_HOST ||
-      isPrivateOrReservedHost(host)
+      !isPublicHttpUrl(parsed.href) ||
+      host === PROXY_HOST
     ) {
       return null;
     }
