@@ -378,31 +378,34 @@ export function writeResearchSections(
 // ---------------------------------------------------------------------------
 
 export async function readCachedArticle(storyId: string): Promise<CachedArticleRow | null> {
+  const raw = await AsyncStorage.getItem(ARTICLE_ROW_KEY(storyId));
+  if (raw === null) return null;
+  let parsed: unknown;
   try {
-    const raw = await AsyncStorage.getItem(ARTICLE_ROW_KEY(storyId));
-    if (!raw) return null;
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') return null;
-    const candidate = parsed as Partial<CachedArticleRow>;
-    if (
-      typeof candidate.storyId === 'string' &&
-      typeof candidate.title === 'string' &&
-      typeof candidate.paragraphsJson === 'string' &&
-      typeof candidate.url === 'string' &&
-      typeof candidate.fetchedAt === 'number'
-    ) {
-      return {
-        storyId: candidate.storyId,
-        title: candidate.title,
-        paragraphsJson: candidate.paragraphsJson,
-        url: candidate.url,
-        fetchedAt: candidate.fetchedAt,
-      };
-    }
-    return null;
+    parsed = JSON.parse(raw);
   } catch {
-    return null;
+    throw new Error(`Cached article ${storyId} is malformed JSON; legacy migration was not attempted.`);
   }
+  if (!parsed || typeof parsed !== 'object') {
+    throw new Error(`Cached article ${storyId} is malformed; legacy migration was not attempted.`);
+  }
+  const candidate = parsed as Partial<CachedArticleRow>;
+  if (
+    typeof candidate.storyId !== 'string' ||
+    typeof candidate.title !== 'string' ||
+    typeof candidate.paragraphsJson !== 'string' ||
+    typeof candidate.url !== 'string' ||
+    typeof candidate.fetchedAt !== 'number'
+  ) {
+    throw new Error(`Cached article ${storyId} has an invalid record shape; legacy migration was not attempted.`);
+  }
+  return {
+    storyId: candidate.storyId,
+    title: candidate.title,
+    paragraphsJson: candidate.paragraphsJson,
+    url: candidate.url,
+    fetchedAt: candidate.fetchedAt,
+  };
 }
 
 export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
