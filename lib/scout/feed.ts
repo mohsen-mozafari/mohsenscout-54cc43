@@ -153,7 +153,7 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
   }
   // Reject shortened, integer, octal and hexadecimal IPv4 spellings even on URL
   // implementations that do not canonicalize them exactly like WHATWG URL.
-  if (/^(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,2}$/i.test(host)) {
+  if (/^(?:0x[0-9a-f]+|[0-9]+)(?:\.(?:0x[0-9a-f]+|[0-9]+)){0,3}$/i.test(host)) {
     return true;
   }
   if (host.includes(':')) {
