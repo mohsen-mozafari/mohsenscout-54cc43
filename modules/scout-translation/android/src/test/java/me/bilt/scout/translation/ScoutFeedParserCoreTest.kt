@@ -248,3 +248,30 @@ class ScoutFeedParserCoreTest {
     assertEquals("https://example.test/story?sig=Ab%2BC%201", result.stories[0]["url"])
   }
 }
+
+
+  @Test
+  fun rejectsAlternativePrivateIpFormsFromNativeImageCandidates() {
+    val xml = """
+      <?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0" xmlns:media="http://search.yahoo.com/mrss/">
+        <channel>
+          <item>
+            <title>Safe publisher story with malicious image candidates</title>
+            <link>https://example.test/story</link>
+            <description><![CDATA[<img src="http://2130706433/private.jpg"/>]]></description>
+            <media:content url="http://0x7f000001/private-hex.jpg" width="1600" height="900"/>
+            <media:thumbnail url="http://[::7f00:1]/private-ipv6.jpg"/>
+          </item>
+        </channel>
+      </rss>
+    """.trimIndent()
+
+    val result = parser.parseFeed(xml, spaceSource, 20, AtomicBoolean(false))
+    assertEquals(1, result.stories.size)
+    val story = result.stories[0]
+    assertEquals(null, story["image"])
+    @Suppress("UNCHECKED_CAST")
+    val alternatives = (story["imageAlternatives"] as? List<String>).orEmpty()
+    assertFalse(alternatives.any { it.contains("2130706433") || it.contains("0x7f000001") || it.contains("::7f00:1") })
+  }
