@@ -401,6 +401,11 @@ export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]
 }
 
 export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
+  // Never replace the feed tables when the existing state cannot be read safely.
+  // readDeskSnapshotsStrict also quarantines malformed feed-story rows transactionally.
+  const existing = await readDeskSnapshotsStrict(desk);
+  if (!existing.ok) throw new Error(existing.error);
+
   // Pre-parse payloads outside the SQLite write transaction to minimize write lock duration.
   const preparedRows = rows.map((row) => ({
     row,
