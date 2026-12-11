@@ -243,11 +243,7 @@ export function ArticleReaderModal({
     setTranslating(true);
     setError('');
     try {
-      const translated = await translateArticleText(
-        targetStoryId,
-        story.title,
-        paragraphs.slice(0, 24),
-      );
+      const translated = await translateArticleText(targetStoryId, story.title, paragraphs);
       if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
       setFaTitle(translated.title);
       setFaParagraphs(translated.paragraphs);

@@ -1171,7 +1171,7 @@ void test('clusterStoriesAsync matches synchronous clusterStories output', async
   );
 });
 
-void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.6 (versionCode 7)', async () => {
+void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.7 (versionCode 8)', async () => {
   const newsDeskSrc = await readFile(
     new URL('../components/scout/NewsDesk.tsx', import.meta.url),
     'utf8',
@@ -1180,17 +1180,19 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   assert.ok(!newsDeskSrc.includes('refreshControl='), 'NewsDesk must not wire pull-to-refresh');
 
   const appConfigSrc = await readFile(new URL('../app.config.ts', import.meta.url), 'utf8');
-  assert.ok(appConfigSrc.includes("'1.0.6'"), 'app.config.ts version must be 1.0.6');
-  assert.ok(appConfigSrc.includes('versionCode: 7'), 'app.config.ts versionCode must be 7');
+  assert.ok(appConfigSrc.includes("'1.0.7'"), 'app.config.ts version must be 1.0.7');
+  assert.ok(appConfigSrc.includes('versionCode: 8'), 'app.config.ts versionCode must be 8');
   assert.ok(
     appConfigSrc.includes('me.bilt.mohsenscout.standalone'),
     'Android package ID must remain unchanged',
   );
 
   const pkgSrc = await readFile(new URL('../package.json', import.meta.url), 'utf8');
-  assert.ok(pkgSrc.includes('"version": "1.0.6"'), 'package.json version must be 1.0.6');
+  assert.ok(pkgSrc.includes('"version": "1.0.7"'), 'package.json version must be 1.0.7');
   assert.ok(
-    pkgSrc.includes('tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts'),
+    pkgSrc.includes(
+      'tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts tests/audit-1.0.7.test.ts',
+    ),
     'package.json test script must execute all maintained test suites',
   );
 
@@ -1203,8 +1205,8 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
     'utf8',
   );
   for (const wf of [primaryWorkflow, fallbackWorkflow]) {
-    assert.ok(wf.includes("versionCode='7'"), 'Workflow must assert versionCode 7');
-    assert.ok(wf.includes("versionName='1.0.6'"), 'Workflow must assert versionName 1.0.6');
+    assert.ok(wf.includes("versionCode='8'"), 'Workflow must assert versionCode 8');
+    assert.ok(wf.includes("versionName='1.0.7'"), 'Workflow must assert versionName 1.0.7');
     assert.ok(
       wf.includes("name='me.bilt.mohsenscout.standalone'"),
       'Workflow must assert original package ID',

@@ -295,7 +295,7 @@ export default function Library() {
       if (share && Platform.OS !== 'web') {
         await Share.share({ message: md, title: project.name }).catch(() => undefined);
       }
-        setCopiedProjectId(projectId);
+      setCopiedProjectId(projectId);
       setTimeout(() => setCopiedProjectId(''), 2200);
     } catch {
       setPackProgress('Could not copy project Markdown to clipboard.');
@@ -336,7 +336,7 @@ export default function Library() {
       setPackProgress(
         `Offline pack ready: ${ok}/${result.total} articles cached offline${transNote}.`,
       );
-        refreshStorageReport();
+      refreshStorageReport();
     } catch {
       setPackProgress('Could not finish downloading the offline pack.');
     } finally {
@@ -351,7 +351,7 @@ export default function Library() {
     try {
       const res = await runStorageMaintenance({ force: true });
       refreshStorageReport();
-        setCacheState(
+      setCacheState(
         res.removedKeys > 0
           ? `Optimized database: pruned ${res.removedKeys} stale cache ${
               res.removedKeys === 1 ? 'entry' : 'entries'
@@ -414,10 +414,10 @@ export default function Library() {
         }
         await replace(key.trim());
         setKey('');
-          } else if (action === 'remove') {
+      } else if (action === 'remove') {
         await remove();
         setKey('');
-          } else {
+      } else {
         const current = await getKey();
         if (!current) {
           setKeyError('Save a key first.');
@@ -644,7 +644,7 @@ export default function Library() {
                         onChange={setLibQuery}
                         placeholder="Search saved stories, videos & notes"
                         filters={() => {
-                                          setShowSavedFilters((v) => !v);
+                          setShowSavedFilters((v) => !v);
                         }}
                         expanded={showSavedFilters}
                         hasActiveFilters={hasSecondaryFilters}
@@ -669,7 +669,7 @@ export default function Library() {
                               accessibilityState={{ selected: active }}
                               onPress={() => {
                                 if (!active) {
-                                                          setLibTab(opt.value);
+                                  setLibTab(opt.value);
                                 }
                               }}
                               style={[ui.chip, active && ui.chipActive]}
@@ -687,7 +687,7 @@ export default function Library() {
                           <PressableFeedback
                             accessibilityRole="button"
                             onPress={() => {
-                                                  setProjectFilter('');
+                              setProjectFilter('');
                             }}
                             style={[ui.chip, ui.chipActive]}
                           >
@@ -700,7 +700,7 @@ export default function Library() {
                           <PressableFeedback
                             accessibilityRole="button"
                             onPress={() => {
-                                                  setTagFilter('');
+                              setTagFilter('');
                             }}
                             style={[ui.chip, ui.chipActive]}
                           >
@@ -721,7 +721,7 @@ export default function Library() {
                             ]}
                             value={tagFilter}
                             onChange={(v) => {
-                                                  setTagFilter(v);
+                              setTagFilter(v);
                             }}
                           />
                           {projects.length > 0 && (
@@ -736,7 +736,7 @@ export default function Library() {
                               ]}
                               value={projectFilter}
                               onChange={(v) => {
-                                                      setProjectFilter(v);
+                                setProjectFilter(v);
                               }}
                             />
                           )}
@@ -1201,7 +1201,7 @@ export default function Library() {
                   expanded={openSetting === 'storage'}
                   onToggle={() => toggleSetting('storage')}
                 >
-                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.6'}</Text>
+                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.7'}</Text>
                   <Text style={ui.small}>
                     Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                     {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}

@@ -832,7 +832,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
   const loadedKeyRef = useRef<string | null>(null);
   const bridgeReadyRef = useRef(false);
   const pendingSeekRef = useRef<number | null>(null);
-  const pendingCommandRef = useRef<PlayerCommand | null>(null);
+  const pendingCommandsRef = useRef<PlayerCommand[]>([]);
 
   const flushPendingCommands = useCallback(() => {
     const web = webRef.current;
@@ -844,17 +844,19 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
         `window.__scoutCmd && window.__scoutCmd({ type: 'seekTo', seconds: ${sec} }); true;`,
       );
     }
-    if (pendingCommandRef.current) {
-      const payload = JSON.stringify(pendingCommandRef.current);
-      pendingCommandRef.current = null;
-      web.injectJavaScript(`window.__scoutCmd && window.__scoutCmd(${payload}); true;`);
+    if (pendingCommandsRef.current.length > 0) {
+      const queued = pendingCommandsRef.current.splice(0, pendingCommandsRef.current.length);
+      for (const cmd of queued) {
+        const payload = JSON.stringify(cmd);
+        web.injectJavaScript(`window.__scoutCmd && window.__scoutCmd(${payload}); true;`);
+      }
     }
   }, []);
 
   useEffect(() => {
     bridgeReadyRef.current = false;
     pendingSeekRef.current = null;
-    pendingCommandRef.current = null;
+    pendingCommandsRef.current = [];
   }, [videoId]);
 
   const callbacksRef = useRef({
@@ -909,7 +911,20 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
   useEffect(() => {
     if (!command) return;
     if (!bridgeReadyRef.current) {
-      pendingCommandRef.current = command;
+      const queue = pendingCommandsRef.current;
+      const last = queue[queue.length - 1];
+      if (
+        last &&
+        last.type === command.type &&
+        (command.type === 'setSpeed' ||
+          command.type === 'setQuality' ||
+          command.type === 'setFitMode')
+      ) {
+        queue[queue.length - 1] = command;
+      } else {
+        queue.push(command);
+        if (queue.length > 16) queue.shift();
+      }
       return;
     }
     const payload = JSON.stringify(command);

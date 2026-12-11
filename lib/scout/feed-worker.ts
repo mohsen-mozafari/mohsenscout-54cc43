@@ -134,6 +134,55 @@ function firstTagText(block, names) {
   return '';
 }
 
+function firstValidDateMs(block, names) {
+  for (const name of names) {
+    const esc = name.replace(/:/g, '\\\\:');
+    const re = new RegExp('<' + esc + '\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/' + esc + '\\\\s*>', 'i');
+    const m = block.match(re);
+    if (m && m[1]) {
+      const v = unwrapCdata(m[1]);
+      if (v) {
+        const ms = parseDateMs(v);
+        if (ms !== null) return ms;
+      }
+    }
+  }
+  return null;
+}
+
+function extractXmlCategories(block) {
+  const terms = [];
+  const catRe = /<(?:category|dc:subject)\\b([^>]*)>([\\s\\S]*?)<\\/(?:category|dc:subject)\\s*>|<(?:category|dc:subject)\\b([^>]*)\\/>/gi;
+  let m;
+  while ((m = catRe.exec(block))) {
+    const attrStr = m[1] || m[3] || '';
+    if (attrStr) {
+      const attrs = parseAttrs(attrStr);
+      if (attrs.term) terms.push(decodeBasicEntities(attrs.term));
+      if (attrs.label) terms.push(decodeBasicEntities(attrs.label));
+    }
+    if (m[2]) {
+      const text = plainText(decodeBasicEntities(unwrapCdata(m[2])));
+      if (text) terms.push(text);
+    }
+  }
+  return terms.join(' ');
+}
+
+function extractJsonCategories(entry) {
+  const raw = entry.tags || entry.categories || entry.category;
+  if (!raw) return '';
+  const list = Array.isArray(raw) ? raw : [raw];
+  return list
+    .map((item) => {
+      if (typeof item === 'string') return item;
+      if (item && typeof item === 'object') return item.term || item.name || item.label || '';
+      return '';
+    })
+    .filter(Boolean)
+    .join(' ');
+}
+
 function parseJsonFeedInWorker(id, raw, source, maxEntries) {
   const parsed = JSON.parse(raw);
   let items = null;
@@ -160,7 +209,8 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     const bodyRaw = e.content_html || e.content_text || (e.content && typeof e.content === 'object' ? e.content.rendered : e.content) || e.body || '';
     const summary = plainText(decodeBasicEntities(String(sumRaw)));
     const body = plainText(decodeBasicEntities(String(bodyRaw)));
-    if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body)) continue;
+    const categories = extractJsonCategories(e);
+    if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body + ' ' + categories)) continue;
     const cands = new Map();
     const add = (img, prio, w, h) => {
       const uri = httpUrl(decodeBasicEntities(img), url, false);
@@ -174,7 +224,14 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     }
     extractImagesFromHtml(String(bodyRaw) + '\\n' + String(sumRaw), url, add);
     const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
-    const date = parseDateMs(e.date_published || e.published_at || e.published || e.pubDate || e.date || e.updated || e.modified);
+    let date = null;
+    for (const candDate of [e.date_published, e.published_at, e.published, e.pubDate, e.date, e.updated, e.modified]) {
+      const ms = parseDateMs(candDate);
+      if (ms !== null) {
+        date = ms;
+        break;
+      }
+    }
     stories.push({
       id: url,
       title,
@@ -225,7 +282,8 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     const bodyHtml = decodeBasicEntities(firstTagText(block, ['content:encoded', 'content', 'atom:content']));
     const summary = plainText(sumHtml);
     const body = plainText(bodyHtml);
-    if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body)) continue;
+    const categories = extractXmlCategories(block);
+    if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body + ' ' + categories)) continue;
     const cands = new Map();
     const add = (img, prio, w, h) => {
       const uri = httpUrl(decodeBasicEntities(img), url, false);
@@ -243,14 +301,14 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     }
     extractImagesFromHtml(bodyHtml + '\\n' + sumHtml, url, add);
     const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
-    const dateRaw = firstTagText(block, ['pubDate', 'published', 'atom:published', 'dc:date', 'updated', 'atom:updated', 'dcterms:created', 'date']);
+    const date = firstValidDateMs(block, ['pubDate', 'published', 'atom:published', 'dc:date', 'updated', 'atom:updated', 'dcterms:created', 'date']);
     const credit = plainText(decodeBasicEntities(firstTagText(block, ['media:credit']))) || undefined;
     stories.push({
       id: url,
       title,
       summary: summary || (body.split(/\\n+/)[0] || ''),
       body,
-      date: parseDateMs(dateRaw),
+      date,
       image: ranked[0],
       imageAlternatives: ranked.length > 1 ? ranked.slice(1) : undefined,
       credit,

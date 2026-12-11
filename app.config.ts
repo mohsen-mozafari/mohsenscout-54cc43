@@ -16,7 +16,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     icon: './public/icons/scout-1024.png',
     backgroundColor: splash.backgroundColor,
     slug: 'mohsenscout-standalone',
-    version: process.env.BILT_APP_VERSION ?? '1.0.6',
+    version: process.env.BILT_APP_VERSION ?? '1.0.7',
     orientation: 'portrait',
     userInterfaceStyle: 'dark',
     scheme: 'mohsenscoutstandalone',
@@ -54,7 +54,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
     },
     android: {
       package: process.env.BILT_ANDROID_PACKAGE ?? 'me.bilt.mohsenscout.standalone',
-      versionCode: 7,
+      versionCode: 8,
       blockedPermissions: [
         'android.permission.READ_EXTERNAL_STORAGE',
         'android.permission.READ_MEDIA_IMAGES',

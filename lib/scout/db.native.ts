@@ -44,7 +44,8 @@ export const schemaVersion = DB_SCHEMA_VERSION;
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | undefined;
 
-// Common persistence fence serializing Saved Stories and Research section writes.
+// Database-wide write fence serializing all SQLite transactions and library mutations
+// so non-exclusive transactions on the shared connection can never interleave.
 let libraryWriteChain: Promise<unknown> = Promise.resolve();
 
 function enqueueLibraryWrite<T>(task: () => Promise<T>): Promise<T> {
@@ -301,6 +302,7 @@ export async function readDeskSnapshotsStrict(
 
     const bySource = new Map<string, string[]>();
     const corruptBySource = new Map<string, number>();
+    const corruptRows: { source: string; payload: string }[] = [];
     for (const row of storyRows) {
       // Validate each story row individually so one corrupt row never invalidates the whole source.
       try {
@@ -310,7 +312,33 @@ export async function readDeskSnapshotsStrict(
         else bySource.set(row.source, [row.payload_json]);
       } catch {
         corruptBySource.set(row.source, (corruptBySource.get(row.source) ?? 0) + 1);
+        corruptRows.push({ source: row.source, payload: row.payload_json });
       }
+    }
+
+    if (corruptRows.length > 0) {
+      await enqueueLibraryWrite(async () => {
+        const now = Date.now();
+        await db.withTransactionAsync(async () => {
+          const qStmt = await db.prepareAsync(
+            `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+             VALUES (?, ?, ?, ?, ?)`,
+          );
+          try {
+            for (const item of corruptRows) {
+              await qStmt.executeAsync([
+                'feed_stories',
+                `${desk}:${item.source}`,
+                'malformed_feed_story_json',
+                item.payload,
+                now,
+              ]);
+            }
+          } finally {
+            await qStmt.finalizeAsync();
+          }
+        });
+      }).catch(() => undefined);
     }
 
     const data: StoredSnapshotRow[] = sourceRows.map((row) => {
@@ -348,31 +376,86 @@ export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]
 }
 
 export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
-  const db = await getDb();
   // Pre-parse payloads outside the SQLite write transaction to minimize write lock duration.
   const preparedRows = rows.map((row) => ({
     row,
     stories: parseLegacyFeedPayload(row.payload).valid,
   }));
 
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM feed_stories WHERE desk = ?', [desk]);
-    await db.runAsync('DELETE FROM feed_sources WHERE desk = ?', [desk]);
+  await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM feed_stories WHERE desk = ?', [desk]);
+      await db.runAsync('DELETE FROM feed_sources WHERE desk = ?', [desk]);
 
-    const sourceStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_sources (
-         desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
-         outcome, http_status, entries_parsed, relevant_count, health_status
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const storyStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    );
-    try {
-      for (const { row, stories } of preparedRows) {
-        await sourceStmt.executeAsync([
-          desk,
+      const sourceStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO feed_sources (
+           desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+           outcome, http_status, entries_parsed, relevant_count, health_status
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const storyStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      try {
+        for (const { row, stories } of preparedRows) {
+          await sourceStmt.executeAsync([
+            desk,
+            row.source,
+            row.updated,
+            row.lastAttempt ?? null,
+            row.latencyMs,
+            row.problem,
+            row.resolvedUrl,
+            row.outcome ?? null,
+            row.httpStatus ?? null,
+            row.entriesParsed ?? null,
+            row.relevantCount ?? null,
+            row.healthStatus ?? null,
+          ]);
+          for (let idx = 0; idx < stories.length; idx++) {
+            const story = stories[idx];
+            await storyStmt.executeAsync([
+              desk,
+              row.source,
+              story.id,
+              story.date,
+              idx,
+              story.json,
+              utf16ByteSize(story.json),
+            ]);
+          }
+        }
+      } finally {
+        await sourceStmt.finalizeAsync();
+        await storyStmt.finalizeAsync();
+      }
+    });
+  });
+}
+
+export async function upsertDeskSnapshot(
+  row: StoredSnapshotRow | DeskSnapshotWriteRow,
+): Promise<void> {
+  const stories =
+    'stories' in row
+      ? row.stories.map((story) => ({
+          id: story.id,
+          date: typeof story.date === 'number' ? story.date : null,
+          json: JSON.stringify(story),
+        }))
+      : parseLegacyFeedPayload(row.payload).valid;
+  await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync(
+        `INSERT OR REPLACE INTO feed_sources (
+           desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+           outcome, http_status, entries_parsed, relevant_count, health_status
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          row.desk,
           row.source,
           row.updated,
           row.lastAttempt ?? null,
@@ -384,11 +467,21 @@ export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]):
           row.entriesParsed ?? null,
           row.relevantCount ?? null,
           row.healthStatus ?? null,
-        ]);
+        ],
+      );
+      await db.runAsync('DELETE FROM feed_stories WHERE desk = ? AND source = ?', [
+        row.desk,
+        row.source,
+      ]);
+      const storyStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      try {
         for (let idx = 0; idx < stories.length; idx++) {
           const story = stories[idx];
           await storyStmt.executeAsync([
-            desk,
+            row.desk,
             row.source,
             story.id,
             story.date,
@@ -397,71 +490,10 @@ export async function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]):
             utf16ByteSize(story.json),
           ]);
         }
+      } finally {
+        await storyStmt.finalizeAsync();
       }
-    } finally {
-      await sourceStmt.finalizeAsync();
-      await storyStmt.finalizeAsync();
-    }
-  });
-}
-
-export async function upsertDeskSnapshot(
-  row: StoredSnapshotRow | DeskSnapshotWriteRow,
-): Promise<void> {
-  const db = await getDb();
-  const stories =
-    'stories' in row
-      ? row.stories.map((story) => ({
-          id: story.id,
-          date: typeof story.date === 'number' ? story.date : null,
-          json: JSON.stringify(story),
-        }))
-      : parseLegacyFeedPayload(row.payload).valid;
-  await db.withTransactionAsync(async () => {
-    await db.runAsync(
-      `INSERT OR REPLACE INTO feed_sources (
-         desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
-         outcome, http_status, entries_parsed, relevant_count, health_status
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        row.desk,
-        row.source,
-        row.updated,
-        row.lastAttempt ?? null,
-        row.latencyMs,
-        row.problem,
-        row.resolvedUrl,
-        row.outcome ?? null,
-        row.httpStatus ?? null,
-        row.entriesParsed ?? null,
-        row.relevantCount ?? null,
-        row.healthStatus ?? null,
-      ],
-    );
-    await db.runAsync('DELETE FROM feed_stories WHERE desk = ? AND source = ?', [
-      row.desk,
-      row.source,
-    ]);
-    const storyStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    );
-    try {
-      for (let idx = 0; idx < stories.length; idx++) {
-        const story = stories[idx];
-        await storyStmt.executeAsync([
-          row.desk,
-          row.source,
-          story.id,
-          story.date,
-          idx,
-          story.json,
-          utf16ByteSize(story.json),
-        ]);
-      }
-    } finally {
-      await storyStmt.finalizeAsync();
-    }
+    });
   });
 }
 
@@ -474,7 +506,6 @@ export async function upsertDeskSnapshotsBatch(
   changedRows: readonly DeskSnapshotWriteRow[],
 ): Promise<void> {
   if (!changedRows.length) return;
-  const db = await getDb();
   const preparedRows = changedRows.map((row) => ({
     row,
     stories: row.stories.map((story) => ({
@@ -484,55 +515,58 @@ export async function upsertDeskSnapshotsBatch(
     })),
   }));
 
-  await db.withTransactionAsync(async () => {
-    const sourceStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_sources (
-         desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
-         outcome, http_status, entries_parsed, relevant_count, health_status
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    );
-    const deleteStoriesStmt = await db.prepareAsync(
-      'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
-    );
-    const storyStmt = await db.prepareAsync(
-      `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    );
-    try {
-      for (const { row, stories } of preparedRows) {
-        await sourceStmt.executeAsync([
-          desk,
-          row.source,
-          row.updated,
-          row.lastAttempt ?? null,
-          row.latencyMs,
-          row.problem,
-          row.resolvedUrl,
-          row.outcome ?? null,
-          row.httpStatus ?? null,
-          row.entriesParsed ?? null,
-          row.relevantCount ?? null,
-          row.healthStatus ?? null,
-        ]);
-        await deleteStoriesStmt.executeAsync([desk, row.source]);
-        for (let idx = 0; idx < stories.length; idx++) {
-          const story = stories[idx];
-          await storyStmt.executeAsync([
+  await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      const sourceStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO feed_sources (
+           desk, source, updated, last_attempt, latency_ms, problem, resolved_url,
+           outcome, http_status, entries_parsed, relevant_count, health_status
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      );
+      const deleteStoriesStmt = await db.prepareAsync(
+        'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
+      );
+      const storyStmt = await db.prepareAsync(
+        `INSERT OR REPLACE INTO feed_stories (desk, source, story_id, published_at, sort_order, payload_json, byte_size)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      );
+      try {
+        for (const { row, stories } of preparedRows) {
+          await sourceStmt.executeAsync([
             desk,
             row.source,
-            story.id,
-            story.date,
-            idx,
-            story.json,
-            utf16ByteSize(story.json),
+            row.updated,
+            row.lastAttempt ?? null,
+            row.latencyMs,
+            row.problem,
+            row.resolvedUrl,
+            row.outcome ?? null,
+            row.httpStatus ?? null,
+            row.entriesParsed ?? null,
+            row.relevantCount ?? null,
+            row.healthStatus ?? null,
           ]);
+          await deleteStoriesStmt.executeAsync([desk, row.source]);
+          for (let idx = 0; idx < stories.length; idx++) {
+            const story = stories[idx];
+            await storyStmt.executeAsync([
+              desk,
+              row.source,
+              story.id,
+              story.date,
+              idx,
+              story.json,
+              utf16ByteSize(story.json),
+            ]);
+          }
         }
+      } finally {
+        await sourceStmt.finalizeAsync();
+        await deleteStoriesStmt.finalizeAsync();
+        await storyStmt.finalizeAsync();
       }
-    } finally {
-      await sourceStmt.finalizeAsync();
-      await deleteStoriesStmt.finalizeAsync();
-      await storyStmt.finalizeAsync();
-    }
+    });
   });
 }
 
@@ -543,38 +577,42 @@ export async function pruneDeskSourcesNotIn(
   desk: Desk,
   keepSources: readonly string[],
 ): Promise<void> {
-  const db = await getDb();
-  const keepSet = new Set(keepSources);
-  const existing = await db.getAllAsync<{ source: string }>(
-    'SELECT source FROM feed_sources WHERE desk = ?',
-    [desk],
-  );
-  const toDelete = existing.map((r) => r.source).filter((name) => !keepSet.has(name));
-  if (!toDelete.length) return;
-  await db.withTransactionAsync(async () => {
-    const delStories = await db.prepareAsync(
-      'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
+  await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    const keepSet = new Set(keepSources);
+    const existing = await db.getAllAsync<{ source: string }>(
+      'SELECT source FROM feed_sources WHERE desk = ?',
+      [desk],
     );
-    const delSource = await db.prepareAsync(
-      'DELETE FROM feed_sources WHERE desk = ? AND source = ?',
-    );
-    try {
-      for (const source of toDelete) {
-        await delStories.executeAsync([desk, source]);
-        await delSource.executeAsync([desk, source]);
+    const toDelete = existing.map((r) => r.source).filter((name) => !keepSet.has(name));
+    if (!toDelete.length) return;
+    await db.withTransactionAsync(async () => {
+      const delStories = await db.prepareAsync(
+        'DELETE FROM feed_stories WHERE desk = ? AND source = ?',
+      );
+      const delSource = await db.prepareAsync(
+        'DELETE FROM feed_sources WHERE desk = ? AND source = ?',
+      );
+      try {
+        for (const source of toDelete) {
+          await delStories.executeAsync([desk, source]);
+          await delSource.executeAsync([desk, source]);
+        }
+      } finally {
+        await delStories.finalizeAsync();
+        await delSource.finalizeAsync();
       }
-    } finally {
-      await delStories.finalizeAsync();
-      await delSource.finalizeAsync();
-    }
+    });
   });
 }
 
 export async function clearDeskSnapshots(): Promise<void> {
-  const db = await getDb();
-  await db.withTransactionAsync(async () => {
-    await db.runAsync('DELETE FROM feed_stories');
-    await db.runAsync('DELETE FROM feed_sources');
+  await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      await db.runAsync('DELETE FROM feed_stories');
+      await db.runAsync('DELETE FROM feed_sources');
+    });
   });
 }
 
@@ -802,10 +840,12 @@ export async function pruneCachedArticles(
     }
 
     if (toDelete.length > 0) {
-      await db.withTransactionAsync(async () => {
-        for (const id of toDelete) {
-          await db.runAsync('DELETE FROM articles_cache WHERE story_id = ?', [id]);
-        }
+      await enqueueLibraryWrite(async () => {
+        await db.withTransactionAsync(async () => {
+          for (const id of toDelete) {
+            await db.runAsync('DELETE FROM articles_cache WHERE story_id = ?', [id]);
+          }
+        });
       });
     }
 
@@ -869,13 +909,15 @@ export async function clearCachedTranslations(
     (row) => !(row.kind === 'story' && protectedStoryIds.has(row.item_id)),
   );
   if (!toDelete.length) return;
-  await db.withTransactionAsync(async () => {
-    for (const row of toDelete) {
-      await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
-        row.kind,
-        row.item_id,
-      ]);
-    }
+  await enqueueLibraryWrite(async () => {
+    await db.withTransactionAsync(async () => {
+      for (const row of toDelete) {
+        await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
+          row.kind,
+          row.item_id,
+        ]);
+      }
+    });
   });
 }
 
@@ -906,13 +948,15 @@ export async function pruneCachedTranslations(
     }
 
     if (toDelete.length > 0) {
-      await db.withTransactionAsync(async () => {
-        for (const id of toDelete) {
-          await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
-            kind,
-            id,
-          ]);
-        }
+      await enqueueLibraryWrite(async () => {
+        await db.withTransactionAsync(async () => {
+          for (const id of toDelete) {
+            await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
+              kind,
+              id,
+            ]);
+          }
+        });
       });
     }
 

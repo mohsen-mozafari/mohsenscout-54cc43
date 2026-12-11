@@ -181,14 +181,24 @@ function StoryPhotoViewerInner({
     ).catch(() => undefined);
   }, [activeIndex, gallery]);
 
-  const isSaved = (saveState.savedUris[uri] ?? false) || isPhotoSaved(uri);
-  const isSaving = Object.prototype.hasOwnProperty.call(saveState.savingByUri, uri);
-  const progress = isSaving ? saveState.savingByUri[uri] : null;
-  const saveError = saveState.errorsByUri[uri] ?? '';
+  const activeUri = displayed?.uri ?? uri;
+  const isSaved =
+    (saveState.savedUris[activeUri] ?? false) ||
+    (saveState.savedUris[uri] ?? false) ||
+    isPhotoSaved(activeUri) ||
+    isPhotoSaved(uri) ||
+    entry.candidates.some((cand) => isPhotoSaved(cand));
+  const isSaving =
+    Object.prototype.hasOwnProperty.call(saveState.savingByUri, activeUri) ||
+    Object.prototype.hasOwnProperty.call(saveState.savingByUri, uri);
+  const progress = isSaving
+    ? (saveState.savingByUri[activeUri] ?? saveState.savingByUri[uri] ?? null)
+    : null;
+  const saveError = saveState.errorsByUri[activeUri] ?? saveState.errorsByUri[uri] ?? '';
 
   const handleSave = async () => {
     if (!displayed || isSaving || isSaved) return;
-    const targetUri = uri;
+    const targetUri = displayed.uri;
     dispatchSave({ type: 'start', uri: targetUri });
     try {
       const result = await savePhoto(displayed, (value) => {
@@ -216,7 +226,7 @@ function StoryPhotoViewerInner({
 
   const goPrev = () => {
     if (activeIndex > 0) {
-      dispatchSave({ type: 'clear-error', uri });
+      dispatchSave({ type: 'clear-error', uri: activeUri });
       setDisplayed(undefined);
       setActiveIndex((i) => i - 1);
     }
@@ -224,7 +234,7 @@ function StoryPhotoViewerInner({
 
   const goNext = () => {
     if (activeIndex < gallery.length - 1) {
-      dispatchSave({ type: 'clear-error', uri });
+      dispatchSave({ type: 'clear-error', uri: activeUri });
       setDisplayed(undefined);
       setActiveIndex((i) => i + 1);
     }

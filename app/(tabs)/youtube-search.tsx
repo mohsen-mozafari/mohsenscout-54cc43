@@ -195,11 +195,20 @@ export default function YouTubeSearchScreen() {
 
       const requestKeyRev = keyRevisionOverride ?? useConnection.getState().revision;
       const myRunSeq = ++runSeqRef.current;
+      // Supersede any older in-flight search immediately so a failed getKey() on the new intent
+      // can never allow stale results from a previous query to overwrite the screen.
+      if (!effectiveToken) {
+        requestCtrlRef.current.cancelAll();
+        setSearching(false);
+        setLoadingMore(false);
+      }
       let activeKey = '';
       try {
         activeKey = (keyOverride ?? (await getKey())).trim();
       } catch (err) {
         if (runSeqRef.current !== myRunSeq) return;
+        setSearching(false);
+        setLoadingMore(false);
         setError(
           err instanceof Error
             ? err.message
@@ -209,6 +218,8 @@ export default function YouTubeSearchScreen() {
       }
       if (runSeqRef.current !== myRunSeq) return;
       if (!activeKey) {
+        setSearching(false);
+        setLoadingMore(false);
         setShowKeyEditor(true);
         setError('Add your YouTube Data API v3 key to search.');
         return;
@@ -249,7 +260,12 @@ export default function YouTubeSearchScreen() {
           },
         );
 
-        if (!requestCtrlRef.current.isCurrent(reqToken, useConnection.getState().revision)) return;
+        if (
+          runSeqRef.current !== myRunSeq ||
+          !requestCtrlRef.current.isCurrent(reqToken, useConnection.getState().revision)
+        ) {
+          return;
+        }
 
         markConnection('Connected');
         setEnrichmentWarning(res.partiallyEnriched ? (res.enrichmentWarning ?? '') : '');
@@ -279,11 +295,16 @@ export default function YouTubeSearchScreen() {
           savedAt: Date.now(),
         });
       } catch (err) {
-        if (!requestCtrlRef.current.isCurrent(reqToken, useConnection.getState().revision)) return;
+        if (
+          runSeqRef.current !== myRunSeq ||
+          !requestCtrlRef.current.isCurrent(reqToken, useConnection.getState().revision)
+        ) {
+          return;
+        }
         if (invalidKey(err)) markConnection('Invalid');
         setError(apiProblem(err));
       } finally {
-        if (requestCtrlRef.current.finish(reqToken)) {
+        if (requestCtrlRef.current.finish(reqToken) && runSeqRef.current === myRunSeq) {
           setSearching(false);
           setLoadingMore(false);
         }

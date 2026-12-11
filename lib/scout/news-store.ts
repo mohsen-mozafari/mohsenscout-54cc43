@@ -1027,10 +1027,23 @@ export const useSaved = create<SavedStore>((set, get) => ({
             }
           }
           if (malformedRows.length > 0) {
-            await AsyncStorage.setItem(
-              SAVED_CORRUPT_PRESERVATION_KEY,
-              JSON.stringify(malformedRows.slice(0, 50)),
-            ).catch(() => undefined);
+            try {
+              await AsyncStorage.setItem(
+                SAVED_CORRUPT_PRESERVATION_KEY,
+                JSON.stringify(malformedRows),
+              );
+            } catch (quarantineErr) {
+              const reason =
+                quarantineErr instanceof Error
+                  ? quarantineErr.message
+                  : 'Could not preserve malformed saved stories.';
+              set({
+                ready: false,
+                error: `Detected ${malformedRows.length} malformed saved story row(s) and failed to quarantine them (${reason}). Aborting load to prevent data loss.`,
+              });
+              recordDiagnostic('storage', 'Saved stories quarantine failed', reason);
+              return;
+            }
             recordDiagnostic(
               'storage',
               `Quarantined ${malformedRows.length} malformed saved story row(s)`,
