@@ -1143,15 +1143,8 @@ export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageS
 
 export async function getDbStorageStats(): Promise<DbStorageStats> {
   const res = await getDbStorageStatsStrict();
-  if (res.ok) return res.data;
-  return {
-    feedBytes: 0,
-    articleBytes: 0,
-    articleCount: 0,
-    translationBytes: 0,
-    translationCount: 0,
-    libraryBytes: 0,
-  };
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export async function optimizeDatabase(): Promise<void> {
