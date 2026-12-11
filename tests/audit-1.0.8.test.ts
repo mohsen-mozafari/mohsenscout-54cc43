@@ -577,12 +577,9 @@ void test('1.0.7 regression — distinct Saved Stories corruption events remain 
 
   data.set(SAVED_ROWS_KEY, '{"not":"an array"}');
   await assert.rejects(() => store.upsertSavedStory('two', '{"id":"two"}'));
-  const quarantine: unknown = JSON.parse(data.get(SAVED_QUARANTINE_KEY) ?? 'null');
-  assert.ok(quarantine && typeof quarantine === 'object' && 'entries' in quarantine && Array.isArray(quarantine.entries));
-  const quarantinedRaw = quarantine.entries.map((entry: unknown) => {
-    assert.ok(entry && typeof entry === 'object' && 'raw' in entry && typeof entry.raw === 'string');
-    return entry.raw;
-  });
+  const quarantinedRaw = Array.from(data.entries())
+    .filter(([key]) => key === SAVED_QUARANTINE_KEY || key.startsWith(`${SAVED_QUARANTINE_KEY}:`))
+    .map(([, raw]) => raw);
   assert.deepEqual(
     quarantinedRaw.sort(),
     ['{broken:first', '{"not":"an array"}'].sort(),
@@ -598,6 +595,7 @@ void test('1.0.7 regression — quarantine storage failure prevents malformed Sa
   ]);
   const data = new Map<string, string>([[SAVED_ROWS_KEY, original]]);
   const storage = {
+    getAllKeys: async () => Array.from(data.keys()),
     getItem: async (key: string) => data.get(key) ?? null,
     setItem: async (key: string, value: string) => {
       if (key === SAVED_QUARANTINE_KEY) throw new Error('quota exceeded');
