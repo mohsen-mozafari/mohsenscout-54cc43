@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
 import { isPrivateOrLocalHostname, isPublicHttpUrl, parseFeedDate, type Story } from '../lib/scout/feed';
-import { isAllowedYouTubeAuthNavigationUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
+import { isAllowedYouTubeAuthNavigationUrl, isAllowedYouTubeAuthOrigin, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { request } from '../lib/scout/network';
 import { dedupeGalleryUris, imageProxyFallback, photoIdentityKey } from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
@@ -800,6 +800,8 @@ void test('1.0.7 security regression — YouTube WebView allowlists reject crede
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://m.youtube.com/watch?v=abc123'), true);
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://attacker@youtube.com/watch?v=abc123'), false);
   assert.equal(isAllowedYouTubeEmbedMessageUrl('https://youtube.com:9443/watch?v=abc123'), false);
+  assert.equal(isAllowedYouTubeAuthOrigin('https://www.youtube.com'), true);
+  assert.equal(isAllowedYouTubeAuthOrigin('https://www.youtube.com:8443'), false);
 });
 
 
