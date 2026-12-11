@@ -1015,6 +1015,29 @@ export async function getMetaValue(key: string): Promise<string | null> {
   return res.ok ? res.data : null;
 }
 
+export function quarantineSavedStoriesPayload(raw: string): Promise<void> {
+  return enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    await db.withTransactionAsync(async () => {
+      const existing = await db.getAllAsync<{ raw_payload: string }>(
+        "SELECT raw_payload FROM migration_quarantine WHERE source_table = 'saved_stories'",
+      );
+      if (existing.some((row) => row.raw_payload === raw)) return;
+      const retainedBytes = existing.reduce((sum, row) => sum + utf16ByteSize(row.raw_payload), 0);
+      if (existing.length >= 25 || retainedBytes + utf16ByteSize(raw) > 4 * 1024 * 1024) {
+        throw new Error(
+          'Saved-story quarantine retention limit reached; existing recovery records were retained and destructive recovery was aborted.',
+        );
+      }
+      await db.runAsync(
+        `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        ['saved_stories', 'saved_stories', 'invalid_saved_story_payload', raw, Date.now()],
+      );
+    });
+  });
+}
+
 export function setMetaValueStrict(key: string, value: string): Promise<void> {
   return enqueueLibraryWrite(async () => {
     const db = await getDb();
