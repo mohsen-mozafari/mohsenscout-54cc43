@@ -267,8 +267,7 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
     if (parsed.success) return parsed.data;
   }
 
-  try {
-    const row = await readCachedTranslation('story', story.id);
+  const row = await readCachedTranslation('story', story.id);
     if (gen !== cacheGeneration) return undefined;
     if (row && row.fingerprint === fp) {
       const parsed = storyTranslationSchema.parse(JSON.parse(row.payloadJson));
@@ -307,9 +306,6 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
       await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
     }
     return saved.translation;
-  } catch {
-    return undefined;
-  }
 }
 
 export function translateStory(story: Story): Promise<Translated> {
@@ -321,7 +317,7 @@ export function translateStory(story: Story): Promise<Translated> {
   const job = queueOperation(async () => {
     const glossary = useResearch.getState().glossary;
     const content = storyFingerprint(story, glossary);
-    const cached = await cachedTranslation(story).catch(() => undefined);
+    const cached = await cachedTranslation(story);
     if (cached) return cached;
 
     const translation = await runTranslationWithGlossary(story, glossary).catch((err) => {
@@ -352,8 +348,7 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
     if (parsed.success) return parsed.data;
   }
 
-  try {
-    const row = await readCachedTranslation('video', video.id);
+  const row = await readCachedTranslation('video', video.id);
     if (gen !== cacheGeneration) return undefined;
     if (row && row.fingerprint === fp) {
       const parsed = videoTranslationSchema.parse(JSON.parse(row.payloadJson));
@@ -392,9 +387,6 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
       await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
     }
     return saved.translation;
-  } catch {
-    return undefined;
-  }
 }
 
 export function translateVideo(video: Video): Promise<TranslatedVideo> {
@@ -406,7 +398,7 @@ export function translateVideo(video: Video): Promise<TranslatedVideo> {
   const job = queueOperation(async () => {
     const glossary = useResearch.getState().glossary;
     const content = videoFingerprint(video, glossary);
-    const cached = await cachedVideoTranslation(video).catch(() => undefined);
+    const cached = await cachedVideoTranslation(video);
     if (cached) return cached;
 
     const out = await runTranslationWithGlossary(
@@ -457,8 +449,7 @@ export function translateArticleText(
       if (parsed.success) return parsed.data;
     }
 
-    try {
-      const row = await readCachedTranslation('article', storyId);
+    const row = await readCachedTranslation('article', storyId);
       if (row && row.fingerprint === content) {
         const parsed = articleTranslationSchema.parse(JSON.parse(row.payloadJson));
         putInMemory('article', storyId, content, parsed);
@@ -467,7 +458,7 @@ export function translateArticleText(
 
       // Lazy migration from legacy AsyncStorage key
       const legacyKey = `${LEGACY_ARTICLE_PREFIX}${storyId}`;
-      const raw = await AsyncStorage.getItem(legacyKey).catch(() => null);
+      const raw = await AsyncStorage.getItem(legacyKey);
       if (raw) {
         const parsed = z
           .object({
@@ -503,9 +494,6 @@ export function translateArticleText(
           return migrated;
         }
       }
-    } catch {
-      // Ignore corrupt cache
-    }
 
     const out = await runTranslationWithGlossary({ title, summary: '', body }, glossary);
     const translatedParagraphs = out.body
