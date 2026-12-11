@@ -261,18 +261,22 @@ export async function runStorageMaintenance(options?: {
       for (let i = 0; i < legacyToRemove.length; i += chunkSize) {
         const chunk = legacyToRemove.slice(i, i + chunkSize);
         const entries = await AsyncStorage.multiGet(chunk);
-        for (const [, val] of entries) {
-          freedBytes += (val?.length ?? 0) * 2;
-        }
-        await AsyncStorage.multiRemove(chunk).catch(() => undefined);
+        const chunkBytes = entries.reduce((sum, [, val]) => sum + (val?.length ?? 0) * 2, 0);
+        await AsyncStorage.multiRemove(chunk);
+        // Count only bytes and keys whose deletion completed successfully.
+        freedBytes += chunkBytes;
+        removedKeys += chunk.length;
       }
-      removedKeys += legacyToRemove.length;
     }
-  } catch {
-    // Legacy sweep is best-effort
+  } catch (error) {
+    recordStorageWriteError('storage-maintenance-legacy-sweep', error);
   }
 
-  await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
+  try {
+    await setMetaValue(META_MAINTENANCE_KEY, String(Date.now()));
+  } catch (error) {
+    recordStorageWriteError('storage-maintenance-metadata', error);
+  }
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
   return { removedKeys, freedBytes };
 }
