@@ -179,8 +179,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       return mem;
     }
 
-    try {
-      const row = await deps.readCachedArticle(storyId);
+    const row = await deps.readCachedArticle(storyId);
       if (row) {
         const parsedParagraphs = z.array(z.string()).parse(JSON.parse(row.paragraphsJson));
         const article: FullArticle = {
@@ -225,10 +224,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
           ? (memoryCache.get(storyId) ?? legacy)
           : (memoryCache.get(storyId) ?? legacy);
       }
-      return undefined;
-    } catch {
-      return undefined;
-    }
+    return undefined;
   }
 
   async function getCachedArticle(storyId: string): Promise<FullArticle | undefined> {
