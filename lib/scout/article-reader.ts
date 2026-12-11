@@ -35,9 +35,9 @@ const defaultReader = createArticleReader({
       }
       return await request(
         safeUrl,
-        async (res) => {
+        async (res, requestSignal) => {
           if (!res.ok) throw new HttpError(res.status);
-          return readBoundedResponseText(res, MAX_ARTICLE_HTML_BYTES, upstreamSignal);
+          return readBoundedResponseText(res, MAX_ARTICLE_HTML_BYTES, requestSignal);
         },
         { headers, signal: upstreamSignal },
         14000,

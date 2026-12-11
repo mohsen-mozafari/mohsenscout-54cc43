@@ -397,13 +397,14 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     return { ok: false, invalid: true, error: 'Not an RSS or Atom feed' };
   }
   const stories = [];
-  const blockRe = /<(item|entry|atom:entry|rss:item)\\b[^>]*>([\\s\\S]*?)<\\/\\1\\s*>/gi;
+  const blockRe = /<(item|entry|atom:entry|rss:item)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>([\\s\\S]*?)<\\/\\1\\s*>/gi;
   let m;
   let seen = 0;
   while ((m = blockRe.exec(raw)) && seen < maxEntries) {
     if (cancelledIds.has(id)) return { ok: false, cancelled: true };
     seen++;
-    const block = m[2] || '';
+    const itemAttrs = parseAttrs(m[2] || '');
+    const block = m[3] || '';
     const title = plainText(decodeBasicEntities(firstTagText(block, ['title', 'atom:title', 'dc:title', 'media:title'])));
     const altHrefMatch =
       block.match(/<(?:atom:)?link\\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i) ||
@@ -437,6 +438,8 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
       ytWatch,
       firstTagText(block, ['guid']),
       firstTagText(block, ['id']),
+      itemAttrs['rdf:about'],
+      itemAttrs.about,
     ];
     let url;
     for (const cand of urlCandidates) {

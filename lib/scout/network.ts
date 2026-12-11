@@ -21,7 +21,7 @@ export class HttpError extends Error {
 export class TimeoutError extends Error {}
 export async function request<T>(
   url: string,
-  read: (response: Response) => Promise<T>,
+  read: (response: Response, requestSignal: AbortSignal) => Promise<T>,
   init: RequestInit = {},
   timeout = 14000,
 ): Promise<T> {
@@ -36,7 +36,7 @@ export async function request<T>(
     abort();
   }, timeout);
   try {
-    return await read(await fetch(url, { ...init, signal: controller.signal }));
+    return await read(await fetch(url, { ...init, signal: controller.signal }), controller.signal);
   } catch (error) {
     if (timedOut) {
       recordNetworkTimeout();
@@ -132,9 +132,9 @@ export async function feedText(
     try {
       return await request(
         url,
-        async (res) => {
+        async (res, requestSignal) => {
           if (!res.ok) throw new HttpError(res.status);
-          return readLimitedText(res, signal);
+          return readLimitedText(res, requestSignal);
         },
         { signal, headers: buildFeedHeaders(url, profile), cache: 'no-store' },
         timeout,

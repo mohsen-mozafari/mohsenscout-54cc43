@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { PressableFeedback } from 'heroui-native';
 import { ImageOff, RotateCw } from 'lucide-react-native';
@@ -212,12 +212,13 @@ function Photo({
       ? undefined
       : stageList[index];
   const activeUriRef = useRef<string | undefined>(uri);
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeUriRef.current = uri;
   }, [uri]);
 
   const advanceStage = useCallback(
     (from: ImageStage) => {
+      activeUriRef.current = undefined;
       if (from === 'direct') {
         if (stages.proxy.length > 0) {
           setStage('proxy');
@@ -281,6 +282,7 @@ function Photo({
     if (loaded || stage === 'failed') return undefined;
     const ceilingMs = attempt > 0 ? RETRY_OVERALL_CEILING_MS : OVERALL_CEILING_MS;
     const timer = setTimeout(() => {
+      activeUriRef.current = undefined;
       failureReasonsRef.current.push('deadline_exceeded');
       setStage('failed');
       recordDiagnostic(
@@ -347,6 +349,7 @@ function Photo({
             : PROXY_ATTEMPT_TIMEOUT_MS
           : OG_ATTEMPT_TIMEOUT_MS;
     const timer = setTimeout(() => {
+      activeUriRef.current = undefined;
       recordImageFailure(uri, 'timeout');
       failureReasonsRef.current.push('timeout');
       setIndex((current) => current + 1);
@@ -365,6 +368,7 @@ function Photo({
   }, [key, loaded]);
 
   const handleManualRetry = useCallback(() => {
+    activeUriRef.current = undefined;
     recordImageRetry();
     preferredImages.delete(key);
     evictResolvedPhoto(key);
@@ -445,6 +449,7 @@ function Photo({
   const nextImage = (reason: ImageFailureReason, expectedUri?: string) => {
     const targetUri = expectedUri ?? uri;
     if (!targetUri || targetUri !== activeUriRef.current) return;
+    activeUriRef.current = undefined;
     recordImageFailure(targetUri, reason);
     failureReasonsRef.current.push(reason);
     setIndex((current) => current + 1);
@@ -473,6 +478,7 @@ function Photo({
   const handleImageError = () => {
     if (capturedUri !== activeUriRef.current) return;
     if (pinnedPhoto) {
+      activeUriRef.current = undefined;
       // Cached bitmap/URL became unavailable (e.g. OS purged disk cache while offline);
       // evict and fall back cleanly through the normal recovery stages.
       evictResolvedPhoto(key);

@@ -27,6 +27,10 @@ export function YouTubeEmbed({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const currentTimeRef = useRef(Math.max(0, Math.floor(initialTime)));
   const isPlayingRef = useRef(false);
+  const readyReportedRef = useRef(false);
+  const erroredRef = useRef(false);
+  const activeVideoIdRef = useRef(videoId);
+  const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [fitState, setFitState] = useState<{ key: number; fit: VideoFitMode }>({
     key: -1,
     fit: 'contain',
@@ -86,9 +90,32 @@ export function YouTubeEmbed({
   }, []);
 
   useEffect(() => {
+    activeVideoIdRef.current = videoId;
     currentTimeRef.current = Math.max(0, Math.floor(initialTime));
     isPlayingRef.current = false;
-  }, [initialTime]);
+    readyReportedRef.current = false;
+    erroredRef.current = false;
+    if (readyFallbackTimerRef.current) {
+      clearTimeout(readyFallbackTimerRef.current);
+      readyFallbackTimerRef.current = null;
+    }
+    return () => {
+      if (readyFallbackTimerRef.current) {
+        clearTimeout(readyFallbackTimerRef.current);
+        readyFallbackTimerRef.current = null;
+      }
+    };
+  }, [initialTime, videoId]);
+
+  const signalReadyOnce = useCallback(() => {
+    if (readyReportedRef.current || erroredRef.current) return;
+    readyReportedRef.current = true;
+    if (readyFallbackTimerRef.current) {
+      clearTimeout(readyFallbackTimerRef.current);
+      readyFallbackTimerRef.current = null;
+    }
+    callbacksRef.current.onReady?.();
+  }, []);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -106,10 +133,15 @@ export function YouTubeEmbed({
       if (!payload || typeof payload !== 'object') return;
       const msg = payload as { event?: string; info?: unknown };
       if (msg.event === 'onReady') {
-        callbacksRef.current.onReady?.();
+        signalReadyOnce();
         return;
       }
       if (msg.event === 'onError') {
+        erroredRef.current = true;
+        if (readyFallbackTimerRef.current) {
+          clearTimeout(readyFallbackTimerRef.current);
+          readyFallbackTimerRef.current = null;
+        }
         callbacksRef.current.onError?.();
         return;
       }
@@ -121,6 +153,7 @@ export function YouTubeEmbed({
         return;
       }
       if (msg.event === 'infoDelivery' && msg.info && typeof msg.info === 'object') {
+        signalReadyOnce();
         const info = msg.info as {
           currentTime?: unknown;
           duration?: unknown;
@@ -151,7 +184,7 @@ export function YouTubeEmbed({
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, []);
+  }, [signalReadyOnce]);
 
   useEffect(() => {
     if (!seekRequest) return;
@@ -231,9 +264,20 @@ export function YouTubeEmbed({
             // Frame may not accept postMessage yet
           }
           callbacksRef.current.onLoadEnd?.();
-          callbacksRef.current.onReady?.();
+          if (readyFallbackTimerRef.current) {
+            clearTimeout(readyFallbackTimerRef.current);
+          }
+          readyFallbackTimerRef.current = setTimeout(() => {
+            readyFallbackTimerRef.current = null;
+            signalReadyOnce();
+          }, 1500);
         }}
         onError={() => {
+          erroredRef.current = true;
+          if (readyFallbackTimerRef.current) {
+            clearTimeout(readyFallbackTimerRef.current);
+            readyFallbackTimerRef.current = null;
+          }
           callbacksRef.current.onLoadEnd?.();
           callbacksRef.current.onError?.();
         }}

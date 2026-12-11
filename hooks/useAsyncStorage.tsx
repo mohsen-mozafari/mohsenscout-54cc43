@@ -45,13 +45,15 @@ export function useAsyncStorage<T>(
   // Set value in storage
   const setValue = useCallback(
     async (value: T | null) => {
+      const opRev = ++writeRevRef.current;
       try {
-        writeRevRef.current += 1;
-        setState({ key, value, isLoading: false });
         if (value === null) {
           await AsyncStorage.removeItem(key);
         } else {
           await AsyncStorage.setItem(key, JSON.stringify(value));
+        }
+        if (writeRevRef.current === opRev) {
+          setState({ key, value, isLoading: false });
         }
       } catch (error) {
         console.error(`Error setting ${key} in AsyncStorage:`, error);
@@ -63,10 +65,12 @@ export function useAsyncStorage<T>(
 
   // Remove value from storage
   const removeValue = useCallback(async () => {
+    const opRev = ++writeRevRef.current;
     try {
-      writeRevRef.current += 1;
-      setState({ key, value: null, isLoading: false });
       await AsyncStorage.removeItem(key);
+      if (writeRevRef.current === opRev) {
+        setState({ key, value: null, isLoading: false });
+      }
     } catch (error) {
       console.error(`Error removing ${key} from AsyncStorage:`, error);
       throw error;

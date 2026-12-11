@@ -624,11 +624,13 @@ export async function clearDeskSnapshots(): Promise<void> {
 
 export async function getFeedStorageBytes(): Promise<number> {
   try {
-    const db = await getDb();
-    const row = await db.getFirstAsync<{ total: number | null }>(
-      'SELECT SUM(byte_size) as total FROM feed_stories',
-    );
-    return row?.total ?? 0;
+    return await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      const row = await db.getFirstAsync<{ total: number | null }>(
+        'SELECT SUM(byte_size) as total FROM feed_stories',
+      );
+      return row?.total ?? 0;
+    });
   } catch {
     return 0;
   }
@@ -787,17 +789,19 @@ export function writeResearchSections(
 
 export async function readCachedArticle(storyId: string): Promise<CachedArticleRow | null> {
   try {
-    const db = await getDb();
-    const row = await db.getFirstAsync<{
-      story_id: string;
-      title: string;
-      paragraphs_json: string;
-      url: string;
-      fetched_at: number;
-    }>(
-      'SELECT story_id, title, paragraphs_json, url, fetched_at FROM articles_cache WHERE story_id = ?',
-      [storyId],
-    );
+    const row = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      return db.getFirstAsync<{
+        story_id: string;
+        title: string;
+        paragraphs_json: string;
+        url: string;
+        fetched_at: number;
+      }>(
+        'SELECT story_id, title, paragraphs_json, url, fetched_at FROM articles_cache WHERE story_id = ?',
+        [storyId],
+      );
+    });
     if (!row) return null;
     return {
       storyId: row.story_id,
@@ -871,17 +875,19 @@ export async function readCachedTranslation(
   itemId: string,
 ): Promise<CachedTranslationRow | null> {
   try {
-    const db = await getDb();
-    const row = await db.getFirstAsync<{
-      kind: string;
-      item_id: string;
-      fingerprint: string;
-      payload_json: string;
-      updated_at: number;
-    }>(
-      'SELECT kind, item_id, fingerprint, payload_json, updated_at FROM translations_cache WHERE kind = ? AND item_id = ?',
-      [kind, itemId],
-    );
+    const row = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      return db.getFirstAsync<{
+        kind: string;
+        item_id: string;
+        fingerprint: string;
+        payload_json: string;
+        updated_at: number;
+      }>(
+        'SELECT kind, item_id, fingerprint, payload_json, updated_at FROM translations_cache WHERE kind = ? AND item_id = ?',
+        [kind, itemId],
+      );
+    });
     if (!row) return null;
     return {
       kind,
@@ -1008,32 +1014,35 @@ export async function setMetaValue(key: string, value: string): Promise<void> {
 
 export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageStats>> {
   try {
-    const db = await getDb();
-    const [feeds, articles, translations, saved, research] = await Promise.all([
-      db.getFirstAsync<{ bytes: number | null }>('SELECT SUM(byte_size) as bytes FROM feed_stories'),
-      db.getFirstAsync<{ bytes: number | null; count: number }>(
+    const data = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      const feeds = await db.getFirstAsync<{ bytes: number | null }>(
+        'SELECT SUM(byte_size) as bytes FROM feed_stories',
+      );
+      const articles = await db.getFirstAsync<{ bytes: number | null; count: number }>(
         'SELECT SUM(byte_size) as bytes, COUNT(*) as count FROM articles_cache',
-      ),
-      db.getFirstAsync<{ bytes: number | null; count: number }>(
+      );
+      const translations = await db.getFirstAsync<{ bytes: number | null; count: number }>(
         'SELECT SUM(byte_size) as bytes, COUNT(*) as count FROM translations_cache',
-      ),
-      db.getFirstAsync<{ bytes: number | null }>('SELECT SUM(byte_size) as bytes FROM saved_stories'),
-      db.getFirstAsync<{ bytes: number | null }>(
+      );
+      const saved = await db.getFirstAsync<{ bytes: number | null }>(
+        'SELECT SUM(byte_size) as bytes FROM saved_stories',
+      );
+      const research = await db.getFirstAsync<{ bytes: number | null }>(
         'SELECT SUM(byte_size) as bytes FROM research_sections',
-      ),
-    ]);
+      );
 
-    return {
-      ok: true,
-      data: {
+      return {
         feedBytes: feeds?.bytes ?? 0,
         articleBytes: articles?.bytes ?? 0,
         articleCount: articles?.count ?? 0,
         translationBytes: translations?.bytes ?? 0,
         translationCount: translations?.count ?? 0,
         libraryBytes: (saved?.bytes ?? 0) + (research?.bytes ?? 0),
-      },
-    };
+      };
+    });
+
+    return { ok: true, data };
   } catch (err) {
     return {
       ok: false,
@@ -1111,11 +1120,13 @@ export async function appendCrashLog(entry: CrashLogEntry): Promise<void> {
 
 export async function readCrashLogs(limit = MAX_CRASH_LOGS): Promise<CrashLogEntry[]> {
   try {
-    const db = await getDb();
-    const rows = await db.getAllAsync<RawCrashRow>(
-      'SELECT id, level, category, message, detail, created_at FROM crash_logs ORDER BY created_at DESC LIMIT ?',
-      [limit],
-    );
+    const rows = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      return db.getAllAsync<RawCrashRow>(
+        'SELECT id, level, category, message, detail, created_at FROM crash_logs ORDER BY created_at DESC LIMIT ?',
+        [limit],
+      );
+    });
     return rows.map((row) => ({
       id: row.id,
       level: row.level === 'warn' ? 'warn' : 'error',
