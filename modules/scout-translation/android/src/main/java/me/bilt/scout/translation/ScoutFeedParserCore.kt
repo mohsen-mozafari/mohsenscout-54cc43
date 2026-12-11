@@ -281,6 +281,7 @@ class ScoutFeedParserCore(
     parser.setInput(StringReader(xml))
 
     val stories = ArrayList<Map<String, Any?>>(min(maxEntries, 32))
+    var seenRoot = false
     var foundFeedRoot = false
     var parsedItems = 0
     var eventType = parser.eventType
@@ -289,10 +290,14 @@ class ScoutFeedParserCore(
       checkCancelled(cancelled)
       if (eventType == XmlPullParser.START_TAG) {
         val local = parser.name?.lowercase(Locale.US) ?: ""
-        if (local == "rss" || local == "feed" || local == "rdf" || local == "channel") {
-          foundFeedRoot = true
-        } else if (local == "item" || local == "entry") {
-          foundFeedRoot = true
+        if (!seenRoot) {
+          seenRoot = true
+          if (local == "rss" || local == "feed" || local == "rdf" || local == "channel") {
+            foundFeedRoot = true
+          } else {
+            return XmlStreamResult(false, emptyList())
+          }
+        } else if (foundFeedRoot && (local == "item" || local == "entry")) {
           parsedItems++
           val story = parseXmlEntryToStory(parser, local, source, cancelled)
           if (story != null) {
@@ -1102,7 +1107,7 @@ class ScoutFeedParserCore(
   }
 
   private fun isPrivateOrLocalHostname(hostname: String): Boolean {
-    val host = hostname.removePrefix("[").removeSuffix("]").lowercase(Locale.US)
+    val host = hostname.removePrefix("[").removeSuffix("]").trimEnd('.').lowercase(Locale.US)
     if (host.isEmpty()) return true
     if (
       host == "localhost" ||
@@ -1127,7 +1132,8 @@ class ScoutFeedParserCore(
       if (
         host == "::" ||
         host == "::1" ||
-        Regex("^fe[89ab][0-9a-f]:").containsMatchIn(host) ||
+        Regex("^fe[89a-f][0-9a-f]:").containsMatchIn(host) ||
+        Regex("^ff[0-9a-f]{2}:").containsMatchIn(host) ||
         host.startsWith("fc") ||
         host.startsWith("fd")
       ) {

@@ -96,10 +96,15 @@ export function InstallPrompt() {
   const handleInstall = useCallback(() => {
     if (!installEvent) return;
     void (async () => {
-      await installEvent.prompt();
-      await installEvent.userChoice;
-      // The captured event is single-use regardless of the user's choice.
-      setInstallEvent(null);
+      try {
+        await installEvent.prompt();
+        await installEvent.userChoice;
+      } catch {
+        // Browser may reject an install prompt if already consumed or cancelled.
+      } finally {
+        // The captured event is single-use regardless of the user's choice.
+        setInstallEvent(null);
+      }
     })();
   }, [installEvent]);
 

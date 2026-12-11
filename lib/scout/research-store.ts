@@ -625,7 +625,12 @@ export function replayPreReadyMutations(
         break;
       }
       case 'setAnnotation': {
-        const prev = state.annotations[m.key] ?? {};
+        if (!m.key || m.key === '__proto__' || m.key === 'constructor' || m.key === 'prototype') {
+          break;
+        }
+        const prev = Object.prototype.hasOwnProperty.call(state.annotations, m.key)
+          ? state.annotations[m.key]
+          : {};
         const mergedAnn: ItemAnnotation = { ...prev, ...m.patch, updatedAt: Date.now() };
         if (!mergedAnn.tag) delete mergedAnn.tag;
         if (!mergedAnn.note?.trim()) delete mergedAnn.note;
@@ -1174,13 +1179,17 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   setAnnotation(key, patch) {
+    if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
     recordPreReadyMutation(get().ready, { section: 'annotations', op: 'setAnnotation', key, patch });
-    const prev = get().annotations[key] ?? {};
+    const currentAnnotations = get().annotations;
+    const prev = Object.prototype.hasOwnProperty.call(currentAnnotations, key)
+      ? currentAnnotations[key]
+      : {};
     const merged: ItemAnnotation = { ...prev, ...patch, updatedAt: Date.now() };
     if (!merged.tag) delete merged.tag;
     if (!merged.note?.trim()) delete merged.note;
     if (!merged.quotes?.length) delete merged.quotes;
-    const next = { ...get().annotations };
+    const next = { ...currentAnnotations };
     if (!merged.tag && !merged.note && !merged.quotes?.length) {
       delete next[key];
     } else {

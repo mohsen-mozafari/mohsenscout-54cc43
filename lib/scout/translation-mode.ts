@@ -87,7 +87,7 @@ export function createTranslationModeController(
     selectionRevision += 1;
     hydrated = true;
     applyMode(mode);
-    await storage.setMetaStrict(META_MODE_KEY, mode).catch(() => undefined);
+    await storage.setMetaStrict(META_MODE_KEY, mode);
   }
 
   return {

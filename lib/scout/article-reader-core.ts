@@ -203,10 +203,10 @@ export function createArticleReader(deps: ArticleReaderDeps) {
 
     if (!forceRefresh) {
       const cached = await getCachedArticle(story.id);
-      if (cached && cached.paragraphs.length > 0) return cached;
       if (signal?.aborted) {
         throw makeArticleAbortError();
       }
+      if (cached && cached.paragraphs.length > 0) return cached;
     }
 
     return requestPool.acquire(

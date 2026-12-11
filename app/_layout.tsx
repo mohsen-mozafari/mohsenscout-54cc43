@@ -91,7 +91,7 @@ registerColorTokens();
 
 Uniwind.setTheme('dark');
 
-void SplashScreen.preventAutoHideAsync();
+void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export default function RootLayout() {
   const { theme } = useUniwind();

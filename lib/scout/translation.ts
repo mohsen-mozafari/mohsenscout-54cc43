@@ -143,6 +143,7 @@ function queueOperation<T>(operation: () => Promise<T>) {
 }
 
 let modelJob: Promise<void> | undefined;
+let cacheGeneration = 0;
 
 const modeController = createTranslationModeController(
   {
@@ -169,7 +170,11 @@ export const useModel = create<{
   problem: bridge ? '' : unavailable,
   async setMode(mode) {
     set({ mode, problem: '' });
-    await modeController.setMode(mode);
+    try {
+      await modeController.setMode(mode);
+    } catch (error: unknown) {
+      set({ problem: message(error) });
+    }
   },
   check() {
     const modePromise = modeController.ensureHydrated().then(() => undefined);
@@ -254,6 +259,7 @@ async function runTranslationWithGlossary(
 }
 
 export async function cachedTranslation(story: Story): Promise<Translated | undefined> {
+  const gen = cacheGeneration;
   const fp = storyFingerprint(story);
   const mem = getFromMemory('story', story.id, fp);
   if (mem) {
@@ -263,6 +269,7 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
 
   try {
     const row = await readCachedTranslation('story', story.id);
+    if (gen !== cacheGeneration) return undefined;
     if (row && row.fingerprint === fp) {
       const parsed = storyTranslationSchema.parse(JSON.parse(row.payloadJson));
       putInMemory('story', story.id, fp, parsed);
@@ -272,6 +279,7 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
     // Lazy migration from legacy AsyncStorage key
     const legacyKey = `${LEGACY_STORY_PREFIX}${story.id}`;
     const json = await AsyncStorage.getItem(legacyKey);
+    if (gen !== cacheGeneration) return undefined;
     if (!json) return undefined;
     const legacyRecord = z.object({
       content: z.string(),
@@ -279,9 +287,11 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
     });
     const saved = legacyRecord.parse(JSON.parse(json));
     if (saved.content !== fp) return undefined;
+    if (gen !== cacheGeneration) return undefined;
     putInMemory('story', story.id, fp, saved.translation);
     let persisted = false;
     try {
+      if (gen !== cacheGeneration) return undefined;
       await writeCachedTranslation({
         kind: 'story',
         itemId: story.id,
@@ -293,7 +303,7 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
     } catch {
       // Keep legacy key until durable migration succeeds.
     }
-    if (persisted) {
+    if (persisted && gen === cacheGeneration) {
       await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
     }
     return saved.translation;
@@ -334,6 +344,7 @@ export function translateStory(story: Story): Promise<Translated> {
 }
 
 export async function cachedVideoTranslation(video: Video): Promise<TranslatedVideo | undefined> {
+  const gen = cacheGeneration;
   const fp = videoFingerprint(video);
   const mem = getFromMemory('video', video.id, fp);
   if (mem) {
@@ -343,6 +354,7 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
 
   try {
     const row = await readCachedTranslation('video', video.id);
+    if (gen !== cacheGeneration) return undefined;
     if (row && row.fingerprint === fp) {
       const parsed = videoTranslationSchema.parse(JSON.parse(row.payloadJson));
       putInMemory('video', video.id, fp, parsed);
@@ -352,6 +364,7 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
     // Lazy migration from legacy AsyncStorage key
     const legacyKey = `${LEGACY_VIDEO_PREFIX}${video.id}`;
     const json = await AsyncStorage.getItem(legacyKey);
+    if (gen !== cacheGeneration) return undefined;
     if (!json) return undefined;
     const legacySchema = z.object({
       content: z.string(),
@@ -359,9 +372,11 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
     });
     const saved = legacySchema.parse(JSON.parse(json));
     if (saved.content !== fp) return undefined;
+    if (gen !== cacheGeneration) return undefined;
     putInMemory('video', video.id, fp, saved.translation);
     let persisted = false;
     try {
+      if (gen !== cacheGeneration) return undefined;
       await writeCachedTranslation({
         kind: 'video',
         itemId: video.id,
@@ -373,7 +388,7 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
     } catch {
       // Keep legacy key until durable migration succeeds.
     }
-    if (persisted) {
+    if (persisted && gen === cacheGeneration) {
       await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
     }
     return saved.translation;
@@ -518,7 +533,9 @@ export function translateArticleText(
 }
 
 export function clearTranslationCache(saved: Story[]) {
+  cacheGeneration += 1;
   return queueOperation(async () => {
+    cacheGeneration += 1;
     const keepIds = new Set(saved.map((s) => s.id));
     memoryCache.clear();
     await clearCachedTranslations(keepIds).catch(() => undefined);

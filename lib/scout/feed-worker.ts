@@ -132,7 +132,7 @@ function plainText(html) {
 }
 
 function isPrivateOrLocalHostname(hostname) {
-  const host = String(hostname || '').replace(/^\\[|\\]$/g, '').toLowerCase();
+  const host = String(hostname || '').replace(/^\\[|\\]$/g, '').replace(/\\.+$/, '').toLowerCase();
   if (!host) return true;
   if (
     host === 'localhost' ||
@@ -266,9 +266,10 @@ function addFromSrcset(srcset, add, fallbackW, fallbackH) {
 
 function extractImagesFromHtml(html, base, add) {
   if (!html) return;
+  const markup = html.replace(/<!--[\\s\\S]*?-->|<(script|style)\\b[^>]*>[\\s\\S]*?<\\/\\1\\s*>/gi, '');
   const re = /<(img|source)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
   let m;
-  while ((m = re.exec(html))) {
+  while ((m = re.exec(markup))) {
     const attrs = parseAttrs(m[2] || '');
     const w = Number(attrs.width) || 0;
     const h = Number(attrs.height) || 0;
@@ -542,17 +543,26 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
       const score = (res || prio) + prio / 1000;
       if (score > (cands.get(uri) || 0)) cands.set(uri, score);
     };
-    const mediaRe = /<(?:media:content|media:thumbnail|enclosure|itunes:image)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
+    const mediaRe = /<(media:content|media:thumbnail|enclosure|itunes:image)\\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi;
     let mm;
     while ((mm = mediaRe.exec(block))) {
-      const attrs = parseAttrs(mm[1] || '');
+      const tagName = (mm[1] || '').toLowerCase();
+      const attrs = parseAttrs(mm[2] || '');
       const type = (attrs.type || '').toLowerCase();
       const medium = (attrs.medium || '').toLowerCase();
       if ((type && !type.startsWith('image/')) || (medium && medium !== 'image')) continue;
       const u = attrs.url || attrs.href;
       if (!u) continue;
       if (!type && /\\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)/i.test(u)) continue;
-      add(u, 600, Number(attrs.width) || 0, Number(attrs.height) || 0);
+      const prio =
+        tagName === 'media:content'
+          ? 680
+          : tagName === 'enclosure'
+            ? 650
+            : tagName === 'media:thumbnail'
+              ? 180
+              : 420;
+      add(u, prio, Number(attrs.width) || 0, Number(attrs.height) || 0);
     }
     const itemImgRe = /<(image|featuredImage|og:image)\\b((?:[^>"']|"[^"]*"|'[^']*')*)(?:\\/>|>([\\s\\S]*?)<\\/\\1>)/gi;
     let im;

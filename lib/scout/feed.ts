@@ -120,7 +120,10 @@ export function httpUrl(value: string, base?: string, clean = false): string | u
 }
 
 export function isPrivateOrLocalHostname(hostname: string): boolean {
-  const host = hostname.replace(/^\[|\]$/g, '').toLowerCase();
+  const host = hostname
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '')
+    .toLowerCase();
   if (!host) return true;
   if (
     host === 'localhost' ||
