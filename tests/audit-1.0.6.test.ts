@@ -190,6 +190,7 @@ function createFakeWebStorage(initial: Record<string, string> = {}) {
   let failWriteKeys = new Set<string>();
 
   const adapter: KeyValueStorageAdapter = {
+    getAllKeys: async () => Array.from(map.keys()),
     getItem: async (key) => {
       if (failReadKeys.has(key)) throw new Error(`Simulated read error on ${key}`);
       return map.has(key) ? (map.get(key) ?? null) : null;
