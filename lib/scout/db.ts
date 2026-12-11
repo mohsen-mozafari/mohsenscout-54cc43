@@ -319,7 +319,8 @@ export async function quarantineSavedStoriesPayload(raw: string): Promise<void> 
 
 export async function readSavedStories(): Promise<string[]> {
   const result = await readSavedStoriesStrict();
-  return result.ok ? result.data : [];
+  if (!result.ok) throw new Error(result.error);
+  return result.data;
 }
 
 export const upsertSavedStory = webSavedStoriesStore.upsertSavedStory;
@@ -354,7 +355,8 @@ export async function readAllResearchSectionsStrict(): Promise<
 
 export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
   const res = await readAllResearchSectionsStrict();
-  return res.ok ? res.data : {};
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export function writeResearchSections(
@@ -635,7 +637,8 @@ export async function getMetaValueStrict(key: string): Promise<DbReadResult<stri
 
 export async function getMetaValue(key: string): Promise<string | null> {
   const res = await getMetaValueStrict(key);
-  return res.ok ? res.data : null;
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export async function setMetaValueStrict(key: string, value: string): Promise<void> {
@@ -643,7 +646,7 @@ export async function setMetaValueStrict(key: string, value: string): Promise<vo
 }
 
 export async function setMetaValue(key: string, value: string): Promise<void> {
-  await setMetaValueStrict(key, value).catch(() => undefined);
+  await setMetaValueStrict(key, value);
 }
 
 export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageStats>> {
@@ -711,15 +714,8 @@ export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageS
 
 export async function getDbStorageStats(): Promise<DbStorageStats> {
   const res = await getDbStorageStatsStrict();
-  if (res.ok) return res.data;
-  return {
-    feedBytes: 0,
-    articleBytes: 0,
-    articleCount: 0,
-    translationBytes: 0,
-    translationCount: 0,
-    libraryBytes: 0,
-  };
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export async function optimizeDatabase(): Promise<void> {
