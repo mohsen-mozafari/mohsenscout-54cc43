@@ -877,8 +877,8 @@ export async function pruneCachedArticles(
       });
       return { removedCount, freedBytes };
     });
-  } catch {
-    return { removedCount: 0, freedBytes: 0 };
+  } catch (error) {
+    throw error;
   }
 }
 
@@ -983,8 +983,8 @@ export async function pruneCachedTranslations(
       });
       return { removedCount, freedBytes };
     });
-  } catch {
-    return { removedCount: 0, freedBytes: 0 };
+  } catch (error) {
+    throw error;
   }
 }
 
