@@ -68,6 +68,12 @@ jobs:
       - name: Install locked JavaScript dependencies
         run: npm ci
 
+      - name: Export production web application
+        run: npx expo export -p web
+
+      - name: Generate the production PWA service worker
+        run: npx workbox generateSW workbox-config.js
+
       - name: Type-check and lint source
         run: npm run lint
 
@@ -131,6 +137,17 @@ jobs:
           SCOUT_KEY_PASSWORD: ${{ secrets.SCOUT_KEY_PASSWORD }}
           ANDROID_BUILD_TOOLS: '37.0.0'
         run: bash scripts/android-release.sh
+
+      - name: Retain Kotlin unit-test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scout-translation-kotlin-test-reports
+          path: |
+            **/test-results/testDebugUnitTest/*.xml
+            **/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Verify the single APK, package identity and signing certificate
         shell: bash
