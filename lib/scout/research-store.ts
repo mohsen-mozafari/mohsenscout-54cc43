@@ -3,7 +3,7 @@ import { create } from 'zustand';
 import { z } from 'zod';
 import {
   readAllResearchSectionsStrict,
-  setMetaValueStrict,
+  quarantineResearchSectionPayload,
   writeResearchSections,
   type ResearchSectionKey,
 } from './db';
@@ -273,7 +273,6 @@ const ALL_SECTIONS: readonly ResearchSectionKey[] = [
 
 const PERSIST_DEBOUNCE_MS = 250;
 const RETRY_DELAYS_MS = [800, 2000, 5000] as const;
-const CORRUPT_LEGACY_PRESERVATION_KEY = `${STORAGE_KEY}:corrupt_backup`;
 
 export type PreReadyMutation =
   | { section: 'sources'; op: 'setSourceEnabled'; desk: Desk; name: string; enabled: boolean }
@@ -918,7 +917,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
           const mergedSections: Partial<Record<ResearchSectionKey, string>> = { ...sections };
           const missingSections = ALL_SECTIONS.filter((k) => mergedSections[k] === undefined);
           if (missingSections.length > 0) {
-            const legacyJson = await AsyncStorage.getItem(STORAGE_KEY).catch(() => null);
+            const legacyJson = await AsyncStorage.getItem(STORAGE_KEY);
             if (legacyJson) {
               try {
                 const legacyParsed = persistedSchema.safeParse(JSON.parse(legacyJson));
@@ -945,7 +944,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
             for (const [sec, rawPayload] of Object.entries(hydrated.corruptPayloads)) {
               if (typeof rawPayload === 'string') {
                 try {
-                  await setMetaValueStrict(`quarantine:research:${sec}`, rawPayload);
+                  await quarantineResearchSectionPayload(`quarantine:research:${sec}`, rawPayload);
                 } catch (qErr) {
                   recordDiagnostic(
                     'storage',
@@ -974,11 +973,11 @@ export const useResearch = create<ResearchStore>((set, get) => ({
                 migratedFromLegacy = true;
               } else {
                 // Preserve corrupt legacy blob so data is never silently discarded
-                await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(() => undefined);
+                await quarantineResearchSectionPayload('legacy', json);
                 recordDiagnostic('storage', 'Legacy research blob failed validation; preserved raw copy');
               }
             } catch {
-              await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(() => undefined);
+              await quarantineResearchSectionPayload('legacy', json);
               recordDiagnostic('storage', 'Legacy research blob is invalid JSON; preserved raw copy');
             }
           }
