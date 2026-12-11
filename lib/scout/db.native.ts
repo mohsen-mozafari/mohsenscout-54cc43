@@ -804,31 +804,27 @@ export function writeResearchSections(
 // ---------------------------------------------------------------------------
 
 export async function readCachedArticle(storyId: string): Promise<CachedArticleRow | null> {
-  try {
-    const row = await enqueueLibraryWrite(async () => {
-      const db = await getDb();
-      return db.getFirstAsync<{
-        story_id: string;
-        title: string;
-        paragraphs_json: string;
-        url: string;
-        fetched_at: number;
-      }>(
-        'SELECT story_id, title, paragraphs_json, url, fetched_at FROM articles_cache WHERE story_id = ?',
-        [storyId],
-      );
-    });
-    if (!row) return null;
-    return {
-      storyId: row.story_id,
-      title: row.title,
-      paragraphsJson: row.paragraphs_json,
-      url: row.url,
-      fetchedAt: row.fetched_at,
-    };
-  } catch {
-    return null;
-  }
+  const row = await enqueueLibraryWrite(async () => {
+    const db = await getDb();
+    return db.getFirstAsync<{
+      story_id: string;
+      title: string;
+      paragraphs_json: string;
+      url: string;
+      fetched_at: number;
+    }>(
+      'SELECT story_id, title, paragraphs_json, url, fetched_at FROM articles_cache WHERE story_id = ?',
+      [storyId],
+    );
+  });
+  if (!row) return null;
+  return {
+    storyId: row.story_id,
+    title: row.title,
+    paragraphsJson: row.paragraphs_json,
+    url: row.url,
+    fetchedAt: row.fetched_at,
+  };
 }
 
 export function writeCachedArticle(row: CachedArticleRow): Promise<void> {
