@@ -14,7 +14,7 @@ import {
   type StoredSnapshotRow,
   type TranslationKind,
 } from './db-types';
-import { createWebSavedStoriesStore, SAVED_ROWS_KEY } from './web-saved-stories';
+import { createAppendOnlyQuarantineStore, createWebSavedStoriesStore, SAVED_ROWS_KEY } from './web-saved-stories';
 
 export type {
   CachedArticleRow,
@@ -115,6 +115,10 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
 // ---------------------------------------------------------------------------
 
 const FEED_QUARANTINE_KEY = (desk: Desk) => `scout:db:quarantine:feeds:${desk}`;
+const feedQuarantineStores = {
+  space: createAppendOnlyQuarantineStore(asyncStorageAdapter, FEED_QUARANTINE_KEY('space')),
+  youtube: createAppendOnlyQuarantineStore(asyncStorageAdapter, FEED_QUARANTINE_KEY('youtube')),
+};
 
 export async function readDeskSnapshotsStrict(desk: Desk): Promise<DbReadResult<StoredSnapshotRow[]>> {
   try {
@@ -124,24 +128,37 @@ export async function readDeskSnapshotsStrict(desk: Desk): Promise<DbReadResult<
     try {
       parsed = JSON.parse(raw);
     } catch {
-      const qKey = FEED_QUARANTINE_KEY(desk);
-      await AsyncStorage.setItem(qKey, raw).catch(() => undefined);
-      return { ok: false, error: `Feed cache payload for ${desk} is malformed JSON.` };
+      const q = await feedQuarantineStores[desk].preserveRaw(raw);
+      return {
+        ok: false,
+        error: q.ok
+          ? `Feed cache payload for ${desk} is malformed JSON. Raw payload preserved under ${q.key}.`
+          : `Feed cache payload for ${desk} is malformed JSON and quarantine preservation failed (${q.error}).`,
+      };
     }
     if (!Array.isArray(parsed)) {
-      const qKey = FEED_QUARANTINE_KEY(desk);
-      await AsyncStorage.setItem(qKey, raw).catch(() => undefined);
-      return { ok: false, error: `Feed cache payload for ${desk} is corrupted.` };
+      const q = await feedQuarantineStores[desk].preserveRaw(raw);
+      return {
+        ok: false,
+        error: q.ok
+          ? `Feed cache payload for ${desk} is corrupted. Raw payload preserved under ${q.key}.`
+          : `Feed cache payload for ${desk} is corrupted and quarantine preservation failed (${q.error}).`,
+      };
     }
     const valid = parsed.filter(isStoredSnapshotRow);
     const invalidCount = parsed.length - valid.length;
     if (invalidCount > 0) {
-      const qKey = FEED_QUARANTINE_KEY(desk);
-      await AsyncStorage.setItem(qKey, raw).catch(() => undefined);
+      const q = await feedQuarantineStores[desk].preserveRaw(raw);
+      if (!q.ok) {
+        return {
+          ok: false,
+          error: `Feed cache has ${invalidCount} malformed row(s) and quarantine preservation failed (${q.error}). Aborting to prevent data loss.`,
+        };
+      }
       return {
         ok: true,
         data: valid,
-        partialCorruption: { invalidCount, quarantinedKey: qKey },
+        partialCorruption: { invalidCount, quarantinedKey: q.key },
       };
     }
     return { ok: true, data: valid };
@@ -155,13 +172,16 @@ export async function readDeskSnapshotsStrict(desk: Desk): Promise<DbReadResult<
 
 export async function readDeskSnapshots(desk: Desk): Promise<StoredSnapshotRow[]> {
   const res = await readDeskSnapshotsStrict(desk);
-  return res.ok ? res.data : [];
+  if (!res.ok) throw new Error(res.error);
+  return res.data;
 }
 
 export function writeDeskSnapshots(desk: Desk, rows: StoredSnapshotRow[]): Promise<void> {
-  return enqueueWrite(FEED_ROWS_KEY(desk), () =>
-    AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(rows)),
-  );
+  return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
+    const existing = await readDeskSnapshotsStrict(desk);
+    if (!existing.ok) throw new Error(existing.error);
+    await AsyncStorage.setItem(FEED_ROWS_KEY(desk), JSON.stringify(rows));
+  });
 }
 
 function toStoredRow(row: StoredSnapshotRow | DeskSnapshotWriteRow): StoredSnapshotRow {
@@ -220,7 +240,7 @@ export function pruneDeskSourcesNotIn(
 ): Promise<void> {
   return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
     const existingRes = await readDeskSnapshotsStrict(desk);
-    if (!existingRes.ok) return;
+    if (!existingRes.ok) throw new Error(existingRes.error);
     const keepSet = new Set(keepSources);
     const next = existingRes.data.filter((item) => keepSet.has(item.source));
     if (next.length !== existingRes.data.length) {
@@ -238,12 +258,8 @@ export function clearDeskSnapshots(): Promise<void> {
 }
 
 export async function getFeedStorageBytes(): Promise<number> {
-  try {
-    const pairs = await AsyncStorage.multiGet([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]);
-    return pairs.reduce((sum, [, value]) => sum + (value ? utf16ByteSize(value) : 0), 0);
-  } catch {
-    return 0;
-  }
+  const pairs = await AsyncStorage.multiGet([FEED_ROWS_KEY('space'), FEED_ROWS_KEY('youtube')]);
+  return pairs.reduce((sum, [, value]) => sum + (value ? utf16ByteSize(value) : 0), 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -252,12 +268,14 @@ export async function getFeedStorageBytes(): Promise<number> {
 
 const LIBRARY_PERSISTENCE_NAMESPACE = 'library:persistence';
 
+const asyncStorageAdapter = {
+  getItem: (key: string) => AsyncStorage.getItem(key),
+  setItem: (key: string, value: string) => AsyncStorage.setItem(key, value),
+  getAllKeys: () => AsyncStorage.getAllKeys(),
+};
+
 const webSavedStoriesStore = createWebSavedStoriesStore(
-  {
-    getItem: (key) => AsyncStorage.getItem(key),
-    setItem: (key, value) => AsyncStorage.setItem(key, value),
-    getAllKeys: () => AsyncStorage.getAllKeys(),
-  },
+  asyncStorageAdapter,
   (task) => enqueueWrite(LIBRARY_PERSISTENCE_NAMESPACE, task),
 );
 
