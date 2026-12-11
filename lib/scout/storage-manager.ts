@@ -269,13 +269,13 @@ export async function runStorageMaintenance(options?: {
       }
     }
   } catch (error) {
-    recordStorageWriteError('storage-maintenance-legacy-sweep', error);
+    recordStorageWriteError();
   }
 
   try {
     await setMetaValue(META_MAINTENANCE_KEY, String(Date.now()));
   } catch (error) {
-    recordStorageWriteError('storage-maintenance-metadata', error);
+    recordStorageWriteError();
   }
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
   return { removedKeys, freedBytes };
