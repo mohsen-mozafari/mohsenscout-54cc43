@@ -35,7 +35,7 @@ export function isAllowedYouTubeAuthNavigationUrl(rawUrl: string): boolean {
   if (rawUrl === 'about:blank') return true;
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) return false;
     return ALLOWED_AUTH_NAVIGATION_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
@@ -46,7 +46,7 @@ export function isAllowedYouTubeEmbedMessageUrl(rawUrl: string | undefined): boo
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) return false;
     return ALLOWED_EMBED_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
@@ -57,7 +57,7 @@ export function isAllowedYouTubeAuthUrl(rawUrl: string): boolean {
   if (!rawUrl || typeof rawUrl !== 'string') return false;
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'https:') return false;
+    if (parsed.protocol !== 'https:' || parsed.username || parsed.password || (parsed.port && parsed.port !== '443')) return false;
     return ALLOWED_YOUTUBE_HOSTS.has(parsed.hostname.toLowerCase());
   } catch {
     return false;
