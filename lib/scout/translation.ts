@@ -268,7 +268,7 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
   }
 
   const row = await readCachedTranslation('story', story.id);
-    if (gen !== cacheGeneration) return undefined;
+  if (gen !== cacheGeneration) return undefined;
     if (row && row.fingerprint === fp) {
       const parsed = storyTranslationSchema.parse(JSON.parse(row.payloadJson));
       putInMemory('story', story.id, fp, parsed);
@@ -349,7 +349,7 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
   }
 
   const row = await readCachedTranslation('video', video.id);
-    if (gen !== cacheGeneration) return undefined;
+  if (gen !== cacheGeneration) return undefined;
     if (row && row.fingerprint === fp) {
       const parsed = videoTranslationSchema.parse(JSON.parse(row.payloadJson));
       putInMemory('video', video.id, fp, parsed);
@@ -450,7 +450,7 @@ export function translateArticleText(
     }
 
     const row = await readCachedTranslation('article', storyId);
-      if (row && row.fingerprint === content) {
+    if (row && row.fingerprint === content) {
         const parsed = articleTranslationSchema.parse(JSON.parse(row.payloadJson));
         putInMemory('article', storyId, content, parsed);
         return parsed;
@@ -526,7 +526,7 @@ export function clearTranslationCache(saved: Story[]) {
     cacheGeneration += 1;
     const keepIds = new Set(saved.map((s) => s.id));
     memoryCache.clear();
-    await clearCachedTranslations(keepIds).catch(() => undefined);
+    await clearCachedTranslations(keepIds);
 
     // Also sweep any leftover legacy AsyncStorage translation keys
     const keepLegacy = new Set(saved.map((s) => `${LEGACY_STORY_PREFIX}${s.id}`));
