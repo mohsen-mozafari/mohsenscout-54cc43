@@ -4,6 +4,7 @@ import { recordDiagnostic } from './crash-log';
 import {
   clearDeskSnapshots,
   deleteSavedStory,
+  quarantineSavedStoriesPayload,
   getMetaValue,
   pruneDeskSourcesNotIn,
   readDeskSnapshotsStrict,
@@ -1130,10 +1131,11 @@ export const useSaved = create<SavedStore>((set, get) => ({
           }
           if (malformedRows.length > 0) {
             try {
-              await AsyncStorage.setItem(
-                SAVED_CORRUPT_PRESERVATION_KEY,
-                JSON.stringify(malformedRows),
-              );
+              await quarantineSavedStoriesPayload(JSON.stringify(malformedRows));
+              const unique = dedupeStories(parsed);
+              await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(unique)), {
+                priority: 'critical',
+              });
             } catch (quarantineErr) {
               const reason =
                 quarantineErr instanceof Error
@@ -1156,51 +1158,101 @@ export const useSaved = create<SavedStore>((set, get) => ({
           return;
         }
 
-        // One-time safe migration from legacy AsyncStorage array
+        // One-time safe migration from legacy AsyncStorage array. Every invalid raw
+        // payload is quarantined successfully BEFORE the legacy record is replaced or
+        // marked migrated; quarantine failure leaves the original source untouched.
         const migrated = await getMetaValue(SAVED_MIGRATION_META_KEY);
         if (migrated !== '1') {
           const raw = await AsyncStorage.getItem(SAVED_KEY);
-          if (raw) {
+          if (raw !== null) {
+            let legacyParsed: unknown;
             try {
-              const parsed: unknown = JSON.parse(raw);
-              if (Array.isArray(parsed)) {
-                const validStories: Story[] = [];
-                const invalidStories: unknown[] = [];
-                for (const item of parsed) {
-                  const validated = storySchema.safeParse(item);
-                  if (validated.success) validStories.push(validated.data);
-                  else invalidStories.push(item);
-                }
-                const valid = dedupeStories(validStories);
-                if (valid.length > 0) {
-                  await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(valid)), {
-                    priority: 'critical',
-                  });
-                }
-                if (invalidStories.length > 0) {
-                  await AsyncStorage.setItem(
-                    SAVED_CORRUPT_PRESERVATION_KEY,
-                    JSON.stringify(invalidStories),
-                  );
-                  recordDiagnostic(
-                    'storage',
-                    `Preserved ${invalidStories.length} invalid legacy saved story entry(ies)`,
-                  );
-                }
+              legacyParsed = JSON.parse(raw);
+            } catch {
+              try {
+                await quarantineSavedStoriesPayload(raw);
+              } catch (quarantineErr) {
+                const reason = quarantineErr instanceof Error
+                  ? quarantineErr.message
+                  : 'Could not preserve malformed legacy saved stories.';
                 set({
-                  items: valid,
-                  idSet: new Set(valid.map((s) => s.id)),
-                  ready: true,
-                  error: '',
+                  ready: false,
+                  error: `Legacy saved stories are malformed and quarantine preservation failed (${reason}). Original data was left untouched.`,
                 });
-                await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
-                await AsyncStorage.removeItem(SAVED_KEY).catch(() => undefined);
+                recordDiagnostic('storage', 'Legacy saved stories quarantine failed', reason);
                 return;
               }
-            } catch {
-              await AsyncStorage.setItem(SAVED_CORRUPT_PRESERVATION_KEY, raw).catch(() => undefined);
-              recordDiagnostic('storage', 'Legacy saved stories payload invalid; preserved raw copy');
+              recordDiagnostic('storage', 'Legacy saved stories payload was quarantined');
+              await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
+              set({ ready: true, error: '' });
+              return;
             }
+
+            if (!Array.isArray(legacyParsed)) {
+              try {
+                await quarantineSavedStoriesPayload(raw);
+              } catch (quarantineErr) {
+                const reason = quarantineErr instanceof Error
+                  ? quarantineErr.message
+                  : 'Could not preserve non-array legacy saved stories.';
+                set({
+                  ready: false,
+                  error: `Legacy saved stories payload is not an array and quarantine preservation failed (${reason}). Original data was left untouched.`,
+                });
+                recordDiagnostic('storage', 'Legacy saved stories quarantine failed', reason);
+                return;
+              }
+              recordDiagnostic('storage', 'Non-array legacy saved stories payload was quarantined');
+              await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
+              set({ ready: true, error: '' });
+              return;
+            }
+
+            const validStories: Story[] = [];
+            const invalidStories: unknown[] = [];
+            for (const item of legacyParsed) {
+              const validated = storySchema.safeParse(item);
+              if (validated.success) validStories.push(validated.data);
+              else invalidStories.push(item);
+            }
+
+            if (invalidStories.length > 0) {
+              try {
+                await quarantineSavedStoriesPayload(JSON.stringify(invalidStories));
+              } catch (quarantineErr) {
+                const reason = quarantineErr instanceof Error
+                  ? quarantineErr.message
+                  : 'Could not preserve invalid legacy saved story entries.';
+                set({
+                  ready: false,
+                  error: `Legacy saved stories contain invalid entries and quarantine preservation failed (${reason}). Original data was left untouched.`,
+                });
+                recordDiagnostic('storage', 'Legacy saved story entries quarantine failed', reason);
+                return;
+              }
+              recordDiagnostic(
+                'storage',
+                `Preserved ${invalidStories.length} invalid legacy saved story entry(ies)`,
+              );
+            }
+
+            const valid = dedupeStories(validStories);
+            if (valid.length > 0) {
+              await storagePool.enqueue(() => replaceSavedStories(toSavedEntries(valid)), {
+                priority: 'critical',
+              });
+            }
+            set({
+              items: valid,
+              idSet: new Set(valid.map((s) => s.id)),
+              ready: true,
+              error: '',
+            });
+            await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
+            // Removing the legacy key is best-effort only after all invalid data has
+            // been quarantined and valid data has been durably written.
+            await AsyncStorage.removeItem(SAVED_KEY).catch(() => undefined);
+            return;
           }
           await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
         }
