@@ -2,7 +2,6 @@ import type { DbReadResult, SavedStoryEntry } from './db-types';
 
 export const SAVED_ROWS_KEY = 'scout:db:saved_stories';
 export const SAVED_QUARANTINE_KEY = 'scout:db:quarantine:saved_stories';
-const SAVED_QUARANTINE_PREFIX = `${SAVED_QUARANTINE_KEY}:`;
 const MAX_QUARANTINE_RECORDS = 25;
 const MAX_QUARANTINE_BYTES = 4 * 1024 * 1024;
 
