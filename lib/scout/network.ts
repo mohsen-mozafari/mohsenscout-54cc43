@@ -36,7 +36,7 @@ export async function request<T>(
     abort();
   }, timeout);
   try {
-    return await read(await fetch(url, { ...init, signal: controller.signal }), controller.signal);
+    return await read(await fetch(url, { ...init, redirect: init.redirect ?? 'error', signal: controller.signal }), controller.signal);
   } catch (error) {
     if (timedOut) {
       recordNetworkTimeout();
