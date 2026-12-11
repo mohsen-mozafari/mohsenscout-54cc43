@@ -263,6 +263,11 @@ const webSavedStoriesStore = createWebSavedStoriesStore(
 
 export const readSavedStoriesStrict = webSavedStoriesStore.readSavedStoriesStrict;
 
+export async function quarantineSavedStoriesPayload(raw: string): Promise<void> {
+  const result = await webSavedStoriesStore.preserveRawPayload(raw);
+  if (!result.ok) throw new Error(result.error);
+}
+
 export async function readSavedStories(): Promise<string[]> {
   const result = await readSavedStoriesStrict();
   return result.ok ? result.data : [];
