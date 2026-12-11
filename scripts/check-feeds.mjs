@@ -80,7 +80,7 @@ async function checkUrl(url) {
     if (isGoogleOrYouTubeUrl(url)) {
       headers.Cookie = 'SOCS=CAI';
     }
-    const res = await fetch(url, {
+    const res = await fetch(url, { redirect: 'error',
       signal: controller.signal,
       headers,
     });
