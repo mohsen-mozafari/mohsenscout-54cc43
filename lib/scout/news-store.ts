@@ -69,6 +69,7 @@ const sourceRetryControllers = new Map<string, AbortController>();
 const hydrating: Partial<Record<Desk, Promise<void>>> = {};
 const deskStartJobs: Partial<Record<Desk, Promise<void>>> = {};
 const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
+const workingChanged: Partial<Record<Desk, Set<string>>> = {};
 const hostQueues = new Map<string, Promise<unknown>>();
 const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
 const sourceWriteRevisions = new Map<string, number>();
@@ -664,6 +665,7 @@ export const useNews = create<NewsStore>((set, get) => ({
     Object.assign(snapshots, working[desk] ?? current.snapshots);
     working[desk] = snapshots;
     const changedSources = new Set<string>();
+    workingChanged[desk] = changedSources;
     const hasWarmCache = current.items.length > 0;
     const initial = hasWarmCache ? undefined : retain(desk, snapshots);
     set((s) => ({
@@ -851,6 +853,7 @@ export const useNews = create<NewsStore>((set, get) => ({
 
     flush(true);
     delete working[desk];
+    delete workingChanged[desk];
     const retained = get()[desk].snapshots;
     // Persist only changed sources in short, interruptible SQLite mini-batches
     // so user actions (Save, Notes, Projects, Settings) never wait behind full desk rebuilds.
@@ -984,7 +987,10 @@ export const useNews = create<NewsStore>((set, get) => ({
     const mySourceRev = bumpSourceWriteRevision(desk, sourceName);
     const pendingSnapshots = working[desk];
     const raw = pendingSnapshots ?? { ...get()[desk].snapshots, [sourceName]: nextSnap };
-    if (pendingSnapshots) pendingSnapshots[sourceName] = nextSnap;
+    if (pendingSnapshots) {
+      pendingSnapshots[sourceName] = nextSnap;
+      workingChanged[desk]?.add(sourceName);
+    }
     const retained = retain(desk, raw);
     set((s) => ({
       [desk]: {
@@ -1020,6 +1026,8 @@ export const useNews = create<NewsStore>((set, get) => ({
     abortDeskSourceRetries('youtube');
     delete working.space;
     delete working.youtube;
+    delete workingChanged.space;
+    delete workingChanged.youtube;
     await Promise.all([hydrating.space, hydrating.youtube]);
     await queueFeedWrite(clearDeskSnapshots, { priority: 'critical' });
     await AsyncStorage.multiRemove([

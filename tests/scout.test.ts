@@ -1191,7 +1191,7 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   assert.ok(pkgSrc.includes('"version": "1.0.7"'), 'package.json version must be 1.0.7');
   assert.ok(
     pkgSrc.includes(
-      'tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts tests/audit-1.0.7.test.ts',
+      'tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts tests/audit-1.0.7.test.ts tests/audit-1.0.8.test.ts',
     ),
     'package.json test script must execute all maintained test suites',
   );

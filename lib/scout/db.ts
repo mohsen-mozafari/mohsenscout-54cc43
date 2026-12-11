@@ -378,25 +378,42 @@ export async function pruneCachedArticles(
     });
 
     parsed.sort((a, b) => b.fetchedAt - a.fetchedAt);
-    const toRemove: string[] = [];
-    let freedBytes = 0;
+    const toRemove: { key: string; fetchedAt: number; size: number }[] = [];
     let unprotectedSeen = 0;
 
     for (const item of parsed) {
       if (protectedIds.has(item.storyId)) continue;
       const expired = item.fetchedAt > 0 && now - item.fetchedAt > options.maxAgeMs;
       if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
-        toRemove.push(item.key);
-        freedBytes += item.size;
+        toRemove.push({ key: item.key, fetchedAt: item.fetchedAt, size: item.size });
       } else {
         unprotectedSeen += 1;
       }
     }
 
-    if (toRemove.length > 0) {
-      await AsyncStorage.multiRemove(toRemove);
+    let removedCount = 0;
+    let freedBytes = 0;
+    for (const candidate of toRemove) {
+      await enqueueWrite(candidate.key, async () => {
+        const currentRaw = await AsyncStorage.getItem(candidate.key);
+        if (!currentRaw) return;
+        let currentFetchedAt = 0;
+        try {
+          const obj: unknown = JSON.parse(currentRaw);
+          if (obj && typeof obj === 'object' && 'fetchedAt' in obj && typeof obj.fetchedAt === 'number') {
+            currentFetchedAt = obj.fetchedAt;
+          }
+        } catch {
+          currentFetchedAt = 0;
+        }
+        // Skip removal if a concurrent write refreshed this entry after candidate selection.
+        if (currentFetchedAt > candidate.fetchedAt) return;
+        await AsyncStorage.removeItem(candidate.key);
+        removedCount += 1;
+        freedBytes += candidate.size;
+      });
     }
-    return { removedCount: toRemove.length, freedBytes };
+    return { removedCount, freedBytes };
   } catch {
     return { removedCount: 0, freedBytes: 0 };
   }
@@ -489,24 +506,41 @@ export async function pruneCachedTranslations(
     });
 
     parsed.sort((a, b) => b.updatedAt - a.updatedAt);
-    const toRemove: string[] = [];
-    let freedBytes = 0;
+    const toRemove: { key: string; updatedAt: number; size: number }[] = [];
     let unprotectedSeen = 0;
 
     for (const item of parsed) {
       if (protectedIds.has(item.itemId)) continue;
       if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
-        toRemove.push(item.key);
-        freedBytes += item.size;
+        toRemove.push({ key: item.key, updatedAt: item.updatedAt, size: item.size });
       } else {
         unprotectedSeen += 1;
       }
     }
 
-    if (toRemove.length > 0) {
-      await AsyncStorage.multiRemove(toRemove);
+    let removedCount = 0;
+    let freedBytes = 0;
+    for (const candidate of toRemove) {
+      await enqueueWrite(candidate.key, async () => {
+        const currentRaw = await AsyncStorage.getItem(candidate.key);
+        if (!currentRaw) return;
+        let currentUpdatedAt = 0;
+        try {
+          const obj: unknown = JSON.parse(currentRaw);
+          if (obj && typeof obj === 'object' && 'updatedAt' in obj && typeof obj.updatedAt === 'number') {
+            currentUpdatedAt = obj.updatedAt;
+          }
+        } catch {
+          currentUpdatedAt = 0;
+        }
+        // Skip removal if a concurrent write refreshed this entry after candidate selection.
+        if (currentUpdatedAt > candidate.updatedAt) return;
+        await AsyncStorage.removeItem(candidate.key);
+        removedCount += 1;
+        freedBytes += candidate.size;
+      });
     }
-    return { removedCount: toRemove.length, freedBytes };
+    return { removedCount, freedBytes };
   } catch {
     return { removedCount: 0, freedBytes: 0 };
   }
@@ -649,5 +683,7 @@ export async function readCrashLogs(limit = MAX_CRASH_LOGS): Promise<CrashLogEnt
 }
 
 export async function clearCrashLogs(): Promise<void> {
-  await AsyncStorage.removeItem(CRASH_LOGS_KEY).catch(() => undefined);
+  await enqueueWrite(CRASH_LOGS_KEY, () => AsyncStorage.removeItem(CRASH_LOGS_KEY)).catch(
+    () => undefined,
+  );
 }

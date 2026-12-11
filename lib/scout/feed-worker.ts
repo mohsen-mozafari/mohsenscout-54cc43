@@ -151,14 +151,16 @@ function parseAttrs(attrStr) {
 
 function bestFromSrcset(srcset) {
   let best;
-  for (const part of srcset.split(',')) {
-    const tokens = part.trim().split(/\\s+/);
-    const url = tokens[0];
+  const re = /(?:^|[\\s,])([^\\s]+?)(?:\\s+([\\d.]+)([wx])(?=\\s|,|$)|(?=,\\s|\\s|$))/g;
+  let m;
+  while ((m = re.exec(srcset))) {
+    const url = (m[1] || '').replace(/,+$/, '');
     if (!url) continue;
-    const desc = tokens[1] || '';
+    const value = Number.parseFloat(m[2] || '0') || 0;
+    const unit = (m[3] || '').toLowerCase();
     let w = 0;
-    if (/^\\d+w$/i.test(desc)) w = Number.parseInt(desc, 10);
-    else if (/^[\\d.]+x$/i.test(desc)) w = Math.round(Number.parseFloat(desc) * 800);
+    if (unit === 'w') w = Math.round(value);
+    else if (unit === 'x') w = Math.round(value * 800);
     if (!best || w > best.w) best = { url, w };
   }
   return best;
@@ -287,10 +289,38 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     for (const rawImg of [e.image, e.banner_image, e.image_url, e.jetpack_featured_media_url, e.thumbnail, e.thumbnail_url, e.image && e.image.url]) {
       if (typeof rawImg === 'string') add(rawImg, 640, 0, 0);
     }
+    const embedded = e._embedded && typeof e._embedded === 'object' ? e._embedded['wp:featuredmedia'] : null;
+    if (Array.isArray(embedded)) {
+      for (const fm of embedded) {
+        if (!fm || typeof fm !== 'object') continue;
+        const details = fm.media_details && typeof fm.media_details === 'object' ? fm.media_details : null;
+        const sizes = details && details.sizes && typeof details.sizes === 'object' ? details.sizes : null;
+        const large = sizes && (sizes.large || sizes.medium_large || sizes.full);
+        if (large && typeof large.source_url === 'string') {
+          add(large.source_url, 680, Number(large.width) || 0, Number(large.height) || 0);
+        }
+        if (typeof fm.source_url === 'string') {
+          add(fm.source_url, 660, Number(details && details.width) || 0, Number(details && details.height) || 0);
+        }
+      }
+    }
+    const yoastOg = e.yoast_head_json && typeof e.yoast_head_json === 'object' ? e.yoast_head_json.og_image : null;
+    if (Array.isArray(yoastOg)) {
+      for (const og of yoastOg) {
+        if (og && typeof og === 'object' && typeof og.url === 'string') {
+          add(og.url, 650, Number(og.width) || 0, Number(og.height) || 0);
+        }
+      }
+    }
     extractImagesFromHtml(String(bodyRaw) + '\\n' + String(sumRaw), url, add);
     const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);
+    const rawGmtDate = e.date_gmt || e.modified_gmt;
+    const normalizedGmtDate =
+      typeof rawGmtDate === 'string' && rawGmtDate.trim()
+        ? (/[zZ]|[+-]\\d{2}:?\\d{2}$/.test(rawGmtDate.trim()) ? rawGmtDate.trim() : rawGmtDate.trim() + 'Z')
+        : undefined;
     let date = null;
-    for (const candDate of [e.date_published, e.published_at, e.published, e.pubDate, e.date, e.updated, e.modified]) {
+    for (const candDate of [e.date_published, e.published_at, e.published, e.pubDate, normalizedGmtDate, e.date, e.date_modified, e.updated_at, e.updated, e.modified, e.created_at]) {
       const ms = parseDateMs(candDate);
       if (ms !== null) {
         date = ms;
@@ -361,8 +391,13 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     let mm;
     while ((mm = mediaRe.exec(block))) {
       const attrs = parseAttrs(mm[1] || '');
+      const type = (attrs.type || '').toLowerCase();
+      const medium = (attrs.medium || '').toLowerCase();
+      if ((type && !type.startsWith('image/')) || (medium && medium !== 'image')) continue;
       const u = attrs.url || attrs.href;
-      if (u) add(u, 600, Number(attrs.width) || 0, Number(attrs.height) || 0);
+      if (!u) continue;
+      if (!type && /\\.(?:mp4|mov|mp3|m4a|webm|pdf)(?:[?#]|$)/i.test(u)) continue;
+      add(u, 600, Number(attrs.width) || 0, Number(attrs.height) || 0);
     }
     extractImagesFromHtml(bodyHtml + '\\n' + sumHtml, url, add);
     const ranked = Array.from(cands.entries()).sort((a, b) => b[1] - a[1]).slice(0, 4).map((x) => x[0]);

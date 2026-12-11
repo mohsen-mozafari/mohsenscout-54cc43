@@ -280,14 +280,22 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
     const saved = legacyRecord.parse(JSON.parse(json));
     if (saved.content !== fp) return undefined;
     putInMemory('story', story.id, fp, saved.translation);
-    await writeCachedTranslation({
-      kind: 'story',
-      itemId: story.id,
-      fingerprint: fp,
-      payloadJson: JSON.stringify(saved.translation),
-      updatedAt: Date.now(),
-    }).catch(() => undefined);
-    await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    let persisted = false;
+    try {
+      await writeCachedTranslation({
+        kind: 'story',
+        itemId: story.id,
+        fingerprint: fp,
+        payloadJson: JSON.stringify(saved.translation),
+        updatedAt: Date.now(),
+      });
+      persisted = true;
+    } catch {
+      // Keep legacy key until durable migration succeeds.
+    }
+    if (persisted) {
+      await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    }
     return saved.translation;
   } catch {
     return undefined;
@@ -352,14 +360,22 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
     const saved = legacySchema.parse(JSON.parse(json));
     if (saved.content !== fp) return undefined;
     putInMemory('video', video.id, fp, saved.translation);
-    await writeCachedTranslation({
-      kind: 'video',
-      itemId: video.id,
-      fingerprint: fp,
-      payloadJson: JSON.stringify(saved.translation),
-      updatedAt: Date.now(),
-    }).catch(() => undefined);
-    await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    let persisted = false;
+    try {
+      await writeCachedTranslation({
+        kind: 'video',
+        itemId: video.id,
+        fingerprint: fp,
+        payloadJson: JSON.stringify(saved.translation),
+        updatedAt: Date.now(),
+      });
+      persisted = true;
+    } catch {
+      // Keep legacy key until durable migration succeeds.
+    }
+    if (persisted) {
+      await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+    }
     return saved.translation;
   } catch {
     return undefined;
@@ -453,14 +469,22 @@ export function translateArticleText(
             engine: parsed.engine,
           };
           putInMemory('article', storyId, content, migrated);
-          await writeCachedTranslation({
-            kind: 'article',
-            itemId: storyId,
-            fingerprint: content,
-            payloadJson: JSON.stringify(migrated),
-            updatedAt: Date.now(),
-          }).catch(() => undefined);
-          await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+          let persisted = false;
+          try {
+            await writeCachedTranslation({
+              kind: 'article',
+              itemId: storyId,
+              fingerprint: content,
+              payloadJson: JSON.stringify(migrated),
+              updatedAt: Date.now(),
+            });
+            persisted = true;
+          } catch {
+            // Keep legacy key until durable migration succeeds.
+          }
+          if (persisted) {
+            await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+          }
           return migrated;
         }
       }

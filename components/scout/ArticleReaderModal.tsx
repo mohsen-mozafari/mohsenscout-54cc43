@@ -84,6 +84,12 @@ export function ArticleReaderModal({
   const toggleStoryQuote = useResearch((s) => s.toggleStoryQuote);
 
   const [noteDraft, setNoteDraft] = useState(annotation?.note ?? '');
+  const [noteStoryId, setNoteStoryId] = useState(story.id);
+  if (noteStoryId !== story.id) {
+    setNoteStoryId(story.id);
+    setNoteOpen(false);
+    setNoteDraft(annotation?.note ?? '');
+  }
 
   const savedQuotes = annotation?.quotes ?? EMPTY_QUOTES;
   const hasNoteOrQuotes = Boolean(annotation?.note?.trim() || savedQuotes.length > 0);

@@ -479,7 +479,7 @@ export function restoreGlossaryTerms(
     let current = text;
     for (const { token, target } of tokens) {
       const pattern = new RegExp(escapeRegExp(token), 'gi');
-      current = current.replace(pattern, target);
+      current = current.replace(pattern, () => target);
     }
     return current;
   });

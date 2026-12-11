@@ -625,17 +625,6 @@ function VideoPlayerSheet({
     });
   }, [video.id]);
 
-  const copyText = useCallback(async (text: string, which: 'link' | 'brief') => {
-    try {
-      await Clipboard.setStringAsync(text);
-      setCopied(which);
-      if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopied(null), 1600);
-    } catch {
-      setLinkError('Could not copy to clipboard.');
-    }
-  }, []);
-
   const mountedRef = useRef(true);
   const activeTranslateVideoIdRef = useRef(video.id);
   useEffect(() => {
@@ -646,6 +635,20 @@ function VideoPlayerSheet({
     return () => {
       mountedRef.current = false;
     };
+  }, []);
+
+  const copyText = useCallback(async (text: string, which: 'link' | 'brief') => {
+    try {
+      await Clipboard.setStringAsync(text);
+      if (!mountedRef.current) return;
+      setCopied(which);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(null);
+      }, 1600);
+    } catch {
+      if (mountedRef.current) setLinkError('Could not copy to clipboard.');
+    }
   }, []);
 
   const handleToggleBilingual = useCallback(async () => {

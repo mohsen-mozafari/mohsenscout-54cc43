@@ -825,40 +825,34 @@ export async function pruneCachedArticles(
   options: { maxUnprotected: number; maxAgeMs: number; aggressive: boolean },
 ): Promise<DbPruneResult> {
   try {
-    const db = await getDb();
-    const rows = await db.getAllAsync<{
-      story_id: string;
-      fetched_at: number;
-      byte_size: number;
-    }>('SELECT story_id, fetched_at, byte_size FROM articles_cache ORDER BY fetched_at DESC');
+    return await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      let removedCount = 0;
+      let freedBytes = 0;
+      await db.withTransactionAsync(async () => {
+        const rows = await db.getAllAsync<{
+          story_id: string;
+          fetched_at: number;
+          byte_size: number;
+        }>('SELECT story_id, fetched_at, byte_size FROM articles_cache ORDER BY fetched_at DESC');
 
-    const now = Date.now();
-    const toDelete: string[] = [];
-    let freedBytes = 0;
-    let unprotectedSeen = 0;
+        const now = Date.now();
+        let unprotectedSeen = 0;
 
-    for (const row of rows) {
-      if (protectedIds.has(row.story_id)) continue;
-      const expired = row.fetched_at > 0 && now - row.fetched_at > options.maxAgeMs;
-      if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
-        toDelete.push(row.story_id);
-        freedBytes += row.byte_size;
-      } else {
-        unprotectedSeen += 1;
-      }
-    }
-
-    if (toDelete.length > 0) {
-      await enqueueLibraryWrite(async () => {
-        await db.withTransactionAsync(async () => {
-          for (const id of toDelete) {
-            await db.runAsync('DELETE FROM articles_cache WHERE story_id = ?', [id]);
+        for (const row of rows) {
+          if (protectedIds.has(row.story_id)) continue;
+          const expired = row.fetched_at > 0 && now - row.fetched_at > options.maxAgeMs;
+          if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
+            await db.runAsync('DELETE FROM articles_cache WHERE story_id = ?', [row.story_id]);
+            removedCount += 1;
+            freedBytes += row.byte_size;
+          } else {
+            unprotectedSeen += 1;
           }
-        });
+        }
       });
-    }
-
-    return { removedCount: toDelete.length, freedBytes };
+      return { removedCount, freedBytes };
+    });
   } catch {
     return { removedCount: 0, freedBytes: 0 };
   }
@@ -912,17 +906,14 @@ export function writeCachedTranslation(row: CachedTranslationRow): Promise<void>
 export async function clearCachedTranslations(
   protectedStoryIds: ReadonlySet<string>,
 ): Promise<void> {
-  const db = await getDb();
-  const rows = await db.getAllAsync<{ kind: string; item_id: string }>(
-    'SELECT kind, item_id FROM translations_cache',
-  );
-  const toDelete = rows.filter(
-    (row) => !(row.kind === 'story' && protectedStoryIds.has(row.item_id)),
-  );
-  if (!toDelete.length) return;
   await enqueueLibraryWrite(async () => {
+    const db = await getDb();
     await db.withTransactionAsync(async () => {
-      for (const row of toDelete) {
+      const rows = await db.getAllAsync<{ kind: string; item_id: string }>(
+        'SELECT kind, item_id FROM translations_cache',
+      );
+      for (const row of rows) {
+        if (row.kind === 'story' && protectedStoryIds.has(row.item_id)) continue;
         await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
           row.kind,
           row.item_id,
@@ -938,40 +929,34 @@ export async function pruneCachedTranslations(
   options: { maxUnprotected: number; aggressive: boolean },
 ): Promise<DbPruneResult> {
   try {
-    const db = await getDb();
-    const rows = await db.getAllAsync<{ item_id: string; byte_size: number }>(
-      'SELECT item_id, byte_size FROM translations_cache WHERE kind = ? ORDER BY updated_at DESC',
-      [kind],
-    );
+    return await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      let removedCount = 0;
+      let freedBytes = 0;
+      await db.withTransactionAsync(async () => {
+        const rows = await db.getAllAsync<{ item_id: string; byte_size: number }>(
+          'SELECT item_id, byte_size FROM translations_cache WHERE kind = ? ORDER BY updated_at DESC',
+          [kind],
+        );
 
-    const toDelete: string[] = [];
-    let freedBytes = 0;
-    let unprotectedSeen = 0;
+        let unprotectedSeen = 0;
 
-    for (const row of rows) {
-      if (protectedIds.has(row.item_id)) continue;
-      if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
-        toDelete.push(row.item_id);
-        freedBytes += row.byte_size;
-      } else {
-        unprotectedSeen += 1;
-      }
-    }
-
-    if (toDelete.length > 0) {
-      await enqueueLibraryWrite(async () => {
-        await db.withTransactionAsync(async () => {
-          for (const id of toDelete) {
+        for (const row of rows) {
+          if (protectedIds.has(row.item_id)) continue;
+          if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
             await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
               kind,
-              id,
+              row.item_id,
             ]);
+            removedCount += 1;
+            freedBytes += row.byte_size;
+          } else {
+            unprotectedSeen += 1;
           }
-        });
+        }
       });
-    }
-
-    return { removedCount: toDelete.length, freedBytes };
+      return { removedCount, freedBytes };
+    });
   } catch {
     return { removedCount: 0, freedBytes: 0 };
   }

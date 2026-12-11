@@ -20,9 +20,22 @@ type RecoveryCacheEntry = {
 
 const cache = new Map<string, RecoveryCacheEntry>();
 const recoveryGeneration = new Map<string, number>();
+let globalGeneration = 0;
+
+function bumpUrlGeneration(normalized: string): number {
+  const next = (recoveryGeneration.get(normalized) ?? 0) + 1;
+  recoveryGeneration.delete(normalized);
+  recoveryGeneration.set(normalized, next);
+  if (recoveryGeneration.size > MAX_CACHE_ENTRIES) {
+    const oldest = recoveryGeneration.keys().next().value;
+    if (oldest) recoveryGeneration.delete(oldest);
+  }
+  return next;
+}
 
 export function clearRecoveryCache(articleUrl?: string): void {
   if (!articleUrl) {
+    globalGeneration += 1;
     cache.clear();
     recoveryGeneration.clear();
     return;
@@ -30,7 +43,7 @@ export function clearRecoveryCache(articleUrl?: string): void {
   const normalized = httpUrl(articleUrl);
   if (normalized) {
     cache.delete(normalized);
-    recoveryGeneration.set(normalized, (recoveryGeneration.get(normalized) ?? 0) + 1);
+    bumpUrlGeneration(normalized);
   }
 }
 
@@ -109,12 +122,15 @@ export async function recoverArticleImages(
 
   if (forceRefresh) {
     cache.delete(normalized);
-    recoveryGeneration.set(normalized, (recoveryGeneration.get(normalized) ?? 0) + 1);
+    bumpUrlGeneration(normalized);
   } else {
     const cached = readCache(normalized);
     if (cached !== undefined) return cached;
   }
+  const myGlobalGen = globalGeneration;
   const myGen = recoveryGeneration.get(normalized) ?? 0;
+  const isCurrentGeneration = () =>
+    globalGeneration === myGlobalGen && (recoveryGeneration.get(normalized) ?? 0) === myGen;
 
   return imagePool
     .enqueue(
@@ -146,7 +162,7 @@ export async function recoverArticleImages(
             headers,
           });
           if (!response.ok) {
-            if ((recoveryGeneration.get(normalized) ?? 0) === myGen) remember(normalized, []);
+            if (isCurrentGeneration()) remember(normalized, []);
             return [];
           }
           const bounded = await readBoundedRecoveryHtml(response, undefined, controller.signal);
@@ -155,10 +171,10 @@ export async function recoverArticleImages(
             return [];
           }
           const images = extractMetaImages(bounded.html, normalized);
-          if ((recoveryGeneration.get(normalized) ?? 0) === myGen) remember(normalized, images);
+          if (isCurrentGeneration()) remember(normalized, images);
           return images;
         } catch {
-          if (!jobSignal.aborted && (recoveryGeneration.get(normalized) ?? 0) === myGen) {
+          if (!jobSignal.aborted && isCurrentGeneration()) {
             remember(normalized, []);
           }
           return [];

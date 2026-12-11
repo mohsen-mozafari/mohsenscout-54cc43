@@ -403,6 +403,8 @@ export async function searchVideos(
     throw err;
   }
 
+  if (signal?.aborted) throw new Error('Aborted');
+
   const hits = search.items ?? [];
   const ids = [
     ...new Set(

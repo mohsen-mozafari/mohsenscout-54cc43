@@ -162,6 +162,7 @@ export default function YouTubeSearchScreen() {
     let count = 0;
     if (options.order !== 'relevance') count++;
     if (options.days !== 0) count++;
+    if (options.count !== defaultOptions.count) count++;
     if (options.duration !== 'any') count++;
     if (options.definition === 'high') count++;
     if (options.caption === 'closedCaption') count++;

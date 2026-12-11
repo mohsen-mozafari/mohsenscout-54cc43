@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createArticleReader } from '../lib/scout/article-reader-core';
 import type { Story } from '../lib/scout/feed';
+import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
+import { restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
 import { defaultOptions, searchVideos, testKey, type QuotaBucketDelta } from '../lib/scout/youtube';
 
@@ -257,4 +259,51 @@ void test('1.0.8 — second-pass structural regressions: dateAnchor, modeIntent,
   assert.ok(dbNative.includes('enqueueLibraryWrite(async () => {'), 'readDeskSnapshotsStrict must serialize with the SQLite write fence');
   assert.ok(kotlinModule.includes('ArrayBlockingQueue(24)'), 'ScoutFeedParserModule must use a bounded work queue');
   assert.ok(pkgJson.includes('tests/audit-1.0.8.test.ts'), 'package.json test script must include tests/audit-1.0.8.test.ts');
+});
+
+void test('1.0.8 — photoIdentityKey preserves parent path and restoreGlossaryTerms preserves replacement metacharacters', () => {
+  const a = 'https://example.com/story-a/photo.jpg';
+  const b = 'https://example.com/story-b/photo.jpg';
+  const aThumb = 'https://example.com/story-a/photo-800x600.jpg';
+
+  assert.notEqual(
+    photoIdentityKey(a),
+    photoIdentityKey(b),
+    'distinct images sharing a filename under different directories must not collide',
+  );
+  assert.equal(
+    photoIdentityKey(a),
+    photoIdentityKey(aThumb),
+    'resize variants in the same directory must still normalize to the same identity',
+  );
+  assert.deepEqual(dedupeGalleryUris(a, [b, aThumb]), [a, b]);
+
+  const restored = restoreGlossaryTerms(['Launch __GLOSSARY_0__ now'], [
+    { token: '__GLOSSARY_0__', target: 'Price $& and $1' },
+  ]);
+  assert.deepEqual(restored, ['Launch Price $& and $1 now']);
+});
+
+void test('1.0.8 — third-pass structural regressions: workingChanged, recovery globalGeneration, YouTube post-search abort, DB pruning serialization, native pre-queue size check', async () => {
+  const [newsStore, imageRecovery, youtube, dbWeb, ytSearch, kotlinModule] = await Promise.all([
+    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/image-recovery.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/youtube.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(
+      new URL(
+        '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserModule.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+  ]);
+
+  assert.ok(newsStore.includes('workingChanged[desk]?.add(sourceName)'), 'refreshSource must record changed sources during an active desk refresh');
+  assert.ok(imageRecovery.includes('globalGeneration += 1'), 'clearRecoveryCache() must advance globalGeneration to invalidate in-flight requests');
+  assert.ok(youtube.includes("if (signal?.aborted) throw new Error('Aborted');\n\n  const hits"), 'searchVideos must abort before returning/caching un-enriched results');
+  assert.ok(dbWeb.includes('enqueueWrite(CRASH_LOGS_KEY, () => AsyncStorage.removeItem(CRASH_LOGS_KEY))'), 'clearCrashLogs must serialize with appendCrashLog');
+  assert.ok(ytSearch.includes('options.count !== defaultOptions.count'), 'activeFilterCount must include results count changes');
+  assert.ok(kotlinModule.includes('raw.length > ScoutFeedParserCore.MAX_RAW_LENGTH'), 'ScoutFeedParserModule must reject oversized feeds before queuing');
 });

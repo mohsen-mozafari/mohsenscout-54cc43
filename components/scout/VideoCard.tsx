@@ -198,11 +198,14 @@ export const VideoCard = memo(function VideoCard({
   const handleCopyBrief = useCallback(async () => {
     try {
       await Clipboard.setStringAsync(formatVideoBrief(video, notes));
+      if (!mountedRef.current) return;
       setCopiedBrief(true);
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
-      copiedTimer.current = setTimeout(() => setCopiedBrief(false), 1600);
+      copiedTimer.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedBrief(false);
+      }, 1600);
     } catch {
-      setLinkError('Could not copy brief.');
+      if (mountedRef.current) setLinkError('Could not copy brief.');
     }
   }, [notes, video]);
 

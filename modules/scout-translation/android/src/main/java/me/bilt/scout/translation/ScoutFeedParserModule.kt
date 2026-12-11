@@ -68,6 +68,11 @@ class ScoutFeedParserModule : Module() {
       maxEntries: Int,
       promise: Promise ->
 
+      if (raw.length > ScoutFeedParserCore.MAX_RAW_LENGTH) {
+        promise.reject("INVALID_FEED", "Feed exceeds maximum supported size", null)
+        return@AsyncFunction
+      }
+
       val cancelled = AtomicBoolean(false)
       val settled = AtomicBoolean(false)
       val task = ActiveParseTask(cancelled, settled, promise)

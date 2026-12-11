@@ -546,13 +546,15 @@ export function photoIdentityKey(uri: string): string {
       if (asset?.[1]) return `future:${host}:${asset[1]}`;
     }
 
-    const file = parsed.pathname.split('/').pop() ?? parsed.pathname;
+    const segments = parsed.pathname.split('/');
+    const file = segments.pop() ?? parsed.pathname;
+    const parentPath = segments.join('/').toLowerCase();
     const normalizedFile = file
       .toLowerCase()
       .replace(/\.(?:jpe?g|png|webp|avif|gif)$/i, '')
       .replace(/(?:[-_]\d{2,4}x\d{2,4}|[-_](?:scaled|thumb|thumbnail|small|medium|large|orig|original|pillars|article|preview|\d{3,4}w?))+$/i, '');
 
-    return `${host}:${normalizedFile || parsed.pathname.toLowerCase()}`;
+    return `${host}:${normalizedFile ? `${parentPath}/${normalizedFile}` : parsed.pathname.toLowerCase()}`;
   } catch {
     return uri;
   }

@@ -37,7 +37,7 @@ class ScoutFeedParserCore(
   private val pullParserFactory: () -> XmlPullParser,
 ) {
   companion object {
-    private const val MAX_RAW_LENGTH = 5_000_000
+    internal const val MAX_RAW_LENGTH = 5_000_000
     private val INVALID_XML_CHAR_RE = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\uFFFE\\uFFFF]")
     private val CDATA_RE = Regex("<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>")
     private val ENTITY_RE = Regex("<!ENTITY", RegexOption.IGNORE_CASE)
