@@ -1,5 +1,5 @@
 import { decodeHTML } from 'entities';
-import { compareStories, DAY, httpUrl, type Story } from './feed';
+import { compareStories, DAY, httpUrl, isPublicHttpUrl, type Story } from './feed';
 import { URL } from './urls';
 import type { Options, Video } from './youtube';
 
@@ -219,7 +219,9 @@ export function normalizeCustomFeedInput(raw: string): {
 
   const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
   const valid = httpUrl(withScheme);
-  if (!valid) throw new Error('Enter a valid http(s) feed URL or YouTube channel URL.');
+  if (!valid || !isPublicHttpUrl(valid)) {
+    throw new Error('Enter a valid public http(s) feed URL or YouTube channel URL.');
+  }
   const parsed = new URL(valid);
   const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
 

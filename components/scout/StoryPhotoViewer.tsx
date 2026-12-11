@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react';
 import { Image } from 'expo-image';
 import { PressableFeedback, Spinner } from 'heroui-native';
 import { ChevronLeft, ChevronRight, Download, ZoomIn, ZoomOut } from 'lucide-react-native';
@@ -358,7 +366,7 @@ function ZoomablePhoto({
   const [state, setState] = useState<'loading' | 'ready' | 'error'>('loading');
   const [attempt, setAttempt] = useState(0);
   const activeCandidateRef = useRef({ attempt, fallbackIndex, uri: activeUri });
-  useEffect(() => {
+  useLayoutEffect(() => {
     activeCandidateRef.current = { attempt, fallbackIndex, uri: activeUri };
   }, [attempt, fallbackIndex, activeUri]);
 

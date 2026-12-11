@@ -11,7 +11,7 @@ import {
 import { memo, useState, type ReactNode } from 'react';
 import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
-import { httpUrl } from '@/lib/scout/feed';
+import { httpUrl, isPublicHttpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
 import { sources } from '@/lib/scout/sources';
 import { URL } from '@/lib/scout/urls';
@@ -43,7 +43,7 @@ const trustedHosts = [
 
 export async function openLink(url: string) {
   const safe = httpUrl(url);
-  if (!safe) throw new Error('This link is not valid.');
+  if (!safe || !isPublicHttpUrl(safe)) throw new Error('This link is not valid.');
   const target = new URL(safe);
   const scheme = target.protocol;
   const host = target.hostname;

@@ -122,6 +122,9 @@ export async function feedText(
   signal?: AbortSignal,
   options: { timeout?: number; retries?: number; profile?: HeaderProfile } = {},
 ) {
+  if (!isPublicHttpUrl(url)) {
+    throw new Error('Feed URL must be a public http(s) address.');
+  }
   const timeout = options.timeout ?? 6_000;
   const maxRetries = options.retries ?? 1;
   const retryDelays = [250];
@@ -133,6 +136,9 @@ export async function feedText(
       return await request(
         url,
         async (res, requestSignal) => {
+          if (res.url && !isPublicHttpUrl(res.url)) {
+            throw new Error('Feed redirected to a non-public address.');
+          }
           if (!res.ok) throw new HttpError(res.status);
           return readLimitedText(res, requestSignal);
         },

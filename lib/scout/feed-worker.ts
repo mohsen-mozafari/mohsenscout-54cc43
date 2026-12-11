@@ -288,7 +288,7 @@ function extractJsonCategories(entry) {
     .join(' ');
 }
 
-function parseJsonFeedInWorker(id, raw, source, maxEntries) {
+async function parseJsonFeedInWorker(id, raw, source, maxEntries) {
   const parsed = JSON.parse(raw);
   let items = null;
   if (Array.isArray(parsed)) items = parsed;
@@ -303,6 +303,7 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
   const stories = [];
   const limit = Math.min(items.length, maxEntries);
   for (let i = 0; i < limit; i++) {
+    if (i > 0 && i % 25 === 0) await new Promise((r) => setTimeout(r, 0));
     if (cancelledIds.has(id)) return { ok: false, cancelled: true };
     const e = items[i];
     if (!e || typeof e !== 'object') continue;
@@ -318,6 +319,7 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body + ' ' + categories)) continue;
     const cands = new Map();
     const add = (img, prio, w, h) => {
+      if ((w && w <= 2) || (h && h <= 2)) return;
       const uri = httpUrl(decodeBasicEntities(img), url, false);
       if (!uri || JUNK_IMG_RE.test(uri)) return;
       const res = w && h ? Math.sqrt(w * h) : (w || h || 0) * 0.8;
@@ -347,6 +349,15 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
       for (const og of yoastOg) {
         if (og && typeof og === 'object' && typeof og.url === 'string') {
           add(og.url, 650, Number(og.width) || 0, Number(og.height) || 0);
+        }
+      }
+    }
+    if (Array.isArray(e.attachments)) {
+      for (const att of e.attachments) {
+        if (!att || typeof att !== 'object') continue;
+        const mime = String(att.mime_type || att.type || '').toLowerCase();
+        if ((!mime || mime.startsWith('image/')) && typeof att.url === 'string') {
+          add(att.url, 620, 0, 0);
         }
       }
     }
@@ -386,7 +397,7 @@ function parseJsonFeedInWorker(id, raw, source, maxEntries) {
   return { ok: true, format: 'json', stories };
 }
 
-function parseXmlFeedInWorker(id, raw, source, maxEntries) {
+async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
   const withoutCdata = raw.replace(/<!\\[CDATA\\[[\\s\\S]*?\\]\\]>/g, '');
   if (/<!ENTITY/i.test(withoutCdata) || /<!DOCTYPE[^>]*\\[/i.test(withoutCdata)) {
     return { ok: false, invalid: true, error: 'Invalid feed' };
@@ -402,6 +413,7 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
   let m;
   let seen = 0;
   while ((m = blockRe.exec(raw)) && seen < maxEntries) {
+    if (seen > 0 && seen % 25 === 0) await new Promise((r) => setTimeout(r, 0));
     if (cancelledIds.has(id)) return { ok: false, cancelled: true };
     seen++;
     const itemAttrs = parseAttrs(m[2] || '');
@@ -460,6 +472,7 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body + ' ' + categories)) continue;
     const cands = new Map();
     const add = (img, prio, w, h) => {
+      if ((w && w <= 2) || (h && h <= 2)) return;
       const uri = httpUrl(decodeBasicEntities(img), url, false);
       if (!uri || JUNK_IMG_RE.test(uri)) return;
       const res = w && h ? Math.sqrt(w * h) : (w || h || 0) * 0.8;
@@ -500,7 +513,7 @@ function parseXmlFeedInWorker(id, raw, source, maxEntries) {
   return { ok: true, format: 'xml', stories };
 }
 
-self.onmessage = function (event) {
+self.onmessage = async function (event) {
   const msg = event.data;
   if (!msg) return;
   if (msg.type === 'cancel') {
@@ -524,8 +537,8 @@ self.onmessage = function (event) {
       return;
     }
     const res = (trimmed.startsWith('{') || trimmed.startsWith('['))
-      ? parseJsonFeedInWorker(id, trimmed, source, maxEntries)
-      : parseXmlFeedInWorker(id, trimmed, source, maxEntries);
+      ? await parseJsonFeedInWorker(id, trimmed, source, maxEntries)
+      : await parseXmlFeedInWorker(id, trimmed, source, maxEntries);
     cancelledIds.delete(id);
     self.postMessage(Object.assign({ id, nativeParseMs: Date.now() - t0 }, res));
   } catch (err) {

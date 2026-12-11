@@ -114,6 +114,7 @@ export function YouTubeEmbed({
       clearTimeout(readyFallbackTimerRef.current);
       readyFallbackTimerRef.current = null;
     }
+    callbacksRef.current.onLoadEnd?.();
     callbacksRef.current.onReady?.();
   }, []);
 
@@ -263,14 +264,16 @@ export function YouTubeEmbed({
           } catch {
             // Frame may not accept postMessage yet
           }
-          callbacksRef.current.onLoadEnd?.();
           if (readyFallbackTimerRef.current) {
             clearTimeout(readyFallbackTimerRef.current);
           }
           readyFallbackTimerRef.current = setTimeout(() => {
             readyFallbackTimerRef.current = null;
-            signalReadyOnce();
-          }, 1500);
+            if (readyReportedRef.current || erroredRef.current) return;
+            erroredRef.current = true;
+            callbacksRef.current.onLoadEnd?.();
+            callbacksRef.current.onError?.();
+          }, 8000);
         }}
         onError={() => {
           erroredRef.current = true;

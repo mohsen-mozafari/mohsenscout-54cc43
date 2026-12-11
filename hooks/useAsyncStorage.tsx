@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { useState, useEffect, useLayoutEffect, useCallback, useRef } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 /**
@@ -17,6 +17,10 @@ export function useAsyncStorage<T>(
     isLoading: true,
   });
   const writeRevRef = useRef(0);
+  const activeKeyRef = useRef(key);
+  useLayoutEffect(() => {
+    activeKeyRef.current = key;
+  }, [key]);
 
   // Load initial value from storage
   useEffect(() => {
@@ -25,12 +29,12 @@ export function useAsyncStorage<T>(
     const loadStoredValue = async () => {
       try {
         const item = await AsyncStorage.getItem(key);
-        if (cancelled || writeRevRef.current !== startRev) return;
+        if (cancelled || activeKeyRef.current !== key || writeRevRef.current !== startRev) return;
         // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- generic JSON storage hook returns caller's serialized T
         const nextValue = item !== null ? (JSON.parse(item) as T) : (initialValue ?? null);
         setState({ key, value: nextValue, isLoading: false });
       } catch (error) {
-        if (cancelled || writeRevRef.current !== startRev) return;
+        if (cancelled || activeKeyRef.current !== key || writeRevRef.current !== startRev) return;
         console.error(`Error loading ${key} from AsyncStorage:`, error);
         setState({ key, value: initialValue ?? null, isLoading: false });
       }
@@ -52,7 +56,7 @@ export function useAsyncStorage<T>(
         } else {
           await AsyncStorage.setItem(key, JSON.stringify(value));
         }
-        if (writeRevRef.current === opRev) {
+        if (activeKeyRef.current === key && writeRevRef.current === opRev) {
           setState({ key, value, isLoading: false });
         }
       } catch (error) {
@@ -68,7 +72,7 @@ export function useAsyncStorage<T>(
     const opRev = ++writeRevRef.current;
     try {
       await AsyncStorage.removeItem(key);
-      if (writeRevRef.current === opRev) {
+      if (activeKeyRef.current === key && writeRevRef.current === opRev) {
         setState({ key, value: null, isLoading: false });
       }
     } catch (error) {

@@ -152,7 +152,18 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
       return true;
     }
     if (host.startsWith('::ffff:')) {
-      return isPrivateOrLocalHostname(host.slice(7));
+      const mapped = host.slice(7);
+      if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(mapped)) {
+        return isPrivateOrLocalHostname(mapped);
+      }
+      const hexPair = mapped.match(/^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+      if (hexPair) {
+        const hi = parseInt(hexPair[1], 16);
+        const lo = parseInt(hexPair[2], 16);
+        const dotted = `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`;
+        return isPrivateOrLocalHostname(dotted);
+      }
+      return true;
     }
   }
   return false;
@@ -814,11 +825,30 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
     const bodyHtml = decoded(extractLooseTag(block, ['content:encoded', 'content', 'atom:content']));
     const body = plain(bodyHtml);
     const summary = plain(summaryHtml);
+    const looseCategories: string[] = [];
+    for (const cm of block.matchAll(
+      /<(?:category|atom:category|dc:subject)\b([^>]*)>([\s\S]*?)<\/(?:category|atom:category|dc:subject)\s*>/gi,
+    )) {
+      const attrs = cm[1] ?? '';
+      const term = attrs.match(/\bterm=["']([^"']+)["']/i)?.[1];
+      const label = attrs.match(/\blabel=["']([^"']+)["']/i)?.[1];
+      if (term) looseCategories.push(plain(decodeHTML(term)));
+      if (label) looseCategories.push(plain(decodeHTML(label)));
+      if (cm[2]) looseCategories.push(plain(decodeHTML(cm[2])));
+    }
+    for (const cm of block.matchAll(/<(?:category|atom:category)\b([^>]*)\/\s*>/gi)) {
+      const attrs = cm[1] ?? '';
+      const term = attrs.match(/\bterm=["']([^"']+)["']/i)?.[1];
+      const label = attrs.match(/\blabel=["']([^"']+)["']/i)?.[1];
+      if (term) looseCategories.push(plain(decodeHTML(term)));
+      if (label) looseCategories.push(plain(decodeHTML(label)));
+    }
+    const categoriesText = looseCategories.filter(Boolean).join(' ');
 
     if (
       !url ||
       !title ||
-      (source.relevance && !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body}`))
+      (source.relevance && !YOUTUBE_RELEVANCE_RE.test(`${title} ${summary} ${body} ${categoriesText}`))
     ) {
       return [];
     }

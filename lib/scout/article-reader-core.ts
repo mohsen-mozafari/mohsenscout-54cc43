@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { httpUrl, type Story } from './feed';
+import { httpUrl, isPublicHttpUrl, type Story } from './feed';
 import { readBoundedTextResponse } from './recovery-html';
 import { extractArticleFromHtml } from './research-utils';
 import { SharedRequestPool } from './shared-request-pool';
@@ -214,8 +214,8 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       async (upstreamSignal) => {
         const token = allocateStoryToken(story.id);
         const safeUrl = httpUrl(story.url);
-        if (!safeUrl) {
-          throw new Error('This story does not have a valid web address.');
+        if (!safeUrl || !isPublicHttpUrl(safeUrl)) {
+          throw new Error('This story does not have a valid public web address.');
         }
 
         const html = await deps.fetchArticleHtml(safeUrl, upstreamSignal);

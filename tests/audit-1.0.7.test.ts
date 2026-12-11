@@ -168,7 +168,7 @@ void test('1.0.7 — SQLite cache/meta/crash writes and web clearDeskSnapshots a
   }
 
   const webDbSrc = await readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8');
-  const clearIdx = webDbSrc.indexOf('export function clearDeskSnapshots()');
+  const clearIdx = webDbSrc.indexOf('export function clearDeskSnapshots(');
   assert.ok(clearIdx >= 0, 'clearDeskSnapshots must exist in db.ts');
   const clearSlice = webDbSrc.slice(clearIdx, clearIdx + 300);
   assert.ok(

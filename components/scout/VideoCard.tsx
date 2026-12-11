@@ -13,7 +13,7 @@ import {
   RotateCw,
   TrendingUp,
 } from 'lucide-react-native';
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, ErrorText, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
@@ -108,6 +108,20 @@ export const VideoCard = memo(function VideoCard({
   }, [video.image, thumbGallery, thumbAttempt]);
   const activeThumbUri =
     pinnedThumbUri ?? (thumbDeadlineHit ? undefined : cardThumbCandidates[thumbIndex]);
+  const activeThumbCandidateRef = useRef({
+    videoId: video.id,
+    thumbAttempt,
+    thumbIndex,
+    uri: activeThumbUri,
+  });
+  useLayoutEffect(() => {
+    activeThumbCandidateRef.current = {
+      videoId: video.id,
+      thumbAttempt,
+      thumbIndex,
+      uri: activeThumbUri,
+    };
+  }, [activeThumbUri, thumbAttempt, thumbIndex, video.id]);
   const thumbSource = useMemo(
     () => (activeThumbUri ? { uri: activeThumbUri, cacheKey: activeThumbUri } : undefined),
     [activeThumbUri],
@@ -229,6 +243,15 @@ export const VideoCard = memo(function VideoCard({
               transition={initialCachedThumb && pinnedThumbUri ? 0 : 120}
               style={styles.thumbImage}
               onLoad={({ source }) => {
+                const current = activeThumbCandidateRef.current;
+                if (
+                  current.videoId !== video.id ||
+                  current.thumbAttempt !== thumbAttempt ||
+                  current.thumbIndex !== thumbIndex ||
+                  current.uri !== activeThumbUri
+                ) {
+                  return;
+                }
                 const invalidReason = validateLoadedPhoto(
                   activeThumbUri,
                   source.width,
@@ -257,6 +280,15 @@ export const VideoCard = memo(function VideoCard({
                 setThumbLoaded(true);
               }}
               onError={() => {
+                const current = activeThumbCandidateRef.current;
+                if (
+                  current.videoId !== video.id ||
+                  current.thumbAttempt !== thumbAttempt ||
+                  current.thumbIndex !== thumbIndex ||
+                  current.uri !== activeThumbUri
+                ) {
+                  return;
+                }
                 if (pinnedThumbUri) {
                   evictResolvedPhoto(thumbCacheKey);
                   setPinnedThumbUri(undefined);
