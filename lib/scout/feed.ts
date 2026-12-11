@@ -137,10 +137,14 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
   if (ipv4Match) {
     const a = Number(ipv4Match[1]);
     const b = Number(ipv4Match[2]);
-    if (a === 0 || a === 10 || a === 127) return true;
+    const c = Number(ipv4Match[3]);
+    if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
+    if (a === 192 && (b === 0 || b === 168 || (b === 88 && c === 99))) return true;
+    if (a === 192 && b === 0 && c === 2) return true;
+    if (a === 198 && (b === 18 || b === 19 || b === 51)) return true;
+    if (a === 203 && b === 0 && c === 113) return true;
     if (a === 100 && b >= 64 && b <= 127) return true;
     return false;
   }
@@ -150,13 +154,16 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
       host === '::1' ||
       /^fe[89a-f][0-9a-f]:/.test(host) ||
       /^ff[0-9a-f]{2}:/.test(host) ||
+      /^fec[0-9a-f]:/.test(host) ||
       host.startsWith('fc') ||
-      host.startsWith('fd')
+      host.startsWith('fd') ||
+      host.startsWith('2001:db8:') ||
+      host.startsWith('100:')
     ) {
       return true;
     }
-    if (host.startsWith('::ffff:')) {
-      const mapped = host.slice(7);
+    if (host.startsWith('::ffff:') || host.startsWith('::')) {
+      const mapped = host.startsWith('::ffff:') ? host.slice(7) : host.slice(2);
       if (/^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(mapped)) {
         return isPrivateOrLocalHostname(mapped);
       }
@@ -176,7 +183,13 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
 export function isPublicHttpUrl(rawUrl: string): boolean {
   try {
     const parsed = new URL(rawUrl);
-    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (
+      (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+      parsed.username ||
+      parsed.password
+    ) {
+      return false;
+    }
     return !isPrivateOrLocalHostname(parsed.hostname);
   } catch {
     return false;
