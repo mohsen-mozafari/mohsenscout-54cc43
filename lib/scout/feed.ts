@@ -138,6 +138,9 @@ export function isPrivateOrLocalHostname(hostname: string): boolean {
     const a = Number(ipv4Match[1]);
     const b = Number(ipv4Match[2]);
     const c = Number(ipv4Match[3]);
+    const d = Number(ipv4Match[4]);
+    if ([a, b, c, d].some((part) => part > 255)) return true;
+    if (ipv4Match.slice(1).some((part) => part.length > 1 && part.startsWith('0'))) return true;
     if (a === 0 || a === 10 || a === 127 || a >= 224) return true;
     if (a === 169 && b === 254) return true;
     if (a === 172 && b >= 16 && b <= 31) return true;
