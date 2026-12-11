@@ -475,11 +475,11 @@ void test('1.0.7 regression — a delayed article cache hydration cannot replace
     paragraphsJson: string;
     fetchedAt: number;
   } | null>();
-  const persisted: { current: { title: string; paragraphsJson: string } | null } = { current: null };
+  let persistedParagraphsJson = '[]';
   const reader = createArticleReader({
     readCachedArticle: () => delayedRow.promise,
     writeCachedArticle: async (row) => {
-      persisted.current = { title: row.title, paragraphsJson: row.paragraphsJson };
+      persistedParagraphsJson = row.paragraphsJson;
     },
     fetchArticleHtml: async () =>
       '<html><body><article><p>Fresh article paragraph one is long enough to pass extraction checks and remain readable.</p><p>Fresh article paragraph two confirms the newly fetched article replaces the older cached contents.</p></article></body></html>',
@@ -504,7 +504,7 @@ void test('1.0.7 regression — a delayed article cache hydration cannot replace
     'late cache hydration must not replace the fresh in-memory article',
   );
   assert.match(
-    JSON.parse(persisted.current?.paragraphsJson ?? '[]').join(' '),
+    JSON.parse(persistedParagraphsJson).join(' '),
     /Fresh article paragraph one/,
     'late cache hydration must not change the newer persistent article',
   );
@@ -513,7 +513,7 @@ void test('1.0.7 regression — a delayed article cache hydration cannot replace
 void test('1.0.7 regression — a delayed legacy cache migration cannot overwrite a forced-refresh record or delete its legacy source', async () => {
   const legacyRead = deferred<string | null>();
   const legacyStarted = deferred<void>();
-  let persisted: { title: string; paragraphsJson: string } | null = null;
+  let persistedParagraphsJson = '[]';
   let legacyRemoved = false;
   const legacyPayload = JSON.stringify({
     title: 'Stale legacy article',
@@ -528,7 +528,7 @@ void test('1.0.7 regression — a delayed legacy cache migration cannot overwrit
       return legacyRead.promise;
     },
     writeCachedArticle: async (row) => {
-      persisted = { title: row.title, paragraphsJson: row.paragraphsJson };
+      persistedParagraphsJson = row.paragraphsJson;
     },
     removeLegacyArticle: async () => {
       legacyRemoved = true;
@@ -546,7 +546,7 @@ void test('1.0.7 regression — a delayed legacy cache migration cannot overwrit
   await olderRequest;
 
   assert.match(
-    JSON.parse(persisted?.paragraphsJson ?? '[]').join(' '),
+    JSON.parse(persistedParagraphsJson).join(' '),
     /Fresh article paragraph one/,
     'late legacy migration must not overwrite the forced-refresh database record',
   );
