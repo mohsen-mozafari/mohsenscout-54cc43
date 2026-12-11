@@ -8,6 +8,7 @@ import {
   setMetaValue,
 } from './db';
 import type { Story } from './feed';
+import { recordStorageWriteError } from './perf-metrics';
 import { useSaved } from './news-store';
 import { useResearch } from './research-store';
 import { translateArticleText, translateStory } from './translation';
