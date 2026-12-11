@@ -355,6 +355,18 @@ void test('3.5: YouTube auth protocol uses tri-state status, validates origin/ho
   assert.equal(spoofed.valid, false);
   assert.equal(spoofed.complete, false);
 
+  const missingSource = parseYouTubeAuthMessage(
+    JSON.stringify({
+      type: 'yt_auth_state',
+      state: 'logged_in',
+      initialized: true,
+      href: 'https://m.youtube.com/',
+      origin: 'https://m.youtube.com',
+    }),
+    'signin',
+  );
+  assert.equal(missingSource.valid, false, 'auth messages without an event source URL must be rejected');
+
   const malformed = parseYouTubeAuthMessage('not-json', 'signin', 'https://m.youtube.com/');
   assert.equal(malformed.valid, false);
 
