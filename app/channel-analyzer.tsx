@@ -171,7 +171,7 @@ export default function ChannelAnalyzerScreen() {
         controllerRef.current = null;
       }
     }
-  }, [input, loading, markConnection, quota.date, quota.used, recordQuotaUsage]);
+  }, [input, loading, markConnection, quota, recordQuotaUsage]);
 
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
   const closePlayer = useCallback(() => setPlaying(null), []);
