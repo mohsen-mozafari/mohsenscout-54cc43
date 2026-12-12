@@ -851,6 +851,14 @@ void test('Space news manifest uses current Sky & Telescope endpoints and retain
   assert.equal(spaceRef.fallbackFeeds, undefined, 'The retired fallback must not be fetched');
 });
 
+void test('Nature Astronomy uses its current journal page and live RDF feed endpoint', () => {
+  const nature = sources.space.find((source) => source.name === 'Nature — Astronomy');
+  assert.ok(nature, 'Nature Astronomy remains an active space-science source');
+  assert.equal(nature.site, 'https://www.nature.com/natastron/');
+  assert.equal(nature.feed, 'https://www.nature.com/natastron.rss');
+  assert.equal(nature.fallbackFeeds, undefined);
+});
+
 void test('parseFeed parses official YouTube blog RSS with unescaped img tags and YouTube Atom yt:videoId', () => {
   const ytBlog = {
     name: 'YouTube Official Blog',
