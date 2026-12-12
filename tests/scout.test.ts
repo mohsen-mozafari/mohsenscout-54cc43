@@ -215,6 +215,60 @@ void test('YouTube calls both endpoints, follows the page token, caches and iden
   assert.match(apiProblem(new HttpError(429)), /rate limiting/);
 });
 
+void test('searchVideos skips optional videos.list enrichment when the general quota guard refuses it', async () => {
+  clearVideoCache();
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  const guarded: string[] = [];
+  const charges: Array<{ units: number; buckets: QuotaBucketDelta }> = [];
+  globalThis.fetch = async (input: string | URL | Request) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    requested.push(url);
+    if (url.includes('/search?')) {
+      return Response.json({
+        items: [{
+          id: { videoId: 'dQw4w9WgXcQ' },
+          snippet: {
+            title: 'Artemis Launch',
+            description: 'NASA mission update',
+            channelTitle: 'NASA',
+            publishedAt: '2026-12-01T10:00:00Z',
+          },
+        }],
+      });
+    }
+    throw new Error('videos.list must not run when the quota guard refuses enrichment');
+  };
+
+  try {
+    const page = await searchVideos(
+      'artemis',
+      defaultOptions,
+      'fixture',
+      undefined,
+      undefined,
+      Date.now(),
+      (units, buckets) => charges.push({ units, buckets }),
+      (kind) => {
+        guarded.push(kind);
+        return kind !== 'details';
+      },
+    );
+    assert.equal(page.items.length, 1);
+    assert.equal(page.partiallyEnriched, true);
+    assert.match(page.enrichmentWarning ?? '', /daily general API quota/i);
+    assert.equal(page.items[0]?.stats.length, 0);
+    assert.deepEqual(guarded, ['search', 'details']);
+    assert.equal(requested.length, 1);
+    assert.ok(requested[0]?.includes('/search?'));
+    assert.equal(charges.length, 1);
+    assert.deepEqual(charges[0], { units: 0, buckets: { searchRequests: 1 } });
+  } finally {
+    globalThis.fetch = originalFetch;
+    clearVideoCache();
+  }
+});
+
 void test('translation chunks preserve paragraph separators and Unicode exactly', () => {
   const text = `Webb observed the nebula. ${'A separate sentence describing the view. '.repeat(35)}\n\n${'🌌'.repeat(400)}\nLast paragraph.`;
   const parts = splitForTranslation(text);
