@@ -267,6 +267,35 @@ void test('TubeScope channel metadata distinguishes hidden subscriber counts fro
   assert.equal(channel.videoCountAvailable, true);
 });
 
+void test('Channel API adapter uses the platform URL polyfill instead of requiring a global URL', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    assert.equal(rawUrl.includes('key='), false);
+    assert.equal(new Headers(init?.headers).get('X-Goog-Api-Key'), 'test-secret-key');
+    return new Response(JSON.stringify({ items: [] }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    });
+  };
+  try {
+    Object.defineProperty(globalThis, 'URL', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    const fetchJson = createChannelFetchJson(() => undefined);
+    const result = await fetchJson(
+      'https://www.googleapis.com/youtube/v3/channels?part=id&key=test-secret-key',
+    );
+    assert.deepEqual(result, { items: [] });
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'URL', descriptor);
+    globalThis.fetch = originalFetch;
+  }
+});
+
 void test('Channel API adapter moves API keys out of request URLs and into the Google API header', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
