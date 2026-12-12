@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { quotaUsageToday } from '../lib/scout/research-utils';
 import { test } from 'node:test';
 import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
 import { TimeoutError, feedText } from '../lib/scout/network';
@@ -53,6 +54,71 @@ function makeDataset(): ChannelDataset {
     generatedAt: now.toISOString(),
   };
 }
+
+void test('quotaUsageToday conservatively includes uncertain requests and resets at Pacific midnight', () => {
+  const now = Date.parse('2026-12-13T02:00:00Z');
+  const today = quotaUsageToday({
+    date: '2026-12-12',
+    used: 9_990,
+    searchCalls: 98,
+    buckets: {
+      searchRequests: 98,
+      detailRequests: 9_990,
+      directLookups: 0,
+      keyTests: 0,
+      paginationRequests: 0,
+      uncertainRequests: 3,
+      uncertainGeneralRequests: 2,
+      uncertainSearchCalls: 1,
+    },
+  }, now);
+  assert.deepEqual(today, {
+    knownGeneralUnits: 9_990,
+    knownSearchCalls: 98,
+    uncertainGeneralRequests: 2,
+    uncertainSearchCalls: 1,
+    generalUnits: 9_992,
+    searchCalls: 99,
+  });
+
+  const previousPacificDay = quotaUsageToday({
+    date: '2026-12-11',
+    used: 10_000,
+    searchCalls: 100,
+    buckets: {
+      searchRequests: 100,
+      detailRequests: 10_000,
+      directLookups: 0,
+      keyTests: 0,
+      paginationRequests: 0,
+      uncertainRequests: 12,
+      uncertainGeneralRequests: 12,
+      uncertainSearchCalls: 12,
+    },
+  }, now);
+  assert.equal(previousPacificDay.generalUnits, 0);
+  assert.equal(previousPacificDay.searchCalls, 0);
+});
+
+void test('quotaUsageToday sanitizes invalid and negative persisted counters', () => {
+  const usage = quotaUsageToday({
+    date: '2026-12-13',
+    used: Number.NaN,
+    searchCalls: -5,
+    buckets: {
+      searchRequests: 0,
+      detailRequests: 0,
+      directLookups: 0,
+      keyTests: 0,
+      paginationRequests: 0,
+      uncertainRequests: 0,
+      uncertainGeneralRequests: -2,
+      uncertainSearchCalls: Number.POSITIVE_INFINITY,
+    },
+  }, Date.parse('2026-12-13T18:00:00Z'));
+  assert.equal(usage.generalUnits, 0);
+  assert.equal(usage.searchCalls, 0);
+});
 
 void test('Google and YouTube feed requests retain consent-bypass headers without a global URL', async () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
