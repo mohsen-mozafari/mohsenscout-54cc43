@@ -162,11 +162,7 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
       style={[styles.iconPill, pending && styles.iconPillBusy]}
     >
       <Animated.View style={refreshSpinStyle}>
-        <RefreshCw
-          size={13.5}
-          color={pending ? ink.accent : ink.secondary}
-          strokeWidth={2}
-        />
+        <RefreshCw size={13.5} color={pending ? ink.accent : ink.secondary} strokeWidth={2} />
       </Animated.View>
     </PressableFeedback>
   );
@@ -211,10 +207,21 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const [sourceFormError, setSourceFormError] = useState('');
   const [linkError, setLinkError] = useState('');
   const listRef = useRef<FlatList>(null);
+  const mountedRef = useRef(true);
+  const addSourceCtrlRef = useRef<AbortController | null>(null);
   const navigation = useNavigation();
   const handleForceRefresh = useCallback(() => {
     void refresh(desk, true);
   }, [desk, refresh]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      addSourceCtrlRef.current?.abort();
+      addSourceCtrlRef.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     return subscribeActiveTabPress(navigation, () => {
@@ -316,7 +323,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
   // Compute daily briefing lazily only when the drawer is open so startup/refresh never pays for it.
   const briefing = useMemo(
-    () => (showBriefingDrawer ? buildDailyBriefing(baseList, watchlist, undefined, baseClusters) : null),
+    () =>
+      showBriefingDrawer ? buildDailyBriefing(baseList, watchlist, undefined, baseClusters) : null,
     [showBriefingDrawer, baseList, watchlist, baseClusters],
   );
 
@@ -399,9 +407,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   const remainingCount = Math.max(0, clusteredItems.length - visibleItems.length);
 
   const { availability, errors, active } = useMemo(() => {
-    const avail = allDeskSources.filter(
-      (source) => source.feed && !disabledSet.has(source.name),
-    );
+    const avail = allDeskSources.filter((source) => source.feed && !disabledSet.has(source.name));
     let errCount = 0;
     let actCount = 0;
     for (const source of avail) {
@@ -440,6 +446,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
     }
 
     setAddingSource(true);
+    const ctrl = new AbortController();
+    addSourceCtrlRef.current = ctrl;
     try {
       const candidate = {
         name,
@@ -447,7 +455,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         site: normalized.site,
         feed: normalized.feed,
       };
-      const { stories: parsed, resolvedUrl } = await fetchAndParseFeed(candidate, candidate.feed);
+      const { stories: parsed, resolvedUrl } = await fetchAndParseFeed(
+        candidate,
+        candidate.feed,
+        ctrl.signal,
+      );
+      if (!mountedRef.current) return;
       if (!parsed.length) {
         setSourceFormError('Feed responded, but no stories were found.');
         return;
@@ -457,9 +470,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       setNewSourceUrl('');
       void refresh(desk, true);
     } catch (e) {
+      if (!mountedRef.current) return;
       setSourceFormError(feedProblem(e));
     } finally {
-      setAddingSource(false);
+      if (addSourceCtrlRef.current === ctrl) {
+        addSourceCtrlRef.current = null;
+      }
+      if (mountedRef.current) {
+        setAddingSource(false);
+      }
     }
   };
 
@@ -545,11 +564,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           style={[ui.chip, trendingOnly && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
-            <Flame
-              size={12}
-              color={ink.amber}
-              strokeWidth={1.9}
-            />
+            <Flame size={12} color={ink.amber} strokeWidth={1.9} />
             <Text
               numberOfLines={1}
               style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
@@ -566,17 +581,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           style={[ui.chip, (watchlistOnly || showWatchlist) && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
-            <Sparkles
-              size={12}
-              color={ink.amber}
-              strokeWidth={1.85}
-            />
+            <Sparkles size={12} color={ink.amber} strokeWidth={1.85} />
             <Text
               numberOfLines={1}
-              style={[
-                ui.chipText,
-                (watchlistOnly || showWatchlist) && styles.watchChipTextActive,
-              ]}
+              style={[ui.chipText, (watchlistOnly || showWatchlist) && styles.watchChipTextActive]}
             >
               Watchlist{watchlist.length ? ` · ${watchlistCount}` : ''}
             </Text>
@@ -674,7 +682,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           </View>
           <View style={styles.briefingMetrics}>
             <View style={styles.briefingStat}>
-              <Text style={[styles.briefingNum, { color: ink.accent }]}>{briefing.recentCount}</Text>
+              <Text style={[styles.briefingNum, { color: ink.accent }]}>
+                {briefing.recentCount}
+              </Text>
               <Text style={styles.briefingLabel}>Last 24h</Text>
             </View>
             <View style={styles.briefingStat}>
@@ -942,13 +952,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             const enabled = !disabledSet.has(source.name);
             const snap = deskSnapshots[source.name];
             const isRetrying = deskRetryingSources.includes(source.name);
-            const sourceDot = !source.feed || !enabled
-              ? ink.quiet
-              : snap?.problem
-                ? ink.danger
-                : snap?.updated
-                  ? ink.live
-                  : ink.quiet;
+            const sourceDot =
+              !source.feed || !enabled
+                ? ink.quiet
+                : snap?.problem
+                  ? ink.danger
+                  : snap?.updated
+                    ? ink.live
+                    : ink.quiet;
             const latencyText =
               typeof snap?.latencyMs === 'number'
                 ? snap.latencyMs >= 1000
@@ -1165,11 +1176,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               }}
               style={[styles.headerPill, showBriefingDrawer && styles.nebulaChipActive]}
             >
-              <Radio
-                size={12}
-                color={ink.nebula}
-                strokeWidth={2}
-              />
+              <Radio size={12} color={ink.nebula} strokeWidth={2} />
               <Text
                 numberOfLines={1}
                 style={[styles.headerPillText, showBriefingDrawer && styles.nebulaChipTextActive]}

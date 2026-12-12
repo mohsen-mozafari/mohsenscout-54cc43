@@ -1,10 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import { parseLegacyFeedPayload } from './migration-helpers';
-import {
-  recordSqliteWrite,
-  recordStartupDuration,
-  recordStorageWriteError,
-} from './perf-metrics';
+import { recordSqliteWrite, recordStartupDuration, recordStorageWriteError } from './perf-metrics';
 import type { Desk } from './sources';
 import {
   DB_SCHEMA_VERSION,
@@ -89,7 +85,9 @@ async function migrateSchemaIfNeeded(db: SQLite.SQLiteDatabase): Promise<void> {
         latency_ms: number | null;
         problem: string | null;
         resolved_url: string | null;
-      }>('SELECT desk, source, payload, updated, latency_ms, problem, resolved_url FROM feed_snapshots');
+      }>(
+        'SELECT desk, source, payload, updated, latency_ms, problem, resolved_url FROM feed_snapshots',
+      );
 
       await db.withTransactionAsync(async () => {
         const now = Date.now();
@@ -772,7 +770,9 @@ export async function readAllResearchSectionsStrict(): Promise<
   }
 }
 
-export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+export async function readAllResearchSections(): Promise<
+  Partial<Record<ResearchSectionKey, string>>
+> {
   const res = await readAllResearchSectionsStrict();
   return res.ok ? res.data : {};
 }
@@ -780,7 +780,9 @@ export async function readAllResearchSections(): Promise<Partial<Record<Research
 export function writeResearchSections(
   entries: Partial<Record<ResearchSectionKey, string>>,
 ): Promise<void> {
-  const pairs = Object.entries(entries).filter((pair): pair is [string, string] => typeof pair[1] === 'string');
+  const pairs = Object.entries(entries).filter(
+    (pair): pair is [string, string] => typeof pair[1] === 'string',
+  );
   if (!pairs.length) return Promise.resolve();
   return enqueueLibraryWrite(async () => {
     const db = await getDb();
@@ -996,11 +998,10 @@ export async function pruneCachedTranslations(
 
 export async function getMetaValueStrict(key: string): Promise<DbReadResult<string | null>> {
   try {
-    const db = await getDb();
-    const row = await db.getFirstAsync<{ value: string }>(
-      'SELECT value FROM kv_meta WHERE key = ?',
-      [key],
-    );
+    const row = await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      return db.getFirstAsync<{ value: string }>('SELECT value FROM kv_meta WHERE key = ?', [key]);
+    });
     return { ok: true, data: row?.value ?? null };
   } catch (err) {
     return {

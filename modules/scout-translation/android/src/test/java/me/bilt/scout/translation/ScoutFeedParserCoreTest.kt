@@ -247,4 +247,32 @@ class ScoutFeedParserCoreTest {
     assertEquals(1, result.stories.size)
     assertEquals("https://example.test/story?sig=Ab%2BC%201", result.stories[0]["url"])
   }
+
+  @Test
+  fun skipsSelfClosingEnclosureLinksAndReadsAtomCategoryInLooseXmlMode() {
+    val looseYtSource = SourceMeta(
+      name = "YouTube News",
+      site = "https://example.test/",
+      official = false,
+      relevance = true,
+    )
+    val broken = """
+      <rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">
+        <channel>
+          <item>
+            <title>Creator Studio <unclosed</title>
+            <link rel="enclosure" href="https://example.test/cover.jpg" />
+            <link>https://example.test/articles/creator-studio</link>
+            <atom:category term="YouTube" />
+            <description>Studio workflow breakdown.</description>
+          </item>
+        </channel>
+      </rss>
+    """.trimIndent()
+
+    val result = parser.parseFeed(broken, looseYtSource, 20, AtomicBoolean(false))
+    assertEquals("xml-loose", result.format)
+    assertEquals(1, result.stories.size)
+    assertEquals("https://example.test/articles/creator-studio", result.stories[0]["url"])
+  }
 }

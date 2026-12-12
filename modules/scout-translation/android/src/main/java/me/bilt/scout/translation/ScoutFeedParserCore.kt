@@ -82,7 +82,10 @@ class ScoutFeedParserCore(
     private val LOOSE_MEDIA_URL_RE = Regex("<(?:media:content|media:thumbnail|enclosure)\\b[^>]*\\burl=[\"']([^\"']+)[\"'][^>]*>", RegexOption.IGNORE_CASE)
     private val LOOSE_HREF_ALT_1 = Regex("<(?:atom:)?link\\b[^>]*rel=[\"']alternate[\"'][^>]*href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
     private val LOOSE_HREF_ALT_2 = Regex("<(?:atom:)?link\\b[^>]*href=[\"']([^\"']+)[\"'][^>]*rel=[\"']alternate[\"']", RegexOption.IGNORE_CASE)
-    private val LOOSE_HREF_ANY = Regex("<(?:atom:)?link\\b[^>]*href=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val LOOSE_LINK_TAG_RE = Regex("<(?:atom:)?link\\b((?:[^>\"']|\"[^\"]*\"|'[^']*')*)>", RegexOption.IGNORE_CASE)
+    private val LOOSE_LINK_REL_RE = Regex("\\brel=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val LOOSE_LINK_HREF_RE = Regex("\\bhref=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
+    private val NON_ARTICLE_REL_RE = Regex("\\b(?:self|enclosure|replies|hub|edit|via|payment|license|related|icon|logo|stylesheet)\\b", RegexOption.IGNORE_CASE)
     private val LOOSE_YT_RE = Regex("<yt:videoId\\b[^>]*>([\\w-]{6,20})</yt:videoId>", RegexOption.IGNORE_CASE)
 
     private val TZ_OFFSETS = mapOf(
@@ -411,7 +414,7 @@ class ScoutFeedParserCore(
             val credit = readElementTextSafe(parser, cancelled)
             if (credit.isNotEmpty()) credits.add(credit)
           }
-          local == "category" || qName == "dc:subject" -> {
+          local == "category" || qName == "atom:category" || local == "atom:category" || qName == "dc:subject" -> {
             val term = attr(parser, "term")
             val label = attr(parser, "label")
             val text = readElementTextSafe(parser, cancelled)
@@ -860,10 +863,22 @@ class ScoutFeedParserCore(
       val title = plain(decodeField(extractLooseTag(block, listOf("title", "atom:title", "dc:title", "media:title"))))
       if (title.isEmpty()) continue
 
+      var fallbackHref = ""
+      for (lm in LOOSE_LINK_TAG_RE.findAll(block)) {
+        val attrStr = lm.groupValues[1]
+        val rel = LOOSE_LINK_REL_RE.find(attrStr)?.groupValues?.getOrNull(1)?.lowercase(Locale.US) ?: ""
+        if (rel.isNotEmpty() && rel != "alternate" && NON_ARTICLE_REL_RE.containsMatchIn(rel)) {
+          continue
+        }
+        val linkHref = LOOSE_LINK_HREF_RE.find(attrStr)?.groupValues?.getOrNull(1)
+        if (!linkHref.isNullOrEmpty()) {
+          fallbackHref = linkHref
+          break
+        }
+      }
       val href = LOOSE_HREF_ALT_1.find(block)?.groupValues?.getOrNull(1)
         ?: LOOSE_HREF_ALT_2.find(block)?.groupValues?.getOrNull(1)
-        ?: LOOSE_HREF_ANY.find(block)?.groupValues?.getOrNull(1)
-        ?: ""
+        ?: fallbackHref
       val linkTag = decodeField(extractLooseTag(block, listOf("link", "feedburner:origLink", "origLink", "guid", "id")))
       val ytMatch = LOOSE_YT_RE.find(block)?.groupValues?.getOrNull(1) ?: ""
       val rawUrl = href.ifEmpty { linkTag }.ifEmpty { if (ytMatch.isNotEmpty()) "https://www.youtube.com/watch?v=$ytMatch" else "" }
@@ -876,7 +891,7 @@ class ScoutFeedParserCore(
       val body = plain(bodyHtml)
       val summary = plain(summaryHtml)
       val categoryTerms = extractLooseCategoryTerms(block)
-      val categories = (extractLooseTags(block, listOf("category", "dc:subject")) + categoryTerms)
+      val categories = (extractLooseTags(block, listOf("category", "atom:category", "dc:subject")) + categoryTerms)
         .joinToString(" ") { plain(decodeField(it)) }
 
       if (source.relevance && !YOUTUBE_RELEVANCE_RE.containsMatchIn("$title $summary $body $categories")) continue
@@ -923,7 +938,7 @@ class ScoutFeedParserCore(
   private fun extractLooseTag(block: String, tags: List<String>): String {
     for (tag in tags) {
       val escaped = Regex.escape(tag)
-      val re = Regex("<$escaped\\b[^>]*>([\\s\\S]*?)</$escaped\\s*>", RegexOption.IGNORE_CASE)
+      val re = Regex("<$escaped\\b(?:[^>\"'/]|\"[^\"]*\"|'[^']*'|/(?!>))*>([\\s\\S]*?)</$escaped\\s*>", RegexOption.IGNORE_CASE)
       val m = re.find(block)
       val v = m?.groupValues?.getOrNull(1)?.trim()
       if (!v.isNullOrEmpty()) return v
@@ -935,7 +950,7 @@ class ScoutFeedParserCore(
     val out = ArrayList<String>()
     for (tag in tags) {
       val escaped = Regex.escape(tag)
-      val re = Regex("<$escaped\\b[^>]*>([\\s\\S]*?)</$escaped\\s*>", RegexOption.IGNORE_CASE)
+      val re = Regex("<$escaped\\b(?:[^>\"'/]|\"[^\"]*\"|'[^']*'|/(?!>))*>([\\s\\S]*?)</$escaped\\s*>", RegexOption.IGNORE_CASE)
       for (m in re.findAll(block)) {
         val v = m.groupValues.getOrNull(1)?.trim()
         if (!v.isNullOrEmpty()) out.add(v)
@@ -993,7 +1008,7 @@ class ScoutFeedParserCore(
   ): String? {
     val preferred = links.firstOrNull { it.rel.isEmpty() || it.rel == "alternate" }
     val fallback = links.firstOrNull {
-      it.rel != "self" && it.rel != "enclosure" && it.rel != "replies" && it.rel != "hub"
+      it.rel.isEmpty() || !NON_ARTICLE_REL_RE.containsMatchIn(it.rel)
     }
     val ytWatch = if (ytVideoId.isNotEmpty() && YT_VIDEO_ID_RE.matches(ytVideoId.trim())) {
       "https://www.youtube.com/watch?v=${ytVideoId.trim()}"

@@ -13,15 +13,8 @@ import {
 } from './db';
 import { storySchema, type Story } from './feed';
 import { translatePartsOnline } from './online-translate';
-import {
-  protectGlossaryTerms,
-  restoreGlossaryTerms,
-  useResearch,
-} from './research-store';
-import {
-  createTranslationModeController,
-  type TranslationMode,
-} from './translation-mode';
+import { protectGlossaryTerms, restoreGlossaryTerms, useResearch } from './research-store';
+import { createTranslationModeController, type TranslationMode } from './translation-mode';
 import { translateFields } from './translation-text';
 import { recordTranslationError } from './perf-metrics';
 import type { Video } from './youtube';
@@ -60,7 +53,8 @@ export type ModelStatus =
   | 'Error'
   | 'Unavailable';
 
-const unavailable = 'On-device offline pack requires the installed Android app. Online mode is ready.';
+const unavailable =
+  'On-device offline pack requires the installed Android app. Online mode is ready.';
 const message = (error: unknown) =>
   error instanceof Error ? error.message : 'Translation could not finish.';
 
@@ -229,11 +223,17 @@ async function runTranslationWithGlossary(
   if (mode === 'offline') {
     if (!bridge) throw new Error(unavailable);
     const native = bridge;
-    const out = await translateFields(fields, wrap((parts) => native.translateParts(parts)));
+    const out = await translateFields(
+      fields,
+      wrap((parts) => native.translateParts(parts)),
+    );
     return { ...out, engine: 'offline' };
   }
   if (mode === 'online' || !bridge) {
-    const out = await translateFields(fields, wrap((parts) => translatePartsOnline(parts)));
+    const out = await translateFields(
+      fields,
+      wrap((parts) => translatePartsOnline(parts)),
+    );
     return { ...out, engine: 'online' };
   }
 
@@ -244,7 +244,10 @@ async function runTranslationWithGlossary(
   try {
     const ready = await native.isReady();
     if (ready) {
-      out = await translateFields(fields, wrap((parts) => native.translateParts(parts)));
+      out = await translateFields(
+        fields,
+        wrap((parts) => native.translateParts(parts)),
+      );
       usedOffline = true;
       useModel.setState({ status: 'Ready', problem: '' });
     }
@@ -253,7 +256,10 @@ async function runTranslationWithGlossary(
   }
 
   if (!out) {
-    out = await translateFields(fields, wrap((parts) => translatePartsOnline(parts)));
+    out = await translateFields(
+      fields,
+      wrap((parts) => translatePartsOnline(parts)),
+    );
   }
   return { ...out, engine: usedOffline ? 'offline' : 'online' };
 }
@@ -313,8 +319,9 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
 }
 
 export function translateStory(story: Story): Promise<Translated> {
+  const startGen = cacheGeneration;
   const initialContent = storyFingerprint(story);
-  const jobKey = `${story.id}\n${initialContent}`;
+  const jobKey = `${story.id}\n${initialContent}\n${startGen}`;
   const existing = inFlightStory.get(jobKey);
   if (existing) return existing;
 
@@ -328,14 +335,16 @@ export function translateStory(story: Story): Promise<Translated> {
       recordTranslationError();
       throw err;
     });
-    putInMemory('story', story.id, content, translation);
-    await writeCachedTranslation({
-      kind: 'story',
-      itemId: story.id,
-      fingerprint: content,
-      payloadJson: JSON.stringify(translation),
-      updatedAt: Date.now(),
-    }).catch(() => undefined);
+    if (startGen === cacheGeneration) {
+      putInMemory('story', story.id, content, translation);
+      await writeCachedTranslation({
+        kind: 'story',
+        itemId: story.id,
+        fingerprint: content,
+        payloadJson: JSON.stringify(translation),
+        updatedAt: Date.now(),
+      }).catch(() => undefined);
+    }
     return translation;
   }).finally(() => inFlightStory.delete(jobKey));
 
@@ -398,8 +407,9 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
 }
 
 export function translateVideo(video: Video): Promise<TranslatedVideo> {
+  const startGen = cacheGeneration;
   const initialContent = videoFingerprint(video);
-  const jobKey = `${video.id}\n${initialContent}`;
+  const jobKey = `${video.id}\n${initialContent}\n${startGen}`;
   const existing = inFlightVideo.get(jobKey);
   if (existing) return existing;
 
@@ -416,20 +426,25 @@ export function translateVideo(video: Video): Promise<TranslatedVideo> {
         body: '',
       },
       glossary,
-    );
+    ).catch((err) => {
+      recordTranslationError();
+      throw err;
+    });
     const translation: TranslatedVideo = {
       title: out.title,
       description: out.summary,
       engine: out.engine,
     };
-    putInMemory('video', video.id, content, translation);
-    await writeCachedTranslation({
-      kind: 'video',
-      itemId: video.id,
-      fingerprint: content,
-      payloadJson: JSON.stringify(translation),
-      updatedAt: Date.now(),
-    }).catch(() => undefined);
+    if (startGen === cacheGeneration) {
+      putInMemory('video', video.id, content, translation);
+      await writeCachedTranslation({
+        kind: 'video',
+        itemId: video.id,
+        fingerprint: content,
+        payloadJson: JSON.stringify(translation),
+        updatedAt: Date.now(),
+      }).catch(() => undefined);
+    }
     return translation;
   }).finally(() => inFlightVideo.delete(jobKey));
 
@@ -442,13 +457,15 @@ export function translateArticleText(
   title: string,
   paragraphs: string[],
 ): Promise<TranslatedArticle> {
+  const startGen = cacheGeneration;
   const body = paragraphs.join('\n\n');
   const initialContent = JSON.stringify([title, body, glossarySignature()]);
-  const jobKey = `${storyId}\n${initialContent}`;
+  const jobKey = `${storyId}\n${initialContent}\n${startGen}`;
   const existing = inFlightArticle.get(jobKey);
   if (existing) return existing;
 
   const job = queueOperation(async () => {
+    const gen = cacheGeneration;
     const glossary = useResearch.getState().glossary;
     const content = JSON.stringify([title, body, glossarySignatureFor(glossary)]);
     const mem = getFromMemory('article', storyId, content);
@@ -459,7 +476,7 @@ export function translateArticleText(
 
     try {
       const row = await readCachedTranslation('article', storyId);
-      if (row && row.fingerprint === content) {
+      if (gen === cacheGeneration && row && row.fingerprint === content) {
         const parsed = articleTranslationSchema.parse(JSON.parse(row.payloadJson));
         putInMemory('article', storyId, content, parsed);
         return parsed;
@@ -467,8 +484,9 @@ export function translateArticleText(
 
       // Lazy migration from legacy AsyncStorage key
       const legacyKey = `${LEGACY_ARTICLE_PREFIX}${storyId}`;
-      const raw = await AsyncStorage.getItem(legacyKey).catch(() => null);
-      if (raw) {
+      const raw =
+        gen === cacheGeneration ? await AsyncStorage.getItem(legacyKey).catch(() => null) : null;
+      if (gen === cacheGeneration && raw) {
         const parsed = z
           .object({
             content: z.string(),
@@ -477,7 +495,7 @@ export function translateArticleText(
             engine: z.enum(['offline', 'online']).optional(),
           })
           .parse(JSON.parse(raw));
-        if (parsed.content === content) {
+        if (parsed.content === content && gen === cacheGeneration) {
           const migrated: TranslatedArticle = {
             title: parsed.title,
             paragraphs: parsed.paragraphs,
@@ -486,18 +504,20 @@ export function translateArticleText(
           putInMemory('article', storyId, content, migrated);
           let persisted = false;
           try {
-            await writeCachedTranslation({
-              kind: 'article',
-              itemId: storyId,
-              fingerprint: content,
-              payloadJson: JSON.stringify(migrated),
-              updatedAt: Date.now(),
-            });
-            persisted = true;
+            if (gen === cacheGeneration) {
+              await writeCachedTranslation({
+                kind: 'article',
+                itemId: storyId,
+                fingerprint: content,
+                payloadJson: JSON.stringify(migrated),
+                updatedAt: Date.now(),
+              });
+              persisted = true;
+            }
           } catch {
             // Keep legacy key until durable migration succeeds.
           }
-          if (persisted) {
+          if (persisted && gen === cacheGeneration) {
             await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
           }
           return migrated;
@@ -507,7 +527,12 @@ export function translateArticleText(
       // Ignore corrupt cache
     }
 
-    const out = await runTranslationWithGlossary({ title, summary: '', body }, glossary);
+    const out = await runTranslationWithGlossary({ title, summary: '', body }, glossary).catch(
+      (err) => {
+        recordTranslationError();
+        throw err;
+      },
+    );
     const translatedParagraphs = out.body
       .split(/\n{2,}/)
       .map((p) => p.trim())
@@ -517,14 +542,16 @@ export function translateArticleText(
       paragraphs: translatedParagraphs.length ? translatedParagraphs : [out.body],
       engine: out.engine,
     };
-    putInMemory('article', storyId, content, result);
-    await writeCachedTranslation({
-      kind: 'article',
-      itemId: storyId,
-      fingerprint: content,
-      payloadJson: JSON.stringify(result),
-      updatedAt: Date.now(),
-    }).catch(() => undefined);
+    if (startGen === cacheGeneration) {
+      putInMemory('article', storyId, content, result);
+      await writeCachedTranslation({
+        kind: 'article',
+        itemId: storyId,
+        fingerprint: content,
+        payloadJson: JSON.stringify(result),
+        updatedAt: Date.now(),
+      }).catch(() => undefined);
+    }
     return result;
   }).finally(() => inFlightArticle.delete(jobKey));
 

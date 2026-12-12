@@ -223,7 +223,9 @@ void test('1.0.8 — structural regressions: ArticleReaderModal, YouTube Search,
     'Kotlin parser must use strict SimpleDateFormat parsing',
   );
   assert.ok(
-    kotlinParser.includes('extractLooseTags(block, listOf("category", "dc:subject"))'),
+    kotlinParser.includes(
+      'extractLooseTags(block, listOf("category", "atom:category", "dc:subject"))',
+    ),
     'Kotlin loose XML parser must check category tags for relevance',
   );
   assert.ok(
@@ -761,5 +763,71 @@ void test('1.0.8 — seventh-pass structural regressions: keyed recycling wrappe
   assert.ok(
     storyImg.includes('ensureResolvedPhotosHydrated();\n  }, []);'),
     'NewsStoryImage must trigger hydration inside useEffect instead of render',
+  );
+});
+
+void test('1.0.8 — eighth-pass final audit regressions: Kotlin loose link/self-closing/category parity, serialized getMetaValueStrict, translation generation fencing, and NewsDesk unmount guard', async () => {
+  const [kotlinParser, dbNative, translation, newsDesk] = await Promise.all([
+    readFile(
+      new URL(
+        '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserCore.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/translation.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/NewsDesk.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    kotlinParser.includes('NON_ARTICLE_REL_RE') &&
+      kotlinParser.includes('LOOSE_LINK_TAG_RE') &&
+      kotlinParser.includes('/(?!>)'),
+    'ScoutFeedParserCore must skip non-article link relations and avoid swallowing self-closing tags in loose XML mode',
+  );
+  assert.ok(
+    kotlinParser.includes('qName == "atom:category"'),
+    'ScoutFeedParserCore pull parser must include atom:category tags',
+  );
+
+  const metaStrictIdx = dbNative.indexOf('export async function getMetaValueStrict');
+  const metaBody = dbNative.slice(
+    metaStrictIdx,
+    dbNative.indexOf('export async function getMetaValue(', metaStrictIdx),
+  );
+  assert.ok(
+    metaStrictIdx >= 0 && metaBody.includes('enqueueLibraryWrite('),
+    'getMetaValueStrict must serialize through enqueueLibraryWrite',
+  );
+
+  const storyIdx = translation.indexOf('export function translateStory');
+  const videoIdx = translation.indexOf('export function translateVideo');
+  const articleIdx = translation.indexOf('export function translateArticleText');
+  const storyBody = translation.slice(storyIdx, videoIdx);
+  const videoBody = translation.slice(videoIdx, articleIdx);
+  const articleBody = translation.slice(articleIdx);
+  assert.ok(
+    storyBody.includes('const startGen = cacheGeneration;') &&
+      storyBody.includes('startGen === cacheGeneration'),
+    'translateStory must key jobs and fence cache writes by cacheGeneration',
+  );
+  assert.ok(
+    videoBody.includes('const startGen = cacheGeneration;') &&
+      videoBody.includes('startGen === cacheGeneration') &&
+      videoBody.includes('recordTranslationError()'),
+    'translateVideo must fence cache writes by cacheGeneration and record translation errors',
+  );
+  assert.ok(
+    articleBody.includes('const startGen = cacheGeneration;') &&
+      articleBody.includes('startGen === cacheGeneration') &&
+      articleBody.includes('recordTranslationError()'),
+    'translateArticleText must fence cache reads/writes by cacheGeneration and record translation errors',
+  );
+
+  assert.ok(
+    newsDesk.includes('mountedRef.current') &&
+      newsDesk.includes('addSourceCtrlRef.current?.abort()'),
+    'NewsDesk must abort pending custom source probes and guard state updates on unmount',
   );
 });
