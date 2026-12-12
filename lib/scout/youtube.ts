@@ -183,9 +183,13 @@ export async function testKey(
   key: string,
   signal?: AbortSignal,
   onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
+  beforeApiRequest?: (kind: 'direct') => boolean,
 ) {
   if (signal?.aborted) {
     throw new Error('Aborted');
+  }
+  if (beforeApiRequest?.('direct') === false) {
+    throw new YouTubeQuotaLimitError('The daily YouTube API quota has been reached. Wait for the Pacific-time quota reset before testing the key.');
   }
   let charged = false;
   const chargeOnce = (units: number, buckets: QuotaBucketDelta) => {
