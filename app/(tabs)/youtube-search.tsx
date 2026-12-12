@@ -25,6 +25,7 @@ import {
   DAILY_YOUTUBE_SEARCH_LIMIT,
   isSameSavedSearch,
   todayKey,
+  quotaUsageToday,
   useResearch,
 } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
@@ -33,6 +34,7 @@ import {
   defaultOptions,
   invalidKey,
   searchVideos,
+  extractYouTubeVideoId,
   type Options,
   type Video,
 } from '@/lib/scout/youtube';
@@ -181,13 +183,11 @@ export default function YouTubeSearchScreen() {
     [savedSearches, query, options],
   );
 
-  const isQuotaToday = quota.date === todayKey();
-  const todayGeneralUnits = isQuotaToday ? quota.used : 0;
-  const todaySearchCalls = isQuotaToday
-    ? (quota.searchCalls ?? quota.buckets?.searchRequests ?? 0)
-    : 0;
-  const uncertainSearchToday = isQuotaToday ? (quota.buckets?.uncertainSearchCalls ?? 0) : 0;
-  const uncertainGeneralToday = isQuotaToday ? (quota.buckets?.uncertainGeneralRequests ?? 0) : 0;
+  const quotaUsage = quotaUsageToday(quota);
+  const todayGeneralUnits = quotaUsage.knownGeneralUnits;
+  const todaySearchCalls = quotaUsage.knownSearchCalls;
+  const uncertainSearchToday = quotaUsage.uncertainSearchCalls;
+  const uncertainGeneralToday = quotaUsage.uncertainGeneralRequests;
 
   const runSearch = useCallback(
     async (
@@ -289,8 +289,15 @@ export default function YouTubeSearchScreen() {
               (buckets.keyTests ?? 0) > 0 ||
               (buckets.paginationRequests ?? 0) > 0 ||
               (buckets.uncertainRequests ?? 0) > 0 ||
-              (buckets.uncertainSearchCalls ?? 0) > 0;
+              (buckets.uncertainSearchCalls ?? 0) > 0 ||
+              (buckets.uncertainGeneralRequests ?? 0) > 0;
             if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
+          },
+          (kind) => {
+            const usage = quotaUsageToday(useResearch.getState().quota);
+            if (kind === 'search') return usage.searchCalls < DAILY_YOUTUBE_SEARCH_LIMIT;
+            if (kind === 'direct') return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
+            return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
           },
         );
 
