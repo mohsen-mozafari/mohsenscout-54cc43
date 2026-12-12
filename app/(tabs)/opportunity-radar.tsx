@@ -146,7 +146,7 @@ export default function OpportunityRadarScreen() {
         <View style={styles.detailRow}>
           <Text style={styles.detailText}>{item.relativeToMedian !== null ? item.relativeToMedian.toFixed(1) + '× topic median' : 'No comparison baseline'}</Text>
           <Text style={styles.detailText}>{item.engagementRatePct !== null ? item.engagementRatePct.toFixed(2) + '% engagement' : 'Engagement unavailable'}</Text>
-          <Text style={styles.detailText}>{formatTitleFormat(item.titleFormat)}</Text>
+          <Text style={styles.detailText}>{item.format} · {formatTitleFormat(item.titleFormat)}</Text>
         </View>
       </View>
     );

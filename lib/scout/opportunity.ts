@@ -64,10 +64,6 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     const likes = isFutureDated ? null : readCount(video, 'likes');
     const comments = isFutureDated ? null : readCount(video, 'comments');
     const velocity = computeViewVelocity(video, now);
-    const engagementRatePct =
-      views !== null && views > 0 && likes !== null && comments !== null
-        ? ((likes + comments) / views) * 100
-        : null;
     return {
       video, views, likes, comments,
       viewsPerDay: velocity?.perDay ?? null,
