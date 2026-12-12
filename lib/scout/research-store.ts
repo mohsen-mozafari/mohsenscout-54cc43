@@ -20,7 +20,6 @@ import {
   isSameSavedSearch,
   savedSearchKey,
   todayKey,
-  quotaUsageToday,
   type GlossaryEntry,
   type ItemAnnotation,
   type LastSearchSession,
