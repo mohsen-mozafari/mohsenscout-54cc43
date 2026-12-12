@@ -24,6 +24,7 @@ import {
   mapVideos,
   searchVideos,
   testKey,
+  type QuotaBucketDelta,
 } from '../lib/scout/youtube';
 import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
 import {
