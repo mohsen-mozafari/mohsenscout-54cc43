@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { readFile } from 'node:fs/promises';
 import { quotaUsageToday } from '../lib/scout/research-utils';
 import { test } from 'node:test';
 import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
@@ -118,6 +119,28 @@ void test('quotaUsageToday sanitizes invalid and negative persisted counters', (
   }, Date.parse('2026-12-13T18:00:00Z'));
   assert.equal(usage.generalUnits, 0);
   assert.equal(usage.searchCalls, 0);
+});
+
+void test('Opportunity Radar keeps the same working bilingual video card as YouTube Search', async () => {
+  const [radar, search, card] = await Promise.all([
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  // Both screens must render the shared video card; Radar must not use a reduced duplicate card.
+  assert.match(radar, /import \{ VideoCard \} from ['"]@\/components\/scout\/VideoCard['"]/);
+  assert.match(radar, /<VideoCard video=\{item\.video\}/);
+  assert.match(search, /import \{ VideoCard \} from ['"]@\/components\/scout\/VideoCard['"]/);
+  assert.match(search, /<VideoCard\s+video=\{item\}/);
+
+  // The shared card owns the same translation action and renders both translated fields.
+  assert.match(card, /import \{ translateVideo, type TranslatedVideo \} from ['"]@\/lib\/scout\/translation['"]/);
+  assert.match(card, /const handleToggleBilingual = useCallback\(async \(\) =>/);
+  assert.match(card, /const next = await translateVideo\(video\)/);
+  assert.match(card, /title=\{bilingual \? 'EN \+ FA' : 'Bilingual'\}/);
+  assert.match(card, /\{translation\.title\}/);
+  assert.match(card, /\{translation\.description\}/);
 });
 
 void test('Google and YouTube feed requests retain consent-bypass headers without a global URL', async () => {
