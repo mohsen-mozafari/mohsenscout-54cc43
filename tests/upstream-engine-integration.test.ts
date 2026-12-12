@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
 import { TimeoutError } from '../lib/scout/network';
+import { extractYouTubeVideoId } from '../lib/scout/youtube';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { fetchChannelMeta } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
@@ -51,6 +52,20 @@ function makeDataset(): ChannelDataset {
     generatedAt: now.toISOString(),
   };
 }
+
+void test('YouTube video ID extraction works without a global URL constructor', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
+  try {
+    Object.defineProperty(globalThis, 'URL', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    assert.equal(extractYouTubeVideoId('https://youtu.be/video000001'), 'video000001');
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'URL', descriptor);
+  }
+});
 
 void test('TubeScope channel summary does not require Array.prototype.toReversed (Hermes compatibility)', () => {
   const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toReversed');
