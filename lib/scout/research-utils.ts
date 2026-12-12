@@ -201,6 +201,47 @@ export function todayKey(now = Date.now()): string {
   return pacificDateKey(now).key;
 }
 
+export interface QuotaUsageToday {
+  knownGeneralUnits: number;
+  knownSearchCalls: number;
+  uncertainGeneralRequests: number;
+  uncertainSearchCalls: number;
+  generalUnits: number;
+  searchCalls: number;
+}
+
+function safeQuotaCount(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value))
+    : 0;
+}
+
+/** Conservative quota usage for the current Pacific calendar day, including uncertain requests. */
+export function quotaUsageToday(quota: QuotaTracker, now = Date.now()): QuotaUsageToday {
+  if (quota.date !== todayKey(now)) {
+    return {
+      knownGeneralUnits: 0,
+      knownSearchCalls: 0,
+      uncertainGeneralRequests: 0,
+      uncertainSearchCalls: 0,
+      generalUnits: 0,
+      searchCalls: 0,
+    };
+  }
+  const knownGeneralUnits = safeQuotaCount(quota.used);
+  const knownSearchCalls = safeQuotaCount(quota.searchCalls ?? quota.buckets?.searchRequests);
+  const uncertainGeneralRequests = safeQuotaCount(quota.buckets?.uncertainGeneralRequests);
+  const uncertainSearchCalls = safeQuotaCount(quota.buckets?.uncertainSearchCalls);
+  return {
+    knownGeneralUnits,
+    knownSearchCalls,
+    uncertainGeneralRequests,
+    uncertainSearchCalls,
+    generalUnits: knownGeneralUnits + uncertainGeneralRequests,
+    searchCalls: knownSearchCalls + uncertainSearchCalls,
+  };
+}
+
 export function normalizeCustomFeedInput(raw: string): {
   feed: string;
   site: string;
