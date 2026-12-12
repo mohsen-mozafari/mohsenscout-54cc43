@@ -60,6 +60,6 @@ export function computeChannelSummary(rows: VideoRow[]): ChannelSummary {
     bestDayOfWeek: bestDayIdx >= 0 ? DAYS[bestDayIdx] ?? null : null,
     bestHourUTC: bestHourIdx >= 0 ? bestHourIdx : null,
     topPerformers: sortedByViews.slice(0, 5),
-    bottomPerformers: sortedByViews.slice(-5).toReversed(),
+    bottomPerformers: sortedByViews.slice(-5).reverse(),
   };
 }

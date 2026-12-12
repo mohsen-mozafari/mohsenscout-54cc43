@@ -3,6 +3,7 @@ import { collectChannelDataset } from './vendor/tubescope/lib/collect';
 import type { ProgressCb } from './vendor/tubescope/lib/collect';
 import type { FetchJson } from './vendor/tubescope/lib/youtube-api';
 import { request } from './network';
+import { URL } from './urls';
 import {
   consistencyCV,
   distributionBuckets,
