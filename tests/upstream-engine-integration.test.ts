@@ -66,7 +66,7 @@ void test('TubeScope source insight modules calculate schedule, tags, title word
   const rows = makeDataset().videos;
   const grid = bestTimeHeatmap(rows);
   assert.equal(grid.length, 7);
-  assert.equal(grid[0]!.length, 24);
+  assert.equal(grid[0].length, 24);
   assert.equal(topTags(rows)[0]?.tag, 'NASA');
   assert.equal(winningTitleWords(rows, 3, 10)[0]?.word, 'black');
   assert.equal(velocityLeaders(rows, 1)[0]?.viewCount, 10000);

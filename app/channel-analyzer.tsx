@@ -269,7 +269,7 @@ export default function ChannelAnalyzerScreen() {
               <Section title="Related title structures">
                 {analysis.relatedTitlePairs.length === 0
                   ? <Text style={styles.bodyText}>No strong title-similarity pairs among the top 20 results.</Text>
-                  : analysis.relatedTitlePairs.slice(0, 5).map((pair, index) => (
+                  : analysis.relatedTitlePairs.slice(0, 5).map((pair) => (
                     <View key={pair.firstTitle + '::' + pair.secondTitle} style={styles.pairCard}>
                       <Text style={styles.pairText}>{pair.firstTitle}</Text>
                       <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% token overlap</Text>
