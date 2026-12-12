@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { buildChannelAnalysis, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
+import { fetchChannelMeta } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
 import { bestTimeHeatmap, topTags, velocityLeaders, winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
 import { consistencyCV, distributionBuckets, durationSplit, uploadsPerMonth, viewsSkew } from '../lib/scout/vendor/tubescope/lib/report-metrics';
@@ -181,4 +182,43 @@ void test('Channel collection reports empty or malformed public channel response
     loadChannelAnalysis('UC1234567890123456789012', 'test-api-key', fetchJson),
     /public channel details|No public uploads/,
   );
+});
+
+
+void test('Channel reporting excludes unavailable view counts from winning title words and marks undefined ratios unavailable', () => {
+  const dataset = makeDataset();
+  const unavailableRows = dataset.videos.map((row, index) => ({
+    ...row,
+    title: 'HiddenOnlyToken' + index + ' private metrics unavailable',
+    viewCount: 0,
+    likeCount: 0,
+    commentCount: 0,
+    viewsAvailable: false,
+    likesAvailable: false,
+    commentsAvailable: false,
+    viewsPerDay: 0,
+    outlierScore: 0,
+  }));
+  const summary = computeChannelSummary(unavailableRows);
+  const analysis = buildChannelAnalysis({ ...dataset, videos: unavailableRows, summary });
+
+  assert.deepEqual(analysis.winningTitleWords, []);
+  assert.equal(analysis.viewsSkew, null);
+  assert.equal(analysis.consistencyCV, null);
+});
+
+void test('TubeScope channel metadata distinguishes hidden subscriber counts from an actual zero', async () => {
+  const channelId = 'UC1234567890123456789012';
+  const channel = await fetchChannelMeta(async () => ({
+    items: [{
+      id: channelId,
+      snippet: { title: 'Hidden Subscriber Channel' },
+      statistics: { videoCount: '12', viewCount: '3456' },
+      contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
+    }],
+  }), 'test-api-key', channelId);
+
+  assert.equal(channel.subscriberCount, 0);
+  assert.equal(channel.subscriberCountAvailable, false);
+  assert.equal(channel.videoCountAvailable, true);
 });
