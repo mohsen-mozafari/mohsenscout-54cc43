@@ -5,6 +5,7 @@
  * Copyright (c) 2026 Theo Graeser. See LICENSE.open-outlier.
  */
 export type ScoreBand = 'warm' | 'hot' | 'fire';
+export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
 
 export function parseDurationToSeconds(duration: string | null | undefined): number {
   if (!duration) return 0;
