@@ -2,6 +2,7 @@ import type { Video } from './youtube';
 import { computeViewVelocity } from './research-utils';
 import { computeMomentumScore, getScoreBand, titleFormat, summarizePatterns, type ScoreBand, type TitleFormat } from './vendor/openoutlier-core';
 import { bestTimeHeatmap, consistencyCV, distributionBuckets, durationSplit, uploadsPerMonth, viewsSkew, winningTitleWords, type ResearchRow } from './vendor/tubescope-analysis';
+import { engagementPct, videoFormat } from './vendor/youtube-scout-metrics';
 
 export type OpportunityCandidate = {
   video: Video;
@@ -14,6 +15,7 @@ export type OpportunityCandidate = {
   momentumScore: number | null;
   band: ScoreBand | null;
   titleFormat: TitleFormat;
+  format: 'Live' | 'Short' | 'Video';
 };
 export type OpportunityAnalysis = {
   candidates: OpportunityCandidate[];
@@ -69,8 +71,10 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     return {
       video, views, likes, comments,
       viewsPerDay: velocity?.perDay ?? null,
-      engagementRatePct,
+      engagementRatePct: views !== null && views > 0 && likes !== null && comments !== null
+        ? engagementPct(views, likes, comments) : null,
       titleFormat: titleFormat(video.title),
+      format: videoFormat(parseVideoDuration(video.duration), video.liveStatus === 'live'),
     };
   });
   // This is the current topic-search sample median, not a channel baseline.
