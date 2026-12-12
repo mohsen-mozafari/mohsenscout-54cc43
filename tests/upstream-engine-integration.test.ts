@@ -121,6 +121,22 @@ void test('quotaUsageToday sanitizes invalid and negative persisted counters', (
   assert.equal(usage.searchCalls, 0);
 });
 
+void test('Opportunity Radar keeps primary search available when only the general API budget is exhausted', async () => {
+  const radar = await readFile(
+    new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url),
+    'utf8',
+  );
+
+  // Search and detail endpoints use separate budgets. Only the search-call budget
+  // may block the initial text search; the shared API guard can skip details later.
+  assert.match(radar, /if \(currentUsage\.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT\)/);
+  assert.match(radar, /return usage\.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;/);
+  assert.doesNotMatch(
+    radar,
+    /if \(currentUsage\.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT\)/,
+  );
+});
+
 void test('Opportunity Radar keeps the same working bilingual video card as YouTube Search', async () => {
   const [radar, search, card] = await Promise.all([
     readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
