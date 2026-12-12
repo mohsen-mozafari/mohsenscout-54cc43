@@ -836,7 +836,7 @@ void test('All built-in Space and YouTube sources have valid unique URLs', () =>
   }
 });
 
-void test('Space news manifest uses the current Sky & Telescope endpoints and excludes retired SpaceRef feeds', () => {
+void test('Space news manifest uses current Sky & Telescope endpoints and retains SpaceRef as a non-fetching legacy source', () => {
   const sky = sources.space.find((source) => source.name === 'Sky & Telescope');
   assert.ok(sky, 'Sky & Telescope remains an active space-news source');
   assert.equal(sky.site, 'https://www.skyandtelescope.com/astronomy-news/');
@@ -844,11 +844,11 @@ void test('Space news manifest uses the current Sky & Telescope endpoints and ex
   assert.deepEqual(sky.fallbackFeeds, [
     'https://www.skyandtelescope.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
   ]);
-  assert.equal(
-    sources.space.some((source) => source.name === 'SpaceRef'),
-    false,
-    'SpaceRef no longer provides a space-news feed at its current domain',
-  );
+
+  const spaceRef = sources.space.find((source) => source.name === 'SpaceRef');
+  assert.ok(spaceRef, 'The legacy source identity must remain for cached project/story references');
+  assert.equal(spaceRef.feed, undefined, 'The retired feed must not be fetched');
+  assert.equal(spaceRef.fallbackFeeds, undefined, 'The retired fallback must not be fetched');
 });
 
 void test('parseFeed parses official YouTube blog RSS with unescaped img tags and YouTube Atom yt:videoId', () => {

@@ -197,6 +197,12 @@ export const sources: Record<Desk, Source[]> = {
       official: false,
     },
     {
+      name: 'SpaceRef',
+      site: 'https://spaceref.com/',
+      // The former space-news feed has been retired. Keep this identity so existing cached stories and project references remain readable.
+      official: false,
+    },
+    {
       name: 'Everyday Astronaut',
       site: 'https://everydayastronaut.com/',
       feed: 'https://everydayastronaut.com/feed/',
