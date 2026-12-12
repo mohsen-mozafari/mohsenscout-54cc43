@@ -25,6 +25,7 @@ void test('TubeScope distribution, cadence, duration split and heatmap preserve 
   const heat = bestTimeHeatmap([row(), row({ viewCount: 300 })]);
   assert.equal(heat.length, 7);
   assert.equal(heat[4][5], 200);
+  assert.doesNotThrow(() => bestTimeHeatmap([row({ publishedAt: 'invalid-date' })]));
 });
 void test('TubeScope winning title words are deterministic and markup-safe', () => {
   const words = winningTitleWords([
