@@ -38,8 +38,8 @@ export function computeChannelSummary(rows: VideoRow[]): ChannelSummary {
     avgUploadGapDays = sum / (times.length - 1) / 86_400_000;
   }
 
-  const dayViews = new Array(7).fill(0);
-  const hourViews = new Array(24).fill(0);
+  const dayViews = Array.from({ length: 7 }, () => 0);
+  const hourViews = Array.from({ length: 24 }, () => 0);
   for (const r of rows) {
     const d = new Date(r.publishedAt);
     dayViews[d.getUTCDay()] += r.viewCount;

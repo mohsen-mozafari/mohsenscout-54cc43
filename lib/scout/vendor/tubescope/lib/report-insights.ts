@@ -1,8 +1,8 @@
 import type { VideoRow } from '../types';
 
 export function bestTimeHeatmap(rows: VideoRow[]): number[][] {
-  const sum: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
-  const cnt: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const sum: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+  const cnt: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
   for (const r of rows) {
     const d = new Date(r.publishedAt);
     const day = d.getUTCDay();

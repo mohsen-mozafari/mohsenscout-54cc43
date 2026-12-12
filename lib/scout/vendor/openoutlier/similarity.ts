@@ -18,7 +18,9 @@ export function similarityScore(left: string, right: string): number {
   return overlap / new Set([...leftTokens, ...rightTokens]).size;
 }
 
-export function titleFormat(title: string): string {
+export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
+
+export function titleFormat(title: string): TitleFormat {
   if (/^\d+/.test(title)) {
     return "number-led";
   }

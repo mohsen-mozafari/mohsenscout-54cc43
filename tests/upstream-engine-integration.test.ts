@@ -54,7 +54,7 @@ void test('TubeScope source modules compute channel and per-video metrics', () =
   const dataset = makeDataset();
   assert.equal(dataset.summary.medianViews, 1000);
   assert.equal(dataset.summary.totalViews, 11100);
-  assert.ok(dataset.videos[2]!.viewsPerDay > dataset.videos[0]!.viewsPerDay);
+  assert.ok(dataset.videos[2].viewsPerDay > dataset.videos[0].viewsPerDay);
   assert.ok(viewsSkew(dataset.videos) > 1);
   assert.ok(consistencyCV(dataset.videos) > 0);
   assert.ok(uploadsPerMonth(dataset.videos) > 0);
@@ -92,7 +92,7 @@ void test('Channel Analyzer composes TubeScope reporting with subscriber-aware O
 void test('Channel resolution supports channel IDs and @handles', async () => {
   const channelId = 'UC1234567890123456789012';
   assert.equal(await resolveChannelId(channelId, 'test-key', async () => ({})), channelId);
-  const resolved = await resolveChannelId('@NASA', 'test-key', async (url) => {
+  const resolved = await resolveChannelId('@NASA', 'test-key', async (url: string) => {
     assert.ok(url.includes('forHandle=NASA'));
     return { items: [{ id: channelId }] };
   });

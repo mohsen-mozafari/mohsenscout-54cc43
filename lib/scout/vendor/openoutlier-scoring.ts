@@ -7,4 +7,4 @@ export { parseDurationToSeconds, getContentType, getScoreBand, computeChannelSiz
 export { similarityScore, titleFormat } from './openoutlier/similarity';
 export { tokenizeTitle, summarizePatterns } from './openoutlier/ai';
 export type { ScoreBand, DiscoverVideo, SavedOutlierInput } from './openoutlier/types';
-export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
+export type { TitleFormat } from './openoutlier/similarity';

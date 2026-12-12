@@ -68,16 +68,17 @@ export function durationSplit(rows: VideoRow[], thresholdSeconds = 60): Duration
   };
 }
 
+const clearThumbnail = (v: VideoRow): VideoRow => ({ ...v, thumbnail: '' });
+
 export function stripThumbnails(dataset: ChannelDataset): ChannelDataset {
-  const clear = (v: VideoRow): VideoRow => ({ ...v, thumbnail: '' });
   return {
     ...dataset,
     channel: { ...dataset.channel, thumbnail: '' },
-    videos: dataset.videos.map(clear),
+    videos: dataset.videos.map(clearThumbnail),
     summary: {
       ...dataset.summary,
-      topPerformers: dataset.summary.topPerformers.map(clear),
-      bottomPerformers: dataset.summary.bottomPerformers.map(clear),
+      topPerformers: dataset.summary.topPerformers.map(clearThumbnail),
+      bottomPerformers: dataset.summary.bottomPerformers.map(clearThumbnail),
     },
   };
 }

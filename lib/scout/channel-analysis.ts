@@ -1,6 +1,7 @@
 import type { ChannelDataset, VideoRow } from './vendor/tubescope/types';
 import { collectChannelDataset } from './vendor/tubescope/lib/collect';
-import type { FetchJson, ProgressCb } from './vendor/tubescope/lib/collect';
+import type { ProgressCb } from './vendor/tubescope/lib/collect';
+import type { FetchJson } from './vendor/tubescope/lib/youtube-api';
 import {
   consistencyCV,
   distributionBuckets,
@@ -111,7 +112,7 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
       momentumScore,
       band: getScoreBand(momentumScore),
       contentType: getContentType(row.durationSeconds),
-      titleFormat: titleFormat(row.title) as TitleFormat,
+      titleFormat: titleFormat(row.title),
     };
   });
   candidates.sort((a, b) => b.momentumScore - a.momentumScore || b.row.viewsPerDay - a.row.viewsPerDay);

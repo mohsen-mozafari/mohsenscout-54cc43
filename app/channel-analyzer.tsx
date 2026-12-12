@@ -69,7 +69,6 @@ function errorMessage(error: unknown): string {
 }
 
 export default function ChannelAnalyzerScreen() {
-  const configured = useConnection((state) => state.configured);
   const initializeConnection = useConnection((state) => state.initialize);
   const markConnection = useConnection((state) => state.mark);
   const savedVideos = useResearch((state) => state.savedVideos);
@@ -202,8 +201,10 @@ export default function ChannelAnalyzerScreen() {
               style={styles.input}
             />
             <PressableFeedback
-              onPress={() => void runAnalysis()}
-              disabled={!input.trim() || loading}
+              onPress={() => {
+                if (!input.trim() || loading) return;
+                void runAnalysis();
+              }}
               accessibilityRole="button"
               style={[styles.scanButton, (!input.trim() || loading) && styles.disabled]}
             >
@@ -269,7 +270,7 @@ export default function ChannelAnalyzerScreen() {
                 {analysis.relatedTitlePairs.length === 0
                   ? <Text style={styles.bodyText}>No strong title-similarity pairs among the top 20 results.</Text>
                   : analysis.relatedTitlePairs.slice(0, 5).map((pair, index) => (
-                    <View key={String(index)} style={styles.pairCard}>
+                    <View key={pair.firstTitle + '::' + pair.secondTitle} style={styles.pairCard}>
                       <Text style={styles.pairText}>{pair.firstTitle}</Text>
                       <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% token overlap</Text>
                       <Text style={styles.pairText}>{pair.secondTitle}</Text>
