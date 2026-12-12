@@ -32,7 +32,7 @@ The Android app includes the custom native module in `modules/scout-translation`
 
 Enable **YouTube Data API v3** in Google Cloud and create a key restricted to that API. Enter it in **Library → API Connections**, then select **Test connection**. Android stores the key with SecureStore. YouTube requests send it in the `X-Goog-Api-Key` HTTPS header; it is not embedded in request URLs. The browser preview keeps the key in session memory only. A client-held key is not a backend secret: restrict the key to the required API and rotate it if exposed. News and saved research work without a key.
 
-The app tracks YouTube read quota and search-call usage separately. Channel analysis uses public channel, upload-playlist, and video-list endpoints and is limited to the latest 200 uploads per scan.
+The app tracks YouTube read quota and search-call usage as separate daily budgets. Under the quota model introduced by YouTube on June 1, 2026, `search.list` uses a separate 100-call daily budget, while `videos.list`, `channels.list`, and `playlistItems.list` consume the general 10,000-unit daily budget at one unit per read request. The app conservatively includes requests whose outcome is uncertain after a timeout, blocks requests that would exceed a known local budget, and can still show primary YouTube search results without optional detail enrichment when only the general budget is exhausted. Quota day rolls over at midnight Pacific Time. Channel analysis uses public channel, upload-playlist, and video-list endpoints and is limited to the latest 200 uploads per scan. Check the current Google Cloud quota page before relying on these default limits.
 
 ## Offline Persian translation
 
