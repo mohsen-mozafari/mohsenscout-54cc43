@@ -225,8 +225,8 @@ void test('Channel reporting excludes unavailable view counts from winning title
 
   const missingDurationAnalysis = buildChannelAnalysis({
     ...dataset,
-    videos: [{ ...dataset.videos[0]!, durationSeconds: 0 }],
-    summary: computeChannelSummary([{ ...dataset.videos[0]!, durationSeconds: 0 }]),
+    videos: [{ ...dataset.videos[0], durationSeconds: 0 }],
+    summary: computeChannelSummary([{ ...dataset.videos[0], durationSeconds: 0 }]),
   });
   assert.equal(missingDurationAnalysis.candidates[0]?.contentType, 'unknown');
 });
