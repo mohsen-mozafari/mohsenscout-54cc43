@@ -66,6 +66,8 @@ import {
   formatProjectMarkdown,
   formatVideoBrief,
   PRODUCTION_TAGS,
+  DAILY_YOUTUBE_QUOTA_LIMIT,
+  quotaUsageToday,
   todayKey,
   useResearch,
   type ProductionTag,
@@ -455,9 +457,12 @@ export default function Library() {
           return;
         }
         try {
-          await testKey(current, undefined, (units, buckets) => {
-            recordQuotaUsage(units, buckets);
-          });
+          await testKey(
+            current,
+            undefined,
+            (units, buckets) => recordQuotaUsage(units, buckets),
+            () => quotaUsageToday(useResearch.getState().quota).generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT,
+          );
           mark('Connected');
         } catch (e) {
           if (invalidKey(e)) mark('Invalid');
