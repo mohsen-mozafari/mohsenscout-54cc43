@@ -6,6 +6,7 @@ import {
   type WebViewNavigation,
 } from 'react-native-webview';
 import { isAllowedYouTubeEmbedMessageUrl } from '@/lib/scout/youtube-auth';
+import { URL } from '@/lib/scout/urls';
 
 export type VideoFitMode = 'contain' | 'cover';
 

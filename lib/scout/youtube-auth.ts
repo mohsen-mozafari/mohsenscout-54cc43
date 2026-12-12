@@ -1,3 +1,5 @@
+import { URL } from './urls';
+
 /**
  * Tri-state YouTube WebView authentication probe & strict message validation.
  *

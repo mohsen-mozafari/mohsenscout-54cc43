@@ -2,7 +2,7 @@ import { decodeHTML } from 'entities';
 import { z } from 'zod';
 import { HttpError, request, TimeoutError } from './network';
 import { DAY, httpUrl } from './feed';
-import { URLSearchParams } from './urls';
+import { URL, URLSearchParams } from './urls';
 
 class UnexpectedApiResponse extends Error {}
 
