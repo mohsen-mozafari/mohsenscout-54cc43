@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
 import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
-import { TimeoutError } from '../lib/scout/network';
+import { TimeoutError, feedText } from '../lib/scout/network';
 import { extractYouTubeVideoId } from '../lib/scout/youtube';
 import { isAllowedYouTubeAuthUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
@@ -53,6 +53,31 @@ function makeDataset(): ChannelDataset {
     generatedAt: now.toISOString(),
   };
 }
+
+void test('Google and YouTube feed requests retain consent-bypass headers without a global URL', async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
+  const originalFetch = globalThis.fetch;
+  let receivedCookie: string | null = null;
+  globalThis.fetch = async (_input: RequestInfo | URL, init?: RequestInit) => {
+    receivedCookie = new Headers(init?.headers).get('Cookie');
+    return new Response('<rss version="2.0"><channel><title>Test</title></channel></rss>', {
+      status: 200,
+      headers: { 'content-type': 'application/rss+xml' },
+    });
+  };
+  try {
+    Object.defineProperty(globalThis, 'URL', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    await feedText('https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012', undefined, { retries: 0 });
+    assert.equal(receivedCookie, 'SOCS=CAI');
+  } finally {
+    if (descriptor) Object.defineProperty(globalThis, 'URL', descriptor);
+    globalThis.fetch = originalFetch;
+  }
+});
 
 void test('YouTube video ID extraction works without a global URL constructor', () => {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
