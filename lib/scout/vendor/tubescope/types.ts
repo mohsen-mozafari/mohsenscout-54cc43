@@ -6,6 +6,9 @@ export interface ChannelMeta {
   subscriberCount: number;
   totalViewCount: number;
   videoCount: number;
+  subscriberCountAvailable?: boolean;
+  totalViewCountAvailable?: boolean;
+  videoCountAvailable?: boolean;
   uploadsPlaylistId: string;
   thumbnail: string;
   country?: string;

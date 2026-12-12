@@ -9,11 +9,12 @@ import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import { DAILY_YOUTUBE_QUOTA_LIMIT, todayKey, useResearch } from '@/lib/scout/research-store';
 import {
+  createChannelFetchJson,
   loadChannelAnalysis,
   type ChannelAnalysis,
   type RankedChannelVideo,
 } from '@/lib/scout/channel-analysis';
-import type { FetchJson } from '@/lib/scout/vendor/tubescope/lib/youtube-api';
+import { TimeoutError } from '@/lib/scout/network';
 import type { Video } from '@/lib/scout/youtube';
 import { ink } from '@/lib/scout/theme';
 
@@ -55,6 +56,9 @@ function toScoutVideo(row: RankedChannelVideo['row'], channelName: string): Vide
 }
 
 function errorMessage(error: unknown): string {
+  if (error instanceof TimeoutError) {
+    return 'YouTube took too long to respond. Check your connection and try again.';
+  }
   const message = error instanceof Error ? error.message : String(error);
   if (/quotaExceeded|quota.*exhaust|dailyLimit/i.test(message)) {
     return 'YouTube API quota is exhausted. Try again after it resets.';
@@ -127,22 +131,17 @@ export default function ChannelAnalyzerScreen() {
         return;
       }
       if (keyRevision !== useConnection.getState().revision) return;
-      const fetchJson: FetchJson = async (url, signal) => {
-        if (signal?.aborted) throw new Error('Aborted');
-        const latest = useResearch.getState().quota;
-        const used = latest.date === todayKey() ? latest.used : 0;
-        if (used >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-          throw new Error('YouTube API quota is exhausted.');
-        }
-        const response = await fetch(url, { signal });
-        const payload = await response.json().catch(() => ({}));
-        recordQuotaUsage(1, { detailRequests: 1 });
-        if (!response.ok) {
-          const message = payload?.error?.message ?? 'YouTube API request failed (HTTP ' + response.status + ').';
-          throw new Error(message);
-        }
-        return payload;
-      };
+      const fetchJson = createChannelFetchJson(
+        (units, buckets) => recordQuotaUsage(units, buckets),
+        15_000,
+        () => {
+          const latest = useResearch.getState().quota;
+          const used = latest.date === todayKey() ? latest.used : 0;
+          if (used >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+            throw new Error('YouTube API quota is exhausted.');
+          }
+        },
+      );
       const result = await loadChannelAnalysis(
         cleanInput,
         apiKey,
@@ -228,7 +227,7 @@ export default function ChannelAnalyzerScreen() {
               <View style={styles.channelCard}>
                 <Text style={styles.channelName}>{channel.title}</Text>
                 <Text style={styles.channelMeta}>
-                  {compactCount(channel.subscriberCount)} subscribers · {compactCount(channel.videoCount)} uploads · {analysis.dataset.videos.length} analyzed
+                  {channel.subscriberCountAvailable === false ? 'Hidden' : compactCount(channel.subscriberCount)} subscribers · {channel.videoCountAvailable === false ? 'Unavailable' : compactCount(channel.videoCount)} uploads · {analysis.dataset.videos.length} analyzed
                 </Text>
                 <Text style={styles.channelDescription}>
                   Analysis covers up to the latest 200 public uploads, not the channel’s lifetime totals. Subscriber numbers may be hidden by the channel owner.
@@ -239,8 +238,8 @@ export default function ChannelAnalyzerScreen() {
                 <Metric label="Mean views" value={compactCount(summary.meanViews)} />
                 <Metric label="Total views in sample" value={compactCount(summary.totalViews)} />
                 <Metric label="Upload pace" value={analysis.uploadsPerMonth === null ? 'Not enough data' : analysis.uploadsPerMonth.toFixed(1) + '/month'} />
-                <Metric label="Mean / median" value={analysis.viewsSkew.toFixed(2) + '×'} />
-                <Metric label="Consistency CV" value={analysis.consistencyCV.toFixed(2)} />
+                <Metric label="Mean / median" value={analysis.viewsSkew === null ? 'Not enough data' : analysis.viewsSkew.toFixed(2) + '×'} />
+                <Metric label="Consistency CV" value={analysis.consistencyCV === null ? 'Not enough data' : analysis.consistencyCV.toFixed(2)} />
               </View>
               <Section title="How to read the channel metrics">
                 <Text style={styles.bodyText}>Median views is the middle result in this sample: half the analyzed uploads have more views and half have fewer.</Text>

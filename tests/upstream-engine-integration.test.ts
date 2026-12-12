@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { buildChannelAnalysis, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
+import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
+import { TimeoutError } from '../lib/scout/network';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { fetchChannelMeta } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
@@ -209,16 +210,49 @@ void test('Channel reporting excludes unavailable view counts from winning title
 
 void test('TubeScope channel metadata distinguishes hidden subscriber counts from an actual zero', async () => {
   const channelId = 'UC1234567890123456789012';
-  const channel = await fetchChannelMeta(async () => ({
-    items: [{
-      id: channelId,
-      snippet: { title: 'Hidden Subscriber Channel' },
-      statistics: { videoCount: '12', viewCount: '3456' },
-      contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
-    }],
-  }), 'test-api-key', channelId);
+  const channel = await fetchChannelMeta(async (url: string) => {
+    assert.ok(url.includes(encodeURIComponent(channelId)));
+    return {
+      items: [{
+        id: channelId,
+        snippet: { title: 'Hidden Subscriber Channel' },
+        statistics: { videoCount: '12', viewCount: '3456' },
+        contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
+      }],
+    };
+  }, 'test-api-key', channelId);
 
   assert.equal(channel.subscriberCount, 0);
   assert.equal(channel.subscriberCountAvailable, false);
   assert.equal(channel.videoCountAvailable, true);
+});
+
+void test('Channel API adapter times out and records uncertain quota when no response arrives', async () => {
+  const originalFetch = globalThis.fetch;
+  const charges: Array<{ units: number; buckets: { detailRequests?: number; uncertainRequests?: number; uncertainGeneralRequests?: number } }> = [];
+  globalThis.fetch = ((_: RequestInfo | URL, init?: RequestInit) =>
+    new Promise<Response>((_resolve, reject) => {
+      const signal = init?.signal;
+      const abort = () => {
+        const error = new Error('Aborted');
+        error.name = 'AbortError';
+        reject(error);
+      };
+      if (signal?.aborted) abort();
+      else signal?.addEventListener('abort', abort, { once: true });
+    })) as typeof fetch;
+
+  try {
+    const fetchJson = createChannelFetchJson((units, buckets) => charges.push({ units, buckets }), 10);
+    await assert.rejects(
+      fetchJson('https://example.test/youtube/v3/channels', undefined),
+      TimeoutError,
+    );
+    assert.deepEqual(charges, [{
+      units: 0,
+      buckets: { uncertainRequests: 1, uncertainGeneralRequests: 1 },
+    }]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

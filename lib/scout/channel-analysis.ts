@@ -2,6 +2,7 @@ import type { ChannelDataset, VideoRow } from './vendor/tubescope/types';
 import { collectChannelDataset } from './vendor/tubescope/lib/collect';
 import type { ProgressCb } from './vendor/tubescope/lib/collect';
 import type { FetchJson } from './vendor/tubescope/lib/youtube-api';
+import { request } from './network';
 import {
   consistencyCV,
   distributionBuckets,
@@ -46,8 +47,8 @@ export interface ChannelAnalysis {
   channelId: string;
   dataset: ChannelDataset;
   candidates: RankedChannelVideo[];
-  viewsSkew: number;
-  consistencyCV: number;
+  viewsSkew: number | null;
+  consistencyCV: number | null;
   uploadsPerMonth: number | null;
   durationSplit: ReturnType<typeof durationSplit>;
   distribution: ReturnType<typeof distributionBuckets>;
@@ -57,6 +58,64 @@ export interface ChannelAnalysis {
   titlePatterns: string[];
   velocityLeaders: VideoRow[];
   relatedTitlePairs: RelatedTitlePair[];
+}
+
+export interface ChannelQuotaDelta {
+  detailRequests?: number;
+  uncertainRequests?: number;
+  uncertainGeneralRequests?: number;
+}
+
+export type ChannelQuotaReporter = (units: number, buckets: ChannelQuotaDelta) => void;
+
+export function createChannelFetchJson(
+  onQuotaCharge: ChannelQuotaReporter,
+  timeoutMs = 15_000,
+  beforeRequest?: () => void,
+): FetchJson {
+  return async (url, signal) => {
+    if (signal?.aborted) {
+      const error = new Error('Aborted');
+      error.name = 'AbortError';
+      throw error;
+    }
+    beforeRequest?.();
+    let responseReceived = false;
+    try {
+      return await request(
+        url,
+        async (response) => {
+          responseReceived = true;
+          // A YouTube API response consumes a read unit even when its HTTP status is an error.
+          onQuotaCharge(1, { detailRequests: 1 });
+          const payload: unknown = await response.json().catch(() => ({}));
+          if (!response.ok) {
+            const apiMessage =
+              payload && typeof payload === 'object' && 'error' in payload
+                ? (payload as { error?: { message?: unknown } }).error?.message
+                : undefined;
+            throw new Error(
+              typeof apiMessage === 'string'
+                ? apiMessage
+                : 'YouTube API request failed (HTTP ' + response.status + ').',
+            );
+          }
+          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+            throw new Error('YouTube returned an invalid API response.');
+          }
+          return payload;
+        },
+        { signal },
+        timeoutMs,
+      );
+    } catch (error) {
+      // If no response arrived, the request may still have reached YouTube; record it as uncertain.
+      if (!responseReceived) {
+        onQuotaCharge(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
+      }
+      throw error;
+    }
+  };
 }
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -170,14 +229,14 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
     channelId,
     dataset,
     candidates,
-    viewsSkew: viewsSkew(dataset.videos),
-    consistencyCV: consistencyCV(dataset.videos),
+    viewsSkew: dataset.summary.medianViews > 0 ? viewsSkew(dataset.videos) : null,
+    consistencyCV: dataset.summary.meanViews > 0 ? consistencyCV(dataset.videos) : null,
     uploadsPerMonth: uploadsPerMonth(dataset.videos),
     durationSplit: durationSplit(dataset.videos, 180),
     distribution: distributionBuckets(dataset.videos),
     bestTimes: bestTimes.slice(0, 5),
     topTags: topTags(dataset.videos, 12),
-    winningTitleWords: winningTitleWords(dataset.videos, 15, 15),
+    winningTitleWords: winningTitleWords(dataset.videos.filter((video) => video.viewsAvailable !== false), 15, 15),
     titlePatterns: summarizePatterns(dataset.videos.map((video) => ({ title: video.title }))),
     velocityLeaders: velocityLeaders(dataset.videos, 10),
     relatedTitlePairs: relatedTitlePairs.slice(0, 8),
