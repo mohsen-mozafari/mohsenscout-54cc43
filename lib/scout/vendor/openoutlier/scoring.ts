@@ -1,4 +1,4 @@
-import type { ScoreBand } from "./types.js";
+import type { ScoreBand } from "./types";
 
 export function parseDurationToSeconds(duration: string | null | undefined): number {
   if (!duration) {

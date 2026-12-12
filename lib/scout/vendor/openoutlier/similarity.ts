@@ -1,4 +1,4 @@
-import { tokenizeTitle } from "./ai.js";
+import { tokenizeTitle } from "./ai";
 
 export function similarityScore(left: string, right: string): number {
   const leftTokens = new Set(tokenizeTitle(left));
