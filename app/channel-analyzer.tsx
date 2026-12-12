@@ -7,7 +7,7 @@ import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
-import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday, todayKey, useResearch } from '@/lib/scout/research-store';
+import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday, useResearch } from '@/lib/scout/research-store';
 import {
   createChannelFetchJson,
   loadChannelAnalysis,
