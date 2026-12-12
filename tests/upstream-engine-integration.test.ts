@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
 import { TimeoutError } from '../lib/scout/network';
 import { extractYouTubeVideoId } from '../lib/scout/youtube';
+import { isAllowedYouTubeAuthUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { fetchChannelMeta } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
@@ -62,6 +63,8 @@ void test('YouTube video ID extraction works without a global URL constructor', 
       value: undefined,
     });
     assert.equal(extractYouTubeVideoId('https://youtu.be/video000001'), 'video000001');
+    assert.equal(isAllowedYouTubeAuthUrl('https://www.youtube.com/'), true);
+    assert.equal(isAllowedYouTubeEmbedMessageUrl('https://m.youtube.com/watch?v=video000001'), true);
   } finally {
     if (descriptor) Object.defineProperty(globalThis, 'URL', descriptor);
   }
