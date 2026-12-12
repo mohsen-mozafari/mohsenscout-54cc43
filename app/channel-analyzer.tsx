@@ -135,6 +135,9 @@ export default function ChannelAnalyzerScreen() {
         (units, buckets) => recordQuotaUsage(units, buckets),
         15_000,
         () => {
+          if (keyRevision !== useConnection.getState().revision) {
+            throw new Error('The YouTube API key changed during this scan. Run the analysis again.');
+          }
           const latest = useResearch.getState().quota;
           const used = latest.date === todayKey() ? latest.used : 0;
           if (used >= DAILY_YOUTUBE_QUOTA_LIMIT) {
@@ -152,6 +155,10 @@ export default function ChannelAnalyzerScreen() {
         controller.signal,
       );
       if (!mountedRef.current || requestId !== sequenceRef.current) return;
+      if (keyRevision !== useConnection.getState().revision) {
+        setError('The YouTube API key changed during this scan. Run the analysis again.');
+        return;
+      }
       setAnalysis(result);
       markConnection('Connected');
     } catch (requestError) {

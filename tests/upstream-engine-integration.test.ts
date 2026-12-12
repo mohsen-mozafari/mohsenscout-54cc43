@@ -273,6 +273,27 @@ void test('Channel API adapter moves API keys out of request URLs and into the G
   }
 });
 
+void test('Channel API adapter checks stale-key preconditions before making a request', async () => {
+  const originalFetch = globalThis.fetch;
+  let fetchCalled = false;
+  globalThis.fetch = async () => {
+    fetchCalled = true;
+    return new Response(JSON.stringify({ items: [] }), { status: 200 });
+  };
+  try {
+    const fetchJson = createChannelFetchJson(() => undefined, 15_000, () => {
+      throw new Error('The YouTube API key changed during this scan.');
+    });
+    await assert.rejects(
+      fetchJson('https://www.googleapis.com/youtube/v3/channels?key=stale-key'),
+      /API key changed/,
+    );
+    assert.equal(fetchCalled, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 void test('Channel API adapter times out and records uncertain quota when no response arrives', async () => {
   const originalFetch = globalThis.fetch;
   const charges: Array<{ units: number; buckets: { detailRequests?: number; uncertainRequests?: number; uncertainGeneralRequests?: number } }> = [];
