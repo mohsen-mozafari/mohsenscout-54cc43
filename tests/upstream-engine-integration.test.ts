@@ -52,6 +52,23 @@ function makeDataset(): ChannelDataset {
   };
 }
 
+void test('TubeScope channel summary does not require Array.prototype.toReversed (Hermes compatibility)', () => {
+  const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toReversed');
+  try {
+    Object.defineProperty(Array.prototype, 'toReversed', {
+      configurable: true,
+      writable: true,
+      value: undefined,
+    });
+    const dataset = makeDataset();
+    const summary = computeChannelSummary(dataset.videos);
+    assert.deepEqual(summary.bottomPerformers.map((row) => row.videoId), ['video000001', 'video000002', 'video000003']);
+  } finally {
+    if (descriptor) Object.defineProperty(Array.prototype, 'toReversed', descriptor);
+    else Reflect.deleteProperty(Array.prototype, 'toReversed');
+  }
+});
+
 void test('TubeScope source modules compute channel and per-video metrics', () => {
   const dataset = makeDataset();
   assert.equal(dataset.summary.medianViews, 1000);
