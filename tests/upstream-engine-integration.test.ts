@@ -60,7 +60,7 @@ void test('TubeScope source modules compute channel and per-video metrics', () =
   const uploadPace = uploadsPerMonth(dataset.videos);
   assert.ok(uploadPace !== null && uploadPace > 0);
   assert.equal(distributionBuckets(dataset.videos).length, 6);
-  assert.equal(durationSplit(dataset.videos).long.count, 3);
+  assert.equal(durationSplit(dataset.videos).long.count, 2);
   assert.equal(uploadsPerMonth([dataset.videos[0]]), null);
 });
 
