@@ -55,6 +55,7 @@ function makeDataset(): ChannelDataset {
 void test('TubeScope channel summary does not require Array.prototype.toReversed (Hermes compatibility)', () => {
   const descriptor = Object.getOwnPropertyDescriptor(Array.prototype, 'toReversed');
   try {
+    // oxlint-disable-next-line no-extend-native
     Object.defineProperty(Array.prototype, 'toReversed', {
       configurable: true,
       writable: true,
@@ -64,8 +65,10 @@ void test('TubeScope channel summary does not require Array.prototype.toReversed
     const summary = computeChannelSummary(dataset.videos);
     assert.deepEqual(summary.bottomPerformers.map((row) => row.videoId), ['video000001', 'video000002', 'video000003']);
   } finally {
-    if (descriptor) Object.defineProperty(Array.prototype, 'toReversed', descriptor);
-    else Reflect.deleteProperty(Array.prototype, 'toReversed');
+    if (descriptor) {
+      // oxlint-disable-next-line no-extend-native
+      Object.defineProperty(Array.prototype, 'toReversed', descriptor);
+    }
   }
 });
 
@@ -271,7 +274,8 @@ void test('Channel API adapter uses the platform URL polyfill instead of requiri
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const rawUrl = typeof input === 'string' ? input : String(input);
+    if (typeof input !== 'string') throw new Error('Expected a URL string in the fetch mock.');
+    const rawUrl = input;
     assert.equal(rawUrl.includes('key='), false);
     assert.equal(new Headers(init?.headers).get('X-Goog-Api-Key'), 'test-secret-key');
     return new Response(JSON.stringify({ items: [] }), {
