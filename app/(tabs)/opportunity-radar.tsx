@@ -146,7 +146,7 @@ export default function OpportunityRadarScreen() {
         <View style={styles.detailRow}>
           <Text style={styles.detailText}>{item.relativeToMedian !== null ? item.relativeToMedian.toFixed(1) + '× topic median' : 'No comparison baseline'}</Text>
           <Text style={styles.detailText}>{item.engagementRatePct !== null ? item.engagementRatePct.toFixed(2) + '% engagement' : 'Engagement unavailable'}</Text>
-          <Text style={styles.detailText}>{formatTitleFormat(item.titleFormat)}</Text>
+          <Text style={styles.detailText}>{item.format} · {formatTitleFormat(item.titleFormat)}</Text>
         </View>
       </View>
     );
@@ -215,9 +215,13 @@ export default function OpportunityRadarScreen() {
             {Object.entries(analysis.titleFormats).filter((entry) => entry[1] > 0)
               .map((entry) => formatTitleFormat(entry[0]) + ': ' + entry[1]).join('  ·  ')}
           </Text>
+          <Text style={styles.summaryLine}>
+            Sample skew {analysis.insights.viewsSkew.toFixed(2)}× · consistency CV {(analysis.insights.consistencyCV * 100).toFixed(1)}% · observed upload pace {analysis.insights.uploadsPerMonth.toFixed(1)}/month
+          </Text>
+          {!!analysis.insights.titlePatterns.length && <Text style={styles.summaryFormats}>Recurring title terms: {analysis.insights.titlePatterns.join(' · ')}</Text>}
+          {!!analysis.insights.winningTitleWords.length && <Text style={styles.summaryFormats}>Terms in top-performing titles: {analysis.insights.winningTitleWords.slice(0, 6).map((item) => item.word).join(' · ')}</Text>}
           <Text style={styles.methodNote}>
-            Scores compare videos in this result set using views/day and the topic sample median.
-            They are discovery signals, not forecasts or channel-wide performance scores.
+            Scores compare videos in this result set using views/day and the topic sample median. Skew, consistency, upload pace and title terms are descriptive sample statistics, not channel-wide analytics, forecasts or causal recommendations.
           </Text>
         </View>
       )}

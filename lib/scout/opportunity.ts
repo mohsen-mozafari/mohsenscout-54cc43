@@ -1,6 +1,8 @@
 import type { Video } from './youtube';
 import { computeViewVelocity } from './research-utils';
-import { computeMomentumScore, getScoreBand, titleFormat, type ScoreBand, type TitleFormat } from './vendor/openoutlier-scoring';
+import { computeMomentumScore, getScoreBand, titleFormat, summarizePatterns, type ScoreBand, type TitleFormat } from './vendor/openoutlier-core';
+import { bestTimeHeatmap, consistencyCV, distributionBuckets, durationSplit, uploadsPerMonth, viewsSkew, winningTitleWords, type ResearchRow } from './vendor/tubescope-analysis';
+import { engagementPct, videoFormat } from './vendor/youtube-scout-metrics';
 
 export type OpportunityCandidate = {
   video: Video;
@@ -13,6 +15,7 @@ export type OpportunityCandidate = {
   momentumScore: number | null;
   band: ScoreBand | null;
   titleFormat: TitleFormat;
+  format: 'Live' | 'Short' | 'Video';
 };
 export type OpportunityAnalysis = {
   candidates: OpportunityCandidate[];
@@ -20,12 +23,29 @@ export type OpportunityAnalysis = {
   titleFormats: Record<TitleFormat, number>;
   analyzedVideos: number;
   scoredVideos: number;
+  insights: {
+    viewsSkew: number;
+    consistencyCV: number;
+    uploadsPerMonth: number;
+    distribution: ReturnType<typeof distributionBuckets>;
+    durationSplit: ReturnType<typeof durationSplit>;
+    bestTimeHeatmap: number[][];
+    winningTitleWords: ReturnType<typeof winningTitleWords>;
+    titlePatterns: string[];
+  };
 };
 function readCount(video: Video, label: string): number | null {
   const raw = video.stats.find((item) => item.label === label)?.count;
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : null;
+}
+function parseVideoDuration(value?: string): number {
+  if (!value) return 0;
+  const clock = value.match(/^(?:(\d+):)?(\d+):(\d{2})$/);
+  if (clock) return Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
+  const iso = value.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  return iso ? Number(iso[1] ?? 0) * 3600 + Number(iso[2] ?? 0) * 60 + Number(iso[3] ?? 0) : 0;
 }
 function median(values: number[]): number | null {
   if (!values.length) return null;
@@ -44,15 +64,13 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     const likes = isFutureDated ? null : readCount(video, 'likes');
     const comments = isFutureDated ? null : readCount(video, 'comments');
     const velocity = computeViewVelocity(video, now);
-    const engagementRatePct =
-      views !== null && views > 0 && likes !== null && comments !== null
-        ? ((likes + comments) / views) * 100
-        : null;
     return {
       video, views, likes, comments,
       viewsPerDay: velocity?.perDay ?? null,
-      engagementRatePct,
+      engagementRatePct: views !== null && views > 0 && likes !== null && comments !== null
+        ? engagementPct(views, likes, comments) : null,
       titleFormat: titleFormat(video.title),
+      format: videoFormat(parseVideoDuration(video.duration), video.liveStatus === 'live'),
     };
   });
   // This is the current topic-search sample median, not a channel baseline.
@@ -77,8 +95,32 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     'number-led': 0, question: 0, 'how-to': 0, 'personal-story': 0, statement: 0,
   };
   for (const candidate of candidates) titleFormats[candidate.titleFormat] += 1;
+  const researchRows: ResearchRow[] = candidates.flatMap((candidate) => candidate.views === null ? [] : [{
+    title: candidate.video.title,
+    publishedAt: candidate.video.date ?? '',
+    viewCount: candidate.views,
+    likeCount: candidate.likes ?? 0,
+    commentCount: candidate.comments ?? 0,
+    durationSeconds: parseVideoDuration(candidate.video.duration),
+    viewsPerDay: candidate.viewsPerDay ?? 0,
+  }]);
+  const scoredRows = researchRows.map((row) => ({
+    ...row,
+    outlierScore: medianViews && medianViews > 0 ? row.viewCount / medianViews : 0,
+  }));
+  const winning = winningTitleWords(scoredRows);
   return {
     candidates, medianViews, titleFormats, analyzedVideos: videos.length,
     scoredVideos: candidates.filter((candidate) => candidate.momentumScore !== null).length,
+    insights: {
+      viewsSkew: viewsSkew(researchRows),
+      consistencyCV: consistencyCV(researchRows),
+      uploadsPerMonth: uploadsPerMonth(researchRows),
+      distribution: distributionBuckets(researchRows),
+      durationSplit: durationSplit(researchRows),
+      bestTimeHeatmap: bestTimeHeatmap(researchRows),
+      winningTitleWords: winning,
+      titlePatterns: summarizePatterns(candidates.filter((candidate) => candidate.momentumScore !== null).slice(0, 15).map((candidate) => ({ title: candidate.video.title }))),
+    },
   };
 }
