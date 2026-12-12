@@ -271,7 +271,7 @@ void test('Channel API adapter uses the platform URL polyfill instead of requiri
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'URL');
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const rawUrl = typeof input === 'string' ? input : String(input);
     assert.equal(rawUrl.includes('key='), false);
     assert.equal(new Headers(init?.headers).get('X-Goog-Api-Key'), 'test-secret-key');
     return new Response(JSON.stringify({ items: [] }), {
