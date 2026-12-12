@@ -12,6 +12,7 @@ import { ink } from '@/lib/scout/theme';
 const views = [
   { name: 'index', href: '/', title: 'Space', label: 'Space News' },
   { name: 'youtube-news', href: '/youtube-news', title: 'YT News', label: 'YouTube News' },
+  { name: 'opportunity-radar', href: '/opportunity-radar', title: 'Radar', label: 'Opportunity Radar' },
   { name: 'youtube-search', href: '/youtube-search', title: 'YouTube', label: 'YouTube Search' },
   { name: 'library', href: '/library', title: 'Library', label: 'Research Library' },
 ] as const;

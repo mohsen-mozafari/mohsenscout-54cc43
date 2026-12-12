@@ -1,5 +1,5 @@
 import { BlurView } from 'expo-blur';
-import { Bookmark, MonitorPlay, Orbit, Search } from 'lucide-react-native';
+import { Bookmark, MonitorPlay, Orbit, Radar, Search } from 'lucide-react-native';
 import { memo, useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -65,6 +65,9 @@ const TabIcon = memo(function TabIcon({
   const size = 19;
   if (name === 'youtube-news') {
     return <MonitorPlay size={size} color={color} strokeWidth={strokeWidth} />;
+  }
+  if (name === 'opportunity-radar') {
+    return <Radar size={size} color={color} strokeWidth={strokeWidth} />;
   }
   if (name === 'youtube-search') {
     return <Search size={size} color={color} strokeWidth={strokeWidth} />;
