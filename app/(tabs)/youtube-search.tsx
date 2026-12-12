@@ -24,7 +24,6 @@ import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
   DAILY_YOUTUBE_SEARCH_LIMIT,
   isSameSavedSearch,
-  todayKey,
   quotaUsageToday,
   useResearch,
 } from '@/lib/scout/research-store';
@@ -34,7 +33,6 @@ import {
   defaultOptions,
   invalidKey,
   searchVideos,
-  extractYouTubeVideoId,
   type Options,
   type Video,
 } from '@/lib/scout/youtube';
