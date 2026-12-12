@@ -65,5 +65,5 @@ export function winningTitleWords(rows: VideoRow[], topN = 15, limit = 20): Word
 }
 
 export function velocityLeaders(rows: VideoRow[], limit = 10): VideoRow[] {
-  return rows.filter((row) => row.viewsAvailable !== false).toSorted((a, b) => b.viewsPerDay - a.viewsPerDay).slice(0, limit);
+  return rows.filter((row) => row.viewsAvailable !== false).slice().sort((a, b) => b.viewsPerDay - a.viewsPerDay).slice(0, limit);
 }

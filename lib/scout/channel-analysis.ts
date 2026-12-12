@@ -128,7 +128,10 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
     const date = new Date(row.publishedAt);
     const day = date.getUTCDay();
     const hour = date.getUTCHours();
-    if (Number.isFinite(date.getTime())) slotCounts[day]![hour] = (slotCounts[day]![hour] ?? 0) + 1;
+    if (Number.isFinite(date.getTime())) {
+      const daySlots = slotCounts[day];
+      if (daySlots) daySlots[hour] = (daySlots[hour] ?? 0) + 1;
+    }
   }
   const bestTimes: BestTimeSlot[] = [];
   for (let day = 0; day < heatmap.length; day++) {
