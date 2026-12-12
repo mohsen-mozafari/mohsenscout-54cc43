@@ -80,6 +80,16 @@ export const defaultOptions: Options = {
   language: '',
   regionCode: '',
 };
+export type YouTubeApiRequestKind = 'search' | 'details' | 'direct';
+export type YouTubeApiRequestGuard = (kind: YouTubeApiRequestKind) => boolean;
+
+export class YouTubeQuotaLimitError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'YouTubeQuotaLimitError';
+  }
+}
+
 export type QuotaBucketDelta = {
   searchRequests?: number;
   detailRequests?: number;
@@ -205,6 +215,7 @@ export async function testKey(
   }
 }
 export function apiProblem(error: unknown) {
+  if (error instanceof YouTubeQuotaLimitError) return error.message;
   if (error instanceof UnexpectedApiResponse)
     return 'YouTube returned an unexpected response. Try again.';
   if (error instanceof HttpError) {
@@ -291,6 +302,7 @@ export async function searchVideos(
   signal?: AbortSignal,
   dateAnchor = Date.now(),
   onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
+  beforeApiRequest?: YouTubeApiRequestGuard,
 ): Promise<VideoPage> {
   const startCacheEpoch = cacheEpoch;
   if (signal?.aborted) {
@@ -313,6 +325,9 @@ export async function searchVideos(
   // Direct lookup by pasted YouTube URL or 11-char video ID (1 general API unit, 0 Search Queries).
   if (directId) {
     if (signal?.aborted) throw new Error('Aborted');
+    if (beforeApiRequest?.('direct') === false) {
+      throw new YouTubeQuotaLimitError('The daily YouTube API quota has been reached. Try again after it resets.');
+    }
     let detail: { items?: Details[]; nextPageToken?: string };
     let directCharged = false;
     const chargeDirect = (units: number, buckets: QuotaBucketDelta) => {
@@ -382,6 +397,10 @@ export async function searchVideos(
       Math.floor(dateAnchor / 300000) * 300000 - options.days * DAY,
     ).toISOString();
 
+  if (beforeApiRequest?.('search') === false) {
+    throw new YouTubeQuotaLimitError('The daily YouTube search-call limit has been reached. Try again after it resets.');
+  }
+
   // search.list consumes 1 call from the independent Search Queries bucket (default 100/day),
   // NOT 100 units from the general 10,000-unit bucket.
   const searchBuckets: QuotaBucketDelta = token
@@ -425,36 +444,42 @@ export async function searchVideos(
   let detailRequests = 0;
 
   if (ids.length > 0 && !signal?.aborted) {
-    let detailCharged = false;
-    const chargeDetail = (units: number, buckets: QuotaBucketDelta) => {
-      if (detailCharged) return;
-      detailCharged = true;
-      onQuotaCharge?.(units, buckets);
-    };
-    try {
-      detail = await api(
-        detailsSchema,
-        'videos',
-        { part: 'snippet,statistics,contentDetails', id: ids.join(',') },
-        key,
-        signal,
-      );
-      detailUnits = 1;
-      detailRequests = 1;
-      chargeDetail(1, { detailRequests: 1 });
-    } catch (enrichErr) {
-      if (signal?.aborted) throw enrichErr;
-      if (enrichErr instanceof HttpError || enrichErr instanceof UnexpectedApiResponse) {
+    if (beforeApiRequest?.('details') === false) {
+      partiallyEnriched = true;
+      enrichmentWarning =
+        'Showing primary search results; detailed stats (views, duration, HD/CC) are unavailable because the daily general API quota has been reached.';
+    } else {
+      let detailCharged = false;
+      const chargeDetail = (units: number, buckets: QuotaBucketDelta) => {
+        if (detailCharged) return;
+        detailCharged = true;
+        onQuotaCharge?.(units, buckets);
+      };
+      try {
+        detail = await api(
+          detailsSchema,
+          'videos',
+          { part: 'snippet,statistics,contentDetails', id: ids.join(',') },
+          key,
+          signal,
+        );
         detailUnits = 1;
         detailRequests = 1;
         chargeDetail(1, { detailRequests: 1 });
-      } else if (!(enrichErr instanceof Error && enrichErr.name === 'AbortError')) {
-        chargeDetail(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
+      } catch (enrichErr) {
+        if (signal?.aborted) throw enrichErr;
+        if (enrichErr instanceof HttpError || enrichErr instanceof UnexpectedApiResponse) {
+          detailUnits = 1;
+          detailRequests = 1;
+          chargeDetail(1, { detailRequests: 1 });
+        } else if (!(enrichErr instanceof Error && enrichErr.name === 'AbortError')) {
+          chargeDetail(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
+        }
+        // Preserve primary search.list results even when optional videos.list enrichment fails.
+        partiallyEnriched = true;
+        enrichmentWarning =
+          'Showing primary search results; detailed stats (views, duration, HD/CC) are temporarily unavailable.';
       }
-      // Preserve primary search.list results even when optional videos.list enrichment fails.
-      partiallyEnriched = true;
-      enrichmentWarning =
-        'Showing primary search results; detailed stats (views, duration, HD/CC) are temporarily unavailable.';
     }
   }
 
