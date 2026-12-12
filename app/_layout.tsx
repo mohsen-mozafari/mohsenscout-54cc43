@@ -187,6 +187,7 @@ export default function RootLayout() {
           <ThemeProvider value={theme === 'dark' ? scoutTheme : DefaultTheme}>
             <Stack>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
+              <Stack.Screen name="channel-analyzer" options={{ title: 'Channel Analyzer', headerShown: false }} />
             </Stack>
             <VideoPlayerPortalHost />
           </ThemeProvider>

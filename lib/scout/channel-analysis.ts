@@ -1,0 +1,182 @@
+import type { ChannelDataset, VideoRow } from './vendor/tubescope/types';
+import { collectChannelDataset } from './vendor/tubescope/lib/collect';
+import type { FetchJson, ProgressCb } from './vendor/tubescope/lib/collect';
+import {
+  consistencyCV,
+  distributionBuckets,
+  durationSplit,
+  uploadsPerMonth,
+  viewsSkew,
+} from './vendor/tubescope/lib/report-metrics';
+import { bestTimeHeatmap, topTags, velocityLeaders, winningTitleWords } from './vendor/tubescope/lib/report-insights';
+import {
+  computeMomentumScore,
+  getContentType,
+  getScoreBand,
+  similarityScore,
+  summarizePatterns,
+  titleFormat,
+  type ScoreBand,
+  type TitleFormat,
+} from './vendor/openoutlier-scoring';
+
+export interface BestTimeSlot {
+  day: string;
+  hourUtc: number;
+  averageViews: number;
+}
+
+export interface RelatedTitlePair {
+  firstTitle: string;
+  secondTitle: string;
+  similarity: number;
+}
+
+export interface RankedChannelVideo {
+  row: VideoRow;
+  momentumScore: number;
+  band: ScoreBand;
+  contentType: 'long' | 'short';
+  titleFormat: TitleFormat;
+}
+
+export interface ChannelAnalysis {
+  channelId: string;
+  dataset: ChannelDataset;
+  candidates: RankedChannelVideo[];
+  viewsSkew: number;
+  consistencyCV: number;
+  uploadsPerMonth: number;
+  durationSplit: ReturnType<typeof durationSplit>;
+  distribution: ReturnType<typeof distributionBuckets>;
+  bestTimes: BestTimeSlot[];
+  topTags: ReturnType<typeof topTags>;
+  winningTitleWords: ReturnType<typeof winningTitleWords>;
+  titlePatterns: string[];
+  velocityLeaders: VideoRow[];
+  relatedTitlePairs: RelatedTitlePair[];
+}
+
+const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+export function extractChannelId(input: string): string | null {
+  const trimmed = input.trim();
+  if (/^UC[\w-]{20,}$/i.test(trimmed)) return trimmed;
+  const match = trimmed.match(/youtube\.com\/channel\/(UC[\w-]{20,})/i);
+  return match?.[1] ?? null;
+}
+
+export function extractChannelHandle(input: string): string | null {
+  const trimmed = input.trim();
+  if (/^@[\w.-]+$/.test(trimmed)) return trimmed.slice(1);
+  const match = trimmed.match(/youtube\.com\/@([\w.-]+)/i);
+  return match?.[1] ?? null;
+}
+
+export async function resolveChannelId(
+  input: string,
+  apiKey: string,
+  fetchJson: FetchJson,
+  signal?: AbortSignal,
+): Promise<string> {
+  const directId = extractChannelId(input);
+  if (directId) return directId;
+  const handle = extractChannelHandle(input);
+  if (!handle) {
+    throw new Error('Enter a channel ID, a /channel/UC… URL, or a YouTube @handle URL.');
+  }
+  const url =
+    'https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=' +
+    encodeURIComponent(handle) +
+    '&key=' +
+    encodeURIComponent(apiKey);
+  const response = await fetchJson(url, signal);
+  const channelId = response.items?.[0]?.id;
+  if (typeof channelId !== 'string' || !/^UC[\w-]{20,}$/i.test(channelId)) {
+    throw new Error('YouTube could not resolve this channel handle. Check the URL or paste its channel ID.');
+  }
+  return channelId;
+}
+
+export function buildChannelAnalysis(dataset: ChannelDataset, channelId = dataset.channel.id): ChannelAnalysis {
+  const candidates: RankedChannelVideo[] = dataset.videos.map((row) => {
+    const momentumScore = computeMomentumScore(
+      row.outlierScore,
+      row.viewsPerDay,
+      dataset.channel.subscriberCount,
+      dataset.summary.medianViews,
+    );
+    return {
+      row,
+      momentumScore,
+      band: getScoreBand(momentumScore),
+      contentType: getContentType(row.durationSeconds),
+      titleFormat: titleFormat(row.title) as TitleFormat,
+    };
+  });
+  candidates.sort((a, b) => b.momentumScore - a.momentumScore || b.row.viewsPerDay - a.row.viewsPerDay);
+
+  const heatmap = bestTimeHeatmap(dataset.videos);
+  const bestTimes: BestTimeSlot[] = [];
+  for (let day = 0; day < heatmap.length; day++) {
+    for (let hour = 0; hour < (heatmap[day]?.length ?? 0); hour++) {
+      const averageViews = heatmap[day]?.[hour] ?? 0;
+      if (averageViews > 0) bestTimes.push({ day: DAY_NAMES[day] ?? String(day), hourUtc: hour, averageViews });
+    }
+  }
+  bestTimes.sort((a, b) => b.averageViews - a.averageViews);
+
+  const similarityPool = candidates.slice(0, 20);
+  const relatedTitlePairs: RelatedTitlePair[] = [];
+  for (let i = 0; i < similarityPool.length; i++) {
+    for (let j = i + 1; j < similarityPool.length; j++) {
+      const first = similarityPool[i];
+      const second = similarityPool[j];
+      if (!first || !second) continue;
+      const similarity = similarityScore(first.row.title, second.row.title);
+      if (similarity >= 0.25) {
+        relatedTitlePairs.push({
+          firstTitle: first.row.title,
+          secondTitle: second.row.title,
+          similarity,
+        });
+      }
+    }
+  }
+  relatedTitlePairs.sort((a, b) => b.similarity - a.similarity);
+
+  return {
+    channelId,
+    dataset,
+    candidates,
+    viewsSkew: viewsSkew(dataset.videos),
+    consistencyCV: consistencyCV(dataset.videos),
+    uploadsPerMonth: uploadsPerMonth(dataset.videos),
+    durationSplit: durationSplit(dataset.videos),
+    distribution: distributionBuckets(dataset.videos),
+    bestTimes: bestTimes.slice(0, 5),
+    topTags: topTags(dataset.videos, 12),
+    winningTitleWords: winningTitleWords(dataset.videos, 15, 15),
+    titlePatterns: summarizePatterns(dataset.videos.map((video) => ({ title: video.title }))),
+    velocityLeaders: velocityLeaders(dataset.videos, 10),
+    relatedTitlePairs: relatedTitlePairs.slice(0, 8),
+  };
+}
+
+export async function loadChannelAnalysis(
+  input: string,
+  apiKey: string,
+  fetchJson: FetchJson,
+  onProgress?: ProgressCb,
+  signal?: AbortSignal,
+): Promise<ChannelAnalysis> {
+  const channelId = await resolveChannelId(input, apiKey, fetchJson, signal);
+  const dataset = await collectChannelDataset(
+    { apiKey, fetchJson },
+    channelId,
+    onProgress,
+    { maxVideos: 200, signal },
+  );
+  if (signal?.aborted) throw new Error('Aborted');
+  return buildChannelAnalysis(dataset, channelId);
+}

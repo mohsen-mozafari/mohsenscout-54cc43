@@ -1,0 +1,380 @@
+import { router } from 'expo-router';
+import { ArrowLeft, BarChart3, ScanSearch } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { PressableFeedback } from 'heroui-native';
+import { VideoCard } from '@/components/scout/VideoCard';
+import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
+import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
+import { getKey, useConnection } from '@/lib/scout/connection';
+import { DAILY_YOUTUBE_QUOTA_LIMIT, todayKey, useResearch } from '@/lib/scout/research-store';
+import {
+  loadChannelAnalysis,
+  type ChannelAnalysis,
+  type RankedChannelVideo,
+} from '@/lib/scout/channel-analysis';
+import type { FetchJson } from '@/lib/scout/vendor/tubescope/lib/youtube-api';
+import type { Video } from '@/lib/scout/youtube';
+import { ink } from '@/lib/scout/theme';
+
+function compactCount(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  if (value >= 1_000_000_000) return (value / 1_000_000_000).toFixed(1) + 'B';
+  if (value >= 1_000_000) return (value / 1_000_000).toFixed(1) + 'M';
+  if (value >= 1_000) return (value / 1_000).toFixed(1) + 'K';
+  return Math.round(value).toString();
+}
+
+function formatDuration(seconds: number): string {
+  const safe = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(safe / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const remainder = safe % 60;
+  return hours > 0
+    ? hours + ':' + String(minutes).padStart(2, '0') + ':' + String(remainder).padStart(2, '0')
+    : minutes + ':' + String(remainder).padStart(2, '0');
+}
+
+function toScoutVideo(row: RankedChannelVideo['row'], channelName: string): Video {
+  return {
+    id: row.videoId,
+    title: row.title,
+    description: '',
+    channel: channelName,
+    date: row.publishedAt,
+    image: row.thumbnail || undefined,
+    duration: formatDuration(row.durationSeconds),
+    isHd: row.definition === 'hd',
+    hasCaptions: row.caption,
+    stats: [
+      { label: 'views', count: String(row.viewCount) },
+      { label: 'likes', count: String(row.likeCount) },
+      { label: 'comments', count: String(row.commentCount) },
+    ],
+  };
+}
+
+function errorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  if (/quotaExceeded|quota.*exhaust|dailyLimit/i.test(message)) {
+    return 'YouTube API quota is exhausted. Try again after it resets.';
+  }
+  if (/API key|keyInvalid|forbidden|permission_denied|HTTP 401/i.test(message)) {
+    return 'YouTube rejected this API key or its restrictions. Check the key in YouTube Search settings.';
+  }
+  if (/not found/i.test(message)) {
+    return 'The channel was not found or does not expose public channel data.';
+  }
+  return message || 'Channel analysis failed. Check your connection and try again.';
+}
+
+export default function ChannelAnalyzerScreen() {
+  const configured = useConnection((state) => state.configured);
+  const initializeConnection = useConnection((state) => state.initialize);
+  const markConnection = useConnection((state) => state.mark);
+  const savedVideos = useResearch((state) => state.savedVideos);
+  const toggleSavedVideo = useResearch((state) => state.toggleSavedVideo);
+  const recordQuotaUsage = useResearch((state) => state.recordQuotaUsage);
+  const quota = useResearch((state) => state.quota);
+  const [input, setInput] = useState('');
+  const [analysis, setAnalysis] = useState<ChannelAnalysis | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [progress, setProgress] = useState({ fetched: 0, total: 0 });
+  const [error, setError] = useState('');
+  const [playing, setPlaying] = useState<Video | null>(null);
+  const mountedRef = useRef(true);
+  const sequenceRef = useRef(0);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    void initializeConnection();
+    return () => {
+      mountedRef.current = false;
+      sequenceRef.current += 1;
+      controllerRef.current?.abort();
+      controllerRef.current = null;
+    };
+  }, [initializeConnection]);
+
+  const candidateVideos = useMemo(
+    () => (analysis?.candidates ?? []).slice(0, 20).map((item) => toScoutVideo(item.row, analysis?.dataset.channel.title ?? '')),
+    [analysis],
+  );
+  const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
+
+  const runAnalysis = useCallback(async () => {
+    const cleanInput = input.trim();
+    if (!cleanInput || loading) return;
+    const quotaToday = quota.date === todayKey() ? quota.used : 0;
+    if (quotaToday >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+      setError('The daily YouTube API quota has been reached. Try again after it resets.');
+      return;
+    }
+    controllerRef.current?.abort();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    const requestId = ++sequenceRef.current;
+    const keyRevision = useConnection.getState().revision;
+    setLoading(true);
+    setError('');
+    setProgress({ fetched: 0, total: 0 });
+    try {
+      const apiKey = (await getKey()).trim();
+      if (!mountedRef.current || requestId !== sequenceRef.current) return;
+      if (!apiKey) {
+        setError('Add your YouTube Data API v3 key in the YouTube Search tab first.');
+        return;
+      }
+      if (keyRevision !== useConnection.getState().revision) return;
+      const fetchJson: FetchJson = async (url, signal) => {
+        if (signal?.aborted) throw new Error('Aborted');
+        const latest = useResearch.getState().quota;
+        const used = latest.date === todayKey() ? latest.used : 0;
+        if (used >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+          throw new Error('YouTube API quota is exhausted.');
+        }
+        const response = await fetch(url, { signal });
+        const payload = await response.json().catch(() => ({}));
+        recordQuotaUsage(1, { detailRequests: 1 });
+        if (!response.ok) {
+          const message = payload?.error?.message ?? 'YouTube API request failed (HTTP ' + response.status + ').';
+          throw new Error(message);
+        }
+        return payload;
+      };
+      const result = await loadChannelAnalysis(
+        cleanInput,
+        apiKey,
+        fetchJson,
+        (fetched, total) => {
+          if (mountedRef.current && requestId === sequenceRef.current) setProgress({ fetched, total });
+        },
+        controller.signal,
+      );
+      if (!mountedRef.current || requestId !== sequenceRef.current) return;
+      setAnalysis(result);
+      markConnection('Connected');
+    } catch (requestError) {
+      if (!mountedRef.current || requestId !== sequenceRef.current) return;
+      const message = errorMessage(requestError);
+      if (/API key|keyInvalid|forbidden|permission_denied|HTTP 401/i.test(message)) markConnection('Invalid');
+      setError(message);
+    } finally {
+      if (mountedRef.current && requestId === sequenceRef.current) {
+        setLoading(false);
+        controllerRef.current = null;
+      }
+    }
+  }, [input, loading, markConnection, quota.date, quota.used, recordQuotaUsage]);
+
+  const handlePlay = useCallback((video: Video) => setPlaying(video), []);
+  const closePlayer = useCallback(() => setPlaying(null), []);
+  const channel = analysis?.dataset.channel;
+  const summary = analysis?.dataset.summary;
+
+  return (
+    <View style={styles.screen}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
+          <PressableFeedback onPress={() => router.back()} accessibilityRole="button" style={styles.backButton}>
+            <ArrowLeft size={17} color={ink.secondary} />
+            <Text style={styles.backText}>Back to Opportunity Radar</Text>
+          </PressableFeedback>
+          <View style={styles.heading}>
+            <View style={styles.titleLine}>
+              <BarChart3 size={22} color={ink.accent} />
+              <Text style={styles.title}>Channel Analyzer</Text>
+            </View>
+            <Text style={styles.subtitle}>Original TubeScope channel collection and reporting modules, ranked with the original OpenOutlier scoring and title-similarity core.</Text>
+          </View>
+          <View style={styles.form}>
+            <Text style={styles.inputLabel}>YouTube channel ID, /channel/ URL, or @handle</Text>
+            <TextInput
+              value={input}
+              onChangeText={setInput}
+              onSubmitEditing={() => void runAnalysis()}
+              placeholder="UC… or https://youtube.com/@NASA"
+              placeholderTextColor={ink.quiet}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              style={styles.input}
+            />
+            <PressableFeedback
+              onPress={() => void runAnalysis()}
+              disabled={!input.trim() || loading}
+              accessibilityRole="button"
+              style={[styles.scanButton, (!input.trim() || loading) && styles.disabled]}
+            >
+              {loading ? <ActivityIndicator size="small" color={ink.black} /> : <ScanSearch size={16} color={ink.black} />}
+              <Text style={styles.scanButtonText}>{loading ? 'Analyzing…' : 'Analyze last 200 uploads'}</Text>
+            </PressableFeedback>
+            <Text style={styles.quotaNote}>Fetches up to 200 recent public uploads. Channel, playlist and video-list requests are counted in the existing YouTube quota tracker. No external backend.</Text>
+          </View>
+          {loading && (
+            <View style={styles.progressCard}>
+              <ActivityIndicator color={ink.accent} />
+              <Text style={styles.progressText}>
+                {progress.total > 0 ? 'Fetched ' + compactCount(progress.fetched) + ' of ' + compactCount(progress.total) + ' videos' : 'Loading public channel data…'}
+              </Text>
+            </View>
+          )}
+          {!!error && <Text style={styles.error}>{error}</Text>}
+          {analysis && channel && summary && (
+            <View style={styles.results}>
+              <View style={styles.channelCard}>
+                <Text style={styles.channelName}>{channel.title}</Text>
+                <Text style={styles.channelMeta}>
+                  {compactCount(channel.subscriberCount)} subscribers · {compactCount(channel.videoCount)} uploads · {analysis.dataset.videos.length} analyzed
+                </Text>
+                <Text style={styles.channelDescription}>
+                  {analysis.dataset.videos.length < channel.videoCount
+                    ? 'Analysis is based on the latest 200 public uploads (or the full catalog when smaller).'
+                    : 'Analysis covers the publicly available uploads returned by YouTube.'}
+                  {' '}Subscriber numbers may be hidden by the channel owner.
+                </Text>
+              </View>
+              <View style={styles.metricGrid}>
+                <Metric label="Median views" value={compactCount(summary.medianViews)} />
+                <Metric label="Mean views" value={compactCount(summary.meanViews)} />
+                <Metric label="Total views in sample" value={compactCount(summary.totalViews)} />
+                <Metric label="Upload cadence" value={analysis.uploadsPerMonth.toFixed(1) + '/month'} />
+                <Metric label="Mean / median" value={analysis.viewsSkew.toFixed(2) + '×'} />
+                <Metric label="Consistency CV" value={analysis.consistencyCV.toFixed(2)} />
+              </View>
+              <Section title="Format comparison">
+                <Text style={styles.bodyText}>Under 60 seconds: {analysis.durationSplit.shorts.count} videos · median {compactCount(analysis.durationSplit.shorts.medianViews)} views</Text>
+                <Text style={styles.bodyText}>60 seconds or longer: {analysis.durationSplit.long.count} videos · median {compactCount(analysis.durationSplit.long.medianViews)} views</Text>
+                <Text style={styles.bodyText}>Mean / median above 1 suggests a hit-driven view distribution; CV measures dispersion, not video quality.</Text>
+              </Section>
+              <Section title="Best-performing upload slots (UTC)">
+                {analysis.bestTimes.length === 0
+                  ? <Text style={styles.bodyText}>Not enough timestamp data.</Text>
+                  : analysis.bestTimes.map((slot) => (
+                    <Text key={slot.day + slot.hourUtc} style={styles.bodyText}>
+                      {slot.day} at {String(slot.hourUtc).padStart(2, '0')}:00 UTC · {compactCount(slot.averageViews)} average views
+                    </Text>
+                  ))}
+              </Section>
+              <Section title="Tags and title patterns">
+                <Text style={styles.microHeading}>Most-used tags</Text>
+                <Text style={styles.bodyText}>{analysis.topTags.length ? analysis.topTags.map((tag) => tag.tag + ' (' + tag.count + ')').join(' · ') : 'Tags are not publicly available for these videos.'}</Text>
+                <Text style={styles.microHeading}>Words in top outlier titles</Text>
+                <Text style={styles.bodyText}>{analysis.winningTitleWords.length ? analysis.winningTitleWords.map((word) => word.word + ' (' + word.count + ')').join(' · ') : 'No title-word pattern detected.'}</Text>
+                <Text style={styles.microHeading}>Repeated title terms</Text>
+                <Text style={styles.bodyText}>{analysis.titlePatterns.length ? analysis.titlePatterns.join(' · ') : 'No repeated title terms detected.'}</Text>
+              </Section>
+              <Section title="Related title structures">
+                {analysis.relatedTitlePairs.length === 0
+                  ? <Text style={styles.bodyText}>No strong title-similarity pairs among the top 20 results.</Text>
+                  : analysis.relatedTitlePairs.slice(0, 5).map((pair, index) => (
+                    <View key={String(index)} style={styles.pairCard}>
+                      <Text style={styles.pairText}>{pair.firstTitle}</Text>
+                      <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% token overlap</Text>
+                      <Text style={styles.pairText}>{pair.secondTitle}</Text>
+                    </View>
+                  ))}
+              </Section>
+              <Section title="View distribution">
+                {analysis.distribution.map((bucket) => (
+                  <Text key={bucket.label} style={styles.bodyText}>
+                    {bucket.label} views · {bucket.count} videos
+                  </Text>
+                ))}
+              </Section>
+              <Section title="Breakout candidates">
+                <Text style={styles.bodyText}>Momentum ranking uses views ÷ channel-sample median, views/day, and the subscriber-size adjustment from OpenOutlier. This is a historical performance signal, not a forecast.</Text>
+                {analysis.candidates.slice(0, 20).map((candidate) => {
+                  const video = toScoutVideo(candidate.row, channel.title);
+                  return (
+                    <View key={candidate.row.videoId} style={styles.candidate}>
+                      <View style={styles.candidateHeader}>
+                        <Text style={styles.candidateScore}>{candidate.band.toUpperCase()} · {candidate.momentumScore.toFixed(2)}</Text>
+                        <Text style={styles.candidateMeta}>{candidate.row.outlierScore.toFixed(1)}× median · {compactCount(candidate.row.viewsPerDay)}/day · {candidate.contentType}</Text>
+                      </View>
+                      <VideoCard
+                        video={video}
+                        saved={savedSet.has(video.id)}
+                        onPlay={handlePlay}
+                        onToggleSave={toggleSavedVideo}
+                      />
+                    </View>
+                  );
+                })}
+              </Section>
+            </View>
+          )}
+        </ScrollView>
+        <VideoPlayerModal
+          video={playing}
+          queue={candidateVideos}
+          onSelect={setPlaying}
+          onClose={closePlayer}
+          saved={playing ? savedSet.has(playing.id) : false}
+          onToggleSave={toggleSavedVideo}
+        />
+      </SafeAreaView>
+    </View>
+  );
+}
+
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <View style={styles.metricCard}>
+      <Text style={styles.metricLabel}>{label}</Text>
+      <Text style={styles.metricValue}>{value}</Text>
+    </View>
+  );
+}
+
+function Section({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <View style={styles.section}>
+      <Text style={styles.sectionTitle}>{title}</Text>
+      {children}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: { flex: 1, backgroundColor: 'transparent' },
+  safeArea: { flex: 1 },
+  content: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 13 },
+  backButton: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', paddingVertical: 6 },
+  backText: { color: ink.secondary, fontSize: 12, fontWeight: '600' },
+  heading: { gap: 7 },
+  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  title: { color: ink.text, fontSize: 23, fontWeight: '800', letterSpacing: -0.5 },
+  subtitle: { color: ink.secondary, fontSize: 12, lineHeight: 18 },
+  form: { padding: 14, borderRadius: 18, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, gap: 10 },
+  inputLabel: { color: ink.text, fontSize: 11, fontWeight: '700' },
+  input: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: ink.lineStrong, color: ink.text, backgroundColor: 'rgba(255,255,255,0.035)', fontSize: 13 },
+  scanButton: { minHeight: 42, borderRadius: 999, backgroundColor: ink.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 },
+  scanButtonText: { color: ink.black, fontSize: 12, fontWeight: '800' },
+  disabled: { opacity: 0.45 },
+  quotaNote: { color: ink.quiet, fontSize: 10.5, lineHeight: 15 },
+  progressCard: { padding: 15, borderRadius: 15, backgroundColor: ink.panel, borderWidth: 1, borderColor: ink.line, alignItems: 'center', gap: 9 },
+  progressText: { color: ink.secondary, fontSize: 11.5 },
+  error: { color: ink.danger, fontSize: 12, lineHeight: 18 },
+  results: { gap: 12 },
+  channelCard: { padding: 15, borderRadius: 18, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, gap: 5 },
+  channelName: { color: ink.text, fontSize: 17, fontWeight: '800' },
+  channelMeta: { color: ink.accent, fontSize: 11, fontWeight: '700' },
+  channelDescription: { color: ink.quiet, fontSize: 10.5, lineHeight: 15 },
+  metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  metricCard: { width: '48%', minHeight: 70, padding: 11, borderRadius: 14, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, justifyContent: 'center', gap: 5 },
+  metricLabel: { color: ink.quiet, fontSize: 10 },
+  metricValue: { color: ink.text, fontSize: 17, fontWeight: '800' },
+  section: { padding: 14, borderRadius: 17, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, gap: 8 },
+  sectionTitle: { color: ink.text, fontSize: 13.5, fontWeight: '800' },
+  bodyText: { color: ink.secondary, fontSize: 11, lineHeight: 17 },
+  microHeading: { color: ink.accent, fontSize: 10.5, fontWeight: '700', marginTop: 4 },
+  pairCard: { gap: 4, padding: 9, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.025)' },
+  pairText: { color: ink.secondary, fontSize: 10.5, lineHeight: 15 },
+  pairScore: { color: ink.amber, fontSize: 10, fontWeight: '800' },
+  candidate: { gap: 5, marginTop: 8 },
+  candidateHeader: { gap: 3, paddingHorizontal: 4 },
+  candidateScore: { color: ink.live, fontSize: 10.5, fontWeight: '900' },
+  candidateMeta: { color: ink.quiet, fontSize: 10 },
+});

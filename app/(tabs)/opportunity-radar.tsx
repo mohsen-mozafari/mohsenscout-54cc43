@@ -170,6 +170,18 @@ export default function OpportunityRadarScreen() {
           <Text style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}>{keyReady ? 'API READY' : 'SET API KEY'}</Text>
         </PressableFeedback>
       </View>
+      <PressableFeedback
+        accessibilityRole="button"
+        accessibilityLabel="Open full YouTube channel analysis"
+        onPress={() => router.push('/channel-analyzer')}
+        style={styles.channelAnalyzerLink}
+      >
+        <View style={styles.channelAnalyzerCopy}>
+          <Text style={styles.channelAnalyzerTitle}>Analyze a YouTube channel</Text>
+          <Text style={styles.channelAnalyzerSubtitle}>Channel metrics, upload patterns and breakout videos</Text>
+        </View>
+        <Text style={styles.channelAnalyzerArrow}>OPEN →</Text>
+      </PressableFeedback>
       <View style={styles.searchRow}>
         <Input aria-label="Opportunity topic" value={query} onChangeText={setQuery}
           placeholder="Enter a space topic..." placeholderTextColor={ink.quiet}
@@ -253,6 +265,11 @@ const styles = StyleSheet.create({
   safeArea: { flex: 1 },
   listContent: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112 },
   header: { gap: 12, marginBottom: 12 },
+  channelAnalyzerLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 13, paddingVertical: 11, borderRadius: 15, borderWidth: 1, borderColor: ink.accentBorder, backgroundColor: 'rgba(114,230,255,0.055)' },
+  channelAnalyzerCopy: { flex: 1, gap: 3 },
+  channelAnalyzerTitle: { color: ink.accent, fontSize: 12, fontWeight: '800' },
+  channelAnalyzerSubtitle: { color: ink.secondary, fontSize: 10, lineHeight: 14 },
+  channelAnalyzerArrow: { color: ink.accent, fontSize: 9, fontWeight: '900' },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
   titleCopy: { flex: 1, gap: 7 },
   headingLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },
