@@ -82,7 +82,7 @@ export function durationSplit(rows: ResearchRow[], thresholdSeconds = 60): Durat
 
 export function bestTimeHeatmap(rows: ResearchRow[]): number[][] {
   const sum: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
-  const count: number[][] = Array.from({ length: 7 }, () => new Array(24).fill(0));
+  const count: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
   for (const row of rows) {
     const date = new Date(row.publishedAt);
     const day = date.getUTCDay();
