@@ -38,9 +38,11 @@ function median(values: number[]): number | null {
 }
 export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): OpportunityAnalysis {
   const rows = videos.map((video) => {
-    const views = readCount(video, 'views');
-    const likes = readCount(video, 'likes');
-    const comments = readCount(video, 'comments');
+    const publishedAt = Date.parse(video.date ?? '');
+    const isFutureDated = Number.isFinite(publishedAt) && publishedAt > now;
+    const views = isFutureDated ? null : readCount(video, 'views');
+    const likes = isFutureDated ? null : readCount(video, 'likes');
+    const comments = isFutureDated ? null : readCount(video, 'comments');
     const velocity = computeViewVelocity(video, now);
     const engagementRatePct =
       views !== null && views > 0 && likes !== null && comments !== null

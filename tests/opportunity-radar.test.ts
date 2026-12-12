@@ -29,7 +29,7 @@ void test('Opportunity Radar ranks topic results using a deterministic median an
   assert.equal(result.titleFormats['how-to'], 1);
   assert.equal(result.titleFormats.statement, 1);
 });
-void test('Opportunity Radar does not score zero, missing, malformed, or future-dated views', () => {
+void test('Opportunity Radar excludes zero, missing, malformed, and future-dated metrics from scoring', () => {
   const now = Date.parse('2026-12-13T00:00:00.000Z');
   const zero = makeVideo('video000004', 'Zero views', '0', new Date(now - 86400000).toISOString());
   const malformed = {
