@@ -80,10 +80,13 @@ export function createChannelFetchJson(
       throw error;
     }
     beforeRequest?.();
+    const requestUrl = new URL(url);
+    const apiKey = requestUrl.searchParams.get('key');
+    requestUrl.searchParams.delete('key');
     let responseReceived = false;
     try {
       return await request(
-        url,
+        requestUrl.toString(),
         async (response) => {
           responseReceived = true;
           // A YouTube API response consumes a read unit even when its HTTP status is an error.
@@ -108,7 +111,10 @@ export function createChannelFetchJson(
           }
           return payload;
         },
-        { signal },
+        {
+          signal,
+          ...(apiKey ? { headers: { 'X-Goog-Api-Key': apiKey } } : {}),
+        },
         timeoutMs,
       );
     } catch (error) {

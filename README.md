@@ -1,66 +1,60 @@
 # MOHSEN SCOUT
 
-An Android-first personal reader for space news and YouTube updates, with public YouTube video search and offline English-to-Persian translation. The interface is in English. News translated on Android is shown in Persian right-to-left, without replacing the original.
+MOHSEN SCOUT is an Android-first research reader for space news and YouTube intelligence. The English interface combines live publisher feeds, public YouTube search, channel analysis, saved research, and offline English-to-Persian translation. The app does not require an external backend.
 
-## Features
+## Application features
 
-- **Space News**: publisher RSS/Atom, chronological feeds, publisher/date filters, search, source health, cached results and a labeled NASA archive story when no live stories are available.
-- **YouTube News**: official and independent sources, topic and date filters, and a relevance filter for broader publications.
-- **YouTube Search**: public search via `search.list` and enrichment via `videos.list`, including duration and public statistics when available. Search supports ordering, publication window, duration, results per page and pagination.
-- **Library**: saved stories, cached Persian translations, language pack management, API key management and separate cache clearing.
+- **Space News** — publisher RSS/Atom feeds, date and publisher filters, search, source health, cached results, and fallback/archive presentation when live feeds are unavailable.
+- **YouTube News** — official and independent sources, topic/date filters, and relevance filtering.
+- **Opportunity Radar** — topic-based public YouTube discovery, view-velocity and relative-performance analysis, breakout scoring, save/play flows, and entry to Channel Analyzer.
+- **YouTube Search** — YouTube Data API v3 search, video metadata/statistics enrichment, filters, ordering, publication windows, and pagination.
+- **Channel Analyzer** — resolves channel IDs and @handles, analyzes up to 200 recent public uploads, and presents channel metrics, view distribution, upload-time observations, tag/title patterns, title similarity, and ranked candidates. Metrics with unavailable public data are not treated as actual zeroes. The scoring indicators are ranking aids, not forecasts or probabilities.
+- **Research Library** — saved stories and videos, cached Persian translations, notes/projects, API-key management, diagnostics, and storage controls.
+- **Offline Persian translation** — Android-native ML Kit language-pack workflow; the original article remains available alongside the Persian translation.
 
-News is shown as received from the feeds. “Available feed text” is not a guarantee of a complete article. The source panel includes official reference pages where no reliable syndication endpoint is configured. Some publishers do not allow browser RSS requests; Android uses the publisher feeds directly. No website is embedded in a WebView.
+The separate `tools/youtube-scout` directory contains a Python/CLI research companion. It is not executed inside the Android/Expo runtime.
 
-## Setup
+## Setup and development
 
-Use Node.js 22+, npm, JDK 17, and the Android SDK/NDK versions selected by the generated Gradle project. Use a Google Play-enabled Android device or emulator for language pack download. Install the Android SDK platform-tools and current build-tools (including `zipalign` and `apksigner`).
+Use Node.js 24 (20.19.4 or newer), npm, JDK 17, and the Android toolchain used by the release workflow: Android SDK Platform 37, Build Tools 37.0.0, and NDK 27.1.12297006.
 
 ```sh
 npm ci
-npm test
 npm run lint
 npm run lint:css
+npm test
 npm run expo-check
-npx expo run:android
 ```
 
-Expo Go and the web preview do not include the custom translation module. A local Android build is required. The native module is in `modules/scout-translation` and is discovered by Expo autolinking. `android/` is generated; the local module within `modules/` is source and must be committed.
+The Android app includes the custom native module in `modules/scout-translation`; Expo autolinks it. Expo Go and the web preview do not include the native translation implementation. A real Android development/release build is required to verify native behavior.
 
 ## YouTube API key
 
-Enable **YouTube Data API v3** in Google Cloud and create a key restricted to that API. Enter it only in the app at **Library → API Connections**, then select **Test connection**. The Android key is stored via SecureStore and sent only to Google's YouTube API in an HTTPS request header. Protect the project’s quota, and rotate the key if exposed. A client-held key is not a backend secret. A browser key is session-only. News and saved stories work without a key; no `.env` key is required.
+Enable **YouTube Data API v3** in Google Cloud and create a key restricted to that API. Enter it in **Library → API Connections**, then select **Test connection**. Android stores the key with SecureStore. YouTube requests send it in the `X-Goog-Api-Key` HTTPS header; it is not embedded in request URLs. The browser preview keeps the key in session memory only. A client-held key is not a backend secret: restrict the key to the required API and rotate it if exposed. News and saved research work without a key.
 
-## Persian translation
+The app tracks YouTube read quota and search-call usage separately. Channel analysis uses public channel, upload-playlist, and video-list endpoints and is limited to the latest 200 uploads per scan.
 
-On Android, go to **Library → Offline Persian Translation** and select **Download Persian Language Pack** with Wi-Fi or mobile data. Wait for **Ready**. Then select **Translate to Persian** on a story. **Show Original** and **Show Persian** switch between the two. A repair reinstalls the pack and requires internet. No news text goes to a translation service.
+## Offline Persian translation
 
-## Signed Android APK
+On Android, open **Library → Offline Persian Translation** and download the Persian language pack while connected to the internet. Wait for **Ready**, then choose **Translate to Persian** on a story. **Show Original** and **Show Persian** switch between the source and translation. A pack repair requires internet; story text is not sent to an external translation service.
 
-This project is an independent standalone application with no link to any previous MOHSEN SCOUT repository or release. The default application ID is `me.bilt.mohsenscout.standalone`; the current release version is `1.0.6` with Android `versionCode` 7. Increase `versionCode` in `app.config.ts` for each subsequent release and set the version through Bilt or the config. Do not publish a keystore, password, account token or signing credential.
+## Signed Android release
 
-On a machine with the Android build toolchain, set `ANDROID_SDK_ROOT`, `ANDROID_BUILD_TOOLS`, `SCOUT_SIGNING_KEYSTORE` (absolute local path), `SCOUT_SIGNING_ALIAS`, `SCOUT_STORE_PASSWORD` and `SCOUT_KEY_PASSWORD` from your environment or local secret store. From a clean release checkout:
+- Android package: `me.bilt.mohsenscout.standalone`
+- Current version: `1.0.8`
+- Current Android `versionCode`: `9`
+- Release architecture: ARM64 (`arm64-v8a`)
+
+A push to `main` triggers the primary GitHub Actions release workflow. It restores and checks the dedicated release keystore, generates the Android project, runs tests and native autolinking checks, builds the release APK, aligns and signs it, verifies package identity and certificate, and uploads a single `MOHSEN-SCOUT-release.apk` artifact. The APK is available from the workflow run's Artifacts section. Do not commit keystores, passwords, API keys, or signing credentials.
+
+For a controlled local build, configure `ANDROID_SDK_ROOT`, `ANDROID_BUILD_TOOLS`, `SCOUT_SIGNING_KEYSTORE`, `SCOUT_SIGNING_ALIAS`, `SCOUT_STORE_PASSWORD`, and `SCOUT_KEY_PASSWORD`, then run:
 
 ```sh
-npm ci
 bash scripts/android-release.sh
-adb install dist/android/MOHSEN-SCOUT-release.apk
 ```
 
-The script generates Android resources, runs the fixture checks, compiles the release, signs it using the supplied key and verifies the signature. The final upload candidate is `dist/android/MOHSEN-SCOUT-release.apk`. Bilt's Android download is an AAB, not a directly installable APK. Do not attach a debug APK to a release.
+## Verification scope and limitations
 
-## Verification and release gates
+The repository test suite covers pure logic, API adapters with mocked responses, feed parsing, storage, translation helpers, Android native-module unit tests, and regression cases. CI also checks lint, CSS, Expo dependency compatibility (advisory), and Android native-module autolinking. The signed release workflow verifies packaging, ARM64 ABI, package/version identity, and signing certificate.
 
-1. **Launcher**: after clean prebuild, inspect `android/app/src/main/res/mipmap*` and the generated launcher XML. Run `apkanalyzer manifest print` and `apkanalyzer files list` on the signed APK, extract the packaged launcher PNGs and inspect their foreground, background and monochrome variants. Compare them with `public/icons/scout.svg`. Fresh-install and inspect normal/themed launcher icons on Android (themed icons require a compatible launcher). Generated PNGs are derived from the single SVG during `npm ci` and `npm run icons`.
-2. **Native offline**: download the pack and verify **Ready**. Save two English stories. Translate the first, show original and Persian, stop the app, enable airplane mode with Wi-Fi off, reopen, check **Ready**, and translate the second story for the first time. Confirm Persian body, paragraph order and absence of crashes. Also test download with unavailable Play services, no network and repair.
-3. **Feeds and storage**: refresh both desks on-device; compare healthy publishers with their originals; block one feed without blocking the others; check timestamps and date filters, RSS/Atom text and optional images. Save/remove stories, force-stop, restart, and clear cache without losing saved stories, their translations or the language pack.
-4. **YouTube**: on-device, test a valid restricted key, invalid key, wrong API restrictions, quota exhaustion, no network, no results, and pagination. Compare public statistics by video ID and verify omitted metrics are absent.
-5. **Repository**: connect through Bilt Settings → GitHub → Accounts and create a new private `MOHSEN-SCOUT` mirror from the Repository tab. Build from the exact checked-out SHA to be tagged. Pass the checks, then attach the signed APK to the GitHub Release, verify repository access and asset download, and record the tag, commit SHA and APK checksum.
-
-The fixture suite covers parser inputs, deduplication, filters, a simulated request timeout, API merge/error/paging cases, translation segmentation and generated PNG dimensions. A web preview or fixture check is not evidence of successful offline translation, APK contents or release readiness.
-
-### Workspace verification status
-
-- Lint and TypeScript: passed. Expo Doctor: 20/20 checks passed; Expo dependency compatibility passed.
-- Browser: visual checks covered all four tabs, including narrow Library and Search layouts. YouTube News rendered live stories; some publisher feeds were blocked by browser CORS. A Bilt security scan flagged opening runtime URLs for manual review; the app checks for HTTP(S), rejects embedded credentials and verifies the publisher host against the source allowlist before opening.
-- Icon: canonical SVG and generated color and monochrome PNGs inspected. Generated native mipmaps and packaged APK resources have not been inspected.
-- Not executed in this workspace: `npm test`, Android release build and fresh install, live authenticated YouTube Search, and native ML Kit translation in airplane mode. GitHub repository, tag, release and APK links have not been created or verified.
+A green automated test suite does not prove that every external publisher feed is currently healthy, that a user's YouTube API key has the correct permissions/quota, or that all flows have been exercised on every physical Android device. Live YouTube requests, offline language-pack operation, fresh-install behavior, media permissions, and real-device UI interactions should be checked on a device before public distribution.
