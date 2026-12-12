@@ -80,10 +80,6 @@ export default function OpportunityRadarScreen() {
       setError('The daily YouTube search-call limit has been reached. Try again after it resets.');
       return;
     }
-    if (currentUsage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-      setError('The daily YouTube API quota has been reached. Try again after it resets.');
-      return;
-    }
     controllerRef.current?.abort();
     const controller = new AbortController();
     controllerRef.current = controller;
