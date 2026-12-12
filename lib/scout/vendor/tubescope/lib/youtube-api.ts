@@ -12,6 +12,15 @@ export function makeFetchJson(): FetchJson {
   };
 }
 
+function readPublicCount(value: unknown): { count: number; available: boolean } {
+  if (typeof value !== 'string' && typeof value !== 'number') return { count: 0, available: false };
+  const raw = String(value);
+  if (!/^\d+$/.test(raw)) return { count: 0, available: false };
+  const count = Number(raw);
+  if (!Number.isSafeInteger(count) || count < 0) return { count: 0, available: false };
+  return { count, available: true };
+}
+
 function isoDurationToSeconds(iso: string): number {
   const m = iso.match(/P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!m) return 0;
@@ -19,19 +28,29 @@ function isoDurationToSeconds(iso: string): number {
   return (Number(d) || 0) * 86400 + (Number(h) || 0) * 3600 + (Number(min) || 0) * 60 + (Number(s) || 0);
 }
 
-export async function fetchChannelMeta(fj: FetchJson, apiKey: string, channelId: string, signal?: AbortSignal): Promise<ChannelMeta> {
-  const url = `${BASE}/channels?part=snippet,statistics,contentDetails&id=${channelId}&key=${apiKey}`;
+export async function fetchChannelMeta(
+  fj: FetchJson,
+  apiKey: string,
+  channelId: string,
+  signal?: AbortSignal,
+): Promise<ChannelMeta> {
+  const url = `${BASE}/channels?part=snippet,statistics,contentDetails&id=${encodeURIComponent(channelId)}&key=${encodeURIComponent(apiKey)}`;
   const data = await fj(url, signal);
   const item = data.items?.[0];
-  if (!item) throw new Error('Channel not found');
+  if (!item?.id || !item.snippet || !item.contentDetails?.relatedPlaylists?.uploads) {
+    throw new Error('YouTube did not return the public channel details or uploads playlist.');
+  }
+  const subscribers = readPublicCount(item.statistics?.subscriberCount);
+  const totalViews = readPublicCount(item.statistics?.viewCount);
+  const videoCount = readPublicCount(item.statistics?.videoCount);
   return {
     id: item.id,
-    title: item.snippet.title,
+    title: typeof item.snippet.title === 'string' ? item.snippet.title : 'Untitled channel',
     description: item.snippet.description ?? '',
-    publishedAt: item.snippet.publishedAt,
-    subscriberCount: Number(item.statistics.subscriberCount ?? 0),
-    totalViewCount: Number(item.statistics.viewCount ?? 0),
-    videoCount: Number(item.statistics.videoCount ?? 0),
+    publishedAt: item.snippet.publishedAt ?? '',
+    subscriberCount: subscribers.count,
+    totalViewCount: totalViews.count,
+    videoCount: videoCount.count,
     uploadsPlaylistId: item.contentDetails.relatedPlaylists.uploads,
     thumbnail: item.snippet.thumbnails?.default?.url ?? '',
     country: item.snippet.country,
@@ -39,48 +58,71 @@ export async function fetchChannelMeta(fj: FetchJson, apiKey: string, channelId:
 }
 
 export async function fetchAllVideoIds(
-  fj: FetchJson, apiKey: string, uploadsPlaylistId: string, onPage?: (count: number) => void,
-  limit = 200, signal?: AbortSignal,
+  fj: FetchJson,
+  apiKey: string,
+  uploadsPlaylistId: string,
+  onPage?: (count: number) => void,
+  limit = 200,
+  signal?: AbortSignal,
 ): Promise<string[]> {
+  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
   const ids: string[] = [];
+  const seen = new Set<string>();
   let pageToken = '';
   do {
-    const url = `${BASE}/playlistItems?part=contentDetails&playlistId=${uploadsPlaylistId}&maxResults=50${pageToken ? `&pageToken=${pageToken}` : ''}&key=${apiKey}`;
+    if (signal?.aborted) throw new Error('Aborted');
+    const url =
+      `${BASE}/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=50` +
+      `${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}&key=${encodeURIComponent(apiKey)}`;
     const data = await fj(url, signal);
-    for (const it of data.items ?? []) {
-      if (ids.length >= limit) break;
-      const id = it?.contentDetails?.videoId;
-      if (typeof id === 'string' && id) ids.push(id);
+    for (const item of data.items ?? []) {
+      if (ids.length >= safeLimit) break;
+      const id = item?.contentDetails?.videoId;
+      if (typeof id === 'string' && id && !seen.has(id)) {
+        seen.add(id);
+        ids.push(id);
+      }
     }
-    pageToken = ids.length >= limit ? '' : (data.nextPageToken ?? '');
+    pageToken = ids.length >= safeLimit ? '' : (data.nextPageToken ?? '');
     onPage?.(ids.length);
   } while (pageToken);
   return ids;
 }
 
 export async function fetchVideosByIds(
-  fj: FetchJson, apiKey: string, ids: string[], onBatch?: (count: number) => void,
+  fj: FetchJson,
+  apiKey: string,
+  ids: string[],
+  onBatch?: (count: number) => void,
   signal?: AbortSignal,
 ): Promise<RawVideo[]> {
   const out: RawVideo[] = [];
   for (let i = 0; i < ids.length; i += 50) {
+    if (signal?.aborted) throw new Error('Aborted');
     const batch = ids.slice(i, i + 50);
-    const url = `${BASE}/videos?part=snippet,statistics,contentDetails&id=${batch.join(',')}&key=${apiKey}`;
+    const url = `${BASE}/videos?part=snippet,statistics,contentDetails&id=${batch.map(encodeURIComponent).join(',')}&key=${encodeURIComponent(apiKey)}`;
     const data = await fj(url, signal);
-    for (const it of data.items ?? []) {
+    for (const item of data.items ?? []) {
+      if (!item?.id || typeof item.snippet?.title !== 'string' || typeof item.snippet?.publishedAt !== 'string') continue;
+      const views = readPublicCount(item.statistics?.viewCount);
+      const likes = readPublicCount(item.statistics?.likeCount);
+      const comments = readPublicCount(item.statistics?.commentCount);
       out.push({
-        videoId: it.id,
-        title: it.snippet.title,
-        publishedAt: it.snippet.publishedAt,
-        viewCount: Number(it.statistics?.viewCount ?? 0),
-        likeCount: Number(it.statistics?.likeCount ?? 0),
-        commentCount: Number(it.statistics?.commentCount ?? 0),
-        durationSeconds: isoDurationToSeconds(it.contentDetails?.duration ?? 'PT0S'),
-        definition: it.contentDetails?.definition ?? 'sd',
-        caption: it.contentDetails?.caption === 'true',
-        tags: it.snippet?.tags ?? [],
-        categoryId: it.snippet?.categoryId ?? '',
-        thumbnail: it.snippet?.thumbnails?.medium?.url ?? '',
+        videoId: item.id,
+        title: item.snippet.title,
+        publishedAt: item.snippet.publishedAt,
+        viewCount: views.count,
+        likeCount: likes.count,
+        commentCount: comments.count,
+        viewsAvailable: views.available,
+        likesAvailable: likes.available,
+        commentsAvailable: comments.available,
+        durationSeconds: isoDurationToSeconds(item.contentDetails?.duration ?? 'PT0S'),
+        definition: item.contentDetails?.definition ?? 'sd',
+        caption: item.contentDetails?.caption === 'true',
+        tags: item.snippet?.tags ?? [],
+        categoryId: item.snippet?.categoryId ?? '',
+        thumbnail: item.snippet?.thumbnails?.maxres?.url ?? item.snippet?.thumbnails?.high?.url ?? item.snippet?.thumbnails?.medium?.url ?? '',
       });
     }
     onBatch?.(out.length);

@@ -25,6 +25,7 @@ export interface BestTimeSlot {
   day: string;
   hourUtc: number;
   averageViews: number;
+  uploadCount: number;
 }
 
 export interface RelatedTitlePair {
@@ -35,8 +36,8 @@ export interface RelatedTitlePair {
 
 export interface RankedChannelVideo {
   row: VideoRow;
-  momentumScore: number;
-  band: ScoreBand;
+  momentumScore: number | null;
+  band: ScoreBand | null;
   contentType: 'long' | 'short';
   titleFormat: TitleFormat;
 }
@@ -47,7 +48,7 @@ export interface ChannelAnalysis {
   candidates: RankedChannelVideo[];
   viewsSkew: number;
   consistencyCV: number;
-  uploadsPerMonth: number;
+  uploadsPerMonth: number | null;
   durationSplit: ReturnType<typeof durationSplit>;
   distribution: ReturnType<typeof distributionBuckets>;
   bestTimes: BestTimeSlot[];
@@ -101,28 +102,44 @@ export async function resolveChannelId(
 
 export function buildChannelAnalysis(dataset: ChannelDataset, channelId = dataset.channel.id): ChannelAnalysis {
   const candidates: RankedChannelVideo[] = dataset.videos.map((row) => {
-    const momentumScore = computeMomentumScore(
-      row.outlierScore,
-      row.viewsPerDay,
-      dataset.channel.subscriberCount,
-      dataset.summary.medianViews,
-    );
+    const canScore = row.viewsAvailable !== false && dataset.summary.medianViews > 0;
+    const momentumScore = canScore
+      ? computeMomentumScore(
+          row.outlierScore,
+          row.viewsPerDay,
+          dataset.channel.subscriberCount,
+          dataset.summary.medianViews,
+        )
+      : null;
     return {
       row,
       momentumScore,
-      band: getScoreBand(momentumScore),
+      band: momentumScore === null ? null : getScoreBand(momentumScore),
       contentType: getContentType(row.durationSeconds),
       titleFormat: titleFormat(row.title),
     };
   });
-  candidates.sort((a, b) => b.momentumScore - a.momentumScore || b.row.viewsPerDay - a.row.viewsPerDay);
+  candidates.sort((a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1) || b.row.viewsPerDay - a.row.viewsPerDay);
 
   const heatmap = bestTimeHeatmap(dataset.videos);
+  const slotCounts = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+  for (const row of dataset.videos) {
+    if (row.viewsAvailable === false) continue;
+    const date = new Date(row.publishedAt);
+    const day = date.getUTCDay();
+    const hour = date.getUTCHours();
+    if (Number.isFinite(date.getTime())) slotCounts[day]![hour] = (slotCounts[day]![hour] ?? 0) + 1;
+  }
   const bestTimes: BestTimeSlot[] = [];
   for (let day = 0; day < heatmap.length; day++) {
     for (let hour = 0; hour < (heatmap[day]?.length ?? 0); hour++) {
       const averageViews = heatmap[day]?.[hour] ?? 0;
-      if (averageViews > 0) bestTimes.push({ day: DAY_NAMES[day] ?? String(day), hourUtc: hour, averageViews });
+      if (averageViews > 0) bestTimes.push({
+        day: DAY_NAMES[day] ?? String(day),
+        hourUtc: hour,
+        averageViews,
+        uploadCount: slotCounts[day]?.[hour] ?? 0,
+      });
     }
   }
   bestTimes.sort((a, b) => b.averageViews - a.averageViews);
@@ -153,7 +170,7 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
     viewsSkew: viewsSkew(dataset.videos),
     consistencyCV: consistencyCV(dataset.videos),
     uploadsPerMonth: uploadsPerMonth(dataset.videos),
-    durationSplit: durationSplit(dataset.videos),
+    durationSplit: durationSplit(dataset.videos, 180),
     distribution: distributionBuckets(dataset.videos),
     bestTimes: bestTimes.slice(0, 5),
     topTags: topTags(dataset.videos, 12),
@@ -179,5 +196,8 @@ export async function loadChannelAnalysis(
     { maxVideos: 200, signal },
   );
   if (signal?.aborted) throw new Error('Aborted');
+  if (dataset.videos.length === 0) {
+    throw new Error('No public uploads with usable video metadata were returned for this channel.');
+  }
   return buildChannelAnalysis(dataset, channelId);
 }

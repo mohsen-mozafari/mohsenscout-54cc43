@@ -28,7 +28,7 @@ function bandColor(band: OpportunityCandidate['band']): string {
 function bandLabel(band: OpportunityCandidate['band']): string {
   if (band === 'fire') return 'BREAKOUT';
   if (band === 'hot') return 'HIGH MOMENTUM';
-  if (band === 'warm') return 'RISING';
+  if (band === 'warm') return 'BASELINE SIGNAL';
   return 'NOT SCORED';
 }
 function formatTitleFormat(value: string): string {
@@ -228,8 +228,7 @@ export default function OpportunityRadarScreen() {
               .map((entry) => formatTitleFormat(entry[0]) + ': ' + entry[1]).join('  ·  ')}
           </Text>
           <Text style={styles.methodNote}>
-            Scores compare videos in this result set using views/day and the topic sample median.
-            They are discovery signals, not forecasts or channel-wide performance scores.
+            Scores compare videos in this result set using views/day and the topic sample median. FIRE starts at 10, HIGH MOMENTUM at 5, and BASELINE SIGNAL is below 5. These are ranking bands, not probabilities or forecasts.
           </Text>
         </View>
       )}

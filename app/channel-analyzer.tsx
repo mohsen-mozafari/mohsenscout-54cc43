@@ -36,6 +36,10 @@ function formatDuration(seconds: number): string {
 }
 
 function toScoutVideo(row: RankedChannelVideo['row'], channelName: string): Video {
+  const stats: Video['stats'] = [];
+  if (row.viewsAvailable !== false) stats.push({ label: 'views', count: String(row.viewCount) });
+  if (row.likesAvailable !== false) stats.push({ label: 'likes', count: String(row.likeCount) });
+  if (row.commentsAvailable !== false) stats.push({ label: 'comments', count: String(row.commentCount) });
   return {
     id: row.videoId,
     title: row.title,
@@ -46,11 +50,7 @@ function toScoutVideo(row: RankedChannelVideo['row'], channelName: string): Vide
     duration: formatDuration(row.durationSeconds),
     isHd: row.definition === 'hd',
     hasCaptions: row.caption,
-    stats: [
-      { label: 'views', count: String(row.viewCount) },
-      { label: 'likes', count: String(row.likeCount) },
-      { label: 'comments', count: String(row.commentCount) },
-    ],
+    stats,
   };
 }
 
@@ -118,6 +118,7 @@ export default function ChannelAnalyzerScreen() {
     setLoading(true);
     setError('');
     setProgress({ fetched: 0, total: 0 });
+    setAnalysis(null);
     try {
       const apiKey = (await getKey()).trim();
       if (!mountedRef.current || requestId !== sequenceRef.current) return;
@@ -230,43 +231,52 @@ export default function ChannelAnalyzerScreen() {
                   {compactCount(channel.subscriberCount)} subscribers · {compactCount(channel.videoCount)} uploads · {analysis.dataset.videos.length} analyzed
                 </Text>
                 <Text style={styles.channelDescription}>
-                  {analysis.dataset.videos.length < channel.videoCount
-                    ? 'Analysis is based on the latest 200 public uploads (or the full catalog when smaller).'
-                    : 'Analysis covers the publicly available uploads returned by YouTube.'}
-                  {' '}Subscriber numbers may be hidden by the channel owner.
+                  Analysis covers up to the latest 200 public uploads, not the channel’s lifetime totals. Subscriber numbers may be hidden by the channel owner.
                 </Text>
               </View>
               <View style={styles.metricGrid}>
                 <Metric label="Median views" value={compactCount(summary.medianViews)} />
                 <Metric label="Mean views" value={compactCount(summary.meanViews)} />
                 <Metric label="Total views in sample" value={compactCount(summary.totalViews)} />
-                <Metric label="Upload cadence" value={analysis.uploadsPerMonth.toFixed(1) + '/month'} />
+                <Metric label="Upload pace" value={analysis.uploadsPerMonth === null ? 'Not enough data' : analysis.uploadsPerMonth.toFixed(1) + '/month'} />
                 <Metric label="Mean / median" value={analysis.viewsSkew.toFixed(2) + '×'} />
                 <Metric label="Consistency CV" value={analysis.consistencyCV.toFixed(2)} />
               </View>
-              <Section title="Format comparison">
-                <Text style={styles.bodyText}>Under 60 seconds: {analysis.durationSplit.shorts.count} videos · median {compactCount(analysis.durationSplit.shorts.medianViews)} views</Text>
-                <Text style={styles.bodyText}>60 seconds or longer: {analysis.durationSplit.long.count} videos · median {compactCount(analysis.durationSplit.long.medianViews)} views</Text>
-                <Text style={styles.bodyText}>Mean / median above 1 suggests a hit-driven view distribution; CV measures dispersion, not video quality.</Text>
+              <Section title="How to read the channel metrics">
+                <Text style={styles.bodyText}>Median views is the middle result in this sample: half the analyzed uploads have more views and half have fewer.</Text>
+                <Text style={styles.bodyText}>Mean ÷ median compares the average with the middle video. A much higher average usually means a few hits are pulling the average upward.</Text>
+                <Text style={styles.bodyText}>Consistency CV is standard deviation ÷ mean. Lower values mean view counts are more tightly grouped; higher values mean wider variation. It is not a quality score.</Text>
+                <Text style={styles.bodyText}>Upload pace is estimated from the time span between sampled uploads. With fewer than two distinct upload dates, it is shown as unavailable.</Text>
+                <Text style={styles.bodyText}>All sample totals below refer to up to 200 recent uploads, not the channel’s lifetime performance.</Text>
               </Section>
-              <Section title="Best-performing upload slots (UTC)">
+              <Section title="Video length comparison">
+                <Text style={styles.bodyText}>3 minutes or less: {analysis.durationSplit.shorts.count} short-length candidates · median {compactCount(analysis.durationSplit.shorts.medianViews)} views</Text>
+                <Text style={styles.bodyText}>Longer than 3 minutes: {analysis.durationSplit.long.count} videos · median {compactCount(analysis.durationSplit.long.medianViews)} views</Text>
+                <Text style={styles.bodyText}>Length alone cannot confirm a YouTube Short. The public data used here does not reliably establish the video’s vertical format.</Text>
+              </Section>
+              <Section title="Observed upload times with higher average views">
+                <Text style={styles.bodyText}>These are historical averages, not guaranteed best publishing times. Times are UTC; check the upload count before drawing a conclusion.</Text>
                 {analysis.bestTimes.length === 0
-                  ? <Text style={styles.bodyText}>Not enough timestamp data.</Text>
+                  ? <Text style={styles.bodyText}>Not enough public view data to compare upload times.</Text>
                   : analysis.bestTimes.map((slot) => (
                     <Text key={slot.day + slot.hourUtc} style={styles.bodyText}>
-                      {slot.day} at {String(slot.hourUtc).padStart(2, '0')}:00 UTC · {compactCount(slot.averageViews)} average views
+                      {slot.day} · {String(slot.hourUtc).padStart(2, '0')}:00 UTC · {compactCount(slot.averageViews)} average views · {slot.uploadCount} uploads{slot.uploadCount < 3 ? ' (small sample)' : ''}
                     </Text>
                   ))}
               </Section>
               <Section title="Tags and title patterns">
                 <Text style={styles.microHeading}>Most-used tags</Text>
+                <Text style={styles.bodyText}>How often creators used each tag in this sample; frequency does not prove that a tag caused higher views.</Text>
                 <Text style={styles.bodyText}>{analysis.topTags.length ? analysis.topTags.map((tag) => tag.tag + ' (' + tag.count + ')').join(' · ') : 'Tags are not publicly available for these videos.'}</Text>
-                <Text style={styles.microHeading}>Words in top outlier titles</Text>
+                <Text style={styles.microHeading}>Words in the highest relative-view titles</Text>
+                <Text style={styles.bodyText}>Words that appear most often among the 15 videos with the highest views-to-median ratio.</Text>
                 <Text style={styles.bodyText}>{analysis.winningTitleWords.length ? analysis.winningTitleWords.map((word) => word.word + ' (' + word.count + ')').join(' · ') : 'No title-word pattern detected.'}</Text>
                 <Text style={styles.microHeading}>Repeated title terms</Text>
+                <Text style={styles.bodyText}>Common title words across the sample, not automatically a winning formula.</Text>
                 <Text style={styles.bodyText}>{analysis.titlePatterns.length ? analysis.titlePatterns.join(' · ') : 'No repeated title terms detected.'}</Text>
               </Section>
               <Section title="Related title structures">
+                <Text style={styles.bodyText}>Similarity is based on shared meaningful words (token overlap), not AI understanding of the title’s meaning.</Text>
                 {analysis.relatedTitlePairs.length === 0
                   ? <Text style={styles.bodyText}>No strong title-similarity pairs among the top 20 results.</Text>
                   : analysis.relatedTitlePairs.slice(0, 5).map((pair) => (
@@ -278,21 +288,45 @@ export default function ChannelAnalyzerScreen() {
                   ))}
               </Section>
               <Section title="View distribution">
-                {analysis.distribution.map((bucket) => (
-                  <Text key={bucket.label} style={styles.bodyText}>
-                    {bucket.label} views · {bucket.count} videos
-                  </Text>
-                ))}
+                <Text style={styles.bodyText}>Each bar shows how many sampled uploads fall into that view range. The ranges are logarithmic so smaller and larger channels of views can both be seen.</Text>
+                {analysis.distribution.length === 0
+                  ? <Text style={styles.bodyText}>No public view counts were available for the distribution.</Text>
+                  : analysis.distribution.map((bucket) => {
+                    const maxCount = Math.max(1, ...analysis.distribution.map((item) => item.count));
+                    const width = Math.max(2, (bucket.count / maxCount) * 100);
+                    return (
+                      <View key={bucket.label} style={styles.distributionRow}>
+                        <Text style={styles.distributionRange}>{bucket.label}</Text>
+                        <View style={styles.distributionTrack}>
+                          <View style={[styles.distributionFill, { width: width + '%' }]} />
+                        </View>
+                        <Text style={styles.distributionCount}>{bucket.count}</Text>
+                      </View>
+                    );
+                  })}
+              </Section>
+              <Section title="How the breakout score works">
+                <Text style={styles.bodyText}>Outlier ratio = a video’s views ÷ the sample median. A value of 2× means twice the median views in this channel sample.</Text>
+                <Text style={styles.bodyText}>Momentum combines that ratio, average views per day and a channel-size adjustment. It is a ranking aid, not a percentage, probability or forecast.</Text>
+                <Text style={styles.bodyText}>FIRE starts at 10 points, HOT at 5 points, and WARM is below 5. These are upstream score bands, not guarantees of future growth.</Text>
+                <Text style={styles.bodyText}>Videos with hidden public view counts or a zero sample median are not scored.</Text>
               </Section>
               <Section title="Breakout candidates">
-                <Text style={styles.bodyText}>Momentum ranking uses views ÷ channel-sample median, views/day, and the subscriber-size adjustment from OpenOutlier. This is a historical performance signal, not a forecast.</Text>
                 {analysis.candidates.slice(0, 20).map((candidate) => {
                   const video = toScoutVideo(candidate.row, channel.title);
                   return (
                     <View key={candidate.row.videoId} style={styles.candidate}>
                       <View style={styles.candidateHeader}>
-                        <Text style={styles.candidateScore}>{candidate.band.toUpperCase()} · {candidate.momentumScore.toFixed(2)}</Text>
-                        <Text style={styles.candidateMeta}>{candidate.row.outlierScore.toFixed(1)}× median · {compactCount(candidate.row.viewsPerDay)}/day · {candidate.contentType}</Text>
+                        <Text style={styles.candidateScore}>
+                          {candidate.band === null || candidate.momentumScore === null
+                            ? 'NOT SCORED · Public view data unavailable'
+                            : candidate.band.toUpperCase() + ' · ' + candidate.momentumScore.toFixed(2)}
+                        </Text>
+                        <Text style={styles.candidateMeta}>
+                          {candidate.row.viewsAvailable === false
+                            ? 'Public view count unavailable'
+                            : candidate.row.outlierScore.toFixed(1) + '× sample median · ' + compactCount(candidate.row.viewsPerDay) + ' views/day · ' + candidate.contentType}
+                        </Text>
                       </View>
                       <VideoCard
                         video={video}
@@ -378,4 +412,9 @@ const styles = StyleSheet.create({
   candidateHeader: { gap: 3, paddingHorizontal: 4 },
   candidateScore: { color: ink.live, fontSize: 10.5, fontWeight: '900' },
   candidateMeta: { color: ink.quiet, fontSize: 10 },
+  distributionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  distributionRange: { width: 98, color: ink.secondary, fontSize: 10 },
+  distributionTrack: { flex: 1, height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.07)' },
+  distributionFill: { height: 8, borderRadius: 999, backgroundColor: ink.accent },
+  distributionCount: { width: 24, textAlign: 'right', color: ink.text, fontSize: 10, fontWeight: '700' },
 });

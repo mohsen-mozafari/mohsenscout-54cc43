@@ -24,6 +24,9 @@ export interface RawVideo {
   tags: string[];
   categoryId: string;
   thumbnail: string;
+  viewsAvailable?: boolean;
+  likesAvailable?: boolean;
+  commentsAvailable?: boolean;
 }
 
 export interface VideoMetrics {

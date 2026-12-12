@@ -1,9 +1,11 @@
 import type { ChannelDataset, VideoRow } from '../types';
 import { median } from './metrics';
 
+const measuredViews = (rows: VideoRow[]) => rows.filter((row) => row.viewsAvailable !== false).map((row) => row.viewCount);
+
 export function viewsSkew(rows: VideoRow[]): number {
-  if (rows.length === 0) return 0;
-  const views = rows.map((r) => r.viewCount);
+  const views = measuredViews(rows);
+  if (views.length === 0) return 0;
   const med = median(views);
   if (!med) return 0;
   const mean = views.reduce((a, b) => a + b, 0) / views.length;
@@ -11,8 +13,8 @@ export function viewsSkew(rows: VideoRow[]): number {
 }
 
 export function consistencyCV(rows: VideoRow[]): number {
-  if (rows.length === 0) return 0;
-  const views = rows.map((r) => r.viewCount);
+  const views = measuredViews(rows);
+  if (views.length === 0) return 0;
   const mean = views.reduce((a, b) => a + b, 0) / views.length;
   if (!mean) return 0;
   const variance = views.reduce((a, v) => a + (v - mean) ** 2, 0) / views.length;
@@ -27,7 +29,7 @@ export interface Bucket {
 }
 
 export function distributionBuckets(rows: VideoRow[], bucketCount = 6): Bucket[] {
-  const views = rows.map((r) => r.viewCount).filter((v) => v >= 0);
+  const views = measuredViews(rows).filter((value) => value >= 0);
   if (views.length === 0) return [];
   const max = Math.max(...views, 1);
   const logMax = Math.log10(max + 1);
@@ -46,12 +48,12 @@ export function distributionBuckets(rows: VideoRow[], bucketCount = 6): Bucket[]
   return buckets;
 }
 
-export function uploadsPerMonth(rows: VideoRow[]): number {
-  if (rows.length < 2) return rows.length;
+export function uploadsPerMonth(rows: VideoRow[]): number | null {
+  if (rows.length < 2) return null;
   const times = rows.map((r) => new Date(r.publishedAt).getTime());
   const span = Math.max(...times) - Math.min(...times);
   const months = span / (1000 * 60 * 60 * 24 * 30.44);
-  return months > 0 ? rows.length / months : rows.length;
+  return months > 0 ? rows.length / months : null;
 }
 
 export interface DurationSplit {
@@ -59,12 +61,14 @@ export interface DurationSplit {
   long: { count: number; medianViews: number };
 }
 
-export function durationSplit(rows: VideoRow[], thresholdSeconds = 60): DurationSplit {
-  const shorts = rows.filter((r) => r.durationSeconds > 0 && r.durationSeconds < thresholdSeconds);
-  const long = rows.filter((r) => r.durationSeconds >= thresholdSeconds);
+export function durationSplit(rows: VideoRow[], thresholdSeconds = 180): DurationSplit {
+  const shorts = rows.filter((row) => row.durationSeconds > 0 && row.durationSeconds <= thresholdSeconds);
+  const long = rows.filter((row) => row.durationSeconds > thresholdSeconds);
+  const measurableShorts = shorts.filter((row) => row.viewsAvailable !== false);
+  const measurableLong = long.filter((row) => row.viewsAvailable !== false);
   return {
-    shorts: { count: shorts.length, medianViews: median(shorts.map((r) => r.viewCount)) },
-    long: { count: long.length, medianViews: median(long.map((r) => r.viewCount)) },
+    shorts: { count: shorts.length, medianViews: median(measurableShorts.map((row) => row.viewCount)) },
+    long: { count: long.length, medianViews: median(measurableLong.map((row) => row.viewCount)) },
   };
 }
 

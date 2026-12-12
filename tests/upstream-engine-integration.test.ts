@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { buildChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
+import { buildChannelAnalysis, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
 import { bestTimeHeatmap, topTags, velocityLeaders, winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
@@ -28,7 +28,7 @@ function raw(overrides: Partial<RawVideo> = {}): RawVideo {
 function makeDataset(): ChannelDataset {
   const now = new Date('2026-12-13T00:00:00Z');
   const rows = computeVideoRows([
-    raw({ videoId: 'video000001', viewCount: 100, title: 'James Webb discovers black holes' }),
+    raw({ videoId: 'video000001', viewCount: 100, title: 'James Webb discovers black holes', durationSeconds: 120 }),
     raw({ videoId: 'video000002', viewCount: 1000, title: 'James Webb finds a black hole', publishedAt: '2026-12-05T05:00:00Z' }),
     raw({ videoId: 'video000003', viewCount: 10000, title: 'The biggest black hole ever found', publishedAt: '2026-12-09T05:00:00Z' }),
   ], now);
@@ -60,6 +60,7 @@ void test('TubeScope source modules compute channel and per-video metrics', () =
   assert.ok(uploadsPerMonth(dataset.videos) > 0);
   assert.equal(distributionBuckets(dataset.videos).length, 6);
   assert.equal(durationSplit(dataset.videos).long.count, 3);
+  assert.equal(uploadsPerMonth([dataset.videos[0]]), null);
 });
 
 void test('TubeScope source insight modules calculate schedule, tags, title words and velocity', () => {
@@ -84,6 +85,8 @@ void test('Channel Analyzer composes TubeScope reporting with subscriber-aware O
   assert.equal(result.candidates.length, 3);
   assert.equal(result.candidates[0]?.row.videoId, 'video000003');
   assert.equal(result.candidates[0]?.band, 'fire');
+  assert.equal(result.durationSplit.shorts.count, 1);
+  assert.ok(result.bestTimes[0]?.uploadCount === 1);
   assert.ok(result.bestTimes.length > 0);
   assert.ok(result.relatedTitlePairs.length > 0);
   assert.ok(result.titlePatterns.length > 0);
@@ -97,4 +100,84 @@ void test('Channel resolution supports channel IDs and @handles', async () => {
     return { items: [{ id: channelId }] };
   });
   assert.equal(resolved, channelId);
+});
+
+
+void test('Channel collection fetches channel, upload playlist and video details before building a report', async () => {
+  const channelId = 'UC1234567890123456789012';
+  const now = new Date();
+  const recentA = new Date(now.getTime() - 3 * 86_400_000).toISOString();
+  const recentB = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+  const requests: string[] = [];
+  const progress: Array<{ fetched: number; total: number }> = [];
+  const fetchJson = async (url: string) => {
+    requests.push(url);
+    const parsed = new URL(url);
+    const resource = parsed.pathname.split('/').pop();
+    if (resource === 'channels') {
+      return {
+        items: [{
+          id: channelId,
+          snippet: {
+            title: 'NASA Space Research',
+            description: 'Public channel data',
+            publishedAt: '2000-01-01T00:00:00Z',
+            thumbnails: { default: { url: 'https://example.com/channel.jpg' } },
+          },
+          statistics: { subscriberCount: '1000000', viewCount: '500000000', videoCount: '2' },
+          contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
+        }],
+      };
+    }
+    if (resource === 'playlistItems') {
+      return {
+        items: [
+          { contentDetails: { videoId: 'video000001' } },
+          { contentDetails: { videoId: 'video000002' } },
+        ],
+      };
+    }
+    if (resource === 'videos') {
+      return {
+        items: [
+          {
+            id: 'video000001',
+            snippet: { title: 'James Webb finds a new galaxy', publishedAt: recentA, tags: ['NASA', 'Webb'], thumbnails: { medium: { url: 'https://example.com/a.jpg' } } },
+            statistics: { viewCount: '150000', likeCount: '7000', commentCount: '300' },
+            contentDetails: { duration: 'PT8M30S', definition: 'hd', caption: 'true' },
+          },
+          {
+            id: 'video000002',
+            snippet: { title: 'What did the telescope discover?', publishedAt: recentB, tags: ['NASA'], thumbnails: { medium: { url: 'https://example.com/b.jpg' } } },
+            statistics: { viewCount: '60000' },
+            contentDetails: { duration: 'PT2M00S', definition: 'hd', caption: 'false' },
+          },
+        ],
+      };
+    }
+    throw new Error('Unexpected mocked YouTube endpoint: ' + resource);
+  };
+  const result = await loadChannelAnalysis(
+    channelId,
+    'test-api-key',
+    fetchJson,
+    (fetched, total) => progress.push({ fetched, total }),
+  );
+  assert.equal(result.dataset.channel.title, 'NASA Space Research');
+  assert.equal(result.dataset.videos.length, 2);
+  assert.equal(result.dataset.summary.medianViews, 105000);
+  assert.equal(result.candidates.length, 2);
+  assert.equal(result.durationSplit.shorts.count, 1);
+  assert.equal(result.dataset.videos[1]?.likesAvailable, false);
+  assert.equal(result.dataset.videos[1]?.commentsAvailable, false);
+  assert.equal(requests.length, 3);
+  assert.ok(progress.some((item) => item.fetched === 2));
+});
+
+void test('Channel collection reports empty or malformed public channel responses instead of displaying false zero metrics', async () => {
+  const fetchJson = async () => ({ items: [] });
+  await assert.rejects(
+    loadChannelAnalysis('UC1234567890123456789012', 'test-api-key', fetchJson),
+    /public channel details|No public uploads/,
+  );
 });

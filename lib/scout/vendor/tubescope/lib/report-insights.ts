@@ -4,6 +4,7 @@ export function bestTimeHeatmap(rows: VideoRow[]): number[][] {
   const sum: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
   const cnt: number[][] = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
   for (const r of rows) {
+    if (r.viewsAvailable === false) continue;
     const d = new Date(r.publishedAt);
     const day = d.getUTCDay();
     const hour = d.getUTCHours();
@@ -64,5 +65,5 @@ export function winningTitleWords(rows: VideoRow[], topN = 15, limit = 20): Word
 }
 
 export function velocityLeaders(rows: VideoRow[], limit = 10): VideoRow[] {
-  return [...rows].sort((a, b) => b.viewsPerDay - a.viewsPerDay).slice(0, limit);
+  return rows.filter((row) => row.viewsAvailable !== false).toSorted((a, b) => b.viewsPerDay - a.viewsPerDay).slice(0, limit);
 }
