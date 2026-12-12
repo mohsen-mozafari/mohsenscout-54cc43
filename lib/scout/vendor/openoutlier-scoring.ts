@@ -7,6 +7,7 @@
  * not a channel's historical median.
  */
 export type ScoreBand = 'warm' | 'hot' | 'fire';
+export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
 export function getScoreBand(score: number): ScoreBand {
   if (score >= 10) return 'fire';
   if (score >= 5) return 'hot';
@@ -22,7 +23,7 @@ export function computeMomentumScore(score: number, velocity: number, subscriber
   const velocityFactor = Math.log10(Math.max(velocity, 1));
   return Number((score * sizeFactor * Math.max(1, velocityFactor)).toFixed(4));
 }
-export function titleFormat(title: string): string {
+export function titleFormat(title: string): TitleFormat {
   if (/^\d+/.test(title)) return 'number-led';
   if (title.includes('?')) return 'question';
   if (/how /i.test(title)) return 'how-to';

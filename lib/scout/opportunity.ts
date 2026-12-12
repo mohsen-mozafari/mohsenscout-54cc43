@@ -1,8 +1,7 @@
 import type { Video } from './youtube';
 import { computeViewVelocity } from './research-utils';
-import { computeMomentumScore, getScoreBand, titleFormat, type ScoreBand } from './vendor/openoutlier-scoring';
+import { computeMomentumScore, getScoreBand, titleFormat, type ScoreBand, type TitleFormat } from './vendor/openoutlier-scoring';
 
-export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
 export type OpportunityCandidate = {
   video: Video;
   views: number | null;
@@ -51,7 +50,7 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
       video, views, likes, comments,
       viewsPerDay: velocity?.perDay ?? null,
       engagementRatePct,
-      titleFormat: titleFormat(video.title) as TitleFormat,
+      titleFormat: titleFormat(video.title),
     };
   });
   // This is the current topic-search sample median, not a channel baseline.

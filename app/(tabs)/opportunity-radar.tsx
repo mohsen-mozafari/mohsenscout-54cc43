@@ -238,7 +238,7 @@ export default function OpportunityRadarScreen() {
           )}
           ListFooterComponent={videos.length > 0 ? (
             <Text style={styles.footerNote}>Missing or hidden metrics are not estimated. Save useful videos to your Research Library.</Text>
-          ) : null}
+          ) : undefined}
           contentContainerStyle={styles.listContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}
         />
         <VideoPlayerModal video={playing} queue={videos.length > 0 ? videos : savedVideos}
