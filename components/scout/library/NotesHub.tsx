@@ -42,11 +42,7 @@ interface UnifiedNoteItem {
   updatedAt: number;
 }
 
-export function NotesHub({
-  onPlayVideo,
-}: {
-  onPlayVideo: (video: Video) => void;
-}) {
+export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void }) {
   const annotations = useResearch((s) => s.annotations);
   const timestampNotes = useResearch((s) => s.timestampNotes);
   const savedVideos = useResearch((s) => s.savedVideos);
@@ -161,7 +157,7 @@ export function NotesHub({
     const q = query.trim().toLowerCase();
     return allItems.filter((item) => {
       if (filter === 'notes' && !item.annotation?.note?.trim()) return false;
-      if (filter === 'quotes' && !(item.annotation?.quotes?.length)) return false;
+      if (filter === 'quotes' && !item.annotation?.quotes?.length) return false;
       if (filter === 'timestamps' && item.timestamps.length === 0) return false;
       if (!q) return true;
       const hay = [
@@ -251,10 +247,7 @@ export function NotesHub({
                   }}
                   style={[ui.chip, active && ui.chipActive]}
                 >
-                  <Text
-                    numberOfLines={1}
-                    style={[ui.chipText, active && ui.chipTextActive]}
-                  >
+                  <Text numberOfLines={1} style={[ui.chipText, active && ui.chipTextActive]}>
                     {chip.label}
                   </Text>
                 </PressableFeedback>
@@ -354,8 +347,13 @@ export function NotesHub({
                 {quotes.length > 0 && (
                   <View style={styles.quotesWrap}>
                     {quotes.map((quote) => (
-                      <View key={quote.slice(0, 64)} style={styles.quoteRow}>
-                        <Highlighter size={12} color={ink.accent} strokeWidth={2} style={{ marginTop: 3 }} />
+                      <View key={quote} style={styles.quoteRow}>
+                        <Highlighter
+                          size={12}
+                          color={ink.accent}
+                          strokeWidth={2}
+                          style={{ marginTop: 3 }}
+                        />
                         <Text selectable style={styles.quoteText}>
                           “{quote}”
                         </Text>
@@ -468,11 +466,7 @@ export function NotesHub({
       )}
 
       {readerStory && (
-        <ArticleReaderModal
-          visible
-          story={readerStory}
-          onClose={() => setReaderStory(null)}
-        />
+        <ArticleReaderModal visible story={readerStory} onClose={() => setReaderStory(null)} />
       )}
     </View>
   );

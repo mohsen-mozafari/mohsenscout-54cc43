@@ -2,24 +2,28 @@ import { PressableFeedback } from 'heroui-native';
 import { Check, StickyNote, Tag } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import {
-  PRODUCTION_TAGS,
-  useResearch,
-  type ProductionTag,
-} from '@/lib/scout/research-store';
+import { PRODUCTION_TAGS, useResearch, type ProductionTag } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
 import { ui } from './DeskUI';
 
 export function AnnotationEditor({ itemKey }: { itemKey: string }) {
+  return <AnnotationEditorInner key={itemKey} itemKey={itemKey} />;
+}
+
+function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
   const annotation = useResearch((s) => s.annotations[itemKey]);
   const setAnnotation = useResearch((s) => s.setAnnotation);
   const [editingNote, setEditingNote] = useState(false);
-  const [draft, setDraft] = useState(annotation?.note ?? '');
+  const [draft, setDraft] = useState(() => annotation?.note ?? '');
   const [justSaved, setJustSaved] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const committingRef = useRef(false);
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
+      mountedRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
     };
   }, []);
@@ -31,13 +35,17 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
   };
 
   const commitNote = () => {
+    if (!editingNote || committingRef.current) return;
+    committingRef.current = true;
     const clean = draft.trim();
     setAnnotation(itemKey, { note: clean });
     setEditingNote(false);
     if (clean) {
       setJustSaved(true);
       if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => setJustSaved(false), 2400);
+      timerRef.current = setTimeout(() => {
+        if (mountedRef.current) setJustSaved(false);
+      }, 2400);
     }
   };
 
@@ -55,10 +63,7 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
               onPress={() => selectTag(tag)}
               style={[styles.tagChip, active && styles.tagChipActive]}
             >
-              <Text
-                numberOfLines={1}
-                style={[styles.tagText, active && styles.tagTextActive]}
-              >
+              <Text numberOfLines={1} style={[styles.tagText, active && styles.tagTextActive]}>
                 {tag}
               </Text>
             </PressableFeedback>
@@ -91,12 +96,17 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
         <PressableFeedback
           accessibilityRole="button"
           onPress={() => {
+            committingRef.current = false;
             setDraft(annotation?.note ?? '');
             setEditingNote(true);
           }}
           style={styles.noteRow}
         >
-          <StickyNote size={13} color={annotation?.note ? ink.amber : ink.quiet} strokeWidth={1.9} />
+          <StickyNote
+            size={13}
+            color={annotation?.note ? ink.amber : ink.quiet}
+            strokeWidth={1.9}
+          />
           <Text numberOfLines={2} style={annotation?.note ? styles.noteText : ui.small}>
             {annotation?.note ? annotation.note : 'Add note'}
           </Text>

@@ -348,6 +348,8 @@ function VideoPlayerSheet({
   const speedRef = useRef(1);
   const selectedQualityRef = useRef('auto');
   const captionsOnRef = useRef(false);
+  const fitModeRef = useRef<VideoFitMode>('contain');
+  const cmdKeyRef = useRef(0);
   const resumeTargetRef = useRef<{ time: number; autoplay: boolean }>({ time: 0, autoplay: true });
 
   useEffect(() => {
@@ -356,7 +358,8 @@ function VideoPlayerSheet({
     speedRef.current = speed;
     selectedQualityRef.current = selectedQuality;
     captionsOnRef.current = captionsOn;
-  }, [captionsOn, fsHudVisible, isPlaying, selectedQuality, speed]);
+    fitModeRef.current = fitMode;
+  }, [captionsOn, fitMode, fsHudVisible, isPlaying, selectedQuality, speed]);
 
   // If this sheet mounted immediately after another video tore down on Android, wait 160ms
   // so Android finishes releasing the previous WebView's hardware MediaCodec decoder first.
@@ -522,7 +525,8 @@ function VideoPlayerSheet({
   // then mount a brand-new WebView at the exact saved timestamp so Android MediaCodec
   // starts on a fresh SurfaceTexture with zero choppiness or playback stalls.
   useEffect(() => {
-    if (Platform.OS === 'web' || fullscreen || !pendingRemountAfterExitRef.current) return undefined;
+    if (Platform.OS === 'web' || fullscreen || !pendingRemountAfterExitRef.current)
+      return undefined;
     const settledPortrait = winHeight >= winWidth;
     const delay = settledPortrait ? 220 : 750;
     const timer = setTimeout(() => {
@@ -570,6 +574,13 @@ function VideoPlayerSheet({
     return () => clearTimeout(timer);
   }, [loading]);
 
+  const nextCmdKey = useCallback(() => {
+    const now = Date.now();
+    const next = now > cmdKeyRef.current ? now : cmdKeyRef.current + 1;
+    cmdKeyRef.current = next;
+    return next;
+  }, []);
+
   const sendCommand = useCallback(
     (
       cmd:
@@ -581,9 +592,9 @@ function VideoPlayerSheet({
         | { type: 'setFitMode'; fit: VideoFitMode }
         | { type: 'openSettings' },
     ) => {
-      setPlayerCommand({ ...cmd, key: Date.now() });
+      setPlayerCommand({ ...cmd, key: nextCmdKey() });
     },
-    [],
+    [nextCmdKey],
   );
 
   const watchUrl = youtubeWatchUrl(video.id);
@@ -774,7 +785,7 @@ function VideoPlayerSheet({
     if (speedRef.current !== 1) {
       restoreTimersRef.current.push(
         setTimeout(() => {
-          setPlayerCommand({ type: 'setSpeed', rate: speedRef.current, key: Date.now() });
+          setPlayerCommand({ type: 'setSpeed', rate: speedRef.current, key: nextCmdKey() });
         }, 220),
       );
     }
@@ -784,7 +795,7 @@ function VideoPlayerSheet({
           setPlayerCommand({
             type: 'setQuality',
             quality: selectedQualityRef.current,
-            key: Date.now() + 1,
+            key: nextCmdKey(),
           });
         }, 360),
       );
@@ -792,11 +803,18 @@ function VideoPlayerSheet({
     if (captionsOnRef.current) {
       restoreTimersRef.current.push(
         setTimeout(() => {
-          setPlayerCommand({ type: 'toggleCaptions', key: Date.now() + 2 });
+          setPlayerCommand({ type: 'toggleCaptions', key: nextCmdKey() });
         }, 500),
       );
     }
-  }, [clearRestoreTimers]);
+    if (fitModeRef.current !== 'contain') {
+      restoreTimersRef.current.push(
+        setTimeout(() => {
+          setPlayerCommand({ type: 'setFitMode', fit: fitModeRef.current, key: nextCmdKey() });
+        }, 580),
+      );
+    }
+  }, [clearRestoreTimers, nextCmdKey]);
   const handleError = useCallback(() => {
     recordPlayerError();
     setLoading(false);
@@ -806,16 +824,19 @@ function VideoPlayerSheet({
     setLoading(false);
     setSignInPrompt(true);
   }, []);
-  const handleTimeUpdate = useCallback((sec: number) => {
-    currentTimeRef.current = sec;
-    setLoading((prev) => (prev ? false : prev));
-    const floored = Math.floor(sec);
-    if (floored === lastRenderedSecRef.current) return;
-    // Avoid full-sheet re-renders every second while fullscreen HUD is hidden.
-    if (fullscreenRef.current && !fsHudVisibleRef.current) return;
-    lastRenderedSecRef.current = floored;
-    setCurrentTime(floored);
-  }, [fullscreenRef]);
+  const handleTimeUpdate = useCallback(
+    (sec: number) => {
+      currentTimeRef.current = sec;
+      setLoading((prev) => (prev ? false : prev));
+      const floored = Math.floor(sec);
+      if (floored === lastRenderedSecRef.current) return;
+      // Avoid full-sheet re-renders every second while fullscreen HUD is hidden.
+      if (fullscreenRef.current && !fsHudVisibleRef.current) return;
+      lastRenderedSecRef.current = floored;
+      setCurrentTime(floored);
+    },
+    [fullscreenRef],
+  );
   const handleDurationChange = useCallback((sec: number) => {
     setDurationSec(sec);
   }, []);
@@ -874,9 +895,7 @@ function VideoPlayerSheet({
         pointerEvents={fullscreen ? 'none' : 'auto'}
         style={[
           styles.topBar,
-          fullscreen
-            ? styles.topBarHidden
-            : { paddingTop: Math.max(8, insets.top + 4) },
+          fullscreen ? styles.topBarHidden : { paddingTop: Math.max(8, insets.top + 4) },
         ]}
       >
         <View style={styles.topLeft}>
@@ -917,18 +936,9 @@ function VideoPlayerSheet({
       </View>
 
       {/* Full-bleed Video Stage — always relative with explicit numeric dimensions */}
-      <View
-        style={[
-          styles.stageWrap,
-          { width: stageWidth, height: stageHeight },
-        ]}
-      >
+      <View style={[styles.stageWrap, { width: stageWidth, height: stageHeight }]}>
         {!stageMounted && !!hdThumbUri && (
-          <Image
-            source={{ uri: hdThumbUri }}
-            contentFit="cover"
-            style={StyleSheet.absoluteFill}
-          />
+          <Image source={{ uri: hdThumbUri }} contentFit="cover" style={StyleSheet.absoluteFill} />
         )}
 
         {stageMounted && (
@@ -1547,7 +1557,10 @@ function VideoPlayerSheet({
                           onPress={() => onSelect(nextVideo)}
                           style={[styles.queueNavBtn, styles.queueNavNext, { flex: 1 }]}
                         >
-                          <Text numberOfLines={1} style={[styles.queueNavText, { color: ink.text }]}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.queueNavText, { color: ink.text }]}
+                          >
                             {nextVideo.title}
                           </Text>
                           <SkipForward size={14} color={ink.accent} strokeWidth={1.9} />
@@ -1600,7 +1613,7 @@ function VideoPlayerSheet({
                             accessibilityRole="button"
                             accessibilityLabel={`Jump to ${formatTimestamp(note.seconds)}`}
                             onPress={() =>
-                              setSeekRequest({ seconds: note.seconds, key: Date.now() })
+                              setSeekRequest({ seconds: note.seconds, key: nextCmdKey() })
                             }
                             style={styles.tsBadge}
                           >

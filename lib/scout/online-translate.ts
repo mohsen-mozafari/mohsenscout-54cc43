@@ -64,7 +64,10 @@ async function googleGtxTranslate(text: string): Promise<string> {
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=fa&dt=t&q=${encodeURIComponent(text)}`;
   const data = await request<unknown>(
     url,
-    (res) => res.json(),
+    (res) => {
+      if (!res.ok) throw new HttpError(res.status);
+      return res.json();
+    },
     { headers: { Accept: 'application/json' } },
     10_000,
   );
@@ -84,7 +87,15 @@ async function myMemoryTranslateChunk(chunk: string): Promise<string> {
   const data = await request<{
     responseData?: { translatedText?: string };
     responseStatus?: number;
-  }>(url, (res) => res.json(), { headers: { Accept: 'application/json' } }, 10_000);
+  }>(
+    url,
+    (res) => {
+      if (!res.ok) throw new HttpError(res.status);
+      return res.json();
+    },
+    { headers: { Accept: 'application/json' } },
+    10_000,
+  );
   const translated = data?.responseData?.translatedText?.trim() ?? '';
   if (!translated || data?.responseStatus === 403 || data?.responseStatus === 429) {
     throw new Error(
@@ -118,8 +129,7 @@ async function withBoundedRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promis
     } catch (error) {
       lastError = error;
       const isRetryable =
-        error instanceof TimeoutError ||
-        (error instanceof HttpError && error.status >= 500);
+        error instanceof TimeoutError || (error instanceof HttpError && error.status >= 500);
       if (!isRetryable || attempt >= maxRetries) break;
       await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }

@@ -32,16 +32,9 @@ import {
   rememberResolvedPhoto,
   validateLoadedPhoto,
 } from '@/lib/scout/photo-quality';
-import {
-  computeViewVelocity,
-  formatVideoBrief,
-  useResearch,
-} from '@/lib/scout/research-store';
+import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
-import {
-  translateVideo,
-  type TranslatedVideo,
-} from '@/lib/scout/translation';
+import { translateVideo, type TranslatedVideo } from '@/lib/scout/translation';
 import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
 
@@ -52,6 +45,28 @@ const THUMB_OVERALL_DEADLINE_MS = 14_000;
 const THUMB_RETRY_DEADLINE_MS = 20_000;
 
 export const VideoCard = memo(function VideoCard({
+  video,
+  saved,
+  onPlay,
+  onToggleSave,
+}: {
+  video: Video;
+  saved: boolean;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}) {
+  return (
+    <VideoCardInner
+      key={video.id}
+      video={video}
+      saved={saved}
+      onPlay={onPlay}
+      onToggleSave={onToggleSave}
+    />
+  );
+});
+
+function VideoCardInner({
   video,
   saved,
   onPlay,
@@ -80,7 +95,6 @@ export const VideoCard = memo(function VideoCard({
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const prevVideoIdRef = useRef(video.id);
 
   const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
   const velocity = useMemo(() => computeViewVelocity(video), [video]);
@@ -127,17 +141,6 @@ export const VideoCard = memo(function VideoCard({
     [activeThumbUri],
   );
   const hdThumbUri = thumbGallery[0] ?? '';
-
-  useEffect(() => {
-    if (prevVideoIdRef.current === video.id) return;
-    prevVideoIdRef.current = video.id;
-    const cached = getResolvedPhoto(`yt:${video.id}`);
-    setPinnedThumbUri(cached?.uri);
-    setThumbIndex(0);
-    setThumbAttempt(0);
-    setThumbLoaded(Boolean(cached));
-    setThumbDeadlineHit(false);
-  }, [video.id]);
 
   // Per-candidate thumbnail timeout so a stalled CDN/ytimg socket never blocks the card.
   useEffect(() => {
@@ -238,9 +241,15 @@ export const VideoCard = memo(function VideoCard({
         >
           {activeThumbUri && thumbSource ? (
             <Image
-              key={pinnedThumbUri ? `pinned:${activeThumbUri}` : `${thumbAttempt}:${thumbIndex}:${activeThumbUri}`}
+              key={
+                pinnedThumbUri
+                  ? `pinned:${activeThumbUri}`
+                  : `${thumbAttempt}:${thumbIndex}:${activeThumbUri}`
+              }
               source={thumbSource}
-              recyclingKey={pinnedThumbUri ? `pinned:${activeThumbUri}` : `${thumbAttempt}:${activeThumbUri}`}
+              recyclingKey={
+                pinnedThumbUri ? `pinned:${activeThumbUri}` : `${thumbAttempt}:${activeThumbUri}`
+              }
               cachePolicy={thumbAttempt > 0 && !pinnedThumbUri ? 'none' : 'memory-disk'}
               contentFit="cover"
               transition={initialCachedThumb && pinnedThumbUri ? 0 : 120}
@@ -354,10 +363,7 @@ export const VideoCard = memo(function VideoCard({
             />
             <Text
               numberOfLines={1}
-              style={[
-                styles.velocityText,
-                { color: velocity.trending ? ink.amber : ink.accent },
-              ]}
+              style={[styles.velocityText, { color: velocity.trending ? ink.amber : ink.accent }]}
             >
               {velocity.label}
             </Text>
@@ -482,7 +488,7 @@ export const VideoCard = memo(function VideoCard({
       )}
     </View>
   );
-});
+}
 
 const styles = StyleSheet.create({
   card: {

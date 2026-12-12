@@ -16,25 +16,14 @@ import {
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { type ComponentType, memo, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  I18nManager,
-  Platform,
-  StyleSheet,
-  Text,
-  View,
-  type TextProps,
-} from 'react-native';
+import { I18nManager, Platform, StyleSheet, Text, View, type TextProps } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { PressableFeedback } from 'heroui-native';
 import { Link } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
 import { faFont, ink } from '@/lib/scout/theme';
 import { useSaved } from '@/lib/scout/news-store';
-import {
-  formatStoryBrief,
-  matchingKeywords,
-  useResearch,
-} from '@/lib/scout/research-store';
+import { formatStoryBrief, matchingKeywords, useResearch } from '@/lib/scout/research-store';
 import {
   cachedTranslation,
   translateStory,
@@ -59,7 +48,18 @@ const displayFa = (text: string) =>
 
 const EMPTY_STORIES: Story[] = [];
 
-export const NewsCard = memo(function NewsCard({
+export const NewsCard = memo(function NewsCard(props: {
+  story: Story;
+  featured?: boolean;
+  compact?: boolean;
+  library?: boolean;
+  trendingSources?: number;
+  relatedStories?: Story[];
+}) {
+  return <NewsCardInner key={props.story.id} {...props} />;
+});
+
+function NewsCardInner({
   story,
   featured = false,
   compact = false,
@@ -100,11 +100,13 @@ export const NewsCard = memo(function NewsCard({
   const storyKey = `${story.id}\n${story.title}\n${story.summary}\n${story.body}`;
   const activeKeyRef = useRef(storyKey);
   const mountedRef = useRef(true);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     };
   }, []);
 
@@ -120,7 +122,9 @@ export const NewsCard = memo(function NewsCard({
 
   const openSource = (url: string) => {
     setError('');
-    void openLink(url).catch((e: Error) => setError(e.message));
+    void openLink(url).catch((e: Error) => {
+      if (mountedRef.current) setError(e.message);
+    });
   };
 
   const openReader = () => {
@@ -166,14 +170,17 @@ export const NewsCard = memo(function NewsCard({
 
   const copyBrief = async () => {
     setError('');
+    const requestedKey = storyKey;
     try {
       const currentTranslation =
         translated ?? (await cachedTranslation(story).catch(() => undefined));
+      if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       const text = formatStoryBrief(story, currentTranslation);
       await Clipboard.setStringAsync(text);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
       setCopiedBrief(true);
-      setTimeout(() => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopiedBrief(false);
       }, 1800);
     } catch {
@@ -256,9 +263,7 @@ export const NewsCard = memo(function NewsCard({
               {(trendingSources >= 2 || matchedWords.length > 0) && (
                 <View style={styles.metaRow}>
                   {trendingSources >= 2 && (
-                    <Text style={styles.trendingInline}>
-                      {trendingSources} sources
-                    </Text>
+                    <Text style={styles.trendingInline}>{trendingSources} sources</Text>
                   )}
                   {matchedWords.slice(0, 2).map((word) => (
                     <View key={word} style={styles.watchBadge}>
@@ -476,9 +481,7 @@ export const NewsCard = memo(function NewsCard({
                   )}
                 </>
               ) : (
-                !story.body && (
-                  <Text style={ui.small}>The publisher supplied a summary only.</Text>
-                )
+                !story.body && <Text style={ui.small}>The publisher supplied a summary only.</Text>
               )}
               {!!story.credit && <Text style={ui.small}>Image: {story.credit}</Text>}
             </Animated.View>
@@ -618,7 +621,7 @@ export const NewsCard = memo(function NewsCard({
       )}
     </>
   );
-});
+}
 
 const styles = StyleSheet.create({
   card: {

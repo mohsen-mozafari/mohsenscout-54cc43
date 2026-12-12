@@ -1,12 +1,5 @@
 import { Input, PressableFeedback } from 'heroui-native';
-import {
-  Clock,
-  KeyRound,
-  Pin,
-  Search,
-  SlidersHorizontal,
-  X,
-} from 'lucide-react-native';
+import { Clock, KeyRound, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -90,7 +83,9 @@ export default function YouTubeSearchScreen() {
   const [enrichmentWarning, setEnrichmentWarning] = useState('');
   const [searchedOnce, setSearchedOnce] = useState(() => (lastSearch?.items.length ?? 0) > 0);
   const [playing, setPlaying] = useState<Video | null>(null);
-  const [hydratedFrom, setHydratedFrom] = useState<number | null>(() => lastSearch?.savedAt ?? null);
+  const [hydratedFrom, setHydratedFrom] = useState<number | null>(
+    () => lastSearch?.savedAt ?? null,
+  );
   const [userEdited, setUserEdited] = useState(false);
   const [listReady, setListReady] = useState(() => (lastSearch?.items.length ?? 0) === 0);
 
@@ -112,9 +107,16 @@ export default function YouTubeSearchScreen() {
   useEffect(() => {
     if (userEdited || hydratedFrom !== null || !lastSearch) return undefined;
     const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      const hydratedOptions = { ...defaultOptions, ...lastSearch.options };
+      activeSearchSigRef.current = JSON.stringify([
+        lastSearch.query.trim().toLowerCase(),
+        hydratedOptions,
+      ]);
+      activeDateAnchorRef.current = lastSearch.savedAt ?? null;
       setHydratedFrom(lastSearch.savedAt);
       setQuery(lastSearch.query);
-      setOptions({ ...defaultOptions, ...lastSearch.options });
+      setOptions(hydratedOptions);
       setItems(lastSearch.items);
       setNextPage(lastSearch.next);
       if (lastSearch.items.length > 0) setSearchedOnce(true);
@@ -175,10 +177,7 @@ export default function YouTubeSearchScreen() {
   const savedSet = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
 
   const matchedPinned = useMemo(
-    () =>
-      savedSearches.find((p) =>
-        isSameSavedSearch(p, { query: query.trim(), options }),
-      ),
+    () => savedSearches.find((p) => isSameSavedSearch(p, { query: query.trim(), options })),
     [savedSearches, query, options],
   );
 
@@ -202,8 +201,9 @@ export default function YouTubeSearchScreen() {
       if (!cleanQuery) return;
       const searchSig = JSON.stringify([cleanQuery.toLowerCase(), nextOpts]);
       // Prevent stale page tokens from being used with a changed query or filter set.
-      const effectiveToken = pageToken && activeSearchSigRef.current === searchSig ? pageToken : undefined;
-      if (effectiveToken && (loadingMoreRef.current || searchingRef.current || loadingMore || searching)) {
+      const effectiveToken =
+        pageToken && activeSearchSigRef.current === searchSig ? pageToken : undefined;
+      if (effectiveToken && (loadingMoreRef.current || searchingRef.current)) {
         return;
       }
 
@@ -348,16 +348,7 @@ export default function YouTubeSearchScreen() {
         }
       }
     },
-    [
-      loadingMore,
-      markConnection,
-      options,
-      pushSearchHistory,
-      query,
-      recordQuotaUsage,
-      searching,
-      setLastSearch,
-    ],
+    [markConnection, options, pushSearchHistory, query, recordQuotaUsage, setLastSearch],
   );
 
   const handleSaveKey = useCallback(async () => {
@@ -371,25 +362,26 @@ export default function YouTubeSearchScreen() {
       setError('');
       if (query.trim()) void runSearch(query, options, undefined, clean, nextRev);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Could not save the API key. Try again.',
-      );
+      setError(err instanceof Error ? err.message : 'Could not save the API key. Try again.');
     }
   }, [keyInput, options, query, replaceKey, runSearch]);
 
   const handleClearKey = useCallback(async () => {
+    runSeqRef.current += 1;
+    searchingRef.current = false;
+    loadingMoreRef.current = false;
     requestCtrlRef.current.cancelAll();
     setSearching(false);
     setLoadingMore(false);
     try {
       await removeKey();
+      if (!mountedRef.current) return;
       setKeyInput('');
       setShowKeyEditor(true);
       setError('');
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : 'Could not remove the API key. Try again.',
-      );
+      if (!mountedRef.current) return;
+      setError(err instanceof Error ? err.message : 'Could not remove the API key. Try again.');
     }
   }, [removeKey]);
 
@@ -443,7 +435,9 @@ export default function YouTubeSearchScreen() {
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
   const handleClosePlayer = useCallback(() => setPlaying(null), []);
   const handleLoadMore = useCallback(() => {
-    if (!nextPage || loadingMore || searching) return;
+    if (!nextPage || loadingMore || searching || loadingMoreRef.current || searchingRef.current) {
+      return;
+    }
     void runSearch(query, options, nextPage);
   }, [loadingMore, nextPage, options, query, runSearch, searching]);
 
@@ -577,10 +571,7 @@ export default function YouTubeSearchScreen() {
 
       {/* Expandable Filter Panel */}
       {showFilters && (
-        <Animated.View
-          entering={FadeInDown.duration(170)}
-          exiting={FadeOutUp.duration(130)}
-        >
+        <Animated.View entering={FadeInDown.duration(170)} exiting={FadeOutUp.duration(130)}>
           <SearchFiltersPanel
             options={options}
             activeFilterCount={activeFilterCount}
@@ -672,11 +663,7 @@ export default function YouTubeSearchScreen() {
               onPress={handleTogglePin}
               style={[styles.pinAction, matchedPinned && styles.pinActionActive]}
             >
-              <Pin
-                size={12}
-                color={matchedPinned ? ink.accent : ink.secondary}
-                strokeWidth={2}
-              />
+              <Pin size={12} color={matchedPinned ? ink.accent : ink.secondary} strokeWidth={2} />
               <Text style={[styles.pinActionText, matchedPinned && { color: ink.accent }]}>
                 {matchedPinned ? 'Pinned' : 'Pin query'}
               </Text>
@@ -715,11 +702,7 @@ export default function YouTubeSearchScreen() {
                 { color: configured && status !== 'Invalid' ? ink.live : ink.amber },
               ]}
             >
-              {configured
-                ? status === 'Invalid'
-                  ? 'Key Invalid'
-                  : 'API Ready'
-                : 'Set API Key'}
+              {configured ? (status === 'Invalid' ? 'Key Invalid' : 'API Ready') : 'Set API Key'}
             </Text>
           </PressableFeedback>
         </View>
@@ -738,10 +721,7 @@ export default function YouTubeSearchScreen() {
           updateCellsBatchingPeriod={50}
           windowSize={5}
           removeClippedSubviews={Platform.OS === 'android'}
-          contentContainerStyle={[
-            styles.list,
-            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
-          ]}
+          contentContainerStyle={[styles.list, { paddingBottom: Math.max(insets.bottom, 16) + 92 }]}
           ItemSeparatorComponent={ListGap}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"

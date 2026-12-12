@@ -4,12 +4,13 @@ import type { VideoFitMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
 export type { PlayerCommand, VideoFitMode, YouTubeEmbedProps } from './YouTubeEmbed';
 
-const ALLOWED_YT_ORIGINS = new Set([
-  'https://www.youtube-nocookie.com',
-  'https://www.youtube.com',
-]);
+const ALLOWED_YT_ORIGINS = new Set(['https://www.youtube-nocookie.com', 'https://www.youtube.com']);
 
-export function YouTubeEmbed({
+export function YouTubeEmbed(props: YouTubeEmbedProps) {
+  return <YouTubeEmbedInner key={props.videoId} {...props} />;
+}
+
+function YouTubeEmbedInner({
   videoId,
   initialTime = 0,
   initialAutoplay = true,
@@ -30,8 +31,8 @@ export function YouTubeEmbed({
   const isPlayingRef = useRef(false);
   const readyReportedRef = useRef(false);
   const erroredRef = useRef(false);
-  const activeVideoIdRef = useRef(videoId);
   const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const listenRetryTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
   const [fitState, setFitState] = useState<{ key: number; fit: VideoFitMode }>({
     key: -1,
     fit: 'contain',
@@ -90,34 +91,43 @@ export function YouTubeEmbed({
     }
   }, []);
 
+  const clearLoadTimers = useCallback(() => {
+    if (readyFallbackTimerRef.current) {
+      clearTimeout(readyFallbackTimerRef.current);
+      readyFallbackTimerRef.current = null;
+    }
+    for (const t of listenRetryTimersRef.current) clearTimeout(t);
+    listenRetryTimersRef.current = [];
+  }, []);
+
   useEffect(() => {
-    activeVideoIdRef.current = videoId;
     currentTimeRef.current = Math.max(0, Math.floor(initialTime));
     isPlayingRef.current = false;
     readyReportedRef.current = false;
     erroredRef.current = false;
-    if (readyFallbackTimerRef.current) {
-      clearTimeout(readyFallbackTimerRef.current);
-      readyFallbackTimerRef.current = null;
+    clearLoadTimers();
+    return clearLoadTimers;
+  }, [clearLoadTimers, initialTime]);
+
+  const sendListening = useCallback(() => {
+    if (readyReportedRef.current || erroredRef.current) return;
+    try {
+      iframeRef.current?.contentWindow?.postMessage(
+        JSON.stringify({ event: 'listening', id: 1, channel: 'widget' }),
+        'https://www.youtube-nocookie.com',
+      );
+    } catch {
+      // Frame may not accept postMessage yet
     }
-    return () => {
-      if (readyFallbackTimerRef.current) {
-        clearTimeout(readyFallbackTimerRef.current);
-        readyFallbackTimerRef.current = null;
-      }
-    };
-  }, [initialTime, videoId]);
+  }, []);
 
   const signalReadyOnce = useCallback(() => {
     if (readyReportedRef.current || erroredRef.current) return;
     readyReportedRef.current = true;
-    if (readyFallbackTimerRef.current) {
-      clearTimeout(readyFallbackTimerRef.current);
-      readyFallbackTimerRef.current = null;
-    }
+    clearLoadTimers();
     callbacksRef.current.onLoadEnd?.();
     callbacksRef.current.onReady?.();
-  }, []);
+  }, [clearLoadTimers]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -140,14 +150,12 @@ export function YouTubeEmbed({
       }
       if (msg.event === 'onError') {
         erroredRef.current = true;
-        if (readyFallbackTimerRef.current) {
-          clearTimeout(readyFallbackTimerRef.current);
-          readyFallbackTimerRef.current = null;
-        }
+        clearLoadTimers();
         callbacksRef.current.onError?.();
         return;
       }
       if (msg.event === 'onStateChange' && typeof msg.info === 'number') {
+        signalReadyOnce();
         const playing = msg.info === 1;
         isPlayingRef.current = playing;
         callbacksRef.current.onPlaybackChange?.(playing);
@@ -186,7 +194,7 @@ export function YouTubeEmbed({
     };
     window.addEventListener('message', handleMessage);
     return () => window.removeEventListener('message', handleMessage);
-  }, [signalReadyOnce]);
+  }, [clearLoadTimers, signalReadyOnce]);
 
   useEffect(() => {
     if (!seekRequest) return;
@@ -196,7 +204,7 @@ export function YouTubeEmbed({
   }, [seekRequest, postYouTubeCommand]);
 
   useEffect(() => {
-    if (!command) return;
+    if (!command || command.type === 'setFitMode') return;
     switch (command.type) {
       case 'togglePlay':
         postYouTubeCommand(isPlayingRef.current ? 'pauseVideo' : 'playVideo');
@@ -258,31 +266,22 @@ export function YouTubeEmbed({
         allowFullScreen
         referrerPolicy="strict-origin-when-cross-origin"
         onLoad={() => {
-          try {
-            iframeRef.current?.contentWindow?.postMessage(
-              JSON.stringify({ event: 'listening' }),
-              'https://www.youtube-nocookie.com',
-            );
-          } catch {
-            // Frame may not accept postMessage yet
-          }
-          if (readyFallbackTimerRef.current) {
-            clearTimeout(readyFallbackTimerRef.current);
-          }
+          clearLoadTimers();
+          sendListening();
+          listenRetryTimersRef.current = [
+            setTimeout(sendListening, 350),
+            setTimeout(sendListening, 900),
+          ];
           readyFallbackTimerRef.current = setTimeout(() => {
             readyFallbackTimerRef.current = null;
             if (readyReportedRef.current || erroredRef.current) return;
-            erroredRef.current = true;
+            // Frame loaded cleanly without emitting an error; stop the overlay spinner so native iframe controls remain usable.
             callbacksRef.current.onLoadEnd?.();
-            callbacksRef.current.onError?.();
           }, 8000);
         }}
         onError={() => {
           erroredRef.current = true;
-          if (readyFallbackTimerRef.current) {
-            clearTimeout(readyFallbackTimerRef.current);
-            readyFallbackTimerRef.current = null;
-          }
+          clearLoadTimers();
           callbacksRef.current.onLoadEnd?.();
           callbacksRef.current.onError?.();
         }}

@@ -32,6 +32,11 @@ export function ProjectPickerModal({
   const toggleItemInProject = useResearch((s) => s.toggleItemInProject);
   const [newName, setNewName] = useState('');
 
+  const handleClose = () => {
+    setNewName('');
+    onClose();
+  };
+
   const handleCreate = () => {
     const clean = newName.trim();
     if (!clean) return;
@@ -41,7 +46,7 @@ export function ProjectPickerModal({
   };
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={onClose}>
+    <Modal visible={visible} animationType="fade" transparent onRequestClose={handleClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.backdrop}
@@ -58,7 +63,7 @@ export function ProjectPickerModal({
               isIconOnly
               variant="secondary"
               size="sm"
-              onPress={onClose}
+              onPress={handleClose}
               accessibilityLabel="Close projects picker"
               style={styles.closeBtn}
             >
@@ -114,9 +119,7 @@ export function ProjectPickerModal({
                       <Text numberOfLines={1} style={styles.projectName}>
                         {project.name}
                       </Text>
-                      <Text style={ui.small}>
-                        {total === 1 ? '1 item' : `${total} items`}
-                      </Text>
+                      <Text style={ui.small}>{total === 1 ? '1 item' : `${total} items`}</Text>
                     </View>
                     <View style={[styles.checkBox, included ? styles.checkBoxActive : null]}>
                       {included && <Check size={14} color={ink.black} strokeWidth={2.4} />}

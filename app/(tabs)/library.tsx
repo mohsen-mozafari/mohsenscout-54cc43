@@ -194,9 +194,24 @@ export default function Library() {
   const [resourcesError, setResourcesError] = useState('');
   const [reminderMessage, setReminderMessage] = useState('');
 
+  const mountedRef = useRef(true);
+  const copiedProjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copiedVideoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedProjectTimerRef.current) clearTimeout(copiedProjectTimerRef.current);
+      if (copiedVideoTimerRef.current) clearTimeout(copiedVideoTimerRef.current);
+    };
+  }, []);
+
   const refreshStorageReport = useCallback(() => {
     void getStorageReport()
-      .then((report) => setStorageReport(report))
+      .then((report) => {
+        if (mountedRef.current) setStorageReport(report);
+      })
       .catch(() => undefined);
   }, []);
 
@@ -209,7 +224,7 @@ export default function Library() {
         tailTimer = setTimeout(() => {
           void check();
           void initialize().catch(() => {
-            setKeyError('Could not read the saved key.');
+            if (mountedRef.current) setKeyError('Could not read the saved key.');
           });
         }, 0);
       });
@@ -297,10 +312,14 @@ export default function Library() {
       if (share && Platform.OS !== 'web') {
         await Share.share({ message: md, title: project.name }).catch(() => undefined);
       }
+      if (!mountedRef.current) return;
       setCopiedProjectId(projectId);
-      setTimeout(() => setCopiedProjectId(''), 2200);
+      if (copiedProjectTimerRef.current) clearTimeout(copiedProjectTimerRef.current);
+      copiedProjectTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedProjectId('');
+      }, 2200);
     } catch {
-      setPackProgress('Could not copy project Markdown to clipboard.');
+      if (mountedRef.current) setPackProgress('Could not copy project Markdown to clipboard.');
     }
   };
 
@@ -326,8 +345,11 @@ export default function Library() {
     setPackProgress(`Packing 0/${projectStories.length}...`);
     try {
       const result = await downloadProjectOfflinePack(projectStories, (progress) => {
-        setPackProgress(`Packing ${progress.done}/${progress.total}...`);
+        if (mountedRef.current) {
+          setPackProgress(`Packing ${progress.done}/${progress.total}...`);
+        }
       });
+      if (!mountedRef.current) return;
       const ok = result.total - result.failed;
       const transNote =
         result.failedTranslations > 0
@@ -340,9 +362,9 @@ export default function Library() {
       );
       refreshStorageReport();
     } catch {
-      setPackProgress('Could not finish downloading the offline pack.');
+      if (mountedRef.current) setPackProgress('Could not finish downloading the offline pack.');
     } finally {
-      setPackingProjectId('');
+      if (mountedRef.current) setPackingProjectId('');
     }
   };
 
@@ -352,6 +374,7 @@ export default function Library() {
     setCacheState('');
     try {
       const res = await runStorageMaintenance({ force: true });
+      if (!mountedRef.current) return;
       refreshStorageReport();
       setCacheState(
         res.removedKeys > 0
@@ -361,9 +384,9 @@ export default function Library() {
           : 'Database is already clean and optimized.',
       );
     } catch {
-      setCacheState('Could not optimize storage.');
+      if (mountedRef.current) setCacheState('Could not optimize storage.');
     } finally {
-      setOptimizing(false);
+      if (mountedRef.current) setOptimizing(false);
     }
   };
 
@@ -386,16 +409,19 @@ export default function Library() {
             when: { daily: { hour, minute: 0 } },
           },
         ]);
+        if (!mountedRef.current) return;
         setDailyReminderHour(hour);
         setDailyReminderEnabled(true);
         setReminderMessage(`Daily briefing scheduled for ${String(hour).padStart(2, '0')}:00.`);
       } else {
         await setLocal('Daily Briefing', []);
+        if (!mountedRef.current) return;
         setDailyReminderHour(hour);
         setDailyReminderEnabled(false);
         setReminderMessage('Daily reminder turned off.');
       }
     } catch (err) {
+      if (!mountedRef.current) return;
       setReminderMessage(
         err instanceof Error && err.message
           ? `Could not update notification schedule: ${err.message}`
@@ -415,12 +441,15 @@ export default function Library() {
           return;
         }
         await replace(key.trim());
+        if (!mountedRef.current) return;
         setKey('');
       } else if (action === 'remove') {
         await remove();
+        if (!mountedRef.current) return;
         setKey('');
       } else {
         const current = await getKey();
+        if (!mountedRef.current) return;
         if (!current) {
           setKeyError('Save a key first.');
           return;
@@ -432,13 +461,13 @@ export default function Library() {
           mark('Connected');
         } catch (e) {
           if (invalidKey(e)) mark('Invalid');
-          setKeyError(apiProblem(e));
+          if (mountedRef.current) setKeyError(apiProblem(e));
         }
       }
     } catch {
-      setKeyError('Could not access the saved API key. Try again.');
+      if (mountedRef.current) setKeyError('Could not access the saved API key. Try again.');
     } finally {
-      setKeyBusy('');
+      if (mountedRef.current) setKeyBusy('');
     }
   };
 
@@ -463,12 +492,13 @@ export default function Library() {
         await Image.clearDiskCache();
         await Image.clearMemoryCache();
       }
+      if (!mountedRef.current) return;
       refreshStorageReport();
-        setCacheState('Cache cleared.');
+      setCacheState('Cache cleared.');
     } catch {
-      setCacheState('Could not clear all cached data. Try again.');
+      if (mountedRef.current) setCacheState('Could not clear all cached data. Try again.');
     } finally {
-      setCacheBusy(false);
+      if (mountedRef.current) setCacheBusy(false);
     }
   };
 
@@ -590,8 +620,12 @@ export default function Library() {
                 onPress={() => {
                   void Clipboard.setStringAsync(formatVideoBrief(item.video))
                     .then(() => {
+                      if (!mountedRef.current) return;
                       setCopiedVideoId(item.video.id);
-                      setTimeout(() => setCopiedVideoId(''), 2000);
+                      if (copiedVideoTimerRef.current) clearTimeout(copiedVideoTimerRef.current);
+                      copiedVideoTimerRef.current = setTimeout(() => {
+                        if (mountedRef.current) setCopiedVideoId('');
+                      }, 2000);
                     })
                     .catch(() => undefined);
                 }}
@@ -867,7 +901,7 @@ export default function Library() {
                               accessibilityRole="button"
                               accessibilityLabel={`View ${project.name} saved items`}
                               onPress={() => {
-                                                      setProjectFilter(project.id);
+                                setProjectFilter(project.id);
                                 setSection('saved');
                               }}
                               style={{ flex: 1, gap: 2 }}
@@ -900,9 +934,7 @@ export default function Library() {
                                 >
                                   <HardDriveDownload
                                     size={14}
-                                    color={
-                                      packingProjectId === project.id ? ink.live : ink.accent
-                                    }
+                                    color={packingProjectId === project.id ? ink.live : ink.accent}
                                     strokeWidth={1.85}
                                   />
                                 </PressableFeedback>
@@ -1105,7 +1137,10 @@ export default function Library() {
                   </Text>
                   {quotaBucketsToday && (
                     <Text style={ui.small}>
-                      Requests today: {quotaBucketsToday.searchRequests} search ({quotaBucketsToday.paginationRequests} paged) · {quotaBucketsToday.detailRequests} details · {quotaBucketsToday.directLookups} direct · {quotaBucketsToday.keyTests} key tests
+                      Requests today: {quotaBucketsToday.searchRequests} search (
+                      {quotaBucketsToday.paginationRequests} paged) ·{' '}
+                      {quotaBucketsToday.detailRequests} details · {quotaBucketsToday.directLookups}{' '}
+                      direct · {quotaBucketsToday.keyTests} key tests
                       {(quotaBucketsToday.uncertainRequests ?? 0) > 0
                         ? ` · ${quotaBucketsToday.uncertainRequests} timed-out`
                         : ''}
@@ -1258,9 +1293,7 @@ export default function Library() {
                   </Text>
                   {!!cacheState && (
                     <Text
-                      style={
-                        cacheState.startsWith('Could not') ? ui.error : styles.successText
-                      }
+                      style={cacheState.startsWith('Could not') ? ui.error : styles.successText}
                     >
                       {cacheState}
                     </Text>
@@ -1274,14 +1307,19 @@ export default function Library() {
                       busy={optimizing}
                       icon={<Sparkles size={14} color={ink.black} strokeWidth={1.9} />}
                     />
-                    <Action title="Clear cache" onPress={() => void clearCache()} busy={cacheBusy} />
+                    <Action
+                      title="Clear cache"
+                      onPress={() => void clearCache()}
+                      busy={cacheBusy}
+                    />
                     <Action
                       title="Creator resources"
                       icon={<ExternalLink size={14} color={ink.secondary} strokeWidth={1.8} />}
                       onPress={() => {
                         setResourcesError('');
                         void openLink('https://support.google.com/youtube/').catch(() => {
-                          setResourcesError('Could not open creator resources.');
+                          if (mountedRef.current)
+                            setResourcesError('Could not open creator resources.');
                         });
                       }}
                     />

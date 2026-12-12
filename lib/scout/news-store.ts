@@ -20,18 +20,9 @@ import {
 import { storySchema, type Story } from './feed';
 import { retainDeskCache, type Snapshot, type SourceHealthStatus } from './feed-cache';
 import { classifyFeedError, fetchAndParseFeed, type FeedOutcomeKind } from './network';
-import {
-  markStartupPhase,
-  recordDeskRefresh,
-  recordStartupDuration,
-} from './perf-metrics';
+import { markStartupPhase, recordDeskRefresh, recordStartupDuration } from './perf-metrics';
 import { useResearch } from './research-store';
-import {
-  effectiveDeskPriority,
-  storagePool,
-  waitForUiIdle,
-  yieldCooperative,
-} from './scheduler';
+import { effectiveDeskPriority, storagePool, waitForUiIdle, yieldCooperative } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 
@@ -102,11 +93,7 @@ function abortDeskSourceRetries(desk: Desk): void {
   }
 }
 
-function writeRowFromSnapshot(
-  desk: Desk,
-  source: string,
-  snap: Snapshot,
-): DeskSnapshotWriteRow {
+function writeRowFromSnapshot(desk: Desk, source: string, snap: Snapshot): DeskSnapshotWriteRow {
   return {
     desk,
     source,
@@ -157,7 +144,8 @@ function scheduleIncrementalDeskPersist(
       async () => {
         if (!isStillCurrent()) return;
         const currentBatch = batch.filter(
-          (row) => getSourceWriteRevision(desk, row.source) === expectedSourceRevisions.get(row.source),
+          (row) =>
+            getSourceWriteRevision(desk, row.source) === expectedSourceRevisions.get(row.source),
         );
         if (currentBatch.length === 0) return;
         await upsertDeskSnapshotsBatch(desk, currentBatch);
@@ -384,10 +372,7 @@ function snapshotsFromRows(
   return { snapshots, updated: latestUpdated, corruptSources };
 }
 
-function rowsFromSnapshots(
-  desk: Desk,
-  snapshots: Record<string, Snapshot>,
-): StoredSnapshotRow[] {
+function rowsFromSnapshots(desk: Desk, snapshots: Record<string, Snapshot>): StoredSnapshotRow[] {
   return Object.entries(snapshots).map(([source, snap]) => ({
     desk,
     source,
@@ -427,15 +412,18 @@ export const useNews = create<NewsStore>((set, get) => ({
 
   hydrate(desk) {
     if (get()[desk].hydrated) return Promise.resolve();
-    hydrating[desk] ??= get().hydrateCache(desk).finally(() => {
-      delete hydrating[desk];
-    });
+    hydrating[desk] ??= get()
+      .hydrateCache(desk)
+      .finally(() => {
+        delete hydrating[desk];
+      });
     return hydrating[desk];
   },
 
   async hydrateCache(desk) {
     if (get()[desk].hydrated) return;
     try {
+      const hydrateGen = cacheGeneration;
       const readStart = Date.now();
       const rowsRes = await readDeskSnapshotsStrict(desk);
       const readElapsed = Date.now() - readStart;
@@ -461,8 +449,14 @@ export const useNews = create<NewsStore>((set, get) => ({
         const parseElapsed = Date.now() - parseStart;
         if (desk === 'space') recordStartupDuration('spaceJsonParseMs', parseElapsed);
         const retained = Object.entries(snapshots);
-        if (rows.length !== retained.length || retained.some(([name, snap]) => snap.stories.length !== raw[name]?.stories.length)) {
-          void queueFeedWrite(() => writeDeskSnapshots(desk, rowsFromSnapshots(desk, snapshots))).catch(() => undefined);
+        if (
+          rows.length !== retained.length ||
+          retained.some(([name, snap]) => snap.stories.length !== raw[name]?.stories.length)
+        ) {
+          void queueFeedWrite(async () => {
+            if (cacheGeneration !== hydrateGen) return;
+            await writeDeskSnapshots(desk, rowsFromSnapshots(desk, snapshots));
+          }).catch(() => undefined);
         }
         set((s) => ({
           [desk]: {
@@ -494,57 +488,66 @@ export const useNews = create<NewsStore>((set, get) => ({
         }
       }
       if (legacyFeedRaw) {
-        const parsedRaw: unknown = JSON.parse(legacyFeedRaw);
-        const cached = (parsedRaw && typeof parsedRaw === 'object' ? parsedRaw : {}) as {
-          stories?: Story[];
-          items?: Story[];
-          snapshots?: Record<string, Snapshot>;
-          updated?: number;
-        };
-        let snapshots: Record<string, Snapshot> = {};
-        if (cached.snapshots && typeof cached.snapshots === 'object') {
-          snapshots = cached.snapshots;
-        } else {
-          const list = Array.isArray(cached.items)
-            ? cached.items
-            : Array.isArray(cached.stories)
-              ? cached.stories
-              : [];
-          const snapshotMap = new Map<string, Snapshot>();
-          for (const story of list) {
-            const existing = snapshotMap.get(story.source);
-            if (existing) existing.stories.push(story);
-            else {
-              snapshotMap.set(story.source, {
-                stories: [story],
-                updated: cached.updated,
-                resolvedUrl: Object.prototype.hasOwnProperty.call(legacyUrls, story.source)
-                  ? legacyUrls[story.source]
-                  : undefined,
-              });
+        try {
+          const parsedRaw: unknown = JSON.parse(legacyFeedRaw);
+          const cached = (parsedRaw && typeof parsedRaw === 'object' ? parsedRaw : {}) as {
+            stories?: Story[];
+            items?: Story[];
+            snapshots?: Record<string, Snapshot>;
+            updated?: number;
+          };
+          let snapshots: Record<string, Snapshot> = {};
+          if (cached.snapshots && typeof cached.snapshots === 'object') {
+            snapshots = cached.snapshots;
+          } else {
+            const list = Array.isArray(cached.items)
+              ? cached.items
+              : Array.isArray(cached.stories)
+                ? cached.stories
+                : [];
+            const snapshotMap = new Map<string, Snapshot>();
+            for (const story of list) {
+              const existing = snapshotMap.get(story.source);
+              if (existing) existing.stories.push(story);
+              else {
+                snapshotMap.set(story.source, {
+                  stories: [story],
+                  updated: cached.updated,
+                  resolvedUrl: Object.prototype.hasOwnProperty.call(legacyUrls, story.source)
+                    ? legacyUrls[story.source]
+                    : undefined,
+                });
+              }
             }
+            snapshots = Object.fromEntries(snapshotMap);
           }
-          snapshots = Object.fromEntries(snapshotMap);
-        }
-        const { items, snapshots: retained } = retain(desk, snapshots);
-        if (Object.keys(retained).length > 0) {
-          set((s) => ({
-            [desk]: {
-              ...s[desk],
-              snapshots: retained,
-              items,
-              updated: cached.updated,
-              hydrated: true,
-              storageError: undefined,
-            },
-          }));
-          const migrationGen = cacheGeneration;
-          void queueFeedWrite(async () => {
-            if (cacheGeneration !== migrationGen) return;
-            await writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained));
-            await AsyncStorage.multiRemove([LEGACY_FEED_KEY(desk), LEGACY_URL_KEY(desk)]);
-          }).catch(() => undefined);
-          return;
+          const { items, snapshots: retained } = retain(desk, snapshots);
+          if (Object.keys(retained).length > 0) {
+            set((s) => ({
+              [desk]: {
+                ...s[desk],
+                snapshots: retained,
+                items,
+                updated: cached.updated,
+                hydrated: true,
+                storageError: undefined,
+              },
+            }));
+            const migrationGen = cacheGeneration;
+            void queueFeedWrite(async () => {
+              if (cacheGeneration !== migrationGen) return;
+              await writeDeskSnapshots(desk, rowsFromSnapshots(desk, retained));
+              await AsyncStorage.multiRemove([LEGACY_FEED_KEY(desk), LEGACY_URL_KEY(desk)]);
+            }).catch(() => undefined);
+            return;
+          }
+        } catch (legacyErr) {
+          const legacyMsg =
+            legacyErr instanceof Error ? legacyErr.message : 'Corrupt legacy feed cache';
+          recordDiagnostic('storage', `Legacy feed migration skipped (${desk})`, legacyMsg);
+          await AsyncStorage.multiRemove([LEGACY_FEED_KEY(desk), LEGACY_URL_KEY(desk)]).catch(
+            () => undefined,
+          );
         }
       }
 
@@ -639,7 +642,11 @@ export const useNews = create<NewsStore>((set, get) => ({
     if (!researchState.ready || researchState.storageError) {
       const msg =
         researchState.storageError || 'Could not load saved source configuration from storage.';
-      recordDiagnostic('storage', `Skipped ${desk} refresh: Research configuration unreadable`, msg);
+      recordDiagnostic(
+        'storage',
+        `Skipped ${desk} refresh: Research configuration unreadable`,
+        msg,
+      );
       set((s) => ({
         [desk]: {
           ...s[desk],
@@ -786,7 +793,8 @@ export const useNews = create<NewsStore>((set, get) => ({
                 stories: [],
                 updated: result.outcome === 'no_relevant_items' ? nowTs : prev?.updated,
                 lastAttempt: nowTs,
-                problem: result.outcome === 'no_relevant_items' ? undefined : 'Feed returned no stories',
+                problem:
+                  result.outcome === 'no_relevant_items' ? undefined : 'Feed returned no stories',
                 latencyMs: result.latencyMs,
                 resolvedUrl: result.resolvedUrl,
                 outcome: result.outcome,
@@ -819,7 +827,9 @@ export const useNews = create<NewsStore>((set, get) => ({
           }
           const classified = classifyFeedError(error);
           if (src.official) {
-            recordDiagnostic('feed', `${src.name} (${desk}): ${classified.problem}`, { level: 'warn' });
+            recordDiagnostic('feed', `${src.name} (${desk}): ${classified.problem}`, {
+              level: 'warn',
+            });
           }
           const prev = snapshots[src.name];
           const hasCached = Boolean(prev?.stories.length);
@@ -878,7 +888,11 @@ export const useNews = create<NewsStore>((set, get) => ({
     if (!research.ready || research.storageError) {
       const msg =
         research.storageError || 'Could not load saved source configuration from storage.';
-      recordDiagnostic('storage', `Skipped ${sourceName} retry: Research configuration unreadable`, msg);
+      recordDiagnostic(
+        'storage',
+        `Skipped ${sourceName} retry: Research configuration unreadable`,
+        msg,
+      );
       set((s) => ({
         [desk]: {
           ...s[desk],
@@ -921,7 +935,8 @@ export const useNews = create<NewsStore>((set, get) => ({
     try {
       const result = await withHostThrottle(
         src.feed,
-        () => fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
+        () =>
+          fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
         ctrl.signal,
       );
       if (isStale()) return;
@@ -945,7 +960,8 @@ export const useNews = create<NewsStore>((set, get) => ({
         const capped = result.stories.slice(0, MAX_STORIES_PER_SOURCE);
         nextSnap = {
           stories: capped,
-          updated: capped.length > 0 || result.outcome === 'no_relevant_items' ? nowTs : prev?.updated,
+          updated:
+            capped.length > 0 || result.outcome === 'no_relevant_items' ? nowTs : prev?.updated,
           lastAttempt: nowTs,
           problem:
             capped.length === 0 && result.outcome !== 'no_relevant_items'
@@ -956,13 +972,16 @@ export const useNews = create<NewsStore>((set, get) => ({
           outcome: result.outcome,
           entriesParsed: result.entriesParsed,
           relevantCount: capped.length,
-          healthStatus: capped.length > 0 || result.outcome === 'no_relevant_items' ? 'ok' : 'degraded',
+          healthStatus:
+            capped.length > 0 || result.outcome === 'no_relevant_items' ? 'ok' : 'degraded',
         };
       }
     } catch (error) {
       if (isStale()) return;
       const classified = classifyFeedError(error);
-      recordDiagnostic('feed', `${src.name} retry (${desk}): ${classified.problem}`, { level: 'warn' });
+      recordDiagnostic('feed', `${src.name} retry (${desk}): ${classified.problem}`, {
+        level: 'warn',
+      });
       const hasCached = Boolean(prev?.stories.length);
       nextSnap = {
         stories: prev?.stories ?? [],
@@ -1196,8 +1215,13 @@ export const useSaved = create<SavedStore>((set, get) => ({
                 return;
               }
             } catch {
-              await AsyncStorage.setItem(SAVED_CORRUPT_PRESERVATION_KEY, raw).catch(() => undefined);
-              recordDiagnostic('storage', 'Legacy saved stories payload invalid; preserved raw copy');
+              await AsyncStorage.setItem(SAVED_CORRUPT_PRESERVATION_KEY, raw).catch(
+                () => undefined,
+              );
+              recordDiagnostic(
+                'storage',
+                'Legacy saved stories payload invalid; preserved raw copy',
+              );
             }
           }
           await setMetaValue(SAVED_MIGRATION_META_KEY, '1');
@@ -1226,7 +1250,9 @@ export const useSaved = create<SavedStore>((set, get) => ({
       const currentItems = get().items;
       const currentSet = get().idSet;
       const exists = currentSet.has(story.id);
-      const next = exists ? currentItems.filter((s) => s.id !== story.id) : [story, ...currentItems];
+      const next = exists
+        ? currentItems.filter((s) => s.id !== story.id)
+        : [story, ...currentItems];
       const nextSet = new Set(currentSet);
       if (exists) nextSet.delete(story.id);
       else nextSet.add(story.id);

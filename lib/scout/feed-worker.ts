@@ -211,6 +211,27 @@ function httpUrl(value, base, clean) {
   }
 }
 
+const TZ_OFFSETS = {
+  UTC: '+0000',
+  GMT: '+0000',
+  UT: '+0000',
+  EST: '-0500',
+  EDT: '-0400',
+  CST: '-0600',
+  CDT: '-0500',
+  MST: '-0700',
+  MDT: '-0600',
+  PST: '-0800',
+  PDT: '-0700',
+  CET: '+0100',
+  CEST: '+0200',
+  BST: '+0100',
+  IST: '+0530',
+  JST: '+0900',
+  AEST: '+1000',
+  AEDT: '+1100',
+};
+
 function isValidCalendarDate(yStr, mStr, dStr) {
   const y = Number(yStr);
   const m = Number(mStr);
@@ -225,18 +246,36 @@ function parseDateMs(raw) {
     if (!Number.isFinite(raw) || raw <= 0) return null;
     return raw < 10000000000 ? raw * 1000 : raw;
   }
-  const s = String(raw || '').trim();
-  if (!s) return null;
-  if (/^\\d{10,13}$/.test(s)) {
-    const n = Number(s);
-    return s.length <= 10 ? n * 1000 : n;
+  const cleaned = String(raw || '').trim().replace(/\\s+/g, ' ');
+  if (!cleaned) return null;
+  if (/^\\d{10,13}$/.test(cleaned)) {
+    const n = Number(cleaned);
+    return cleaned.length <= 10 ? n * 1000 : n;
   }
-  const isoPrefix = s.match(/^(\\d{4})[-/](\\d{2})[-/](\\d{2})(?:$|[ T])/);
-  if (isoPrefix && !isValidCalendarDate(isoPrefix[1], isoPrefix[2], isoPrefix[3])) {
-    return null;
+  const dateOnly = cleaned.match(/^(\\d{4})[-/](\\d{2})[-/](\\d{2})$/);
+  if (dateOnly) {
+    if (!isValidCalendarDate(dateOnly[1], dateOnly[2], dateOnly[3])) return null;
+    const parsed = Date.parse(dateOnly[1] + '-' + dateOnly[2] + '-' + dateOnly[3] + 'T00:00:00Z');
+    if (Number.isFinite(parsed)) return parsed;
   }
-  const d = Date.parse(s);
-  return Number.isFinite(d) ? d : null;
+  const isoSpace = cleaned.match(/^(\\d{4})[-/](\\d{2})[-/](\\d{2})[ T](\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?)(?:\\s*(Z|[+-]\\d{2}:?\\d{2}|[A-Z]{2,4}))?$/i);
+  if (isoSpace) {
+    const y = isoSpace[1];
+    const m = isoSpace[2];
+    const d = isoSpace[3];
+    const timePart = isoSpace[4];
+    const tz = isoSpace[5];
+    if (!isValidCalendarDate(y, m, d)) return null;
+    const rawTz = tz ? tz.toUpperCase() : 'Z';
+    const normalizedTz = TZ_OFFSETS[rawTz] || rawTz;
+    const parsed = Date.parse(y + '-' + m + '-' + d + 'T' + timePart + normalizedTz);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  const tzNormalized = cleaned.replace(/\\b([A-Z]{2,4})$/, (match) => TZ_OFFSETS[match] || match);
+  const direct = Date.parse(tzNormalized);
+  if (Number.isFinite(direct)) return direct;
+  const fallback = Date.parse(cleaned);
+  return Number.isFinite(fallback) ? fallback : null;
 }
 
 function parseAttrs(attrStr) {
@@ -288,11 +327,17 @@ function extractImagesFromHtml(html, base, add) {
   }
 }
 
+function buildTagRegex(name) {
+  const esc = name.replace(/:/g, '\\\\:');
+  return new RegExp(
+    '<' + esc + '\\\\b(?:[^>"\\\\x27/]|"[^"]*"|\\\\x27[^\\\\x27]*\\\\x27|/(?!>))*>([\\\\s\\\\S]*?)<\\\\/' + esc + '\\\\s*>',
+    'i',
+  );
+}
+
 function firstTagText(block, names) {
   for (const name of names) {
-    const esc = name.replace(/:/g, '\\\\:');
-    const re = new RegExp('<' + esc + '\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/' + esc + '\\\\s*>', 'i');
-    const m = block.match(re);
+    const m = block.match(buildTagRegex(name));
     if (m && m[1]) {
       const v = unwrapCdata(m[1]);
       if (v) return v;
@@ -303,9 +348,7 @@ function firstTagText(block, names) {
 
 function firstValidDateMs(block, names) {
   for (const name of names) {
-    const esc = name.replace(/:/g, '\\\\:');
-    const re = new RegExp('<' + esc + '\\\\b[^>]*>([\\\\s\\\\S]*?)<\\\\/' + esc + '\\\\s*>', 'i');
-    const m = block.match(re);
+    const m = block.match(buildTagRegex(name));
     if (m && m[1]) {
       const v = unwrapCdata(m[1]);
       if (v) {
@@ -319,7 +362,7 @@ function firstValidDateMs(block, names) {
 
 function extractXmlCategories(block) {
   const terms = [];
-  const catRe = /<(?:category|dc:subject)\\b([^>]*)>([\\s\\S]*?)<\\/(?:category|dc:subject)\\s*>|<(?:category|dc:subject)\\b([^>]*)\\/>/gi;
+  const catRe = /<(?:category|atom:category|dc:subject)\\b([^>]*)>([\\s\\S]*?)<\\/(?:category|atom:category|dc:subject)\\s*>|<(?:category|atom:category|dc:subject)\\b([^>]*)\\/>/gi;
   let m;
   while ((m = catRe.exec(block))) {
     const attrStr = m[1] || m[3] || '';
@@ -622,7 +665,12 @@ self.onmessage = async function (event) {
     }
     const res = (trimmed.startsWith('{') || trimmed.startsWith('['))
       ? await parseJsonFeedInWorker(id, trimmed, source, maxEntries)
-      : await parseXmlFeedInWorker(id, trimmed, source, maxEntries);
+      : await parseXmlFeedInWorker(
+          id,
+          trimmed.replace(/[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]/g, ''),
+          source,
+          maxEntries,
+        );
     cancelledIds.delete(id);
     self.postMessage(Object.assign({ id, nativeParseMs: Date.now() - t0 }, res));
   } catch (err) {
@@ -631,6 +679,8 @@ self.onmessage = async function (event) {
   }
 };
 `;
+
+export const WORKER_SOURCE_TEMPLATE = WORKER_SOURCE;
 
 type PendingWorkerRequest = {
   resolve: (value: OffThreadStoriesResult | null) => void;

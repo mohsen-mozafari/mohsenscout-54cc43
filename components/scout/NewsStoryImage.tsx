@@ -172,7 +172,9 @@ function Photo({
   featured: boolean;
   compact: boolean;
 }) {
-  ensureResolvedPhotosHydrated();
+  useEffect(() => {
+    ensureResolvedPhotosHydrated();
+  }, []);
   const key = originals[0];
   const initialCached = useMemo(() => getResolvedPhoto(key), [key]);
   const [attempt, setAttempt] = useState(0);
@@ -394,9 +396,9 @@ function Photo({
   const naturalRatio = loaded ? loaded.width / Math.max(1, loaded.height) : null;
   const isVeryTallOrTiny = Boolean(
     !compact &&
-      loaded &&
-      naturalRatio !== null &&
-      (naturalRatio < 0.82 || loaded.width < 180 || loaded.height < 120),
+    loaded &&
+    naturalRatio !== null &&
+    (naturalRatio < 0.82 || loaded.width < 180 || loaded.height < 120),
   );
   const aspectRatio = compact
     ? 1
@@ -407,9 +409,7 @@ function Photo({
         : 16 / 9;
   const contentFit = isVeryTallOrTiny ? 'contain' : 'cover';
   const contentPosition =
-    !isVeryTallOrTiny && featured && !compact
-      ? ({ top: '47%', left: '50%' } as const)
-      : 'center';
+    !isVeryTallOrTiny && featured && !compact ? ({ top: '47%', left: '50%' } as const) : 'center';
 
   if (stage === 'og_fetch') {
     return (

@@ -61,6 +61,19 @@ export function ArticleReaderModal({
   story: Story;
   onClose: () => void;
 }) {
+  if (!visible) return null;
+  return <ArticleReaderModalInner key={story.id} visible story={story} onClose={onClose} />;
+}
+
+function ArticleReaderModalInner({
+  visible,
+  story,
+  onClose,
+}: {
+  visible: boolean;
+  story: Story;
+  onClose: () => void;
+}) {
   const [paragraphs, setParagraphs] = useState<string[]>([]);
   const [loadedStoryId, setLoadedStoryId] = useState<string | null>(null);
   const [faParagraphs, setFaParagraphs] = useState<string[] | null>(null);
@@ -83,13 +96,7 @@ export function ArticleReaderModal({
   const setAnnotation = useResearch((s) => s.setAnnotation);
   const toggleStoryQuote = useResearch((s) => s.toggleStoryQuote);
 
-  const [noteDraft, setNoteDraft] = useState(annotation?.note ?? '');
-  const [noteStoryId, setNoteStoryId] = useState(story.id);
-  if (noteStoryId !== story.id) {
-    setNoteStoryId(story.id);
-    setNoteOpen(false);
-    setNoteDraft(annotation?.note ?? '');
-  }
+  const [noteDraft, setNoteDraft] = useState(() => annotation?.note ?? '');
 
   const savedQuotes = annotation?.quotes ?? EMPTY_QUOTES;
   const hasNoteOrQuotes = Boolean(annotation?.note?.trim() || savedQuotes.length > 0);
@@ -139,14 +146,16 @@ export function ArticleReaderModal({
     setAnnotation(annotationKey, { note: noteDraft.trim() });
     setNoteSavedToast(true);
     if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
-    noteToastTimerRef.current = setTimeout(() => setNoteSavedToast(false), 1800);
+    noteToastTimerRef.current = setTimeout(() => {
+      if (mountedRef.current) setNoteSavedToast(false);
+    }, 1800);
   };
 
   const handleToggleSaveStory = async () => {
     try {
       await toggleSaved(story);
     } catch {
-      setError('Could not update saved stories.');
+      if (mountedRef.current) setError('Could not update saved stories.');
     }
   };
 
@@ -161,7 +170,7 @@ export function ArticleReaderModal({
       setError('');
       if (force) {
         modeIntentRef.current = 'en';
-    setReadMode('en');
+        setReadMode('en');
         setFaParagraphs(null);
         setFaTitle('');
       }
@@ -210,7 +219,7 @@ export function ArticleReaderModal({
         });
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
         modeIntentRef.current = 'en';
-    setReadMode('en');
+        setReadMode('en');
         setFaTitle('');
         setFaParagraphs(null);
         setTranslating(false);
@@ -222,7 +231,7 @@ export function ArticleReaderModal({
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
         const fallback = [story.body || story.summary].filter(Boolean);
         modeIntentRef.current = 'en';
-    setReadMode('en');
+        setReadMode('en');
         setFaTitle('');
         setFaParagraphs(null);
         setTranslating(false);
@@ -379,10 +388,7 @@ export function ArticleReaderModal({
                 }
                 setNoteOpen((v) => !v);
               }}
-              style={[
-                styles.topIconBtn,
-                (noteOpen || hasNoteOrQuotes) && styles.topIconBtnAmber,
-              ]}
+              style={[styles.topIconBtn, (noteOpen || hasNoteOrQuotes) && styles.topIconBtnAmber]}
             >
               <StickyNote
                 size={15.5}
@@ -427,9 +433,7 @@ export function ArticleReaderModal({
                   onPress={handleSaveNote}
                   style={styles.noteSaveBtn}
                 >
-                  {noteSavedToast ? (
-                    <Check size={12.5} color={ink.live} strokeWidth={2.2} />
-                  ) : null}
+                  {noteSavedToast ? <Check size={12.5} color={ink.live} strokeWidth={2.2} /> : null}
                   <Text style={[styles.noteSaveText, noteSavedToast && { color: ink.live }]}>
                     {noteSavedToast ? 'Saved' : 'Save'}
                   </Text>
@@ -446,8 +450,8 @@ export function ArticleReaderModal({
               />
               {savedQuotes.length > 0 && (
                 <Text style={styles.quoteCountText}>
-                  {savedQuotes.length} {savedQuotes.length === 1 ? 'quote' : 'quotes'} highlighted in
-                  this article
+                  {savedQuotes.length} {savedQuotes.length === 1 ? 'quote' : 'quotes'} highlighted
+                  in this article
                 </Text>
               )}
             </View>
@@ -472,7 +476,10 @@ export function ArticleReaderModal({
             {showEn && (
               <Text
                 selectable
-                style={[styles.articleTitle, { fontSize: fontSize + 6.5, lineHeight: fontSize + 13.5 }]}
+                style={[
+                  styles.articleTitle,
+                  { fontSize: fontSize + 6.5, lineHeight: fontSize + 13.5 },
+                ]}
               >
                 {story.title}
               </Text>
@@ -558,12 +565,7 @@ export function ArticleReaderModal({
                         ) : (
                           <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
                         )}
-                        <Text
-                          style={[
-                            styles.quoteSaveText,
-                            isSavedQuote && { color: ink.live },
-                          ]}
-                        >
+                        <Text style={[styles.quoteSaveText, isSavedQuote && { color: ink.live }]}>
                           {isSavedQuote ? 'Saved in Notes' : 'Highlight quote'}
                         </Text>
                       </PressableFeedback>
@@ -650,6 +652,7 @@ export function ArticleReaderModal({
                   onPress={() => {
                     setError('');
                     void openLink(story.url).catch((err: unknown) => {
+                      if (!mountedRef.current) return;
                       setError(err instanceof Error ? err.message : 'Could not open this link.');
                     });
                   }}

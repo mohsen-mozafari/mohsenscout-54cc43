@@ -38,7 +38,11 @@ function isEligibleBrowserContext(): boolean {
     Reflect.get(navigator, 'standalone') === true;
   if (standalone) return false;
   // Embedded (e.g. the Bilt live preview iframe) — installing isn't possible there.
-  if (window.self !== window.top) return false;
+  try {
+    if (window.self !== window.top) return false;
+  } catch {
+    return false;
+  }
   return true;
 }
 
@@ -79,18 +83,21 @@ export function InstallPrompt() {
   }, []);
 
   useEffect(() => {
-    if (!isEligibleBrowserContext() || !isIosSafari()) return;
-
+    if (!isEligibleBrowserContext() || !isIosSafari()) return undefined;
+    let active = true;
     void (async () => {
       try {
         const dismissed = await AsyncStorage.getItem(IOS_HINT_DISMISSED_KEY);
-        if (!dismissed) {
+        if (active && !dismissed) {
           setShowIosHint(true);
         }
       } catch (_error) {
         // no-op on storage errors
       }
     })();
+    return () => {
+      active = false;
+    };
   }, []);
 
   const handleInstall = useCallback(() => {
