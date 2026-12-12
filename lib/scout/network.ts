@@ -9,6 +9,7 @@ import {
   type TaskPriority,
 } from './scheduler';
 import type { Source } from './sources';
+import { URL } from './urls';
 
 export class HttpError extends Error {
   constructor(
