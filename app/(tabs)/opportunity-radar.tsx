@@ -8,7 +8,7 @@ import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
-import { DAILY_YOUTUBE_QUOTA_LIMIT, DAILY_YOUTUBE_SEARCH_LIMIT, todayKey, useResearch } from '@/lib/scout/research-store';
+import { DAILY_YOUTUBE_QUOTA_LIMIT, DAILY_YOUTUBE_SEARCH_LIMIT, quotaUsageToday, useResearch } from '@/lib/scout/research-store';
 import { analyzeOpportunityVideos, type OpportunityCandidate } from '@/lib/scout/opportunity';
 import { apiProblem, defaultOptions, invalidKey, searchVideos, type Video } from '@/lib/scout/youtube';
 import { ink } from '@/lib/scout/theme';
@@ -47,7 +47,6 @@ export default function OpportunityRadarScreen() {
   const toggleSavedVideo = useResearch((state) => state.toggleSavedVideo);
   const recordQuotaUsage = useResearch((state) => state.recordQuotaUsage);
   const pushSearchHistory = useResearch((state) => state.pushSearchHistory);
-  const quota = useResearch((state) => state.quota);
   const [query, setQuery] = useState('James Webb Space Telescope');
   const [days, setDays] = useState(30);
   const [videos, setVideos] = useState<Video[]>([]);
@@ -76,14 +75,12 @@ export default function OpportunityRadarScreen() {
   const runSearch = useCallback(async (requestedQuery = query) => {
     const cleanQuery = requestedQuery.trim();
     if (!cleanQuery || loading) return;
-    const isQuotaToday = quota.date === todayKey();
-    const generalUsed = isQuotaToday ? quota.used : 0;
-    const searchCallsUsed = isQuotaToday ? (quota.searchCalls ?? quota.buckets?.searchRequests ?? 0) : 0;
-    if (searchCallsUsed >= DAILY_YOUTUBE_SEARCH_LIMIT) {
+    const currentUsage = quotaUsageToday(useResearch.getState().quota);
+    if (currentUsage.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
       setError('The daily YouTube search-call limit has been reached. Try again after it resets.');
       return;
     }
-    if (generalUsed >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+    if (currentUsage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
       setError('The daily YouTube API quota has been reached. Try again after it resets.');
       return;
     }
@@ -111,6 +108,11 @@ export default function OpportunityRadarScreen() {
           const hasBucket = Object.values(buckets).some((value) => (value ?? 0) > 0);
           if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
         },
+        (kind) => {
+          const usage = quotaUsageToday(useResearch.getState().quota);
+          if (kind === 'search') return usage.searchCalls < DAILY_YOUTUBE_SEARCH_LIMIT;
+          return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
+        },
       );
       if (!mountedRef.current || requestId !== sequenceRef.current) return;
       setVideos(result.items);
@@ -127,7 +129,7 @@ export default function OpportunityRadarScreen() {
         controllerRef.current = null;
       }
     }
-  }, [days, loading, markConnection, pushSearchHistory, query, quota, recordQuotaUsage]);
+  }, [days, loading, markConnection, pushSearchHistory, query, recordQuotaUsage]);
 
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
   const handleClosePlayer = useCallback(() => setPlaying(null), []);
