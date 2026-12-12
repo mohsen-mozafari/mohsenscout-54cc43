@@ -4,10 +4,8 @@ import { bestTimeHeatmap, consistencyCV, distributionBuckets, durationSplit, med
 import { similarityScore, summarizePatterns, tokenizeTitle, parseDurationToSeconds, getContentType } from '../lib/scout/vendor/openoutlier-core';
 
 const row = (over: Partial<Parameters<typeof viewsSkew>[0][number]> = {}) => ({
-  title: 'The Insane Webb Telescope Discovery',
-  publishedAt: '2026-01-01T05:00:00Z',
-  viewCount: 100, likeCount: 10, commentCount: 5, durationSeconds: 120, viewsPerDay: 10,
-  ...over,
+  title: 'The Insane Webb Telescope Discovery', publishedAt: '2026-01-01T05:00:00Z',
+  viewCount: 100, likeCount: 10, commentCount: 5, durationSeconds: 120, viewsPerDay: 10, ...over,
 });
 void test('TubeScope median, skew and consistency reproduce upstream metrics', () => {
   assert.equal(median([3, 1, 2]), 2);

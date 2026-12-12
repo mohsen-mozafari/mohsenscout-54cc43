@@ -8,7 +8,7 @@ export type ScoreBand = 'warm' | 'hot' | 'fire';
 
 export function parseDurationToSeconds(duration: string | null | undefined): number {
   if (!duration) return 0;
-  const match = duration.match(/PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?/);
+  const match = duration.match(/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!match) return 0;
   const [, hours, minutes, seconds] = match;
   return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
@@ -43,7 +43,7 @@ const STOP_WORDS = new Set([
 ]);
 
 export function tokenizeTitle(title: string): string[] {
-  return title.toLowerCase().replace(/[^a-z0-9\\s]/g, ' ').split(/\\s+/)
+  return title.toLowerCase().replace(/[^a-z0-9\s]/g, ' ').split(/\s+/)
     .filter((token) => token.length >= 3).filter((token) => !STOP_WORDS.has(token));
 }
 
@@ -65,7 +65,7 @@ export function summarizePatterns(videos: Array<{ title: string }>): string[] {
 }
 
 export function titleFormat(title: string): 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement' {
-  if (/^\\d+/.test(title)) return 'number-led';
+  if (/^\d+/.test(title)) return 'number-led';
   if (title.includes('?')) return 'question';
   if (/how /i.test(title)) return 'how-to';
   if (/I /i.test(title)) return 'personal-story';

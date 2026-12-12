@@ -40,9 +40,9 @@ function readCount(video: Video, label: string): number | null {
 }
 function parseVideoDuration(value?: string): number {
   if (!value) return 0;
-  const clock = value.match(/^(?:(\\d+):)?(\\d+):(\\d{2})$/);
+  const clock = value.match(/^(?:(\d+):)?(\d+):(\d{2})$/);
   if (clock) return Number(clock[1] ?? 0) * 3600 + Number(clock[2]) * 60 + Number(clock[3]);
-  const iso = value.match(/^PT(?:(\\d+)H)?(?:(\\d+)M)?(?:(\\d+)S)?$/);
+  const iso = value.match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
   return iso ? Number(iso[1] ?? 0) * 3600 + Number(iso[2] ?? 0) * 60 + Number(iso[3] ?? 0) : 0;
 }
 function median(values: number[]): number | null {
