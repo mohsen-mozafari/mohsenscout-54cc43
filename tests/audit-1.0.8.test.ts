@@ -831,3 +831,62 @@ void test('1.0.8 — eighth-pass final audit regressions: Kotlin loose link/self
     'NewsDesk must abort pending custom source probes and guard state updates on unmount',
   );
 });
+
+void test('1.0.8 — ninth-pass release-readiness regressions: structured XML link relation parity, non-nested VideoCard pressables, NewsStoryImage transitional pulse, styled +not-found, saved video queue, auth reload gate', async () => {
+  const atomFeedWithNonArticleLinks = `
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <title>Space Feed</title>
+      <entry>
+        <title>Orbital Telescope Update</title>
+        <link rel="icon" href="https://example.com/favicon.ico" />
+        <link rel="stylesheet" href="https://example.com/feed.xsl" />
+        <link rel="payment" href="https://example.com/donate" />
+        <id>https://example.com/articles/orbital-telescope</id>
+        <updated>2026-12-10T12:00:00Z</updated>
+        <summary>Deep space calibration milestone reached.</summary>
+      </entry>
+    </feed>
+  `;
+  const parsedAtom = parseFeed(atomFeedWithNonArticleLinks, {
+    name: 'Space Feed',
+    site: 'https://example.com',
+    feed: 'https://example.com/atom.xml',
+    official: true,
+  });
+  assert.equal(parsedAtom.length, 1);
+  assert.equal(parsedAtom[0]?.url, 'https://example.com/articles/orbital-telescope');
+
+  const [videoCard, storyImg, notFound, ytSearch, playerModal] = await Promise.all([
+    readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/NewsStoryImage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/+not-found.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  const thumbPlayStart = videoCard.indexOf('accessibilityLabel={`Play ${video.title}`}');
+  const thumbRetryStart = videoCard.indexOf('accessibilityLabel="Reload video thumbnail"');
+  assert.ok(thumbPlayStart > 0 && thumbRetryStart > thumbPlayStart);
+  assert.ok(
+    videoCard.slice(thumbPlayStart, thumbRetryStart).includes('</PressableFeedback>'),
+    'VideoCard must close playable thumbnail PressableFeedback before rendering Reload thumbnail PressableFeedback',
+  );
+  assert.ok(
+    storyImg.includes("if (stage !== 'failed' && !uri)"),
+    'NewsStoryImage must keep non-terminal empty candidates on DarkPulsePlaceholder rather than flashing Image unavailable',
+  );
+  assert.ok(
+    notFound.includes("edges={['top', 'bottom', 'left', 'right']}") &&
+      notFound.includes("router.replace('/')") &&
+      notFound.includes('ink.bg'),
+    '+not-found screen must render safe-area dark cosmic UI with return navigation',
+  );
+  assert.ok(
+    ytSearch.includes('queue={items.length > 0 ? items : savedVideos}'),
+    'YouTubeSearchScreen must fall back to savedVideos for player queue before initial search',
+  );
+  assert.ok(
+    playerModal.includes('if (authSucceededRef.current)'),
+    'VideoPlayerModal must reload player on auth close only when sign-in actually succeeded',
+  );
+});

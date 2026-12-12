@@ -784,7 +784,7 @@ export default function YouTubeSearchScreen() {
 
         <VideoPlayerModal
           video={playing}
-          queue={items}
+          queue={items.length > 0 ? items : savedVideos}
           onSelect={setPlaying}
           onClose={handleClosePlayer}
           saved={playing ? savedSet.has(playing.id) : false}

@@ -211,7 +211,9 @@ function VideoCardInner({
   const handleOpenExternal = useCallback(() => {
     setLinkError('');
     void launchYouTube(video.id, openYouTubeUrl, Platform.OS !== 'web').catch((err: unknown) => {
-      setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
+      if (mountedRef.current) {
+        setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
+      }
     });
   }, [video.id]);
 
@@ -233,13 +235,13 @@ function VideoCardInner({
     <View style={styles.card}>
       {/* Tapping anywhere on the thumbnail plays the video directly (no redundant Play button) */}
       <View style={styles.thumbWrap}>
-        <PressableFeedback
-          onPress={() => onPlay(video)}
-          accessibilityRole="button"
-          accessibilityLabel={`Play ${video.title}`}
-          style={styles.thumbPress}
-        >
-          {activeThumbUri && thumbSource ? (
+        {activeThumbUri && thumbSource ? (
+          <PressableFeedback
+            onPress={() => onPlay(video)}
+            accessibilityRole="button"
+            accessibilityLabel={`Play ${video.title}`}
+            style={styles.thumbPress}
+          >
             <Image
               key={
                 pinnedThumbUri
@@ -312,30 +314,30 @@ function VideoCardInner({
                 setThumbIndex((i) => i + 1);
               }}
             />
-          ) : (
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Reload video thumbnail"
-              onPress={() => {
-                recordImageRetry();
-                evictResolvedPhoto(thumbCacheKey);
-                clearImageFailures(cardThumbCandidates);
-                setPinnedThumbUri(undefined);
-                setThumbDeadlineHit(false);
-                setThumbLoaded(false);
-                setThumbAttempt((a) => a + 1);
-                setThumbIndex(0);
-              }}
-              style={[styles.thumbImage, styles.thumbFallback]}
-            >
-              <Play size={22} color={ink.accent} strokeWidth={1.8} />
-              <View style={styles.thumbRetryRow}>
-                <RotateCw size={12} color={ink.quiet} strokeWidth={2} />
-                <Text style={ui.small}>Reload thumbnail</Text>
-              </View>
-            </PressableFeedback>
-          )}
-        </PressableFeedback>
+          </PressableFeedback>
+        ) : (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Reload video thumbnail"
+            onPress={() => {
+              recordImageRetry();
+              evictResolvedPhoto(thumbCacheKey);
+              clearImageFailures(cardThumbCandidates);
+              setPinnedThumbUri(undefined);
+              setThumbDeadlineHit(false);
+              setThumbLoaded(false);
+              setThumbAttempt((a) => a + 1);
+              setThumbIndex(0);
+            }}
+            style={[styles.thumbImage, styles.thumbFallback]}
+          >
+            <Play size={22} color={ink.accent} strokeWidth={1.8} />
+            <View style={styles.thumbRetryRow}>
+              <RotateCw size={12} color={ink.quiet} strokeWidth={2} />
+              <Text style={ui.small}>Reload thumbnail</Text>
+            </View>
+          </PressableFeedback>
+        )}
 
         {!!hdThumbUri && (
           <PressableFeedback

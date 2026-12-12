@@ -689,6 +689,9 @@ function findFeedEntries(root: Node): { foundRoot: boolean; entries: unknown[] }
   return { foundRoot: false, entries: [] };
 }
 
+const NON_ARTICLE_LINK_REL_RE =
+  /\b(?:self|enclosure|replies|hub|edit|via|payment|license|related|icon|logo|stylesheet)\b/;
+
 function extractEntryUrl(item: Node, base: string): string | undefined {
   const linkCandidates = pickAll(item, 'link', 'atom:link');
   const preferredLink = linkCandidates.find((l) => {
@@ -697,8 +700,9 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
     return !rel || rel === 'alternate';
   });
   const fallbackLink = linkCandidates.find((l) => {
+    if (typeof l === 'string') return true;
     const rel = str(node(l)['@_rel']).toLowerCase();
-    return rel !== 'self' && rel !== 'enclosure' && rel !== 'replies' && rel !== 'hub';
+    return !rel || !NON_ARTICLE_LINK_REL_RE.test(rel);
   });
 
   const ytVideoId = str(pick(item, 'yt:videoId', 'videoId')).trim();

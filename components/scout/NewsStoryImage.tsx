@@ -411,7 +411,7 @@ function Photo({
   const contentPosition =
     !isVeryTallOrTiny && featured && !compact ? ({ top: '47%', left: '50%' } as const) : 'center';
 
-  if (stage === 'og_fetch') {
+  if (stage !== 'failed' && !uri) {
     return (
       <View
         style={[

@@ -350,6 +350,7 @@ function VideoPlayerSheet({
   const captionsOnRef = useRef(false);
   const fitModeRef = useRef<VideoFitMode>('contain');
   const cmdKeyRef = useRef(0);
+  const authSucceededRef = useRef(false);
   const resumeTargetRef = useRef<{ time: number; autoplay: boolean }>({ time: 0, autoplay: true });
 
   useEffect(() => {
@@ -629,13 +630,6 @@ function VideoPlayerSheet({
     setPlayerKey((k) => k + 1);
   }, []);
 
-  const handleOpenExternal = useCallback(() => {
-    setLinkError('');
-    void launchYouTube(video.id, openYouTubeUrl, Platform.OS !== 'web').catch((err: unknown) => {
-      setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
-    });
-  }, [video.id]);
-
   const mountedRef = useRef(true);
   const activeTranslateVideoIdRef = useRef(video.id);
   useEffect(() => {
@@ -647,6 +641,15 @@ function VideoPlayerSheet({
       mountedRef.current = false;
     };
   }, []);
+
+  const handleOpenExternal = useCallback(() => {
+    setLinkError('');
+    void launchYouTube(video.id, openYouTubeUrl, Platform.OS !== 'web').catch((err: unknown) => {
+      if (mountedRef.current) {
+        setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
+      }
+    });
+  }, [video.id]);
 
   const copyText = useCallback(async (text: string, which: 'link' | 'brief') => {
     try {
@@ -1269,6 +1272,7 @@ function VideoPlayerSheet({
                     title="Sign in"
                     onPress={() => {
                       setShowMoreMenu(false);
+                      authSucceededRef.current = false;
                       setAuthVisible(true);
                     }}
                     icon={<LogIn size={13} color={ink.accent} strokeWidth={1.85} />}
@@ -1309,7 +1313,10 @@ function VideoPlayerSheet({
                   <Action
                     title="Sign in"
                     primary
-                    onPress={() => setAuthVisible(true)}
+                    onPress={() => {
+                      authSucceededRef.current = false;
+                      setAuthVisible(true);
+                    }}
                     icon={<LogIn size={13} color={ink.black} strokeWidth={2} />}
                   />
                 </View>
@@ -1690,9 +1697,13 @@ function VideoPlayerSheet({
         visible={authVisible}
         onClose={() => {
           setAuthVisible(false);
-          reloadPlayer(isPlayingRef.current || signInPrompt);
+          if (authSucceededRef.current) {
+            authSucceededRef.current = false;
+            reloadPlayer(isPlayingRef.current || signInPrompt);
+          }
         }}
         onSignedIn={() => {
+          authSucceededRef.current = true;
           setSignInPrompt(false);
         }}
       />
