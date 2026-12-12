@@ -836,6 +836,21 @@ void test('All built-in Space and YouTube sources have valid unique URLs', () =>
   }
 });
 
+void test('Space news manifest uses the current Sky & Telescope endpoints and excludes retired SpaceRef feeds', () => {
+  const sky = sources.space.find((source) => source.name === 'Sky & Telescope');
+  assert.ok(sky, 'Sky & Telescope remains an active space-news source');
+  assert.equal(sky.site, 'https://www.skyandtelescope.com/astronomy-news/');
+  assert.equal(sky.feed, 'https://www.skyandtelescope.com/astronomy-news/feed/');
+  assert.deepEqual(sky.fallbackFeeds, [
+    'https://www.skyandtelescope.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+  ]);
+  assert.equal(
+    sources.space.some((source) => source.name === 'SpaceRef'),
+    false,
+    'SpaceRef no longer provides a space-news feed at its current domain',
+  );
+});
+
 void test('parseFeed parses official YouTube blog RSS with unescaped img tags and YouTube Atom yt:videoId', () => {
   const ytBlog = {
     name: 'YouTube Official Blog',

@@ -109,10 +109,10 @@ export const sources: Record<Desk, Source[]> = {
     },
     {
       name: 'Sky & Telescope',
-      site: 'https://skyandtelescope.org/',
-      feed: 'https://skyandtelescope.org/feed/',
+      site: 'https://www.skyandtelescope.com/astronomy-news/',
+      feed: 'https://www.skyandtelescope.com/astronomy-news/feed/',
       fallbackFeeds: [
-        'https://skyandtelescope.org/wp-json/wp/v2/posts?per_page=15&_embed=1',
+        'https://www.skyandtelescope.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
       ],
       official: false,
     },
@@ -194,13 +194,6 @@ export const sources: Record<Desk, Source[]> = {
       fallbackFeeds: [
         'https://europeanspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
       ],
-      official: false,
-    },
-    {
-      name: 'SpaceRef',
-      site: 'https://spaceref.com/',
-      feed: 'https://spaceref.com/feed/',
-      fallbackFeeds: ['https://spaceref.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
