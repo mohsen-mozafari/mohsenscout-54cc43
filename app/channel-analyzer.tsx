@@ -7,7 +7,7 @@ import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
-import { DAILY_YOUTUBE_QUOTA_LIMIT, todayKey, useResearch } from '@/lib/scout/research-store';
+import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday, todayKey, useResearch } from '@/lib/scout/research-store';
 import {
   createChannelFetchJson,
   loadChannelAnalysis,
@@ -109,7 +109,7 @@ export default function ChannelAnalyzerScreen() {
   const runAnalysis = useCallback(async () => {
     const cleanInput = input.trim();
     if (!cleanInput || loading) return;
-    const quotaToday = quota.date === todayKey() ? quota.used : 0;
+    const quotaToday = quotaUsageToday(quota).generalUnits;
     if (quotaToday >= DAILY_YOUTUBE_QUOTA_LIMIT) {
       setError('The daily YouTube API quota has been reached. Try again after it resets.');
       return;
@@ -138,9 +138,8 @@ export default function ChannelAnalyzerScreen() {
           if (keyRevision !== useConnection.getState().revision) {
             throw new Error('The YouTube API key changed during this scan. Run the analysis again.');
           }
-          const latest = useResearch.getState().quota;
-          const used = latest.date === todayKey() ? latest.used : 0;
-          if (used >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+          const latestUsage = quotaUsageToday(useResearch.getState().quota);
+          if (latestUsage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
             throw new Error('YouTube API quota is exhausted.');
           }
         },
