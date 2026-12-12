@@ -24,6 +24,7 @@ import {
   mapVideos,
   searchVideos,
   testKey,
+  YouTubeQuotaLimitError,
   type QuotaBucketDelta,
 } from '../lib/scout/youtube';
 import { splitForTranslation, translateFields } from '../lib/scout/translation-text';
@@ -267,6 +268,31 @@ void test('searchVideos skips optional videos.list enrichment when the general q
   } finally {
     globalThis.fetch = originalFetch;
     clearVideoCache();
+  }
+});
+
+void test('YouTube API key tests do not send a request after the general quota guard refuses it', async () => {
+  const originalFetch = globalThis.fetch;
+  let requests = 0;
+  let quotaCharges = 0;
+  globalThis.fetch = async () => {
+    requests += 1;
+    return Response.json({ items: [] });
+  };
+  try {
+    await assert.rejects(
+      testKey(
+        'fixture-key',
+        undefined,
+        () => { quotaCharges += 1; },
+        () => false,
+      ),
+      (error) => error instanceof YouTubeQuotaLimitError && /quota/i.test(error.message),
+    );
+    assert.equal(requests, 0);
+    assert.equal(quotaCharges, 0);
+  } finally {
+    globalThis.fetch = originalFetch;
   }
 });
 
