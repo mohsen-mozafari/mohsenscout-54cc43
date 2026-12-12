@@ -39,7 +39,7 @@ export interface RankedChannelVideo {
   row: VideoRow;
   momentumScore: number | null;
   band: ScoreBand | null;
-  contentType: 'long' | 'short';
+  contentType: 'long' | 'short' | 'unknown';
   titleFormat: TitleFormat;
 }
 
@@ -90,9 +90,12 @@ export function createChannelFetchJson(
           onQuotaCharge(1, { detailRequests: 1 });
           const payload: unknown = await response.json().catch(() => ({}));
           if (!response.ok) {
+            const apiError = payload && typeof payload === 'object' && 'error' in payload
+              ? payload.error
+              : undefined;
             const apiMessage =
-              payload && typeof payload === 'object' && 'error' in payload
-                ? (payload as { error?: { message?: unknown } }).error?.message
+              apiError && typeof apiError === 'object' && 'message' in apiError
+                ? apiError.message
                 : undefined;
             throw new Error(
               typeof apiMessage === 'string'
@@ -174,7 +177,7 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
       row,
       momentumScore,
       band: momentumScore === null ? null : getScoreBand(momentumScore),
-      contentType: getContentType(row.durationSeconds),
+      contentType: row.durationSeconds > 0 ? getContentType(row.durationSeconds) : 'unknown',
       titleFormat: titleFormat(row.title),
     };
   });
@@ -206,7 +209,7 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
   }
   bestTimes.sort((a, b) => b.averageViews - a.averageViews);
 
-  const similarityPool = candidates.slice(0, 20);
+  const similarityPool = candidates.filter((candidate) => candidate.momentumScore !== null).slice(0, 20);
   const relatedTitlePairs: RelatedTitlePair[] = [];
   for (let i = 0; i < similarityPool.length; i++) {
     for (let j = i + 1; j < similarityPool.length; j++) {
@@ -236,7 +239,9 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
     distribution: distributionBuckets(dataset.videos),
     bestTimes: bestTimes.slice(0, 5),
     topTags: topTags(dataset.videos, 12),
-    winningTitleWords: winningTitleWords(dataset.videos.filter((video) => video.viewsAvailable !== false), 15, 15),
+    winningTitleWords: dataset.summary.medianViews > 0
+      ? winningTitleWords(dataset.videos.filter((video) => video.viewsAvailable !== false), 15, 15)
+      : [],
     titlePatterns: summarizePatterns(dataset.videos.map((video) => ({ title: video.title }))),
     velocityLeaders: velocityLeaders(dataset.videos, 10),
     relatedTitlePairs: relatedTitlePairs.slice(0, 8),

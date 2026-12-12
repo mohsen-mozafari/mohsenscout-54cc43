@@ -171,6 +171,13 @@ export default function ChannelAnalyzerScreen() {
   const closePlayer = useCallback(() => setPlaying(null), []);
   const channel = analysis?.dataset.channel;
   const summary = analysis?.dataset.summary;
+  const hasPublicViewCounts = analysis?.dataset.videos.some((row) => row.viewsAvailable !== false) ?? false;
+  const hasShortViewCounts = analysis?.dataset.videos.some(
+    (row) => row.durationSeconds > 0 && row.durationSeconds <= 180 && row.viewsAvailable !== false,
+  ) ?? false;
+  const hasLongViewCounts = analysis?.dataset.videos.some(
+    (row) => row.durationSeconds > 180 && row.viewsAvailable !== false,
+  ) ?? false;
 
   return (
     <View style={styles.screen}>
@@ -234,9 +241,9 @@ export default function ChannelAnalyzerScreen() {
                 </Text>
               </View>
               <View style={styles.metricGrid}>
-                <Metric label="Median views" value={compactCount(summary.medianViews)} />
-                <Metric label="Mean views" value={compactCount(summary.meanViews)} />
-                <Metric label="Total views in sample" value={compactCount(summary.totalViews)} />
+                <Metric label="Median views" value={hasPublicViewCounts ? compactCount(summary.medianViews) : 'Not available'} />
+                <Metric label="Mean views" value={hasPublicViewCounts ? compactCount(summary.meanViews) : 'Not available'} />
+                <Metric label="Total views in sample" value={hasPublicViewCounts ? compactCount(summary.totalViews) : 'Not available'} />
                 <Metric label="Upload pace" value={analysis.uploadsPerMonth === null ? 'Not enough data' : analysis.uploadsPerMonth.toFixed(1) + '/month'} />
                 <Metric label="Mean / median" value={analysis.viewsSkew === null ? 'Not enough data' : analysis.viewsSkew.toFixed(2) + '×'} />
                 <Metric label="Consistency CV" value={analysis.consistencyCV === null ? 'Not enough data' : analysis.consistencyCV.toFixed(2)} />
@@ -249,8 +256,8 @@ export default function ChannelAnalyzerScreen() {
                 <Text style={styles.bodyText}>All sample totals below refer to up to 200 recent uploads, not the channel’s lifetime performance.</Text>
               </Section>
               <Section title="Video length comparison">
-                <Text style={styles.bodyText}>3 minutes or less: {analysis.durationSplit.shorts.count} short-length candidates · median {compactCount(analysis.durationSplit.shorts.medianViews)} views</Text>
-                <Text style={styles.bodyText}>Longer than 3 minutes: {analysis.durationSplit.long.count} videos · median {compactCount(analysis.durationSplit.long.medianViews)} views</Text>
+                <Text style={styles.bodyText}>3 minutes or less: {analysis.durationSplit.shorts.count} short-length candidates · median {analysis.durationSplit.shorts.count === 0 ? '—' : hasShortViewCounts ? compactCount(analysis.durationSplit.shorts.medianViews) : 'Not available'} views</Text>
+                <Text style={styles.bodyText}>Longer than 3 minutes: {analysis.durationSplit.long.count} videos · median {analysis.durationSplit.long.count === 0 ? '—' : hasLongViewCounts ? compactCount(analysis.durationSplit.long.medianViews) : 'Not available'} views</Text>
                 <Text style={styles.bodyText}>Length alone cannot confirm a YouTube Short. The public data used here does not reliably establish the video’s vertical format.</Text>
               </Section>
               <Section title="Observed upload times with higher average views">
@@ -324,7 +331,7 @@ export default function ChannelAnalyzerScreen() {
                         <Text style={styles.candidateMeta}>
                           {candidate.row.viewsAvailable === false
                             ? 'Public view count unavailable'
-                            : candidate.row.outlierScore.toFixed(1) + '× sample median · ' + compactCount(candidate.row.viewsPerDay) + ' views/day · ' + candidate.contentType}
+                            : candidate.row.outlierScore.toFixed(1) + '× sample median · ' + compactCount(candidate.row.viewsPerDay) + ' views/day · ' + (candidate.contentType === 'unknown' ? 'duration unavailable' : candidate.contentType)}
                         </Text>
                       </View>
                       <VideoCard

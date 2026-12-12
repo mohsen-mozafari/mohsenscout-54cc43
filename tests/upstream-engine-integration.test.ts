@@ -178,7 +178,11 @@ void test('Channel collection fetches channel, upload playlist and video details
 });
 
 void test('Channel collection reports empty or malformed public channel responses instead of displaying false zero metrics', async () => {
-  const fetchJson = async () => ({ items: [] });
+  const expectedChannelId = 'UC1234567890123456789012';
+  const fetchJson = async (url: string) => {
+    assert.ok(url.includes(expectedChannelId));
+    return { items: [] };
+  };
   await assert.rejects(
     loadChannelAnalysis('UC1234567890123456789012', 'test-api-key', fetchJson),
     /public channel details|No public uploads/,
@@ -206,6 +210,25 @@ void test('Channel reporting excludes unavailable view counts from winning title
   assert.deepEqual(analysis.winningTitleWords, []);
   assert.equal(analysis.viewsSkew, null);
   assert.equal(analysis.consistencyCV, null);
+  assert.deepEqual(analysis.relatedTitlePairs, []);
+
+  const zeroViewRows = dataset.videos.map((row) => ({
+    ...row,
+    title: 'Zero view sample has no winner',
+    viewCount: 0,
+    viewsPerDay: 0,
+    outlierScore: 0,
+  }));
+  const zeroViewSummary = computeChannelSummary(zeroViewRows);
+  const zeroViewAnalysis = buildChannelAnalysis({ ...dataset, videos: zeroViewRows, summary: zeroViewSummary });
+  assert.deepEqual(zeroViewAnalysis.winningTitleWords, []);
+
+  const missingDurationAnalysis = buildChannelAnalysis({
+    ...dataset,
+    videos: [{ ...dataset.videos[0]!, durationSeconds: 0 }],
+    summary: computeChannelSummary([{ ...dataset.videos[0]!, durationSeconds: 0 }]),
+  });
+  assert.equal(missingDurationAnalysis.candidates[0]?.contentType, 'unknown');
 });
 
 void test('TubeScope channel metadata distinguishes hidden subscriber counts from an actual zero', async () => {
@@ -240,7 +263,7 @@ void test('Channel API adapter times out and records uncertain quota when no res
       };
       if (signal?.aborted) abort();
       else signal?.addEventListener('abort', abort, { once: true });
-    })) as typeof fetch;
+    }));
 
   try {
     const fetchJson = createChannelFetchJson((units, buckets) => charges.push({ units, buckets }), 10);
