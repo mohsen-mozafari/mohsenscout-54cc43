@@ -39,3 +39,15 @@ jobs:
             }));
           }
           NODE
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit-production.json" || true
+          node <<'NODE'
+          const fs = require('node:fs');
+          const report = JSON.parse(fs.readFileSync(process.env.RUNNER_TEMP + '/npm-audit-production.json', 'utf8'));
+          console.log('PRODUCTION-ONLY VULNERABILITY COUNTS:', JSON.stringify(report.metadata?.vulnerabilities ?? {}));
+          for (const [name, item] of Object.entries(report.vulnerabilities ?? {})) {
+            console.log(JSON.stringify({ name, severity: item.severity, isDirect: item.isDirect, range: item.range, via: item.via, fixAvailable: item.fixAvailable, nodes: item.nodes }));
+          }
+          NODE
+          npm explain cross-spawn || true
+          npm explain css-select || true
+          npm explain workbox-cli || true
