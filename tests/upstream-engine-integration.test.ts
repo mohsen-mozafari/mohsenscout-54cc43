@@ -572,9 +572,13 @@ void test('Expo dependency compatibility is a required CI and release gate', asy
   }
 });
 
-void test('Expo Metro receives the WebSocketServer export required by Expo SDK 58', () => {
+void test('Expo Metro resolves the WebSocketServer export required by Expo SDK 58', () => {
   const localRequire = createRequire(import.meta.url);
-  const ws = localRequire('ws') as { WebSocketServer?: unknown };
+  const expoPackage = localRequire.resolve('expo/package.json');
+  const expoRequire = createRequire(expoPackage);
+  const expoCliPackage = expoRequire.resolve('@expo/cli/package.json');
+  const cliRequire = createRequire(expoCliPackage);
+  const ws = cliRequire('ws') as { WebSocketServer?: unknown };
   assert.equal(
     typeof ws.WebSocketServer,
     'function',
