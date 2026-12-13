@@ -109,7 +109,6 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
-    "ws": "7.5.14",
     "expo": {
       "@expo/cli": {
         "ws": "8.23.1"
