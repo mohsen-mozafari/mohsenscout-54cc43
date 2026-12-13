@@ -1,0 +1,35 @@
+name: Resolve Expo SDK package alignment (audit)
+on:
+  push:
+    branches:
+      - audit/hard-expo-compatibility-gates
+    paths:
+      - '.github/workflows/resolve-expo-sdk-packages.yml'
+      - 'package.json'
+      - 'package-lock.json'
+permissions:
+  contents: read
+jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - name: Align Expo SDK 58 dependencies using Expo's supported resolver
+        run: npx expo install --fix --npm
+      - name: Require a clean Expo compatibility check
+        run: npm run expo-check
+      - run: npm run lint
+      - run: npm test
+      - uses: actions/upload-artifact@v6
+        with:
+          name: expo-sdk-aligned-package-files
+          path: |
+            package.json
+            package-lock.json
+          if-no-files-found: error
+          retention-days: 2
