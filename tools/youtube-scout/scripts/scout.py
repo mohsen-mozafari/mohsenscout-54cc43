@@ -395,10 +395,15 @@ def search_ids(topic: str, max_results: int, since: str, length: str,
                api_key: str, quota: Quota, cancel_check=None) -> list[str]:
     ids: list[str] = []
     seen: set[str] = set()
+    seen_tokens: set[str] = set()
     page_token: str | None = None
     while len(ids) < max_results:
         if cancel_check and cancel_check():
             raise ScoutCancelledError()
+        if page_token:
+            if page_token in seen_tokens:
+                break
+            seen_tokens.add(page_token)
         params = {
             "part": "snippet",
             "q": topic,
@@ -422,9 +427,10 @@ def search_ids(topic: str, max_results: int, since: str, length: str,
             if vid and vid not in seen:
                 seen.add(vid)
                 ids.append(vid)
-        page_token = data.get("nextPageToken")
-        if not page_token or not data.get("items"):
+        next_token = data.get("nextPageToken")
+        if not next_token or next_token in seen_tokens or not data.get("items"):
             break
+        page_token = next_token
     return ids[:max_results]
 
 
@@ -476,6 +482,9 @@ def fetch_categories(api_key: str, quota: Quota, region: str = "US", cancel_chec
 
 def fetch_comments(video_id: str, limit: int, api_key: str, quota: Quota) -> tuple[list[dict], bool]:
     """Return (comments, disabled). Raises on quota or key errors only."""
+    def _charge_unit():
+        quota.units += 1
+
     try:
         data = yt_get("commentThreads", {
             "part": "snippet",
@@ -483,14 +492,13 @@ def fetch_comments(video_id: str, limit: int, api_key: str, quota: Quota) -> tup
             "order": "relevance",
             "maxResults": str(max(1, min(100, limit))),
             "textFormat": "plainText",
-        }, api_key)
+        }, api_key, on_response=_charge_unit)
     except ScoutError as exc:
         if exc.code in (EXIT_QUOTA, EXIT_BAD_KEY):
             raise
         if "commentsdisabled" in exc.reason or "disabled comments" in exc.reason:
             return [], True
         raise
-    quota.units += 1
     out: list[dict] = []
     for thread in data.get("items", []):
         snip = (thread.get("snippet") or {})

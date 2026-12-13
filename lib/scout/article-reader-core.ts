@@ -303,10 +303,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         }
 
         const extracted = extractArticleFromHtml(html);
-        const fallbackParagraphs = [story.body || story.summary].filter(Boolean);
-        const paragraphs = extracted.paragraphs.length ? extracted.paragraphs : fallbackParagraphs;
-
-        if (!paragraphs.length) {
+        if (!extracted.paragraphs.length) {
           throw new Error(
             'Could not extract readable text from this page. Open the publisher link instead.',
           );
@@ -314,7 +311,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
 
         const extractedArticle: FullArticle = {
           title: story.title || extracted.title || 'Article',
-          paragraphs,
+          paragraphs: extracted.paragraphs,
           fetchedAt: Date.now(),
           url: safeUrl,
         };

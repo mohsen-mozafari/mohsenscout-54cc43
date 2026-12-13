@@ -67,15 +67,22 @@ function makeTranslateAbortError(): Error {
 }
 
 /**
- * Returns true when the text is already predominantly Persian/Arabic script,
- * so online translation does not mangle already-Persian titles or descriptions.
+ * Returns true when the text is already predominantly Persian,
+ * so online translation does not mangle already-Persian titles or descriptions,
+ * while still translating Arabic-script text that uses Arabic-exclusive letters.
  */
 export function isMostlyPersian(text: string): boolean {
-  const persianMatches = text.match(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/g);
-  if (!persianMatches || persianMatches.length < 3) return false;
+  const scriptMatches = text.match(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/g);
+  if (!scriptMatches || scriptMatches.length < 3) return false;
+  const arabicOnlyMatches = text.match(/[\u0629\u064A\u0643\u0623\u0625\u0624]/g);
+  const persianExclusiveMatches = text.match(/[\u067E\u0686\u0698\u06AF\u06A9\u06CC]/g);
+  const arabicOnlyCount = arabicOnlyMatches ? arabicOnlyMatches.length : 0;
+  const persianExclusiveCount = persianExclusiveMatches ? persianExclusiveMatches.length : 0;
+  if (arabicOnlyCount > 0 && persianExclusiveCount === 0) return false;
+  if (arabicOnlyCount >= 2 && arabicOnlyCount > persianExclusiveCount) return false;
   const latinMatches = text.match(/[A-Za-z]/g);
   const latinCount = latinMatches ? latinMatches.length : 0;
-  return persianMatches.length / (persianMatches.length + latinCount) >= 0.65;
+  return scriptMatches.length / (scriptMatches.length + latinCount) >= 0.65;
 }
 
 async function googleGtxTranslate(text: string, signal?: AbortSignal): Promise<string> {
@@ -240,18 +247,55 @@ export async function translateSingleOnline(text: string, signal?: AbortSignal):
   }
 }
 
+const ONLINE_TRANSLATE_CONCURRENCY = 3;
+
 export async function translatePartsOnline(
   parts: string[],
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const output: string[] = [];
-  for (const part of parts) {
-    if (signal?.aborted) throw makeTranslateAbortError();
-    const translated = await translateSingleOnline(part, signal);
-    if (!translated) {
-      throw new Error('Online translation could not translate this story. Check your connection.');
+  if (parts.length === 0) return [];
+  if (signal?.aborted) throw makeTranslateAbortError();
+
+  const output = Array.from<string>({ length: parts.length });
+  const batchController = new AbortController();
+  const onParentAbort = () => batchController.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+
+  let nextIndex = 0;
+  let firstError: unknown = null;
+
+  const worker = async () => {
+    while (true) {
+      if (batchController.signal.aborted) return;
+      const idx = nextIndex;
+      if (idx >= parts.length) return;
+      nextIndex += 1;
+      try {
+        const translated = await translateSingleOnline(parts[idx], batchController.signal);
+        if (batchController.signal.aborted) return;
+        if (!translated) {
+          throw new Error(
+            'Online translation could not translate this story. Check your connection.',
+          );
+        }
+        output[idx] = translated;
+      } catch (err) {
+        if (firstError === null) {
+          firstError = err;
+          batchController.abort();
+        }
+        return;
+      }
     }
-    output.push(translated);
+  };
+
+  try {
+    const workerCount = Math.min(ONLINE_TRANSLATE_CONCURRENCY, parts.length);
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    if (signal?.aborted) throw makeTranslateAbortError();
+    if (firstError !== null) throw firstError;
+    return output;
+  } finally {
+    signal?.removeEventListener('abort', onParentAbort);
   }
-  return output;
 }

@@ -12,7 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
-import { getMetaValue, setMetaValue } from '@/lib/scout/db';
+import { getMetaValueStrict, setMetaValue } from '@/lib/scout/db';
 import { httpUrl } from '@/lib/scout/feed';
 import { clearRecoveryCache, recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
@@ -65,20 +65,25 @@ type ImageStage = 'direct' | 'proxy' | 'og_fetch' | 'og_load' | 'failed';
 
 const RESOLVED_PHOTOS_META_KEY = 'resolved_photos_v1';
 const preferredImages = new Map<string, string>();
-let resolvedPhotosHydrated = false;
+let resolvedPhotosHydrationInFlight = false;
+let resolvedPhotosHydratedOk = false;
 let resolvedPhotosReady = false;
 const resolvedPhotosListeners = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function ensureResolvedPhotosHydrated(): void {
-  if (resolvedPhotosHydrated) return;
-  resolvedPhotosHydrated = true;
-  void getMetaValue(RESOLVED_PHOTOS_META_KEY)
-    .then((raw) => {
-      hydrateResolvedPhotos(raw);
+  if (resolvedPhotosHydratedOk || resolvedPhotosHydrationInFlight) return;
+  resolvedPhotosHydrationInFlight = true;
+  void getMetaValueStrict(RESOLVED_PHOTOS_META_KEY)
+    .then((res) => {
+      if (res.ok) {
+        hydrateResolvedPhotos(res.data);
+        resolvedPhotosHydratedOk = true;
+      }
     })
     .catch(() => undefined)
     .finally(() => {
+      resolvedPhotosHydrationInFlight = false;
       resolvedPhotosReady = true;
       for (const listener of resolvedPhotosListeners) {
         listener();
@@ -88,9 +93,11 @@ function ensureResolvedPhotosHydrated(): void {
 }
 
 function schedulePersistResolvedPhotos(): void {
+  if (!resolvedPhotosHydratedOk) return;
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
+    if (!resolvedPhotosHydratedOk) return;
     const payload = exportResolvedPhotos(600);
     void storagePool
       .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {

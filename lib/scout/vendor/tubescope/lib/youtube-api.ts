@@ -68,17 +68,25 @@ export async function fetchAllVideoIds(
   limit = 200,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+  const safeLimit = Number.isFinite(limit)
+    ? Math.max(1, Math.min(200, Math.floor(limit)))
+    : 200;
   const ids: string[] = [];
   const seen = new Set<string>();
+  const seenTokens = new Set<string>();
   let pageToken = '';
   do {
     if (signal?.aborted) throw new Error('Aborted');
+    if (pageToken) {
+      if (seenTokens.has(pageToken)) break;
+      seenTokens.add(pageToken);
+    }
     const url =
       `${BASE}/playlistItems?part=contentDetails&playlistId=${encodeURIComponent(uploadsPlaylistId)}&maxResults=50` +
       `${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ''}&key=${encodeURIComponent(apiKey)}`;
     const data = await fj(url, signal);
-    for (const item of data.items ?? []) {
+    const items = data.items ?? [];
+    for (const item of items) {
       if (ids.length >= safeLimit) break;
       const id = item?.contentDetails?.videoId;
       if (typeof id === 'string' && id && !seen.has(id)) {
@@ -86,7 +94,8 @@ export async function fetchAllVideoIds(
         ids.push(id);
       }
     }
-    pageToken = ids.length >= safeLimit ? '' : (data.nextPageToken ?? '');
+    const nextToken = ids.length >= safeLimit || items.length === 0 ? '' : (data.nextPageToken ?? '');
+    pageToken = nextToken && !seenTokens.has(nextToken) ? nextToken : '';
     onPage?.(ids.length);
   } while (pageToken);
   return ids;

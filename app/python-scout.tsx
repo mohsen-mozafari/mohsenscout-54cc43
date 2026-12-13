@@ -158,6 +158,7 @@ export default function PythonScoutScreen() {
     () => lastPythonScout?.savedAt ?? null,
   );
   const [userEdited, setUserEdited] = useState(false);
+  const [lastRunFailed, setLastRunFailed] = useState(false);
 
   const mountedRef = useRef(true);
   const scanTokenRef = useRef(0);
@@ -176,6 +177,7 @@ export default function PythonScoutScreen() {
       setSort(lastPythonScout.sort);
       setMaxResults(lastPythonScout.maxResults);
       setResult(lastPythonScout.response);
+      setLastRunFailed(false);
     });
     return () => cancelAnimationFrame(frame);
   }, [userEdited, hydratedFrom, lastPythonScout]);
@@ -321,13 +323,16 @@ export default function PythonScoutScreen() {
           return;
         }
         if (useConnection.getState().revision !== keyRevision) {
+          setLastRunFailed(true);
           setError('The YouTube API key changed during this scan. Run the scan again.');
           return;
         }
         if (!response.ok) {
+          setLastRunFailed(true);
           setError(response.error ?? 'Python Scout could not complete this scan.');
         } else {
           const savedAt = Date.now();
+          setLastRunFailed(false);
           setResult(response);
           setHydratedFrom(savedAt);
           setLastPythonScout({
@@ -344,6 +349,7 @@ export default function PythonScoutScreen() {
         if (!mountedRef.current || scanTokenRef.current !== token || controller.signal.aborted) {
           return;
         }
+        setLastRunFailed(true);
         setError(err instanceof Error ? err.message : 'Python Scout could not complete this scan.');
       } finally {
         releaseQuotaReservation('search', 1, quotaDay);
@@ -704,6 +710,7 @@ export default function PythonScoutScreen() {
               {result.topic}
             </Text>
             {(loading ||
+              lastRunFailed ||
               (topic.trim().length > 0 &&
                 topic.trim().toLowerCase() !== result.topic.trim().toLowerCase())) && (
               <View style={styles.staleBadge}>
