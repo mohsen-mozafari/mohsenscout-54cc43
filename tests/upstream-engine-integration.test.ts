@@ -641,7 +641,8 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
   assert.match(plugin, /tools\/youtube-scout\/scripts/);
   assert.match(plugin, /tools\/youtube-scout\/requirements\.txt/);
   assert.match(moduleConfig, /ScoutPythonModule/);
-  assert.match(moduleGradle, /com\.chaquo\.python:android:17\.2\.0/);
+  assert.match(moduleGradle, /com\.chaquo\.python\.runtime:chaquopy_java:17\.2\.0/);
+  assert.doesNotMatch(moduleGradle, /com\.chaquo\.python:android:17\.2\.0/);
   assert.match(bridge, /requireNativeModule/);
   assert.match(bridge, /analyzeTopic/);
   assert.match(bridge, /shareWorkbook/);

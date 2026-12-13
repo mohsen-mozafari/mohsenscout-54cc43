@@ -10,6 +10,7 @@ android {
 }
 
 dependencies {
-  implementation 'com.chaquo.python:android:17.2.0'
+  // Compile against Chaquopy's published Java API; the app module packages the Python runtime.
+  implementation 'com.chaquo.python.runtime:chaquopy_java:17.2.0'
   implementation 'androidx.core:core:1.13.1'
 }
