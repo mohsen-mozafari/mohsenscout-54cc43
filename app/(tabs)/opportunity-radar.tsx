@@ -181,7 +181,7 @@ export default function OpportunityRadarScreen() {
         <Text style={styles.channelAnalyzerArrow}>OPEN →</Text>
       </PressableFeedback>
       <View style={styles.searchRow}>
-        <Input aria-label="Opportunity topic" value={query} onChangeText={setQuery}
+        <Input aria-label="Opportunity topic" value={query} onChangeText={setQuery} editable={!loading}
           placeholder="Enter a space topic..." placeholderTextColor={ink.quiet}
           autoCapitalize="none" autoCorrect={false} returnKeyType="search"
           onSubmitEditing={() => void runSearch()} style={styles.queryInput} />
@@ -193,8 +193,8 @@ export default function OpportunityRadarScreen() {
         {[7, 30].map((value) => {
           const active = days === value;
           return (
-            <PressableFeedback key={value} accessibilityRole="button" accessibilityState={{ selected: active }}
-              onPress={() => setDays(value)} style={[styles.periodChip, active && styles.periodChipActive]}>
+            <PressableFeedback key={value} isDisabled={loading} accessibilityRole="button" accessibilityState={{ selected: active, disabled: loading }}
+              onPress={() => setDays(value)} style={[styles.periodChip, active && styles.periodChipActive, loading && styles.controlDisabled]}>
               <Text style={[styles.periodText, active && styles.periodTextActive]}>Last {value} days</Text>
             </PressableFeedback>
           );
@@ -202,8 +202,8 @@ export default function OpportunityRadarScreen() {
       </View>
       <View style={styles.quickRow}>
         {QUICK_TOPICS.map((topic) => (
-          <PressableFeedback key={topic} accessibilityRole="button"
-            onPress={() => { setQuery(topic); void runSearch(topic); }} style={styles.quickChip}>
+          <PressableFeedback key={topic} isDisabled={loading} accessibilityRole="button" accessibilityState={{ disabled: loading }}
+            onPress={() => { setQuery(topic); void runSearch(topic); }} style={[styles.quickChip, loading && styles.controlDisabled]}>
             <Text style={styles.quickText}>{topic}</Text>
           </PressableFeedback>
         ))}
@@ -283,6 +283,7 @@ const styles = StyleSheet.create({
   periodChipActive: { borderColor: ink.accent, backgroundColor: 'rgba(114,230,255,0.10)' },
   periodText: { color: ink.secondary, fontSize: 11, fontWeight: '600' },
   periodTextActive: { color: ink.accent },
+  controlDisabled: { opacity: 0.45 },
   quickRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
   quickChip: { borderRadius: 999, borderWidth: 1, borderColor: ink.line, paddingHorizontal: 10, paddingVertical: 7, backgroundColor: 'rgba(255,255,255,0.025)' },
   quickText: { color: ink.secondary, fontSize: 11 },
