@@ -570,3 +570,16 @@ void test('Expo dependency compatibility is a required CI and release gate', asy
     );
   }
 });
+
+void test('Expo Metro WebSocketServer export and external-editor tmp stay on patched compatible APIs', async () => {
+  const { createRequire } = await import('node:module');
+  const localRequire = createRequire(import.meta.url);
+  const ws = localRequire('ws') as { WebSocketServer?: unknown };
+  assert.equal(typeof ws.WebSocketServer, 'function', 'Expo Metro requires the ws v8 WebSocketServer export');
+
+  const editorEntry = localRequire.resolve('external-editor');
+  const editorRequire = createRequire(editorEntry);
+  const tmpPackagePath = editorRequire.resolve('tmp/package.json');
+  const tmpPackage = JSON.parse(await readFile(tmpPackagePath, 'utf8')) as { version: string };
+  assert.equal(tmpPackage.version, '0.2.7', 'external-editor must resolve the patched tmp version');
+});
