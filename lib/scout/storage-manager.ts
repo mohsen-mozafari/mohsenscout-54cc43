@@ -3,13 +3,16 @@ import { fetchFullArticle } from './article-reader';
 import {
   getDbStorageStatsStrict,
   getMetaValue,
+  optimizeDatabase,
   pruneCachedArticles,
   pruneCachedTranslations,
+  pruneMigrationQuarantine,
   setMetaValue,
 } from './db';
 import type { Story } from './feed';
 import { useSaved } from './news-store';
 import { useResearch } from './research-store';
+import { storagePool } from './scheduler';
 import { translateArticleText, translateStory } from './translation';
 
 const META_MAINTENANCE_KEY = 'maintenance:last';
@@ -26,6 +29,10 @@ const MAX_ARTICLE_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 const MAX_UNPROTECTED_STORY_FA = 250;
 const MAX_UNPROTECTED_VIDEO_FA = 120;
 const MAX_UNPROTECTED_ARTICLE_FA = 60;
+
+function runBgStep<T>(fn: () => Promise<T>): Promise<T> {
+  return storagePool.enqueue(fn, { priority: 'background' });
+}
 
 export type StorageReport = {
   totalBytes: number;
@@ -202,24 +209,34 @@ export async function runStorageMaintenance(options?: {
     research.setLastSearch(null);
   }
 
-  // 1. Prune SQLite caches sequentially so native transactions never overlap on the shared connection
-  const articlesPruned = await pruneCachedArticles(storyIds, {
-    maxUnprotected: MAX_UNPROTECTED_ARTICLES,
-    maxAgeMs: MAX_ARTICLE_AGE_MS,
-    aggressive,
-  });
-  const storyFaPruned = await pruneCachedTranslations('story', storyIds, {
-    maxUnprotected: MAX_UNPROTECTED_STORY_FA,
-    aggressive,
-  });
-  const videoFaPruned = await pruneCachedTranslations('video', videoIds, {
-    maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
-    aggressive,
-  });
-  const articleFaPruned = await pruneCachedTranslations('article', storyIds, {
-    maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
-    aggressive,
-  });
+  // 1. Prune SQLite caches in discrete background-priority steps so critical user writes
+  //    (bookmarks, notes, settings) can preempt between phases without waiting for a full sweep.
+  const articlesPruned = await runBgStep(() =>
+    pruneCachedArticles(storyIds, {
+      maxUnprotected: MAX_UNPROTECTED_ARTICLES,
+      maxAgeMs: MAX_ARTICLE_AGE_MS,
+      aggressive,
+    }),
+  );
+  const storyFaPruned = await runBgStep(() =>
+    pruneCachedTranslations('story', storyIds, {
+      maxUnprotected: MAX_UNPROTECTED_STORY_FA,
+      aggressive,
+    }),
+  );
+  const videoFaPruned = await runBgStep(() =>
+    pruneCachedTranslations('video', videoIds, {
+      maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
+      aggressive,
+    }),
+  );
+  const articleFaPruned = await runBgStep(() =>
+    pruneCachedTranslations('article', storyIds, {
+      maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
+      aggressive,
+    }),
+  );
+  await runBgStep(() => pruneMigrationQuarantine()).catch(() => undefined);
 
   let removedKeys =
     articlesPruned.removedCount +
@@ -272,6 +289,7 @@ export async function runStorageMaintenance(options?: {
     // Legacy sweep is best-effort
   }
 
+  await runBgStep(() => optimizeDatabase()).catch(() => undefined);
   await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
   return { removedKeys, freedBytes };

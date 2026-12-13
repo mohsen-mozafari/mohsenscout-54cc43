@@ -663,6 +663,22 @@ export async function getDbStorageStats(): Promise<DbStorageStats> {
   };
 }
 
+export async function quarantineLegacyPayload(
+  _sourceTable: string,
+  _rowContext: string,
+  _reason: string,
+  _rawPayload: string,
+): Promise<void> {
+  // No-op on AsyncStorage web fallback
+}
+
+export async function pruneMigrationQuarantine(
+  _maxRows = 50,
+  _maxAgeMs = 30 * 24 * 60 * 60 * 1000,
+): Promise<void> {
+  // No-op on AsyncStorage web fallback
+}
+
 export async function optimizeDatabase(): Promise<void> {
   // No-op on AsyncStorage web fallback
 }

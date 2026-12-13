@@ -174,6 +174,20 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
     });
   }, [allItems, filter, query]);
 
+  const NOTES_PAGE_SIZE = 25;
+  const filterKey = `${filter}\0${query}`;
+  const [pageState, setPageState] = useState<{ key: string; count: number }>({
+    key: filterKey,
+    count: NOTES_PAGE_SIZE,
+  });
+  const visibleCount = pageState.key === filterKey ? pageState.count : NOTES_PAGE_SIZE;
+
+  const visibleItems = useMemo(
+    () => filtered.slice(0, visibleCount),
+    [filtered, visibleCount],
+  );
+  const remainingCount = Math.max(0, filtered.length - visibleItems.length);
+
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -276,7 +290,7 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
         />
       ) : (
         <View style={styles.list}>
-          {filtered.map((item) => {
+          {visibleItems.map((item) => {
             const isEditing = editingKey === item.key;
             const isCopied = copiedKey === item.key;
             const quotes = item.annotation?.quotes ?? [];
@@ -462,6 +476,22 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
               </View>
             );
           })}
+          {remainingCount > 0 && (
+            <PressableFeedback
+              accessibilityRole="button"
+              onPress={() =>
+                setPageState((prev) => ({
+                  key: filterKey,
+                  count: (prev.key === filterKey ? prev.count : NOTES_PAGE_SIZE) + NOTES_PAGE_SIZE,
+                }))
+              }
+              style={[ui.chip, { alignSelf: 'center', marginTop: 4 }]}
+            >
+              <Text style={ui.chipText}>
+                Show more ({remainingCount} remaining)
+              </Text>
+            </PressableFeedback>
+          )}
         </View>
       )}
 

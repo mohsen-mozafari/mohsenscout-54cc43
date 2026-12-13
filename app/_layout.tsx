@@ -42,7 +42,6 @@ import {
   startPerfMonitor,
   stopPerfMonitor,
 } from '@/lib/scout/perf-metrics';
-import { storagePool } from '@/lib/scout/scheduler';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
 
@@ -163,12 +162,7 @@ export default function RootLayout() {
         recordException('runtime', err, 'Bootstrap session failed');
       });
     const timer = setTimeout(() => {
-      void storagePool
-        .enqueue(() => runStorageMaintenance(), {
-          priority: 'background',
-          dedupeKey: 'storage:maintenance',
-        })
-        .catch(() => undefined);
+      void runStorageMaintenance().catch(() => undefined);
     }, 8000);
     return () => {
       stopPerfMonitor();
@@ -188,6 +182,7 @@ export default function RootLayout() {
             <Stack>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
               <Stack.Screen name="channel-analyzer" options={{ title: 'Channel Analyzer', headerShown: false }} />
+              <Stack.Screen name="python-scout" options={{ title: 'Python Scout', headerShown: false }} />
             </Stack>
             <VideoPlayerPortalHost />
           </ThemeProvider>

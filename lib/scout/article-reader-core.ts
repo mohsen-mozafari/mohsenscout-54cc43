@@ -112,9 +112,9 @@ export function createArticleReader(deps: ArticleReaderDeps) {
     latestStoryToken.set(storyId, nextRequestToken);
     if (latestStoryToken.size > LATEST_TOKEN_LIMIT) {
       for (const candidateKey of latestStoryToken.keys()) {
+        if (latestStoryToken.size <= LATEST_TOKEN_LIMIT) break;
         if (candidateKey !== storyId && requestPool.getActiveConsumerCount(candidateKey) === 0) {
           latestStoryToken.delete(candidateKey);
-          break;
         }
       }
     }

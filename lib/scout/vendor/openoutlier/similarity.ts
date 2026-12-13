@@ -30,7 +30,7 @@ export function titleFormat(title: string): TitleFormat {
   if (/how /i.test(title)) {
     return "how-to";
   }
-  if (/I /i.test(title)) {
+  if (/\bI(?:\s|['’]m\b)/i.test(title)) {
     return "personal-story";
   }
   return "statement";

@@ -866,17 +866,25 @@ export async function pruneCachedArticles(
 
         const now = Date.now();
         let unprotectedSeen = 0;
+        const toDelete: string[] = [];
 
         for (const row of rows) {
           if (protectedIds.has(row.story_id)) continue;
           const expired = row.fetched_at > 0 && now - row.fetched_at > options.maxAgeMs;
           if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
-            await db.runAsync('DELETE FROM articles_cache WHERE story_id = ?', [row.story_id]);
+            toDelete.push(row.story_id);
             removedCount += 1;
             freedBytes += row.byte_size;
           } else {
             unprotectedSeen += 1;
           }
+        }
+
+        const chunkSize = 100;
+        for (let i = 0; i < toDelete.length; i += chunkSize) {
+          const chunk = toDelete.slice(i, i + chunkSize);
+          const placeholders = chunk.map(() => '?').join(',');
+          await db.runAsync(`DELETE FROM articles_cache WHERE story_id IN (${placeholders})`, chunk);
         }
       });
       return { removedCount, freedBytes };
@@ -942,12 +950,23 @@ export async function clearCachedTranslations(
       const rows = await db.getAllAsync<{ kind: string; item_id: string }>(
         'SELECT kind, item_id FROM translations_cache',
       );
+      const byKind = new Map<string, string[]>();
       for (const row of rows) {
         if (row.kind === 'story' && protectedStoryIds.has(row.item_id)) continue;
-        await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
-          row.kind,
-          row.item_id,
-        ]);
+        const list = byKind.get(row.kind);
+        if (list) list.push(row.item_id);
+        else byKind.set(row.kind, [row.item_id]);
+      }
+      const chunkSize = 100;
+      for (const [kind, ids] of byKind) {
+        for (let i = 0; i < ids.length; i += chunkSize) {
+          const chunk = ids.slice(i, i + chunkSize);
+          const placeholders = chunk.map(() => '?').join(',');
+          await db.runAsync(
+            `DELETE FROM translations_cache WHERE kind = ? AND item_id IN (${placeholders})`,
+            [kind, ...chunk],
+          );
+        }
       }
     });
   });
@@ -970,19 +989,27 @@ export async function pruneCachedTranslations(
         );
 
         let unprotectedSeen = 0;
+        const toDelete: string[] = [];
 
         for (const row of rows) {
           if (protectedIds.has(row.item_id)) continue;
           if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
-            await db.runAsync('DELETE FROM translations_cache WHERE kind = ? AND item_id = ?', [
-              kind,
-              row.item_id,
-            ]);
+            toDelete.push(row.item_id);
             removedCount += 1;
             freedBytes += row.byte_size;
           } else {
             unprotectedSeen += 1;
           }
+        }
+
+        const chunkSize = 100;
+        for (let i = 0; i < toDelete.length; i += chunkSize) {
+          const chunk = toDelete.slice(i, i + chunkSize);
+          const placeholders = chunk.map(() => '?').join(',');
+          await db.runAsync(
+            `DELETE FROM translations_cache WHERE kind = ? AND item_id IN (${placeholders})`,
+            [kind, ...chunk],
+          );
         }
       });
       return { removedCount, freedBytes };
@@ -1083,11 +1110,56 @@ export async function getDbStorageStats(): Promise<DbStorageStats> {
   };
 }
 
+export async function quarantineLegacyPayload(
+  sourceTable: string,
+  rowContext: string,
+  reason: string,
+  rawPayload: string,
+): Promise<void> {
+  try {
+    await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      const bounded = rawPayload.length > 65536 ? rawPayload.slice(0, 65536) : rawPayload;
+      await db.runAsync(
+        `INSERT INTO migration_quarantine (source_table, row_context, reason, raw_payload, created_at)
+         VALUES (?, ?, ?, ?, ?)`,
+        [sourceTable, rowContext, reason, bounded, Date.now()],
+      );
+    });
+  } catch {
+    // Quarantine preservation is best-effort
+  }
+}
+
+export async function pruneMigrationQuarantine(
+  maxRows = 50,
+  maxAgeMs = 30 * 24 * 60 * 60 * 1000,
+): Promise<void> {
+  try {
+    await enqueueLibraryWrite(async () => {
+      const db = await getDb();
+      const cutoff = Date.now() - maxAgeMs;
+      await db.withTransactionAsync(async () => {
+        await db.runAsync('DELETE FROM migration_quarantine WHERE created_at < ?', [cutoff]);
+        await db.runAsync(
+          `DELETE FROM migration_quarantine
+           WHERE id NOT IN (
+             SELECT id FROM migration_quarantine ORDER BY created_at DESC, id DESC LIMIT ?
+           )`,
+          [maxRows],
+        );
+      });
+    });
+  } catch {
+    // Best-effort quarantine cleanup
+  }
+}
+
 export async function optimizeDatabase(): Promise<void> {
   try {
     await enqueueLibraryWrite(async () => {
       const db = await getDb();
-      await db.execAsync('PRAGMA optimize;');
+      await db.execAsync('PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);');
     });
   } catch {
     // Ignore optimization error

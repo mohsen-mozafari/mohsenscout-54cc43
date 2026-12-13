@@ -60,15 +60,33 @@ export function splitUtf8ByBytes(text: string, maxBytes = 440): string[] {
   return chunks;
 }
 
-async function googleGtxTranslate(text: string): Promise<string> {
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=fa&dt=t&q=${encodeURIComponent(text)}`;
+function makeTranslateAbortError(): Error {
+  const err = new Error('Translation cancelled.');
+  err.name = 'AbortError';
+  return err;
+}
+
+/**
+ * Returns true when the text is already predominantly Persian/Arabic script,
+ * so online translation does not mangle already-Persian titles or descriptions.
+ */
+export function isMostlyPersian(text: string): boolean {
+  const persianMatches = text.match(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/g);
+  if (!persianMatches || persianMatches.length < 3) return false;
+  const latinMatches = text.match(/[A-Za-z]/g);
+  const latinCount = latinMatches ? latinMatches.length : 0;
+  return persianMatches.length / (persianMatches.length + latinCount) >= 0.65;
+}
+
+async function googleGtxTranslate(text: string, signal?: AbortSignal): Promise<string> {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fa&dt=t&q=${encodeURIComponent(text)}`;
   const data = await request<unknown>(
     url,
     (res) => {
       if (!res.ok) throw new HttpError(res.status);
       return res.json();
     },
-    { headers: { Accept: 'application/json' } },
+    { headers: { Accept: 'application/json' }, signal },
     10_000,
   );
   if (!Array.isArray(data) || !Array.isArray(data[0])) {
@@ -82,8 +100,8 @@ async function googleGtxTranslate(text: string): Promise<string> {
   return translated;
 }
 
-async function myMemoryTranslateChunk(chunk: string): Promise<string> {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=en|fa`;
+async function myMemoryTranslateChunk(chunk: string, signal?: AbortSignal): Promise<string> {
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=autodetect|fa`;
   const data = await request<{
     responseData?: { translatedText?: string };
     responseStatus?: number;
@@ -93,7 +111,7 @@ async function myMemoryTranslateChunk(chunk: string): Promise<string> {
       if (!res.ok) throw new HttpError(res.status);
       return res.json();
     },
-    { headers: { Accept: 'application/json' } },
+    { headers: { Accept: 'application/json' }, signal },
     10_000,
   );
   const translated = data?.responseData?.translatedText?.trim() ?? '';
@@ -107,50 +125,78 @@ async function myMemoryTranslateChunk(chunk: string): Promise<string> {
   return translated;
 }
 
-async function myMemoryTranslate(text: string): Promise<string> {
+async function myMemoryTranslate(text: string, signal?: AbortSignal): Promise<string> {
   // MyMemory enforces ~500 UTF-8 bytes per query; split safely on UTF-8 byte boundaries.
   const pieces = splitUtf8ByBytes(text, 440);
   if (pieces.length === 0) return '';
   if (pieces.length === 1) {
-    return myMemoryTranslateChunk(pieces[0]);
+    return myMemoryTranslateChunk(pieces[0], signal);
   }
   const out: string[] = [];
   for (const piece of pieces) {
-    out.push(await myMemoryTranslateChunk(piece));
+    if (signal?.aborted) throw makeTranslateAbortError();
+    out.push(await myMemoryTranslateChunk(piece, signal));
   }
   return out.join(' ');
 }
 
-async function withBoundedRetry<T>(fn: () => Promise<T>, maxRetries = 1): Promise<T> {
+async function withBoundedRetry<T>(
+  fn: () => Promise<T>,
+  maxRetries = 1,
+  signal?: AbortSignal,
+): Promise<T> {
   let lastError: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    if (signal?.aborted) throw makeTranslateAbortError();
     try {
       return await fn();
     } catch (error) {
+      if (signal?.aborted || (error instanceof Error && error.name === 'AbortError')) {
+        throw makeTranslateAbortError();
+      }
       lastError = error;
       const isRetryable =
         error instanceof TimeoutError || (error instanceof HttpError && error.status >= 500);
       if (!isRetryable || attempt >= maxRetries) break;
-      await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          signal?.removeEventListener('abort', onAbort);
+          resolve();
+        }, 400 * (attempt + 1));
+        const onAbort = () => {
+          clearTimeout(timer);
+          reject(makeTranslateAbortError());
+        };
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
     }
   }
   throw lastError;
 }
 
-export async function translateSingleOnline(text: string): Promise<string> {
+export async function translateSingleOnline(text: string, signal?: AbortSignal): Promise<string> {
+  if (signal?.aborted) throw makeTranslateAbortError();
   const trimmed = text.trim();
   if (!trimmed) return '';
+  if (isMostlyPersian(trimmed)) return trimmed;
   try {
-    return await withBoundedRetry(() => googleGtxTranslate(trimmed), 1);
-  } catch {
-    return await withBoundedRetry(() => myMemoryTranslate(trimmed), 1);
+    return await withBoundedRetry(() => googleGtxTranslate(trimmed, signal), 1, signal);
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw makeTranslateAbortError();
+    }
+    return await withBoundedRetry(() => myMemoryTranslate(trimmed, signal), 1, signal);
   }
 }
 
-export async function translatePartsOnline(parts: string[]): Promise<string[]> {
+export async function translatePartsOnline(
+  parts: string[],
+  signal?: AbortSignal,
+): Promise<string[]> {
   const output: string[] = [];
   for (const part of parts) {
-    const translated = await translateSingleOnline(part);
+    if (signal?.aborted) throw makeTranslateAbortError();
+    const translated = await translateSingleOnline(part, signal);
     if (!translated) {
       throw new Error('Online translation could not translate this story. Check your connection.');
     }

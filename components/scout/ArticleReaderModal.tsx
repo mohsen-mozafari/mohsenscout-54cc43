@@ -29,6 +29,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { ErrorText, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
 import { NewsStoryImage } from '@/components/scout/NewsStoryImage';
@@ -84,9 +85,13 @@ function ArticleReaderModalInner({
   const [error, setError] = useState('');
   const [fontSize, setFontSize] = useState(16.5);
   const [copied, setCopied] = useState(false);
-  const [scrollProgress, setScrollProgress] = useState(0);
+  const scrollProgress = useSharedValue(0);
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteSavedToast, setNoteSavedToast] = useState(false);
+
+  const progressBarStyle = useAnimatedStyle(() => ({
+    width: `${Math.round(scrollProgress.value * 100)}%`,
+  }));
 
   const saved = useSaved((s) => s.idSet.has(story.id));
   const toggleSaved = useSaved((s) => s.toggle);
@@ -224,7 +229,7 @@ function ArticleReaderModalInner({
         setFaParagraphs(null);
         setTranslating(false);
         setError('');
-        setScrollProgress(0);
+        scrollProgress.set(0);
         setParagraphs(result.paragraphs);
         setLoadedStoryId(story.id);
       } catch (err) {
@@ -235,7 +240,7 @@ function ArticleReaderModalInner({
         setFaTitle('');
         setFaParagraphs(null);
         setTranslating(false);
-        setScrollProgress(0);
+        scrollProgress.set(0);
         setParagraphs(fallback);
         setLoadedStoryId(story.id);
         setError(
@@ -254,7 +259,7 @@ function ArticleReaderModalInner({
       controller.abort();
       requestIdRef.current += 1;
     };
-  }, [visible, story]);
+  }, [visible, story, scrollProgress]);
 
   const handleSelectMode = async (mode: ReadMode) => {
     modeIntentRef.current = mode;
@@ -289,12 +294,15 @@ function ArticleReaderModalInner({
     }
   };
 
-  const handleScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-    const maxScroll = Math.max(1, contentSize.height - layoutMeasurement.height);
-    const ratio = Math.min(1, Math.max(0, contentOffset.y / maxScroll));
-    setScrollProgress(ratio);
-  }, []);
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+      const maxScroll = Math.max(1, contentSize.height - layoutMeasurement.height);
+      const ratio = Math.min(1, Math.max(0, contentOffset.y / maxScroll));
+      scrollProgress.set(ratio);
+    },
+    [scrollProgress],
+  );
 
   const handleCopyAll = async () => {
     const copyEn = readMode === 'en' || readMode === 'both';
@@ -361,6 +369,7 @@ function ArticleReaderModalInner({
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Refetch full article"
+              hitSlop={6}
               onPress={() => void loadArticle(true)}
               style={styles.topIconBtn}
             >
@@ -369,6 +378,7 @@ function ArticleReaderModalInner({
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel={saved ? 'Remove from saved' : 'Save story'}
+              hitSlop={6}
               onPress={() => void handleToggleSaveStory()}
               style={[styles.topIconBtn, saved && styles.topIconBtnLive]}
             >
@@ -382,6 +392,7 @@ function ArticleReaderModalInner({
               accessibilityRole="button"
               accessibilityLabel="Toggle article note"
               accessibilityState={{ expanded: noteOpen }}
+              hitSlop={6}
               onPress={() => {
                 if (!noteOpen) {
                   setNoteDraft(annotation?.note ?? '');
@@ -411,7 +422,7 @@ function ArticleReaderModalInner({
 
         {/* Continuous Reading Progress Bar */}
         <View style={styles.progressTrack} pointerEvents="none">
-          <View style={[styles.progressFill, { width: `${Math.round(scrollProgress * 100)}%` }]} />
+          <Animated.View style={[styles.progressFill, progressBarStyle]} />
         </View>
 
         <KeyboardAvoidingView

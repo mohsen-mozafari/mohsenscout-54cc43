@@ -125,13 +125,37 @@ function putInMemory(kind: TranslationKind, itemId: string, fp: string, payload:
 const inFlightStory = new Map<string, Promise<Translated>>();
 const inFlightVideo = new Map<string, Promise<TranslatedVideo>>();
 const inFlightArticle = new Map<string, Promise<TranslatedArticle>>();
+const MAX_QUEUED_TRANSLATIONS = 24;
+let pendingQueueCount = 0;
 let operationQueue = Promise.resolve();
 
-function queueOperation<T>(operation: () => Promise<T>) {
-  const next = operationQueue.then(operation);
+function makeAbortError(): Error {
+  const err = new Error('Translation cancelled.');
+  err.name = 'AbortError';
+  return err;
+}
+
+function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (signal?.aborted) {
+    return Promise.reject(makeAbortError());
+  }
+  if (pendingQueueCount >= MAX_QUEUED_TRANSLATIONS) {
+    return Promise.reject(new Error('Translation queue is busy. Please wait a moment and try again.'));
+  }
+  pendingQueueCount += 1;
+  const next = operationQueue.then(() => {
+    if (signal?.aborted) {
+      throw makeAbortError();
+    }
+    return operation();
+  });
   operationQueue = next.then(
-    () => undefined,
-    () => undefined,
+    () => {
+      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
+    },
+    () => {
+      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
+    },
   );
   return next;
 }
@@ -208,11 +232,14 @@ export const useModel = create<{
 async function runTranslationWithGlossary(
   fields: { title: string; summary: string; body: string },
   glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
+  signal?: AbortSignal,
 ): Promise<Translated> {
+  if (signal?.aborted) throw makeAbortError();
   await modeController.ensureHydrated();
   const wrap =
     (fn: (parts: string[]) => Promise<string[]>) =>
     async (parts: string[]): Promise<string[]> => {
+      if (signal?.aborted) throw makeAbortError();
       const { parts: protectedParts, tokens } = protectGlossaryTerms(parts, glossary);
       const translatedParts = await fn(protectedParts);
       return restoreGlossaryTerms(translatedParts, tokens);
@@ -232,7 +259,7 @@ async function runTranslationWithGlossary(
   if (mode === 'online' || !bridge) {
     const out = await translateFields(
       fields,
-      wrap((parts) => translatePartsOnline(parts)),
+      wrap((parts) => translatePartsOnline(parts, signal)),
     );
     return { ...out, engine: 'online' };
   }
@@ -258,7 +285,7 @@ async function runTranslationWithGlossary(
   if (!out) {
     out = await translateFields(
       fields,
-      wrap((parts) => translatePartsOnline(parts)),
+      wrap((parts) => translatePartsOnline(parts, signal)),
     );
   }
   return { ...out, engine: usedOffline ? 'offline' : 'online' };
@@ -318,7 +345,8 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
   }
 }
 
-export function translateStory(story: Story): Promise<Translated> {
+export function translateStory(story: Story, signal?: AbortSignal): Promise<Translated> {
+  if (signal?.aborted) return Promise.reject(makeAbortError());
   const startGen = cacheGeneration;
   const initialContent = storyFingerprint(story);
   const jobKey = `${story.id}\n${initialContent}\n${startGen}`;
@@ -331,8 +359,10 @@ export function translateStory(story: Story): Promise<Translated> {
     const cached = await cachedTranslation(story).catch(() => undefined);
     if (cached) return cached;
 
-    const translation = await runTranslationWithGlossary(story, glossary).catch((err) => {
-      recordTranslationError();
+    const translation = await runTranslationWithGlossary(story, glossary, signal).catch((err) => {
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        recordTranslationError();
+      }
       throw err;
     });
     if (startGen === cacheGeneration) {
@@ -346,7 +376,7 @@ export function translateStory(story: Story): Promise<Translated> {
       }).catch(() => undefined);
     }
     return translation;
-  }).finally(() => inFlightStory.delete(jobKey));
+  }, signal).finally(() => inFlightStory.delete(jobKey));
 
   inFlightStory.set(jobKey, job);
   return job;
@@ -406,7 +436,8 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
   }
 }
 
-export function translateVideo(video: Video): Promise<TranslatedVideo> {
+export function translateVideo(video: Video, signal?: AbortSignal): Promise<TranslatedVideo> {
+  if (signal?.aborted) return Promise.reject(makeAbortError());
   const startGen = cacheGeneration;
   const initialContent = videoFingerprint(video);
   const jobKey = `${video.id}\n${initialContent}\n${startGen}`;
@@ -426,8 +457,11 @@ export function translateVideo(video: Video): Promise<TranslatedVideo> {
         body: '',
       },
       glossary,
+      signal,
     ).catch((err) => {
-      recordTranslationError();
+      if (!(err instanceof Error && err.name === 'AbortError')) {
+        recordTranslationError();
+      }
       throw err;
     });
     const translation: TranslatedVideo = {
@@ -446,7 +480,7 @@ export function translateVideo(video: Video): Promise<TranslatedVideo> {
       }).catch(() => undefined);
     }
     return translation;
-  }).finally(() => inFlightVideo.delete(jobKey));
+  }, signal).finally(() => inFlightVideo.delete(jobKey));
 
   inFlightVideo.set(jobKey, job);
   return job;
@@ -456,7 +490,9 @@ export function translateArticleText(
   storyId: string,
   title: string,
   paragraphs: string[],
+  signal?: AbortSignal,
 ): Promise<TranslatedArticle> {
+  if (signal?.aborted) return Promise.reject(makeAbortError());
   const startGen = cacheGeneration;
   const body = paragraphs.join('\n\n');
   const initialContent = JSON.stringify([title, body, glossarySignature()]);
@@ -527,12 +563,16 @@ export function translateArticleText(
       // Ignore corrupt cache
     }
 
-    const out = await runTranslationWithGlossary({ title, summary: '', body }, glossary).catch(
-      (err) => {
+    const out = await runTranslationWithGlossary(
+      { title, summary: '', body },
+      glossary,
+      signal,
+    ).catch((err) => {
+      if (!(err instanceof Error && err.name === 'AbortError')) {
         recordTranslationError();
-        throw err;
-      },
-    );
+      }
+      throw err;
+    });
     const translatedParagraphs = out.body
       .split(/\n{2,}/)
       .map((p) => p.trim())
@@ -553,7 +593,7 @@ export function translateArticleText(
       }).catch(() => undefined);
     }
     return result;
-  }).finally(() => inFlightArticle.delete(jobKey));
+  }, signal).finally(() => inFlightArticle.delete(jobKey));
 
   inFlightArticle.set(jobKey, job);
   return job;

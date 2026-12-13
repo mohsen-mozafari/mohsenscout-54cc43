@@ -10,6 +10,7 @@ import {
 import { readCachedArticle, writeCachedArticle } from './db';
 import { isPublicHttpUrl } from './feed';
 import { HttpError, request, TimeoutError } from './network';
+import { networkPool } from './scheduler';
 
 export {
   isAcceptableArticleContentType,
@@ -34,17 +35,21 @@ const defaultReader = createArticleReader({
         headers['User-Agent'] =
           'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
       }
-      return await request(
-        safeUrl,
-        async (res, requestSignal) => {
-          if (res.url && !isPublicHttpUrl(res.url)) {
-            throw new Error('Article redirected to a non-public address.');
-          }
-          if (!res.ok) throw new HttpError(res.status);
-          return readBoundedResponseText(res, MAX_ARTICLE_HTML_BYTES, requestSignal);
-        },
-        { headers, signal: upstreamSignal },
-        14000,
+      return await networkPool.enqueue(
+        (pooledSignal) =>
+          request(
+            safeUrl,
+            async (res, requestSignal) => {
+              if (res.url && !isPublicHttpUrl(res.url)) {
+                throw new Error('Article redirected to a non-public address.');
+              }
+              if (!res.ok) throw new HttpError(res.status);
+              return readBoundedResponseText(res, MAX_ARTICLE_HTML_BYTES, requestSignal);
+            },
+            { headers, signal: pooledSignal },
+            14000,
+          ),
+        { priority: 'high', signal: upstreamSignal },
       );
     } catch (error) {
       if (upstreamSignal.aborted) {

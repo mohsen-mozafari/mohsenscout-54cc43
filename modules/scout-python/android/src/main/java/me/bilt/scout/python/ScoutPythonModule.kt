@@ -9,12 +9,33 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.util.Collections
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
 
 class ScoutPythonModule : Module() {
   private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+  private val pendingPromises: MutableSet<Promise> = Collections.synchronizedSet(mutableSetOf())
+
+  private companion object {
+    const val MAX_RETAINED_WORKBOOKS = 15
+  }
+
+  private fun pruneOldWorkbooks(outputDirectory: File) {
+    try {
+      val workbooks = outputDirectory
+        .listFiles { file -> file.isFile && file.name.endsWith(".xlsx", ignoreCase = true) }
+        ?.sortedByDescending { it.lastModified() }
+        ?: return
+      if (workbooks.size <= MAX_RETAINED_WORKBOOKS) return
+      for (stale in workbooks.drop(MAX_RETAINED_WORKBOOKS)) {
+        stale.delete()
+      }
+    } catch (_: Exception) {
+      // Best-effort retention cleanup
+    }
+  }
 
   private fun applicationContext() =
     appContext.reactContext?.applicationContext
@@ -40,6 +61,7 @@ class ScoutPythonModule : Module() {
       sort: String,
       promise: Promise ->
 
+      pendingPromises.add(promise)
       try {
         executor.execute {
           try {
@@ -61,17 +83,24 @@ class ScoutPythonModule : Module() {
                 outputDirectory.absolutePath,
               )
               .toJava(String::class.java)
-            promise.resolve(result)
+            pruneOldWorkbooks(outputDirectory)
+            if (pendingPromises.remove(promise)) {
+              promise.resolve(result)
+            }
           } catch (error: Exception) {
-            promise.reject(
-              "PYTHON_SCOUT_FAILED",
-              error.localizedMessage ?: "The embedded Python research engine failed.",
-              error,
-            )
+            if (pendingPromises.remove(promise)) {
+              promise.reject(
+                "PYTHON_SCOUT_FAILED",
+                error.localizedMessage ?: "The embedded Python research engine failed.",
+                error,
+              )
+            }
           }
         }
       } catch (error: RejectedExecutionException) {
-        promise.reject("PYTHON_SCOUT_CLOSED", "The Python research engine is shutting down.", error)
+        if (pendingPromises.remove(promise)) {
+          promise.reject("PYTHON_SCOUT_CLOSED", "The Python research engine is shutting down.", error)
+        }
       }
     }
 
@@ -111,6 +140,14 @@ class ScoutPythonModule : Module() {
 
     OnDestroy {
       executor.shutdownNow()
+      val unsettled = synchronized(pendingPromises) {
+        val copy = pendingPromises.toList()
+        pendingPromises.clear()
+        copy
+      }
+      for (pending in unsettled) {
+        pending.reject("PYTHON_SCOUT_CLOSED", "The Python research engine was closed.", null)
+      }
     }
   }
 }

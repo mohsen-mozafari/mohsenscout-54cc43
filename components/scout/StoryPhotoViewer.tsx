@@ -616,16 +616,13 @@ function ZoomablePhoto({
                 }
                 const w = source.width || 0;
                 const h = source.height || 0;
-                // YouTube returns a 120x90 gray placeholder for missing maxresdefault.jpg; fall back silently.
-                if (
-                  w > 0 &&
-                  w <= 120 &&
-                  h > 0 &&
-                  h <= 90 &&
-                  activeUri.includes('ytimg.com') &&
-                  fallbackIndex + 1 < candidateUris.length
-                ) {
-                  setFallbackIndex(fallbackIndex + 1);
+                // YouTube returns a 120x90 gray placeholder for missing maxresdefault.jpg; fall back or fail.
+                if (w > 0 && w <= 120 && h > 0 && h <= 90 && activeUri.includes('ytimg.com')) {
+                  if (fallbackIndex + 1 < candidateUris.length) {
+                    setFallbackIndex(fallbackIndex + 1);
+                  } else {
+                    setState('error');
+                  }
                   return;
                 }
                 const loaded = {
@@ -682,6 +679,7 @@ function ZoomablePhoto({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Previous photo"
+            hitSlop={6}
             isDisabled={!canPrev}
             onPress={onPrev}
             style={[styles.navBtn, !canPrev && { opacity: 0.35 }]}
@@ -707,6 +705,7 @@ function ZoomablePhoto({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Next photo"
+            hitSlop={6}
             isDisabled={!canNext}
             onPress={onNext}
             style={[styles.navBtn, !canNext && { opacity: 0.35 }]}

@@ -1250,7 +1250,7 @@ export default function Library() {
                   expanded={openSetting === 'storage'}
                   onToggle={() => toggleSetting('storage')}
                 >
-                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.7'}</Text>
+                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.8'}</Text>
                   <Text style={ui.small}>
                     Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                     {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}

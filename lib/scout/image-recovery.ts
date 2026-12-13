@@ -20,6 +20,7 @@ type RecoveryCacheEntry = {
 
 const cache = new Map<string, RecoveryCacheEntry>();
 const recoveryGeneration = new Map<string, number>();
+const activeRecoveryCounts = new Map<string, number>();
 let globalGeneration = 0;
 
 function bumpUrlGeneration(normalized: string): number {
@@ -27,8 +28,12 @@ function bumpUrlGeneration(normalized: string): number {
   recoveryGeneration.delete(normalized);
   recoveryGeneration.set(normalized, next);
   if (recoveryGeneration.size > MAX_CACHE_ENTRIES) {
-    const oldest = recoveryGeneration.keys().next().value;
-    if (oldest) recoveryGeneration.delete(oldest);
+    for (const candidate of recoveryGeneration.keys()) {
+      if (recoveryGeneration.size <= MAX_CACHE_ENTRIES) break;
+      if (candidate !== normalized && (activeRecoveryCounts.get(candidate) ?? 0) === 0) {
+        recoveryGeneration.delete(candidate);
+      }
+    }
   }
   return next;
 }
@@ -132,6 +137,8 @@ export async function recoverArticleImages(
   const isCurrentGeneration = () =>
     globalGeneration === myGlobalGen && (recoveryGeneration.get(normalized) ?? 0) === myGen;
 
+  activeRecoveryCounts.set(normalized, (activeRecoveryCounts.get(normalized) ?? 0) + 1);
+
   return imagePool
     .enqueue(
       async (jobSignal) => {
@@ -195,5 +202,10 @@ export async function recoverArticleImages(
         dedupeKey: forceRefresh ? undefined : `og:${normalized}`,
       },
     )
-    .catch(() => []);
+    .catch(() => [])
+    .finally(() => {
+      const remaining = (activeRecoveryCounts.get(normalized) ?? 1) - 1;
+      if (remaining <= 0) activeRecoveryCounts.delete(normalized);
+      else activeRecoveryCounts.set(normalized, remaining);
+    });
 }

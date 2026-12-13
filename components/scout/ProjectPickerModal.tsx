@@ -131,7 +131,7 @@ export function ProjectPickerModal({
           </ScrollView>
 
           <View style={styles.footer}>
-            <Action title="Done" primary onPress={onClose} />
+            <Action title="Done" primary onPress={handleClose} />
           </View>
         </View>
       </KeyboardAvoidingView>

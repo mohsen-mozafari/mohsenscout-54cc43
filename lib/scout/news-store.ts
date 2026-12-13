@@ -6,6 +6,7 @@ import {
   deleteSavedStory,
   getMetaValue,
   pruneDeskSourcesNotIn,
+  quarantineLegacyPayload,
   readDeskSnapshotsStrict,
   readSavedStoriesStrict,
   replaceSavedStories,
@@ -545,6 +546,9 @@ export const useNews = create<NewsStore>((set, get) => ({
           const legacyMsg =
             legacyErr instanceof Error ? legacyErr.message : 'Corrupt legacy feed cache';
           recordDiagnostic('storage', `Legacy feed migration skipped (${desk})`, legacyMsg);
+          await quarantineLegacyPayload('legacy_async_feed', desk, legacyMsg, legacyFeedRaw).catch(
+            () => undefined,
+          );
           await AsyncStorage.multiRemove([LEGACY_FEED_KEY(desk), LEGACY_URL_KEY(desk)]).catch(
             () => undefined,
           );
@@ -1037,7 +1041,7 @@ export const useNews = create<NewsStore>((set, get) => ({
           }
           await upsertDeskSnapshot(writeRow);
         },
-        { priority: 'high', dedupeKey: `feed:upsert:${desk}:${sourceName}` },
+        { priority: 'high', dedupeKey: `feed:upsert:${desk}:${sourceName}:${mySourceRev}` },
       ).catch(() => undefined);
     }
   },

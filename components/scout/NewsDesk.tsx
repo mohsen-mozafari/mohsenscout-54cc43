@@ -157,6 +157,7 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
     <PressableFeedback
       accessibilityRole="button"
       accessibilityLabel="Refresh feeds"
+      hitSlop={6}
       isDisabled={pending}
       onPress={onRefresh}
       style={[styles.iconPill, pending && styles.iconPillBusy]}
@@ -1155,6 +1156,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel={compactView ? 'Switch to card view' : 'Switch to compact view'}
               accessibilityState={{ selected: compactView }}
+              hitSlop={6}
               onPress={() => {
                 setCompactView((v) => !v);
               }}

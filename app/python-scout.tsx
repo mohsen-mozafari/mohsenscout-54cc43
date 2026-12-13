@@ -1,11 +1,11 @@
-import { router } from 'expo-router';
 import { PressableFeedback } from 'heroui-native';
 import { ArrowLeft, FileSpreadsheet, Play, Share2 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
+import { goBackOrReplace } from '@/lib/navigation';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
@@ -84,9 +84,14 @@ export default function PythonScoutScreen() {
   const [error, setError] = useState('');
   const [result, setResult] = useState<AndroidPythonScoutResponse | null>(null);
   const [playing, setPlaying] = useState<Video | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
+    mountedRef.current = true;
     void initializeConnection();
+    return () => {
+      mountedRef.current = false;
+    };
   }, [initializeConnection]);
 
   const videos = useMemo(
@@ -114,6 +119,7 @@ export default function PythonScoutScreen() {
     setResult(null);
     try {
       const key = (await getKey()).trim();
+      if (!mountedRef.current) return;
       if (!key) {
         setError('Add your YouTube Data API v3 key in YouTube Search settings first.');
         return;
@@ -130,6 +136,7 @@ export default function PythonScoutScreen() {
           detailRequests: response.quota.generalUnits,
         });
       }
+      if (!mountedRef.current) return;
       if (!response.ok) {
         setError(response.error || 'Python Scout could not complete this scan.');
         return;
@@ -139,9 +146,9 @@ export default function PythonScoutScreen() {
         setError('No matching videos were returned for this topic and time filter.');
       }
     } catch (requestError) {
-      setError(errorMessage(requestError));
+      if (mountedRef.current) setError(errorMessage(requestError));
     } finally {
-      setLoading(false);
+      if (mountedRef.current) setLoading(false);
     }
   }, [loading, recordQuotaUsage, topic]);
 
@@ -153,15 +160,19 @@ export default function PythonScoutScreen() {
     try {
       await shareAndroidPythonWorkbook(fileName);
     } catch (shareError) {
-      setError(errorMessage(shareError));
+      if (mountedRef.current) setError(errorMessage(shareError));
     } finally {
-      setSharing(false);
+      if (mountedRef.current) setSharing(false);
     }
   }, [result, sharing]);
 
   const header = (
     <View style={styles.header}>
-      <PressableFeedback onPress={() => router.back()} accessibilityRole="button" style={styles.backButton}>
+      <PressableFeedback
+        onPress={() => goBackOrReplace('/(tabs)/opportunity-radar')}
+        accessibilityRole="button"
+        style={styles.backButton}
+      >
         <ArrowLeft size={16} color={ink.secondary} />
         <Text style={styles.backText}>Back to Opportunity Radar</Text>
       </PressableFeedback>
@@ -230,23 +241,28 @@ export default function PythonScoutScreen() {
   );
 
   const closePlayer = useCallback(() => setPlaying(null), []);
+  const keyExtractor = useCallback((video: Video) => video.id, []);
+  const renderVideoItem = useCallback(
+    ({ item }: { item: Video }) => (
+      <View style={styles.video}>
+        <VideoCard
+          video={item}
+          saved={savedSet.has(item.id)}
+          onPlay={setPlaying}
+          onToggleSave={toggleSavedVideo}
+        />
+      </View>
+    ),
+    [savedSet, toggleSavedVideo],
+  );
   return (
     <View style={styles.screen}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         <FlatList
           data={videos}
-          keyExtractor={(video) => video.id}
+          keyExtractor={keyExtractor}
           ListHeaderComponent={header}
-          renderItem={({ item }) => (
-            <View style={styles.video}>
-              <VideoCard
-                video={item}
-                saved={savedSet.has(item.id)}
-                onPlay={setPlaying}
-                onToggleSave={toggleSavedVideo}
-              />
-            </View>
-          )}
+          renderItem={renderVideoItem}
           ListEmptyComponent={loading ? (
             <View style={styles.loadingBlock}>
               <ActivityIndicator color={ink.accent} />

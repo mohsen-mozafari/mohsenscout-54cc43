@@ -1461,6 +1461,13 @@ def style_header(ws, columns: list[str], keep_widths: bool = False) -> None:
     ws.auto_filter.ref = f"A1:{get_column_letter(len(columns))}{max(ws.max_row, 2)}"
 
 
+def _escape_excel_formula(value: str) -> str:
+    """Prevent untrusted YouTube strings from being evaluated as spreadsheet formulas."""
+    if value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def write_rows(ws, columns: list[str], rows: list[dict], start_row: int) -> None:
     _, _, Font, _, _ = _openpyxl()
     link_font = Font(color=LINK_FONT_COLOR, underline="single")
@@ -1470,8 +1477,10 @@ def write_rows(ws, columns: list[str], rows: list[dict], start_row: int) -> None
         fonts = row.get(FONT_KEY) or {}
         for c_idx, name in enumerate(columns, start=1):
             value = row.get(name)
-            if isinstance(value, str) and len(value) > EXCEL_CELL_MAX:
-                value = value[:EXCEL_CELL_MAX]
+            if isinstance(value, str):
+                if len(value) > EXCEL_CELL_MAX:
+                    value = value[:EXCEL_CELL_MAX]
+                value = _escape_excel_formula(value)
             cell = ws.cell(row=r, column=c_idx, value=value)
             fmt = NUMBER_FORMATS.get(name)
             if fmt:

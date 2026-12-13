@@ -329,6 +329,23 @@ class ScoutTranslationModule : Module() {
       main.post {
         destroyed = true
         job?.let { fail(it, OperationError("MODULE_CLOSED", "Offline translation has closed. Try again.")) }
+        try {
+          val window = appContext.currentActivity?.window
+          if (window != null && savedCutoutMode != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+              savedCutoutMode?.let { previousMode ->
+                window.attributes = window.attributes.apply {
+                  layoutInDisplayCutoutMode = previousMode
+                }
+              }
+            }
+            savedCutoutMode = null
+            WindowCompat.getInsetsController(window, window.decorView)
+              .show(WindowInsetsCompat.Type.systemBars())
+          }
+        } catch (error: Exception) {
+          Log.w("ScoutTranslation", "Could not restore Android immersive mode on destroy", error)
+        }
         try { closeTranslator() } catch (error: Exception) {
           Log.e("ScoutTranslation", "Could not close the ML Kit translator", error)
         }
