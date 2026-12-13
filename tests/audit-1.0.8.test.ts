@@ -534,13 +534,12 @@ void test('1.0.8 — fifth-pass regressions: glossary token collision, native te
 });
 
 void test('1.0.8 — sixth-pass regressions: dual srcset extraction, NewsStoryImage activeUri guard, NotesHub unmount guard, useAsyncStorage write revision, Android SDK fallback', async () => {
-  const [feedWorker, storyImg, notesHub, useAsync, relPrimary, relFallback] = await Promise.all([
+  const [feedWorker, storyImg, notesHub, useAsync, releaseWorkflow] = await Promise.all([
     readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/NewsStoryImage.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../hooks/useAsyncStorage.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../.github/workflows/android-release-primary.yml', import.meta.url), 'utf8'),
-    readFile(new URL('../.github/workflows/android-release.yml', import.meta.url), 'utf8'),
+    readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8'),
   ]);
 
   assert.ok(
@@ -560,8 +559,9 @@ void test('1.0.8 — sixth-pass regressions: dual srcset extraction, NewsStoryIm
     'useAsyncStorage must prevent a pending initial read from overwriting a newer setValue/removeValue',
   );
   assert.ok(
-    relPrimary.includes('sdkmanager --channel=3') && relFallback.includes('sdkmanager --channel=3'),
-    'Android release workflows must fall back to sdkmanager when the android CLI is absent',
+    releaseWorkflow.includes('sdkmanager --channel=3') &&
+      releaseWorkflow.includes('android sdk install --canary'),
+    'The consolidated Android release workflow must support both the android CLI and sdkmanager fallback',
   );
 });
 

@@ -52,6 +52,11 @@ expo-env.d.ts
 /android/
 /ios/
 **/.gradle/
+**/__pycache__/
+*.py[cod]
+tools/youtube-scout/.venv/
+tools/youtube-scout/*.xlsx
+tools/youtube-scout/downloads/
 /modules/**/android/build/
 notes.txt
 

@@ -557,11 +557,7 @@ void test('live feed-health validation is a required CI gate, not an advisory jo
 });
 
 void test('Expo dependency compatibility is a required CI and release gate', async () => {
-  const paths = [
-    '../.github/workflows/checks.yml',
-    '../.github/workflows/android-release-primary.yml',
-    '../.github/workflows/android-release.yml',
-  ];
+  const paths = ['../.github/workflows/checks.yml'];
   for (const path of paths) {
     const workflow = await readFile(new URL(path, import.meta.url), 'utf8');
     assert.doesNotMatch(
@@ -578,9 +574,16 @@ void test('Expo Metro resolves the WebSocketServer export required by Expo SDK 5
   const expoRequire = createRequire(expoPackage);
   const expoCliPackage = expoRequire.resolve('@expo/cli/package.json');
   const cliRequire = createRequire(expoCliPackage);
-  const ws = cliRequire('ws') as { WebSocketServer?: unknown };
+  const wsModule: unknown = cliRequire('ws');
+  if (
+    (typeof wsModule !== 'object' && typeof wsModule !== 'function') ||
+    wsModule === null ||
+    !('WebSocketServer' in wsModule)
+  ) {
+    assert.fail('Expo CLI Metro requires ws v8 WebSocketServer; a global ws v7 override breaks release bundling');
+  }
   assert.equal(
-    typeof ws.WebSocketServer,
+    typeof Reflect.get(wsModule, 'WebSocketServer'),
     'function',
     'Expo CLI Metro requires ws v8 WebSocketServer; a global ws v7 override breaks release bundling',
   );
@@ -603,9 +606,7 @@ void test('Channel Analyzer passes fetched YouTube descriptions to the shared bi
     }],
   };
   const rows = await fetchVideosByIds(async () => response, 'test-key', ['video000001']);
-  const fetchedDescription = (
-    rows[0] as unknown as { description?: string } | undefined
-  )?.description;
+  const fetchedDescription = rows[0]?.description;
   assert.equal(
     fetchedDescription,
     'NASA explains the new observations and the scientific context.',
@@ -619,4 +620,34 @@ void test('Channel Analyzer passes fetched YouTube descriptions to the shared bi
   assert.match(analyzer, /<VideoCard[\s\S]*?video=\{video\}/);
   assert.match(videoCard, /title=\{bilingual \? ['"]EN \+ FA['"] : ['"]Bilingual['"]\}/);
   assert.match(videoCard, /translateVideo\(video\)/);
+});
+
+
+void test('Python YouTube Scout is embedded for Android through Chaquopy and exposed by the native bridge', async () => {
+  const [config, plugin, moduleConfig, moduleGradle, bridge, screen, radar, workflow] = await Promise.all([
+    readFile(new URL('../app.config.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../plugins/with-scout-python.js', import.meta.url), 'utf8'),
+    readFile(new URL('../modules/scout-python/expo-module.config.json', import.meta.url), 'utf8'),
+    readFile(new URL('../modules/scout-python/android/build.gradle', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(config, /with-scout-python/);
+  assert.match(plugin, /CHAQUOPY_VERSION = ['"]17\.2\.0['"]/);
+  assert.match(plugin, /com\.chaquo\.python:gradle:/);
+  assert.match(plugin, /tools\/youtube-scout\/scripts/);
+  assert.match(plugin, /tools\/youtube-scout\/requirements\.txt/);
+  assert.match(moduleConfig, /ScoutPythonModule/);
+  assert.match(moduleGradle, /com\.chaquo\.python:android:17\.2\.0/);
+  assert.match(bridge, /requireNativeModule/);
+  assert.match(bridge, /analyzeTopic/);
+  assert.match(bridge, /shareWorkbook/);
+  assert.match(screen, /runAndroidPythonScout/);
+  assert.match(screen, /shareAndroidPythonWorkbook/);
+  assert.match(radar, /router\.push\('\/python-scout'\)/);
+  assert.match(workflow, /setup-python@v6/);
+  assert.match(workflow, /ScoutPythonModule/);
 });

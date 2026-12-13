@@ -1,0 +1,15 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+version = "1.0.0"
+
+android {
+  namespace 'me.bilt.scout.python'
+}
+
+dependencies {
+  implementation 'com.chaquo.python:android:17.2.0'
+  implementation 'androidx.core:core:1.13.1'
+}

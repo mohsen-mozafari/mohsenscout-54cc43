@@ -1690,6 +1690,129 @@ def default_out_path(topic: str, today: dt.date | None = None) -> Path:
 
 
 # --------------------------------------------------------------------------- #
+
+# --------------------------------------------------------------------------- #
+# Android entry point (Chaquopy)
+# --------------------------------------------------------------------------- #
+
+def run_for_android(topic: str, api_key: str, max_results: int, since: str,
+                    length: str, sort: str, output_dir: str) -> str:
+    """Run the supported YouTube research pipeline from the Android app.
+
+    This deliberately excludes desktop-only yt-dlp, downloads, and Whisper hooks.
+    The API key is supplied by Android SecureStore and is never read from .env.
+    Returns a JSON result suitable for the Expo native bridge.
+    """
+    quota = Quota()
+    warnings: list[str] = []
+    safe_topic = topic.strip() if isinstance(topic, str) else ""
+    if not safe_topic or len(safe_topic) > 200:
+        return json.dumps({
+            "ok": False, "topic": safe_topic, "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": 0, "generalUnits": 0},
+            "warnings": [], "error": "Enter a topic between 1 and 200 characters.",
+        }, ensure_ascii=False)
+    if not isinstance(api_key, str) or not api_key.strip():
+        return json.dumps({
+            "ok": False, "topic": safe_topic, "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": 0, "generalUnits": 0},
+            "warnings": [], "error": "Add a YouTube Data API v3 key in YouTube Search settings.",
+        }, ensure_ascii=False)
+    if not isinstance(max_results, int) or not 1 <= max_results <= 50:
+        return json.dumps({
+            "ok": False, "topic": safe_topic, "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": 0, "generalUnits": 0},
+            "warnings": [], "error": "Android Scout currently supports 1 to 50 videos per scan.",
+        }, ensure_ascii=False)
+    if since not in SINCE_CHOICES or length not in LENGTH_CHOICES or sort not in SORT_CHOICES:
+        return json.dumps({
+            "ok": False, "topic": safe_topic, "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": 0, "generalUnits": 0},
+            "warnings": [], "error": "One or more search filters are invalid.",
+        }, ensure_ascii=False)
+
+    try:
+        ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota)
+        if not ids:
+            return json.dumps({
+                "ok": True, "topic": safe_topic, "rows": [],
+                "workbookFileName": None,
+                "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
+                "warnings": [], "error": None,
+            }, ensure_ascii=False)
+
+        relevance = {video_id: index for index, video_id in enumerate(ids, start=1)}
+        videos = fetch_videos(ids, api_key.strip(), quota)
+        channel_ids = sorted({
+            (video.get("snippet") or {}).get("channelId", "")
+            for video in videos
+        } - {""})
+
+        channels: dict[str, dict] = {}
+        if channel_ids:
+            try:
+                channels = fetch_channels(channel_ids, api_key.strip(), quota)
+            except ScoutError as exc:
+                if exc.code in (EXIT_QUOTA, EXIT_BAD_KEY):
+                    raise
+                warnings.append(f"Channel lookup failed; creator handles may be blank: {exc}")
+
+        try:
+            categories = fetch_categories(api_key.strip(), quota)
+        except ScoutError as exc:
+            if exc.code in (EXIT_QUOTA, EXIT_BAD_KEY):
+                raise
+            categories = {}
+            warnings.append(f"Video category lookup failed: {exc}")
+
+        rows = sort_rows(build_rows(videos, channels, categories, relevance), sort)
+        if not rows:
+            return json.dumps({
+                "ok": True, "topic": safe_topic, "rows": [],
+                "workbookFileName": None,
+                "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
+                "warnings": warnings, "error": None,
+            }, ensure_ascii=False)
+
+        report_dir = Path(output_dir).expanduser()
+        stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+        filename = f"scout-{slugify(safe_topic)}-{stamp}-{time.time_ns() % 1_000_000:06d}.xlsx"
+        report_path = report_dir / filename
+        args = argparse.Namespace(
+            max=max_results, since=since, length=length, sort=sort,
+            comments=0, hooks=0.0, transcribe=None,
+        )
+        write_workbook(
+            rows,
+            report_path,
+            channel_rows=build_channel_rows(rows),
+            summary=build_summary(safe_topic, args, rows, quota.summary()),
+        )
+        return json.dumps({
+            "ok": True,
+            "topic": safe_topic,
+            "rows": [strip_meta(row) for row in rows],
+            "workbookFileName": filename,
+            "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
+            "warnings": warnings,
+            "error": None,
+        }, ensure_ascii=False)
+    except ScoutError as exc:
+        return json.dumps({
+            "ok": False,
+            "topic": safe_topic,
+            "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
+            "warnings": warnings,
+            "error": str(exc),
+        }, ensure_ascii=False)
+
+
 # CLI
 # --------------------------------------------------------------------------- #
 

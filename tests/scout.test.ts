@@ -1301,15 +1301,11 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   );
   assert.ok(pkgSrc.includes('tests/opportunity-radar.test.ts'), 'package.json must run Opportunity Radar regression tests');
 
-  const primaryWorkflow = await readFile(
-    new URL('../.github/workflows/android-release-primary.yml', import.meta.url),
+  const releaseWorkflow = await readFile(
+    new URL('../.github/workflows/checks.yml', import.meta.url),
     'utf8',
   );
-  const fallbackWorkflow = await readFile(
-    new URL('../.github/workflows/android-release.yml', import.meta.url),
-    'utf8',
-  );
-  for (const wf of [primaryWorkflow, fallbackWorkflow]) {
+  for (const wf of [releaseWorkflow]) {
     assert.ok(wf.includes("versionCode='9'"), 'Workflow must assert versionCode 9');
     assert.ok(wf.includes("versionName='1.0.8'"), 'Workflow must assert versionName 1.0.8');
     assert.ok(

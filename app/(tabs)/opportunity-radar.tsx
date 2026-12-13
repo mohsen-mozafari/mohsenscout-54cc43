@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import { KeyRound, Radar, Search } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, View } from 'react-native';
 import { Action, Empty, ErrorText } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
@@ -180,6 +180,20 @@ export default function OpportunityRadarScreen() {
         </View>
         <Text style={styles.channelAnalyzerArrow}>OPEN →</Text>
       </PressableFeedback>
+      {Platform.OS === 'android' && (
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Run the embedded Python YouTube research engine"
+          onPress={() => router.push('/python-scout')}
+          style={styles.pythonScoutLink}
+        >
+          <View style={styles.channelAnalyzerCopy}>
+            <Text style={styles.pythonScoutTitle}>Python YouTube Scout</Text>
+            <Text style={styles.channelAnalyzerSubtitle}>Run the embedded Python research engine and export an Excel workbook</Text>
+          </View>
+          <Text style={styles.pythonScoutArrow}>RUN →</Text>
+        </PressableFeedback>
+      )}
       <View style={styles.searchRow}>
         <Input aria-label="Opportunity topic" value={query} onChangeText={setQuery} editable={!loading}
           placeholder="Enter a space topic..." placeholderTextColor={ink.quiet}
@@ -267,6 +281,9 @@ const styles = StyleSheet.create({
   channelAnalyzerTitle: { color: ink.accent, fontSize: 12, fontWeight: '800' },
   channelAnalyzerSubtitle: { color: ink.secondary, fontSize: 10, lineHeight: 14 },
   channelAnalyzerArrow: { color: ink.accent, fontSize: 9, fontWeight: '900' },
+  pythonScoutLink: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingHorizontal: 13, paddingVertical: 11, borderRadius: 15, borderWidth: 1, borderColor: 'rgba(107, 225, 180, 0.30)', backgroundColor: 'rgba(107, 225, 180, 0.055)' },
+  pythonScoutTitle: { color: ink.live, fontSize: 12, fontWeight: '800' },
+  pythonScoutArrow: { color: ink.live, fontSize: 9, fontWeight: '900' },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
   titleCopy: { flex: 1, gap: 7 },
   headingLine: { flexDirection: 'row', alignItems: 'center', gap: 8 },

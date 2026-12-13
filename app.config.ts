@@ -80,6 +80,7 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       appStoreAppId: process.env.BILT_APP_STORE_APP_ID,
     },
     plugins: [
+      './plugins/with-scout-python',
       'expo-router',
       ['expo-splash-screen', { ...splash, dark: splash }],
       ['expo-status-bar', { style: 'light' }],
