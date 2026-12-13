@@ -28,6 +28,7 @@ type NativeScoutPythonModule = {
     length: string,
     sort: string,
   ): Promise<string>;
+  openWorkbook(fileName: string): Promise<boolean>;
   shareWorkbook(fileName: string): Promise<boolean>;
 };
 
@@ -58,6 +59,13 @@ export async function runAndroidPythonScout(
     throw new Error('The Python Scout returned an invalid response. Try the scan again.');
   }
   return responseSchema.parse(decoded);
+}
+
+export async function openAndroidPythonWorkbook(fileName: string): Promise<boolean> {
+  if (!fileName || fileName.includes('/') || fileName.includes('\\')) {
+    throw new Error('Invalid Excel workbook name.');
+  }
+  return nativeModule().openWorkbook(fileName);
 }
 
 export async function shareAndroidPythonWorkbook(fileName: string): Promise<boolean> {

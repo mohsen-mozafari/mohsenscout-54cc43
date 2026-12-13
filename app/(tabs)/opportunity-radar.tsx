@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   KeyRound,
   Radar,
+  RotateCcw,
   Search,
   SlidersHorizontal,
   X,
@@ -33,7 +34,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { Action, ErrorText } from '@/components/scout/DeskUI';
+import { Action, Choices, ErrorText } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import {
@@ -60,18 +61,51 @@ import {
   defaultOptions,
   invalidKey,
   searchVideos,
+  type Options,
   type Video,
 } from '@/lib/scout/youtube';
 
-const QUICK_TOPICS = [
-  'James Webb Space Telescope',
-  'SpaceX Starship',
-  'Black holes',
-  'Mars exploration',
-  'NASA Artemis',
+type RadarSearchOrder = 'date' | 'relevance' | 'viewCount';
+type RadarLanguage = NonNullable<Options['language']>;
+type RadarRegion = NonNullable<Options['regionCode']>;
+
+const PERIOD_CHOICES: Array<{ label: string; value: number }> = [
+  { label: '24h', value: 1 },
+  { label: '7 days', value: 7 },
+  { label: '30 days', value: 30 },
+  { label: '90 days', value: 90 },
+  { label: '1 year', value: 365 },
 ];
 
-const PERIOD_OPTIONS = [7, 30, 90] as const;
+const FETCH_ORDER_CHOICES: Array<{ label: string; value: RadarSearchOrder }> = [
+  { label: 'Newest', value: 'date' },
+  { label: 'Relevance', value: 'relevance' },
+  { label: 'Most viewed', value: 'viewCount' },
+];
+
+const LANGUAGE_CHOICES: Array<{ label: string; value: RadarLanguage }> = [
+  { label: 'Any', value: '' },
+  { label: 'English', value: 'en' },
+  { label: 'Persian', value: 'fa' },
+];
+
+const REGION_CHOICES: Array<{ label: string; value: RadarRegion }> = [
+  { label: 'Any', value: '' },
+  { label: 'US', value: 'US' },
+  { label: 'UK', value: 'GB' },
+  { label: 'DE', value: 'DE' },
+  { label: 'JP', value: 'JP' },
+  { label: 'IR', value: 'IR' },
+];
+
+const COUNT_CHOICES: Array<{ label: string; value: number }> = [
+  { label: '25', value: 25 },
+  { label: '50', value: 50 },
+];
+
+const DEFAULT_RADAR_DAYS = 30;
+const DEFAULT_RADAR_ORDER: RadarSearchOrder = 'date';
+const DEFAULT_RADAR_COUNT = 50;
 
 type BandFilter = 'all' | ScoreBand;
 type LengthFilter = 'all' | OpportunityContentType;
@@ -121,17 +155,44 @@ export default function OpportunityRadarScreen() {
   const toggleSavedVideo = useResearch((state) => state.toggleSavedVideo);
   const recordQuotaUsage = useResearch((state) => state.recordQuotaUsage);
   const pushSearchHistory = useResearch((state) => state.pushSearchHistory);
-  const searchHistory = useResearch((state) => state.searchHistory);
+  const lastRadarSearch = useResearch((state) => state.lastRadarSearch);
+  const setLastRadarSearch = useResearch((state) => state.setLastRadarSearch);
 
-  const [query, setQuery] = useState('James Webb Space Telescope');
-  const [days, setDays] = useState<number>(30);
-  const [scannedDays, setScannedDays] = useState<number | null>(null);
-  const [videos, setVideos] = useState<Video[]>([]);
-  const [searched, setSearched] = useState(false);
+  const [query, setQuery] = useState(() => lastRadarSearch?.query ?? '');
+  const [days, setDays] = useState<number>(() => lastRadarSearch?.days ?? DEFAULT_RADAR_DAYS);
+  const [searchOrder, setSearchOrder] = useState<RadarSearchOrder>(
+    () => lastRadarSearch?.order ?? DEFAULT_RADAR_ORDER,
+  );
+  const [language, setLanguage] = useState<RadarLanguage>(
+    () => lastRadarSearch?.language ?? '',
+  );
+  const [regionCode, setRegionCode] = useState<RadarRegion>(
+    () => lastRadarSearch?.regionCode ?? '',
+  );
+  const [sampleCount, setSampleCount] = useState<number>(
+    () => lastRadarSearch?.count ?? DEFAULT_RADAR_COUNT,
+  );
+  const [scannedSig, setScannedSig] = useState<string | null>(() =>
+    lastRadarSearch
+      ? JSON.stringify([
+          lastRadarSearch.days,
+          lastRadarSearch.order ?? DEFAULT_RADAR_ORDER,
+          lastRadarSearch.language ?? '',
+          lastRadarSearch.regionCode ?? '',
+          lastRadarSearch.count ?? DEFAULT_RADAR_COUNT,
+        ])
+      : null,
+  );
+  const [videos, setVideos] = useState<Video[]>(() => lastRadarSearch?.items ?? []);
+  const [searched, setSearched] = useState(() => Boolean(lastRadarSearch));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [warning, setWarning] = useState('');
+  const [warning, setWarning] = useState(() => lastRadarSearch?.warning ?? '');
   const [playing, setPlaying] = useState<Video | null>(null);
+  const [hydratedFrom, setHydratedFrom] = useState<number | null>(
+    () => lastRadarSearch?.savedAt ?? null,
+  );
+  const [userEdited, setUserEdited] = useState(false);
 
   const [showControls, setShowControls] = useState(false);
   const [bandFilter, setBandFilter] = useState<BandFilter>('all');
@@ -142,6 +203,38 @@ export default function OpportunityRadarScreen() {
   const mountedRef = useRef(true);
   const sequenceRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
+
+  // Hydrate saved radar scan asynchronously if store loads after initial mount.
+  useEffect(() => {
+    if (userEdited || hydratedFrom !== null || !lastRadarSearch) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      const restoredOrder = lastRadarSearch.order ?? DEFAULT_RADAR_ORDER;
+      const restoredLang = lastRadarSearch.language ?? '';
+      const restoredRegion = lastRadarSearch.regionCode ?? '';
+      const restoredCount = lastRadarSearch.count ?? DEFAULT_RADAR_COUNT;
+      setHydratedFrom(lastRadarSearch.savedAt);
+      setQuery(lastRadarSearch.query);
+      setDays(lastRadarSearch.days);
+      setSearchOrder(restoredOrder);
+      setLanguage(restoredLang);
+      setRegionCode(restoredRegion);
+      setSampleCount(restoredCount);
+      setScannedSig(
+        JSON.stringify([
+          lastRadarSearch.days,
+          restoredOrder,
+          restoredLang,
+          restoredRegion,
+          restoredCount,
+        ]),
+      );
+      setVideos(lastRadarSearch.items);
+      setWarning(lastRadarSearch.warning ?? '');
+      setSearched(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [userEdited, hydratedFrom, lastRadarSearch]);
 
   const progressPulse = useSharedValue(0.25);
 
@@ -190,24 +283,25 @@ export default function OpportunityRadarScreen() {
   const analysis = useMemo(() => analyzeOpportunityVideos(videos), [videos]);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
-  const quickTopics = useMemo(() => {
-    const merged: string[] = [];
-    const seen = new Set<string>();
-    for (const item of [...searchHistory.slice(0, 4), ...QUICK_TOPICS]) {
-      const normalized = item.trim();
-      const key = normalized.toLowerCase();
-      if (!normalized || seen.has(key)) continue;
-      seen.add(key);
-      merged.push(normalized);
-    }
-    return merged.slice(0, 8);
-  }, [searchHistory]);
+  const currentScanSig = useMemo(
+    () => JSON.stringify([days, searchOrder, language, regionCode, sampleCount]),
+    [days, language, regionCode, sampleCount, searchOrder],
+  );
 
-  const activeFilterCount =
+  const scanFilterCount =
+    (days !== DEFAULT_RADAR_DAYS ? 1 : 0) +
+    (searchOrder !== DEFAULT_RADAR_ORDER ? 1 : 0) +
+    (language !== '' ? 1 : 0) +
+    (regionCode !== '' ? 1 : 0) +
+    (sampleCount !== DEFAULT_RADAR_COUNT ? 1 : 0);
+
+  const resultFilterCount =
     (bandFilter !== 'all' ? 1 : 0) +
     (lengthFilter !== 'all' ? 1 : 0) +
     (formatFilter !== 'all' ? 1 : 0) +
     (sortMode !== 'momentum' ? 1 : 0);
+
+  const activeFilterCount = scanFilterCount + resultFilterCount;
 
   const filteredCandidates = useMemo(() => {
     const filtered = analysis.candidates.filter((item) => {
@@ -231,8 +325,22 @@ export default function OpportunityRadarScreen() {
     });
   }, [analysis.candidates, bandFilter, formatFilter, lengthFilter, sortMode]);
 
-  const resetFilters = useCallback(() => {
+  const resetResultFilters = useCallback(() => {
     void Haptics.selectionAsync();
+    setBandFilter('all');
+    setLengthFilter('all');
+    setFormatFilter('all');
+    setSortMode('momentum');
+  }, []);
+
+  const resetAllFilters = useCallback(() => {
+    void Haptics.selectionAsync();
+    setUserEdited(true);
+    setDays(DEFAULT_RADAR_DAYS);
+    setSearchOrder(DEFAULT_RADAR_ORDER);
+    setLanguage('');
+    setRegionCode('');
+    setSampleCount(DEFAULT_RADAR_COUNT);
     setBandFilter('all');
     setLengthFilter('all');
     setFormatFilter('all');
@@ -254,12 +362,10 @@ export default function OpportunityRadarScreen() {
       controllerRef.current = controller;
       const requestId = ++sequenceRef.current;
       const keyRevision = useConnection.getState().revision;
+      setUserEdited(true);
       setLoading(true);
-      setVideos([]);
-      setScannedDays(null);
       setError('');
       setWarning('');
-      setSearched(true);
       try {
         const key = (await getKey()).trim();
         if (!mountedRef.current || requestId !== sequenceRef.current) return;
@@ -271,7 +377,14 @@ export default function OpportunityRadarScreen() {
         if (keyRevision !== useConnection.getState().revision) return;
         const result = await searchVideos(
           cleanQuery,
-          { ...defaultOptions, order: 'date', days, count: 50 },
+          {
+            ...defaultOptions,
+            order: searchOrder,
+            days,
+            count: sampleCount,
+            language,
+            regionCode,
+          },
           key,
           undefined,
           controller.signal,
@@ -293,14 +406,29 @@ export default function OpportunityRadarScreen() {
         ) {
           return;
         }
+        const nextWarning = result.partiallyEnriched ? (result.enrichmentWarning ?? '') : '';
+        const savedAt = Date.now();
         setVideos(result.items);
-        setScannedDays(days);
+        setSearched(true);
+        setScannedSig(currentScanSig);
         setBandFilter('all');
         setLengthFilter('all');
         setFormatFilter('all');
-        setWarning(result.partiallyEnriched ? (result.enrichmentWarning ?? '') : '');
+        setWarning(nextWarning);
+        setHydratedFrom(savedAt);
         markConnection('Connected');
         pushSearchHistory(cleanQuery);
+        setLastRadarSearch({
+          query: cleanQuery,
+          days,
+          order: searchOrder,
+          language,
+          regionCode,
+          count: sampleCount,
+          items: result.items.slice(0, 50),
+          warning: nextWarning || undefined,
+          savedAt,
+        });
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (requestError) {
         if (
@@ -320,7 +448,20 @@ export default function OpportunityRadarScreen() {
         }
       }
     },
-    [days, loading, markConnection, pushSearchHistory, query, recordQuotaUsage],
+    [
+      currentScanSig,
+      days,
+      language,
+      loading,
+      markConnection,
+      pushSearchHistory,
+      query,
+      recordQuotaUsage,
+      regionCode,
+      sampleCount,
+      searchOrder,
+      setLastRadarSearch,
+    ],
   );
 
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
@@ -432,12 +573,30 @@ export default function OpportunityRadarScreen() {
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
           <Search size={15} color={ink.quiet} strokeWidth={2} />
-          <Input aria-label="Opportunity topic" value={query} onChangeText={setQuery} editable={!loading} placeholder="Scan a space topic..." placeholderTextColor={ink.quiet} autoCapitalize="none" autoCorrect={false} returnKeyType="search" onSubmitEditing={() => void runSearch()} style={styles.queryInput} />
+          <Input
+            aria-label="Opportunity topic"
+            value={query}
+            onChangeText={(text) => {
+              setUserEdited(true);
+              setQuery(text);
+            }}
+            editable={!loading}
+            placeholder="Scan a topic..."
+            placeholderTextColor={ink.quiet}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            onSubmitEditing={() => void runSearch()}
+            style={styles.queryInput}
+          />
           {query.length > 0 && !loading && (
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Clear topic"
-              onPress={() => setQuery('')}
+              onPress={() => {
+                setUserEdited(true);
+                setQuery('');
+              }}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -463,7 +622,11 @@ export default function OpportunityRadarScreen() {
             color={showControls || activeFilterCount > 0 ? ink.accent : ink.secondary}
             strokeWidth={1.9}
           />
-          {activeFilterCount > 0 && <View style={styles.filterDot} />}
+          {activeFilterCount > 0 && (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+            </View>
+          )}
         </PressableFeedback>
 
         {loading ? (
@@ -510,91 +673,94 @@ export default function OpportunityRadarScreen() {
         <Animated.View style={[styles.progressBar, progressStyle]} />
       </View>
 
-      {/* Period Selector Row */}
-      <View style={styles.periodRow}>
-        {PERIOD_OPTIONS.map((value) => {
-          const active = days === value;
-          return (
-            <PressableFeedback
-              key={value}
-              isDisabled={loading}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active, disabled: loading }}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setDays(value);
-              }}
-              style={[
-                styles.periodChip,
-                active && styles.periodChipActive,
-                loading && styles.controlDisabled,
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[styles.periodText, active && styles.periodTextActive]}
-              >
-                Last {value} days
-              </Text>
-            </PressableFeedback>
-          );
-        })}
-      </View>
-      {videos.length > 0 && scannedDays !== null && scannedDays !== days ? (
-        <Text style={{ color: ink.quiet, fontSize: 11.5 }}>
-          Showing Last {scannedDays} days · tap Scan to refresh for Last {days} days.
+      {videos.length > 0 && scannedSig !== null && scannedSig !== currentScanSig ? (
+        <Text style={styles.staleHint}>
+          Scan filters updated · tap Scan to refresh results.
         </Text>
       ) : null}
 
-      {/* Quick Topics Horizontal Rail */}
-      <View style={styles.quickRow}>
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.quickScrollContent}
-        >
-          {quickTopics.map((topic) => {
-            const isCurrent = query.trim().toLowerCase() === topic.toLowerCase();
-            return (
-              <PressableFeedback
-                key={topic}
-                isDisabled={loading}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: loading }}
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  setQuery(topic);
-                  void runSearch(topic);
-                }}
-                style={[
-                  styles.quickChip,
-                  isCurrent && styles.quickChipActive,
-                  loading && styles.controlDisabled,
-                ]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[styles.quickText, isCurrent && styles.quickTextActive]}
-                >
-                  {topic}
-                </Text>
-              </PressableFeedback>
-            );
-          })}
-        </ScrollView>
-      </View>
-
-      {/* Expandable Signal Controls Drawer */}
+      {/* Expandable Filter & Sort Panel (inspired by YouTube Search) */}
       {showControls && (
-        <Animated.View entering={FadeInDown.duration(180)} exiting={FadeOutUp.duration(140)} style={styles.controlsDrawer}>
+        <Animated.View
+          entering={FadeInDown.duration(170)}
+          exiting={FadeOutUp.duration(130)}
+          style={styles.controlsDrawer}
+        >
           <View style={styles.drawerHeader}>
-            <Text style={styles.drawerTitle}>Filter & sort</Text>
+            <Text style={styles.drawerTitle}>Scan & result filters</Text>
             {activeFilterCount > 0 && (
-              <PressableFeedback accessibilityRole="button" onPress={resetFilters}>
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={resetAllFilters}
+                style={styles.resetBtn}
+              >
+                <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
                 <Text style={styles.resetText}>Reset</Text>
               </PressableFeedback>
             )}
           </View>
+
+          <View style={loading ? styles.controlDisabled : undefined} pointerEvents={loading ? 'none' : 'auto'}>
+            <View style={styles.scanFiltersStack}>
+              <Choices
+                label="Published"
+                choices={PERIOD_CHOICES}
+                value={days}
+                onChange={(val) => {
+                  void Haptics.selectionAsync();
+                  setUserEdited(true);
+                  setDays(val);
+                }}
+                scrollable
+              />
+              <Choices
+                label="Fetch order"
+                choices={FETCH_ORDER_CHOICES}
+                value={searchOrder}
+                onChange={(val) => {
+                  void Haptics.selectionAsync();
+                  setUserEdited(true);
+                  setSearchOrder(val);
+                }}
+                scrollable
+              />
+              <Choices
+                label="Language"
+                choices={LANGUAGE_CHOICES}
+                value={language}
+                onChange={(val) => {
+                  void Haptics.selectionAsync();
+                  setUserEdited(true);
+                  setLanguage(val);
+                }}
+                scrollable
+              />
+              <Choices
+                label="Region"
+                choices={REGION_CHOICES}
+                value={regionCode}
+                onChange={(val) => {
+                  void Haptics.selectionAsync();
+                  setUserEdited(true);
+                  setRegionCode(val);
+                }}
+                scrollable
+              />
+              <Choices
+                label="Results"
+                choices={COUNT_CHOICES}
+                value={sampleCount}
+                onChange={(val) => {
+                  void Haptics.selectionAsync();
+                  setUserEdited(true);
+                  setSampleCount(val);
+                }}
+                scrollable
+              />
+            </View>
+          </View>
+
+          <View style={styles.drawerDivider} />
 
           <View style={styles.controlGroup}>
             <Text style={styles.controlLabel}>Momentum band</Text>
@@ -661,7 +827,7 @@ export default function OpportunityRadarScreen() {
           </View>
 
           <View style={styles.controlGroup}>
-            <Text style={styles.controlLabel}>Sort by</Text>
+            <Text style={styles.controlLabel}>Sort results</Text>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
               {SORT_OPTIONS.map((opt) => {
                 const active = sortMode === opt.id;
@@ -754,13 +920,13 @@ export default function OpportunityRadarScreen() {
       )}
 
       {/* Active filter summary strip */}
-      {hasResults && activeFilterCount > 0 && (
+      {hasResults && resultFilterCount > 0 && (
         <View style={styles.activeStrip}>
           <Text numberOfLines={1} style={styles.activeStripText}>
             Showing {filteredCandidates.length} of {analysis.analyzedVideos}
             {formatFilter !== 'all' ? ` · ${formatTitleFormatLabel(formatFilter)}` : ''}
           </Text>
-          <PressableFeedback accessibilityRole="button" onPress={resetFilters}>
+          <PressableFeedback accessibilityRole="button" onPress={resetResultFilters}>
             <Text style={styles.resetText}>Clear</Text>
           </PressableFeedback>
         </View>
@@ -786,7 +952,7 @@ export default function OpportunityRadarScreen() {
               <View style={styles.emptyCard}>
                 <SlidersHorizontal size={24} color={ink.quiet} strokeWidth={1.7} />
                 <Text style={styles.emptyTitle}>No videos match these filters</Text>
-                <Action title="Reset filters" onPress={resetFilters} />
+                <Action title="Reset filters" onPress={resetResultFilters} />
               </View>
             ) : searched ? (
               <View style={styles.emptyCard}>
@@ -923,14 +1089,23 @@ const styles = StyleSheet.create({
     borderColor: ink.accentBorder,
     backgroundColor: ink.accentSoft,
   },
-  filterDot: {
+  filterBadge: {
     position: 'absolute',
-    top: 9,
-    right: 9,
-    width: 6,
-    height: 6,
-    borderRadius: 3,
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
     backgroundColor: ink.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBadgeText: {
+    color: ink.black,
+    fontSize: 10,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   scanBtn: {
     width: 44,
@@ -957,63 +1132,27 @@ const styles = StyleSheet.create({
     backgroundColor: ink.accent,
   },
 
-  periodRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-  },
-  periodChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ink.line,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    backgroundColor: ink.glass,
-  },
-  periodChipActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
-  },
-  periodText: {
-    color: ink.quiet,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  periodTextActive: {
-    color: ink.accent,
-    fontWeight: '700',
-  },
   controlDisabled: {
     opacity: 0.45,
   },
-
-  quickRow: {
-    marginHorizontal: -14,
+  staleHint: {
+    color: ink.quiet,
+    fontSize: 11.5,
   },
-  quickScrollContent: {
-    paddingHorizontal: 14,
-    gap: 7,
+  scanFiltersStack: {
+    gap: 10,
   },
-  quickChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: ink.glass,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  drawerDivider: {
+    height: 1,
+    backgroundColor: ink.line,
+    marginVertical: 2,
   },
-  quickChipActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
-  },
-  quickText: {
-    color: ink.secondary,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  quickTextActive: {
-    color: ink.accent,
-    fontWeight: '700',
+  resetBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 4,
   },
 
   controlsDrawer: {

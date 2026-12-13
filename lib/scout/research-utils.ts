@@ -2,6 +2,8 @@ import { decodeHTML } from 'entities';
 import { compareStories, DAY, httpUrl, isPublicHttpUrl, type Story } from './feed';
 import { URL } from './urls';
 import type { Options, Video } from './youtube';
+import type { AndroidPythonScoutResponse } from './python-scout';
+import type { ChannelDataset } from './vendor/tubescope/types';
 
 export const PRODUCTION_TAGS = [
   'Video Idea',
@@ -31,6 +33,35 @@ export type LastSearchSession = {
   options: Options;
   items: Video[];
   next?: string;
+  savedAt: number;
+};
+
+export type LastRadarSession = {
+  query: string;
+  days: number;
+  order?: 'date' | 'relevance' | 'viewCount';
+  language?: '' | 'en' | 'fa';
+  regionCode?: '' | 'US' | 'GB' | 'DE' | 'JP' | 'IR';
+  count?: number;
+  items: Video[];
+  warning?: string;
+  savedAt: number;
+};
+
+export type LastPythonScoutSession = {
+  topic: string;
+  since: 'any' | 'today' | 'week' | 'month' | 'year';
+  length: 'any' | 'short' | 'medium' | 'long';
+  sort: 'breakout' | 'momentum' | 'views' | 'engagement' | 'likes' | 'recent';
+  maxResults: number;
+  response: AndroidPythonScoutResponse;
+  savedAt: number;
+};
+
+export type LastChannelAnalysisSession = {
+  input: string;
+  channelId: string;
+  dataset: ChannelDataset;
   savedAt: number;
 };
 

@@ -3,10 +3,13 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ArrowLeft,
   ArrowRight,
+  ExternalLink,
   FileSpreadsheet,
   KeyRound,
+  RotateCcw,
   Search,
   Share2,
+  SlidersHorizontal,
   Smartphone,
   Sparkles,
   X,
@@ -19,19 +22,20 @@ import {
   I18nManager,
   KeyboardAvoidingView,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   View,
 } from 'react-native';
+import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
-import { Action, ErrorText } from '@/components/scout/DeskUI';
+import { Action, Choices, ErrorText } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
+  openAndroidPythonWorkbook,
   runAndroidPythonScout,
   shareAndroidPythonWorkbook,
   type AndroidPythonScoutResponse,
@@ -45,34 +49,43 @@ import {
 import { ink } from '@/lib/scout/theme';
 import type { Video } from '@/lib/scout/youtube';
 
-type SinceOption = 'week' | 'month' | 'quarter';
-type LengthOption = 'any' | 'short' | 'long';
-type SortOption = 'breakout' | 'views' | 'recent';
+type SinceOption = 'any' | 'today' | 'week' | 'month' | 'year';
+type LengthOption = 'any' | 'short' | 'medium' | 'long';
+type SortOption = 'breakout' | 'momentum' | 'views' | 'engagement' | 'likes' | 'recent';
 
-const QUICK_TOPICS = [
-  'James Webb Space Telescope',
-  'SpaceX Starship',
-  'Black holes',
-  'Mars exploration',
-  'NASA Artemis',
-] as const;
+const DEFAULT_SINCE: SinceOption = 'week';
+const DEFAULT_LENGTH: LengthOption = 'any';
+const DEFAULT_SORT: SortOption = 'breakout';
+const DEFAULT_MAX_RESULTS = 50;
 
-const SINCE_OPTIONS: ReadonlyArray<{ id: SinceOption; label: string }> = [
-  { id: 'week', label: '7 days' },
-  { id: 'month', label: '30 days' },
-  { id: 'quarter', label: '90 days' },
+const SINCE_CHOICES: Array<{ label: string; value: SinceOption }> = [
+  { label: 'Any time', value: 'any' },
+  { label: '24h', value: 'today' },
+  { label: '7 days', value: 'week' },
+  { label: '30 days', value: 'month' },
+  { label: '1 year', value: 'year' },
 ];
 
-const LENGTH_OPTIONS: ReadonlyArray<{ id: LengthOption; label: string }> = [
-  { id: 'any', label: 'Any length' },
-  { id: 'long', label: 'Long-form' },
-  { id: 'short', label: 'Shorts' },
+const LENGTH_CHOICES: Array<{ label: string; value: LengthOption }> = [
+  { label: 'Any', value: 'any' },
+  { label: 'Short (<4m)', value: 'short' },
+  { label: 'Medium (4–20m)', value: 'medium' },
+  { label: 'Long (>20m)', value: 'long' },
 ];
 
-const SORT_OPTIONS: ReadonlyArray<{ id: SortOption; label: string }> = [
-  { id: 'breakout', label: 'Breakout' },
-  { id: 'views', label: 'Views' },
-  { id: 'recent', label: 'Recent' },
+const SORT_CHOICES: Array<{ label: string; value: SortOption }> = [
+  { label: 'Breakout', value: 'breakout' },
+  { label: 'Momentum', value: 'momentum' },
+  { label: 'Views', value: 'views' },
+  { label: 'Engagement', value: 'engagement' },
+  { label: 'Likes', value: 'likes' },
+  { label: 'Recent', value: 'recent' },
+];
+
+const COUNT_CHOICES: Array<{ label: string; value: number }> = [
+  { label: '15', value: 15 },
+  { label: '25', value: 25 },
+  { label: '50', value: 50 },
 ];
 
 function stringField(row: Record<string, unknown>, key: string): string {
@@ -115,25 +128,70 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
 
 export default function PythonScoutScreen() {
   const router = useRouter();
-  const [topic, setTopic] = useState('');
-  const [since, setSince] = useState<SinceOption>('week');
-  const [length, setLength] = useState<LengthOption>('any');
-  const [sort, setSort] = useState<SortOption>('breakout');
-  const [loading, setLoading] = useState(false);
-  const [sharing, setSharing] = useState(false);
-  const [error, setError] = useState('');
-  const [result, setResult] = useState<AndroidPythonScoutResponse | null>(null);
-  const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
-  const [apiKeyReady, setApiKeyReady] = useState<boolean | null>(null);
-
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
+  const lastPythonScout = useResearch((s) => s.lastPythonScout);
+  const setLastPythonScout = useResearch((s) => s.setLastPythonScout);
+
+  const [topic, setTopic] = useState(() => lastPythonScout?.topic ?? '');
+  const [since, setSince] = useState<SinceOption>(() => lastPythonScout?.since ?? DEFAULT_SINCE);
+  const [length, setLength] = useState<LengthOption>(
+    () => lastPythonScout?.length ?? DEFAULT_LENGTH,
+  );
+  const [sort, setSort] = useState<SortOption>(() => lastPythonScout?.sort ?? DEFAULT_SORT);
+  const [maxResults, setMaxResults] = useState<number>(
+    () => lastPythonScout?.maxResults ?? DEFAULT_MAX_RESULTS,
+  );
+  const [showFilters, setShowFilters] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [opening, setOpening] = useState(false);
+  const [sharing, setSharing] = useState(false);
+  const [error, setError] = useState('');
+  const [result, setResult] = useState<AndroidPythonScoutResponse | null>(
+    () => lastPythonScout?.response ?? null,
+  );
+  const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
+  const [apiKeyReady, setApiKeyReady] = useState<boolean | null>(null);
+  const [hydratedFrom, setHydratedFrom] = useState<number | null>(
+    () => lastPythonScout?.savedAt ?? null,
+  );
+  const [userEdited, setUserEdited] = useState(false);
 
   const mountedRef = useRef(true);
   const scanTokenRef = useRef(0);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
   const isAndroid = Platform.OS === 'android';
+
+  useEffect(() => {
+    if (userEdited || hydratedFrom !== null || !lastPythonScout) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      setHydratedFrom(lastPythonScout.savedAt);
+      setTopic(lastPythonScout.topic);
+      setSince(lastPythonScout.since);
+      setLength(lastPythonScout.length);
+      setSort(lastPythonScout.sort);
+      setMaxResults(lastPythonScout.maxResults);
+      setResult(lastPythonScout.response);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [userEdited, hydratedFrom, lastPythonScout]);
+
+  const activeFilterCount =
+    (since !== DEFAULT_SINCE ? 1 : 0) +
+    (length !== DEFAULT_LENGTH ? 1 : 0) +
+    (sort !== DEFAULT_SORT ? 1 : 0) +
+    (maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0);
+
+  const handleResetFilters = useCallback(() => {
+    void Haptics.selectionAsync();
+    setUserEdited(true);
+    setSince(DEFAULT_SINCE);
+    setLength(DEFAULT_LENGTH);
+    setSort(DEFAULT_SORT);
+    setMaxResults(DEFAULT_MAX_RESULTS);
+  }, []);
 
   const checkApiKey = useCallback(async () => {
     const key = await getKey();
@@ -200,7 +258,7 @@ export default function PythonScoutScreen() {
 
       try {
         const response = await runAndroidPythonScout(target, key, {
-          maxResults: 50,
+          maxResults,
           since,
           length,
           sort,
@@ -218,11 +276,22 @@ export default function PythonScoutScreen() {
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           return;
         }
-        setResult(response);
         if (!response.ok) {
           setError(response.error ?? 'Python Scout could not complete this scan.');
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         } else {
+          const savedAt = Date.now();
+          setResult(response);
+          setHydratedFrom(savedAt);
+          setLastPythonScout({
+            topic: target,
+            since,
+            length,
+            sort,
+            maxResults,
+            response,
+            savedAt,
+          });
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       } catch (err) {
@@ -235,12 +304,29 @@ export default function PythonScoutScreen() {
         }
       }
     },
-    [isAndroid, length, recordQuotaUsage, since, sort, topic],
+    [isAndroid, length, maxResults, recordQuotaUsage, setLastPythonScout, since, sort, topic],
   );
+
+  const handleOpenWorkbook = useCallback(async () => {
+    const fileName = result?.workbookFileName;
+    if (!fileName || opening || sharing) return;
+    setOpening(true);
+    setError('');
+    try {
+      await openAndroidPythonWorkbook(fileName);
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setError(err instanceof Error ? err.message : 'Could not open the Excel workbook.');
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+    } finally {
+      if (mountedRef.current) setOpening(false);
+    }
+  }, [opening, result?.workbookFileName, sharing]);
 
   const handleShareWorkbook = useCallback(async () => {
     const fileName = result?.workbookFileName;
-    if (!fileName) return;
+    if (!fileName || sharing || opening) return;
     setSharing(true);
     setError('');
     try {
@@ -253,7 +339,7 @@ export default function PythonScoutScreen() {
     } finally {
       if (mountedRef.current) setSharing(false);
     }
-  }, [result?.workbookFileName]);
+  }, [opening, result?.workbookFileName, sharing]);
 
   const videos = useMemo(() => {
     if (!result) return [];
@@ -352,14 +438,17 @@ export default function PythonScoutScreen() {
         </View>
       )}
 
-      {/* Search Capsule */}
+      {/* Search Capsule + Filters + Scan */}
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
           <Search size={15} color={ink.quiet} strokeWidth={2} />
           <Input
             aria-label="YouTube research topic"
             value={topic}
-            onChangeText={setTopic}
+            onChangeText={(text) => {
+              setUserEdited(true);
+              setTopic(text);
+            }}
             editable={!loading}
             placeholder="Scan a research topic..."
             placeholderTextColor={ink.quiet}
@@ -373,13 +462,41 @@ export default function PythonScoutScreen() {
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Clear topic"
-              onPress={() => setTopic('')}
+              onPress={() => {
+                setUserEdited(true);
+                setTopic('');
+              }}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
             </PressableFeedback>
           )}
         </View>
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Toggle Python Scout filters"
+          accessibilityState={{ expanded: showFilters }}
+          onPress={() => {
+            void Haptics.selectionAsync();
+            setShowFilters((prev) => !prev);
+          }}
+          style={[
+            styles.filterBtn,
+            (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
+          ]}
+        >
+          <SlidersHorizontal
+            size={16}
+            color={showFilters || activeFilterCount > 0 ? ink.live : ink.secondary}
+            strokeWidth={1.9}
+          />
+          {activeFilterCount > 0 && (
+            <View style={styles.filterBadge}>
+              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+            </View>
+          )}
+        </PressableFeedback>
 
         <PressableFeedback
           isDisabled={!topic.trim() || loading || !isAndroid}
@@ -400,143 +517,83 @@ export default function PythonScoutScreen() {
         </PressableFeedback>
       </View>
 
-      {/* Quick Topics */}
-      <ScrollView
-        horizontal
-        showsHorizontalScrollIndicator={false}
-        contentContainerStyle={styles.quickRow}
-      >
-        {QUICK_TOPICS.map((item) => {
-          const active = topic.trim().toLowerCase() === item.toLowerCase();
-          return (
-            <PressableFeedback
-              key={item}
-              isDisabled={loading}
-              accessibilityRole="button"
-              accessibilityState={{ selected: active, disabled: loading }}
-              onPress={() => {
-                void Haptics.selectionAsync();
-                setTopic(item);
-                if (isAndroid) void handleRun(item);
-              }}
-              style={[
-                styles.quickChip,
-                active && styles.quickChipActive,
-                loading && styles.controlDisabled,
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[styles.quickChipText, active && styles.quickChipTextActive]}
+      {/* Compact active settings summary when filter panel is collapsed */}
+      {!showFilters && (
+        <Text numberOfLines={1} style={styles.filterSummaryText}>
+          {SINCE_CHOICES.find((c) => c.value === since)?.label ?? since} ·{' '}
+          {LENGTH_CHOICES.find((c) => c.value === length)?.label ?? length} ·{' '}
+          {SORT_CHOICES.find((c) => c.value === sort)?.label ?? sort} · {maxResults} max
+        </Text>
+      )}
+
+      {/* Collapsible Filter Panel (inspired by YouTube Search) */}
+      {showFilters && (
+        <Animated.View
+          entering={FadeInDown.duration(170)}
+          exiting={FadeOutUp.duration(130)}
+          style={[styles.controlsCard, loading && styles.controlDisabled]}
+          pointerEvents={loading ? 'none' : 'auto'}
+        >
+          <View style={styles.drawerHeader}>
+            <Text style={styles.drawerTitle}>Scan filters</Text>
+            {activeFilterCount > 0 && (
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={handleResetFilters}
+                style={styles.resetBtn}
               >
-                {item}
-              </Text>
-            </PressableFeedback>
-          );
-        })}
-      </ScrollView>
-
-      {/* Interactive Scan Parameters */}
-      <View style={styles.controlsCard}>
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Window</Text>
-          <View style={styles.chipRow}>
-            {SINCE_OPTIONS.map((opt) => {
-              const active = since === opt.id;
-              return (
-                <PressableFeedback
-                  key={opt.id}
-                  isDisabled={loading}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active, disabled: loading }}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setSince(opt.id);
-                  }}
-                  style={[
-                    styles.paramChip,
-                    active && styles.paramChipActive,
-                    loading && styles.controlDisabled,
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.paramChipText, active && styles.paramChipTextActive]}
-                  >
-                    {opt.label}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
+                <RotateCcw size={12} color={ink.live} strokeWidth={2} />
+                <Text style={styles.resetText}>Reset</Text>
+              </PressableFeedback>
+            )}
           </View>
-        </View>
 
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Length</Text>
-          <View style={styles.chipRow}>
-            {LENGTH_OPTIONS.map((opt) => {
-              const active = length === opt.id;
-              return (
-                <PressableFeedback
-                  key={opt.id}
-                  isDisabled={loading}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active, disabled: loading }}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setLength(opt.id);
-                  }}
-                  style={[
-                    styles.paramChip,
-                    active && styles.paramChipActive,
-                    loading && styles.controlDisabled,
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.paramChipText, active && styles.paramChipTextActive]}
-                  >
-                    {opt.label}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.controlGroup}>
-          <Text style={styles.controlLabel}>Ranking</Text>
-          <View style={styles.chipRow}>
-            {SORT_OPTIONS.map((opt) => {
-              const active = sort === opt.id;
-              return (
-                <PressableFeedback
-                  key={opt.id}
-                  isDisabled={loading}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: active, disabled: loading }}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    setSort(opt.id);
-                  }}
-                  style={[
-                    styles.paramChip,
-                    active && styles.paramChipActive,
-                    loading && styles.controlDisabled,
-                  ]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[styles.paramChipText, active && styles.paramChipTextActive]}
-                  >
-                    {opt.label}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-        </View>
-      </View>
+          <Choices
+            label="Published"
+            choices={SINCE_CHOICES}
+            value={since}
+            onChange={(val) => {
+              void Haptics.selectionAsync();
+              setUserEdited(true);
+              setSince(val);
+            }}
+            scrollable
+          />
+          <Choices
+            label="Length"
+            choices={LENGTH_CHOICES}
+            value={length}
+            onChange={(val) => {
+              void Haptics.selectionAsync();
+              setUserEdited(true);
+              setLength(val);
+            }}
+            scrollable
+          />
+          <Choices
+            label="Ranking"
+            choices={SORT_CHOICES}
+            value={sort}
+            onChange={(val) => {
+              void Haptics.selectionAsync();
+              setUserEdited(true);
+              setSort(val);
+            }}
+            scrollable
+          />
+          <Choices
+            label="Results"
+            choices={COUNT_CHOICES}
+            value={maxResults}
+            onChange={(val) => {
+              void Haptics.selectionAsync();
+              setUserEdited(true);
+              setMaxResults(val);
+            }}
+            scrollable
+          />
+        </Animated.View>
+      )}
 
       {!!error && <ErrorText>{error}</ErrorText>}
 
@@ -575,18 +632,32 @@ export default function PythonScoutScreen() {
           </View>
 
           {result.workbookFileName && (
-            <Action
-              title={sharing ? 'Opening share sheet...' : 'Share Excel workbook (.xlsx)'}
-              primary
-              busy={sharing}
-              onPress={() => void handleShareWorkbook()}
-              icon={<Share2 size={14} color={ink.black} strokeWidth={2} />}
-            />
+            <View style={styles.workbookActions}>
+              <View style={styles.workbookActionCell}>
+                <Action
+                  title={opening ? 'Opening...' : 'Open Excel'}
+                  primary
+                  busy={opening}
+                  disabled={sharing}
+                  onPress={() => void handleOpenWorkbook()}
+                  icon={<ExternalLink size={14} color={ink.black} strokeWidth={2} />}
+                />
+              </View>
+              <View style={styles.workbookActionCell}>
+                <Action
+                  title={sharing ? 'Sharing...' : 'Share .xlsx'}
+                  busy={sharing}
+                  disabled={opening}
+                  onPress={() => void handleShareWorkbook()}
+                  icon={<Share2 size={14} color={ink.text} strokeWidth={2} />}
+                />
+              </View>
+            </View>
           )}
 
           {videos.length === 0 && (
             <Text style={styles.emptyResultText}>
-              No public videos matched this filter window. Try expanding to 30 or 90 days.
+              No public videos matched this filter window. Try expanding to 30 days or 1 year.
             </Text>
           )}
         </View>
@@ -599,7 +670,7 @@ export default function PythonScoutScreen() {
           <Text style={styles.emptyTitle}>Excel research report</Text>
           <Text style={styles.emptyBody}>
             Scans up to 50 videos, ranks breakout signals, and builds a 3-sheet .xlsx workbook
-            ready to share.
+            ready to open or share.
           </Text>
         </View>
       )}
@@ -755,6 +826,44 @@ const styles = StyleSheet.create({
   clearBtn: {
     padding: 6,
   },
+  filterBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBtnActive: {
+    backgroundColor: ink.liveSoft,
+    borderColor: ink.liveBorder,
+  },
+  filterBadge: {
+    position: 'absolute',
+    top: -4,
+    right: -4,
+    minWidth: 17,
+    height: 17,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: ink.live,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  filterBadgeText: {
+    color: ink.black,
+    fontSize: 10,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  filterSummaryText: {
+    color: ink.quiet,
+    fontSize: 12,
+    fontWeight: '600',
+    marginTop: -4,
+  },
   scanBtn: {
     width: 46,
     height: 46,
@@ -766,74 +875,45 @@ const styles = StyleSheet.create({
   scanBtnDisabled: {
     opacity: 0.4,
   },
-  quickRow: {
-    gap: 8,
-    paddingVertical: 2,
-  },
-  quickChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: ink.panel,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  quickChipActive: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
-  },
-  quickChipText: {
-    color: ink.secondary,
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  quickChipTextActive: {
-    color: ink.live,
-  },
   controlsCard: {
     padding: 14,
     borderRadius: 18,
     backgroundColor: ink.panel,
     borderWidth: 1,
-    borderColor: ink.line,
-    gap: 12,
+    borderColor: ink.lineStrong,
+    gap: 10,
   },
-  controlGroup: {
-    gap: 7,
+  drawerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
   },
-  controlLabel: {
-    color: ink.quiet,
-    fontSize: 11.5,
+  drawerTitle: {
+    color: ink.text,
+    fontSize: 13,
     fontWeight: '700',
   },
-  chipRow: {
+  resetBtn: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 4,
   },
-  paramChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 999,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  paramChipActive: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
-  },
-  paramChipText: {
-    color: ink.secondary,
-    fontSize: 12.5,
-    fontWeight: '600',
-  },
-  paramChipTextActive: {
+  resetText: {
     color: ink.live,
+    fontSize: 12,
     fontWeight: '700',
   },
   controlDisabled: {
     opacity: 0.5,
+  },
+  workbookActions: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  workbookActionCell: {
+    flex: 1,
   },
   warningCard: {
     padding: 12,

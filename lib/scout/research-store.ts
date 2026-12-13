@@ -13,6 +13,7 @@ import { storagePool } from './scheduler';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
+import type { ChannelDataset } from './vendor/tubescope/types';
 import {
   DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
@@ -22,6 +23,9 @@ import {
   todayKey,
   type GlossaryEntry,
   type ItemAnnotation,
+  type LastChannelAnalysisSession,
+  type LastPythonScoutSession,
+  type LastRadarSession,
   type LastSearchSession,
   type QuotaBuckets,
   type ResearchProject,
@@ -54,6 +58,9 @@ export {
   type DailyBriefing,
   type GlossaryEntry,
   type ItemAnnotation,
+  type LastChannelAnalysisSession,
+  type LastPythonScoutSession,
+  type LastRadarSession,
   type LastSearchSession,
   type ProductionTag,
   quotaUsageToday,
@@ -156,6 +163,63 @@ const quotaSchema = z.object({
   buckets: quotaBucketsSchema.optional(),
 });
 
+const lastRadarSessionSchema = z.object({
+  query: z.string(),
+  days: z.number(),
+  order: z.enum(['date', 'relevance', 'viewCount']).optional(),
+  language: z.enum(['', 'en', 'fa']).optional(),
+  regionCode: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
+  count: z.number().optional(),
+  items: z.array(videoSchema),
+  warning: z.string().optional(),
+  savedAt: z.number(),
+});
+
+const lastPythonScoutSessionSchema = z.object({
+  topic: z.string(),
+  since: z.enum(['any', 'today', 'week', 'month', 'year']),
+  length: z.enum(['any', 'short', 'medium', 'long']),
+  sort: z.enum(['breakout', 'momentum', 'views', 'engagement', 'likes', 'recent']),
+  maxResults: z.number().int().min(1).max(50),
+  response: z.object({
+    ok: z.boolean(),
+    topic: z.string(),
+    rows: z.array(z.record(z.string(), z.unknown())),
+    workbookFileName: z.string().nullable(),
+    quota: z.object({
+      searchCalls: z.number().int().nonnegative(),
+      generalUnits: z.number().int().nonnegative(),
+    }),
+    warnings: z.array(z.string()),
+    error: z.string().nullable(),
+  }),
+  savedAt: z.number(),
+});
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+const channelDatasetSchema = z.custom<ChannelDataset>((val) => {
+  if (!isRecord(val)) return false;
+  const channel = val.channel;
+  return (
+    isRecord(channel) &&
+    typeof channel.id === 'string' &&
+    typeof channel.title === 'string' &&
+    Array.isArray(val.videos) &&
+    isRecord(val.summary) &&
+    typeof val.generatedAt === 'string'
+  );
+});
+
+const lastChannelAnalysisSessionSchema = z.object({
+  input: z.string(),
+  channelId: z.string(),
+  dataset: channelDatasetSchema,
+  savedAt: z.number(),
+});
+
 const persistedSchema = z.object({
   disabledSources: z
     .object({
@@ -190,6 +254,9 @@ const persistedSchema = z.object({
     })
     .nullable()
     .default(null),
+  lastRadarSearch: lastRadarSessionSchema.optional().nullable().default(null),
+  lastPythonScout: lastPythonScoutSessionSchema.optional().nullable().default(null),
+  lastChannelAnalysis: lastChannelAnalysisSessionSchema.optional().nullable().default(null),
   savedVideos: z.array(videoSchema).default([]),
   annotations: z.record(z.string(), annotationSchema).default({}),
   projects: z.array(projectSchema).default([]),
@@ -211,6 +278,9 @@ const emptyPersisted: Persisted = {
   searchHistory: [],
   savedSearches: [],
   lastSearch: null,
+  lastRadarSearch: null,
+  lastPythonScout: null,
+  lastChannelAnalysis: null,
   savedVideos: [],
   annotations: {},
   projects: [],
@@ -243,6 +313,9 @@ type ResearchStore = Persisted & {
   saveSearch: (query: string, options: Options) => void;
   removeSavedSearch: (id: string) => void;
   setLastSearch: (session: LastSearchSession | null) => void;
+  setLastRadarSearch: (session: LastRadarSession | null) => void;
+  setLastPythonScout: (session: LastPythonScoutSession | null) => void;
+  setLastChannelAnalysis: (session: LastChannelAnalysisSession | null) => void;
   toggleSavedVideo: (video: Video) => void;
   setAnnotation: (key: string, patch: ItemAnnotation) => void;
   createProject: (name: string, description?: string) => ResearchProject;
@@ -289,6 +362,9 @@ export type PreReadyMutation =
   | { section: 'search'; op: 'saveSearch'; query: string; options: Options }
   | { section: 'search'; op: 'removeSavedSearch'; id: string }
   | { section: 'search'; op: 'setLastSearch'; session: LastSearchSession | null }
+  | { section: 'search'; op: 'setLastRadarSearch'; session: LastRadarSession | null }
+  | { section: 'search'; op: 'setLastPythonScout'; session: LastPythonScoutSession | null }
+  | { section: 'search'; op: 'setLastChannelAnalysis'; session: LastChannelAnalysisSession | null }
   | { section: 'saved_videos'; op: 'setSavedVideo'; video: Video; saved: boolean }
   | { section: 'annotations'; op: 'setAnnotation'; key: string; patch: Partial<ItemAnnotation> }
   | { section: 'annotations'; op: 'setStoryQuote'; storyId: string; quote: string; included: boolean }
@@ -362,6 +438,9 @@ const searchSectionSchema = z.object({
   searchHistory: persistedSchema.shape.searchHistory,
   savedSearches: persistedSchema.shape.savedSearches,
   lastSearch: persistedSchema.shape.lastSearch,
+  lastRadarSearch: persistedSchema.shape.lastRadarSearch,
+  lastPythonScout: persistedSchema.shape.lastPythonScout,
+  lastChannelAnalysis: persistedSchema.shape.lastChannelAnalysis,
 });
 
 const settingsSectionSchema = z.object({
@@ -429,6 +508,9 @@ export function hydrateResearchSections(
       next.searchHistory = parsed.data.searchHistory;
       next.savedSearches = parsed.data.savedSearches;
       next.lastSearch = parsed.data.lastSearch;
+      next.lastRadarSearch = parsed.data.lastRadarSearch ?? null;
+      next.lastPythonScout = parsed.data.lastPythonScout ?? null;
+      next.lastChannelAnalysis = parsed.data.lastChannelAnalysis ?? null;
     } else {
       markCorrupt('search', sections.search);
     }
@@ -500,6 +582,9 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
         searchHistory: state.searchHistory,
         savedSearches: state.savedSearches,
         lastSearch: state.lastSearch,
+        lastRadarSearch: state.lastRadarSearch,
+        lastPythonScout: state.lastPythonScout,
+        lastChannelAnalysis: state.lastChannelAnalysis,
       });
     case 'saved_videos':
       return JSON.stringify(state.savedVideos);
@@ -641,6 +726,18 @@ export function replayPreReadyMutations(
       }
       case 'setLastSearch': {
         state = { ...state, lastSearch: m.session };
+        break;
+      }
+      case 'setLastRadarSearch': {
+        state = { ...state, lastRadarSearch: m.session };
+        break;
+      }
+      case 'setLastPythonScout': {
+        state = { ...state, lastPythonScout: m.session };
+        break;
+      }
+      case 'setLastChannelAnalysis': {
+        state = { ...state, lastChannelAnalysis: m.session };
         break;
       }
       case 'setSavedVideo': {
@@ -1199,6 +1296,28 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   setLastSearch(session) {
     recordPreReadyMutation(get().ready, { section: 'search', op: 'setLastSearch', session });
     set({ lastSearch: session });
+    persist(get(), 'search');
+  },
+
+  setLastRadarSearch(session) {
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'setLastRadarSearch', session });
+    set({ lastRadarSearch: session });
+    persist(get(), 'search');
+  },
+
+  setLastPythonScout(session) {
+    recordPreReadyMutation(get().ready, { section: 'search', op: 'setLastPythonScout', session });
+    set({ lastPythonScout: session });
+    persist(get(), 'search');
+  },
+
+  setLastChannelAnalysis(session) {
+    recordPreReadyMutation(get().ready, {
+      section: 'search',
+      op: 'setLastChannelAnalysis',
+      session,
+    });
+    set({ lastChannelAnalysis: session });
     persist(get(), 'search');
   },
 

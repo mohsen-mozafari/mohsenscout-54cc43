@@ -1,5 +1,6 @@
 package me.bilt.scout.python
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import androidx.core.content.FileProvider
@@ -118,6 +119,42 @@ class ScoutPythonModule : Module() {
             )
           }
         }
+      }
+    }
+
+    AsyncFunction("openWorkbook") { fileName: String, promise: Promise ->
+      try {
+        val context = applicationContext()
+        val reportDirectory = File(context.filesDir, "scout-reports").canonicalFile
+        val reportFile = File(reportDirectory, fileName).canonicalFile
+        if (reportFile.parentFile != reportDirectory || !reportFile.isFile) {
+          throw IllegalArgumentException("The requested Excel workbook does not exist.")
+        }
+        val uri = FileProvider.getUriForFile(
+          context,
+          context.packageName + ".scout-python.files",
+          reportFile,
+        )
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+          setDataAndType(uri, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+          clipData = ClipData.newUri(context.contentResolver, reportFile.name, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(viewIntent)
+        promise.resolve(true)
+      } catch (error: ActivityNotFoundException) {
+        promise.reject(
+          "PYTHON_SCOUT_NO_VIEWER",
+          "No spreadsheet app is installed to open .xlsx files. Install Excel or Google Sheets, or use Share.",
+          error,
+        )
+      } catch (error: Exception) {
+        promise.reject(
+          "PYTHON_SCOUT_OPEN_FAILED",
+          error.localizedMessage ?: "Could not open the Excel workbook.",
+          error,
+        )
       }
     }
 
