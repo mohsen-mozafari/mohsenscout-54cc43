@@ -67,3 +67,21 @@ void test('Opportunity Radar is the centre tab and reuses the established video 
   assert.ok(tabBarText.includes("name === 'opportunity-radar'"));
   assert.ok(screenText.includes('VideoCard') && screenText.includes('VideoPlayerModal') && screenText.includes('searchVideos'));
 });
+
+void test('Opportunity Radar locks search-defining controls while a scan is in flight', async () => {
+  const screenText = await readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8');
+
+  const inputStart = screenText.indexOf('<Input aria-label="Opportunity topic"');
+  const inputEnd = screenText.indexOf('style={styles.queryInput}', inputStart);
+  assert.ok(inputStart >= 0 && inputEnd > inputStart, 'topic input should exist');
+  assert.match(screenText.slice(inputStart, inputEnd), /editable={!loading}/);
+
+  const periodStart = screenText.indexOf('<View style={styles.periodRow}>');
+  const quickStart = screenText.indexOf('<View style={styles.quickRow}>', periodStart);
+  assert.ok(periodStart >= 0 && quickStart > periodStart, 'period controls should exist');
+  assert.match(screenText.slice(periodStart, quickStart), /isDisabled={loading}/);
+
+  const quickEnd = screenText.indexOf('{!!error', quickStart);
+  assert.ok(quickStart >= 0 && quickEnd > quickStart, 'quick topic controls should exist');
+  assert.match(screenText.slice(quickStart, quickEnd), /isDisabled={loading}/);
+});
