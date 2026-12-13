@@ -1,0 +1,673 @@
+import * as Clipboard from 'expo-clipboard';
+import { Image } from 'expo-image';
+import { PressableFeedback } from 'heroui-native';
+import {
+  ArrowUpRight,
+  Bookmark,
+  Check,
+  FileText,
+  FolderPlus,
+  Image as ImageIcon,
+  Languages,
+  Play,
+  RotateCw,
+  TrendingUp,
+} from 'lucide-react-native';
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { I18nManager, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Action, ErrorBanner, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
+import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
+import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
+import { recordDiagnostic } from '@/lib/scout/crash-log';
+import { formatCount } from '@/lib/scout/format-count';
+import {
+  clearImageFailures,
+  evictResolvedPhoto,
+  getResolvedPhoto,
+  imageProxyFallback,
+  isImageRecentlyFailed,
+  recordImageFailure,
+  recordImageLoaded,
+  recordImageRetry,
+  rememberResolvedPhoto,
+  validateLoadedPhoto,
+} from '@/lib/scout/photo-quality';
+import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
+import { suppressTabSwipe } from '@/lib/scout/scheduler';
+import { faFont, ink } from '@/lib/scout/theme';
+import { translateVideo, type TranslatedVideo } from '@/lib/scout/translation';
+import type { Video } from '@/lib/scout/youtube';
+import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
+
+const displayFa = (text: string) =>
+  Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
+
+const EMPTY_NOTES: never[] = [];
+const THUMB_ATTEMPT_TIMEOUT_MS = 9_000;
+const THUMB_RETRY_TIMEOUT_MS = 11_000;
+const THUMB_OVERALL_DEADLINE_MS = 24_000;
+const THUMB_RETRY_DEADLINE_MS = 30_000;
+
+export const VideoCard = memo(function VideoCard({
+  video,
+  saved,
+  onPlay,
+  onToggleSave,
+}: {
+  video: Video;
+  saved: boolean;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}) {
+  return (
+    <VideoCardInner
+      key={video.id}
+      video={video}
+      saved={saved}
+      onPlay={onPlay}
+      onToggleSave={onToggleSave}
+    />
+  );
+});
+
+function VideoCardInner({
+  video,
+  saved,
+  onPlay,
+  onToggleSave,
+}: {
+  video: Video;
+  saved: boolean;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}) {
+  const [linkError, setLinkError] = useState('');
+  const [bilingual, setBilingual] = useState(false);
+  const [translating, setTranslating] = useState(false);
+  const [translation, setTranslation] = useState<TranslatedVideo | undefined>(undefined);
+  const [translateError, setTranslateError] = useState('');
+  const thumbCacheKey = `yt:${video.id}`;
+  const initialCachedThumb = useMemo(() => getResolvedPhoto(thumbCacheKey), [thumbCacheKey]);
+  const [thumbOpen, setThumbOpen] = useState(false);
+  const [pinnedThumbUri, setPinnedThumbUri] = useState<string | undefined>(
+    () => initialCachedThumb?.uri,
+  );
+  const [thumbIndex, setThumbIndex] = useState(0);
+  const [thumbAttempt, setThumbAttempt] = useState(0);
+  const [thumbLoaded, setThumbLoaded] = useState(() => Boolean(initialCachedThumb));
+  const [thumbDeadlineHit, setThumbDeadlineHit] = useState(false);
+  const [projectOpen, setProjectOpen] = useState(false);
+  const [copiedBrief, setCopiedBrief] = useState(false);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSaveTapRef = useRef(0);
+
+  const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
+  const velocity = useMemo(() => computeViewVelocity(video), [video]);
+  const thumbGallery = useMemo(() => {
+    const urls = youtubeThumbnails(video.id).map((t) => t.uri);
+    if (video.image && !urls.includes(video.image)) urls.push(video.image);
+    return urls;
+  }, [video.id, video.image]);
+  const cardThumbCandidates = useMemo(() => {
+    const list: string[] = [];
+    if (video.image) list.push(video.image);
+    // Prefer guaranteed-to-exist fast YouTube resolutions (hqdefault, mqdefault) before
+    // optional higher resolutions (sddefault, maxresdefault) so fallbacks succeed on the first hop.
+    const orderedGallery = [
+      ...thumbGallery.filter((u) => u.includes('/hqdefault.')),
+      ...thumbGallery.filter((u) => u.includes('/mqdefault.')),
+      ...thumbGallery.filter((u) => u.includes('/sddefault.')),
+      ...thumbGallery.filter((u) => u.includes('/maxresdefault.')),
+      ...thumbGallery,
+    ];
+    for (const u of orderedGallery) {
+      if (!list.includes(u)) list.push(u);
+    }
+    const primary = list[0];
+    if (primary) {
+      const proxied = imageProxyFallback(primary, 800, thumbAttempt);
+      if (proxied && !list.includes(proxied)) list.push(proxied);
+    }
+    if (thumbAttempt === 0) {
+      const healthy = list.filter((u) => !isImageRecentlyFailed(u));
+      if (healthy.length > 0) return healthy;
+    }
+    return list;
+  }, [video.image, thumbGallery, thumbAttempt]);
+  const activeThumbUri =
+    pinnedThumbUri ?? (thumbDeadlineHit ? undefined : cardThumbCandidates[thumbIndex]);
+  const activeThumbCandidateRef = useRef({
+    videoId: video.id,
+    thumbAttempt,
+    thumbIndex,
+    uri: activeThumbUri,
+  });
+  useLayoutEffect(() => {
+    activeThumbCandidateRef.current = {
+      videoId: video.id,
+      thumbAttempt,
+      thumbIndex,
+      uri: activeThumbUri,
+    };
+  }, [activeThumbUri, thumbAttempt, thumbIndex, video.id]);
+  const thumbSource = useMemo(
+    () => (activeThumbUri ? { uri: activeThumbUri, cacheKey: activeThumbUri } : undefined),
+    [activeThumbUri],
+  );
+  const hdThumbUri = thumbGallery[0] ?? '';
+
+  // Per-candidate thumbnail timeout so a stalled CDN/ytimg socket never blocks the card.
+  useEffect(() => {
+    if (thumbLoaded || !activeThumbUri) return undefined;
+    const timeoutMs = thumbAttempt > 0 ? THUMB_RETRY_TIMEOUT_MS : THUMB_ATTEMPT_TIMEOUT_MS;
+    const timer = setTimeout(() => {
+      recordImageFailure(activeThumbUri, 'timeout');
+      setThumbIndex((i) => i + 1);
+    }, timeoutMs);
+    return () => clearTimeout(timer);
+  }, [activeThumbUri, thumbAttempt, thumbLoaded]);
+
+  // Hard overall deadline for video thumbnail loading.
+  useEffect(() => {
+    if (thumbLoaded || thumbDeadlineHit) return undefined;
+    const deadlineMs = thumbAttempt > 0 ? THUMB_RETRY_DEADLINE_MS : THUMB_OVERALL_DEADLINE_MS;
+    const timer = setTimeout(() => {
+      setThumbDeadlineHit(true);
+      recordDiagnostic('image', `YouTube thumbnail deadline exceeded for ${video.id}`, {
+        level: 'warn',
+      });
+    }, deadlineMs);
+    return () => clearTimeout(timer);
+  }, [thumbAttempt, thumbDeadlineHit, thumbLoaded, video.id]);
+
+  const mountedRef = useRef(true);
+  const activeVideoIdRef = useRef(video.id);
+  const translateAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    activeVideoIdRef.current = video.id;
+    translateAbortRef.current?.abort();
+  }, [video.id]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      translateAbortRef.current?.abort();
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+    };
+  }, []);
+
+  const handleToggleBilingual = useCallback(async () => {
+    if (bilingual) {
+      setBilingual(false);
+      return;
+    }
+    setTranslateError('');
+    if (translation) {
+      setBilingual(true);
+      return;
+    }
+    const targetId = video.id;
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
+    setTranslating(true);
+    try {
+      const next = await translateVideo(video, controller.signal);
+      if (
+        !mountedRef.current ||
+        activeVideoIdRef.current !== targetId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setTranslation(next);
+      setBilingual(true);
+    } catch (err) {
+      if (
+        !mountedRef.current ||
+        activeVideoIdRef.current !== targetId ||
+        controller.signal.aborted
+      ) {
+        return;
+      }
+      setTranslateError(err instanceof Error ? err.message : 'Could not translate this video.');
+    } finally {
+      if (
+        mountedRef.current &&
+        activeVideoIdRef.current === targetId &&
+        translateAbortRef.current === controller
+      ) {
+        setTranslating(false);
+      }
+    }
+  }, [bilingual, translation, video]);
+
+  const handleOpenExternal = useCallback(() => {
+    setLinkError('');
+    void launchYouTube(video.id, openYouTubeUrl, Platform.OS !== 'web').catch((err: unknown) => {
+      if (mountedRef.current) {
+        setLinkError(err instanceof Error ? err.message : 'Could not open YouTube.');
+      }
+    });
+  }, [video.id]);
+
+  const handleCopyBrief = useCallback(async () => {
+    try {
+      await Clipboard.setStringAsync(formatVideoBrief(video, notes));
+      if (!mountedRef.current) return;
+      setCopiedBrief(true);
+      if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      copiedTimer.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedBrief(false);
+      }, 1600);
+    } catch {
+      if (mountedRef.current) setLinkError('Could not copy brief.');
+    }
+  }, [notes, video]);
+
+  return (
+    <View style={styles.card}>
+      {/* Tapping anywhere on the thumbnail plays the video directly (no redundant Play button) */}
+      <View style={styles.thumbWrap}>
+        {activeThumbUri && thumbSource ? (
+          <PressableFeedback
+            onPress={() => onPlay(video)}
+            accessibilityRole="button"
+            accessibilityLabel={`Play ${video.title}`}
+            style={styles.thumbPress}
+          >
+            <Image
+              key={`${thumbAttempt}:${activeThumbUri}`}
+              source={thumbSource}
+              recyclingKey={`${video.id}:${activeThumbUri}`}
+              cachePolicy={thumbAttempt > 0 && !pinnedThumbUri ? 'none' : 'memory-disk'}
+              contentFit="cover"
+              priority="normal"
+              transition={initialCachedThumb && pinnedThumbUri ? 0 : 120}
+              style={styles.thumbImage}
+              onLoad={({ source }) => {
+                const current = activeThumbCandidateRef.current;
+                if (
+                  current.videoId !== video.id ||
+                  current.thumbAttempt !== thumbAttempt ||
+                  current.thumbIndex !== thumbIndex ||
+                  current.uri !== activeThumbUri
+                ) {
+                  return;
+                }
+                const invalidReason = validateLoadedPhoto(
+                  activeThumbUri,
+                  source.width,
+                  source.height,
+                );
+                if (invalidReason) {
+                  // Always reject tiny pixels and 120x90 YouTube gray placeholders, even on the last candidate.
+                  if (pinnedThumbUri) {
+                    evictResolvedPhoto(thumbCacheKey);
+                    setPinnedThumbUri(undefined);
+                    setThumbLoaded(false);
+                  }
+                  recordImageFailure(activeThumbUri, invalidReason);
+                  setThumbIndex((i) => i + 1);
+                  return;
+                }
+                rememberResolvedPhoto(thumbCacheKey, {
+                  uri: activeThumbUri,
+                  width: source.width || 480,
+                  height: source.height || 360,
+                });
+                if (!pinnedThumbUri) {
+                  recordImageLoaded();
+                  setPinnedThumbUri(activeThumbUri);
+                }
+                setThumbLoaded(true);
+              }}
+              onError={() => {
+                const current = activeThumbCandidateRef.current;
+                if (
+                  current.videoId !== video.id ||
+                  current.thumbAttempt !== thumbAttempt ||
+                  current.thumbIndex !== thumbIndex ||
+                  current.uri !== activeThumbUri
+                ) {
+                  return;
+                }
+                if (pinnedThumbUri) {
+                  evictResolvedPhoto(thumbCacheKey);
+                  setPinnedThumbUri(undefined);
+                  setThumbLoaded(false);
+                  setThumbIndex(0);
+                  return;
+                }
+                recordImageFailure(activeThumbUri, 'network_error');
+                setThumbIndex((i) => i + 1);
+              }}
+            />
+          </PressableFeedback>
+        ) : (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Reload video thumbnail"
+            onPress={() => {
+              recordImageRetry();
+              evictResolvedPhoto(thumbCacheKey);
+              clearImageFailures(cardThumbCandidates);
+              setPinnedThumbUri(undefined);
+              setThumbDeadlineHit(false);
+              setThumbLoaded(false);
+              setThumbAttempt((a) => a + 1);
+              setThumbIndex(0);
+            }}
+            style={[styles.thumbImage, styles.thumbFallback]}
+          >
+            <Play size={22} color={ink.accent} strokeWidth={1.8} />
+            <View style={styles.thumbRetryRow}>
+              <RotateCw size={12} color={ink.quiet} strokeWidth={2} />
+              <Text style={ui.small}>Reload thumbnail</Text>
+            </View>
+          </PressableFeedback>
+        )}
+
+        {!!hdThumbUri && (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Inspect HD thumbnail"
+            hitSlop={8}
+            onPress={() => setThumbOpen(true)}
+            style={styles.hdThumbBtn}
+          >
+            <ImageIcon size={13} color={ink.text} strokeWidth={2} />
+          </PressableFeedback>
+        )}
+
+        {velocity && (
+          <View
+            pointerEvents="none"
+            style={[
+              styles.velocityOverlay,
+              velocity.trending ? styles.velocityTrending : styles.velocityNormal,
+            ]}
+          >
+            <TrendingUp
+              size={10.5}
+              color={velocity.trending ? ink.amber : ink.accent}
+              strokeWidth={2.2}
+            />
+            <Text
+              numberOfLines={1}
+              style={[styles.velocityText, { color: velocity.trending ? ink.amber : ink.accent }]}
+            >
+              {velocity.label}
+            </Text>
+          </View>
+        )}
+
+        {!!video.duration && (
+          <View pointerEvents="none" style={styles.durationBadge}>
+            <Text numberOfLines={1} style={styles.durationText}>
+              {video.duration}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <View style={styles.body}>
+        <PressableFeedback
+          onPress={() => onPlay(video)}
+          accessibilityRole="button"
+          accessibilityLabel={`Play ${video.title}`}
+          style={styles.titleBlock}
+        >
+          <Text numberOfLines={2} style={styles.title}>
+            {video.title}
+          </Text>
+          {bilingual && !!translation?.title && (
+            <Text numberOfLines={2} style={[styles.title, styles.faTitle]}>
+              {displayFa(translation.title)}
+            </Text>
+          )}
+        </PressableFeedback>
+
+        <View style={styles.metaRow}>
+          <Text numberOfLines={1} style={styles.channel}>
+            {video.channel}
+          </Text>
+          {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
+          {video.stats.slice(0, 2).map((stat) => (
+            <Text key={stat.label} style={ui.small}>
+              · {formatCount(stat.count)} {stat.label}
+            </Text>
+          ))}
+        </View>
+
+        {bilingual && !!translation?.description && (
+          <Text numberOfLines={2} style={[ui.small, styles.faText]}>
+            {displayFa(translation.description)}
+          </Text>
+        )}
+
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.actions}
+          onScrollBeginDrag={() => suppressTabSwipe(650)}
+          onScrollEndDrag={() => suppressTabSwipe(400)}
+        >
+          <Action
+            title={bilingual ? 'EN + FA' : 'Bilingual'}
+            active={bilingual}
+            busy={translating}
+            onPress={() => void handleToggleBilingual()}
+            icon={<Languages size={13} color={ink.accent} strokeWidth={1.85} />}
+          />
+          <Action
+            title={saved ? 'Saved' : 'Save'}
+            primary={saved}
+            onPress={() => {
+              const now = Date.now();
+              if (now - lastSaveTapRef.current < 260) return;
+              lastSaveTapRef.current = now;
+              onToggleSave(video);
+            }}
+            icon={
+              <Bookmark
+                size={13}
+                color={saved ? ink.black : ink.accent}
+                fill={saved ? ink.black : 'transparent'}
+                strokeWidth={1.85}
+              />
+            }
+          />
+          <Action
+            title="Project"
+            onPress={() => setProjectOpen(true)}
+            icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+          />
+          <Action
+            title={copiedBrief ? 'Copied' : 'Brief'}
+            onPress={() => void handleCopyBrief()}
+            icon={
+              copiedBrief ? (
+                <Check size={13} color={ink.live} strokeWidth={2.2} />
+              ) : (
+                <FileText size={13} color={ink.secondary} strokeWidth={1.8} />
+              )
+            }
+          />
+          <Action
+            title="YouTube"
+            onPress={handleOpenExternal}
+            icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.8} />}
+          />
+        </ScrollView>
+
+        {!!translateError && (
+          <ErrorBanner actionLabel="Retry" onAction={() => void handleToggleBilingual()}>
+            {translateError}
+          </ErrorBanner>
+        )}
+        {!!linkError && <ErrorBanner>{linkError}</ErrorBanner>}
+      </View>
+
+      {thumbOpen && !!hdThumbUri && (
+        <StoryPhotoViewer
+          visible={thumbOpen}
+          uri={hdThumbUri}
+          fallbacks={thumbGallery.slice(1)}
+          title={video.title}
+          credit={video.channel}
+          onClose={() => setThumbOpen(false)}
+        />
+      )}
+
+      {projectOpen && (
+        <ProjectPickerModal
+          visible={projectOpen}
+          kind="video"
+          itemId={video.id}
+          itemTitle={video.title}
+          onClose={() => setProjectOpen(false)}
+        />
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    backgroundColor: ink.panel,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: ink.line,
+    borderTopColor: ink.specular,
+    overflow: 'hidden',
+  },
+  thumbWrap: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    backgroundColor: '#000000',
+    position: 'relative',
+  },
+  thumbPress: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000000',
+  },
+  thumbImage: {
+    width: '100%',
+    height: '100%',
+    backgroundColor: '#000000',
+  },
+  thumbFallback: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#000000',
+    gap: 6,
+  },
+  thumbRetryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+  },
+  hdThumbBtn: {
+    position: 'absolute',
+    top: 9,
+    left: 9,
+    width: 30,
+    height: 30,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(6, 9, 17, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  velocityOverlay: {
+    position: 'absolute',
+    top: 9,
+    right: 9,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3.5,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  velocityTrending: {
+    backgroundColor: 'rgba(28, 20, 8, 0.85)',
+    borderColor: ink.amberBorder,
+  },
+  velocityNormal: {
+    backgroundColor: 'rgba(7, 17, 29, 0.84)',
+    borderColor: ink.accentBorder,
+  },
+  velocityText: {
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  durationBadge: {
+    position: 'absolute',
+    right: 9,
+    bottom: 9,
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 7,
+    backgroundColor: 'rgba(6, 9, 17, 0.86)',
+  },
+  durationText: {
+    color: ink.text,
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  body: {
+    padding: 13,
+    gap: 8,
+  },
+  titleBlock: {
+    gap: 4,
+  },
+  title: {
+    color: ink.text,
+    fontSize: 15.5,
+    fontWeight: '700',
+    lineHeight: 21.5,
+  },
+  faTitle: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.bold,
+    color: ink.faTitle,
+    letterSpacing: 0,
+  },
+  faText: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    color: ink.faText,
+    letterSpacing: 0,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 5,
+  },
+  channel: {
+    color: ink.accent,
+    fontSize: 12.5,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingTop: 2,
+    paddingRight: 6,
+  },
+});
