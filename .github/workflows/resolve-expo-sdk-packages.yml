@@ -23,6 +23,10 @@ jobs:
         run: npx expo install --fix --npm
       - name: Require a clean Expo compatibility check
         run: npm run expo-check
+      - name: Capture detailed npm audit findings
+        run: |
+          npm audit --json > npm-audit.json || true
+          node -e 'const r=require("./npm-audit.json"); console.log("npm audit summary:", JSON.stringify(r.metadata?.vulnerabilities ?? r.error ?? {})); for (const [name,v] of Object.entries(r.vulnerabilities ?? {})) console.log(JSON.stringify({name,severity:v.severity,isDirect:v.isDirect,range:v.range,fixAvailable:v.fixAvailable,via:v.via.filter(x => typeof x === "object").map(x => ({title:x.title,url:x.url,range:x.range}))}));'
       - run: npm run lint
       - run: npm test
       - name: Commit generated Expo manifest and lockfile
@@ -43,5 +47,6 @@ jobs:
           path: |
             package.json
             package-lock.json
+            npm-audit.json
           if-no-files-found: error
           retention-days: 2
