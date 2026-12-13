@@ -521,3 +521,22 @@ void test('Channel API adapter times out and records uncertain quota when no res
     globalThis.fetch = originalFetch;
   }
 });
+
+void test('Channel resolution rejects URL substrings hosted by non-YouTube domains', async () => {
+  const channelId = 'UC1234567890123456789012';
+  const maliciousInputs = [
+    `https://attacker.example/youtube.com/channel/${channelId}`,
+    'https://attacker.example/path/youtube.com/@NASA',
+  ];
+  for (const input of maliciousInputs) {
+    await assert.rejects(
+      resolveChannelId(input, 'test-key', async () => ({ items: [{ id: channelId }] })),
+      /Enter a channel ID|could not resolve|valid YouTube/i,
+    );
+  }
+  const resolved = await resolveChannelId('https://m.youtube.com/@NASA/videos', 'test-key', async (url: string) => {
+    assert.ok(url.includes('forHandle=NASA'));
+    return { items: [{ id: channelId }] };
+  });
+  assert.equal(resolved, channelId);
+});
