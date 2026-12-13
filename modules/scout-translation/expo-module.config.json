@@ -1,9 +1,0 @@
-{
-  "platforms": ["android"],
-  "android": {
-    "modules": [
-      "me.bilt.scout.translation.ScoutTranslationModule",
-      "me.bilt.scout.translation.ScoutFeedParserModule"
-    ]
-  }
-}

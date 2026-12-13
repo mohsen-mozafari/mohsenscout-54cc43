@@ -1,0 +1,6 @@
+{
+  "name": "Mohsen Scout",
+  "description": "Astronomy news reader, bilingual English-to-Persian translator, YouTube creator intelligence, and workbook exporter.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
