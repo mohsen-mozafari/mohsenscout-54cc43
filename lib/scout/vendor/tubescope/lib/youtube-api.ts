@@ -113,6 +113,7 @@ export async function fetchVideosByIds(
       out.push({
         videoId: item.id,
         title: item.snippet.title,
+        description: typeof item.snippet.description === 'string' ? item.snippet.description : '',
         publishedAt: item.snippet.publishedAt,
         viewCount: views.count,
         likeCount: likes.count,
