@@ -67,12 +67,13 @@ const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
 const sourceWriteRevisions = new Map<string, number>();
 let cacheGeneration = 0;
 
-function getSourceWriteRevision(desk: Desk, sourceName: string): number {
-  return sourceWriteRevisions.get(retryKey(desk, sourceName)) ?? 0;
-}
-
 const MAX_SOURCE_WRITE_REVISIONS = 250;
 let nextSourceWriteRevision = 0;
+let evictedSourceWriteRevisionFloor = 0;
+
+function getSourceWriteRevision(desk: Desk, sourceName: string): number {
+  return sourceWriteRevisions.get(retryKey(desk, sourceName)) ?? evictedSourceWriteRevisionFloor;
+}
 
 function bumpSourceWriteRevision(desk: Desk, sourceName: string): number {
   const key = retryKey(desk, sourceName);
@@ -80,9 +81,10 @@ function bumpSourceWriteRevision(desk: Desk, sourceName: string): number {
   sourceWriteRevisions.delete(key);
   sourceWriteRevisions.set(key, next);
   if (sourceWriteRevisions.size > MAX_SOURCE_WRITE_REVISIONS) {
-    const oldestKey = sourceWriteRevisions.keys().next().value;
-    if (oldestKey && oldestKey !== key) {
-      sourceWriteRevisions.delete(oldestKey);
+    const oldest = sourceWriteRevisions.entries().next().value;
+    if (oldest && oldest[0] !== key) {
+      evictedSourceWriteRevisionFloor = Math.max(evictedSourceWriteRevisionFloor, oldest[1]);
+      sourceWriteRevisions.delete(oldest[0]);
     }
   }
   return next;

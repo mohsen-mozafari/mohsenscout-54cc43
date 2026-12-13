@@ -106,9 +106,9 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
     id,
     title: stringField(row, 'Title') || id,
     description: stringField(row, 'Description'),
-    channel: stringField(row, 'Channel'),
-    date: stringField(row, 'Published (UTC)'),
-    image: stringField(row, 'Thumbnail URL') || undefined,
+    channel: stringField(row, 'Creator') || stringField(row, 'Channel'),
+    date: stringField(row, 'Published') || stringField(row, 'Published (UTC)'),
+    image: stringField(row, 'Thumbnail') || stringField(row, 'Thumbnail URL') || undefined,
     stats,
   };
 }
@@ -205,13 +205,14 @@ export default function PythonScoutScreen() {
           length,
           sort,
         });
-        if (!mountedRef.current || scanTokenRef.current !== token) return;
+        // Native Python scans continue after navigation, so always record real API quota spent.
         if (response.quota.searchCalls > 0 || response.quota.generalUnits > 0) {
           recordQuotaUsage(response.quota.generalUnits, {
             searchRequests: response.quota.searchCalls,
             detailRequests: response.quota.generalUnits,
           });
         }
+        if (!mountedRef.current || scanTokenRef.current !== token) return;
         if (useConnection.getState().revision !== keyRevision) {
           setError('The YouTube API key changed during this scan. Run the scan again.');
           void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -262,7 +263,7 @@ export default function PythonScoutScreen() {
       if (!video) continue;
       list.push({
         video,
-        breakout: numberField(row, 'Breakout'),
+        breakout: numberField(row, 'Views/Sub') ?? numberField(row, 'Breakout'),
         format: stringField(row, 'Format'),
       });
     }
