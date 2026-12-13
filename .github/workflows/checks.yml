@@ -16,8 +16,7 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run lint:css
-      - name: Expo compatibility advisory (native build remains required)
-        continue-on-error: true
+      - name: Check Expo dependency compatibility
         run: npm run expo-check
       - run: npm test
       - run: npx expo-modules-autolinking resolve --platform android | grep ScoutTranslationModule
