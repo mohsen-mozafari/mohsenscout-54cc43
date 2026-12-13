@@ -203,11 +203,11 @@ export default function ChannelAnalyzerScreen() {
     return () => cancelAnimationFrame(frame);
   }, [userEdited, hydratedFrom, lastChannelAnalysis]);
 
+  // Only count active filtering criteria (exclude sortMode).
   const activeFilterCount =
     (bandFilter !== 'all' ? 1 : 0) +
     (lengthFilter !== 'all' ? 1 : 0) +
-    (windowDays !== 0 ? 1 : 0) +
-    (sortMode !== 'momentum' ? 1 : 0);
+    (windowDays !== 0 ? 1 : 0);
 
   const handleResetFilters = useCallback(() => {
     setBandFilter('all');
@@ -396,7 +396,7 @@ export default function ChannelAnalyzerScreen() {
             }
             return (Date.parse(b.row.publishedAt) || 0) - (Date.parse(a.row.publishedAt) || 0);
           });
-    return sorted.slice(0, 30);
+    return sorted;
   }, [analysis, bandFilter, lengthFilter, sortMode, windowDays]);
 
   const candidateItems = useMemo(() => {
@@ -1030,7 +1030,9 @@ export default function ChannelAnalyzerScreen() {
             <Flame size={16} color={ink.live} strokeWidth={2} />
             <Text style={styles.candidatesTitle}>
               Breakout candidates ({candidates.length}
-              {activeFilterCount > 0 ? ` of ${analysis.candidates.length}` : ''})
+              {activeFilterCount > 0 && candidates.length < analysis.candidates.length
+                ? ` of ${analysis.candidates.length}`
+                : ''})
             </Text>
           </View>
         </View>

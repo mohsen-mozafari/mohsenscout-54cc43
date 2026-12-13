@@ -300,18 +300,16 @@ export default function OpportunityRadarScreen() {
     [days, language, query, regionCode, sampleCount, searchOrder],
   );
 
+  // Only count active filtering criteria (exclude fetch sorting and sample size).
   const scanFilterCount =
     (days !== DEFAULT_RADAR_DAYS ? 1 : 0) +
-    (searchOrder !== DEFAULT_RADAR_ORDER ? 1 : 0) +
     (language !== '' ? 1 : 0) +
-    (regionCode !== '' ? 1 : 0) +
-    (sampleCount !== DEFAULT_RADAR_COUNT ? 1 : 0);
+    (regionCode !== '' ? 1 : 0);
 
   const resultFilterCount =
     (bandFilter !== 'all' ? 1 : 0) +
     (lengthFilter !== 'all' ? 1 : 0) +
-    (formatFilter !== 'all' ? 1 : 0) +
-    (sortMode !== 'momentum' ? 1 : 0);
+    (formatFilter !== 'all' ? 1 : 0);
 
   const activeFilterCount = scanFilterCount + resultFilterCount;
 
@@ -973,8 +971,8 @@ export default function OpportunityRadarScreen() {
         />
       )}
 
-      {/* Active filter summary strip */}
-      {hasResults && resultFilterCount > 0 && (
+      {/* Active filter summary strip — only visible when results are filtered down */}
+      {hasResults && resultFilterCount > 0 && filteredCandidates.length < analysis.analyzedVideos && (
         <View style={styles.activeStrip}>
           <Text numberOfLines={1} style={styles.activeStripText}>
             Showing {filteredCandidates.length} of {analysis.analyzedVideos}

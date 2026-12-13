@@ -187,11 +187,10 @@ export default function PythonScoutScreen() {
     return () => cancelAnimationFrame(frame);
   }, [userEdited, hydratedFrom, lastPythonScout]);
 
+  // Only count active filtering criteria (exclude sort ranking and maxResults count).
   const activeFilterCount =
     (since !== DEFAULT_SINCE ? 1 : 0) +
-    (length !== DEFAULT_LENGTH ? 1 : 0) +
-    (sort !== DEFAULT_SORT ? 1 : 0) +
-    (maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0);
+    (length !== DEFAULT_LENGTH ? 1 : 0);
 
   const handleResetFilters = useCallback(() => {
     setUserEdited(true);

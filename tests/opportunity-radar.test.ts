@@ -80,3 +80,53 @@ void test('Opportunity Radar locks search-defining controls while a scan is in f
   assert.doesNotMatch(screenText, /QUICK_TOPICS/);
   assert.doesNotMatch(screenText, /useState\('James Webb Space Telescope'\)/);
 });
+
+void test('Opportunity Radar, Channel Analyzer, and Python Scout filter count and display rules', async () => {
+  const [radarText, channelText, pythonText] = await Promise.all([
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  // Radar filter count excludes sortMode, searchOrder, and sampleCount
+  assert.ok(
+    radarText.includes("const activeFilterCount = scanFilterCount + resultFilterCount;") &&
+      !radarText.includes("sortMode !== 'momentum' ? 1 : 0") &&
+      !radarText.includes("sampleCount !== DEFAULT_RADAR_COUNT ? 1 : 0") &&
+      !radarText.includes("searchOrder !== DEFAULT_RADAR_ORDER ? 1 : 0"),
+    'Radar activeFilterCount must count only filtering criteria, excluding sortMode and sampleCount',
+  );
+
+  // Radar active strip renders only when results are actually filtered down
+  assert.ok(
+    radarText.includes('filteredCandidates.length < analysis.analyzedVideos'),
+    'Radar active summary strip must be hidden when zero items are filtered out',
+  );
+
+  // Channel Analyzer removes arbitrary 30-item slice cap
+  assert.ok(
+    !channelText.includes('return sorted.slice(0, 30);'),
+    'Channel Analyzer must not cap breakout candidates at 30 items',
+  );
+
+  // Channel Analyzer activeFilterCount excludes sortMode
+  assert.ok(
+    channelText.includes('const activeFilterCount =') &&
+      !channelText.includes("(sortMode !== 'momentum' ? 1 : 0);"),
+    'Channel Analyzer activeFilterCount must exclude sortMode',
+  );
+
+  // Channel Analyzer header label only shows "of X" when filtered down
+  assert.ok(
+    channelText.includes('activeFilterCount > 0 && candidates.length < analysis.candidates.length'),
+    'Channel Analyzer must only display "of total" when candidates are actually filtered',
+  );
+
+  // Python Scout activeFilterCount counts only filtering criteria (since and length), excluding sort and maxResults
+  assert.ok(
+    pythonText.includes('const activeFilterCount =') &&
+      !pythonText.includes("(sort !== DEFAULT_SORT ? 1 : 0)") &&
+      !pythonText.includes("(maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0)"),
+    'Python Scout activeFilterCount must exclude sort and maxResults',
+  );
+});
