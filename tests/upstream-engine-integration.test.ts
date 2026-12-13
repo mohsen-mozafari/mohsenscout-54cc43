@@ -663,8 +663,8 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
     /android\s*\{[\s\S]*?defaultConfig\s*\{[\s\S]*?ndk\s*\{[\s\S]*?abiFilters\s+['"]arm64-v8a['"]/,
     'Chaquopy requires an explicit ARM64 ABI filter in the Android module which owns its Python runtime',
   );
-  assert.match(moduleGradle, /install\(['"]-r['"], ['"]\.\.\/\.\.\/tools\/youtube-scout\/requirements\.txt['"]\)/);
-  assert.match(moduleGradle, /srcDir\(['"]\.\.\/\.\.\/tools\/youtube-scout\/scripts['"]\)/);
+  assert.match(moduleGradle, /install\(['"]-r['"], ['"]\.\.\/\.\.\/\.\.\/tools\/youtube-scout\/requirements\.txt['"]\)/);
+  assert.match(moduleGradle, /srcDir\(['"]\.\.\/\.\.\/\.\.\/tools\/youtube-scout\/scripts['"]\)/);
   assert.doesNotMatch(moduleGradle, /chaquopy_java/, 'The Chaquopy plugin supplies the runtime; do not add a duplicate binary dependency');
   assert.match(bridge, /requireNativeModule/);
   assert.match(bridge, /analyzeTopic/);
@@ -678,11 +678,13 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
 
 void test('Android Release CI installs and verifies the exact API 37.0 platform and signing tools', async () => {
   const workflow = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
-  assert.match(workflow, /platforms\/android-37\\.0/);
-  assert.match(workflow, /platforms;android-37\\.0/);
-  assert.doesNotMatch(workflow, /platforms\/android-37\\s/);
-  assert.doesNotMatch(workflow, /platforms;android-37["'\s]/);
-  assert.match(workflow, /platforms\/android-37\\.0\/android\\.jar/);
-  assert.match(workflow, /build-tools\/37\\.0\\.0\/apksigner/);
-  assert.match(workflow, /build-tools\/37\\.0\\.0\/zipalign/);
+  assert.ok(workflow.includes("grep -Eq '^[[:space:]]*platforms/android-37\\.0[[:space:]]'"));
+  assert.ok(workflow.includes("grep -Eq '^[[:space:]]*platforms;android-37\\.0([[:space:]]|$)'"));
+  assert.ok(workflow.includes('platforms/android-37.0'));
+  assert.ok(workflow.includes('"platforms;android-37.0"'));
+  assert.equal(workflow.includes('platforms/android-37 \\\\'), false);
+  assert.equal(workflow.includes('"platforms;android-37"'), false);
+  assert.ok(workflow.includes('test -s "$sdk_root/platforms/android-37.0/android.jar"'));
+  assert.ok(workflow.includes('test -x "$sdk_root/build-tools/37.0.0/apksigner"'));
+  assert.ok(workflow.includes('test -x "$sdk_root/build-tools/37.0.0/zipalign"'));
 });

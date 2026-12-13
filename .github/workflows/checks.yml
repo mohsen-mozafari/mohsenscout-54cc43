@@ -142,7 +142,7 @@ jobs:
           if command -v android >/dev/null 2>&1; then
             package_list="$RUNNER_TEMP/android-sdk-packages.txt"
             android sdk list --all --canary | tee "$package_list"
-            grep -Eq '^[[:space:]]*platforms/android-37\\.0[[:space:]]' "$package_list" || {
+            grep -Eq '^[[:space:]]*platforms/android-37\.0[[:space:]]' "$package_list" || {
               echo "::error::Exact Android SDK Platform 37.0 package is not available in the configured SDK channels."
               exit 1
             }
@@ -155,7 +155,7 @@ jobs:
             yes | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
             package_list="$RUNNER_TEMP/android-sdk-packages.txt"
             sdkmanager --list --channel=3 | tee "$package_list"
-            grep -Eq '^[[:space:]]*platforms;android-37\\.0([[:space:]]|$)' "$package_list" || {
+            grep -Eq '^[[:space:]]*platforms;android-37\.0([[:space:]]|$)' "$package_list" || {
               echo "::error::Exact Android SDK Platform 37.0 package is not available in sdkmanager."
               exit 1
             }
