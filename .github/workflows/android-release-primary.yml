@@ -74,8 +74,7 @@ jobs:
       - name: Check CSS
         run: npm run lint:css
 
-      - name: Check Expo dependency compatibility (advisory; native build remains required)
-        continue-on-error: true
+      - name: Check Expo dependency compatibility
         run: npm run expo-check
 
       - name: Run Scout regression tests
