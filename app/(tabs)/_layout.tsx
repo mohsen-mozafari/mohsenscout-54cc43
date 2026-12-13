@@ -6,7 +6,7 @@ import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { LiquidGlassTabBar } from '@/components/scout/LiquidGlassTabBar';
-import { markUiBusy, setActiveDesk } from '@/lib/scout/scheduler';
+import { isTabSwipeSuppressed, markUiBusy, setActiveDesk } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 
 const views = [
@@ -64,6 +64,7 @@ export default function TabLayout() {
   // never tears down and recreates its native Pan recognizer on navigation.
   const switchTabByDelta = useCallback(
     (delta: number) => {
+      if (isTabSwipeSuppressed()) return;
       const nextIndex = currentTabIndex + delta;
       if (nextIndex < 0 || nextIndex >= views.length) return;
       const target = views[nextIndex];

@@ -43,6 +43,7 @@ import Constants from 'expo-constants';
 import { Image } from 'expo-image';
 import { AnnotationEditor } from '@/components/scout/AnnotationEditor';
 import { subscribeActiveTabPress } from '@/lib/navigation';
+import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import {
   Action,
   Choices,
@@ -55,7 +56,7 @@ import {
 } from '@/components/scout/DeskUI';
 import { AccordionCard } from '@/components/scout/library/AccordionCard';
 import { DiagnosticsCard } from '@/components/scout/library/DiagnosticsCard';
-import { NotesHub } from '@/components/scout/library/NotesHub';
+import { NotesHub, type UnifiedNoteItem } from '@/components/scout/library/NotesHub';
 import { NewsCard } from '@/components/scout/NewsCard';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { VideoCard } from '@/components/scout/VideoCard';
@@ -116,6 +117,7 @@ export default function Library() {
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<LibraryEntry>>(null);
+  const notesListRef = useRef<FlatList<UnifiedNoteItem> | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const [section, setSection] = useState<SectionView>('saved');
@@ -124,6 +126,7 @@ export default function Library() {
   useEffect(() => {
     return subscribeActiveTabPress(navigation, () => {
       listRef.current?.scrollToOffset({ offset: 0, animated: true });
+      notesListRef.current?.scrollToOffset({ offset: 0, animated: true });
       scrollRef.current?.scrollTo({ y: 0, animated: true });
     });
   }, [navigation]);
@@ -738,6 +741,8 @@ export default function Library() {
                       <ScrollView
                         horizontal
                         showsHorizontalScrollIndicator={false}
+                        onScrollBeginDrag={() => suppressTabSwipe(650)}
+                        onScrollEndDrag={() => suppressTabSwipe(400)}
                         contentContainerStyle={styles.chipRow}
                       >
                         {(
@@ -879,17 +884,12 @@ export default function Library() {
           )}
 
           {section === 'notes' && (
-            <ScrollView
-              ref={scrollRef}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
+            <NotesHub
+              onPlayVideo={setPlayingVideo}
+              header={topChrome}
+              listRef={notesListRef}
               contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
-            >
-              {topChrome}
-              <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
-                <NotesHub onPlayVideo={setPlayingVideo} />
-              </Animated.View>
-            </ScrollView>
+            />
           )}
 
           {section === 'projects' && (

@@ -30,6 +30,7 @@ import {
   tryReserveQuota,
   useResearch,
 } from '@/lib/scout/research-store';
+import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 import {
   apiProblem,
@@ -616,6 +617,8 @@ export default function YouTubeSearchScreen() {
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
+          onScrollBeginDrag={() => suppressTabSwipe(650)}
+          onScrollEndDrag={() => suppressTabSwipe(400)}
           contentContainerStyle={styles.quickRail}
         >
           {savedSearches.map((p) => (

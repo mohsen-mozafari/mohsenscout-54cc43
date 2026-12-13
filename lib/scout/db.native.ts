@@ -859,10 +859,11 @@ export async function pruneCachedArticles(
         rowid: number;
         story_id: string;
         title: string;
+        paragraphs_json: string;
         url: string;
         fetched_at: number;
         byte_size: number;
-      }>('SELECT rowid, story_id, title, url, fetched_at, byte_size FROM articles_cache ORDER BY fetched_at DESC');
+      }>('SELECT rowid, story_id, title, paragraphs_json, url, fetched_at, byte_size FROM articles_cache ORDER BY fetched_at DESC');
 
       const now = Date.now();
       let unprotectedSeen = 0;
@@ -870,6 +871,7 @@ export async function pruneCachedArticles(
         rowid: number;
         storyId: string;
         title: string;
+        paragraphsJson: string;
         url: string;
         fetchedAt: number;
         byteSize: number;
@@ -883,6 +885,7 @@ export async function pruneCachedArticles(
             rowid: row.rowid,
             storyId: row.story_id,
             title: row.title,
+            paragraphsJson: row.paragraphs_json,
             url: row.url,
             fetchedAt: row.fetched_at,
             byteSize: row.byte_size,
@@ -906,8 +909,16 @@ export async function pruneCachedArticles(
         await db.withTransactionAsync(async () => {
           for (const item of chunk) {
             const res = await db.runAsync(
-              'DELETE FROM articles_cache WHERE rowid = ? AND story_id = ? AND fetched_at = ? AND byte_size = ? AND title = ? AND url = ?',
-              [item.rowid, item.storyId, item.fetchedAt, item.byteSize, item.title, item.url],
+              'DELETE FROM articles_cache WHERE rowid = ? AND story_id = ? AND fetched_at = ? AND byte_size = ? AND title = ? AND url = ? AND paragraphs_json = ?',
+              [
+                item.rowid,
+                item.storyId,
+                item.fetchedAt,
+                item.byteSize,
+                item.title,
+                item.url,
+                item.paragraphsJson,
+              ],
             );
             if ((res.changes ?? 0) > 0) {
               removedCount += res.changes ?? 1;
@@ -1014,10 +1025,11 @@ export async function pruneCachedTranslations(
         rowid: number;
         item_id: string;
         fingerprint: string;
+        payload_json: string;
         updated_at: number;
         byte_size: number;
       }>(
-        'SELECT rowid, item_id, fingerprint, updated_at, byte_size FROM translations_cache WHERE kind = ? ORDER BY updated_at DESC',
+        'SELECT rowid, item_id, fingerprint, payload_json, updated_at, byte_size FROM translations_cache WHERE kind = ? ORDER BY updated_at DESC',
         [kind],
       );
 
@@ -1026,6 +1038,7 @@ export async function pruneCachedTranslations(
         rowid: number;
         itemId: string;
         fingerprint: string;
+        payloadJson: string;
         updatedAt: number;
         byteSize: number;
       }> = [];
@@ -1037,6 +1050,7 @@ export async function pruneCachedTranslations(
             rowid: row.rowid,
             itemId: row.item_id,
             fingerprint: row.fingerprint,
+            payloadJson: row.payload_json,
             updatedAt: row.updated_at,
             byteSize: row.byte_size,
           });
@@ -1059,8 +1073,16 @@ export async function pruneCachedTranslations(
         await db.withTransactionAsync(async () => {
           for (const item of chunk) {
             const res = await db.runAsync(
-              'DELETE FROM translations_cache WHERE rowid = ? AND kind = ? AND item_id = ? AND updated_at = ? AND fingerprint = ? AND byte_size = ?',
-              [item.rowid, kind, item.itemId, item.updatedAt, item.fingerprint, item.byteSize],
+              'DELETE FROM translations_cache WHERE rowid = ? AND kind = ? AND item_id = ? AND updated_at = ? AND fingerprint = ? AND byte_size = ? AND payload_json = ?',
+              [
+                item.rowid,
+                kind,
+                item.itemId,
+                item.updatedAt,
+                item.fingerprint,
+                item.byteSize,
+                item.payloadJson,
+              ],
             );
             if ((res.changes ?? 0) > 0) {
               removedCount += res.changes ?? 1;

@@ -34,7 +34,7 @@ class ScoutTranslationModule : Module() {
   }
 
   private class OperationError(val code: String, message: String) : Exception(message)
-  private class Job(val operation: Operation, val promise: Promise)
+  private class Job(val operation: Operation, val promise: Promise, var cancelled: Boolean = false)
 
   // ML Kit starts, task completions and teardown all share one executor.
   private val main = Handler(Looper.getMainLooper())
@@ -86,6 +86,7 @@ class ScoutTranslationModule : Module() {
   private fun fail(current: Job, error: Exception) {
     if (job !== current) return
     job = null
+    if (current.cancelled) return
     if (error is OperationError) {
       current.promise.reject(error.code, error.message ?: current.operation.message, null)
     } else {
@@ -104,6 +105,7 @@ class ScoutTranslationModule : Module() {
   private fun resolve(current: Job, result: Any) {
     if (job !== current) return
     job = null
+    if (current.cancelled) return
     current.promise.resolve(result)
   }
 
@@ -128,6 +130,10 @@ class ScoutTranslationModule : Module() {
   private fun <T> await(current: Job, task: Task<T>, success: (Task<T>) -> Unit) {
     task.addOnCompleteListener { completed ->
       if (job === current) {
+        if (current.cancelled) {
+          job = null
+          return@addOnCompleteListener
+        }
         try {
           if (completed.isCanceled) throw OperationError("CANCELLED", "Offline translation was interrupted. Try again.")
           if (!completed.isSuccessful) throw (completed.exception ?: IllegalStateException("ML Kit task failed"))
@@ -290,8 +296,8 @@ class ScoutTranslationModule : Module() {
     AsyncFunction("cancelTranslation") { promise: Promise ->
       main.post {
         val active = job
-        if (active != null && active.operation == Operation.TRANSLATE) {
-          job = null
+        if (active != null && active.operation == Operation.TRANSLATE && !active.cancelled) {
+          active.cancelled = true
           active.promise.reject("CANCELLED", "Offline translation was cancelled.", null)
           promise.resolve(true)
         } else {

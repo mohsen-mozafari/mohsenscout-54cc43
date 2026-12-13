@@ -39,6 +39,8 @@ class ScoutFeedParserCore(
 ) {
   companion object {
     internal const val MAX_RAW_LENGTH = 5_000_000
+    internal const val MAX_STORY_BODY_CHARS = 25_000
+    internal const val MAX_STORY_SUMMARY_CHARS = 2_000
     private val INVALID_XML_CHAR_RE = Regex("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F\\uFFFE\\uFFFF]")
     private val CDATA_RE = Regex("<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>")
     private val ENTITY_RE = Regex("<!ENTITY", RegexOption.IGNORE_CASE)
@@ -978,6 +980,9 @@ class ScoutFeedParserCore(
     return out
   }
 
+  private fun capText(text: String, maxChars: Int): String =
+    if (text.length <= maxChars) text else text.substring(0, maxChars)
+
   private fun buildStoryMap(
     url: String,
     title: String,
@@ -992,8 +997,8 @@ class ScoutFeedParserCore(
     val map = LinkedHashMap<String, Any?>(12)
     map["id"] = url
     map["title"] = title
-    map["summary"] = summary
-    map["body"] = body
+    map["summary"] = capText(summary, MAX_STORY_SUMMARY_CHARS)
+    map["body"] = capText(body, MAX_STORY_BODY_CHARS)
     map["date"] = dateMs?.toDouble()
     if (!image.isNullOrEmpty()) map["image"] = image
     if (!imageAlternatives.isNullOrEmpty()) map["imageAlternatives"] = imageAlternatives

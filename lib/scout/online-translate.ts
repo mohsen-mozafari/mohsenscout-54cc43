@@ -74,7 +74,7 @@ function makeTranslateAbortError(): Error {
 export function isMostlyPersian(text: string): boolean {
   const scriptMatches = text.match(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/g);
   if (!scriptMatches || scriptMatches.length < 3) return false;
-  const arabicOnlyMatches = text.match(/[\u0629\u064A\u0643\u0623\u0625\u0624]/g);
+  const arabicOnlyMatches = text.match(/[\u0629\u064A\u0643\u0649\u0623\u0625\u0624]/g);
   const persianExclusiveMatches = text.match(/[\u067E\u0686\u0698\u06AF\u06A9\u06CC]/g);
   const arabicOnlyCount = arabicOnlyMatches ? arabicOnlyMatches.length : 0;
   const persianExclusiveCount = persianExclusiveMatches ? persianExclusiveMatches.length : 0;

@@ -335,12 +335,31 @@ async function executeStorageMaintenance(options?: {
       for (let i = 0; i < legacyToRemove.length; i += chunkSize) {
         const chunk = legacyToRemove.slice(i, i + chunkSize);
         const entries = await AsyncStorage.multiGet(chunk);
+        // Re-check protected IDs right before removal so items saved during the async sweep are preserved.
+        const latestProtected = getProtectedIds();
+        const safeEntries = entries.filter(([k]) => {
+          if (k.startsWith(LEGACY_ARTICLE_PREFIX)) {
+            return !latestProtected.storyIds.has(k.slice(LEGACY_ARTICLE_PREFIX.length));
+          }
+          if (k.startsWith(LEGACY_STORY_FA_PREFIX)) {
+            return !latestProtected.storyIds.has(k.slice(LEGACY_STORY_FA_PREFIX.length));
+          }
+          if (k.startsWith(LEGACY_VIDEO_FA_PREFIX)) {
+            return !latestProtected.videoIds.has(k.slice(LEGACY_VIDEO_FA_PREFIX.length));
+          }
+          if (k.startsWith(LEGACY_ARTICLE_FA_PREFIX)) {
+            return !latestProtected.storyIds.has(k.slice(LEGACY_ARTICLE_FA_PREFIX.length));
+          }
+          return true;
+        });
+        if (safeEntries.length === 0) continue;
+        const safeKeys = safeEntries.map(([k]) => k);
         try {
-          await AsyncStorage.multiRemove(chunk);
-          for (const [, val] of entries) {
+          await AsyncStorage.multiRemove(safeKeys);
+          for (const [, val] of safeEntries) {
             freedBytes += (val?.length ?? 0) * 2;
           }
-          removedKeys += chunk.length;
+          removedKeys += safeKeys.length;
         } catch {
           legacySweepFailed = true;
         }

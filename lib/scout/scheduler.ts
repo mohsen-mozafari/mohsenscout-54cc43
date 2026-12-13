@@ -24,6 +24,7 @@ const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
 };
 
 let uiBusyUntil = 0;
+let tabSwipeSuppressedUntil = 0;
 let activeDesk: ActiveDeskScope = 'space';
 const poolRegistry = new Set<PriorityTaskPool>();
 
@@ -36,6 +37,17 @@ export function markUiBusy(durationMs = 280): void {
 
 export function isUiBusy(): boolean {
   return Date.now() < uiBusyUntil;
+}
+
+export function suppressTabSwipe(durationMs = 480): void {
+  const target = Date.now() + Math.max(0, durationMs);
+  if (target > tabSwipeSuppressedUntil) {
+    tabSwipeSuppressedUntil = target;
+  }
+}
+
+export function isTabSwipeSuppressed(): boolean {
+  return Date.now() < tabSwipeSuppressedUntil;
 }
 
 export function getActiveDesk(): ActiveDeskScope {

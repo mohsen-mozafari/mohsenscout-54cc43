@@ -1072,7 +1072,10 @@ export function releaseQuotaReservation(
   }
 }
 
-export function flushResearchStoreNow(): Promise<boolean> {
+export async function flushResearchStoreNow(): Promise<boolean> {
+  if (!useResearch.getState().ready && loadJob) {
+    await loadJob.catch(() => undefined);
+  }
   return flushDirtySections(() => useResearch.getState());
 }
 

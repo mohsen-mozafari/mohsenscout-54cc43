@@ -43,7 +43,7 @@ import { markStartupPhase } from '@/lib/scout/perf-metrics';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { matches, type Filters } from '@/lib/scout/feed';
 import { feedProblem, fetchAndParseFeed } from '@/lib/scout/network';
-import { setActiveDesk } from '@/lib/scout/scheduler';
+import { setActiveDesk, suppressTabSwipe } from '@/lib/scout/scheduler';
 import {
   buildDailyBriefing,
   clusterStories,
@@ -528,6 +528,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
+        onScrollBeginDrag={() => suppressTabSwipe(650)}
+        onScrollEndDrag={() => suppressTabSwipe(400)}
         contentContainerStyle={styles.chipStrip}
       >
         {kinds.map((option) => {
