@@ -44,7 +44,7 @@ function toScoutVideo(row: RankedChannelVideo['row'], channelName: string): Vide
   return {
     id: row.videoId,
     title: row.title,
-    description: '',
+    description: row.description ?? '',
     channel: channelName,
     date: row.publishedAt,
     image: row.thumbnail || undefined,
