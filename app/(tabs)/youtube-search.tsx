@@ -1,3 +1,4 @@
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import { Clock, KeyRound, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
@@ -51,6 +52,8 @@ const STARTER_QUERIES = [
 
 export default function YouTubeSearchScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+  const { setupKey } = useLocalSearchParams<{ setupKey?: string }>();
   const configured = useConnection((s) => s.configured);
   const status = useConnection((s) => s.status);
   const keyRevision = useConnection((s) => s.revision);
@@ -72,7 +75,7 @@ export default function YouTubeSearchScreen() {
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
 
   const [keyInput, setKeyInput] = useState('');
-  const [showKeyEditor, setShowKeyEditor] = useState(false);
+  const [showKeyEditor, setShowKeyEditor] = useState(() => setupKey === '1');
   const [showFilters, setShowFilters] = useState(false);
 
   const [query, setQuery] = useState(() => lastSearch?.query ?? '');
@@ -151,6 +154,16 @@ export default function YouTubeSearchScreen() {
       ctrl.cancelAll();
     };
   }, [initializeConnection]);
+
+  useEffect(() => {
+    if (setupKey !== '1') return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (!mountedRef.current) return;
+      setShowKeyEditor(true);
+      router.setParams({ setupKey: undefined });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [router, setupKey]);
 
   // Cancel any in-flight search request belonging to an older API-key revision,
   // without cancelling a fresh search already started with the new revision.
@@ -675,7 +688,14 @@ export default function YouTubeSearchScreen() {
         </ScrollView>
       )}
 
-      {!!error && <ErrorText>{error}</ErrorText>}
+      {!!error && (
+        <View style={{ gap: 8 }}>
+          <ErrorText>{error}</ErrorText>
+          {(!configured || status === 'Invalid') && !showKeyEditor && (
+            <Action title="Open API Key Editor" onPress={() => setShowKeyEditor(true)} />
+          )}
+        </View>
+      )}
       {!!enrichmentWarning && <ErrorText>{enrichmentWarning}</ErrorText>}
 
       {/* Results Summary Strip */}
@@ -881,16 +901,16 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     color: ink.text,
-    fontSize: 22,
-    fontWeight: '700',
-    letterSpacing: -0.3,
+    fontSize: 23,
+    fontWeight: '800',
+    letterSpacing: -0.4,
   },
   keyPill: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
   },

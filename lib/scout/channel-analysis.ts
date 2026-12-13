@@ -1,8 +1,9 @@
+import { z } from 'zod';
 import type { ChannelDataset, VideoRow } from './vendor/tubescope/types';
 import { collectChannelDataset } from './vendor/tubescope/lib/collect';
 import type { ProgressCb } from './vendor/tubescope/lib/collect';
 import type { FetchJson } from './vendor/tubescope/lib/youtube-api';
-import { request } from './network';
+import { HttpError, request } from './network';
 import { URL } from './urls';
 import {
   consistencyCV,
@@ -11,7 +12,12 @@ import {
   uploadsPerMonth,
   viewsSkew,
 } from './vendor/tubescope/lib/report-metrics';
-import { bestTimeHeatmap, topTags, velocityLeaders, winningTitleWords } from './vendor/tubescope/lib/report-insights';
+import {
+  bestTimeHeatmap,
+  topTags,
+  velocityLeaders,
+  winningTitleWords,
+} from './vendor/tubescope/lib/report-insights';
 import {
   computeMomentumScore,
   getContentType,
@@ -69,11 +75,31 @@ export interface ChannelQuotaDelta {
 
 export type ChannelQuotaReporter = (units: number, buckets: ChannelQuotaDelta) => void;
 
-export function createChannelFetchJson(
+const channelApiReasonSchema = z.object({ reason: z.string().optional() });
+const channelApiErrorSchema = z.object({
+  error: z
+    .object({
+      status: z.string().optional(),
+      message: z.string().optional(),
+      errors: z.array(channelApiReasonSchema).optional(),
+      details: z.array(channelApiReasonSchema).optional(),
+    })
+    .optional(),
+});
+
+class ChannelApiError extends HttpError {
+  constructor(status: number, reason: string, message: string) {
+    super(status, reason);
+    this.name = 'ChannelApiError';
+    this.message = message;
+  }
+}
+
+export function createChannelFetchJson<TToken = void>(
   onQuotaCharge: ChannelQuotaReporter,
   timeoutMs = 15_000,
-  beforeRequest?: () => void,
-  afterRequest?: () => void,
+  beforeRequest?: () => TToken,
+  afterRequest?: (token: TToken | undefined) => void,
 ): FetchJson {
   return async (url, signal) => {
     if (signal?.aborted) {
@@ -81,12 +107,12 @@ export function createChannelFetchJson(
       error.name = 'AbortError';
       throw error;
     }
-    beforeRequest?.();
-    const requestUrl = new URL(url);
-    const apiKey = requestUrl.searchParams.get('key');
-    requestUrl.searchParams.delete('key');
+    const token = beforeRequest?.();
     let responseReceived = false;
     try {
+      const requestUrl = new URL(url);
+      const apiKey = requestUrl.searchParams.get('key');
+      requestUrl.searchParams.delete('key');
       return await request(
         requestUrl.toString(),
         async (response) => {
@@ -95,17 +121,17 @@ export function createChannelFetchJson(
           onQuotaCharge(1, { detailRequests: 1 });
           const payload: unknown = await response.json().catch(() => ({}));
           if (!response.ok) {
-            const apiError = payload && typeof payload === 'object' && 'error' in payload
-              ? payload.error
-              : undefined;
-            const apiMessage =
-              apiError && typeof apiError === 'object' && 'message' in apiError
-                ? apiError.message
-                : undefined;
-            throw new Error(
-              typeof apiMessage === 'string'
-                ? apiMessage
-                : 'YouTube API request failed (HTTP ' + response.status + ').',
+            const parsed = channelApiErrorSchema.safeParse(payload);
+            const apiError = parsed.success ? parsed.data.error : undefined;
+            const firstReason =
+              apiError?.details?.[0]?.reason ??
+              apiError?.errors?.[0]?.reason ??
+              apiError?.status ??
+              '';
+            throw new ChannelApiError(
+              response.status,
+              firstReason,
+              apiError?.message ?? `YouTube API request failed (HTTP ${response.status}).`,
             );
           }
           if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
@@ -126,7 +152,7 @@ export function createChannelFetchJson(
       }
       throw error;
     } finally {
-      afterRequest?.();
+      afterRequest?.(token);
     }
   };
 }
@@ -189,12 +215,17 @@ export async function resolveChannelId(
   const response = await fetchJson(url, signal);
   const channelId = response.items?.[0]?.id;
   if (typeof channelId !== 'string' || !/^UC[\w-]{20,}$/i.test(channelId)) {
-    throw new Error('YouTube could not resolve this channel handle. Check the URL or paste its channel ID.');
+    throw new Error(
+      'YouTube could not resolve this channel handle. Check the URL or paste its channel ID.',
+    );
   }
   return channelId;
 }
 
-export function buildChannelAnalysis(dataset: ChannelDataset, channelId = dataset.channel.id): ChannelAnalysis {
+export function buildChannelAnalysis(
+  dataset: ChannelDataset,
+  channelId = dataset.channel.id,
+): ChannelAnalysis {
   const candidates: RankedChannelVideo[] = dataset.videos.map((row) => {
     const canScore = row.viewsAvailable !== false && dataset.summary.medianViews > 0;
     const momentumScore = canScore
@@ -213,7 +244,10 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
       titleFormat: titleFormat(row.title),
     };
   });
-  candidates.sort((a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1) || b.row.viewsPerDay - a.row.viewsPerDay);
+  candidates.sort(
+    (a, b) =>
+      (b.momentumScore ?? -1) - (a.momentumScore ?? -1) || b.row.viewsPerDay - a.row.viewsPerDay,
+  );
 
   const heatmap = bestTimeHeatmap(dataset.videos);
   const slotCounts = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
@@ -231,17 +265,20 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
   for (let day = 0; day < heatmap.length; day++) {
     for (let hour = 0; hour < (heatmap[day]?.length ?? 0); hour++) {
       const averageViews = heatmap[day]?.[hour] ?? 0;
-      if (averageViews > 0) bestTimes.push({
-        day: DAY_NAMES[day] ?? String(day),
-        hourUtc: hour,
-        averageViews,
-        uploadCount: slotCounts[day]?.[hour] ?? 0,
-      });
+      if (averageViews > 0)
+        bestTimes.push({
+          day: DAY_NAMES[day] ?? String(day),
+          hourUtc: hour,
+          averageViews,
+          uploadCount: slotCounts[day]?.[hour] ?? 0,
+        });
     }
   }
   bestTimes.sort((a, b) => b.averageViews - a.averageViews);
 
-  const similarityPool = candidates.filter((candidate) => candidate.momentumScore !== null).slice(0, 20);
+  const similarityPool = candidates
+    .filter((candidate) => candidate.momentumScore !== null)
+    .slice(0, 20);
   const relatedTitlePairs: RelatedTitlePair[] = [];
   for (let i = 0; i < similarityPool.length; i++) {
     for (let j = i + 1; j < similarityPool.length; j++) {
@@ -274,9 +311,14 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
     distribution: distributionBuckets(dataset.videos),
     bestTimes: bestTimes.slice(0, 5),
     topTags: topTags(dataset.videos, 12),
-    winningTitleWords: dataset.summary.medianViews > 0
-      ? winningTitleWords(dataset.videos.filter((video) => video.viewsAvailable !== false), 15, 15)
-      : [],
+    winningTitleWords:
+      dataset.summary.medianViews > 0
+        ? winningTitleWords(
+            dataset.videos.filter((video) => video.viewsAvailable !== false),
+            15,
+            15,
+          )
+        : [],
     titlePatterns: summarizePatterns(dataset.videos.map((video) => ({ title: video.title }))),
     velocityLeaders: velocityLeaders(dataset.videos, 10),
     relatedTitlePairs: relatedTitlePairs.slice(0, 8),
@@ -291,12 +333,10 @@ export async function loadChannelAnalysis(
   signal?: AbortSignal,
 ): Promise<ChannelAnalysis> {
   const channelId = await resolveChannelId(input, apiKey, fetchJson, signal);
-  const dataset = await collectChannelDataset(
-    { apiKey, fetchJson },
-    channelId,
-    onProgress,
-    { maxVideos: 200, signal },
-  );
+  const dataset = await collectChannelDataset({ apiKey, fetchJson }, channelId, onProgress, {
+    maxVideos: 200,
+    signal,
+  });
   if (signal?.aborted) throw new Error('Aborted');
   if (dataset.videos.length === 0) {
     throw new Error('No public uploads with usable video metadata were returned for this channel.');

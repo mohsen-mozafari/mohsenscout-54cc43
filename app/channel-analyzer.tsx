@@ -32,7 +32,7 @@ import {
   View,
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { Action, Choices, ErrorText } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
@@ -55,7 +55,7 @@ import {
 import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday } from '@/lib/scout/research-utils';
 import { ink } from '@/lib/scout/theme';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
-import type { Video } from '@/lib/scout/youtube';
+import { invalidKey, type Video } from '@/lib/scout/youtube';
 
 type ChannelBandFilter = 'all' | ScoreBand;
 type ChannelLengthFilter = 'all' | 'long' | 'short';
@@ -157,6 +157,11 @@ function formatDurationSeconds(seconds: number): string {
 
 export default function ChannelAnalyzerScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const configured = useConnection((s) => s.configured);
+  const connectionStatus = useConnection((s) => s.status);
+  const initializeConnection = useConnection((s) => s.initialize);
+  const markConnection = useConnection((s) => s.mark);
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
@@ -173,7 +178,6 @@ export default function ChannelAnalyzerScreen() {
   const [progress, setProgress] = useState<{ fetched: number; total: number } | null>(null);
   const [error, setError] = useState('');
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
-  const [apiKeyReady, setApiKeyReady] = useState<boolean | null>(null);
   const [showMetricGuide, setShowMetricGuide] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [bandFilter, setBandFilter] = useState<ChannelBandFilter>('all');
@@ -195,9 +199,7 @@ export default function ChannelAnalyzerScreen() {
       if (!mountedRef.current) return;
       setHydratedFrom(lastChannelAnalysis.savedAt);
       setChannelInput(lastChannelAnalysis.input);
-      setAnalysis(
-        buildChannelAnalysis(lastChannelAnalysis.dataset, lastChannelAnalysis.channelId),
-      );
+      setAnalysis(buildChannelAnalysis(lastChannelAnalysis.dataset, lastChannelAnalysis.channelId));
     });
     return () => cancelAnimationFrame(frame);
   }, [userEdited, hydratedFrom, lastChannelAnalysis]);
@@ -215,27 +217,19 @@ export default function ChannelAnalyzerScreen() {
     setSortMode('momentum');
   }, []);
 
-  const checkApiKey = useCallback(async () => {
-    try {
-      const key = await getKey();
-      if (mountedRef.current) setApiKeyReady(Boolean(key));
-    } catch {
-      if (mountedRef.current) setApiKeyReady(false);
-    }
-  }, []);
-
   useEffect(() => {
     mountedRef.current = true;
+    void initializeConnection();
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
     };
-  }, []);
+  }, [initializeConnection]);
 
   useFocusEffect(
     useCallback(() => {
-      void checkApiKey();
-    }, [checkApiKey]),
+      void initializeConnection();
+    }, [initializeConnection]),
   );
 
   const handleCancel = useCallback(() => {
@@ -259,7 +253,6 @@ export default function ChannelAnalyzerScreen() {
         key = (await getKey()).trim();
       } catch (err) {
         if (!mountedRef.current) return;
-        setApiKeyReady(false);
         setError(
           err instanceof Error
             ? err.message
@@ -269,15 +262,16 @@ export default function ChannelAnalyzerScreen() {
       }
       if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
       if (!key) {
-        setApiKeyReady(false);
+        markConnection('Not configured');
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
         return;
       }
-      setApiKeyReady(true);
 
       const usage = quotaUsageToday(useResearch.getState().quota);
       if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-        setError('Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
+        setError(
+          'Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
+        );
         return;
       }
 
@@ -289,21 +283,23 @@ export default function ChannelAnalyzerScreen() {
       setError('');
       setProgress(null);
 
-      let activeReservationDay = '';
-      const fetchJson = createChannelFetchJson(
+      const fetchJson = createChannelFetchJson<string>(
         (units, buckets) => recordQuotaUsage(units, buckets),
         15_000,
         () => {
           if (useConnection.getState().revision !== keyRevision) {
-            throw new Error('The YouTube API key changed during this channel scan. Run the scan again.');
+            throw new Error(
+              'The YouTube API key changed during this channel scan. Run the scan again.',
+            );
           }
-          activeReservationDay = currentQuotaDay();
+          const reservedDay = currentQuotaDay();
           if (!tryReserveQuota('details')) {
             throw new Error('Daily YouTube API unit budget reached during channel collection.');
           }
+          return reservedDay;
         },
-        () => {
-          releaseQuotaReservation('details', 1, activeReservationDay);
+        (reservedDay) => {
+          if (reservedDay) releaseQuotaReservation('details', 1, reservedDay);
         },
       );
 
@@ -326,6 +322,7 @@ export default function ChannelAnalyzerScreen() {
           return;
         }
         const savedAt = Date.now();
+        markConnection('Connected');
         setAnalysis(result);
         setHydratedFrom(savedAt);
         setBandFilter('all');
@@ -340,7 +337,9 @@ export default function ChannelAnalyzerScreen() {
         });
       } catch (err) {
         if (!mountedRef.current || controller.signal.aborted) return;
-        const message = err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
+        if (invalidKey(err)) markConnection('Invalid');
+        const message =
+          err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
         setError(message);
       } finally {
         if (mountedRef.current && abortRef.current === controller) {
@@ -349,7 +348,7 @@ export default function ChannelAnalyzerScreen() {
         }
       }
     },
-    [channelInput, recordQuotaUsage, setLastChannelAnalysis],
+    [channelInput, markConnection, recordQuotaUsage, setLastChannelAnalysis],
   );
 
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
@@ -477,10 +476,7 @@ export default function ChannelAnalyzerScreen() {
           <View style={styles.candidateTop}>
             <View style={styles.candidateBadges}>
               <View
-                style={[
-                  styles.bandPill,
-                  { backgroundColor: tone.bg, borderColor: tone.border },
-                ]}
+                style={[styles.bandPill, { backgroundColor: tone.bg, borderColor: tone.border }]}
               >
                 <Text numberOfLines={1} style={[styles.bandText, { color: tone.color }]}>
                   {bandLabel(candidate.band)}
@@ -525,7 +521,7 @@ export default function ChannelAnalyzerScreen() {
   );
 
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
-  const keyReady = apiKeyReady === true;
+  const keyReady = configured && connectionStatus !== 'Invalid';
 
   const listHeader = (
     <View style={styles.headerStack}>
@@ -546,7 +542,9 @@ export default function ChannelAnalyzerScreen() {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel="Configure YouTube API key in YouTube Search"
-          onPress={() => router.navigate('/youtube-search')}
+          onPress={() =>
+            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+          }
           style={[styles.keyPill, keyReady ? styles.keyPillReady : styles.keyPillMissing]}
         >
           <KeyRound size={12.5} color={keyReady ? ink.live : ink.amber} strokeWidth={2} />
@@ -554,7 +552,11 @@ export default function ChannelAnalyzerScreen() {
             numberOfLines={1}
             style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}
           >
-            {keyReady ? 'API Ready' : 'Set API Key'}
+            {configured
+              ? connectionStatus === 'Invalid'
+                ? 'Key Invalid'
+                : 'API Ready'
+              : 'Set API Key'}
           </Text>
         </PressableFeedback>
       </View>
@@ -593,6 +595,7 @@ export default function ChannelAnalyzerScreen() {
                 setUserEdited(true);
                 setChannelInput('');
               }}
+              hitSlop={8}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -660,6 +663,7 @@ export default function ChannelAnalyzerScreen() {
               <PressableFeedback
                 accessibilityRole="button"
                 onPress={handleResetFilters}
+                hitSlop={8}
                 style={styles.resetBtn}
               >
                 <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
@@ -729,7 +733,19 @@ export default function ChannelAnalyzerScreen() {
         </View>
       )}
 
-      {!!error && <ErrorText>{error}</ErrorText>}
+      {!!error && (
+        <View style={{ gap: 8 }}>
+          <ErrorText>{error}</ErrorText>
+          {!keyReady && (
+            <Action
+              title="Open YouTube Search settings"
+              onPress={() =>
+                router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+              }
+            />
+          )}
+        </View>
+      )}
 
       {/* Empty State */}
       {!analysis && !loading && (
@@ -783,9 +799,7 @@ export default function ChannelAnalyzerScreen() {
                   Median views
                 </Text>
                 <Text numberOfLines={1} style={styles.kpiValue}>
-                  {summaryStats.hasViews
-                    ? compactCount(analysis.dataset.summary.medianViews)
-                    : '—'}
+                  {summaryStats.hasViews ? compactCount(analysis.dataset.summary.medianViews) : '—'}
                 </Text>
               </View>
               <View style={styles.kpiCell}>
@@ -793,9 +807,7 @@ export default function ChannelAnalyzerScreen() {
                   Average views
                 </Text>
                 <Text numberOfLines={1} style={styles.kpiValue}>
-                  {summaryStats.hasViews
-                    ? compactCount(analysis.dataset.summary.meanViews)
-                    : '—'}
+                  {summaryStats.hasViews ? compactCount(analysis.dataset.summary.meanViews) : '—'}
                 </Text>
               </View>
             </View>
@@ -863,8 +875,8 @@ export default function ChannelAnalyzerScreen() {
             <View style={styles.guideCard}>
               <Text style={styles.guideText}>
                 Median views shows a typical upload without viral spikes. Views skew compares
-                average to median (above 1.5× means breakout hits drive the channel). Consistency
-                CV measures upload spacing stability (lower is steadier). Breakout scores weight
+                average to median (above 1.5× means breakout hits drive the channel). Consistency CV
+                measures upload spacing stability (lower is steadier). Breakout scores weight
                 channel-relative views and engagement against subscriber scale.
               </Text>
             </View>
@@ -983,10 +995,7 @@ export default function ChannelAnalyzerScreen() {
               </View>
               <View style={styles.listStack}>
                 {analysis.relatedTitlePairs.map((pair) => (
-                  <View
-                    key={`${pair.firstTitle}::${pair.secondTitle}`}
-                    style={styles.pairCard}
-                  >
+                  <View key={`${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
                     <View style={styles.pairHeader}>
                       <Text style={styles.pairScore}>
                         {Math.round(pair.similarity * 100)}% overlap
@@ -1061,7 +1070,10 @@ export default function ChannelAnalyzerScreen() {
               </View>
             ) : undefined
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 20) + 20 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           initialNumToRender={3}

@@ -15,9 +15,19 @@ const responseSchema = z.object({
   }),
   warnings: z.array(z.string()),
   error: z.string().nullable(),
+  errorCode: z.enum(['NO_KEY', 'BAD_KEY', 'QUOTA', 'API']).optional(),
 });
 
 export type AndroidPythonScoutResponse = z.infer<typeof responseSchema>;
+
+export function isPythonScoutInvalidKey(response: AndroidPythonScoutResponse): boolean {
+  if (response.ok) return false;
+  if (response.errorCode === 'BAD_KEY') return true;
+  const err = (response.error ?? '').toLowerCase();
+  return /rejected the api key|api key not valid|keyinvalid|accessnotconfigured|service_disabled|forbidden/.test(
+    err,
+  );
+}
 
 type NativeScoutPythonModule = {
   analyzeTopic(

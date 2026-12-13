@@ -41,6 +41,7 @@ import {
   formatTitleFormatLabel,
   RadarInsightsPanel,
 } from '@/components/scout/radar/RadarInsightsPanel';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
@@ -147,6 +148,7 @@ function bandLabel(band: OpportunityCandidate['band']): string {
 }
 
 export default function OpportunityRadarScreen() {
+  const insets = useSafeAreaInsets();
   const configured = useConnection((state) => state.configured);
   const connectionStatus = useConnection((state) => state.status);
   const connectionRevision = useConnection((state) => state.revision);
@@ -164,9 +166,7 @@ export default function OpportunityRadarScreen() {
   const [searchOrder, setSearchOrder] = useState<RadarSearchOrder>(
     () => lastRadarSearch?.order ?? DEFAULT_RADAR_ORDER,
   );
-  const [language, setLanguage] = useState<RadarLanguage>(
-    () => lastRadarSearch?.language ?? '',
-  );
+  const [language, setLanguage] = useState<RadarLanguage>(() => lastRadarSearch?.language ?? '');
   const [regionCode, setRegionCode] = useState<RadarRegion>(
     () => lastRadarSearch?.regionCode ?? '',
   );
@@ -203,6 +203,7 @@ export default function OpportunityRadarScreen() {
   const [sortMode, setSortMode] = useState<SortMode>('momentum');
 
   const mountedRef = useRef(true);
+  const loadingRef = useRef(false);
   const sequenceRef = useRef(0);
   const controllerRef = useRef<AbortController | null>(null);
 
@@ -280,6 +281,7 @@ export default function OpportunityRadarScreen() {
     sequenceRef.current += 1;
     controllerRef.current.abort();
     controllerRef.current = null;
+    loadingRef.current = false;
     setLoading(false);
   }, [connectionRevision]);
 
@@ -369,7 +371,8 @@ export default function OpportunityRadarScreen() {
   const runSearch = useCallback(
     async (requestedQuery = query) => {
       const cleanQuery = requestedQuery.trim();
-      if (!cleanQuery || loading) return;
+      if (!cleanQuery || loadingRef.current) return;
+      loadingRef.current = true;
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
@@ -463,6 +466,7 @@ export default function OpportunityRadarScreen() {
         setError(apiProblem(requestError));
       } finally {
         if (mountedRef.current && requestId === sequenceRef.current) {
+          loadingRef.current = false;
           setLoading(false);
           controllerRef.current = null;
         }
@@ -471,7 +475,6 @@ export default function OpportunityRadarScreen() {
     [
       days,
       language,
-      loading,
       markConnection,
       pushSearchHistory,
       query,
@@ -555,7 +558,12 @@ export default function OpportunityRadarScreen() {
             </View>
           </View>
 
-          <VideoCard video={item.video} saved={savedSet.has(item.video.id)} onPlay={handlePlay} onToggleSave={toggleSavedVideo} />
+          <VideoCard
+            video={item.video}
+            saved={savedSet.has(item.video.id)}
+            onPlay={handlePlay}
+            onToggleSave={toggleSavedVideo}
+          />
 
           <View style={styles.detailRow}>
             <Text numberOfLines={1} style={styles.detailText}>
@@ -589,12 +597,21 @@ export default function OpportunityRadarScreen() {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel="Configure YouTube API key in YouTube Search"
-          onPress={() => router.navigate('/youtube-search')}
+          onPress={() =>
+            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+          }
           style={[styles.keyPill, keyReady ? styles.keyPillReady : styles.keyPillMissing]}
         >
           <KeyRound size={12.5} color={keyReady ? ink.live : ink.amber} strokeWidth={2} />
-          <Text numberOfLines={1} style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}>
-            {keyReady ? 'API Ready' : 'Set API Key'}
+          <Text
+            numberOfLines={1}
+            style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}
+          >
+            {configured
+              ? connectionStatus === 'Invalid'
+                ? 'Key Invalid'
+                : 'API Ready'
+              : 'Set API Key'}
           </Text>
         </PressableFeedback>
       </View>
@@ -627,6 +644,7 @@ export default function OpportunityRadarScreen() {
                 setUserEdited(true);
                 setQuery('');
               }}
+              hitSlop={8}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -641,10 +659,7 @@ export default function OpportunityRadarScreen() {
           onPress={() => {
             setShowControls((prev) => !prev);
           }}
-          style={[
-            styles.iconBtn,
-            (showControls || activeFilterCount > 0) && styles.iconBtnActive,
-          ]}
+          style={[styles.iconBtn, (showControls || activeFilterCount > 0) && styles.iconBtnActive]}
         >
           <SlidersHorizontal
             size={16}
@@ -666,6 +681,7 @@ export default function OpportunityRadarScreen() {
               sequenceRef.current += 1;
               controllerRef.current?.abort();
               controllerRef.current = null;
+              loadingRef.current = false;
               setLoading(false);
             }}
             style={[
@@ -703,9 +719,7 @@ export default function OpportunityRadarScreen() {
       </View>
 
       {videos.length > 0 && scannedSig !== null && scannedSig !== currentScanSig ? (
-        <Text style={styles.staleHint}>
-          Scan filters updated · tap Scan to refresh results.
-        </Text>
+        <Text style={styles.staleHint}>Scan filters updated · tap Scan to refresh results.</Text>
       ) : null}
 
       {/* Expandable Filter & Sort Panel (inspired by YouTube Search) */}
@@ -721,6 +735,7 @@ export default function OpportunityRadarScreen() {
               <PressableFeedback
                 accessibilityRole="button"
                 onPress={resetAllFilters}
+                hitSlop={8}
                 style={styles.resetBtn}
               >
                 <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
@@ -729,7 +744,10 @@ export default function OpportunityRadarScreen() {
             )}
           </View>
 
-          <View style={loading ? styles.controlDisabled : undefined} pointerEvents={loading ? 'none' : 'auto'}>
+          <View
+            style={loading ? styles.controlDisabled : undefined}
+            pointerEvents={loading ? 'none' : 'auto'}
+          >
             <View style={styles.scanFiltersStack}>
               <Choices
                 label="Published"
@@ -814,7 +832,10 @@ export default function OpportunityRadarScreen() {
                     }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
-                    <Text numberOfLines={1} style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                    >
                       {opt.label}
                       {hasResults ? ` · ${opt.count}` : ''}
                     </Text>
@@ -845,7 +866,10 @@ export default function OpportunityRadarScreen() {
                     }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
-                    <Text numberOfLines={1} style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                    >
                       {opt.label}
                     </Text>
                   </PressableFeedback>
@@ -875,7 +899,10 @@ export default function OpportunityRadarScreen() {
                     }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
-                    <Text numberOfLines={1} style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.filterChipText, active && styles.filterChipTextActive]}
+                    >
                       {opt.label}
                     </Text>
                   </PressableFeedback>
@@ -933,7 +960,9 @@ export default function OpportunityRadarScreen() {
           {!keyReady && (
             <Action
               title="Open YouTube Search settings"
-              onPress={() => router.navigate('/youtube-search')}
+              onPress={() =>
+                router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+              }
             />
           )}
         </View>
@@ -960,7 +989,7 @@ export default function OpportunityRadarScreen() {
             Showing {filteredCandidates.length} of {analysis.analyzedVideos}
             {formatFilter !== 'all' ? ` · ${formatTitleFormatLabel(formatFilter)}` : ''}
           </Text>
-          <PressableFeedback accessibilityRole="button" onPress={resetResultFilters}>
+          <PressableFeedback accessibilityRole="button" hitSlop={8} onPress={resetResultFilters}>
             <Text style={styles.resetText}>Clear</Text>
           </PressableFeedback>
         </View>
@@ -1005,7 +1034,9 @@ export default function OpportunityRadarScreen() {
                   <Action
                     title="Set YouTube API Key"
                     primary
-                    onPress={() => router.navigate('/youtube-search')}
+                    onPress={() =>
+                      router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+                    }
                   />
                 )}
               </View>
@@ -1018,7 +1049,10 @@ export default function OpportunityRadarScreen() {
               </Text>
             ) : undefined
           }
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+          ]}
           initialNumToRender={3}
           maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}

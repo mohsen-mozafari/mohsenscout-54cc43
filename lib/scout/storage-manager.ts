@@ -149,11 +149,7 @@ export async function getStorageReport(): Promise<StorageReport> {
     breakdown.libraryBytes;
 
   const health: StorageReport['health'] =
-    totalBytes > 10 * 1024 * 1024
-      ? 'heavy'
-      : totalBytes > 4 * 1024 * 1024
-        ? 'moderate'
-        : 'healthy';
+    totalBytes > 10 * 1024 * 1024 ? 'heavy' : totalBytes > 4 * 1024 * 1024 ? 'moderate' : 'healthy';
 
   return {
     totalBytes,
@@ -253,10 +249,20 @@ async function executeStorageMaintenance(options?: {
     return { removedKeys: 0, freedBytes: 0 };
   }
 
-  // Prune stale lastSearch session older than 14 days
+  // Prune stale transient search/radar/python/channel sessions older than 14 days
   const research = useResearch.getState();
-  if (research.lastSearch && Date.now() - research.lastSearch.savedAt > 14 * 24 * 60 * 60 * 1000) {
+  const staleCutoff = Date.now() - 14 * 24 * 60 * 60 * 1000;
+  if (research.lastSearch && research.lastSearch.savedAt < staleCutoff) {
     research.setLastSearch(null);
+  }
+  if (research.lastRadarSearch && research.lastRadarSearch.savedAt < staleCutoff) {
+    research.setLastRadarSearch(null);
+  }
+  if (research.lastPythonScout && research.lastPythonScout.savedAt < staleCutoff) {
+    research.setLastPythonScout(null);
+  }
+  if (research.lastChannelAnalysis && research.lastChannelAnalysis.savedAt < staleCutoff) {
+    research.setLastChannelAnalysis(null);
   }
 
   // 1. Prune SQLite caches in discrete background-priority steps so critical user writes

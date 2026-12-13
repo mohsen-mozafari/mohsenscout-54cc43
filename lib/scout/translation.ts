@@ -152,15 +152,9 @@ function putInMemory(kind: TranslationKind, itemId: string, fp: string, payload:
 const storyTranslationPool = new SharedRequestPool<Translated>();
 const videoTranslationPool = new SharedRequestPool<TranslatedVideo>();
 const articleTranslationPool = new SharedRequestPool<TranslatedArticle>();
-const MAX_QUEUED_TRANSLATIONS = 24;
-
-type QueuedTranslationEntry = {
-  run: () => Promise<void>;
-  cancel: () => void;
-};
-
-const pendingQueue: QueuedTranslationEntry[] = [];
-let queueRunning = false;
+const MAX_QUEUED_NATIVE_OPS = 24;
+const MAX_QUEUED_ONLINE_OPS = 32;
+const ONLINE_TRANSLATION_CONCURRENCY = 3;
 
 function makeAbortError(): Error {
   const err = new Error('Translation cancelled.');
@@ -168,83 +162,103 @@ function makeAbortError(): Error {
   return err;
 }
 
-function drainTranslationQueue(): void {
-  if (queueRunning) return;
-  const entry = pendingQueue.shift();
-  if (!entry) return;
-  queueRunning = true;
-  void entry.run().finally(() => {
-    queueRunning = false;
-    drainTranslationQueue();
-  });
-}
+function createBoundedWorkQueue(maxPending: number, maxConcurrent: number) {
+  type Entry = {
+    run: () => Promise<void>;
+    cancel: () => void;
+  };
+  const pending: Entry[] = [];
+  let runningCount = 0;
 
-function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-  if (signal?.aborted) {
-    return Promise.reject(makeAbortError());
+  function drain(): void {
+    while (runningCount < maxConcurrent && pending.length > 0) {
+      const entry = pending.shift();
+      if (!entry) break;
+      runningCount += 1;
+      void entry.run().finally(() => {
+        runningCount = Math.max(0, runningCount - 1);
+        drain();
+      });
+    }
   }
-  if (pendingQueue.length + (queueRunning ? 1 : 0) >= MAX_QUEUED_TRANSLATIONS) {
-    return Promise.reject(new Error('Translation queue is busy. Please wait a moment and try again.'));
-  }
 
-  return new Promise<T>((resolve, reject) => {
-    let settled = false;
-    let started = false;
+  return function enqueue<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    if (signal?.aborted) {
+      return Promise.reject(makeAbortError());
+    }
+    if (pending.length + runningCount >= maxPending) {
+      return Promise.reject(
+        new Error('Translation queue is busy. Please wait a moment and try again.'),
+      );
+    }
 
-    const cleanup = () => {
-      signal?.removeEventListener('abort', onAbort);
-    };
+    return new Promise<T>((resolve, reject) => {
+      let settled = false;
+      let started = false;
 
-    const entry: QueuedTranslationEntry = {
-      run: async () => {
-        if (settled || signal?.aborted) {
+      const cleanup = () => {
+        signal?.removeEventListener('abort', onAbort);
+      };
+
+      const entry: Entry = {
+        run: async () => {
+          if (settled || signal?.aborted) {
+            cleanup();
+            if (!settled) {
+              settled = true;
+              reject(makeAbortError());
+            }
+            return;
+          }
+          started = true;
+          try {
+            const value = await operation();
+            cleanup();
+            if (!settled) {
+              settled = true;
+              resolve(value);
+            }
+          } catch (err) {
+            cleanup();
+            if (!settled) {
+              settled = true;
+              reject(err);
+            }
+          }
+        },
+        cancel: () => {
           cleanup();
           if (!settled) {
             settled = true;
             reject(makeAbortError());
           }
-          return;
-        }
-        started = true;
-        try {
-          const value = await operation();
-          cleanup();
-          if (!settled) {
-            settled = true;
-            resolve(value);
-          }
-        } catch (err) {
-          cleanup();
-          if (!settled) {
-            settled = true;
-            reject(err);
+        },
+      };
+
+      const onAbort = () => {
+        if (!started) {
+          const idx = pending.indexOf(entry);
+          if (idx >= 0) {
+            pending.splice(idx, 1);
           }
         }
-      },
-      cancel: () => {
-        cleanup();
-        if (!settled) {
-          settled = true;
-          reject(makeAbortError());
-        }
-      },
-    };
+        entry.cancel();
+      };
 
-    const onAbort = () => {
-      if (!started) {
-        const idx = pendingQueue.indexOf(entry);
-        if (idx >= 0) {
-          pendingQueue.splice(idx, 1);
-        }
-      }
-      entry.cancel();
-    };
-
-    signal?.addEventListener('abort', onAbort, { once: true });
-    pendingQueue.push(entry);
-    drainTranslationQueue();
-  });
+      signal?.addEventListener('abort', onAbort, { once: true });
+      pending.push(entry);
+      drain();
+    });
+  };
 }
+
+// Native ML Kit pack checks/downloads/translations must remain serialized on Android.
+const queueNativeOperation = createBoundedWorkQueue(MAX_QUEUED_NATIVE_OPS, 1);
+// Online neural translations run on an independent bounded concurrent lane so pack downloads never stall HTTP cards.
+const queueOnlineOperation = createBoundedWorkQueue(
+  MAX_QUEUED_ONLINE_OPS,
+  ONLINE_TRANSLATION_CONCURRENCY,
+);
 
 let modelJob: Promise<void> | undefined;
 let cacheGeneration = 0;
@@ -286,7 +300,7 @@ export const useModel = create<{
     if (modelJob) return Promise.all([modePromise, modelJob]).then(() => undefined);
     set({ status: 'Checking', problem: '' });
     const native = bridge;
-    modelJob = queueOperation(() => native.isReady())
+    modelJob = queueNativeOperation(() => native.isReady())
       .then((ready) => set({ status: ready ? 'Ready' : 'Not Downloaded', problem: '' }))
       .catch((error: unknown) => set({ status: 'Error', problem: message(error) }))
       .finally(() => {
@@ -299,7 +313,7 @@ export const useModel = create<{
     if (!bridge) return Promise.resolve();
     set({ status: 'Downloading', problem: '' });
     const native = bridge;
-    modelJob = queueOperation(() => native.download(repair))
+    modelJob = queueNativeOperation(() => native.download(repair))
       .then((ready) => {
         if (!ready) throw new Error('The Persian language pack was not installed.');
         set({ status: 'Ready', problem: '' });
@@ -358,16 +372,24 @@ async function runTranslationWithGlossary(
   if (mode === 'offline') {
     if (!bridge) throw new Error(unavailable);
     const native = bridge;
-    const out = await translateFields(
-      fields,
-      wrap((parts) => translatePartsOffline(native, parts, signal)),
+    const out = await queueNativeOperation(
+      () =>
+        translateFields(
+          fields,
+          wrap((parts) => translatePartsOffline(native, parts, signal)),
+        ),
+      signal,
     );
     return { ...out, engine: 'offline' };
   }
   if (mode === 'online' || !bridge) {
-    const out = await translateFields(
-      fields,
-      wrap((parts) => translatePartsOnline(parts, signal)),
+    const out = await queueOnlineOperation(
+      () =>
+        translateFields(
+          fields,
+          wrap((parts) => translatePartsOnline(parts, signal)),
+        ),
+      signal,
     );
     return { ...out, engine: 'online' };
   }
@@ -377,16 +399,18 @@ async function runTranslationWithGlossary(
   let out: Pick<Story, 'title' | 'summary' | 'body'> | undefined;
 
   try {
-    const ready = await native.isReady();
-    if (signal?.aborted) throw makeAbortError();
-    if (ready) {
-      out = await translateFields(
+    out = await queueNativeOperation(async () => {
+      const ready = await native.isReady();
+      if (signal?.aborted) throw makeAbortError();
+      if (!ready) return undefined;
+      const offlineOut = await translateFields(
         fields,
         wrap((parts) => translatePartsOffline(native, parts, signal)),
       );
       usedOffline = true;
       useModel.setState({ status: 'Ready', problem: '' });
-    }
+      return offlineOut;
+    }, signal);
   } catch (err) {
     if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
       throw makeAbortError();
@@ -395,9 +419,13 @@ async function runTranslationWithGlossary(
   }
 
   if (!out) {
-    out = await translateFields(
-      fields,
-      wrap((parts) => translatePartsOnline(parts, signal)),
+    out = await queueOnlineOperation(
+      () =>
+        translateFields(
+          fields,
+          wrap((parts) => translatePartsOnline(parts, signal)),
+        ),
+      signal,
     );
   }
   return { ...out, engine: usedOffline ? 'offline' : 'online' };
@@ -465,33 +493,32 @@ export function translateStory(story: Story, signal?: AbortSignal): Promise<Tran
 
   return storyTranslationPool.acquire(
     jobKey,
-    (upstreamSignal) =>
-      queueOperation(async () => {
-        const glossary = useResearch.getState().glossary;
-        const content = storyFingerprint(story, glossary);
-        const cached = await cachedTranslation(story).catch(() => undefined);
-        if (cached) return cached;
+    async (upstreamSignal) => {
+      const glossary = useResearch.getState().glossary;
+      const content = storyFingerprint(story, glossary);
+      const cached = await cachedTranslation(story).catch(() => undefined);
+      if (cached) return cached;
 
-        const translation = await runTranslationWithGlossary(story, glossary, upstreamSignal).catch(
-          (err) => {
-            if (!(err instanceof Error && err.name === 'AbortError')) {
-              recordTranslationError();
-            }
-            throw err;
-          },
-        );
-        if (startGen === cacheGeneration) {
-          putInMemory('story', story.id, content, translation);
-          await writeCachedTranslation({
-            kind: 'story',
-            itemId: story.id,
-            fingerprint: content,
-            payloadJson: JSON.stringify(translation),
-            updatedAt: Date.now(),
-          }).catch(() => undefined);
-        }
-        return translation;
-      }, upstreamSignal),
+      const translation = await runTranslationWithGlossary(story, glossary, upstreamSignal).catch(
+        (err) => {
+          if (!(err instanceof Error && err.name === 'AbortError')) {
+            recordTranslationError();
+          }
+          throw err;
+        },
+      );
+      if (startGen === cacheGeneration) {
+        putInMemory('story', story.id, content, translation);
+        await writeCachedTranslation({
+          kind: 'story',
+          itemId: story.id,
+          fingerprint: content,
+          payloadJson: JSON.stringify(translation),
+          updatedAt: Date.now(),
+        }).catch(() => undefined);
+      }
+      return translation;
+    },
     signal,
   );
 }
@@ -558,44 +585,43 @@ export function translateVideo(video: Video, signal?: AbortSignal): Promise<Tran
 
   return videoTranslationPool.acquire(
     jobKey,
-    (upstreamSignal) =>
-      queueOperation(async () => {
-        const glossary = useResearch.getState().glossary;
-        const content = videoFingerprint(video, glossary);
-        const cached = await cachedVideoTranslation(video).catch(() => undefined);
-        if (cached) return cached;
+    async (upstreamSignal) => {
+      const glossary = useResearch.getState().glossary;
+      const content = videoFingerprint(video, glossary);
+      const cached = await cachedVideoTranslation(video).catch(() => undefined);
+      if (cached) return cached;
 
-        const out = await runTranslationWithGlossary(
-          {
-            title: video.title,
-            summary: video.description.slice(0, 1200),
-            body: '',
-          },
-          glossary,
-          upstreamSignal,
-        ).catch((err) => {
-          if (!(err instanceof Error && err.name === 'AbortError')) {
-            recordTranslationError();
-          }
-          throw err;
-        });
-        const translation: TranslatedVideo = {
-          title: out.title,
-          description: out.summary,
-          engine: out.engine,
-        };
-        if (startGen === cacheGeneration) {
-          putInMemory('video', video.id, content, translation);
-          await writeCachedTranslation({
-            kind: 'video',
-            itemId: video.id,
-            fingerprint: content,
-            payloadJson: JSON.stringify(translation),
-            updatedAt: Date.now(),
-          }).catch(() => undefined);
+      const out = await runTranslationWithGlossary(
+        {
+          title: video.title,
+          summary: video.description.slice(0, 1200),
+          body: '',
+        },
+        glossary,
+        upstreamSignal,
+      ).catch((err) => {
+        if (!(err instanceof Error && err.name === 'AbortError')) {
+          recordTranslationError();
         }
-        return translation;
-      }, upstreamSignal),
+        throw err;
+      });
+      const translation: TranslatedVideo = {
+        title: out.title,
+        description: out.summary,
+        engine: out.engine,
+      };
+      if (startGen === cacheGeneration) {
+        putInMemory('video', video.id, content, translation);
+        await writeCachedTranslation({
+          kind: 'video',
+          itemId: video.id,
+          fingerprint: content,
+          payloadJson: JSON.stringify(translation),
+          updatedAt: Date.now(),
+        }).catch(() => undefined);
+      }
+      return translation;
+    },
     signal,
   );
 }
@@ -614,108 +640,107 @@ export function translateArticleText(
 
   return articleTranslationPool.acquire(
     jobKey,
-    (upstreamSignal) =>
-      queueOperation(async () => {
-        const gen = cacheGeneration;
-        const glossary = useResearch.getState().glossary;
-        const content = JSON.stringify([title, body, glossarySignatureFor(glossary)]);
-        const mem = getFromMemory('article', storyId, content);
-        if (mem) {
-          const parsed = articleTranslationSchema.safeParse(mem);
-          if (parsed.success) return parsed.data;
+    async (upstreamSignal) => {
+      const gen = cacheGeneration;
+      const glossary = useResearch.getState().glossary;
+      const content = JSON.stringify([title, body, glossarySignatureFor(glossary)]);
+      const mem = getFromMemory('article', storyId, content);
+      if (mem) {
+        const parsed = articleTranslationSchema.safeParse(mem);
+        if (parsed.success) return parsed.data;
+      }
+
+      try {
+        const row = await readCachedTranslation('article', storyId);
+        if (gen === cacheGeneration && row && row.fingerprint === content) {
+          const parsed = articleTranslationSchema.parse(JSON.parse(row.payloadJson));
+          putInMemory('article', storyId, content, parsed);
+          return parsed;
         }
 
-        try {
-          const row = await readCachedTranslation('article', storyId);
-          if (gen === cacheGeneration && row && row.fingerprint === content) {
-            const parsed = articleTranslationSchema.parse(JSON.parse(row.payloadJson));
-            putInMemory('article', storyId, content, parsed);
-            return parsed;
-          }
-
-          // Lazy migration from legacy AsyncStorage key
-          const legacyKey = `${LEGACY_ARTICLE_PREFIX}${storyId}`;
-          const raw =
-            gen === cacheGeneration ? await AsyncStorage.getItem(legacyKey).catch(() => null) : null;
-          if (gen === cacheGeneration && raw) {
-            const parsed = z
-              .object({
-                content: z.string(),
-                title: z.string(),
-                paragraphs: z.array(z.string()),
-                engine: z.enum(['offline', 'online']).optional(),
-              })
-              .parse(JSON.parse(raw));
-            if (parsed.content === content && gen === cacheGeneration) {
-              const migrated: TranslatedArticle = {
-                title: parsed.title,
-                paragraphs: parsed.paragraphs,
-                engine: parsed.engine,
-              };
-              putInMemory('article', storyId, content, migrated);
-              let persisted = false;
-              try {
-                if (gen === cacheGeneration) {
-                  await writeCachedTranslation({
-                    kind: 'article',
-                    itemId: storyId,
-                    fingerprint: content,
-                    payloadJson: JSON.stringify(migrated),
-                    updatedAt: Date.now(),
-                  });
-                  persisted = true;
-                }
-              } catch {
-                // Keep legacy key until durable migration succeeds.
+        // Lazy migration from legacy AsyncStorage key
+        const legacyKey = `${LEGACY_ARTICLE_PREFIX}${storyId}`;
+        const raw =
+          gen === cacheGeneration ? await AsyncStorage.getItem(legacyKey).catch(() => null) : null;
+        if (gen === cacheGeneration && raw) {
+          const parsed = z
+            .object({
+              content: z.string(),
+              title: z.string(),
+              paragraphs: z.array(z.string()),
+              engine: z.enum(['offline', 'online']).optional(),
+            })
+            .parse(JSON.parse(raw));
+          if (parsed.content === content && gen === cacheGeneration) {
+            const migrated: TranslatedArticle = {
+              title: parsed.title,
+              paragraphs: parsed.paragraphs,
+              engine: parsed.engine,
+            };
+            putInMemory('article', storyId, content, migrated);
+            let persisted = false;
+            try {
+              if (gen === cacheGeneration) {
+                await writeCachedTranslation({
+                  kind: 'article',
+                  itemId: storyId,
+                  fingerprint: content,
+                  payloadJson: JSON.stringify(migrated),
+                  updatedAt: Date.now(),
+                });
+                persisted = true;
               }
-              if (persisted && gen === cacheGeneration) {
-                await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
-              }
-              return migrated;
+            } catch {
+              // Keep legacy key until durable migration succeeds.
             }
+            if (persisted && gen === cacheGeneration) {
+              await AsyncStorage.removeItem(legacyKey).catch(() => undefined);
+            }
+            return migrated;
           }
-        } catch {
-          // Ignore corrupt cache
         }
+      } catch {
+        // Ignore corrupt cache
+      }
 
-        const out = await runTranslationWithGlossary(
-          { title, summary: '', body },
-          glossary,
-          upstreamSignal,
-        ).catch((err) => {
-          if (!(err instanceof Error && err.name === 'AbortError')) {
-            recordTranslationError();
-          }
-          throw err;
-        });
-        const translatedParagraphs = out.body
-          .split(/\n{2,}/)
-          .map((p) => p.trim())
-          .filter(Boolean);
-        const result: TranslatedArticle = {
-          title: out.title,
-          paragraphs: translatedParagraphs.length ? translatedParagraphs : [out.body],
-          engine: out.engine,
-        };
-        if (startGen === cacheGeneration) {
-          putInMemory('article', storyId, content, result);
-          await writeCachedTranslation({
-            kind: 'article',
-            itemId: storyId,
-            fingerprint: content,
-            payloadJson: JSON.stringify(result),
-            updatedAt: Date.now(),
-          }).catch(() => undefined);
+      const out = await runTranslationWithGlossary(
+        { title, summary: '', body },
+        glossary,
+        upstreamSignal,
+      ).catch((err) => {
+        if (!(err instanceof Error && err.name === 'AbortError')) {
+          recordTranslationError();
         }
-        return result;
-      }, upstreamSignal),
+        throw err;
+      });
+      const translatedParagraphs = out.body
+        .split(/\n{2,}/)
+        .map((p) => p.trim())
+        .filter(Boolean);
+      const result: TranslatedArticle = {
+        title: out.title,
+        paragraphs: translatedParagraphs.length ? translatedParagraphs : [out.body],
+        engine: out.engine,
+      };
+      if (startGen === cacheGeneration) {
+        putInMemory('article', storyId, content, result);
+        await writeCachedTranslation({
+          kind: 'article',
+          itemId: storyId,
+          fingerprint: content,
+          payloadJson: JSON.stringify(result),
+          updatedAt: Date.now(),
+        }).catch(() => undefined);
+      }
+      return result;
+    },
     signal,
   );
 }
 
 export function clearTranslationCache(saved: Story[]) {
   cacheGeneration += 1;
-  return queueOperation(async () => {
+  return queueNativeOperation(async () => {
     cacheGeneration += 1;
     const keepIds = new Set(saved.map((s) => s.id));
     memoryCache.clear();

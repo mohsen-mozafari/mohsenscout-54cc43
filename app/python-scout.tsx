@@ -27,7 +27,7 @@ import {
   View,
 } from 'react-native';
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { Action, Choices, ErrorText } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
@@ -35,6 +35,7 @@ import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import {
+  isPythonScoutInvalidKey,
   openAndroidPythonWorkbook,
   runAndroidPythonScout,
   shareAndroidPythonWorkbook,
@@ -49,7 +50,7 @@ import {
 import { ink } from '@/lib/scout/theme';
 import type { Video } from '@/lib/scout/youtube';
 
-type SinceOption = 'any' | 'today' | 'week' | 'month' | 'year';
+type SinceOption = 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
 type LengthOption = 'any' | 'short' | 'medium' | 'long';
 type SortOption = 'breakout' | 'momentum' | 'views' | 'engagement' | 'likes' | 'recent';
 
@@ -60,6 +61,7 @@ const DEFAULT_MAX_RESULTS = 50;
 
 const SINCE_CHOICES: Array<{ label: string; value: SinceOption }> = [
   { label: 'Any time', value: 'any' },
+  { label: '1h', value: 'hour' },
   { label: '24h', value: 'today' },
   { label: '7 days', value: 'week' },
   { label: '30 days', value: 'month' },
@@ -128,6 +130,11 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
 
 export default function PythonScoutScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const configured = useConnection((s) => s.configured);
+  const connectionStatus = useConnection((s) => s.status);
+  const initializeConnection = useConnection((s) => s.initialize);
+  const markConnection = useConnection((s) => s.mark);
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
@@ -153,7 +160,6 @@ export default function PythonScoutScreen() {
     () => lastPythonScout?.response ?? null,
   );
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
-  const [apiKeyReady, setApiKeyReady] = useState<boolean | null>(null);
   const [hydratedFrom, setHydratedFrom] = useState<number | null>(
     () => lastPythonScout?.savedAt ?? null,
   );
@@ -196,15 +202,6 @@ export default function PythonScoutScreen() {
     setMaxResults(DEFAULT_MAX_RESULTS);
   }, []);
 
-  const checkApiKey = useCallback(async () => {
-    try {
-      const key = await getKey();
-      if (mountedRef.current) setApiKeyReady(Boolean(key));
-    } catch {
-      if (mountedRef.current) setApiKeyReady(false);
-    }
-  }, []);
-
   const connectionRevision = useConnection((state) => state.revision);
   const activeKeyRevisionRef = useRef<number | null>(null);
 
@@ -223,6 +220,7 @@ export default function PythonScoutScreen() {
 
   useEffect(() => {
     mountedRef.current = true;
+    void initializeConnection();
     return () => {
       mountedRef.current = false;
       scanTokenRef.current += 1;
@@ -230,12 +228,12 @@ export default function PythonScoutScreen() {
       abortRef.current?.abort();
       abortRef.current = null;
     };
-  }, []);
+  }, [initializeConnection]);
 
   useFocusEffect(
     useCallback(() => {
-      void checkApiKey();
-    }, [checkApiKey]),
+      void initializeConnection();
+    }, [initializeConnection]),
   );
 
   const handleCancel = useCallback(() => {
@@ -265,7 +263,6 @@ export default function PythonScoutScreen() {
         key = (await getKey()).trim();
       } catch (err) {
         if (!mountedRef.current) return;
-        setApiKeyReady(false);
         setError(
           err instanceof Error
             ? err.message
@@ -275,11 +272,10 @@ export default function PythonScoutScreen() {
       }
       if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
       if (!key) {
-        setApiKeyReady(false);
+        markConnection('Not configured');
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
         return;
       }
-      setApiKeyReady(true);
 
       const quotaDay = currentQuotaDay();
       if (!tryReserveQuota('search')) {
@@ -290,7 +286,9 @@ export default function PythonScoutScreen() {
       const reservedGeneralUnits = 3;
       if (!tryReserveQuota('details', reservedGeneralUnits)) {
         releaseQuotaReservation('search', 1, quotaDay);
-        setError('Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
+        setError(
+          'Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
+        );
         return;
       }
 
@@ -329,9 +327,11 @@ export default function PythonScoutScreen() {
         }
         if (!response.ok) {
           setLastRunFailed(true);
+          if (isPythonScoutInvalidKey(response)) markConnection('Invalid');
           setError(response.error ?? 'Python Scout could not complete this scan.');
         } else {
           const savedAt = Date.now();
+          markConnection('Connected');
           setLastRunFailed(false);
           setResult(response);
           setHydratedFrom(savedAt);
@@ -354,7 +354,10 @@ export default function PythonScoutScreen() {
       } finally {
         releaseQuotaReservation('search', 1, quotaDay);
         releaseQuotaReservation('details', reservedGeneralUnits, quotaDay);
-        if (mountedRef.current && (scanTokenRef.current === token || abortRef.current === controller)) {
+        if (
+          mountedRef.current &&
+          (scanTokenRef.current === token || abortRef.current === controller)
+        ) {
           setLoading(false);
           setCancelling(false);
           if (abortRef.current === controller) {
@@ -364,7 +367,19 @@ export default function PythonScoutScreen() {
         }
       }
     },
-    [cancelling, isAndroid, length, loading, maxResults, recordQuotaUsage, setLastPythonScout, since, sort, topic],
+    [
+      cancelling,
+      isAndroid,
+      length,
+      loading,
+      markConnection,
+      maxResults,
+      recordQuotaUsage,
+      setLastPythonScout,
+      since,
+      sort,
+      topic,
+    ],
   );
 
   const handleOpenWorkbook = useCallback(async () => {
@@ -456,7 +471,7 @@ export default function PythonScoutScreen() {
   );
 
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
-  const keyReady = apiKeyReady === true;
+  const keyReady = configured && connectionStatus !== 'Invalid';
 
   const listHeader = (
     <View style={styles.headerStack}>
@@ -477,7 +492,9 @@ export default function PythonScoutScreen() {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel="Configure YouTube API key in YouTube Search"
-          onPress={() => router.navigate('/youtube-search')}
+          onPress={() =>
+            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+          }
           style={[styles.keyPill, keyReady ? styles.keyPillReady : styles.keyPillMissing]}
         >
           <KeyRound size={12.5} color={keyReady ? ink.live : ink.amber} strokeWidth={2} />
@@ -485,7 +502,11 @@ export default function PythonScoutScreen() {
             numberOfLines={1}
             style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}
           >
-            {keyReady ? 'API Ready' : 'Set API Key'}
+            {configured
+              ? connectionStatus === 'Invalid'
+                ? 'Key Invalid'
+                : 'API Ready'
+              : 'Set API Key'}
           </Text>
         </PressableFeedback>
       </View>
@@ -534,6 +555,7 @@ export default function PythonScoutScreen() {
                 setUserEdited(true);
                 setTopic('');
               }}
+              hitSlop={8}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -569,7 +591,9 @@ export default function PythonScoutScreen() {
           <PressableFeedback
             isDisabled={cancelling}
             accessibilityRole="button"
-            accessibilityLabel={cancelling ? 'Cancelling Python Scout scan' : 'Cancel Python Scout scan'}
+            accessibilityLabel={
+              cancelling ? 'Cancelling Python Scout scan' : 'Cancel Python Scout scan'
+            }
             accessibilityState={{ disabled: cancelling, busy: cancelling }}
             onPress={handleCancel}
             style={[
@@ -595,10 +619,7 @@ export default function PythonScoutScreen() {
             accessibilityLabel="Run Python Scout"
             accessibilityState={{ disabled: !topic.trim() || !isAndroid, busy: false }}
             onPress={() => void handleRun()}
-            style={[
-              styles.scanBtn,
-              (!topic.trim() || !isAndroid) && styles.scanBtnDisabled,
-            ]}
+            style={[styles.scanBtn, (!topic.trim() || !isAndroid) && styles.scanBtnDisabled]}
           >
             <Search size={17} color={ink.black} strokeWidth={2.2} />
           </PressableFeedback>
@@ -628,6 +649,7 @@ export default function PythonScoutScreen() {
               <PressableFeedback
                 accessibilityRole="button"
                 onPress={handleResetFilters}
+                hitSlop={8}
                 style={styles.resetBtn}
               >
                 <RotateCcw size={12} color={ink.live} strokeWidth={2} />
@@ -690,7 +712,19 @@ export default function PythonScoutScreen() {
         </View>
       )}
 
-      {!!error && <ErrorText>{error}</ErrorText>}
+      {!!error && (
+        <View style={{ gap: 8 }}>
+          <ErrorText>{error}</ErrorText>
+          {!keyReady && (
+            <Action
+              title="Open YouTube Search settings"
+              onPress={() =>
+                router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+              }
+            />
+          )}
+        </View>
+      )}
 
       {result && result.warnings.length > 0 && (
         <View style={styles.warningCard}>
@@ -779,8 +813,8 @@ export default function PythonScoutScreen() {
           <FileSpreadsheet size={28} color={ink.live} strokeWidth={1.7} />
           <Text style={styles.emptyTitle}>Excel research report</Text>
           <Text style={styles.emptyBody}>
-            Scans up to 50 videos, ranks breakout signals, and builds a 3-sheet .xlsx workbook
-            ready to open or share.
+            Scans up to 50 videos, ranks breakout signals, and builds a 3-sheet .xlsx workbook ready
+            to open or share.
           </Text>
         </View>
       )}
@@ -799,7 +833,10 @@ export default function PythonScoutScreen() {
           keyExtractor={(item) => item.video.id}
           renderItem={renderVideoItem}
           ListHeaderComponent={listHeader}
-          contentContainerStyle={styles.listContent}
+          contentContainerStyle={[
+            styles.listContent,
+            { paddingBottom: Math.max(insets.bottom, 20) + 20 },
+          ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
           initialNumToRender={3}

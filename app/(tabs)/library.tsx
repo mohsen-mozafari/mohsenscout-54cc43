@@ -542,6 +542,7 @@ export default function Library() {
   const totalNotes = useMemo(() => {
     const keys = new Set<string>();
     for (const [k, ann] of Object.entries(annotations)) {
+      if (!k.startsWith('story:') && !k.startsWith('video:')) continue;
       if (ann.note?.trim() || (ann.quotes && ann.quotes.length > 0)) keys.add(k);
     }
     for (const [videoId, ts] of Object.entries(timestampNotes)) {
@@ -1009,7 +1010,9 @@ export default function Library() {
                                 </PressableFeedback>
                               )}
                               {confirmDeleteProjectId === project.id ? (
-                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                <View
+                                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+                                >
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Confirm delete ${project.name}`}
@@ -1028,7 +1031,13 @@ export default function Library() {
                                       },
                                     ]}
                                   >
-                                    <Text style={{ color: ink.danger, fontSize: 11.5, fontWeight: '700' }}>
+                                    <Text
+                                      style={{
+                                        color: ink.danger,
+                                        fontSize: 11.5,
+                                        fontWeight: '700',
+                                      }}
+                                    >
                                       Delete
                                     </Text>
                                   </PressableFeedback>
@@ -1036,9 +1045,18 @@ export default function Library() {
                                     accessibilityRole="button"
                                     accessibilityLabel={`Cancel delete ${project.name}`}
                                     onPress={() => setConfirmDeleteProjectId('')}
-                                    style={[styles.iconBtn, { paddingHorizontal: 8, width: 'auto' }]}
+                                    style={[
+                                      styles.iconBtn,
+                                      { paddingHorizontal: 8, width: 'auto' },
+                                    ]}
                                   >
-                                    <Text style={{ color: ink.secondary, fontSize: 11.5, fontWeight: '600' }}>
+                                    <Text
+                                      style={{
+                                        color: ink.secondary,
+                                        fontSize: 11.5,
+                                        fontWeight: '600',
+                                      }}
+                                    >
                                       Cancel
                                     </Text>
                                   </PressableFeedback>
@@ -1114,16 +1132,19 @@ export default function Library() {
                       {glossary.map((entry) => (
                         <View key={entry.id} style={styles.glossaryRow}>
                           <Text style={styles.glossarySource}>{entry.source}</Text>
-                          <Text style={styles.glossaryArrow}>
-                            {I18nManager.isRTL ? '←' : '→'}
-                          </Text>
+                          <Text style={styles.glossaryArrow}>{I18nManager.isRTL ? '←' : '→'}</Text>
                           <Text style={styles.glossaryTarget}>{entry.target}</Text>
                           <PressableFeedback
                             accessibilityRole="button"
                             accessibilityLabel={`Remove ${entry.source}`}
                             onPress={() => removeGlossaryEntry(entry.id)}
                             hitSlop={12}
-                            style={{ minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' }}
+                            style={{
+                              minWidth: 36,
+                              minHeight: 36,
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                            }}
                           >
                             <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
                           </PressableFeedback>

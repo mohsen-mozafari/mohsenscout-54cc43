@@ -5,13 +5,7 @@ import type { Options, Video } from './youtube';
 import type { AndroidPythonScoutResponse } from './python-scout';
 import type { ChannelDataset } from './vendor/tubescope/types';
 
-export const PRODUCTION_TAGS = [
-  'Video Idea',
-  'Shorts',
-  'Script',
-  'Needs Check',
-  'Done',
-] as const;
+export const PRODUCTION_TAGS = ['Video Idea', 'Shorts', 'Script', 'Needs Check', 'Done'] as const;
 
 export type ProductionTag = (typeof PRODUCTION_TAGS)[number];
 
@@ -50,7 +44,7 @@ export type LastRadarSession = {
 
 export type LastPythonScoutSession = {
   topic: string;
-  since: 'any' | 'today' | 'week' | 'month' | 'year';
+  since: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
   length: 'any' | 'short' | 'medium' | 'long';
   sort: 'breakout' | 'momentum' | 'views' | 'engagement' | 'likes' | 'recent';
   maxResults: number;
@@ -242,9 +236,7 @@ export interface QuotaUsageToday {
 }
 
 function safeQuotaCount(value: unknown): number {
-  return typeof value === 'number' && Number.isFinite(value)
-    ? Math.max(0, Math.floor(value))
-    : 0;
+  return typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0;
 }
 
 /** Conservative quota usage for the current Pacific calendar day, including uncertain requests. */
@@ -808,9 +800,7 @@ export function buildDailyBriefing(
   const undatedCount = stories.filter(
     (s) => typeof s.date !== 'number' || !Number.isFinite(s.date) || s.date <= 0,
   ).length;
-  const watchlistHits = recentStories.filter(
-    (s) => matchingKeywords(s, watchlist).length > 0,
-  );
+  const watchlistHits = recentStories.filter((s) => matchingKeywords(s, watchlist).length > 0);
   const clusters = precomputedClusters ?? clusterStories(stories);
   const trendingClusters = clusters.filter((c) => c.related.length > 0);
   const topHeadline =
@@ -839,11 +829,21 @@ export function extractArticleFromHtml(html: string): {
   const scope = articleMatch ? articleMatch[1] : html;
 
   const cleaned = scope
-    .replace(/<(script|style|noscript|svg|nav|header|footer|aside|form|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(
+      /<(script|style|noscript|svg|nav|header|footer|aside|form|iframe)\b[^>]*>[\s\S]*?<\/\1>/gi,
+      ' ',
+    )
     .replace(/<!--[\s\S]*?-->/g, ' ');
 
   const rawParagraphs = [...cleaned.matchAll(/<(p|h2|h3|blockquote)\b[^>]*>([\s\S]*?)<\/\1>/gi)]
-    .map((m) => decodeHTML(m[2].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()))
+    .map((m) =>
+      decodeHTML(
+        m[2]
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim(),
+      ),
+    )
     .filter((text) => {
       if (text.length < 35) return false;
       const lower = text.toLowerCase();

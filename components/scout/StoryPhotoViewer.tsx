@@ -21,6 +21,7 @@ import {
   NATIVE_IMAGE_HEADERS,
   photoIdentityKey,
   shouldDismissPhoto,
+  validateLoadedPhoto,
   type LoadedPhoto,
   type PhotoSize as Size,
 } from '@/lib/scout/photo-quality';
@@ -92,10 +93,10 @@ export function StoryPhotoViewer({
     const list: GalleryEntry[] = [];
     const seenKeys = new Set<string>();
     if (primary) {
-      const primaryCandidates = buildGalleryCandidates(
+      const primaryCandidates = buildGalleryCandidates(primary.uri, [
         primary.uri,
-        [primary.uri, ...(fallbacks ?? [])],
-      );
+        ...(fallbacks ?? []),
+      ]);
       list.push({
         photo: { ...primary, uri: primaryCandidates[0] ?? primary.uri },
         candidates: primaryCandidates,
@@ -122,12 +123,7 @@ export function StoryPhotoViewer({
   if (!visible || gallery.length === 0) return null;
 
   return (
-    <StoryPhotoViewerInner
-      gallery={gallery}
-      title={title}
-      credit={credit}
-      onClose={onClose}
-    />
+    <StoryPhotoViewerInner gallery={gallery} title={title} credit={credit} onClose={onClose} />
   );
 }
 
@@ -147,10 +143,7 @@ function StoryPhotoViewerInner({
   const photo = entry.photo;
   const { uri } = photo;
   const [viewport, setViewport] = useState<Size>({ width: 0, height: 0 });
-  const [saveState, dispatchSave] = useReducer(
-    photoViewerSaveReducer,
-    initialPhotoViewerSaveState,
-  );
+  const [saveState, dispatchSave] = useReducer(photoViewerSaveReducer, initialPhotoViewerSaveState);
   const [displayed, setDisplayed] = useState<LoadedPhoto>();
   const prefetchedRef = useRef<Set<string>>(new Set());
   const mountedRef = useRef(true);
@@ -546,7 +539,9 @@ function ZoomablePhoto({
           withTiming(clamp(centerX - (centerX - x.value) * multiplier, width, drawingWidth, next)),
         );
         y.set(
-          withTiming(clamp(centerY - (centerY - y.value) * multiplier, height, drawingHeight, next)),
+          withTiming(
+            clamp(centerY - (centerY - y.value) * multiplier, height, drawingHeight, next),
+          ),
         );
         scale.set(withTiming(next));
       });
@@ -616,11 +611,11 @@ function ZoomablePhoto({
                 }
                 const w = source.width || 0;
                 const h = source.height || 0;
-                // YouTube returns a 120x90 gray placeholder for missing maxresdefault.jpg; fall back or fail.
-                if (w > 0 && w <= 120 && h > 0 && h <= 90 && activeUri.includes('ytimg.com')) {
+                if (validateLoadedPhoto(activeUri, w, h)) {
                   if (fallbackIndex + 1 < candidateUris.length) {
                     setFallbackIndex(fallbackIndex + 1);
                   } else {
+                    onLoad(undefined);
                     setState('error');
                   }
                   return;

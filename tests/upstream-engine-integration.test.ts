@@ -151,7 +151,7 @@ void test('Opportunity Radar keeps the same working bilingual video card as YouT
 
   // Both screens must render the shared video card; Radar must not use a reduced duplicate card.
   assert.match(radar, /import \{ VideoCard \} from ['"]@\/components\/scout\/VideoCard['"]/);
-  assert.match(radar, /<VideoCard video=\{item\.video\}/);
+  assert.match(radar, /<VideoCard\s+video=\{item\.video\}/);
   assert.match(search, /import \{ VideoCard \} from ['"]@\/components\/scout\/VideoCard['"]/);
   assert.match(search, /<VideoCard\s+video=\{item\}/);
 
@@ -160,8 +160,8 @@ void test('Opportunity Radar keeps the same working bilingual video card as YouT
   assert.match(card, /const handleToggleBilingual = useCallback\(async \(\) =>/);
   assert.match(card, /const next = await translateVideo\(video(?:,\s*[^)]+)?\)/);
   assert.match(card, /title=\{bilingual \? 'EN \+ FA' : 'Bilingual'\}/);
-  assert.match(card, /\{translation\.title\}/);
-  assert.match(card, /\{translation\.description\}/);
+  assert.match(card, /translation\.title/);
+  assert.match(card, /translation\.description/);
 });
 
 void test('Google and YouTube feed requests retain consent-bypass headers without a global URL', async () => {

@@ -4,12 +4,23 @@ import test from 'node:test';
 import vm from 'node:vm';
 import { createArticleReader } from '../lib/scout/article-reader-core';
 import { parseFeed, parseFeedDate, type Story } from '../lib/scout/feed';
+import { createChannelFetchJson } from '../lib/scout/channel-analysis';
 import { WORKER_SOURCE_TEMPLATE } from '../lib/scout/feed-worker';
 import { translateSingleOnline } from '../lib/scout/online-translate';
-import { dedupeGalleryUris, photoIdentityKey } from '../lib/scout/photo-quality';
+import {
+  dedupeGalleryUris,
+  photoIdentityKey,
+  validateLoadedPhoto,
+} from '../lib/scout/photo-quality';
 import { protectGlossaryTerms, restoreGlossaryTerms } from '../lib/scout/research-utils';
 import { createPhotoSaver, MAX_SAVED_PHOTO_HISTORY } from '../lib/scout/save-photo-core';
-import { defaultOptions, searchVideos, testKey, type QuotaBucketDelta } from '../lib/scout/youtube';
+import {
+  defaultOptions,
+  invalidKey,
+  searchVideos,
+  testKey,
+  type QuotaBucketDelta,
+} from '../lib/scout/youtube';
 
 const sampleStory: Story = {
   id: 'https://example.com/mission-update',
@@ -891,5 +902,205 @@ void test('1.0.8 — ninth-pass release-readiness regressions: structured XML li
   assert.ok(
     playerModal.includes('if (authSucceededRef.current)'),
     'VideoPlayerModal must reload player on auth close only when sign-in actually succeeded',
+  );
+});
+
+void test('1.0.8 — tenth-pass release audit: Channel API key classification & token isolation, proxied yt placeholder rejection, decoupled queues, TTL maintenance, RTL/UX parity', async () => {
+  const originalFetch = globalThis.fetch;
+  const releasedTokens: string[] = [];
+  let tokenCounter = 0;
+
+  try {
+    const requestedUrls: string[] = [];
+    const headerKeys: (string | null)[] = [];
+    let mode: 'badKey' | 'disabled' | 'quota' | 'ok' = 'badKey';
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const targetUrl =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      requestedUrls.push(targetUrl);
+      const headers = new Headers(init?.headers);
+      headerKeys.push(headers.get('X-Goog-Api-Key'));
+
+      if (mode === 'badKey') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              status: 'INVALID_ARGUMENT',
+              message: 'API key not valid. Please pass a valid API key.',
+              details: [{ reason: 'API_KEY_INVALID' }],
+            },
+          }),
+          { status: 400, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (mode === 'disabled') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              status: 'PERMISSION_DENIED',
+              message: 'YouTube Data API v3 has not been used in project before.',
+              details: [{ reason: 'accessNotConfigured' }],
+            },
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      if (mode === 'quota') {
+        return new Response(
+          JSON.stringify({
+            error: {
+              status: 'RESOURCE_EXHAUSTED',
+              message: 'Quota exceeded.',
+              errors: [{ reason: 'quotaExceeded' }],
+            },
+          }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return new Response(JSON.stringify({ items: [{ id: 'abc' }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    };
+    globalThis.fetch = mockFetch;
+
+    const fetcher = createChannelFetchJson<string>(
+      () => undefined,
+      5_000,
+      () => `day-token-${++tokenCounter}`,
+      (token) => {
+        if (token) releasedTokens.push(token);
+      },
+    );
+
+    const apiUrl =
+      'https://www.googleapis.com/youtube/v3/channels?part=snippet&id=UC123&key=AIzaSyTestSecretKey';
+
+    mode = 'badKey';
+    await assert.rejects(
+      () => fetcher(apiUrl),
+      (err: unknown) => invalidKey(err),
+      'HTTP 400 API_KEY_INVALID from Channel Analyzer must classify as invalidKey',
+    );
+
+    mode = 'disabled';
+    await assert.rejects(
+      () => fetcher(apiUrl),
+      (err: unknown) => invalidKey(err),
+      'HTTP 403 accessNotConfigured from Channel Analyzer must classify as invalidKey',
+    );
+
+    mode = 'quota';
+    await assert.rejects(
+      () => fetcher(apiUrl),
+      (err: unknown) => !invalidKey(err),
+      'HTTP 403 quotaExceeded must not be misclassified as invalidKey',
+    );
+
+    mode = 'ok';
+    const [ok1, ok2] = await Promise.all([fetcher(apiUrl), fetcher(apiUrl)]);
+    assert.deepEqual(ok1, { items: [{ id: 'abc' }] });
+    assert.deepEqual(ok2, { items: [{ id: 'abc' }] });
+
+    assert.equal(releasedTokens.length, 5);
+    assert.deepEqual(releasedTokens.slice(-2).sort(), ['day-token-4', 'day-token-5']);
+    assert.ok(
+      requestedUrls.every((u) => !u.includes('key=AIzaSy')),
+      'Channel fetch must strip API key from query string',
+    );
+    assert.ok(
+      headerKeys.every((k) => k === 'AIzaSyTestSecretKey'),
+      'Channel fetch must send API key in X-Goog-Api-Key header',
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  assert.equal(
+    validateLoadedPhoto(
+      'https://images.weserv.nl/?url=https%3A%2F%2Fi.ytimg.com%2Fvi%2Fabc%2Fmaxresdefault.jpg',
+      120,
+      90,
+    ),
+    'yt_placeholder',
+  );
+  assert.equal(validateLoadedPhoto('https://example.com/pixel.gif', 1, 1), 'tiny_pixel');
+  assert.equal(validateLoadedPhoto('https://i.ytimg.com/vi/abc/hqdefault.jpg', 480, 360), null);
+
+  const [
+    translation,
+    storageManager,
+    pythonScoutLib,
+    pythonScoutScript,
+    libraryScreen,
+    channelScreen,
+    pythonScreen,
+    ytSearchScreen,
+    radarScreen,
+    videoCard,
+    videoPlayerModal,
+    photoViewer,
+    articleReader,
+  ] = await Promise.all([
+    readFile(new URL('../lib/scout/translation.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../tools/youtube-scout/scripts/scout.py', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/StoryPhotoViewer.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    translation.includes('queueNativeOperation') &&
+      translation.includes('queueOnlineOperation') &&
+      translation.includes('createBoundedWorkQueue(MAX_QUEUED_NATIVE_OPS, 1)') &&
+      translation.includes('ONLINE_TRANSLATION_CONCURRENCY'),
+    'translation.ts must separate serial ML Kit queue from concurrent online queue',
+  );
+  assert.ok(
+    storageManager.includes('lastRadarSearch') &&
+      storageManager.includes('lastPythonScout') &&
+      storageManager.includes('lastChannelAnalysis'),
+    'storage-manager.ts must prune stale radar, python-scout, and channel-analysis sessions after TTL',
+  );
+  assert.ok(
+    pythonScoutLib.includes('isPythonScoutInvalidKey') && pythonScoutScript.includes('"errorCode"'),
+    'Python Scout native bridge and Python runner must expose structured errorCode and key invalidation checks',
+  );
+  assert.ok(
+    libraryScreen.includes("if (!k.startsWith('story:') && !k.startsWith('video:')) continue;"),
+    'Library totalNotes count must ignore orphaned non-story/non-video keys just like NotesHub',
+  );
+  assert.ok(
+    channelScreen.includes('useConnection') &&
+      channelScreen.includes("pathname: '/youtube-search'") &&
+      pythonScreen.includes('isPythonScoutInvalidKey') &&
+      pythonScreen.includes("{ label: '1h', value: 'hour' }") &&
+      ytSearchScreen.includes('setupKey?: string') &&
+      radarScreen.includes('loadingRef'),
+    'Analyzer, Python Scout, YouTube Search, and Opportunity Radar must share connection state and setupKey CTA routing',
+  );
+  assert.ok(
+    videoCard.includes('faFont.bold') &&
+      videoCard.includes('I18nManager.isRTL') &&
+      videoCard.includes('displayFa(') &&
+      videoPlayerModal.includes('faFont.bold') &&
+      videoPlayerModal.includes('I18nManager.isRTL') &&
+      videoPlayerModal.includes('displayFa(') &&
+      videoPlayerModal.includes('lastSaveTapRef'),
+    'VideoCard and VideoPlayerModal must match NewsCard Persian RTL/Vazirmatn typography and debounce Save',
+  );
+  assert.ok(
+    photoViewer.includes('validateLoadedPhoto(activeUri, w, h)') &&
+      articleReader.includes('hitSlop={6}'),
+    'StoryPhotoViewer must use validateLoadedPhoto and ArticleReaderModal dock icon buttons must specify hitSlop',
   );
 });

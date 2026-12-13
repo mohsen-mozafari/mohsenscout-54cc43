@@ -1870,6 +1870,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "workbookFileName": None,
             "quota": {"searchCalls": 0, "generalUnits": 0},
             "warnings": [], "error": "Enter a topic between 1 and 200 characters.",
+            "errorCode": "API",
         }, ensure_ascii=False)
     if not isinstance(api_key, str) or not api_key.strip():
         return json.dumps({
@@ -1877,6 +1878,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "workbookFileName": None,
             "quota": {"searchCalls": 0, "generalUnits": 0},
             "warnings": [], "error": "Add a YouTube Data API v3 key in YouTube Search settings.",
+            "errorCode": "NO_KEY",
         }, ensure_ascii=False)
     if not isinstance(max_results, int) or not 1 <= max_results <= 50:
         return json.dumps({
@@ -1884,6 +1886,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "workbookFileName": None,
             "quota": {"searchCalls": 0, "generalUnits": 0},
             "warnings": [], "error": "Android Scout currently supports 1 to 50 videos per scan.",
+            "errorCode": "API",
         }, ensure_ascii=False)
     if since not in SINCE_CHOICES or length not in LENGTH_CHOICES or sort not in SORT_CHOICES:
         return json.dumps({
@@ -1891,6 +1894,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "workbookFileName": None,
             "quota": {"searchCalls": 0, "generalUnits": 0},
             "warnings": [], "error": "One or more search filters are invalid.",
+            "errorCode": "API",
         }, ensure_ascii=False)
 
     cancel_kwargs = {"cancel_check": is_cancelled} if cancel_flag is not None else {}
@@ -1984,6 +1988,12 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
     except ScoutCancelledError:
         return cancelled_response()
     except ScoutError as exc:
+        error_code = (
+            "NO_KEY" if exc.code == EXIT_NO_KEY else
+            "BAD_KEY" if exc.code == EXIT_BAD_KEY else
+            "QUOTA" if exc.code == EXIT_QUOTA else
+            "API"
+        )
         return json.dumps({
             "ok": False,
             "topic": safe_topic,
@@ -1992,6 +2002,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
             "warnings": warnings,
             "error": str(exc),
+            "errorCode": error_code,
         }, ensure_ascii=False)
     except Exception as exc:
         return json.dumps({
@@ -2002,6 +2013,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
             "warnings": warnings,
             "error": str(exc) or exc.__class__.__name__,
+            "errorCode": "API",
         }, ensure_ascii=False)
 
 

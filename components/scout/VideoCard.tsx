@@ -14,7 +14,7 @@ import {
   TrendingUp,
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, ErrorText, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
@@ -34,10 +34,13 @@ import {
 } from '@/lib/scout/photo-quality';
 import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import { translateVideo, type TranslatedVideo } from '@/lib/scout/translation';
 import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
+
+const displayFa = (text: string) =>
+  Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
 
 const EMPTY_NOTES: never[] = [];
 const THUMB_ATTEMPT_TIMEOUT_MS = 9_000;
@@ -212,13 +215,21 @@ function VideoCardInner({
     setTranslating(true);
     try {
       const next = await translateVideo(video, controller.signal);
-      if (!mountedRef.current || activeVideoIdRef.current !== targetId || controller.signal.aborted) {
+      if (
+        !mountedRef.current ||
+        activeVideoIdRef.current !== targetId ||
+        controller.signal.aborted
+      ) {
         return;
       }
       setTranslation(next);
       setBilingual(true);
     } catch (err) {
-      if (!mountedRef.current || activeVideoIdRef.current !== targetId || controller.signal.aborted) {
+      if (
+        !mountedRef.current ||
+        activeVideoIdRef.current !== targetId ||
+        controller.signal.aborted
+      ) {
         return;
       }
       setTranslateError(err instanceof Error ? err.message : 'Could not translate this video.');
@@ -363,6 +374,7 @@ function VideoCardInner({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Inspect HD thumbnail"
+            hitSlop={6}
             onPress={() => setThumbOpen(true)}
             style={styles.hdThumbBtn}
           >
@@ -412,8 +424,8 @@ function VideoCardInner({
             {video.title}
           </Text>
           {bilingual && !!translation?.title && (
-            <Text numberOfLines={2} style={[styles.title, styles.faText]}>
-              {translation.title}
+            <Text numberOfLines={2} style={[styles.title, styles.faTitle]}>
+              {displayFa(translation.title)}
             </Text>
           )}
         </PressableFeedback>
@@ -432,7 +444,7 @@ function VideoCardInner({
 
         {bilingual && !!translation?.description && (
           <Text numberOfLines={2} style={[ui.small, styles.faText]}>
-            {translation.description}
+            {displayFa(translation.description)}
           </Text>
         )}
 
@@ -621,10 +633,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 21.5,
   },
-  faText: {
-    textAlign: 'right',
+  faTitle: {
     writingDirection: 'rtl',
-    color: ink.secondary,
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.bold,
+    color: ink.faTitle,
+    letterSpacing: 0,
+  },
+  faText: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    color: ink.faText,
+    letterSpacing: 0,
   },
   metaRow: {
     flexDirection: 'row',

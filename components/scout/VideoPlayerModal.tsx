@@ -40,6 +40,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AppState,
   BackHandler,
+  I18nManager,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -71,7 +72,7 @@ import {
   parseTimestampInput,
   useResearch,
 } from '@/lib/scout/research-store';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import {
   cachedVideoTranslation,
   translateVideo,
@@ -79,6 +80,9 @@ import {
 } from '@/lib/scout/translation';
 import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails, youtubeWatchUrl } from '@/lib/scout/youtube-links';
+
+const displayFa = (text: string) =>
+  Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
 
 type VideoPlayerModalProps = {
   video: Video | null;
@@ -353,6 +357,7 @@ function VideoPlayerSheet({
   const fitModeRef = useRef<VideoFitMode>('contain');
   const cmdKeyRef = useRef(0);
   const authSucceededRef = useRef(false);
+  const lastSaveTapRef = useRef(0);
   const resumeTargetRef = useRef<{ time: number; autoplay: boolean }>({ time: 0, autoplay: true });
 
   useEffect(() => {
@@ -1373,7 +1378,7 @@ function VideoPlayerSheet({
               <View style={styles.headerBlock}>
                 <Text style={styles.title}>{video.title}</Text>
                 {bilingual && translation?.title && (
-                  <Text style={[styles.title, styles.faText]}>{translation.title}</Text>
+                  <Text style={[styles.title, styles.faTitle]}>{displayFa(translation.title)}</Text>
                 )}
 
                 <View style={styles.metaRow}>
@@ -1426,7 +1431,12 @@ function VideoPlayerSheet({
                   <Action
                     title={saved ? 'Saved' : 'Save'}
                     primary={saved}
-                    onPress={() => onToggleSave(video)}
+                    onPress={() => {
+                      const now = Date.now();
+                      if (now - lastSaveTapRef.current < 260) return;
+                      lastSaveTapRef.current = now;
+                      onToggleSave(video);
+                    }}
                     icon={
                       <Bookmark
                         size={14}
@@ -1555,7 +1565,7 @@ function VideoPlayerSheet({
                           numberOfLines={expandedDesc ? undefined : 5}
                           style={[styles.descText, styles.faText]}
                         >
-                          {translation.description}
+                          {displayFa(translation.description)}
                         </Text>
                       )}
                       {video.description.length > 160 && (
@@ -2060,10 +2070,19 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     lineHeight: 24,
   },
-  faText: {
-    textAlign: 'right',
+  faTitle: {
     writingDirection: 'rtl',
-    color: ink.secondary,
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.bold,
+    color: ink.faTitle,
+    letterSpacing: 0,
+  },
+  faText: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    color: ink.faText,
+    letterSpacing: 0,
   },
   metaRow: {
     flexDirection: 'row',

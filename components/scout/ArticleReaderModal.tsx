@@ -297,7 +297,11 @@ function ArticleReaderModalInner({
         paragraphs,
         controller.signal,
       );
-      if (requestIdRef.current !== reqId || story.id !== targetStoryId || controller.signal.aborted) {
+      if (
+        requestIdRef.current !== reqId ||
+        story.id !== targetStoryId ||
+        controller.signal.aborted
+      ) {
         return;
       }
       setFaTitle(translated.title);
@@ -306,7 +310,11 @@ function ArticleReaderModalInner({
         setReadMode(mode);
       }
     } catch (err) {
-      if (requestIdRef.current !== reqId || story.id !== targetStoryId || controller.signal.aborted) {
+      if (
+        requestIdRef.current !== reqId ||
+        story.id !== targetStoryId ||
+        controller.signal.aborted
+      ) {
         return;
       }
       setError(err instanceof Error ? err.message : 'Could not translate article.');
@@ -558,9 +566,7 @@ function ArticleReaderModalInner({
                       articleUrl={story.url}
                       featured
                     />
-                    {!!story.credit && (
-                      <Text style={styles.creditText}>Image: {story.credit}</Text>
-                    )}
+                    {!!story.credit && <Text style={styles.creditText}>Image: {story.credit}</Text>}
                   </View>
                 )}
 
@@ -578,9 +584,7 @@ function ArticleReaderModalInner({
               const isSavedQuote = savedQuotes.includes(p.trim());
               const faText = faParagraphs?.[idx];
               return (
-                <View
-                  style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
-                >
+                <View style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}>
                   {showEn && (
                     <Text
                       selectable
@@ -674,6 +678,7 @@ function ArticleReaderModalInner({
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Decrease font size"
+                  hitSlop={6}
                   onPress={() => {
                     setFontSize((s) => Math.max(13.5, s - 1.5));
                   }}
@@ -684,6 +689,7 @@ function ArticleReaderModalInner({
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Increase font size"
+                  hitSlop={6}
                   onPress={() => {
                     setFontSize((s) => Math.min(23, s + 1.5));
                   }}
@@ -694,6 +700,7 @@ function ArticleReaderModalInner({
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Copy article text"
+                  hitSlop={6}
                   onPress={() => void handleCopyAll()}
                   style={[styles.dockIconBtn, copied && styles.dockIconBtnActive]}
                 >
@@ -706,6 +713,7 @@ function ArticleReaderModalInner({
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Open original article on web"
+                  hitSlop={6}
                   onPress={() => {
                     setError('');
                     void openLink(story.url).catch((err: unknown) => {

@@ -171,6 +171,30 @@ class AndroidEntryPointTests(unittest.TestCase):
                 scout.fetch_channels(["UC1234567890123456789012"], "test-api-key", quota)
         self.assertEqual(quota.units, 1)
 
+    def test_android_scan_emits_structured_error_codes(self) -> None:
+        no_key = json.loads(
+            scout.run_for_android("space science", "", 50, "week", "any", "breakout", ".")
+        )
+        self.assertEqual(no_key["errorCode"], "NO_KEY")
+
+        with patch.object(
+            scout, "search_ids", side_effect=scout.ScoutError("YouTube rejected the API key", code=scout.EXIT_BAD_KEY)
+        ):
+            bad_key = json.loads(
+                scout.run_for_android("space science", "bad-key", 50, "hour", "any", "breakout", ".")
+            )
+        self.assertFalse(bad_key["ok"])
+        self.assertEqual(bad_key["errorCode"], "BAD_KEY")
+
+        with patch.object(
+            scout, "search_ids", side_effect=scout.ScoutError("Quota exhausted", code=scout.EXIT_QUOTA)
+        ):
+            quota_err = json.loads(
+                scout.run_for_android("space science", "valid-key", 50, "week", "any", "breakout", ".")
+            )
+        self.assertFalse(quota_err["ok"])
+        self.assertEqual(quota_err["errorCode"], "QUOTA")
+
 
 if __name__ == "__main__":
     unittest.main()

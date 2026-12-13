@@ -180,7 +180,7 @@ const lastRadarSessionSchema = z.object({
 
 const lastPythonScoutSessionSchema = z.object({
   topic: z.string(),
-  since: z.enum(['any', 'today', 'week', 'month', 'year']),
+  since: z.enum(['any', 'hour', 'today', 'week', 'month', 'year']),
   length: z.enum(['any', 'short', 'medium', 'long']),
   sort: z.enum(['breakout', 'momentum', 'views', 'engagement', 'likes', 'recent']),
   maxResults: z.number().int().min(1).max(50),
@@ -195,6 +195,7 @@ const lastPythonScoutSessionSchema = z.object({
     }),
     warnings: z.array(z.string()),
     error: z.string().nullable(),
+    errorCode: z.enum(['NO_KEY', 'BAD_KEY', 'QUOTA', 'API']).optional(),
   }),
   savedAt: z.number(),
 });
@@ -370,7 +371,13 @@ export type PreReadyMutation =
   | { section: 'search'; op: 'setLastChannelAnalysis'; session: LastChannelAnalysisSession | null }
   | { section: 'saved_videos'; op: 'setSavedVideo'; video: Video; saved: boolean }
   | { section: 'annotations'; op: 'setAnnotation'; key: string; patch: Partial<ItemAnnotation> }
-  | { section: 'annotations'; op: 'setStoryQuote'; storyId: string; quote: string; included: boolean }
+  | {
+      section: 'annotations';
+      op: 'setStoryQuote';
+      storyId: string;
+      quote: string;
+      included: boolean;
+    }
   | { section: 'projects'; op: 'createProject'; project: ResearchProject }
   | { section: 'projects'; op: 'deleteProject'; projectId: string }
   | {
@@ -386,7 +393,12 @@ export type PreReadyMutation =
   | { section: 'glossary'; op: 'resetGlossary' }
   | { section: 'timestamp_notes'; op: 'addTimestampNote'; videoId: string; note: TimestampNote }
   | { section: 'timestamp_notes'; op: 'removeTimestampNote'; videoId: string; noteId: string }
-  | { section: 'settings'; op: 'recordQuotaUsage'; units: number; bucketDelta?: Partial<QuotaBuckets> }
+  | {
+      section: 'settings';
+      op: 'recordQuotaUsage';
+      units: number;
+      bucketDelta?: Partial<QuotaBuckets>;
+    }
   | { section: 'settings'; op: 'setThemeMode'; themeMode: ThemeMode }
   | { section: 'settings'; op: 'setDailyReminderEnabled'; enabled: boolean }
   | { section: 'settings'; op: 'setDailyReminderHour'; hour: number }
@@ -715,7 +727,8 @@ export function replayPreReadyMutations(
         const normalizedOptions = { ...defaultOptions, ...m.options };
         const id = savedSearchKey(m.query, normalizedOptions);
         const existing = state.savedSearches.filter(
-          (s) => s.id !== id && !isSameSavedSearch(s, { query: m.query, options: normalizedOptions }),
+          (s) =>
+            s.id !== id && !isSameSavedSearch(s, { query: m.query, options: normalizedOptions }),
         );
         state = {
           ...state,
@@ -861,7 +874,8 @@ export function replayPreReadyMutations(
         break;
       }
       case 'recordQuotaUsage': {
-        const prev = state.quota.date === today ? state.quota : { date: today, used: 0, searchCalls: 0 };
+        const prev =
+          state.quota.date === today ? state.quota : { date: today, used: 0, searchCalls: 0 };
         const prevBuckets = prev.buckets ?? emptyQuotaBuckets();
         const searchDelta = m.bucketDelta?.searchRequests ?? 0;
         const nextSearchCalls = (prev.searchCalls ?? prevBuckets.searchRequests) + searchDelta;
@@ -954,7 +968,9 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
       const failedList = Array.from(snapshotVersions.keys());
       useResearch.setState({
         storageError: msg,
-        failedSections: Array.from(new Set([...useResearch.getState().failedSections, ...failedList])),
+        failedSections: Array.from(
+          new Set([...useResearch.getState().failedSections, ...failedList]),
+        ),
       });
       recordDiagnostic('storage', `Research write failed (${failedList.join(', ')})`, msg);
 
@@ -979,9 +995,7 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   return run.then(() => succeeded);
 }
 
-function persistImmediate(
-  sections: readonly ResearchSectionKey[],
-): Promise<boolean> {
+function persistImmediate(sections: readonly ResearchSectionKey[]): Promise<boolean> {
   for (const section of sections) {
     dirtySections.add(section);
     sectionVersions.set(section, (sectionVersions.get(section) ?? 0) + 1);
@@ -1075,7 +1089,10 @@ export function releaseQuotaReservation(
 export async function flushResearchStoreNow(): Promise<boolean> {
   if (!useResearch.getState().ready) {
     if (dirtySections.size > 0 || preReadyMutationJournal.length > 0) {
-      await useResearch.getState().load().catch(() => undefined);
+      await useResearch
+        .getState()
+        .load()
+        .catch(() => undefined);
     } else if (loadJob) {
       await loadJob.catch(() => undefined);
     }
@@ -1174,12 +1191,22 @@ export const useResearch = create<ResearchStore>((set, get) => ({
                 migratedFromLegacy = true;
               } else {
                 // Preserve corrupt legacy blob so data is never silently discarded
-                await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(() => undefined);
-                recordDiagnostic('storage', 'Legacy research blob failed validation; preserved raw copy');
+                await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(
+                  () => undefined,
+                );
+                recordDiagnostic(
+                  'storage',
+                  'Legacy research blob failed validation; preserved raw copy',
+                );
               }
             } catch {
-              await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(() => undefined);
-              recordDiagnostic('storage', 'Legacy research blob is invalid JSON; preserved raw copy');
+              await AsyncStorage.setItem(CORRUPT_LEGACY_PRESERVATION_KEY, json).catch(
+                () => undefined,
+              );
+              recordDiagnostic(
+                'storage',
+                'Legacy research blob is invalid JSON; preserved raw copy',
+              );
             }
           }
         }
@@ -1254,9 +1281,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       name,
       enabled: desiredEnabled,
     });
-    const nextDesk = desiredEnabled
-      ? current.filter((item) => item !== name)
-      : [...current, name];
+    const nextDesk = desiredEnabled ? current.filter((item) => item !== name) : [...current, name];
     set({
       disabledSources: {
         ...get().disabledSources,
@@ -1267,7 +1292,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   addCustomSource(desk, source) {
-    recordPreReadyMutation(get().ready, { section: 'sources', op: 'addCustomSource', desk, source });
+    recordPreReadyMutation(get().ready, {
+      section: 'sources',
+      op: 'addCustomSource',
+      desk,
+      source,
+    });
     const existing = get().customSources[desk].filter(
       (item) => item.name.toLowerCase() !== source.name.toLowerCase(),
     );
@@ -1281,7 +1311,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   removeCustomSource(desk, name) {
-    recordPreReadyMutation(get().ready, { section: 'sources', op: 'removeCustomSource', desk, name });
+    recordPreReadyMutation(get().ready, {
+      section: 'sources',
+      op: 'removeCustomSource',
+      desk,
+      name,
+    });
     set({
       customSources: {
         ...get().customSources,
@@ -1325,7 +1360,11 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   pushSearchHistory(query) {
     const clean = query.trim();
     if (!clean) return;
-    recordPreReadyMutation(get().ready, { section: 'search', op: 'pushSearchHistory', query: clean });
+    recordPreReadyMutation(get().ready, {
+      section: 'search',
+      op: 'pushSearchHistory',
+      query: clean,
+    });
     const filtered = get().searchHistory.filter((q) => q.toLowerCase() !== clean.toLowerCase());
     set({ searchHistory: [clean, ...filtered].slice(0, MAX_HISTORY) });
     persist(get(), 'search');
@@ -1388,12 +1427,28 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   setLastChannelAnalysis(session) {
+    const compactSession = session
+      ? {
+          ...session,
+          dataset: {
+            ...session.dataset,
+            videos: session.dataset.videos.map((v) => ({
+              ...v,
+              description:
+                v.description && v.description.length > 900
+                  ? v.description.slice(0, 900)
+                  : v.description,
+              tags: v.tags && v.tags.length > 20 ? v.tags.slice(0, 20) : v.tags,
+            })),
+          },
+        }
+      : null;
     recordPreReadyMutation(get().ready, {
       section: 'search',
       op: 'setLastChannelAnalysis',
-      session,
+      session: compactSession,
     });
-    set({ lastChannelAnalysis: session });
+    set({ lastChannelAnalysis: compactSession });
     persist(get(), 'search');
   },
 
@@ -1415,7 +1470,12 @@ export const useResearch = create<ResearchStore>((set, get) => ({
 
   setAnnotation(key, patch) {
     if (!key || key === '__proto__' || key === 'constructor' || key === 'prototype') return;
-    recordPreReadyMutation(get().ready, { section: 'annotations', op: 'setAnnotation', key, patch });
+    recordPreReadyMutation(get().ready, {
+      section: 'annotations',
+      op: 'setAnnotation',
+      key,
+      patch,
+    });
     const currentAnnotations = get().annotations;
     const prev = Object.prototype.hasOwnProperty.call(currentAnnotations, key)
       ? currentAnnotations[key]
