@@ -554,3 +554,19 @@ void test('live feed-health validation is a required CI gate, not an advisory jo
   const jobBlock = jobLines.join('\n');
   assert.doesNotMatch(jobBlock, /^    continue-on-error:\s*true\s*$/m);
 });
+
+void test('Expo dependency compatibility is a required CI and release gate', async () => {
+  const paths = [
+    '../.github/workflows/checks.yml',
+    '../.github/workflows/android-release-primary.yml',
+    '../.github/workflows/android-release.yml',
+  ];
+  for (const path of paths) {
+    const workflow = await readFile(new URL(path, import.meta.url), 'utf8');
+    assert.doesNotMatch(
+      workflow,
+      /^\s*continue-on-error:\s*true\s*$/m,
+      `${path} must not suppress Expo compatibility check failures`,
+    );
+  }
+});
