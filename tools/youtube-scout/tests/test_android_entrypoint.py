@@ -154,6 +154,23 @@ class AndroidEntryPointTests(unittest.TestCase):
         self.assertIn("unexpected parser crash", result["error"])
         self.assertEqual(result["quota"]["searchCalls"], 1)
 
+    def test_yt_get_charges_quota_on_http_error_response(self) -> None:
+        import io
+        import urllib.error
+
+        quota = scout.Quota()
+        http_err = urllib.error.HTTPError(
+            url="https://www.googleapis.com/youtube/v3/channels",
+            code=403,
+            msg="Forbidden",
+            hdrs=None,
+            fp=io.BytesIO(b'{"error":{"errors":[{"reason":"quotaExceeded","message":"Quota exceeded"}]}}'),
+        )
+        with patch.object(scout.urllib.request, "urlopen", side_effect=http_err):
+            with self.assertRaises(scout.ScoutError):
+                scout.fetch_channels(["UC1234567890123456789012"], "test-api-key", quota)
+        self.assertEqual(quota.units, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

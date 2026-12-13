@@ -105,9 +105,19 @@ export async function runAndroidPythonScout(
   try {
     decoded = JSON.parse(raw);
   } catch {
+    if (signal?.aborted) throw makeAbortError();
     throw new Error('The Python Scout returned an invalid response. Try the scan again.');
   }
-  return responseSchema.parse(decoded);
+  const parsed = responseSchema.parse(decoded);
+  if (signal?.aborted) {
+    // Preserve accurate quota spent before abort while ensuring callers never treat an aborted scan as successful.
+    return {
+      ...parsed,
+      ok: false,
+      error: parsed.error ?? 'Python Scout scan cancelled.',
+    };
+  }
+  return parsed;
 }
 
 export async function openAndroidPythonWorkbook(fileName: string): Promise<boolean> {

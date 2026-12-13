@@ -287,6 +287,18 @@ class ScoutTranslationModule : Module() {
     AsyncFunction("translateParts") { parts: List<String>, promise: Promise ->
       start(Operation.TRANSLATE, promise) { current, _ -> translateParts(current, parts) }
     }
+    AsyncFunction("cancelTranslation") { promise: Promise ->
+      main.post {
+        val active = job
+        if (active != null && active.operation == Operation.TRANSLATE) {
+          job = null
+          active.promise.reject("CANCELLED", "Offline translation was cancelled.", null)
+          promise.resolve(true)
+        } else {
+          promise.resolve(false)
+        }
+      }
+    }
     AsyncFunction("setImmersiveMode") { enabled: Boolean, promise: Promise ->
       main.post {
         try {

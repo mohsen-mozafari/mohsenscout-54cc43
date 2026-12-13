@@ -420,12 +420,15 @@ async function parseJsonFeedInWorker(id, raw, source, maxEntries) {
       httpUrl(decodeBasicEntities(explicitJsonUrl), source.site, true) ||
       (jsonIdCand ? httpUrl(decodeBasicEntities(jsonIdCand), undefined, true) : '');
     const titleRaw = (e.title && typeof e.title === 'object' ? e.title.rendered : e.title) || e.headline || '';
-    const title = plainText(decodeBasicEntities(String(titleRaw)));
+    const rawTitle = plainText(decodeBasicEntities(String(titleRaw)));
+    const title = rawTitle.length > 500 ? rawTitle.slice(0, 500) + '…' : rawTitle;
     if (!url || !title) continue;
     const sumRaw = (e.summary && typeof e.summary === 'object' ? e.summary.rendered : e.summary) || e.description || e.excerpt || e.subtitle || '';
     const bodyRaw = e.content_html || e.content_text || (e.content && typeof e.content === 'object' ? e.content.rendered : e.content) || e.body || '';
-    const summary = plainText(decodeBasicEntities(String(sumRaw)));
-    const body = plainText(decodeBasicEntities(String(bodyRaw)));
+    const rawSummary = plainText(decodeBasicEntities(String(sumRaw)));
+    const rawBody = plainText(decodeBasicEntities(String(bodyRaw)));
+    const summary = rawSummary.length > 2000 ? rawSummary.slice(0, 2000) + '…' : rawSummary;
+    const body = rawBody.length > 25000 ? rawBody.slice(0, 25000) + '…' : rawBody;
     const categories = extractJsonCategories(e);
     if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body + ' ' + categories)) continue;
     const cands = new Map();
@@ -529,7 +532,8 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     seen++;
     const itemAttrs = parseAttrs(m[2] || '');
     const block = m[3] || '';
-    const title = plainText(decodeBasicEntities(firstTagText(block, ['title', 'atom:title', 'dc:title', 'media:title'])));
+    const rawTitle = plainText(decodeBasicEntities(firstTagText(block, ['title', 'atom:title', 'dc:title', 'media:title'])));
+    const title = rawTitle.length > 500 ? rawTitle.slice(0, 500) + '…' : rawTitle;
     const altHrefMatch =
       block.match(/<(?:atom:)?link\\b[^>]*rel=["']alternate["'][^>]*href=["']([^"']+)["']/i) ||
       block.match(/<(?:atom:)?link\\b[^>]*href=["']([^"']+)["'][^>]*rel=["']alternate["']/i);
@@ -593,8 +597,10 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     if (!url || !title) continue;
     const sumHtml = decodeBasicEntities(firstTagText(block, ['description', 'summary', 'atom:summary', 'subtitle', 'dc:description', 'itunes:summary', 'media:description']));
     const bodyHtml = decodeBasicEntities(firstTagText(block, ['content:encoded', 'content', 'atom:content']));
-    const summary = plainText(sumHtml);
-    const body = plainText(bodyHtml);
+    const rawSummary = plainText(sumHtml);
+    const rawBody = plainText(bodyHtml);
+    const summary = rawSummary.length > 2000 ? rawSummary.slice(0, 2000) + '…' : rawSummary;
+    const body = rawBody.length > 25000 ? rawBody.slice(0, 25000) + '…' : rawBody;
     const categories = extractXmlCategories(block);
     if (source.relevance && !YT_REL_RE.test(title + ' ' + summary + ' ' + body + ' ' + categories)) continue;
     const cands = new Map();

@@ -280,7 +280,7 @@ def _sleep_interruptible(seconds: float, sleeper, cancel_check=None) -> None:
 
 
 def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
-           sleeper=None, cancel_check=None) -> dict:
+           sleeper=None, cancel_check=None, on_response=None) -> dict:
     """GET one Data API endpoint. Retries once on 5xx, timeouts, and network errors."""
     sleeper = sleeper or time.sleep
     query = dict(params)
@@ -295,6 +295,8 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
                 raw = resp.read()
+            if on_response:
+                on_response()
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ScoutError("YouTube returned an unexpected response format.", EXIT_API)
@@ -302,6 +304,8 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
         except ScoutCancelledError:
             raise
         except urllib.error.HTTPError as exc:
+            if on_response:
+                on_response()
             if cancel_check and cancel_check():
                 raise ScoutCancelledError() from None
             try:
@@ -409,8 +413,10 @@ def search_ids(topic: str, max_results: int, since: str, length: str,
             params["videoDuration"] = length
         if page_token:
             params["pageToken"] = page_token
-        data = yt_get("search", params, api_key, cancel_check=cancel_check)
-        quota.searches += 1
+        def _charge_search():
+            quota.searches += 1
+
+        data = yt_get("search", params, api_key, cancel_check=cancel_check, on_response=_charge_search)
         for item in data.get("items", []):
             vid = (item.get("id") or {}).get("videoId")
             if vid and vid not in seen:
@@ -424,6 +430,9 @@ def search_ids(topic: str, max_results: int, since: str, length: str,
 
 def fetch_videos(ids: list[str], api_key: str, quota: Quota, cancel_check=None) -> list[dict]:
     videos: list[dict] = []
+    def _charge_unit():
+        quota.units += 1
+
     for batch in chunked(ids):
         if cancel_check and cancel_check():
             raise ScoutCancelledError()
@@ -431,14 +440,16 @@ def fetch_videos(ids: list[str], api_key: str, quota: Quota, cancel_check=None) 
             "part": VIDEO_PARTS,
             "id": ",".join(batch),
             "maxResults": "50",
-        }, api_key, cancel_check=cancel_check)
-        quota.units += 1
+        }, api_key, cancel_check=cancel_check, on_response=_charge_unit)
         videos.extend(data.get("items", []))
     return videos
 
 
 def fetch_channels(channel_ids: list[str], api_key: str, quota: Quota, cancel_check=None) -> dict[str, dict]:
     out: dict[str, dict] = {}
+    def _charge_unit():
+        quota.units += 1
+
     for batch in chunked(channel_ids):
         if cancel_check and cancel_check():
             raise ScoutCancelledError()
@@ -446,16 +457,17 @@ def fetch_channels(channel_ids: list[str], api_key: str, quota: Quota, cancel_ch
             "part": CHANNEL_PARTS,
             "id": ",".join(batch),
             "maxResults": "50",
-        }, api_key, cancel_check=cancel_check)
-        quota.units += 1
+        }, api_key, cancel_check=cancel_check, on_response=_charge_unit)
         for ch in data.get("items", []):
             out[ch.get("id", "")] = ch
     return out
 
 
 def fetch_categories(api_key: str, quota: Quota, region: str = "US", cancel_check=None) -> dict[str, str]:
-    data = yt_get("videoCategories", {"part": "snippet", "regionCode": region}, api_key, cancel_check=cancel_check)
-    quota.units += 1
+    def _charge_unit():
+        quota.units += 1
+
+    data = yt_get("videoCategories", {"part": "snippet", "regionCode": region}, api_key, cancel_check=cancel_check, on_response=_charge_unit)
     return {
         item.get("id", ""): (item.get("snippet") or {}).get("title", "")
         for item in data.get("items", [])

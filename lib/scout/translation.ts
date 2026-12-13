@@ -24,6 +24,7 @@ type Translator = {
   isReady(): Promise<boolean>;
   download(repair: boolean): Promise<boolean>;
   translateParts(parts: string[]): Promise<string[]>;
+  cancelTranslation?: () => Promise<boolean>;
 };
 const bridge =
   Platform.OS === 'android' ? requireOptionalNativeModule<Translator>('ScoutTranslation') : null;
@@ -314,6 +315,28 @@ export const useModel = create<{
   },
 }));
 
+async function translatePartsOffline(
+  native: Translator,
+  parts: string[],
+  signal?: AbortSignal,
+): Promise<string[]> {
+  if (signal?.aborted) throw makeAbortError();
+  const onAbort = () => {
+    void native.cancelTranslation?.().catch(() => undefined);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+  try {
+    const out = await native.translateParts(parts);
+    if (signal?.aborted) throw makeAbortError();
+    return out;
+  } catch (err) {
+    if (signal?.aborted) throw makeAbortError();
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
 async function runTranslationWithGlossary(
   fields: { title: string; summary: string; body: string },
   glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
@@ -337,7 +360,7 @@ async function runTranslationWithGlossary(
     const native = bridge;
     const out = await translateFields(
       fields,
-      wrap((parts) => native.translateParts(parts)),
+      wrap((parts) => translatePartsOffline(native, parts, signal)),
     );
     return { ...out, engine: 'offline' };
   }
@@ -355,15 +378,19 @@ async function runTranslationWithGlossary(
 
   try {
     const ready = await native.isReady();
+    if (signal?.aborted) throw makeAbortError();
     if (ready) {
       out = await translateFields(
         fields,
-        wrap((parts) => native.translateParts(parts)),
+        wrap((parts) => translatePartsOffline(native, parts, signal)),
       );
       usedOffline = true;
       useModel.setState({ status: 'Ready', problem: '' });
     }
-  } catch {
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw makeAbortError();
+    }
     // Fall through to online translation seamlessly.
   }
 

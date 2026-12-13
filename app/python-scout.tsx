@@ -203,11 +203,28 @@ export default function PythonScoutScreen() {
     }
   }, []);
 
+  const connectionRevision = useConnection((state) => state.revision);
+  const activeKeyRevisionRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (
+      activeKeyRevisionRef.current !== null &&
+      activeKeyRevisionRef.current !== connectionRevision &&
+      abortRef.current
+    ) {
+      scanTokenRef.current += 1;
+      setCancelling(true);
+      abortRef.current.abort();
+      setError('The YouTube API key changed during this scan. Run the scan again.');
+    }
+  }, [connectionRevision]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       scanTokenRef.current += 1;
+      activeKeyRevisionRef.current = null;
       abortRef.current?.abort();
       abortRef.current = null;
     };
@@ -278,6 +295,7 @@ export default function PythonScoutScreen() {
       abortRef.current?.abort();
       const controller = new AbortController();
       abortRef.current = controller;
+      activeKeyRevisionRef.current = keyRevision;
       const token = scanTokenRef.current + 1;
       scanTokenRef.current = token;
       setLoading(true);
@@ -333,7 +351,10 @@ export default function PythonScoutScreen() {
         if (mountedRef.current && (scanTokenRef.current === token || abortRef.current === controller)) {
           setLoading(false);
           setCancelling(false);
-          if (abortRef.current === controller) abortRef.current = null;
+          if (abortRef.current === controller) {
+            abortRef.current = null;
+            activeKeyRevisionRef.current = null;
+          }
         }
       }
     },
@@ -678,6 +699,20 @@ export default function PythonScoutScreen() {
       {/* Results Summary */}
       {result && result.ok && (
         <View style={styles.summaryCard}>
+          <View style={styles.summaryHeader}>
+            <Text numberOfLines={1} style={styles.summaryTopic}>
+              {result.topic}
+            </Text>
+            {(loading ||
+              (topic.trim().length > 0 &&
+                topic.trim().toLowerCase() !== result.topic.trim().toLowerCase())) && (
+              <View style={styles.staleBadge}>
+                <Text numberOfLines={1} style={styles.staleBadgeText}>
+                  Previous scan
+                </Text>
+              </View>
+            )}
+          </View>
           <View style={styles.statRow}>
             <View style={styles.statCell}>
               <Text numberOfLines={1} style={styles.statLabel}>
@@ -1006,6 +1041,31 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ink.lineStrong,
     gap: 12,
+  },
+  summaryHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  summaryTopic: {
+    flex: 1,
+    color: ink.text,
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  staleBadge: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: ink.amberSoft,
+    borderWidth: 1,
+    borderColor: ink.amberBorder,
+  },
+  staleBadgeText: {
+    color: ink.amber,
+    fontSize: 11,
+    fontWeight: '700',
   },
   statRow: {
     flexDirection: 'row',

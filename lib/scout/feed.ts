@@ -469,15 +469,18 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     );
     const idUrl = !primaryUrl ? httpUrl(decodeHTML(str(entry.id)), undefined, true) : undefined;
     const url = primaryUrl || idUrl;
-    const title = plain(decoded(entry.title ?? entry.headline));
+    const rawTitle = plain(decoded(entry.title ?? entry.headline));
+    const title = rawTitle.length > 500 ? `${rawTitle.slice(0, 500)}…` : rawTitle;
     const summaryHtml = decoded(
       entry.summary ?? entry.description ?? entry.excerpt ?? entry.subtitle,
     );
     const bodyHtml = decoded(
       entry.content_html ?? entry.content_text ?? entry.content ?? entry.body,
     );
-    const body = plain(bodyHtml);
-    const summary = plain(summaryHtml);
+    const rawBody = plain(bodyHtml);
+    const rawSummary = plain(summaryHtml);
+    const body = rawBody.length > 25_000 ? `${rawBody.slice(0, 25_000)}…` : rawBody;
+    const summary = rawSummary.length > 2_000 ? `${rawSummary.slice(0, 2_000)}…` : rawSummary;
     const categories = [...array(entry.tags), ...array(entry.categories), ...array(entry.category)]
       .map((c) => str(c) || str(node(c).name) || str(node(c).term) || str(node(c).label))
       .join(' ');
@@ -872,8 +875,11 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
     const bodyHtml = decoded(
       extractLooseTag(block, ['content:encoded', 'content', 'atom:content']),
     );
-    const body = plain(bodyHtml);
-    const summary = plain(summaryHtml);
+    const rawBody = plain(bodyHtml);
+    const rawSummary = plain(summaryHtml);
+    const body = rawBody.length > 25_000 ? `${rawBody.slice(0, 25_000)}…` : rawBody;
+    const summary = rawSummary.length > 2_000 ? `${rawSummary.slice(0, 2_000)}…` : rawSummary;
+    const safeTitle = title.length > 500 ? `${title.slice(0, 500)}…` : title;
     const looseCategories: string[] = [];
     for (const cm of block.matchAll(
       /<(?:category|atom:category|dc:subject)\b([^>]*)>([\s\S]*?)<\/(?:category|atom:category|dc:subject)\s*>/gi,
@@ -941,7 +947,7 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
     return [
       {
         id: url,
-        title,
+        title: safeTitle,
         summary: summary || body.split(/\n+/)[0] || '',
         body,
         date,
