@@ -136,6 +136,24 @@ class AndroidEntryPointTests(unittest.TestCase):
         self.assertEqual(result["quota"]["searchCalls"], 0)
         search.assert_not_called()
 
+    def test_android_scan_returns_quota_on_unexpected_exception(self) -> None:
+        def fake_search_ids(_topic, _key, _quota, **_kwargs):
+            _quota.searches += 1
+            return ["vid-err-1"]
+
+        with (
+            patch.object(scout, "search_ids", side_effect=fake_search_ids),
+            patch.object(scout, "hydrate_videos", side_effect=RuntimeError("unexpected parser crash")),
+        ):
+            result = json.loads(
+                scout.run_for_android(
+                    "space science", "test-api-key", 50, "week", "any", "breakout", "."
+                )
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("unexpected parser crash", result["error"])
+        self.assertEqual(result["quota"]["searchCalls"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

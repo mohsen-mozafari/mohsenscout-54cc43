@@ -305,6 +305,7 @@ async function executeStorageMaintenance(options?: {
     articleFaPruned.freedBytes;
 
   // 2. Sweep any leftover legacy AsyncStorage article/translation cache keys from v1
+  let legacySweepFailed = false;
   try {
     const { storyIds, videoIds } = getProtectedIds();
     const allKeys = await AsyncStorage.getAllKeys();
@@ -334,12 +335,16 @@ async function executeStorageMaintenance(options?: {
       for (let i = 0; i < legacyToRemove.length; i += chunkSize) {
         const chunk = legacyToRemove.slice(i, i + chunkSize);
         const entries = await AsyncStorage.multiGet(chunk);
-        for (const [, val] of entries) {
-          freedBytes += (val?.length ?? 0) * 2;
+        try {
+          await AsyncStorage.multiRemove(chunk);
+          for (const [, val] of entries) {
+            freedBytes += (val?.length ?? 0) * 2;
+          }
+          removedKeys += chunk.length;
+        } catch {
+          legacySweepFailed = true;
         }
-        await AsyncStorage.multiRemove(chunk).catch(() => undefined);
       }
-      removedKeys += legacyToRemove.length;
     }
   } catch {
     // Legacy sweep is best-effort
@@ -348,7 +353,9 @@ async function executeStorageMaintenance(options?: {
   await runBgStep(() =>
     optimizeDatabase(aggressive || removedKeys >= 100 || freedBytes >= 1_000_000),
   ).catch(() => undefined);
-  await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
+  if (!legacySweepFailed) {
+    await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
+  }
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
   return { removedKeys, freedBytes };
 }

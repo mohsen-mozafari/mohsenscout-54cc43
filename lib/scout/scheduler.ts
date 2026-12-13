@@ -212,6 +212,7 @@ export class PriorityTaskPool {
   private totalWaitMs = 0;
   private startedCount = 0;
   private draining = false;
+  private uiIdleTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: {
     name: string;
@@ -409,6 +410,17 @@ export class PriorityTaskPool {
 
   private canStartJob(job: QueuedJob): boolean {
     if (this.activeJobs.size >= this.maxConcurrency) return false;
+    // Defer low/background jobs while UI is busy WITHOUT occupying an active worker slot,
+    // so critical/high jobs (especially in the 1-slot storage pool) are never stalled behind them.
+    if (
+      this.respectUiBusy &&
+      job.priority !== 'critical' &&
+      job.priority !== 'high' &&
+      isUiBusy()
+    ) {
+      this.scheduleUiIdlePump();
+      return false;
+    }
     // Reserve 1 slot for critical/high work when pool has >= 2 slots
     if (
       this.reserveCriticalSlot &&
@@ -421,6 +433,15 @@ export class PriorityTaskPool {
       }
     }
     return true;
+  }
+
+  private scheduleUiIdlePump(): void {
+    if (this.uiIdleTimer !== null) return;
+    const delayMs = Math.max(16, Math.min(320, uiBusyUntil - Date.now() + 8));
+    this.uiIdleTimer = setTimeout(() => {
+      this.uiIdleTimer = null;
+      this.pump();
+    }, delayMs);
   }
 
   private pump(): void {

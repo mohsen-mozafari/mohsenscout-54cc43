@@ -1973,6 +1973,16 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "warnings": warnings,
             "error": str(exc),
         }, ensure_ascii=False)
+    except Exception as exc:
+        return json.dumps({
+            "ok": False,
+            "topic": safe_topic,
+            "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
+            "warnings": warnings,
+            "error": str(exc) or exc.__class__.__name__,
+        }, ensure_ascii=False)
 
 
 # CLI

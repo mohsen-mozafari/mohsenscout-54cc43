@@ -831,13 +831,25 @@ export const useNews = create<NewsStore>((set, get) => ({
       // but perform one early flush once most fast sources have returned so slow/dead sources
       // never hold fresh stories hostage.
       if (hasWarmCache || get()[desk].items.length > 0) {
-        if (
-          !warmEarlyFlushed &&
-          completed >= Math.ceil(totalSources * 0.5) &&
-          Date.now() - refreshStartedAt >= WARM_EARLY_FLUSH_MS
-        ) {
-          warmEarlyFlushed = true;
-          flush(false);
+        if (!warmEarlyFlushed && completed >= Math.ceil(totalSources * 0.5)) {
+          const remainingMs = WARM_EARLY_FLUSH_MS - (Date.now() - refreshStartedAt);
+          if (remainingMs <= 0) {
+            if (flushTimer) {
+              clearTimeout(flushTimer);
+              flushTimer = undefined;
+            }
+            warmEarlyFlushed = true;
+            flush(false);
+          } else if (!flushTimer) {
+            flushTimer = setTimeout(() => {
+              flushTimer = undefined;
+              if (!dirty || isStale() || warmEarlyFlushed) return;
+              if (completed >= Math.ceil(totalSources * 0.5)) {
+                warmEarlyFlushed = true;
+                flush(false);
+              }
+            }, remainingMs);
+          }
         }
         return;
       }

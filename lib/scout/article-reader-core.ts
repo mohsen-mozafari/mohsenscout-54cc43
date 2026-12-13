@@ -104,7 +104,20 @@ export function createArticleReader(deps: ArticleReaderDeps) {
   const persistedArticles = new WeakSet<FullArticle>();
   const requestPool = new SharedRequestPool<FullArticle>();
   const latestStoryToken = new Map<string, number>();
+  const storyWriteEpoch = new Map<string, number>();
   let nextRequestToken = 0;
+  let clearEpoch = 0;
+
+  function bumpStoryWriteEpoch(storyId: string): number {
+    const next = (storyWriteEpoch.get(storyId) ?? 0) + 1;
+    storyWriteEpoch.delete(storyId);
+    storyWriteEpoch.set(storyId, next);
+    if (storyWriteEpoch.size > LATEST_TOKEN_LIMIT) {
+      const oldest = storyWriteEpoch.keys().next().value;
+      if (oldest && oldest !== storyId) storyWriteEpoch.delete(oldest);
+    }
+    return next;
+  }
 
   function allocateStoryToken(storyId: string): number {
     nextRequestToken += 1;
@@ -138,8 +151,17 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       return mem;
     }
 
+    const readClearEpoch = clearEpoch;
+    const readStoryEpoch = storyWriteEpoch.get(storyId) ?? 0;
+
     try {
       const row = await deps.readCachedArticle(storyId);
+      if (
+        clearEpoch !== readClearEpoch ||
+        (storyWriteEpoch.get(storyId) ?? 0) !== readStoryEpoch
+      ) {
+        return memoryCache.get(storyId);
+      }
       if (row) {
         const parsedParagraphs = z.array(z.string()).parse(JSON.parse(row.paragraphsJson));
         const article: FullArticle = {
@@ -155,6 +177,12 @@ export function createArticleReader(deps: ArticleReaderDeps) {
 
       if (deps.readLegacyArticle) {
         const raw = await deps.readLegacyArticle(storyId);
+        if (
+          clearEpoch !== readClearEpoch ||
+          (storyWriteEpoch.get(storyId) ?? 0) !== readStoryEpoch
+        ) {
+          return memoryCache.get(storyId);
+        }
         if (!raw) return undefined;
         const legacy = cachedArticleSchema.parse(JSON.parse(raw));
         rememberInMemory(storyId, legacy);
@@ -211,6 +239,8 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       }
       if (cached && cached.paragraphs.length > 0) {
         if (requirePersist && !persistedArticles.has(cached)) {
+          const persistClearEpoch = clearEpoch;
+          const persistStoryEpoch = storyWriteEpoch.get(story.id) ?? 0;
           await deps.writeCachedArticle({
             storyId: story.id,
             title: cached.title,
@@ -219,7 +249,12 @@ export function createArticleReader(deps: ArticleReaderDeps) {
             fetchedAt: cached.fetchedAt,
           });
           persistedArticles.add(cached);
-          rememberInMemory(story.id, cached);
+          if (
+            clearEpoch === persistClearEpoch &&
+            (storyWriteEpoch.get(story.id) ?? 0) === persistStoryEpoch
+          ) {
+            rememberInMemory(story.id, cached);
+          }
         }
         return cached;
       }
@@ -259,6 +294,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         // Guard against any stale request (including ABA-reordered completions) overwriting
         // memory cache or persistent cache.
         if (latestStoryToken.get(story.id) === token) {
+          bumpStoryWriteEpoch(story.id);
           const writePromise = deps.writeCachedArticle({
             storyId: story.id,
             title: extractedArticle.title,
@@ -305,6 +341,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
   }
 
   function clearMemoryCache() {
+    clearEpoch += 1;
     memoryCache.clear();
   }
 

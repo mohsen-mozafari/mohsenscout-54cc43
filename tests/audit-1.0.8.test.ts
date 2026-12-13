@@ -762,7 +762,9 @@ void test('1.0.8 — seventh-pass structural regressions: keyed recycling wrappe
     'InstallPrompt must safely check iframe ancestry',
   );
   assert.ok(
-    storyImg.includes('ensureResolvedPhotosHydrated();\n  }, []);'),
+    /useEffect\(\(\)\s*=>\s*\{[\s\S]*?ensureResolvedPhotosHydrated\(\);[\s\S]*?\},\s*\[/.test(
+      storyImg,
+    ),
     'NewsStoryImage must trigger hydration inside useEffect instead of render',
   );
 });
