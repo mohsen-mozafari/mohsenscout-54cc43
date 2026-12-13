@@ -1,3 +1,4 @@
+import { Image } from 'expo-image';
 import { router } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import {
@@ -334,6 +335,16 @@ export default function OpportunityRadarScreen() {
     });
   }, [analysis.candidates, bandFilter, formatFilter, lengthFilter, sortMode]);
 
+  useEffect(() => {
+    const urls = filteredCandidates
+      .slice(0, 6)
+      .map((item) => item.video.image)
+      .filter((uri): uri is string => Boolean(uri));
+    if (urls.length > 0) {
+      void Image.prefetch(urls, 'memory-disk').catch(() => undefined);
+    }
+  }, [filteredCandidates]);
+
   const resetResultFilters = useCallback(() => {
     setBandFilter('all');
     setLengthFilter('all');
@@ -486,6 +497,16 @@ export default function OpportunityRadarScreen() {
       void runSearch(pattern);
     },
     [loading, runSearch],
+  );
+
+  const playerQueue = useMemo(
+    () =>
+      filteredCandidates.length > 0
+        ? filteredCandidates.map((candidate) => candidate.video)
+        : videos.length > 0
+          ? videos
+          : savedVideos,
+    [filteredCandidates, videos, savedVideos],
   );
 
   const renderCandidate = useCallback(
@@ -985,12 +1006,16 @@ export default function OpportunityRadarScreen() {
             ) : undefined
           }
           contentContainerStyle={styles.listContent}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          updateCellsBatchingPeriod={50}
+          windowSize={5}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         />
         <VideoPlayerModal
           video={playing}
-          queue={videos.length > 0 ? videos : savedVideos}
+          queue={playerQueue}
           onSelect={setPlaying}
           onClose={handleClosePlayer}
           saved={playing ? savedSet.has(playing.id) : false}

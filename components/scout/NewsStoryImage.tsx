@@ -66,6 +66,8 @@ type ImageStage = 'direct' | 'proxy' | 'og_fetch' | 'og_load' | 'failed';
 const RESOLVED_PHOTOS_META_KEY = 'resolved_photos_v1';
 const preferredImages = new Map<string, string>();
 let resolvedPhotosHydrated = false;
+let resolvedPhotosReady = false;
+const resolvedPhotosListeners = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
 
 function ensureResolvedPhotosHydrated(): void {
@@ -75,7 +77,14 @@ function ensureResolvedPhotosHydrated(): void {
     .then((raw) => {
       hydrateResolvedPhotos(raw);
     })
-    .catch(() => undefined);
+    .catch(() => undefined)
+    .finally(() => {
+      resolvedPhotosReady = true;
+      for (const listener of resolvedPhotosListeners) {
+        listener();
+      }
+      resolvedPhotosListeners.clear();
+    });
 }
 
 function schedulePersistResolvedPhotos(): void {
@@ -172,9 +181,6 @@ function Photo({
   featured: boolean;
   compact: boolean;
 }) {
-  useEffect(() => {
-    ensureResolvedPhotosHydrated();
-  }, []);
   const key = originals[0];
   const initialCached = useMemo(() => getResolvedPhoto(key), [key]);
   const [attempt, setAttempt] = useState(0);
@@ -185,6 +191,21 @@ function Photo({
   const [ogCandidates, setOgCandidates] = useState<string[]>([]);
   const [viewerOpen, setViewerOpen] = useState(false);
   const failureReasonsRef = useRef<ImageFailureReason[]>([]);
+
+  useEffect(() => {
+    if (resolvedPhotosReady) return undefined;
+    const onHydrated = () => {
+      const hydrated = getResolvedPhoto(key);
+      if (!hydrated) return;
+      setPinnedPhoto((prev) => prev ?? hydrated);
+      setLoaded((prev) => prev ?? hydrated);
+    };
+    resolvedPhotosListeners.add(onHydrated);
+    ensureResolvedPhotosHydrated();
+    return () => {
+      resolvedPhotosListeners.delete(onHydrated);
+    };
+  }, [key]);
 
   const stages = useMemo(() => {
     const split = splitCardPhotoStages(originals, attempt, MAX_CARD_ATTEMPTS);

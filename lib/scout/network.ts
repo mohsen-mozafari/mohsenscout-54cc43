@@ -126,7 +126,7 @@ export async function feedText(
   if (!isPublicHttpUrl(url)) {
     throw new Error('Feed URL must be a public http(s) address.');
   }
-  const timeout = options.timeout ?? 6_000;
+  const timeout = options.timeout ?? 4_500;
   const maxRetries = options.retries ?? 1;
   const retryDelays = [250];
   let profile: HeaderProfile = options.profile ?? 'reader';
@@ -287,6 +287,7 @@ async function trySingleFeedUrl(
   timeout: number,
   deadline: number,
   allowAlternateProfile: boolean,
+  hasFallbacks: boolean,
   ctx: FeedTaskContext,
 ): Promise<{ stories: Story[]; resolvedUrl: string }> {
   const maxEntries = source.relevance ? 60 : 32;
@@ -296,7 +297,7 @@ async function trySingleFeedUrl(
       if (remainingMs <= 0) throw new TimeoutError();
       return feedText(url, jobSignal, {
         timeout: Math.min(timeout, Math.max(1_000, remainingMs)),
-        retries: allowAlternateProfile ? 1 : 0,
+        retries: allowAlternateProfile && !hasFallbacks ? 1 : 0,
       });
     },
     {
@@ -378,8 +379,8 @@ async function trySingleFeedUrl(
   }
 }
 
-const SOURCE_DEADLINE_MS = 12_000;
-const OFFICIAL_SOURCE_DEADLINE_MS = 18_000;
+const SOURCE_DEADLINE_MS = 8_000;
+const OFFICIAL_SOURCE_DEADLINE_MS = 10_500;
 
 export async function fetchAndParseFeed(
   source: Source,
@@ -399,15 +400,15 @@ export async function fetchAndParseFeed(
   for (let i = 0; i < candidates.length; i++) {
     if (signal?.aborted) throw new Error('Aborted');
     const remaining = deadline - Date.now();
-    if (i > 0 && remaining < 1_500) break;
+    if (i > 0 && remaining < 1_200) break;
 
     const candidate = candidates[i];
     const host = urlHost(candidate);
     if (i > 0 && host && (timedOutHosts.has(host) || blockedHosts.has(host))) continue;
 
-    const primaryStep = source.official ? 8_000 : 6_000;
-    const fallbackStep = source.official ? 5_500 : 4_500;
-    const stepTimeout = Math.min(i === 0 ? primaryStep : fallbackStep, Math.max(1_500, remaining));
+    const primaryStep = source.official ? 5_500 : 4_500;
+    const fallbackStep = source.official ? 3_500 : 3_000;
+    const stepTimeout = Math.min(i === 0 ? primaryStep : fallbackStep, Math.max(1_200, remaining));
     try {
       const result = await trySingleFeedUrl(
         source,
@@ -416,6 +417,7 @@ export async function fetchAndParseFeed(
         stepTimeout,
         deadline,
         i === 0,
+        candidates.length > 1,
         ctx,
       );
       if (result.stories.length > 0) {

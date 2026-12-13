@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ArrowLeft,
@@ -98,6 +99,18 @@ function compactCount(value: number): string {
   return String(Math.round(value));
 }
 
+function formatBadgeDuration(seconds: number): string | undefined {
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 function channelVideoToCardVideo(candidate: RankedChannelVideo, channelTitle: string): Video {
   const { row } = candidate;
   const stats: Array<{ label: string; count: string }> = [];
@@ -112,6 +125,7 @@ function channelVideoToCardVideo(candidate: RankedChannelVideo, channelTitle: st
     description: row.description ?? '',
     channel: channelTitle,
     date: row.publishedAt,
+    duration: formatBadgeDuration(row.durationSeconds),
     image: row.thumbnail || undefined,
     stats,
   };
@@ -239,6 +253,7 @@ export default function ChannelAnalyzerScreen() {
         return;
       }
 
+      const keyRevision = useConnection.getState().revision;
       let key = '';
       try {
         key = (await getKey()).trim();
@@ -252,8 +267,7 @@ export default function ChannelAnalyzerScreen() {
         );
         return;
       }
-      const keyRevision = useConnection.getState().revision;
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
       if (!key) {
         setApiKeyReady(false);
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
@@ -387,6 +401,27 @@ export default function ChannelAnalyzerScreen() {
     return sorted.slice(0, 30);
   }, [analysis, bandFilter, lengthFilter, sortMode, windowDays]);
 
+  const candidateItems = useMemo(() => {
+    if (!analysis) return [];
+    const channelTitle = analysis.dataset.channel.title;
+    return candidates.map((candidate) => ({
+      candidate,
+      video: channelVideoToCardVideo(candidate, channelTitle),
+    }));
+  }, [analysis, candidates]);
+
+  const candidateQueue = useMemo(() => candidateItems.map((item) => item.video), [candidateItems]);
+
+  useEffect(() => {
+    const urls = candidateItems
+      .slice(0, 6)
+      .map((item) => item.video.image)
+      .filter((uri): uri is string => Boolean(uri));
+    if (urls.length > 0) {
+      void Image.prefetch(urls, 'memory-disk').catch(() => undefined);
+    }
+  }, [candidateItems]);
+
   const maxBucket = useMemo(
     () => Math.max(1, ...(analysis?.distribution.map((bucket) => bucket.count) ?? [1])),
     [analysis],
@@ -408,7 +443,7 @@ export default function ChannelAnalyzerScreen() {
     const videos = analysis.dataset.videos;
     const withViews = videos.filter((v) => v.viewsAvailable !== false);
     const withEngagement = withViews.filter(
-      (v) => v.viewCount > 0 && (v.likesAvailable !== false || v.commentsAvailable !== false),
+      (v) => v.viewCount > 0 && v.likesAvailable !== false && v.commentsAvailable !== false,
     );
     const avgEngagement =
       withEngagement.length > 0
@@ -419,8 +454,13 @@ export default function ChannelAnalyzerScreen() {
       .map((v) => v.durationSeconds)
       .filter((d) => Number.isFinite(d) && d > 0)
       .sort((a, b) => a - b);
+    const mid = Math.floor(durations.length / 2);
     const medianDuration =
-      durations.length === 0 ? 0 : durations[Math.floor(durations.length / 2)] ?? 0;
+      durations.length === 0
+        ? 0
+        : durations.length % 2 === 1
+          ? (durations[mid] ?? 0)
+          : Math.round(((durations[mid - 1] ?? 0) + (durations[mid] ?? 0)) / 2);
     return {
       hasViews: withViews.length > 0,
       avgEngagement,
@@ -429,9 +469,8 @@ export default function ChannelAnalyzerScreen() {
   }, [analysis]);
 
   const renderCandidate = useCallback(
-    ({ item: candidate }: { item: RankedChannelVideo }) => {
-      if (!analysis) return null;
-      const video = channelVideoToCardVideo(candidate, analysis.dataset.channel.title);
+    ({ item }: { item: { candidate: RankedChannelVideo; video: Video } }) => {
+      const { candidate, video } = item;
       const tone = bandTone(candidate.band);
       return (
         <View style={styles.candidateCard}>
@@ -482,7 +521,7 @@ export default function ChannelAnalyzerScreen() {
         </View>
       );
     },
-    [analysis, handlePlay, savedSet, toggleSavedVideo],
+    [handlePlay, savedSet, toggleSavedVideo],
   );
 
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
@@ -1009,8 +1048,8 @@ export default function ChannelAnalyzerScreen() {
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <FlatList
-          data={candidates}
-          keyExtractor={(item) => item.row.videoId}
+          data={candidateItems}
+          keyExtractor={(item) => item.candidate.row.videoId}
           renderItem={renderCandidate}
           ListHeaderComponent={listHeader}
           ListEmptyComponent={
@@ -1025,16 +1064,19 @@ export default function ChannelAnalyzerScreen() {
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          initialNumToRender={5}
-          maxToRenderPerBatch={6}
-          windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          updateCellsBatchingPeriod={50}
+          windowSize={5}
         />
       </KeyboardAvoidingView>
       <VideoPlayerModal
         video={playingVideo}
+        queue={candidateQueue.length > 0 ? candidateQueue : savedVideos}
         onClose={() => setPlayingVideo(null)}
         onSelect={setPlayingVideo}
+        saved={playingVideo ? savedSet.has(playingVideo.id) : false}
+        onToggleSave={toggleSavedVideo}
       />
     </SafeAreaView>
   );

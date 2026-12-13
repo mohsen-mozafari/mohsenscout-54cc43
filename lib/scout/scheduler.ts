@@ -541,7 +541,7 @@ export class PriorityTaskPool {
  */
 export const networkPool = new PriorityTaskPool({
   name: 'network',
-  maxConcurrency: 4,
+  maxConcurrency: 8,
   respectUiBusy: false,
   maxQueueSize: 120,
   reserveCriticalSlot: true,
@@ -549,7 +549,7 @@ export const networkPool = new PriorityTaskPool({
 
 export const feedParsePool = new PriorityTaskPool({
   name: 'feed-parse',
-  maxConcurrency: 2,
+  maxConcurrency: 4,
   respectUiBusy: false,
   maxQueueSize: 120,
   reserveCriticalSlot: true,

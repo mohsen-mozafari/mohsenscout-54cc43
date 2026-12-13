@@ -115,7 +115,12 @@ class AndroidEntryPointTests(unittest.TestCase):
             search.assert_called_once()
 
     def test_android_scan_honors_cancel_flag_before_network_calls(self) -> None:
-        class FakeAtomicBoolean:
+        class FakeChaquopyAtomicBoolean:
+            # Chaquopy proxies implement __call__ on every Java object, making
+            # callable(obj) True even when calling obj() raises TypeError.
+            def __call__(self):
+                raise TypeError("AtomicBoolean is not callable because it implements no functional interfaces")
+
             def get(self) -> bool:
                 return True
 
@@ -123,7 +128,7 @@ class AndroidEntryPointTests(unittest.TestCase):
             result = json.loads(
                 scout.run_for_android(
                     "space science", "test-api-key", 50, "week", "any", "breakout", ".",
-                    cancel_flag=FakeAtomicBoolean(),
+                    cancel_flag=FakeChaquopyAtomicBoolean(),
                 )
             )
         self.assertFalse(result["ok"])

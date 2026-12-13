@@ -31,8 +31,9 @@ const LEGACY_FEED_KEY = (desk: Desk) => `scout:feed:${desk}`;
 const LEGACY_URL_KEY = (desk: Desk) => `scout:feed-urls:${desk}`;
 const SAVED_KEY = 'scout:saved';
 const MAX_STORIES_PER_SOURCE = 24;
-const WORKER_COUNT = 3;
-const COLD_FLUSH_INTERVAL_MS = 550;
+const WORKER_COUNT = 8;
+const COLD_FLUSH_INTERVAL_MS = 350;
+const WARM_EARLY_FLUSH_MS = 2_500;
 
 export type DeskState = {
   items: Story[];
@@ -62,7 +63,8 @@ const hydrating: Partial<Record<Desk, Promise<void>>> = {};
 const deskStartJobs: Partial<Record<Desk, Promise<void>>> = {};
 const working: Partial<Record<Desk, Record<string, Snapshot>>> = {};
 const workingChanged: Partial<Record<Desk, Set<string>>> = {};
-const hostQueues = new Map<string, Promise<unknown>>();
+const hostQueues = new Map<string, Promise<unknown>[]>();
+const hostPendingCount = new Map<string, number>();
 const refreshGeneration: Record<Desk, number> = { space: 0, youtube: 0 };
 const sourceWriteRevisions = new Map<string, number>();
 let cacheGeneration = 0;
@@ -231,9 +233,21 @@ function waitForPromiseOrAbort(promise: Promise<unknown>, signal?: AbortSignal):
   });
 }
 
+function hostConcurrencyLimit(host: string): number {
+  if (
+    host === 'www.youtube.com' ||
+    host === 'youtube.com' ||
+    host === 'news.google.com' ||
+    host.endsWith('.google.com')
+  ) {
+    return 3;
+  }
+  return 2;
+}
+
 /**
- * Serialize requests to the same hostname (especially nasa.gov / jpl.nasa.gov)
- * so parallel workers never hammer one origin with simultaneous bursts.
+ * Bound concurrent requests to the same hostname so parallel workers never
+ * hammer one origin while still avoiding single-file serialization stalls.
  */
 async function withHostThrottle<T>(
   url: string,
@@ -243,23 +257,61 @@ async function withHostThrottle<T>(
   if (signal?.aborted) throw makeAbortError();
   const host = hostOf(url);
   if (!host) return task();
-  const prev = hostQueues.get(host) ?? Promise.resolve();
+  const limit = hostConcurrencyLimit(host);
+  let lanes = hostQueues.get(host);
+  if (!lanes) {
+    lanes = Array.from({ length: limit }, () => Promise.resolve());
+    hostQueues.set(host, lanes);
+  }
+  const slot = lanes.shift() ?? Promise.resolve();
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
   });
-  const chained = prev.then(() => gate);
-  hostQueues.set(host, chained);
+  const chained = slot.then(() => gate);
+  lanes.push(chained);
+  hostPendingCount.set(host, (hostPendingCount.get(host) ?? 0) + 1);
   try {
-    await waitForPromiseOrAbort(prev, signal);
+    await waitForPromiseOrAbort(slot, signal);
     if (signal?.aborted) throw makeAbortError();
     return await task();
   } finally {
     release();
-    if (hostQueues.get(host) === chained) {
+    const remaining = (hostPendingCount.get(host) ?? 1) - 1;
+    if (remaining <= 0) {
+      hostPendingCount.delete(host);
       hostQueues.delete(host);
+    } else {
+      hostPendingCount.set(host, remaining);
     }
   }
+}
+
+function interleaveByHost(items: Source[]): Source[] {
+  const buckets = new Map<string, Source[]>();
+  for (const item of items) {
+    const host = item.feed ? hostOf(item.feed) || item.name : item.name;
+    let bucket = buckets.get(host);
+    if (!bucket) {
+      bucket = [];
+      buckets.set(host, bucket);
+    }
+    bucket.push(item);
+  }
+  const queues = Array.from(buckets.values());
+  const interleaved: Source[] = [];
+  let remaining = true;
+  while (remaining) {
+    remaining = false;
+    for (const q of queues) {
+      const next = q.shift();
+      if (next) {
+        interleaved.push(next);
+        if (q.length > 0) remaining = true;
+      }
+    }
+  }
+  return interleaved;
 }
 
 function activeSourcesForDesk(desk: Desk) {
@@ -268,9 +320,10 @@ function activeSourcesForDesk(desk: Desk) {
   const custom = research.customSources[desk] ?? [];
   const combined = [...sources[desk], ...custom];
   const configured = new Set(combined.map((src) => src.name));
-  const active: Source[] = combined
+  const prioritized: Source[] = combined
     .filter((src) => Boolean(src.feed) && !disabledSet.has(src.name))
     .sort((a, b) => (b.official ? 1 : 0) - (a.official ? 1 : 0));
+  const active = interleaveByHost(prioritized);
   return { active, disabledSet, configured };
 }
 
@@ -729,9 +782,11 @@ export const useNews = create<NewsStore>((set, get) => ({
     }));
 
     let flushTimer: ReturnType<typeof setTimeout> | undefined;
+    let warmEarlyFlushed = false;
     let dirty = false;
     let completed = 0;
     let lastReportedProgress = 0.08;
+    const refreshStartedAt = Date.now();
 
     const flush = (final = false) => {
       if (isStale()) return;
@@ -772,9 +827,20 @@ export const useNews = create<NewsStore>((set, get) => ({
     const scheduleFlush = () => {
       dirty = true;
       reportProgress();
-      // When the desk already has warm stories on screen, never trigger mid-refresh
-      // list/cluster/briefing recomputations — apply one clean atomic update when done.
-      if (hasWarmCache || get()[desk].items.length > 0) return;
+      // When the desk already has warm stories on screen, avoid thrashing on every source,
+      // but perform one early flush once most fast sources have returned so slow/dead sources
+      // never hold fresh stories hostage.
+      if (hasWarmCache || get()[desk].items.length > 0) {
+        if (
+          !warmEarlyFlushed &&
+          completed >= Math.ceil(totalSources * 0.5) &&
+          Date.now() - refreshStartedAt >= WARM_EARLY_FLUSH_MS
+        ) {
+          warmEarlyFlushed = true;
+          flush(false);
+        }
+        return;
+      }
       if (flushTimer) return;
       flushTimer = setTimeout(() => {
         flushTimer = undefined;

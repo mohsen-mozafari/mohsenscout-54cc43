@@ -39,10 +39,10 @@ import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
 
 const EMPTY_NOTES: never[] = [];
-const THUMB_ATTEMPT_TIMEOUT_MS = 5_500;
-const THUMB_RETRY_TIMEOUT_MS = 7_500;
-const THUMB_OVERALL_DEADLINE_MS = 14_000;
-const THUMB_RETRY_DEADLINE_MS = 20_000;
+const THUMB_ATTEMPT_TIMEOUT_MS = 9_000;
+const THUMB_RETRY_TIMEOUT_MS = 11_000;
+const THUMB_OVERALL_DEADLINE_MS = 24_000;
+const THUMB_RETRY_DEADLINE_MS = 30_000;
 
 export const VideoCard = memo(function VideoCard({
   video,
@@ -107,7 +107,16 @@ function VideoCardInner({
   const cardThumbCandidates = useMemo(() => {
     const list: string[] = [];
     if (video.image) list.push(video.image);
-    for (const u of thumbGallery) {
+    // Prefer guaranteed-to-exist fast YouTube resolutions (hqdefault, mqdefault) before
+    // optional higher resolutions (sddefault, maxresdefault) so fallbacks succeed on the first hop.
+    const orderedGallery = [
+      ...thumbGallery.filter((u) => u.includes('/hqdefault.')),
+      ...thumbGallery.filter((u) => u.includes('/mqdefault.')),
+      ...thumbGallery.filter((u) => u.includes('/sddefault.')),
+      ...thumbGallery.filter((u) => u.includes('/maxresdefault.')),
+      ...thumbGallery,
+    ];
+    for (const u of orderedGallery) {
       if (!list.includes(u)) list.push(u);
     }
     const primary = list[0];
@@ -258,17 +267,12 @@ function VideoCardInner({
             style={styles.thumbPress}
           >
             <Image
-              key={
-                pinnedThumbUri
-                  ? `pinned:${activeThumbUri}`
-                  : `${thumbAttempt}:${thumbIndex}:${activeThumbUri}`
-              }
+              key={`${thumbAttempt}:${activeThumbUri}`}
               source={thumbSource}
-              recyclingKey={
-                pinnedThumbUri ? `pinned:${activeThumbUri}` : `${thumbAttempt}:${activeThumbUri}`
-              }
+              recyclingKey={`${video.id}:${activeThumbUri}`}
               cachePolicy={thumbAttempt > 0 && !pinnedThumbUri ? 'none' : 'memory-disk'}
               contentFit="cover"
+              priority="normal"
               transition={initialCachedThumb && pinnedThumbUri ? 0 : 120}
               style={styles.thumbImage}
               onLoad={({ source }) => {

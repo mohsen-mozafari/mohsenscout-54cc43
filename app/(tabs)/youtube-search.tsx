@@ -1,7 +1,7 @@
 import { Input, PressableFeedback } from 'heroui-native';
 import { Clock, KeyRound, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   FadeInDown,
@@ -216,6 +216,9 @@ export default function YouTubeSearchScreen() {
         requestCtrlRef.current.cancelAll();
         searchingRef.current = true;
         loadingMoreRef.current = false;
+        setItems([]);
+        setEnrichmentWarning('');
+        setNextPage(undefined);
         setSearching(false);
         setLoadingMore(false);
       } else {
@@ -747,7 +750,6 @@ export default function YouTubeSearchScreen() {
           maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}
           windowSize={5}
-          removeClippedSubviews={Platform.OS === 'android'}
           contentContainerStyle={[styles.list, { paddingBottom: Math.max(insets.bottom, 16) + 92 }]}
           ItemSeparatorComponent={ListGap}
           showsVerticalScrollIndicator={false}

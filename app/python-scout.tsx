@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
   ArrowLeft,
@@ -237,6 +238,7 @@ export default function PythonScoutScreen() {
         return;
       }
 
+      const keyRevision = useConnection.getState().revision;
       let key = '';
       try {
         key = (await getKey()).trim();
@@ -250,8 +252,7 @@ export default function PythonScoutScreen() {
         );
         return;
       }
-      const keyRevision = useConnection.getState().revision;
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
       if (!key) {
         setApiKeyReady(false);
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
@@ -379,6 +380,18 @@ export default function PythonScoutScreen() {
     }
     return list;
   }, [result]);
+
+  const videoQueue = useMemo(() => videos.map((item) => item.video), [videos]);
+
+  useEffect(() => {
+    const urls = videos
+      .slice(0, 6)
+      .map((item) => item.video.image)
+      .filter((uri): uri is string => Boolean(uri));
+    if (urls.length > 0) {
+      void Image.prefetch(urls, 'memory-disk').catch(() => undefined);
+    }
+  }, [videos]);
 
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
 
@@ -736,16 +749,19 @@ export default function PythonScoutScreen() {
           contentContainerStyle={styles.listContent}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          initialNumToRender={5}
-          maxToRenderPerBatch={6}
-          windowSize={7}
-          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={3}
+          maxToRenderPerBatch={3}
+          updateCellsBatchingPeriod={50}
+          windowSize={5}
         />
       </KeyboardAvoidingView>
       <VideoPlayerModal
         video={playingVideo}
+        queue={videoQueue.length > 0 ? videoQueue : savedVideos}
         onClose={() => setPlayingVideo(null)}
         onSelect={setPlayingVideo}
+        saved={playingVideo ? savedSet.has(playingVideo.id) : false}
+        onToggleSave={toggleSavedVideo}
       />
     </SafeAreaView>
   );

@@ -1822,10 +1822,17 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
     def is_cancelled() -> bool:
         if cancel_flag is None:
             return False
+        # Check Java-style `.get()` before `callable()`: Chaquopy proxies define
+        # `__call__` on every Java object so `callable(AtomicBoolean)` is True,
+        # but calling it raises `TypeError: AtomicBoolean is not callable because
+        # it implements no functional interfaces`.
+        if not isinstance(cancel_flag, dict):
+            getter = getattr(cancel_flag, "get", None)
+            if callable(getter):
+                return bool(getter())
         if callable(cancel_flag):
             return bool(cancel_flag())
-        getter = getattr(cancel_flag, "get", None)
-        return bool(getter()) if callable(getter) else False
+        return False
 
     def cancelled_response() -> str:
         return json.dumps({
