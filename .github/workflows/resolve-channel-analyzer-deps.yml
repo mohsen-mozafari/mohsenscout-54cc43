@@ -1,0 +1,42 @@
+name: Resolve and verify channel analyzer dependencies
+on:
+  push:
+    branches:
+      - fix/channel-analyzer-translation-ws-compat
+    paths:
+      - 'package.json'
+      - '.github/workflows/resolve-channel-analyzer-deps.yml'
+permissions:
+  contents: write
+jobs:
+  resolve-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Regenerate the lockfile with the targeted Expo CLI ws override
+        run: npm install --package-lock-only --ignore-scripts
+      - name: Install exactly the regenerated lockfile
+        run: npm ci
+      - name: Check Expo SDK package compatibility
+        run: npm run expo-check
+      - run: npm run lint
+      - run: npm run lint:css
+      - run: npm test
+      - name: Build the production web export and service worker
+        run: npm run build:pwa
+      - name: Persist the validated package lockfile
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package-lock.json
+          if git diff --cached --quiet; then
+            echo "The existing package lockfile already matches package.json."
+          else
+            git commit -m "fix(deps): isolate Expo CLI ws v8 from root ws v7"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+            echo "Validated lockfile commit: $(git rev-parse HEAD)"
+          fi
