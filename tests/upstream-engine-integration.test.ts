@@ -599,8 +599,11 @@ void test('Channel Analyzer passes fetched YouTube descriptions to the shared bi
     }],
   };
   const rows = await fetchVideosByIds(async () => response, 'test-key', ['video000001']);
+  const fetchedDescription = (
+    rows[0] as unknown as { description?: string } | undefined
+  )?.description;
   assert.equal(
-    rows[0]?.description,
+    fetchedDescription,
     'NASA explains the new observations and the scientific context.',
     'the YouTube video description must survive channel collection for translation',
   );
