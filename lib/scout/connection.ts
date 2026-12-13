@@ -7,8 +7,15 @@ import { clearVideoCache } from './youtube';
 const id = 'scout.youtube.apiKey';
 let sessionKey = '';
 let mutationEpoch = 0;
+let mutationChain: Promise<void> = Promise.resolve();
 export const webSession = Platform.OS === 'web';
 export type ConnectionStatus = 'Not configured' | 'Not tested' | 'Connected' | 'Invalid';
+
+function serializeMutation(task: () => Promise<void>): Promise<void> {
+  const next = mutationChain.then(task, task);
+  mutationChain = next.catch(() => undefined);
+  return next;
+}
 
 export const useConnection = create<{
   configured: boolean;
@@ -42,42 +49,46 @@ export const useConnection = create<{
     }
   },
   async replace(key) {
-    mutationEpoch += 1;
-    try {
-      if (webSession) sessionKey = key;
-      else await SecureStore.setItemAsync(id, key);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not save API key to secure storage.';
-      recordDiagnostic('storage', 'SecureStore key write failed', msg);
-      set({ storageError: msg });
-      throw new Error('Could not save the API key to secure storage. Try again.', { cause: err });
-    }
-    clearVideoCache();
-    set((state) => ({
-      configured: true,
-      status: 'Not tested',
-      storageError: '',
-      revision: state.revision + 1,
-    }));
+    return serializeMutation(async () => {
+      mutationEpoch += 1;
+      try {
+        if (webSession) sessionKey = key;
+        else await SecureStore.setItemAsync(id, key);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not save API key to secure storage.';
+        recordDiagnostic('storage', 'SecureStore key write failed', msg);
+        set({ storageError: msg });
+        throw new Error('Could not save the API key to secure storage. Try again.', { cause: err });
+      }
+      clearVideoCache();
+      set((state) => ({
+        configured: true,
+        status: 'Not tested',
+        storageError: '',
+        revision: state.revision + 1,
+      }));
+    });
   },
   async remove() {
-    mutationEpoch += 1;
-    try {
-      if (webSession) sessionKey = '';
-      else await SecureStore.deleteItemAsync(id);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not remove API key from secure storage.';
-      recordDiagnostic('storage', 'SecureStore key delete failed', msg);
-      set({ storageError: msg });
-      throw new Error('Could not remove the API key from secure storage. Try again.', { cause: err });
-    }
-    clearVideoCache();
-    set((state) => ({
-      configured: false,
-      status: 'Not configured',
-      storageError: '',
-      revision: state.revision + 1,
-    }));
+    return serializeMutation(async () => {
+      mutationEpoch += 1;
+      try {
+        if (webSession) sessionKey = '';
+        else await SecureStore.deleteItemAsync(id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Could not remove API key from secure storage.';
+        recordDiagnostic('storage', 'SecureStore key delete failed', msg);
+        set({ storageError: msg });
+        throw new Error('Could not remove the API key from secure storage. Try again.', { cause: err });
+      }
+      clearVideoCache();
+      set((state) => ({
+        configured: false,
+        status: 'Not configured',
+        storageError: '',
+        revision: state.revision + 1,
+      }));
+    });
   },
 }));
 

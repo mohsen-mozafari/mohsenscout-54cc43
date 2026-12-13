@@ -33,8 +33,8 @@ export function ProjectPickerModal({
   const toggleItemInProject = useResearch((s) => s.toggleItemInProject);
   const [newName, setNewName] = useState('');
   const { height: windowHeight } = useWindowDimensions();
-  const cardMaxHeight = Math.max(260, Math.round(windowHeight * 0.82));
-  const listMaxHeight = Math.max(100, Math.round(windowHeight * 0.38));
+  const cardMaxHeight = Math.min(Math.round(windowHeight * 0.85), Math.max(180, windowHeight - 36));
+  const listMaxHeight = Math.max(88, Math.round(cardMaxHeight * 0.45));
 
   const handleClose = () => {
     setNewName('');

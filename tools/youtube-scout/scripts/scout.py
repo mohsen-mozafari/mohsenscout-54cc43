@@ -573,6 +573,47 @@ def cache_read(video_id: str, cache_dir: Path | None) -> dict | None:
     return data
 
 
+def prune_cache_dir(cache_dir: Path | None, max_files: int = 400,
+                    max_audio_age_s: int = 24 * 60 * 60) -> None:
+    """Best-effort cleanup of expired JSON caches and stale downloaded audio."""
+    if cache_dir is None or not cache_dir.exists():
+        return
+    now = time.time()
+    try:
+        json_entries: list[tuple[float, Path]] = []
+        for path in cache_dir.glob("*.json"):
+            try:
+                mtime = path.stat().st_mtime
+                if now - mtime > CACHE_TTL_S:
+                    path.unlink(missing_ok=True)
+                else:
+                    json_entries.append((mtime, path))
+            except OSError:
+                pass
+        if len(json_entries) > max_files:
+            json_entries.sort(key=lambda item: item[0], reverse=True)
+            for _, stale_path in json_entries[max_files:]:
+                try:
+                    stale_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    audio_dir = cache_dir / "audio"
+    if audio_dir.exists():
+        try:
+            for audio_file in audio_dir.iterdir():
+                if not audio_file.is_file():
+                    continue
+                try:
+                    if now - audio_file.stat().st_mtime > max_audio_age_s:
+                        audio_file.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        except OSError:
+            pass
+
+
 def cache_write(video_id: str, cache_dir: Path | None, data: dict) -> None:
     path = _cache_path(video_id, cache_dir)
     if not path:
@@ -1207,6 +1248,7 @@ def enrich_transcribe(rows: list[dict], hook_seconds: float, transcriber, *,
     transcript_rows: list[dict] = []
     warnings: list[str] = []
     audio_dir = (cache_dir or CACHE_DIR) / "audio"
+    prune_cache_dir(cache_dir or CACHE_DIR)
     fetch = audio_fetcher or (lambda row: fetch_audio(
         row["Video Link"], row["Video ID"], audio_dir, timeout=_media_timeout(row, 900)))
 
@@ -1726,7 +1768,8 @@ def default_out_path(topic: str, today: dt.date | None = None) -> Path:
 # --------------------------------------------------------------------------- #
 
 def run_for_android(topic: str, api_key: str, max_results: int, since: str,
-                    length: str, sort: str, output_dir: str) -> str:
+                    length: str, sort: str, output_dir: str,
+                    cancel_flag=None) -> str:
     """Run the supported YouTube research pipeline from the Android app.
 
     This deliberately excludes desktop-only yt-dlp, downloads, and Whisper hooks.
@@ -1736,6 +1779,25 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
     quota = Quota()
     warnings: list[str] = []
     safe_topic = topic.strip() if isinstance(topic, str) else ""
+
+    def is_cancelled() -> bool:
+        if cancel_flag is None:
+            return False
+        if callable(cancel_flag):
+            return bool(cancel_flag())
+        getter = getattr(cancel_flag, "get", None)
+        return bool(getter()) if callable(getter) else False
+
+    def cancelled_response() -> str:
+        return json.dumps({
+            "ok": False, "topic": safe_topic, "rows": [],
+            "workbookFileName": None,
+            "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
+            "warnings": warnings, "error": "Python Scout scan cancelled.",
+        }, ensure_ascii=False)
+
+    if is_cancelled():
+        return cancelled_response()
     if not safe_topic or len(safe_topic) > 200:
         return json.dumps({
             "ok": False, "topic": safe_topic, "rows": [],
@@ -1767,6 +1829,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
 
     try:
         ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota)
+        if is_cancelled():
+            return cancelled_response()
         if not ids:
             return json.dumps({
                 "ok": True, "topic": safe_topic, "rows": [],
@@ -1777,6 +1841,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
 
         relevance = {video_id: index for index, video_id in enumerate(ids, start=1)}
         videos = fetch_videos(ids, api_key.strip(), quota)
+        if is_cancelled():
+            return cancelled_response()
         channel_ids = sorted({
             (video.get("snippet") or {}).get("channelId", "")
             for video in videos
@@ -1790,6 +1856,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
                 if exc.code in (EXIT_QUOTA, EXIT_BAD_KEY):
                     raise
                 warnings.append(f"Channel lookup failed; creator handles may be blank: {exc}")
+        if is_cancelled():
+            return cancelled_response()
 
         try:
             categories = fetch_categories(api_key.strip(), quota)
@@ -1798,6 +1866,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
                 raise
             categories = {}
             warnings.append(f"Video category lookup failed: {exc}")
+        if is_cancelled():
+            return cancelled_response()
 
         rows = sort_rows(build_rows(videos, channels, categories, relevance), sort)
         if not rows:
@@ -1808,6 +1878,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
                 "warnings": warnings, "error": None,
             }, ensure_ascii=False)
 
+        if is_cancelled():
+            return cancelled_response()
         report_dir = Path(output_dir).expanduser()
         stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
         filename = f"scout-{slugify(safe_topic)}-{stamp}-{time.time_ns() % 1_000_000:06d}.xlsx"

@@ -101,6 +101,7 @@ export async function readBoundedResponseText(
  */
 export function createArticleReader(deps: ArticleReaderDeps) {
   const memoryCache = new Map<string, FullArticle>();
+  const persistedArticles = new WeakSet<FullArticle>();
   const requestPool = new SharedRequestPool<FullArticle>();
   const latestStoryToken = new Map<string, number>();
   let nextRequestToken = 0;
@@ -209,7 +210,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       if (cached && cached.paragraphs.length > 0) return cached;
     }
 
-    return requestPool.acquire(
+    const article = await requestPool.acquire(
       story.id,
       async (upstreamSignal) => {
         const token = allocateStoryToken(story.id);
@@ -233,7 +234,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
           );
         }
 
-        const article: FullArticle = {
+        const extractedArticle: FullArticle = {
           title: story.title || extracted.title || 'Article',
           paragraphs,
           fetchedAt: Date.now(),
@@ -245,25 +246,47 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         if (latestStoryToken.get(story.id) === token) {
           const writePromise = deps.writeCachedArticle({
             storyId: story.id,
-            title: article.title,
-            url: article.url,
-            paragraphsJson: JSON.stringify(article.paragraphs),
-            fetchedAt: article.fetchedAt,
+            title: extractedArticle.title,
+            url: extractedArticle.url,
+            paragraphsJson: JSON.stringify(extractedArticle.paragraphs),
+            fetchedAt: extractedArticle.fetchedAt,
           });
           if (requirePersist) {
             await writePromise;
-            rememberInMemory(story.id, article);
+            persistedArticles.add(extractedArticle);
+            rememberInMemory(story.id, extractedArticle);
           } else {
-            rememberInMemory(story.id, article);
-            await writePromise.catch(() => undefined);
+            rememberInMemory(story.id, extractedArticle);
+            await writePromise
+              .then(() => {
+                persistedArticles.add(extractedArticle);
+              })
+              .catch(() => undefined);
           }
         }
 
-        return article;
+        return extractedArticle;
       },
       signal,
       forceRefresh,
     );
+
+    // If a requirePersist caller joined an in-flight non-persisting request whose write failed,
+    // guarantee durable persistence before resolving.
+    if (requirePersist && !persistedArticles.has(article)) {
+      if (signal?.aborted) throw makeArticleAbortError();
+      await deps.writeCachedArticle({
+        storyId: story.id,
+        title: article.title,
+        url: article.url,
+        paragraphsJson: JSON.stringify(article.paragraphs),
+        fetchedAt: article.fetchedAt,
+      });
+      persistedArticles.add(article);
+      rememberInMemory(story.id, article);
+    }
+
+    return article;
   }
 
   function clearMemoryCache() {

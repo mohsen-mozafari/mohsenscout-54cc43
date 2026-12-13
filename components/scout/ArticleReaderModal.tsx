@@ -602,6 +602,7 @@ function ArticleReaderModalInner({
                         accessibilityLabel={
                           isSavedQuote ? 'Remove saved quote' : 'Highlight and save quote to notes'
                         }
+                        hitSlop={8}
                         onPress={() => handleSaveQuote(p)}
                         style={styles.quoteSaveRow}
                       >
@@ -943,9 +944,11 @@ const styles = StyleSheet.create({
   quoteSaveRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
+    gap: 6,
     alignSelf: 'flex-start',
-    paddingVertical: 2,
+    minHeight: 36,
+    paddingVertical: 8,
+    paddingHorizontal: 6,
   },
   quoteSaveText: {
     color: ink.quiet,

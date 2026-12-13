@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { PressableFeedback } from 'heroui-native';
 import { ChevronDown, ChevronUp, Sparkles, TrendingUp, Users } from 'lucide-react-native';
 import { useState } from 'react';
@@ -28,6 +27,7 @@ type Props = {
   onSelectFormat: (format: TitleFormat | 'all') => void;
   onSelectPattern: (pattern: string) => void;
   onOpenChannelAnalyzer: () => void;
+  scanning?: boolean;
 };
 
 const TITLE_FORMAT_ORDER: readonly TitleFormat[] = [
@@ -44,11 +44,11 @@ export function RadarInsightsPanel({
   onSelectFormat,
   onSelectPattern,
   onOpenChannelAnalyzer,
+  scanning = false,
 }: Props) {
   const [expanded, setExpanded] = useState(false);
 
   const toggleExpanded = () => {
-    void Haptics.selectionAsync();
     setExpanded((prev) => !prev);
   };
 
@@ -128,7 +128,6 @@ export function RadarInsightsPanel({
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
                       onPress={() => {
-                        void Haptics.selectionAsync();
                         onSelectFormat(selected ? 'all' : fmt);
                       }}
                       style={[styles.miniChip, selected && styles.miniChipActive]}
@@ -154,13 +153,14 @@ export function RadarInsightsPanel({
                 {analysis.topPatterns.map((word) => (
                   <PressableFeedback
                     key={word}
+                    isDisabled={scanning}
                     accessibilityRole="button"
                     accessibilityLabel={`Scan topic ${word}`}
+                    accessibilityState={{ disabled: scanning }}
                     onPress={() => {
-                      void Haptics.selectionAsync();
-                      onSelectPattern(word);
+                      if (!scanning) onSelectPattern(word);
                     }}
-                    style={styles.patternChip}
+                    style={[styles.patternChip, scanning && { opacity: 0.45 }]}
                   >
                     <Text numberOfLines={1} style={styles.patternText}>
                       {word}

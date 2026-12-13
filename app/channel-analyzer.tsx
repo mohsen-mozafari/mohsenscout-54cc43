@@ -19,7 +19,6 @@ import {
   Users,
   X,
 } from 'lucide-react-native';
-import * as Haptics from 'expo-haptics';
 import { Input, PressableFeedback } from 'heroui-native';
 import {
   ActivityIndicator,
@@ -191,7 +190,6 @@ export default function ChannelAnalyzerScreen() {
     (sortMode !== 'momentum' ? 1 : 0);
 
   const handleResetFilters = useCallback(() => {
-    void Haptics.selectionAsync();
     setBandFilter('all');
     setLengthFilter('all');
     setWindowDays(0);
@@ -199,18 +197,21 @@ export default function ChannelAnalyzerScreen() {
   }, []);
 
   const checkApiKey = useCallback(async () => {
-    const key = await getKey();
-    if (mountedRef.current) setApiKeyReady(Boolean(key));
+    try {
+      const key = await getKey();
+      if (mountedRef.current) setApiKeyReady(Boolean(key));
+    } catch {
+      if (mountedRef.current) setApiKeyReady(false);
+    }
   }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    void checkApiKey();
     return () => {
       mountedRef.current = false;
       abortRef.current?.abort();
     };
-  }, [checkApiKey]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -223,7 +224,6 @@ export default function ChannelAnalyzerScreen() {
     abortRef.current = null;
     setLoading(false);
     setProgress(null);
-    void Haptics.selectionAsync();
   }, []);
 
   const handleAnalyze = useCallback(
@@ -231,17 +231,27 @@ export default function ChannelAnalyzerScreen() {
       const target = (overrideInput ?? channelInput).trim();
       if (!target) {
         setError('Enter a YouTube @handle, channel ID, or channel link.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
 
-      const key = await getKey();
+      let key = '';
+      try {
+        key = (await getKey()).trim();
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setApiKeyReady(false);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not read the saved YouTube API key from secure storage.',
+        );
+        return;
+      }
       const keyRevision = useConnection.getState().revision;
       if (!mountedRef.current) return;
       if (!key) {
         setApiKeyReady(false);
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
       setApiKeyReady(true);
@@ -249,7 +259,6 @@ export default function ChannelAnalyzerScreen() {
       const usage = quotaUsageToday(useResearch.getState().quota);
       if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
         setError('Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
 
@@ -306,12 +315,10 @@ export default function ChannelAnalyzerScreen() {
           dataset: result.dataset,
           savedAt,
         });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (err) {
         if (!mountedRef.current || controller.signal.aborted) return;
         const message = err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
         setError(message);
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       } finally {
         if (mountedRef.current && abortRef.current === controller) {
           setLoading(false);
@@ -550,7 +557,6 @@ export default function ChannelAnalyzerScreen() {
           accessibilityLabel="Toggle video filters and sort"
           accessibilityState={{ expanded: showFilters }}
           onPress={() => {
-            void Haptics.selectionAsync();
             setShowFilters((prev) => !prev);
           }}
           style={[
@@ -619,7 +625,6 @@ export default function ChannelAnalyzerScreen() {
             choices={BAND_CHOICES}
             value={bandFilter}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setBandFilter(val);
             }}
             scrollable
@@ -629,7 +634,6 @@ export default function ChannelAnalyzerScreen() {
             choices={LENGTH_CHOICES}
             value={lengthFilter}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setLengthFilter(val);
             }}
             scrollable
@@ -639,7 +643,6 @@ export default function ChannelAnalyzerScreen() {
             choices={WINDOW_CHOICES}
             value={windowDays}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setWindowDays(val);
             }}
             scrollable
@@ -649,7 +652,6 @@ export default function ChannelAnalyzerScreen() {
             choices={SORT_CHOICES}
             value={sortMode}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setSortMode(val);
             }}
             scrollable
@@ -798,7 +800,6 @@ export default function ChannelAnalyzerScreen() {
             accessibilityRole="button"
             accessibilityState={{ expanded: showMetricGuide }}
             onPress={() => {
-              void Haptics.selectionAsync();
               setShowMetricGuide((prev) => !prev);
             }}
             style={styles.guideToggle}

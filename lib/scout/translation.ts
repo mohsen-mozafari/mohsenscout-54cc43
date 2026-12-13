@@ -169,21 +169,59 @@ function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): P
     return Promise.reject(new Error('Translation queue is busy. Please wait a moment and try again.'));
   }
   pendingQueueCount += 1;
-  const next = operationQueue.then(() => {
-    if (signal?.aborted) {
-      throw makeAbortError();
-    }
-    return operation();
+  let released = false;
+  const releaseSlot = () => {
+    if (released) return;
+    released = true;
+    pendingQueueCount = Math.max(0, pendingQueueCount - 1);
+  };
+
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const onAbort = () => {
+      releaseSlot();
+      if (!settled) {
+        settled = true;
+        reject(makeAbortError());
+      }
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    const next = operationQueue.then(() => {
+      if (signal?.aborted || settled) {
+        throw makeAbortError();
+      }
+      return operation();
+    });
+
+    operationQueue = next.then(
+      () => {
+        releaseSlot();
+      },
+      () => {
+        releaseSlot();
+      },
+    );
+
+    next.then(
+      (value) => {
+        signal?.removeEventListener('abort', onAbort);
+        releaseSlot();
+        if (!settled) {
+          settled = true;
+          resolve(value);
+        }
+      },
+      (err) => {
+        signal?.removeEventListener('abort', onAbort);
+        releaseSlot();
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      },
+    );
   });
-  operationQueue = next.then(
-    () => {
-      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
-    },
-    () => {
-      pendingQueueCount = Math.max(0, pendingQueueCount - 1);
-    },
-  );
-  return next;
 }
 
 let modelJob: Promise<void> | undefined;

@@ -27,10 +27,25 @@ type NativeScoutPythonModule = {
     since: string,
     length: string,
     sort: string,
+    requestId: string,
   ): Promise<string>;
+  cancelScan(requestId: string): Promise<boolean>;
   openWorkbook(fileName: string): Promise<boolean>;
   shareWorkbook(fileName: string): Promise<boolean>;
 };
+
+let pythonScanCounter = 0;
+
+function nextScanId(): string {
+  pythonScanCounter += 1;
+  return `pyscan_${Date.now()}_${pythonScanCounter}`;
+}
+
+function makeAbortError(): Error {
+  const err = new Error('Python Scout scan cancelled.');
+  err.name = 'AbortError';
+  return err;
+}
 
 function nativeModule(): NativeScoutPythonModule {
   if (Platform.OS !== 'android') {
@@ -39,19 +54,53 @@ function nativeModule(): NativeScoutPythonModule {
   return requireNativeModule<NativeScoutPythonModule>('ScoutPython');
 }
 
+export async function cancelAndroidPythonScout(requestId: string): Promise<boolean> {
+  if (!requestId || Platform.OS !== 'android') return false;
+  try {
+    return await nativeModule().cancelScan(requestId);
+  } catch {
+    return false;
+  }
+}
+
 export async function runAndroidPythonScout(
   topic: string,
   apiKey: string,
-  options: { maxResults?: number; since?: string; length?: string; sort?: string } = {},
+  options: {
+    maxResults?: number;
+    since?: string;
+    length?: string;
+    sort?: string;
+    signal?: AbortSignal;
+  } = {},
 ): Promise<AndroidPythonScoutResponse> {
-  const raw = await nativeModule().analyzeTopic(
-    topic,
-    apiKey,
-    options.maxResults ?? 50,
-    options.since ?? 'week',
-    options.length ?? 'any',
-    options.sort ?? 'breakout',
-  );
+  const { signal } = options;
+  if (signal?.aborted) throw makeAbortError();
+
+  const requestId = nextScanId();
+  const onAbort = () => {
+    void cancelAndroidPythonScout(requestId);
+  };
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  let raw: string;
+  try {
+    raw = await nativeModule().analyzeTopic(
+      topic,
+      apiKey,
+      options.maxResults ?? 50,
+      options.since ?? 'week',
+      options.length ?? 'any',
+      options.sort ?? 'breakout',
+      requestId,
+    );
+  } catch (err) {
+    if (signal?.aborted) throw makeAbortError();
+    throw err;
+  } finally {
+    signal?.removeEventListener('abort', onAbort);
+  }
+
   let decoded: unknown;
   try {
     decoded = JSON.parse(raw);

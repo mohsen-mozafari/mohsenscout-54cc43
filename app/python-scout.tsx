@@ -14,7 +14,6 @@ import {
   Sparkles,
   X,
 } from 'lucide-react-native';
-import * as Haptics from 'expo-haptics';
 import { Input, PressableFeedback } from 'heroui-native';
 import {
   ActivityIndicator,
@@ -160,6 +159,7 @@ export default function PythonScoutScreen() {
 
   const mountedRef = useRef(true);
   const scanTokenRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
   const isAndroid = Platform.OS === 'android';
 
@@ -185,7 +185,6 @@ export default function PythonScoutScreen() {
     (maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0);
 
   const handleResetFilters = useCallback(() => {
-    void Haptics.selectionAsync();
     setUserEdited(true);
     setSince(DEFAULT_SINCE);
     setLength(DEFAULT_LENGTH);
@@ -194,18 +193,23 @@ export default function PythonScoutScreen() {
   }, []);
 
   const checkApiKey = useCallback(async () => {
-    const key = await getKey();
-    if (mountedRef.current) setApiKeyReady(Boolean(key));
+    try {
+      const key = await getKey();
+      if (mountedRef.current) setApiKeyReady(Boolean(key));
+    } catch {
+      if (mountedRef.current) setApiKeyReady(false);
+    }
   }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    void checkApiKey();
     return () => {
       mountedRef.current = false;
       scanTokenRef.current += 1;
+      abortRef.current?.abort();
+      abortRef.current = null;
     };
-  }, [checkApiKey]);
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
@@ -213,28 +217,44 @@ export default function PythonScoutScreen() {
     }, [checkApiKey]),
   );
 
+  const handleCancel = useCallback(() => {
+    scanTokenRef.current += 1;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+  }, []);
+
   const handleRun = useCallback(
     async (overrideTopic?: string) => {
       const target = (overrideTopic ?? topic).trim();
       if (!target) {
         setError('Enter a topic to scan with Python Scout.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
 
       if (!isAndroid) {
         setError('Python Scout runs on Android devices only.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
 
-      const key = await getKey();
+      let key = '';
+      try {
+        key = (await getKey()).trim();
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setApiKeyReady(false);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not read the saved YouTube API key from secure storage.',
+        );
+        return;
+      }
       const keyRevision = useConnection.getState().revision;
       if (!mountedRef.current) return;
       if (!key) {
         setApiKeyReady(false);
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
       setApiKeyReady(true);
@@ -242,15 +262,16 @@ export default function PythonScoutScreen() {
       const usage = quotaUsageToday(useResearch.getState().quota);
       if (usage.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
         setError('Today’s YouTube search budget is reached. Wait for the Pacific midnight reset.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
       if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
         setError('Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
 
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
       const token = scanTokenRef.current + 1;
       scanTokenRef.current = token;
       setLoading(true);
@@ -262,23 +283,24 @@ export default function PythonScoutScreen() {
           since,
           length,
           sort,
+          signal: controller.signal,
         });
-        // Native Python scans continue after navigation, so always record real API quota spent.
+        // Native Python scans may have spent API quota before cancellation, so always record real quota spent.
         if (response.quota.searchCalls > 0 || response.quota.generalUnits > 0) {
           recordQuotaUsage(response.quota.generalUnits, {
             searchRequests: response.quota.searchCalls,
             detailRequests: response.quota.generalUnits,
           });
         }
-        if (!mountedRef.current || scanTokenRef.current !== token) return;
+        if (!mountedRef.current || scanTokenRef.current !== token || controller.signal.aborted) {
+          return;
+        }
         if (useConnection.getState().revision !== keyRevision) {
           setError('The YouTube API key changed during this scan. Run the scan again.');
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           return;
         }
         if (!response.ok) {
           setError(response.error ?? 'Python Scout could not complete this scan.');
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         } else {
           const savedAt = Date.now();
           setResult(response);
@@ -292,15 +314,16 @@ export default function PythonScoutScreen() {
             response,
             savedAt,
           });
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
       } catch (err) {
-        if (!mountedRef.current || scanTokenRef.current !== token) return;
+        if (!mountedRef.current || scanTokenRef.current !== token || controller.signal.aborted) {
+          return;
+        }
         setError(err instanceof Error ? err.message : 'Python Scout could not complete this scan.');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       } finally {
         if (mountedRef.current && scanTokenRef.current === token) {
           setLoading(false);
+          if (abortRef.current === controller) abortRef.current = null;
         }
       }
     },
@@ -314,11 +337,9 @@ export default function PythonScoutScreen() {
     setError('');
     try {
       await openAndroidPythonWorkbook(fileName);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not open the Excel workbook.');
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       if (mountedRef.current) setOpening(false);
     }
@@ -331,11 +352,9 @@ export default function PythonScoutScreen() {
     setError('');
     try {
       await shareAndroidPythonWorkbook(fileName);
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch (err) {
       if (!mountedRef.current) return;
       setError(err instanceof Error ? err.message : 'Could not share the Excel workbook.');
-      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     } finally {
       if (mountedRef.current) setSharing(false);
     }
@@ -478,7 +497,6 @@ export default function PythonScoutScreen() {
           accessibilityLabel="Toggle Python Scout filters"
           accessibilityState={{ expanded: showFilters }}
           onPress={() => {
-            void Haptics.selectionAsync();
             setShowFilters((prev) => !prev);
           }}
           style={[
@@ -498,23 +516,37 @@ export default function PythonScoutScreen() {
           )}
         </PressableFeedback>
 
-        <PressableFeedback
-          isDisabled={!topic.trim() || loading || !isAndroid}
-          accessibilityRole="button"
-          accessibilityLabel="Run Python Scout"
-          accessibilityState={{ disabled: !topic.trim() || loading || !isAndroid, busy: loading }}
-          onPress={() => void handleRun()}
-          style={[
-            styles.scanBtn,
-            (!topic.trim() || loading || !isAndroid) && styles.scanBtnDisabled,
-          ]}
-        >
-          {loading ? (
-            <ActivityIndicator size="small" color={ink.black} />
-          ) : (
+        {loading ? (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Cancel Python Scout scan"
+            onPress={handleCancel}
+            style={[
+              styles.scanBtn,
+              {
+                backgroundColor: ink.dangerSoft,
+                borderWidth: 1,
+                borderColor: ink.dangerBorder,
+              },
+            ]}
+          >
+            <X size={17} color={ink.danger} strokeWidth={2.2} />
+          </PressableFeedback>
+        ) : (
+          <PressableFeedback
+            isDisabled={!topic.trim() || !isAndroid}
+            accessibilityRole="button"
+            accessibilityLabel="Run Python Scout"
+            accessibilityState={{ disabled: !topic.trim() || !isAndroid, busy: false }}
+            onPress={() => void handleRun()}
+            style={[
+              styles.scanBtn,
+              (!topic.trim() || !isAndroid) && styles.scanBtnDisabled,
+            ]}
+          >
             <Search size={17} color={ink.black} strokeWidth={2.2} />
-          )}
-        </PressableFeedback>
+          </PressableFeedback>
+        )}
       </View>
 
       {/* Compact active settings summary when filter panel is collapsed */}
@@ -553,7 +585,6 @@ export default function PythonScoutScreen() {
             choices={SINCE_CHOICES}
             value={since}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setUserEdited(true);
               setSince(val);
             }}
@@ -564,7 +595,6 @@ export default function PythonScoutScreen() {
             choices={LENGTH_CHOICES}
             value={length}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setUserEdited(true);
               setLength(val);
             }}
@@ -575,7 +605,6 @@ export default function PythonScoutScreen() {
             choices={SORT_CHOICES}
             value={sort}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setUserEdited(true);
               setSort(val);
             }}
@@ -586,13 +615,23 @@ export default function PythonScoutScreen() {
             choices={COUNT_CHOICES}
             value={maxResults}
             onChange={(val) => {
-              void Haptics.selectionAsync();
               setUserEdited(true);
               setMaxResults(val);
             }}
             scrollable
           />
         </Animated.View>
+      )}
+
+      {loading && (
+        <View style={styles.warningCard}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <ActivityIndicator size="small" color={ink.live} />
+            <Text style={[styles.warningText, { color: ink.text, flex: 1 }]}>
+              Running Python Scout and building the Excel workbook...
+            </Text>
+          </View>
+        </View>
       )}
 
       {!!error && <ErrorText>{error}</ErrorText>}

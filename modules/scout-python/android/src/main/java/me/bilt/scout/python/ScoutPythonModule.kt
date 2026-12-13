@@ -12,12 +12,21 @@ import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 class ScoutPythonModule : Module() {
+  private data class ScanTask(
+    val promise: Promise,
+    val cancelled: AtomicBoolean = AtomicBoolean(false),
+    @Volatile var future: Future<*>? = null,
+  )
+
   private val executor: ExecutorService = ThreadPoolExecutor(
     1,
     1,
@@ -26,6 +35,7 @@ class ScoutPythonModule : Module() {
     ArrayBlockingQueue(MAX_QUEUED_ANALYSES),
   )
   private val pendingPromises: MutableSet<Promise> = Collections.synchronizedSet(mutableSetOf())
+  private val activeScans: ConcurrentHashMap<String, ScanTask> = ConcurrentHashMap()
 
   private companion object {
     const val MAX_RETAINED_WORKBOOKS = 15
@@ -69,12 +79,23 @@ class ScoutPythonModule : Module() {
       since: String,
       length: String,
       sort: String,
+      requestId: String,
       promise: Promise ->
 
+      val task = ScanTask(promise = promise)
+      if (requestId.isNotBlank()) {
+        activeScans[requestId] = task
+      }
       pendingPromises.add(promise)
       try {
-        executor.execute {
+        task.future = executor.submit {
           try {
+            if (task.cancelled.get()) {
+              if (pendingPromises.remove(promise)) {
+                promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
+              }
+              return@submit
+            }
             val context = applicationContext()
             val outputDirectory = File(context.filesDir, "scout-reports")
             if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
@@ -91,6 +112,7 @@ class ScoutPythonModule : Module() {
                 length,
                 sort,
                 outputDirectory.absolutePath,
+                task.cancelled,
               )
               .toJava(String::class.java)
             pruneOldWorkbooks(outputDirectory)
@@ -99,15 +121,26 @@ class ScoutPythonModule : Module() {
             }
           } catch (error: Exception) {
             if (pendingPromises.remove(promise)) {
-              promise.reject(
-                "PYTHON_SCOUT_FAILED",
-                error.localizedMessage ?: "The embedded Python research engine failed.",
-                error,
-              )
+              if (task.cancelled.get()) {
+                promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
+              } else {
+                promise.reject(
+                  "PYTHON_SCOUT_FAILED",
+                  error.localizedMessage ?: "The embedded Python research engine failed.",
+                  error,
+                )
+              }
+            }
+          } finally {
+            if (requestId.isNotBlank()) {
+              activeScans.remove(requestId, task)
             }
           }
         }
       } catch (error: RejectedExecutionException) {
+        if (requestId.isNotBlank()) {
+          activeScans.remove(requestId, task)
+        }
         if (pendingPromises.remove(promise)) {
           if (executor.isShutdown) {
             promise.reject("PYTHON_SCOUT_CLOSED", "The Python research engine is shutting down.", error)
@@ -120,6 +153,20 @@ class ScoutPythonModule : Module() {
           }
         }
       }
+    }
+
+    AsyncFunction("cancelScan") { requestId: String, promise: Promise ->
+      val task = activeScans.remove(requestId)
+      if (task == null) {
+        promise.resolve(false)
+        return@AsyncFunction
+      }
+      task.cancelled.set(true)
+      task.future?.cancel(true)
+      if (pendingPromises.remove(task.promise)) {
+        task.promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
+      }
+      promise.resolve(true)
     }
 
     AsyncFunction("openWorkbook") { fileName: String, promise: Promise ->
@@ -193,6 +240,11 @@ class ScoutPythonModule : Module() {
     }
 
     OnDestroy {
+      for (task in activeScans.values) {
+        task.cancelled.set(true)
+        task.future?.cancel(true)
+      }
+      activeScans.clear()
       executor.shutdownNow()
       val unsettled = synchronized(pendingPromises) {
         val copy = pendingPromises.toList()

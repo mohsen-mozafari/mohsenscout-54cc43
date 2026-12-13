@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { router } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import {
@@ -175,6 +174,7 @@ export default function OpportunityRadarScreen() {
   const [scannedSig, setScannedSig] = useState<string | null>(() =>
     lastRadarSearch
       ? JSON.stringify([
+          lastRadarSearch.query.trim().toLowerCase(),
           lastRadarSearch.days,
           lastRadarSearch.order ?? DEFAULT_RADAR_ORDER,
           lastRadarSearch.language ?? '',
@@ -222,6 +222,7 @@ export default function OpportunityRadarScreen() {
       setSampleCount(restoredCount);
       setScannedSig(
         JSON.stringify([
+          lastRadarSearch.query.trim().toLowerCase(),
           lastRadarSearch.days,
           restoredOrder,
           restoredLang,
@@ -284,8 +285,16 @@ export default function OpportunityRadarScreen() {
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
   const currentScanSig = useMemo(
-    () => JSON.stringify([days, searchOrder, language, regionCode, sampleCount]),
-    [days, language, regionCode, sampleCount, searchOrder],
+    () =>
+      JSON.stringify([
+        query.trim().toLowerCase(),
+        days,
+        searchOrder,
+        language,
+        regionCode,
+        sampleCount,
+      ]),
+    [days, language, query, regionCode, sampleCount, searchOrder],
   );
 
   const scanFilterCount =
@@ -326,7 +335,6 @@ export default function OpportunityRadarScreen() {
   }, [analysis.candidates, bandFilter, formatFilter, lengthFilter, sortMode]);
 
   const resetResultFilters = useCallback(() => {
-    void Haptics.selectionAsync();
     setBandFilter('all');
     setLengthFilter('all');
     setFormatFilter('all');
@@ -334,7 +342,6 @@ export default function OpportunityRadarScreen() {
   }, []);
 
   const resetAllFilters = useCallback(() => {
-    void Haptics.selectionAsync();
     setUserEdited(true);
     setDays(DEFAULT_RADAR_DAYS);
     setSearchOrder(DEFAULT_RADAR_ORDER);
@@ -353,7 +360,6 @@ export default function OpportunityRadarScreen() {
       if (!cleanQuery || loading) return;
       const currentUsage = quotaUsageToday(useResearch.getState().quota);
       if (currentUsage.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         setError('Daily YouTube search limit reached. Try again after it resets.');
         return;
       }
@@ -362,15 +368,24 @@ export default function OpportunityRadarScreen() {
       controllerRef.current = controller;
       const requestId = ++sequenceRef.current;
       const keyRevision = useConnection.getState().revision;
+      const nextScanSig = JSON.stringify([
+        cleanQuery.toLowerCase(),
+        days,
+        searchOrder,
+        language,
+        regionCode,
+        sampleCount,
+      ]);
       setUserEdited(true);
       setLoading(true);
       setError('');
       setWarning('');
       try {
         const key = (await getKey()).trim();
-        if (!mountedRef.current || requestId !== sequenceRef.current) return;
+        if (!mountedRef.current || requestId !== sequenceRef.current || controller.signal.aborted) {
+          return;
+        }
         if (!key) {
-          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           setError('Add your YouTube Data API v3 key in YouTube Search first.');
           return;
         }
@@ -402,6 +417,7 @@ export default function OpportunityRadarScreen() {
         if (
           !mountedRef.current ||
           requestId !== sequenceRef.current ||
+          controller.signal.aborted ||
           keyRevision !== useConnection.getState().revision
         ) {
           return;
@@ -410,7 +426,7 @@ export default function OpportunityRadarScreen() {
         const savedAt = Date.now();
         setVideos(result.items);
         setSearched(true);
-        setScannedSig(currentScanSig);
+        setScannedSig(nextScanSig);
         setBandFilter('all');
         setLengthFilter('all');
         setFormatFilter('all');
@@ -429,17 +445,16 @@ export default function OpportunityRadarScreen() {
           warning: nextWarning || undefined,
           savedAt,
         });
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (requestError) {
         if (
           !mountedRef.current ||
           requestId !== sequenceRef.current ||
+          controller.signal.aborted ||
           keyRevision !== useConnection.getState().revision
         ) {
           return;
         }
         if (invalidKey(requestError)) markConnection('Invalid');
-        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         setError(apiProblem(requestError));
       } finally {
         if (mountedRef.current && requestId === sequenceRef.current) {
@@ -449,7 +464,6 @@ export default function OpportunityRadarScreen() {
       }
     },
     [
-      currentScanSig,
       days,
       language,
       loading,
@@ -474,10 +488,11 @@ export default function OpportunityRadarScreen() {
   }, []);
   const handleSelectPattern = useCallback(
     (pattern: string) => {
+      if (loading) return;
       setQuery(pattern);
       void runSearch(pattern);
     },
-    [runSearch],
+    [loading, runSearch],
   );
 
   const renderCandidate = useCallback(
@@ -609,7 +624,6 @@ export default function OpportunityRadarScreen() {
           accessibilityLabel="Toggle radar filters and sort"
           accessibilityState={{ expanded: showControls }}
           onPress={() => {
-            void Haptics.selectionAsync();
             setShowControls((prev) => !prev);
           }}
           style={[
@@ -634,10 +648,10 @@ export default function OpportunityRadarScreen() {
             accessibilityRole="button"
             accessibilityLabel="Cancel topic scan"
             onPress={() => {
+              sequenceRef.current += 1;
               controllerRef.current?.abort();
               controllerRef.current = null;
               setLoading(false);
-              void Haptics.selectionAsync();
             }}
             style={[
               styles.scanBtn,
@@ -707,7 +721,6 @@ export default function OpportunityRadarScreen() {
                 choices={PERIOD_CHOICES}
                 value={days}
                 onChange={(val) => {
-                  void Haptics.selectionAsync();
                   setUserEdited(true);
                   setDays(val);
                 }}
@@ -718,7 +731,6 @@ export default function OpportunityRadarScreen() {
                 choices={FETCH_ORDER_CHOICES}
                 value={searchOrder}
                 onChange={(val) => {
-                  void Haptics.selectionAsync();
                   setUserEdited(true);
                   setSearchOrder(val);
                 }}
@@ -729,7 +741,6 @@ export default function OpportunityRadarScreen() {
                 choices={LANGUAGE_CHOICES}
                 value={language}
                 onChange={(val) => {
-                  void Haptics.selectionAsync();
                   setUserEdited(true);
                   setLanguage(val);
                 }}
@@ -740,7 +751,6 @@ export default function OpportunityRadarScreen() {
                 choices={REGION_CHOICES}
                 value={regionCode}
                 onChange={(val) => {
-                  void Haptics.selectionAsync();
                   setUserEdited(true);
                   setRegionCode(val);
                 }}
@@ -751,7 +761,6 @@ export default function OpportunityRadarScreen() {
                 choices={COUNT_CHOICES}
                 value={sampleCount}
                 onChange={(val) => {
-                  void Haptics.selectionAsync();
                   setUserEdited(true);
                   setSampleCount(val);
                 }}
@@ -780,7 +789,6 @@ export default function OpportunityRadarScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                     onPress={() => {
-                      void Haptics.selectionAsync();
                       setBandFilter(opt.id);
                     }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
@@ -812,7 +820,6 @@ export default function OpportunityRadarScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                     onPress={() => {
-                      void Haptics.selectionAsync();
                       setLengthFilter(opt.id);
                     }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
@@ -837,7 +844,6 @@ export default function OpportunityRadarScreen() {
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
                     onPress={() => {
-                      void Haptics.selectionAsync();
                       setSortMode(opt.id);
                     }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
@@ -916,6 +922,7 @@ export default function OpportunityRadarScreen() {
           onSelectFormat={setFormatFilter}
           onSelectPattern={handleSelectPattern}
           onOpenChannelAnalyzer={handleOpenChannelAnalyzer}
+          scanning={loading}
         />
       )}
 

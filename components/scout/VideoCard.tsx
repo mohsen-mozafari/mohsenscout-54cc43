@@ -95,6 +95,7 @@ function VideoCardInner({
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSaveTapRef = useRef(0);
 
   const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
   const velocity = useMemo(() => computeViewVelocity(video), [video]);
@@ -445,7 +446,12 @@ function VideoCardInner({
           <Action
             title={saved ? 'Saved' : 'Save'}
             primary={saved}
-            onPress={() => onToggleSave(video)}
+            onPress={() => {
+              const now = Date.now();
+              if (now - lastSaveTapRef.current < 260) return;
+              lastSaveTapRef.current = now;
+              onToggleSave(video);
+            }}
             icon={
               <Bookmark
                 size={13}
