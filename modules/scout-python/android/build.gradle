@@ -24,12 +24,12 @@ chaquopy {
   defaultConfig {
     version = "3.11"
     pip {
-      install("-r", "../../tools/youtube-scout/requirements.txt")
+      install("-r", "../../../tools/youtube-scout/requirements.txt")
     }
   }
   sourceSets {
     getByName("main") {
-      srcDir("../../tools/youtube-scout/scripts")
+      srcDir("../../../tools/youtube-scout/scripts")
     }
   }
 }

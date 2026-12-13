@@ -142,25 +142,36 @@ jobs:
           if command -v android >/dev/null 2>&1; then
             package_list="$RUNNER_TEMP/android-sdk-packages.txt"
             android sdk list --all --canary | tee "$package_list"
-            grep -Fq "platforms/android-37" "$package_list" || {
-              echo "::error::Android SDK Platform 37 is not available in the configured Android SDK channels."
+            grep -Eq '^[[:space:]]*platforms/android-37\\.0[[:space:]]' "$package_list" || {
+              echo "::error::Exact Android SDK Platform 37.0 package is not available in the configured SDK channels."
               exit 1
             }
             android sdk install --canary \
-              platforms/android-37 \
+              platforms/android-37.0 \
               build-tools/37.0.0 \
               ndk/27.1.12297006 \
               cmake/3.22.1
           else
             yes | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
+            package_list="$RUNNER_TEMP/android-sdk-packages.txt"
+            sdkmanager --list --channel=3 | tee "$package_list"
+            grep -Eq '^[[:space:]]*platforms;android-37\\.0([[:space:]]|$)' "$package_list" || {
+              echo "::error::Exact Android SDK Platform 37.0 package is not available in sdkmanager."
+              exit 1
+            }
             sdkmanager --channel=3 \
-              "platforms;android-37" \
+              "platforms;android-37.0" \
               "build-tools;37.0.0" \
               "ndk;27.1.12297006" \
               "cmake;3.22.1"
           fi
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk_root"
+          test -s "$sdk_root/platforms/android-37.0/android.jar"
+          test -x "$sdk_root/build-tools/37.0.0/apksigner"
+          test -x "$sdk_root/build-tools/37.0.0/zipalign"
+          test -d "$sdk_root/ndk/27.1.12297006"
+          test -d "$sdk_root/cmake/3.22.1"
           {
             echo "ANDROID_HOME=$sdk_root"
             echo "ANDROID_SDK_ROOT=$sdk_root"

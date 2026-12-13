@@ -1,6 +1,8 @@
 import { strict as assert } from 'node:assert';
 import { createRequire } from 'node:module';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { quotaUsageToday } from '../lib/scout/research-utils';
 import { test } from 'node:test';
 import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
@@ -623,6 +625,20 @@ void test('Channel Analyzer passes fetched YouTube descriptions to the shared bi
 });
 
 
+void test('Chaquopy requirements and Python sources resolve from the Android module project directory', async () => {
+  const buildFile = new URL('../modules/scout-python/android/build.gradle', import.meta.url);
+  const gradle = await readFile(buildFile, 'utf8');
+  const requirementsPath = gradle.match(/install\(["']-r["'],\s*["']([^"']+)["']\)/)?.[1];
+  const pythonSourcePath = gradle.match(/srcDir\(["']([^"']+)["']\)/)?.[1];
+
+  assert.ok(requirementsPath, 'Chaquopy must declare its requirements file');
+  assert.ok(pythonSourcePath, 'Chaquopy must declare its Python source directory');
+
+  const moduleProjectDir = dirname(fileURLToPath(buildFile));
+  await access(resolve(moduleProjectDir, requirementsPath));
+  await access(resolve(moduleProjectDir, pythonSourcePath, 'scout.py'));
+});
+
 void test('Python YouTube Scout is embedded for Android through Chaquopy and exposed by the native bridge', async () => {
   const [config, plugin, moduleConfig, moduleGradle, bridge, screen, radar, workflow] = await Promise.all([
     readFile(new URL('../app.config.ts', import.meta.url), 'utf8'),
@@ -658,4 +674,15 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
   assert.match(radar, /router\.push\('\/python-scout'\)/);
   assert.match(workflow, /setup-python@v6/);
   assert.match(workflow, /ScoutPythonModule/);
+});
+
+void test('Android Release CI installs and verifies the exact API 37.0 platform and signing tools', async () => {
+  const workflow = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
+  assert.match(workflow, /platforms\/android-37\\.0/);
+  assert.match(workflow, /platforms;android-37\\.0/);
+  assert.doesNotMatch(workflow, /platforms\/android-37\\s/);
+  assert.doesNotMatch(workflow, /platforms;android-37["'\s]/);
+  assert.match(workflow, /platforms\/android-37\\.0\/android\\.jar/);
+  assert.match(workflow, /build-tools\/37\\.0\\.0\/apksigner/);
+  assert.match(workflow, /build-tools\/37\\.0\\.0\/zipalign/);
 });
