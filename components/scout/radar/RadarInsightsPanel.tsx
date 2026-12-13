@@ -1,0 +1,484 @@
+import * as Haptics from 'expo-haptics';
+import { PressableFeedback } from 'heroui-native';
+import { ChevronDown, ChevronUp, Sparkles, TrendingUp, Users } from 'lucide-react-native';
+import { useState } from 'react';
+import { StyleSheet, Text, View } from 'react-native';
+import type { OpportunityAnalysis } from '@/lib/scout/opportunity';
+import { ink } from '@/lib/scout/theme';
+import type { TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
+
+function compactCount(value: number): string {
+  if (value >= 1_000_000_000) return (value / 1_000_000_000).toFixed(1) + 'B';
+  if (value >= 1_000_000) return (value / 1_000_000).toFixed(1) + 'M';
+  if (value >= 1_000) return (value / 1_000).toFixed(1) + 'K';
+  return Math.round(value).toString();
+}
+
+export function formatTitleFormatLabel(value: string): string {
+  if (value === 'number-led') return 'Number-led';
+  if (value === 'how-to') return 'How-to';
+  if (value === 'personal-story') return 'Personal story';
+  if (value === 'question') return 'Question';
+  return 'Statement';
+}
+
+type Props = {
+  analysis: OpportunityAnalysis;
+  activeFormat: TitleFormat | 'all';
+  onSelectFormat: (format: TitleFormat | 'all') => void;
+  onSelectPattern: (pattern: string) => void;
+  onOpenChannelAnalyzer: () => void;
+};
+
+const TITLE_FORMAT_ORDER: readonly TitleFormat[] = [
+  'number-led',
+  'question',
+  'how-to',
+  'personal-story',
+  'statement',
+];
+
+export function RadarInsightsPanel({
+  analysis,
+  activeFormat,
+  onSelectFormat,
+  onSelectPattern,
+  onOpenChannelAnalyzer,
+}: Props) {
+  const [expanded, setExpanded] = useState(false);
+
+  const toggleExpanded = () => {
+    void Haptics.selectionAsync();
+    setExpanded((prev) => !prev);
+  };
+
+  const formatEntries = TITLE_FORMAT_ORDER.map(
+    (fmt): [TitleFormat, number] => [fmt, analysis.titleFormats[fmt]],
+  ).filter(([, count]) => count > 0);
+  const hasLengthSplit = analysis.lengthSplit.shortCount > 0 || analysis.lengthSplit.longCount > 0;
+
+  return (
+    <View style={styles.card}>
+      {/* Compact 3-metric telemetry bar */}
+      <View style={styles.metricsRow}>
+        <View style={styles.metricCell}>
+          <Text style={styles.metricValue}>
+            {analysis.medianViews !== null ? compactCount(analysis.medianViews) : '—'}
+          </Text>
+          <Text style={styles.metricLabel}>Median views</Text>
+        </View>
+        <View style={styles.divider} />
+        <View style={styles.metricCell}>
+          <Text style={[styles.metricValue, analysis.bandCounts.fire > 0 && styles.metricLive]}>
+            {analysis.bandCounts.fire}
+          </Text>
+          <Text style={styles.metricLabel}>
+            {analysis.bandCounts.fire === 1 ? 'Breakout' : 'Breakouts'}
+          </Text>
+        </View>
+        <View style={styles.divider} />
+        <View style={styles.metricCell}>
+          <Text style={styles.metricValue}>
+            {analysis.medianViewsPerDay !== null
+              ? compactCount(analysis.medianViewsPerDay) + '/d'
+              : `${analysis.scoredVideos}/${analysis.analyzedVideos}`}
+          </Text>
+          <Text style={styles.metricLabel}>
+            {analysis.medianViewsPerDay !== null ? 'Median pace' : 'Scored'}
+          </Text>
+        </View>
+      </View>
+
+      {/* Expandable intelligence trigger */}
+      <PressableFeedback
+        accessibilityRole="button"
+        accessibilityState={{ expanded }}
+        onPress={toggleExpanded}
+        style={styles.toggleRow}
+      >
+        <View style={styles.toggleLeft}>
+          <Sparkles size={13} color={ink.accent} strokeWidth={1.9} />
+          <Text style={styles.toggleTitle}>Signals, hooks & channels</Text>
+          <Text style={styles.toggleMeta}>
+            {analysis.scoredVideos}/{analysis.analyzedVideos} scored
+            {analysis.avgEngagementPct !== null
+              ? ` · ${analysis.avgEngagementPct.toFixed(1)}% eng`
+              : ''}
+          </Text>
+        </View>
+        {expanded ? (
+          <ChevronUp size={15} color={ink.quiet} strokeWidth={2} />
+        ) : (
+          <ChevronDown size={15} color={ink.quiet} strokeWidth={2} />
+        )}
+      </PressableFeedback>
+
+      {expanded && (
+        <View style={styles.details}>
+          {/* Title format filter pills */}
+          {formatEntries.length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>Title formats</Text>
+              <View style={styles.chipWrap}>
+                {formatEntries.map(([fmt, count]) => {
+                  const selected = activeFormat === fmt;
+                  return (
+                    <PressableFeedback
+                      key={fmt}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        void Haptics.selectionAsync();
+                        onSelectFormat(selected ? 'all' : fmt);
+                      }}
+                      style={[styles.miniChip, selected && styles.miniChipActive]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.miniChipText, selected && styles.miniChipTextActive]}
+                      >
+                        {formatTitleFormatLabel(fmt)} · {count}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {/* Recurring title hooks from OpenOutlier */}
+          {analysis.topPatterns.length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>Recurring title hooks</Text>
+              <View style={styles.chipWrap}>
+                {analysis.topPatterns.map((word) => (
+                  <PressableFeedback
+                    key={word}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Scan topic ${word}`}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onSelectPattern(word);
+                    }}
+                    style={styles.patternChip}
+                  >
+                    <Text numberOfLines={1} style={styles.patternText}>
+                      {word}
+                    </Text>
+                  </PressableFeedback>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Length split (Long vs Short <=3m) */}
+          {hasLengthSplit && (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>Duration split</Text>
+              <View style={styles.splitRow}>
+                <View style={styles.splitBox}>
+                  <Text style={styles.splitTitle}>Long-form</Text>
+                  <Text style={styles.splitVal}>
+                    {analysis.lengthSplit.longCount}{' '}
+                    {analysis.lengthSplit.longCount === 1 ? 'video' : 'videos'}
+                    {analysis.lengthSplit.longMedianViews !== null
+                      ? ` · ${compactCount(analysis.lengthSplit.longMedianViews)} med`
+                      : ''}
+                  </Text>
+                </View>
+                <View style={styles.splitBox}>
+                  <Text style={styles.splitTitle}>Short (≤3m)</Text>
+                  <Text style={styles.splitVal}>
+                    {analysis.lengthSplit.shortCount}{' '}
+                    {analysis.lengthSplit.shortCount === 1 ? 'video' : 'videos'}
+                    {analysis.lengthSplit.shortMedianViews !== null
+                      ? ` · ${compactCount(analysis.lengthSplit.shortMedianViews)} med`
+                      : ''}
+                  </Text>
+                </View>
+              </View>
+            </View>
+          )}
+
+          {/* Top channels in this topic sample */}
+          {analysis.topChannels.length > 0 && (
+            <View style={styles.section}>
+              <View style={styles.sectionHead}>
+                <View style={styles.sectionHeadLeft}>
+                  <Users size={12} color={ink.accent} strokeWidth={2} />
+                  <Text style={styles.sectionLabel}>Active creators in sample</Text>
+                </View>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={onOpenChannelAnalyzer}
+                  style={styles.inlineLink}
+                >
+                  <Text style={styles.inlineLinkText}>Channel Analyzer →</Text>
+                </PressableFeedback>
+              </View>
+              <View style={styles.channelList}>
+                {analysis.topChannels.map((ch) => (
+                  <View key={ch.channel} style={styles.channelRow}>
+                    <Text numberOfLines={1} style={styles.channelName}>
+                      {ch.channel}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.channelStat}>
+                      {ch.count} {ch.count === 1 ? 'vid' : 'vids'}
+                      {ch.avgViewsPerDay !== null ? ` · ${compactCount(ch.avgViewsPerDay)}/d` : ''}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* Repeated angle clusters from OpenOutlier similarityScore */}
+          {analysis.similarPairs.length > 0 && (
+            <View style={styles.section}>
+              <View style={styles.sectionHeadLeft}>
+                <TrendingUp size={12} color={ink.amber} strokeWidth={2} />
+                <Text style={styles.sectionLabel}>Repeated angles</Text>
+              </View>
+              <View style={styles.pairList}>
+                {analysis.similarPairs.map((pair) => (
+                  <View key={`${pair.leftTitle}::${pair.rightTitle}`} style={styles.pairRow}>
+                    <Text numberOfLines={1} style={styles.pairText}>
+                      {pair.leftTitle}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.pairSub}>
+                      ↔ {pair.rightTitle} ({Math.round(pair.similarity * 100)}%)
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+
+          <Text style={styles.methodNote}>
+            OpenOutlier sample bands: Breakout ≥ 10, Momentum ≥ 5, Baseline &lt; 5 relative to this
+            topic sample median.
+          </Text>
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: ink.line,
+    borderTopColor: ink.specular,
+    backgroundColor: ink.panel,
+    overflow: 'hidden',
+  },
+  metricsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 11,
+    paddingHorizontal: 10,
+  },
+  metricCell: {
+    flex: 1,
+    alignItems: 'center',
+    gap: 2,
+  },
+  metricValue: {
+    color: ink.text,
+    fontSize: 15,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  metricLive: {
+    color: ink.live,
+  },
+  metricLabel: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  divider: {
+    width: 1,
+    height: 24,
+    backgroundColor: ink.line,
+  },
+  toggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+    backgroundColor: 'rgba(186, 222, 255, 0.035)',
+  },
+  toggleLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    minWidth: 0,
+  },
+  toggleTitle: {
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  toggleMeta: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  details: {
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    gap: 13,
+    borderTopWidth: 1,
+    borderTopColor: ink.line,
+  },
+  section: {
+    gap: 7,
+  },
+  sectionHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  sectionHeadLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  sectionLabel: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  chipWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  miniChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: ink.line,
+    backgroundColor: ink.surfaceSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  miniChipActive: {
+    borderColor: ink.accentBorder,
+    backgroundColor: ink.accentSoft,
+  },
+  miniChipText: {
+    color: ink.secondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  miniChipTextActive: {
+    color: ink.accent,
+    fontWeight: '700',
+  },
+  patternChip: {
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: ink.nebulaBorder,
+    backgroundColor: ink.nebulaSoft,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  patternText: {
+    color: ink.nebula,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  splitRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  splitBox: {
+    flex: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: ink.line,
+    backgroundColor: 'rgba(186, 222, 255, 0.035)',
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 2,
+  },
+  splitTitle: {
+    color: ink.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  splitVal: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  inlineLink: {
+    paddingVertical: 2,
+    paddingHorizontal: 4,
+  },
+  inlineLinkText: {
+    color: ink.accent,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  channelList: {
+    gap: 5,
+  },
+  channelRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+    backgroundColor: 'rgba(186, 222, 255, 0.035)',
+  },
+  channelName: {
+    flex: 1,
+    color: ink.text,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  channelStat: {
+    color: ink.quiet,
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  pairList: {
+    gap: 6,
+  },
+  pairRow: {
+    paddingVertical: 6,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255, 203, 87, 0.18)',
+    backgroundColor: 'rgba(255, 203, 87, 0.05)',
+    gap: 2,
+  },
+  pairText: {
+    color: ink.text,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  pairSub: {
+    color: ink.quiet,
+    fontSize: 11,
+  },
+  methodNote: {
+    color: ink.quiet,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+});

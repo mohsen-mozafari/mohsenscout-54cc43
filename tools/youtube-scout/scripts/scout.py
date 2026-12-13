@@ -1528,10 +1528,11 @@ def add_summary_sheet(wb, pairs: list[tuple[str, object]]):
     ws = wb.create_sheet(SUMMARY_SHEET)
     fill = PatternFill(fill_type="solid", start_color=HEADER_FILL, end_color=HEADER_FILL)
     for r, (label, value) in enumerate(pairs, start=1):
-        a = ws.cell(row=r, column=1, value=label)
+        a = ws.cell(row=r, column=1, value=_escape_excel_formula(label) if isinstance(label, str) else label)
         a.fill = fill
         a.font = Font(name="Arial", bold=True, color="FFFFFFFF")
-        b = ws.cell(row=r, column=2, value=value)
+        safe_value = _escape_excel_formula(value[:EXCEL_CELL_MAX]) if isinstance(value, str) else value
+        b = ws.cell(row=r, column=2, value=safe_value)
         if isinstance(value, int) and not isinstance(value, bool):
             b.number_format = "#,##0"
     ws.column_dimensions["A"].width = 30

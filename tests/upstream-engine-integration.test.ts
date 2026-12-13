@@ -156,7 +156,7 @@ void test('Opportunity Radar keeps the same working bilingual video card as YouT
   // The shared card owns the same translation action and renders both translated fields.
   assert.match(card, /import \{ translateVideo, type TranslatedVideo \} from ['"]@\/lib\/scout\/translation['"]/);
   assert.match(card, /const handleToggleBilingual = useCallback\(async \(\) =>/);
-  assert.match(card, /const next = await translateVideo\(video\)/);
+  assert.match(card, /const next = await translateVideo\(video(?:,\s*[^)]+)?\)/);
   assert.match(card, /title=\{bilingual \? 'EN \+ FA' : 'Bilingual'\}/);
   assert.match(card, /\{translation\.title\}/);
   assert.match(card, /\{translation\.description\}/);
@@ -621,7 +621,7 @@ void test('Channel Analyzer passes fetched YouTube descriptions to the shared bi
   assert.match(analyzer, /description:\s*row\.description/);
   assert.match(analyzer, /<VideoCard[\s\S]*?video=\{video\}/);
   assert.match(videoCard, /title=\{bilingual \? ['"]EN \+ FA['"] : ['"]Bilingual['"]\}/);
-  assert.match(videoCard, /translateVideo\(video\)/);
+  assert.match(videoCard, /translateVideo\(video(?:,\s*[^)]+)?\)/);
 });
 
 
