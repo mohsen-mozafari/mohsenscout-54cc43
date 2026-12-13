@@ -689,12 +689,16 @@ class ScoutFeedParserCore(
     for (i in 0 until limit) {
       checkCancelled(cancelled)
       val entry = items.optJSONObject(i) ?: continue
-      val rawUrl = jsonText(entry, "url")
+      val explicitUrl = jsonText(entry, "url")
         .ifEmpty { jsonText(entry, "external_url") }
         .ifEmpty { jsonText(entry, "link") }
         .ifEmpty { jsonText(entry, "canonical_url") }
-        .ifEmpty { jsonText(entry, "id") }
-      val url = httpUrl(decodeHtmlEntities(rawUrl), source.site, clean = true) ?: continue
+      val idCand = jsonText(entry, "id").trim()
+      val url = httpUrl(decodeHtmlEntities(explicitUrl), source.site, clean = true)
+        ?: (if (idCand.startsWith("http://", ignoreCase = true) || idCand.startsWith("https://", ignoreCase = true)) {
+          httpUrl(decodeHtmlEntities(idCand), null, clean = true)
+        } else null)
+        ?: continue
       val title = plain(decodeField(jsonText(entry, "title").ifEmpty { jsonText(entry, "headline") }))
       if (title.isEmpty()) continue
 
@@ -879,10 +883,15 @@ class ScoutFeedParserCore(
       val href = LOOSE_HREF_ALT_1.find(block)?.groupValues?.getOrNull(1)
         ?: LOOSE_HREF_ALT_2.find(block)?.groupValues?.getOrNull(1)
         ?: fallbackHref
-      val linkTag = decodeField(extractLooseTag(block, listOf("link", "feedburner:origLink", "origLink", "guid", "id")))
+      val linkTag = decodeField(extractLooseTag(block, listOf("link", "feedburner:origLink", "origLink")))
       val ytMatch = LOOSE_YT_RE.find(block)?.groupValues?.getOrNull(1) ?: ""
       val rawUrl = href.ifEmpty { linkTag }.ifEmpty { if (ytMatch.isNotEmpty()) "https://www.youtube.com/watch?v=$ytMatch" else "" }
-      val url = httpUrl(decodeHtmlEntities(rawUrl), source.site, clean = true) ?: continue
+      val fallbackId = decodeField(extractLooseTag(block, listOf("guid", "id"))).trim()
+      val url = httpUrl(decodeHtmlEntities(rawUrl), source.site, clean = true)
+        ?: (if (fallbackId.startsWith("http://", ignoreCase = true) || fallbackId.startsWith("https://", ignoreCase = true)) {
+          httpUrl(decodeHtmlEntities(fallbackId), null, clean = true)
+        } else null)
+        ?: continue
 
       val summaryHtml = decodeField(
         extractLooseTag(block, listOf("description", "summary", "atom:summary", "media:description", "dc:description", "itunes:summary")),
@@ -1022,12 +1031,19 @@ class ScoutFeedParserCore(
       origLink.ifEmpty { null },
       directUrl.ifEmpty { null },
       ytWatch.ifEmpty { null },
-      guidRaw.ifEmpty { null },
-      idRaw.ifEmpty { null },
       rdfAbout.ifEmpty { null },
     )
     for (raw in candidates) {
       val cleaned = httpUrl(decodeHtmlEntities(raw), baseSite, clean = true)
+      if (cleaned != null) return cleaned
+    }
+    // Only accept guid/id as a fallback article URL if it is already an absolute HTTP(S) URL.
+    for (raw in listOfNotNull(guidRaw.ifEmpty { null }, idRaw.ifEmpty { null })) {
+      val decoded = decodeHtmlEntities(raw).trim()
+      if (!decoded.startsWith("http://", ignoreCase = true) && !decoded.startsWith("https://", ignoreCase = true)) {
+        continue
+      }
+      val cleaned = httpUrl(decoded, null, clean = true)
       if (cleaned != null) return cleaned
     }
     return null

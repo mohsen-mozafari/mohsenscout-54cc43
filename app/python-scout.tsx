@@ -40,6 +40,7 @@ import {
   type AndroidPythonScoutResponse,
 } from '@/lib/scout/python-scout';
 import {
+  currentQuotaDay,
   releaseQuotaReservation,
   tryReserveQuota,
   useResearch,
@@ -258,12 +259,15 @@ export default function PythonScoutScreen() {
       }
       setApiKeyReady(true);
 
+      const quotaDay = currentQuotaDay();
       if (!tryReserveQuota('search')) {
         setError('Today’s YouTube search budget is reached. Wait for the Pacific midnight reset.');
         return;
       }
-      if (!tryReserveQuota('details')) {
-        releaseQuotaReservation('search');
+      // Python Scout can invoke videos.list, channels.list, and videoCategories.list (up to 3 general units).
+      const reservedGeneralUnits = 3;
+      if (!tryReserveQuota('details', reservedGeneralUnits)) {
+        releaseQuotaReservation('search', 1, quotaDay);
         setError('Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
         return;
       }
@@ -320,8 +324,8 @@ export default function PythonScoutScreen() {
         }
         setError(err instanceof Error ? err.message : 'Python Scout could not complete this scan.');
       } finally {
-        releaseQuotaReservation('search');
-        releaseQuotaReservation('details');
+        releaseQuotaReservation('search', 1, quotaDay);
+        releaseQuotaReservation('details', reservedGeneralUnits, quotaDay);
         if (mountedRef.current && scanTokenRef.current === token) {
           setLoading(false);
           if (abortRef.current === controller) abortRef.current = null;

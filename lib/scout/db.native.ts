@@ -1123,7 +1123,7 @@ export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageS
         'SELECT SUM(LENGTH(CAST(value AS BLOB))) as bytes FROM kv_meta',
       );
       const crashLogs = await db.getFirstAsync<{ bytes: number | null }>(
-        'SELECT SUM(LENGTH(CAST(summary AS BLOB)) + LENGTH(CAST(COALESCE(detail, "") AS BLOB))) as bytes FROM crash_logs',
+        'SELECT SUM(LENGTH(CAST(message AS BLOB)) + LENGTH(CAST(COALESCE(detail, "") AS BLOB))) as bytes FROM crash_logs',
       );
 
       return {

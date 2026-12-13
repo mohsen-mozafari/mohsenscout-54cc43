@@ -12,6 +12,7 @@ export type VideoFitMode = 'contain' | 'cover';
 
 export type PlayerCommand =
   | { type: 'togglePlay'; key: number }
+  | { type: 'pause'; key: number }
   | { type: 'seekBy'; seconds: number; key: number }
   | { type: 'toggleCaptions'; key: number }
   | { type: 'setSpeed'; rate: number; key: number }
@@ -592,6 +593,12 @@ const CINEMA_ISOLATION_JS = `
       }
       lastTime = targetSec;
       post({ type: 'time', seconds: targetSec });
+      return;
+    }
+
+    if (cmd.type === 'pause') {
+      window.__scoutUserPaused = true;
+      pauseViaPlayer();
       return;
     }
 

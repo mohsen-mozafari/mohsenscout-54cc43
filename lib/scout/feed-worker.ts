@@ -414,7 +414,11 @@ async function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     if (cancelledIds.has(id)) return { ok: false, cancelled: true };
     const e = items[i];
     if (!e || typeof e !== 'object') continue;
-    const url = httpUrl(decodeBasicEntities(e.url || e.external_url || e.link || e.canonical_url || e.id || ''), source.site, true);
+    const explicitJsonUrl = e.url || e.external_url || e.link || e.canonical_url || '';
+    const jsonIdCand = typeof e.id === 'string' && /^https?:\\/\\//i.test(e.id.trim()) ? e.id : '';
+    const url =
+      httpUrl(decodeBasicEntities(explicitJsonUrl), source.site, true) ||
+      (jsonIdCand ? httpUrl(decodeBasicEntities(jsonIdCand), undefined, true) : '');
     const titleRaw = (e.title && typeof e.title === 'object' ? e.title.rendered : e.title) || e.headline || '';
     const title = plainText(decodeBasicEntities(String(titleRaw)));
     if (!url || !title) continue;
@@ -556,8 +560,6 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
       firstTagText(block, ['feedburner:origLink', 'origLink']),
       firstTagText(block, ['url']),
       ytWatch,
-      firstTagText(block, ['guid']),
-      firstTagText(block, ['id']),
       itemAttrs['rdf:about'],
       itemAttrs.about,
     ];
@@ -568,6 +570,24 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
       if (cleaned) {
         url = cleaned;
         break;
+      }
+    }
+    if (!url) {
+      const guidTag = /<guid\\b([^>]*)>([\\s\\S]*?)<\\/guid>/i.exec(block);
+      const guidIsPermaLinkFalse = guidTag ? /isPermaLink\\s*=\\s*["']?false["']?/i.test(guidTag[1] || '') : false;
+      const idCandidates = [
+        !guidIsPermaLinkFalse && firstTagText(block, ['guid']),
+        firstTagText(block, ['id']),
+      ];
+      for (const cand of idCandidates) {
+        if (!cand) continue;
+        const decodedCand = decodeBasicEntities(cand).trim();
+        if (!/^https?:\\/\\//i.test(decodedCand)) continue;
+        const cleaned = httpUrl(decodedCand, undefined, true);
+        if (cleaned) {
+          url = cleaned;
+          break;
+        }
       }
     }
     if (!url || !title) continue;

@@ -324,12 +324,13 @@ export default function YouTubeSearchScreen() {
         if (!effectiveToken) {
           pushSearchHistory(cleanQuery);
         }
-        // Persist the complete paginated session (capped at 150 items) so reload preserves pages.
+        // Persist the paginated session (capped at 150 items). Only keep the next-page token
+        // when all fetched items fit within the persisted cap so restore never skips results.
         setLastSearch({
           query: cleanQuery,
           options: nextOpts,
           items: merged.slice(0, 150),
-          next: res.next,
+          next: merged.length <= 150 ? res.next : undefined,
           savedAt: Date.now(),
         });
       } catch (err) {

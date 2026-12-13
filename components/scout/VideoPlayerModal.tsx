@@ -38,6 +38,7 @@ import {
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   BackHandler,
   KeyboardAvoidingView,
   Modal,
@@ -587,6 +588,7 @@ function VideoPlayerSheet({
     (
       cmd:
         | { type: 'togglePlay' }
+        | { type: 'pause' }
         | { type: 'seekBy'; seconds: number }
         | { type: 'toggleCaptions' }
         | { type: 'setSpeed'; rate: number }
@@ -598,6 +600,17 @@ function VideoPlayerSheet({
     },
     [nextCmdKey],
   );
+
+  // Pause active native WebView playback when the app leaves the foreground so audio never leaks in background.
+  useEffect(() => {
+    if (Platform.OS === 'web') return undefined;
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState !== 'active' && isPlayingRef.current) {
+        sendCommand({ type: 'pause' });
+      }
+    });
+    return () => sub.remove();
+  }, [sendCommand]);
 
   const watchUrl = youtubeWatchUrl(video.id);
   const velocity = useMemo(() => computeViewVelocity(video), [video]);

@@ -68,7 +68,11 @@ function isGoogleOrYouTubeUrl(url) {
   }
 }
 
-async function checkUrl(url) {
+function isTransientStatus(status) {
+  return typeof status === 'string' || status === 408 || status === 429 || (typeof status === 'number' && status >= 500);
+}
+
+async function checkUrlOnce(url) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   const started = Date.now();
@@ -100,6 +104,13 @@ async function checkUrl(url) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function checkUrl(url) {
+  const first = await checkUrlOnce(url);
+  if (first.ok || !isTransientStatus(first.status)) return first;
+  await new Promise((resolve) => setTimeout(resolve, 1500));
+  return checkUrlOnce(url);
 }
 
 async function checkSource(desk, source) {

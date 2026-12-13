@@ -24,6 +24,7 @@ class ScoutPythonModule : Module() {
   private data class ScanTask(
     val promise: Promise,
     val cancelled: AtomicBoolean = AtomicBoolean(false),
+    @Volatile var started: Boolean = false,
     @Volatile var future: Future<*>? = null,
   )
 
@@ -96,6 +97,7 @@ class ScoutPythonModule : Module() {
               }
               return@submit
             }
+            task.started = true
             val context = applicationContext()
             val outputDirectory = File(context.filesDir, "scout-reports")
             if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
@@ -163,7 +165,10 @@ class ScoutPythonModule : Module() {
       }
       task.cancelled.set(true)
       task.future?.cancel(true)
-      if (pendingPromises.remove(task.promise)) {
+      // If the task had not started yet (queued), reject immediately.
+      // When already executing in Python, let run_for_android return cancelled_response() so
+      // partial API quota spent before cancellation is still reported back to JS.
+      if (!task.started && pendingPromises.remove(task.promise)) {
         task.promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
       }
       promise.resolve(true)

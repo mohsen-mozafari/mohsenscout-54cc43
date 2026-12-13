@@ -1025,33 +1025,47 @@ function syncReservationDay() {
   }
 }
 
+export function currentQuotaDay(): string {
+  return todayKey();
+}
+
 /**
- * Atomically checks and reserves a quota slot before an API request is dispatched,
+ * Atomically checks and reserves one or more quota slots before an API request is dispatched,
  * preventing concurrent screens/jobs from simultaneously passing the daily limit.
  */
-export function tryReserveQuota(kind: QuotaReservationKind): boolean {
+export function tryReserveQuota(kind: QuotaReservationKind, units = 1): boolean {
+  const amount = Math.max(1, Math.floor(units));
   syncReservationDay();
   const usage = quotaUsageToday(useResearch.getState().quota);
   if (kind === 'search') {
-    if (usage.searchCalls + reservedSearchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
+    if (usage.searchCalls + reservedSearchCalls + amount > DAILY_YOUTUBE_SEARCH_LIMIT) {
       return false;
     }
-    reservedSearchCalls += 1;
+    reservedSearchCalls += amount;
     return true;
   }
-  if (usage.generalUnits + reservedGeneralUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+  if (usage.generalUnits + reservedGeneralUnits + amount > DAILY_YOUTUBE_QUOTA_LIMIT) {
     return false;
   }
-  reservedGeneralUnits += 1;
+  reservedGeneralUnits += amount;
   return true;
 }
 
-export function releaseQuotaReservation(kind: QuotaReservationKind): void {
+export function releaseQuotaReservation(
+  kind: QuotaReservationKind,
+  units = 1,
+  reservedDay?: string,
+): void {
+  const amount = Math.max(1, Math.floor(units));
   syncReservationDay();
+  // Ignore stale releases from requests started before Pacific midnight rollover.
+  if (reservedDay && reservedDay !== reservedQuotaDay) {
+    return;
+  }
   if (kind === 'search') {
-    reservedSearchCalls = Math.max(0, reservedSearchCalls - 1);
+    reservedSearchCalls = Math.max(0, reservedSearchCalls - amount);
   } else {
-    reservedGeneralUnits = Math.max(0, reservedGeneralUnits - 1);
+    reservedGeneralUnits = Math.max(0, reservedGeneralUnits - amount);
   }
 }
 

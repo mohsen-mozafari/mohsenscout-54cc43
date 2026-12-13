@@ -144,7 +144,7 @@ function splitUtf8ByBytesWithSeparators(
     if (start >= chars.length) break;
     if (chunks.length > 0) {
       const sep = chars.slice(wsStart, start).join('');
-      separators.push(sep || ' ');
+      separators.push(sep);
     }
 
     let end = start;
@@ -185,7 +185,7 @@ async function myMemoryTranslate(text: string, signal?: AbortSignal): Promise<st
   const out: string[] = [];
   for (let i = 0; i < chunks.length; i += 1) {
     if (signal?.aborted) throw makeTranslateAbortError();
-    if (i > 0) out.push(separators[i - 1] ?? ' ');
+    if (i > 0) out.push(separators[i - 1] ?? '');
     out.push(await myMemoryTranslateChunk(chunks[i], signal));
   }
   return out.join('');
