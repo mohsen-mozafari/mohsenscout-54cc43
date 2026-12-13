@@ -340,7 +340,13 @@ export async function readBoundedTextResponse(
         }
 
         if (hitCap) {
-          truncated = value.byteLength > remaining;
+          if (value.byteLength > remaining) {
+            truncated = true;
+          } else {
+            // Exact byte boundary: peek once to see whether more bytes follow before canceling.
+            const peek = await reader.read().catch(() => ({ done: true, value: undefined }));
+            truncated = !peek.done && !!peek.value && peek.value.byteLength > 0;
+          }
           await reader.cancel().catch(() => undefined);
           break;
         }

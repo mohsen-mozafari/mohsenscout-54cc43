@@ -1,7 +1,7 @@
 import { BlurView } from 'expo-blur';
 import { Bookmark, MonitorPlay, Orbit, Radar, Search } from 'lucide-react-native';
 import { memo, useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   useAnimatedStyle,
@@ -94,7 +94,8 @@ export function LiquidGlassTabBar({
 
   useEffect(() => {
     if (tabWidth > 0) {
-      activeX.value = withTiming(state.index * tabWidth, {
+      const direction = I18nManager.isRTL ? -1 : 1;
+      activeX.value = withTiming(direction * state.index * tabWidth, {
         duration: 165,
         easing: Easing.out(Easing.cubic),
       });
@@ -295,7 +296,7 @@ const styles = StyleSheet.create({
   },
   activePill: {
     position: 'absolute',
-    left: HORIZONTAL_PADDING,
+    start: HORIZONTAL_PADDING,
     top: 5,
     bottom: 5,
     borderRadius: 21,

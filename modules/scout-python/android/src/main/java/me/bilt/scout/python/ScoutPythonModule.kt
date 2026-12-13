@@ -10,16 +10,25 @@ import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
 import java.util.Collections
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutorService
-import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 class ScoutPythonModule : Module() {
-  private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+  private val executor: ExecutorService = ThreadPoolExecutor(
+    1,
+    1,
+    0L,
+    TimeUnit.MILLISECONDS,
+    ArrayBlockingQueue(MAX_QUEUED_ANALYSES),
+  )
   private val pendingPromises: MutableSet<Promise> = Collections.synchronizedSet(mutableSetOf())
 
   private companion object {
     const val MAX_RETAINED_WORKBOOKS = 15
+    const val MAX_QUEUED_ANALYSES = 4
   }
 
   private fun pruneOldWorkbooks(outputDirectory: File) {
@@ -99,7 +108,15 @@ class ScoutPythonModule : Module() {
         }
       } catch (error: RejectedExecutionException) {
         if (pendingPromises.remove(promise)) {
-          promise.reject("PYTHON_SCOUT_CLOSED", "The Python research engine is shutting down.", error)
+          if (executor.isShutdown) {
+            promise.reject("PYTHON_SCOUT_CLOSED", "The Python research engine is shutting down.", error)
+          } else {
+            promise.reject(
+              "PYTHON_SCOUT_BUSY",
+              "Python Scout is busy with another scan. Please wait a moment and try again.",
+              error,
+            )
+          }
         }
       }
     }

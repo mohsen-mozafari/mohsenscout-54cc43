@@ -1,7 +1,7 @@
 import { PressableFeedback } from 'heroui-native';
-import { ArrowLeft, FileSpreadsheet, Play, Share2 } from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, FileSpreadsheet, Play, Share2 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, FlatList, I18nManager, StyleSheet, Text, TextInput, View } from 'react-native';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
@@ -174,7 +174,11 @@ export default function PythonScoutScreen() {
         hitSlop={10}
         style={styles.backButton}
       >
-        <ArrowLeft size={16} color={ink.secondary} />
+        {I18nManager.isRTL ? (
+          <ArrowRight size={16} color={ink.secondary} />
+        ) : (
+          <ArrowLeft size={16} color={ink.secondary} />
+        )}
         <Text style={styles.backText}>Back to Opportunity Radar</Text>
       </PressableFeedback>
       <View style={styles.titleBlock}>
@@ -237,7 +241,11 @@ export default function PythonScoutScreen() {
           ))}
         </View>
       )}
-      {!!error && <Text style={styles.error}>{error}</Text>}
+      {!!error && (
+        <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+          {error}
+        </Text>
+      )}
     </View>
   );
 

@@ -245,6 +245,9 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
       const first = similarityPool[i];
       const second = similarityPool[j];
       if (!first || !second) continue;
+      const firstNormalized = first.row.title.trim().toLowerCase();
+      const secondNormalized = second.row.title.trim().toLowerCase();
+      if (!firstNormalized || firstNormalized === secondNormalized) continue;
       const similarity = similarityScore(first.row.title, second.row.title);
       if (similarity >= 0.25) {
         relatedTitlePairs.push({

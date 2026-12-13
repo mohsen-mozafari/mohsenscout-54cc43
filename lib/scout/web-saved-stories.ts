@@ -28,6 +28,10 @@ export function createWebSavedStoriesStore(
 ) {
   async function preserveRawToQuarantine(raw: string): Promise<{ ok: true } | { ok: false; error: string }> {
     try {
+      const existing = await storage.getItem(SAVED_QUARANTINE_KEY).catch(() => null);
+      if (existing && existing !== raw) {
+        await storage.setItem(`${SAVED_QUARANTINE_KEY}:prev`, existing).catch(() => undefined);
+      }
       await storage.setItem(SAVED_QUARANTINE_KEY, raw);
       return { ok: true };
     } catch (err) {

@@ -322,11 +322,32 @@ const dirtySections = new Set<ResearchSectionKey>();
 const sectionVersions = new Map<ResearchSectionKey, number>();
 const MAX_PRE_READY_MUTATIONS = 500;
 const preReadyMutationJournal: PreReadyMutation[] = [];
+let preReadyMutationOverflowed = false;
 
 function recordPreReadyMutation(ready: boolean, mutation: PreReadyMutation): void {
   if (!ready) {
+    // Coalesce idempotent settings mutations so repeated toggles don't exhaust the buffer.
+    if (
+      mutation.op === 'setThemeMode' ||
+      mutation.op === 'setDailyReminderEnabled' ||
+      mutation.op === 'setDailyReminderHour' ||
+      mutation.op === 'setWatchlistAlertsEnabled'
+    ) {
+      const idx = preReadyMutationJournal.findIndex((m) => m.op === mutation.op);
+      if (idx !== -1) {
+        preReadyMutationJournal[idx] = mutation;
+        return;
+      }
+    }
     if (preReadyMutationJournal.length >= MAX_PRE_READY_MUTATIONS) {
       preReadyMutationJournal.shift();
+      if (!preReadyMutationOverflowed) {
+        preReadyMutationOverflowed = true;
+        recordDiagnostic(
+          'storage',
+          'Pre-ready research mutation buffer reached capacity; oldest queued edit was evicted',
+        );
+      }
     }
     preReadyMutationJournal.push(mutation);
   }
@@ -994,6 +1015,8 @@ export const useResearch = create<ResearchStore>((set, get) => ({
           const today = todayKey();
           const quota = parsed.quota.date === today ? parsed.quota : { date: today, used: 0 };
           const journalSnapshot = preReadyMutationJournal.splice(0);
+          const hadOverflow = preReadyMutationOverflowed;
+          preReadyMutationOverflowed = false;
           const hadPreReadyMutations = journalSnapshot.length > 0;
           const replayed = hadPreReadyMutations
             ? replayPreReadyMutations(parsed, journalSnapshot)
@@ -1002,7 +1025,9 @@ export const useResearch = create<ResearchStore>((set, get) => ({
           set({
             ...replayed.state,
             ready: true,
-            storageError: '',
+            storageError: hadOverflow
+              ? 'Too many edits occurred while storage was initializing; the oldest queued edits could not be replayed.'
+              : '',
             corruptSections,
           });
 
@@ -1018,9 +1043,18 @@ export const useResearch = create<ResearchStore>((set, get) => ({
           }
         } else {
           const journalSnapshot = preReadyMutationJournal.splice(0);
+          const hadOverflow = preReadyMutationOverflowed;
+          preReadyMutationOverflowed = false;
           if (journalSnapshot.length > 0) {
             const replayed = replayPreReadyMutations(emptyPersisted, journalSnapshot);
-            set({ ...replayed.state, ready: true, storageError: '', corruptSections: [] });
+            set({
+              ...replayed.state,
+              ready: true,
+              storageError: hadOverflow
+                ? 'Too many edits occurred while storage was initializing; the oldest queued edits could not be replayed.'
+                : '',
+              corruptSections: [],
+            });
             await persistImmediate(replayed.sections);
           } else {
             set({ ready: true, storageError: '', corruptSections: [] });

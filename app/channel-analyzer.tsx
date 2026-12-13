@@ -1,6 +1,6 @@
-import { ArrowLeft, BarChart3, ScanSearch } from 'lucide-react-native';
+import { ArrowLeft, ArrowRight, BarChart3, ScanSearch } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, I18nManager, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { PressableFeedback } from 'heroui-native';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
@@ -195,7 +195,11 @@ export default function ChannelAnalyzerScreen() {
             hitSlop={10}
             style={styles.backButton}
           >
-            <ArrowLeft size={17} color={ink.secondary} />
+            {I18nManager.isRTL ? (
+              <ArrowRight size={17} color={ink.secondary} />
+            ) : (
+              <ArrowLeft size={17} color={ink.secondary} />
+            )}
             <Text style={styles.backText}>Back to Opportunity Radar</Text>
           </PressableFeedback>
           <View style={styles.heading}>
@@ -240,7 +244,11 @@ export default function ChannelAnalyzerScreen() {
               </Text>
             </View>
           )}
-          {!!error && <Text style={styles.error}>{error}</Text>}
+          {!!error && (
+            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
+              {error}
+            </Text>
+          )}
           {analysis && channel && summary && (
             <View style={styles.results}>
               <View style={styles.channelCard}>

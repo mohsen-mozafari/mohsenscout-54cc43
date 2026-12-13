@@ -56,6 +56,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   const [busy, setBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const mountedRef = useRef(true);
+  const loadGenRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -65,33 +66,35 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   }, []);
 
   const refresh = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     setBusy(true);
     try {
       const rows = await getDiagnosticLogs(30);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || gen !== loadGenRef.current) return;
       setLogs(rows);
       setPerfDiag(getFullRuntimeDiagnostics());
       setStatusMessage('');
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && gen === loadGenRef.current) {
         setStatusMessage('Could not load diagnostic logs.');
       }
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && gen === loadGenRef.current) setBusy(false);
     }
   }, []);
 
   useEffect(() => {
     if (!expanded) return undefined;
     let active = true;
+    const gen = ++loadGenRef.current;
     void getDiagnosticLogs(30)
       .then((rows) => {
-        if (!active) return;
+        if (!active || gen !== loadGenRef.current) return;
         setLogs(rows);
         setPerfDiag(getFullRuntimeDiagnostics());
       })
       .catch(() => {
-        if (!active) return;
+        if (!active || gen !== loadGenRef.current) return;
         setPerfDiag(getFullRuntimeDiagnostics());
         setStatusMessage('Could not load diagnostic logs.');
       });
@@ -122,18 +125,19 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   }, []);
 
   const handleClear = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     setBusy(true);
     try {
       await clearDiagnosticLogs();
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || gen !== loadGenRef.current) return;
       setLogs([]);
       setStatusMessage('Diagnostics log cleared.');
     } catch {
-      if (mountedRef.current) {
+      if (mountedRef.current && gen === loadGenRef.current) {
         setStatusMessage('Could not clear diagnostic logs.');
       }
     } finally {
-      if (mountedRef.current) setBusy(false);
+      if (mountedRef.current && gen === loadGenRef.current) setBusy(false);
     }
   }, []);
 
