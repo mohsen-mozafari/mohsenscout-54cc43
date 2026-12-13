@@ -125,19 +125,70 @@ async function myMemoryTranslateChunk(chunk: string, signal?: AbortSignal): Prom
   return translated;
 }
 
+function splitUtf8ByBytesWithSeparators(
+  text: string,
+  maxBytes = 440,
+): { chunks: string[]; separators: string[] } {
+  const trimmed = text.trim();
+  if (!trimmed) return { chunks: [], separators: [] };
+  if (utf8ByteLength(trimmed) <= maxBytes) return { chunks: [trimmed], separators: [] };
+
+  const chars = Array.from(trimmed);
+  const chunks: string[] = [];
+  const separators: string[] = [];
+  let start = 0;
+
+  while (start < chars.length) {
+    const wsStart = start;
+    while (start < chars.length && /\s/.test(chars[start])) start += 1;
+    if (start >= chars.length) break;
+    if (chunks.length > 0) {
+      const sep = chars.slice(wsStart, start).join('');
+      separators.push(sep || ' ');
+    }
+
+    let end = start;
+    let bytes = 0;
+    let lastWhitespace = -1;
+
+    while (end < chars.length) {
+      const ch = chars[end];
+      const chBytes = utf8ByteLength(ch);
+      if (bytes + chBytes > maxBytes) break;
+      bytes += chBytes;
+      if (/\s/.test(ch)) lastWhitespace = end;
+      end += 1;
+    }
+
+    if (end === start) {
+      end = start + 1;
+    } else if (end < chars.length && lastWhitespace > start) {
+      end = lastWhitespace;
+    }
+
+    const piece = chars.slice(start, end).join('').trim();
+    if (piece) chunks.push(piece);
+    start = end;
+  }
+
+  return { chunks, separators };
+}
+
 async function myMemoryTranslate(text: string, signal?: AbortSignal): Promise<string> {
-  // MyMemory enforces ~500 UTF-8 bytes per query; split safely on UTF-8 byte boundaries.
-  const pieces = splitUtf8ByBytes(text, 440);
-  if (pieces.length === 0) return '';
-  if (pieces.length === 1) {
-    return myMemoryTranslateChunk(pieces[0], signal);
+  // MyMemory enforces ~500 UTF-8 bytes per query; split safely on UTF-8 byte boundaries
+  // while preserving intervening whitespace and paragraph breaks.
+  const { chunks, separators } = splitUtf8ByBytesWithSeparators(text, 440);
+  if (chunks.length === 0) return '';
+  if (chunks.length === 1) {
+    return myMemoryTranslateChunk(chunks[0], signal);
   }
   const out: string[] = [];
-  for (const piece of pieces) {
+  for (let i = 0; i < chunks.length; i += 1) {
     if (signal?.aborted) throw makeTranslateAbortError();
-    out.push(await myMemoryTranslateChunk(piece, signal));
+    if (i > 0) out.push(separators[i - 1] ?? ' ');
+    out.push(await myMemoryTranslateChunk(chunks[i], signal));
   }
-  return out.join(' ');
+  return out.join('');
 }
 
 async function withBoundedRetry<T>(

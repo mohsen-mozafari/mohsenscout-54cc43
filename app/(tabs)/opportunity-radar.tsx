@@ -48,9 +48,8 @@ import {
   type OpportunityContentType,
 } from '@/lib/scout/opportunity';
 import {
-  DAILY_YOUTUBE_QUOTA_LIMIT,
-  DAILY_YOUTUBE_SEARCH_LIMIT,
-  quotaUsageToday,
+  releaseQuotaReservation,
+  tryReserveQuota,
   useResearch,
 } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
@@ -358,11 +357,6 @@ export default function OpportunityRadarScreen() {
     async (requestedQuery = query) => {
       const cleanQuery = requestedQuery.trim();
       if (!cleanQuery || loading) return;
-      const currentUsage = quotaUsageToday(useResearch.getState().quota);
-      if (currentUsage.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
-        setError('Daily YouTube search limit reached. Try again after it resets.');
-        return;
-      }
       controllerRef.current?.abort();
       const controller = new AbortController();
       controllerRef.current = controller;
@@ -408,11 +402,8 @@ export default function OpportunityRadarScreen() {
             const hasBucket = Object.values(buckets).some((value) => (value ?? 0) > 0);
             if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
           },
-          (kind) => {
-            const usage = quotaUsageToday(useResearch.getState().quota);
-            if (kind === 'search') return usage.searchCalls < DAILY_YOUTUBE_SEARCH_LIMIT;
-            return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
-          },
+          (kind) => tryReserveQuota(kind),
+          (kind) => releaseQuotaReservation(kind),
         );
         if (
           !mountedRef.current ||

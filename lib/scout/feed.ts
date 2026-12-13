@@ -457,17 +457,18 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
 
   return items.slice(0, 120).flatMap((entry) => {
     if (!isNode(entry)) return [];
-    const url = httpUrl(
+    const primaryUrl = httpUrl(
       decodeHTML(
         str(entry.url) ||
           str(entry.external_url) ||
           str(entry.link) ||
-          str(entry.canonical_url) ||
-          str(entry.id),
+          str(entry.canonical_url),
       ),
       source.site,
       true,
     );
+    const idUrl = !primaryUrl ? httpUrl(decodeHTML(str(entry.id)), undefined, true) : undefined;
+    const url = primaryUrl || idUrl;
     const title = plain(decoded(entry.title ?? entry.headline));
     const summaryHtml = decoded(
       entry.summary ?? entry.description ?? entry.excerpt ?? entry.subtitle,
@@ -711,6 +712,9 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
       ? `https://www.youtube.com/watch?v=${ytVideoId}`
       : '';
 
+  const guidRaw = pick(item, 'guid');
+  const guidIsPermaLink = str(node(guidRaw)['@_isPermaLink']).toLowerCase() !== 'false';
+
   const rawCandidates = [
     str(preferredLink),
     str(node(preferredLink)['@_href']),
@@ -719,8 +723,6 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
     str(pick(item, 'feedburner:origLink', 'origLink')),
     str(pick(item, 'url')),
     ytWatch,
-    str(pick(item, 'guid')),
-    str(pick(item, 'id')),
     str(item['@_rdf:about']),
     str(item['@_about']),
   ];
@@ -728,6 +730,18 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
   for (const raw of rawCandidates) {
     if (!raw) continue;
     const cleaned = httpUrl(decodeHTML(raw), base, true);
+    if (cleaned) return cleaned;
+  }
+
+  // Only treat RSS guid / Atom id as a link when it is an absolute public HTTP(S) URL
+  // (never resolve opaque identifiers against the publisher base URL).
+  const identifierCandidates = [
+    guidIsPermaLink ? str(guidRaw) : '',
+    str(pick(item, 'id')),
+  ];
+  for (const raw of identifierCandidates) {
+    if (!raw) continue;
+    const cleaned = httpUrl(decodeHTML(raw), undefined, true);
     if (cleaned) return cleaned;
   }
   return undefined;

@@ -73,6 +73,7 @@ export function createChannelFetchJson(
   onQuotaCharge: ChannelQuotaReporter,
   timeoutMs = 15_000,
   beforeRequest?: () => void,
+  afterRequest?: () => void,
 ): FetchJson {
   return async (url, signal) => {
     if (signal?.aborted) {
@@ -119,11 +120,13 @@ export function createChannelFetchJson(
         timeoutMs,
       );
     } catch (error) {
-      // If no response arrived, the request may still have reached YouTube; record it as uncertain.
-      if (!responseReceived) {
+      // If no response arrived and the user did not abort locally, record it as uncertain.
+      if (!responseReceived && !signal?.aborted) {
         onQuotaCharge(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
       }
       throw error;
+    } finally {
+      afterRequest?.();
     }
   };
 }

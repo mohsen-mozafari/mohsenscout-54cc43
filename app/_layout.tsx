@@ -11,7 +11,7 @@ import {
 } from '@expo-google-fonts/vazirmatn';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import { useEffect } from 'react';
 import { requireOptionalNativeModule } from 'expo';
 import * as DevClient from 'expo-dev-client';
@@ -36,6 +36,7 @@ import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
 import { recordDiagnostic, recordException } from '@/lib/scout/crash-log';
 import { useNews } from '@/lib/scout/news-store';
+import { flushResearchStoreNow, useResearch } from '@/lib/scout/research-store';
 import {
   markStartupPhase,
   recordFirstInteraction,
@@ -164,7 +165,18 @@ export default function RootLayout() {
     const timer = setTimeout(() => {
       void runStorageMaintenance().catch(() => undefined);
     }, 8000);
+    const appStateSub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'inactive' || nextState === 'background') {
+        void flushResearchStoreNow().catch(() => undefined);
+      } else if (nextState === 'active') {
+        const research = useResearch.getState();
+        if (research.ready && (research.failedSections.length > 0 || Boolean(research.storageError))) {
+          void research.retryPersist().catch(() => undefined);
+        }
+      }
+    });
     return () => {
+      appStateSub.remove();
       stopPerfMonitor();
       clearTimeout(fallbackSplash);
       clearTimeout(timer);

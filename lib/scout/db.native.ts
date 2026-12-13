@@ -1116,6 +1116,15 @@ export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageS
       const research = await db.getFirstAsync<{ bytes: number | null }>(
         'SELECT SUM(byte_size) as bytes FROM research_sections',
       );
+      const quarantine = await db.getFirstAsync<{ bytes: number | null }>(
+        'SELECT SUM(LENGTH(CAST(raw_payload AS BLOB))) as bytes FROM migration_quarantine',
+      );
+      const kvMeta = await db.getFirstAsync<{ bytes: number | null }>(
+        'SELECT SUM(LENGTH(CAST(value AS BLOB))) as bytes FROM kv_meta',
+      );
+      const crashLogs = await db.getFirstAsync<{ bytes: number | null }>(
+        'SELECT SUM(LENGTH(CAST(summary AS BLOB)) + LENGTH(CAST(COALESCE(detail, "") AS BLOB))) as bytes FROM crash_logs',
+      );
 
       return {
         feedBytes: feeds?.bytes ?? 0,
@@ -1123,7 +1132,12 @@ export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageS
         articleCount: articles?.count ?? 0,
         translationBytes: translations?.bytes ?? 0,
         translationCount: translations?.count ?? 0,
-        libraryBytes: (saved?.bytes ?? 0) + (research?.bytes ?? 0),
+        libraryBytes:
+          (saved?.bytes ?? 0) +
+          (research?.bytes ?? 0) +
+          (quarantine?.bytes ?? 0) +
+          (kvMeta?.bytes ?? 0) +
+          (crashLogs?.bytes ?? 0),
       };
     });
 

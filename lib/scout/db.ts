@@ -627,6 +627,9 @@ export async function getDbStorageStatsStrict(): Promise<DbReadResult<DbStorageS
           translationCount += 1;
         } else if (key === SAVED_ROWS_KEY || key.startsWith(RESEARCH_ANY_PREFIX)) {
           libraryBytes += size;
+        } else {
+          // Include quarantine, metadata, and crash log keys in total library storage accounting.
+          libraryBytes += size;
         }
       }
     }

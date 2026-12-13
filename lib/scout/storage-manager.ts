@@ -356,7 +356,8 @@ async function executeStorageMaintenance(options?: {
 export async function downloadProjectOfflinePack(
   stories: Story[],
   onProgress?: (progress: OfflinePackProgress) => void,
-): Promise<OfflinePackProgress> {
+  signal?: AbortSignal,
+): Promise<OfflinePackProgress & { cancelled?: boolean }> {
   const total = stories.length;
   let done = 0;
   let failed = 0;
@@ -364,29 +365,49 @@ export async function downloadProjectOfflinePack(
   onProgress?.({ done, total, failed, failedTranslations });
 
   for (const story of stories) {
+    if (signal?.aborted) {
+      return { done, total, failed, failedTranslations, cancelled: true };
+    }
     try {
-      const article = await fetchFullArticle(story, { forceRefresh: false, requirePersist: true });
+      const article = await fetchFullArticle(story, {
+        forceRefresh: false,
+        requirePersist: true,
+        signal,
+      });
+      if (signal?.aborted) {
+        return { done, total, failed, failedTranslations, cancelled: true };
+      }
       let storyTranslateFailed = false;
       try {
-        await translateStory(story);
-      } catch {
+        await translateStory(story, signal);
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          return { done, total, failed, failedTranslations, cancelled: true };
+        }
         storyTranslateFailed = true;
       }
-      if (article.paragraphs.length > 0) {
+      if (article.paragraphs.length > 0 && !signal?.aborted) {
         try {
           await translateArticleText(
             story.id,
             story.title,
             article.paragraphs.slice(0, 20),
+            signal,
           );
-        } catch {
+        } catch (err) {
+          if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+            return { done, total, failed, failedTranslations, cancelled: true };
+          }
           storyTranslateFailed = true;
         }
       }
       if (storyTranslateFailed) {
         failedTranslations += 1;
       }
-    } catch {
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        return { done, total, failed, failedTranslations, cancelled: true };
+      }
       failed += 1;
     }
     done += 1;

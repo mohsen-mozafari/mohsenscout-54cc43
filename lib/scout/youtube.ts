@@ -184,6 +184,7 @@ export async function testKey(
   signal?: AbortSignal,
   onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
   beforeApiRequest?: (kind: 'direct') => boolean,
+  onQuotaRelease?: (kind: 'direct') => void,
 ) {
   if (signal?.aborted) {
     throw new Error('Aborted');
@@ -216,6 +217,8 @@ export async function testKey(
       }
     }
     throw err;
+  } finally {
+    onQuotaRelease?.('direct');
   }
 }
 export function apiProblem(error: unknown) {
@@ -313,6 +316,7 @@ export async function searchVideos(
   dateAnchor = Date.now(),
   onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
   beforeApiRequest?: YouTubeApiRequestGuard,
+  onQuotaRelease?: (kind: 'search' | 'details' | 'direct') => void,
 ): Promise<VideoPage> {
   const startCacheEpoch = cacheEpoch;
   if (signal?.aborted) {
@@ -361,6 +365,8 @@ export async function searchVideos(
         }
       }
       throw err;
+    } finally {
+      onQuotaRelease?.('direct');
     }
     if (signal?.aborted) throw makeAbortError();
     const hits: Hit[] = (detail.items ?? []).map((d) => ({
@@ -434,6 +440,8 @@ export async function searchVideos(
       }
     }
     throw err;
+  } finally {
+    onQuotaRelease?.('search');
   }
 
   if (signal?.aborted) throw makeAbortError();
@@ -487,6 +495,8 @@ export async function searchVideos(
         partiallyEnriched = true;
         enrichmentWarning =
           'Showing primary search results; detailed stats (views, duration, HD/CC) are temporarily unavailable.';
+      } finally {
+        onQuotaRelease?.('details');
       }
     }
   }

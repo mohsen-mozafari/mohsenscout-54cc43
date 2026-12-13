@@ -15,10 +15,13 @@ import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
 import type { ChannelDataset } from './vendor/tubescope/types';
 import {
+  DAILY_YOUTUBE_QUOTA_LIMIT,
+  DAILY_YOUTUBE_SEARCH_LIMIT,
   DEFAULT_GLOSSARY,
   PRODUCTION_TAGS,
   emptyQuotaBuckets,
   isSameSavedSearch,
+  quotaUsageToday,
   savedSearchKey,
   todayKey,
   type GlossaryEntry,
@@ -1005,6 +1008,55 @@ function persist(
   persistTimer = setTimeout(() => {
     void flushDirtySections(() => useResearch.getState());
   }, PERSIST_DEBOUNCE_MS);
+}
+
+export type QuotaReservationKind = 'search' | 'details' | 'direct';
+
+let reservedQuotaDay = '';
+let reservedSearchCalls = 0;
+let reservedGeneralUnits = 0;
+
+function syncReservationDay() {
+  const today = todayKey();
+  if (reservedQuotaDay !== today) {
+    reservedQuotaDay = today;
+    reservedSearchCalls = 0;
+    reservedGeneralUnits = 0;
+  }
+}
+
+/**
+ * Atomically checks and reserves a quota slot before an API request is dispatched,
+ * preventing concurrent screens/jobs from simultaneously passing the daily limit.
+ */
+export function tryReserveQuota(kind: QuotaReservationKind): boolean {
+  syncReservationDay();
+  const usage = quotaUsageToday(useResearch.getState().quota);
+  if (kind === 'search') {
+    if (usage.searchCalls + reservedSearchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
+      return false;
+    }
+    reservedSearchCalls += 1;
+    return true;
+  }
+  if (usage.generalUnits + reservedGeneralUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+    return false;
+  }
+  reservedGeneralUnits += 1;
+  return true;
+}
+
+export function releaseQuotaReservation(kind: QuotaReservationKind): void {
+  syncReservationDay();
+  if (kind === 'search') {
+    reservedSearchCalls = Math.max(0, reservedSearchCalls - 1);
+  } else {
+    reservedGeneralUnits = Math.max(0, reservedGeneralUnits - 1);
+  }
+}
+
+export function flushResearchStoreNow(): Promise<boolean> {
+  return flushDirtySections(() => useResearch.getState());
 }
 
 export const useResearch = create<ResearchStore>((set, get) => ({

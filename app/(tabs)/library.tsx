@@ -19,6 +19,7 @@ import {
   Sparkles,
   StickyNote,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { setLocal } from '@biltme/notifications-expo';
@@ -67,9 +68,9 @@ import {
   formatProjectMarkdown,
   formatVideoBrief,
   PRODUCTION_TAGS,
-  DAILY_YOUTUBE_QUOTA_LIMIT,
-  quotaUsageToday,
+  releaseQuotaReservation,
   todayKey,
+  tryReserveQuota,
   useResearch,
   type ProductionTag,
 } from '@/lib/scout/research-store';
@@ -165,6 +166,9 @@ export default function Library() {
   const setDailyReminderEnabled = useResearch((s) => s.setDailyReminderEnabled);
   const reminderHour = useResearch((s) => s.dailyReminderHour);
   const setDailyReminderHour = useResearch((s) => s.setDailyReminderHour);
+  const storageError = useResearch((s) => s.storageError);
+  const retryPersist = useResearch((s) => s.retryPersist);
+  const packAbortRef = useRef<AbortController | null>(null);
 
   const [libQuery, setLibQuery] = useState('');
   const [libTab, setLibTab] = useState<FilterTab>('all');
@@ -206,6 +210,8 @@ export default function Library() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      packAbortRef.current?.abort();
+      packAbortRef.current = null;
       if (copiedProjectTimerRef.current) clearTimeout(copiedProjectTimerRef.current);
       if (copiedVideoTimerRef.current) clearTimeout(copiedVideoTimerRef.current);
     };
@@ -336,6 +342,11 @@ export default function Library() {
     setGlossaryTarget('');
   };
 
+  const handleCancelPack = () => {
+    packAbortRef.current?.abort();
+    packAbortRef.current = null;
+  };
+
   const handlePackProject = async (projectId: string) => {
     if (packingProjectId) return;
     const project = projects.find((p) => p.id === projectId);
@@ -345,15 +356,26 @@ export default function Library() {
       setPackProgress('Link at least one story to download an offline pack.');
       return;
     }
+    const controller = new AbortController();
+    packAbortRef.current = controller;
     setPackingProjectId(projectId);
     setPackProgress(`Packing 0/${projectStories.length}...`);
     try {
-      const result = await downloadProjectOfflinePack(projectStories, (progress) => {
-        if (mountedRef.current) {
-          setPackProgress(`Packing ${progress.done}/${progress.total}...`);
-        }
-      });
+      const result = await downloadProjectOfflinePack(
+        projectStories,
+        (progress) => {
+          if (mountedRef.current) {
+            setPackProgress(`Packing ${progress.done}/${progress.total}...`);
+          }
+        },
+        controller.signal,
+      );
       if (!mountedRef.current) return;
+      if (result.cancelled) {
+        setPackProgress('Offline pack download cancelled.');
+        refreshStorageReport();
+        return;
+      }
       const ok = result.total - result.failed;
       const transNote =
         result.failedTranslations > 0
@@ -368,6 +390,7 @@ export default function Library() {
     } catch {
       if (mountedRef.current) setPackProgress('Could not finish downloading the offline pack.');
     } finally {
+      if (packAbortRef.current === controller) packAbortRef.current = null;
       if (mountedRef.current) setPackingProjectId('');
     }
   };
@@ -463,7 +486,8 @@ export default function Library() {
             current,
             undefined,
             (units, buckets) => recordQuotaUsage(units, buckets),
-            () => quotaUsageToday(useResearch.getState().quota).generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT,
+            () => tryReserveQuota('details'),
+            () => releaseQuotaReservation('details'),
           );
           mark('Connected');
         } catch (e) {
@@ -605,6 +629,12 @@ export default function Library() {
           );
         })}
       </View>
+      {!!storageError && (
+        <View style={styles.storageAlert}>
+          <Text style={styles.storageAlertText}>{storageError}</Text>
+          <Action title="Retry save" onPress={() => void retryPersist()} />
+        </View>
+      )}
     </View>
   );
 
@@ -931,21 +961,37 @@ export default function Library() {
                                   )
                                 }
                               />
-                              {project.storyIds.length > 0 && (
-                                <PressableFeedback
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Download offline pack for ${project.name}`}
-                                  isDisabled={Boolean(packingProjectId)}
-                                  onPress={() => void handlePackProject(project.id)}
-                                  style={styles.iconBtn}
-                                >
-                                  <HardDriveDownload
-                                    size={14}
-                                    color={packingProjectId === project.id ? ink.live : ink.accent}
-                                    strokeWidth={1.85}
-                                  />
-                                </PressableFeedback>
-                              )}
+                              {project.storyIds.length > 0 &&
+                                (packingProjectId === project.id ? (
+                                  <PressableFeedback
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Cancel offline pack download for ${project.name}`}
+                                    onPress={handleCancelPack}
+                                    style={[
+                                      styles.iconBtn,
+                                      {
+                                        backgroundColor: ink.dangerSoft,
+                                        borderColor: ink.dangerBorder,
+                                      },
+                                    ]}
+                                  >
+                                    <X size={14} color={ink.danger} strokeWidth={2} />
+                                  </PressableFeedback>
+                                ) : (
+                                  <PressableFeedback
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Download offline pack for ${project.name}`}
+                                    isDisabled={Boolean(packingProjectId)}
+                                    onPress={() => void handlePackProject(project.id)}
+                                    style={styles.iconBtn}
+                                  >
+                                    <HardDriveDownload
+                                      size={14}
+                                      color={ink.accent}
+                                      strokeWidth={1.85}
+                                    />
+                                  </PressableFeedback>
+                                ))}
                               {Platform.OS !== 'web' && (
                                 <PressableFeedback
                                   accessibilityRole="button"
@@ -1750,5 +1796,24 @@ const styles = StyleSheet.create({
     color: ink.text,
     fontSize: 13.5,
     fontWeight: '700',
+  },
+  storageAlert: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    backgroundColor: ink.dangerSoft,
+    borderWidth: 1,
+    borderColor: ink.dangerBorder,
+  },
+  storageAlertText: {
+    flex: 1,
+    color: ink.danger,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
   },
 });

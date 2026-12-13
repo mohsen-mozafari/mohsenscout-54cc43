@@ -25,6 +25,8 @@ import {
   DAILY_YOUTUBE_SEARCH_LIMIT,
   isSameSavedSearch,
   quotaUsageToday,
+  releaseQuotaReservation,
+  tryReserveQuota,
   useResearch,
 } from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
@@ -292,12 +294,8 @@ export default function YouTubeSearchScreen() {
               (buckets.uncertainGeneralRequests ?? 0) > 0;
             if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
           },
-          (kind) => {
-            const usage = quotaUsageToday(useResearch.getState().quota);
-            if (kind === 'search') return usage.searchCalls < DAILY_YOUTUBE_SEARCH_LIMIT;
-            if (kind === 'direct') return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
-            return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
-          },
+          (kind) => tryReserveQuota(kind),
+          (kind) => releaseQuotaReservation(kind),
         );
 
         if (
@@ -481,6 +479,15 @@ export default function YouTubeSearchScreen() {
     [handlePlay, savedSet, toggleSavedVideo],
   );
 
+  const handleCancelSearch = useCallback(() => {
+    runSeqRef.current += 1;
+    requestCtrlRef.current.cancelAll();
+    searchingRef.current = false;
+    loadingMoreRef.current = false;
+    setSearching(false);
+    setLoadingMore(false);
+  }, []);
+
   const header = (
     <View style={styles.header}>
       {/* Collapsible API Key Editor */}
@@ -564,15 +571,26 @@ export default function YouTubeSearchScreen() {
           )}
         </PressableFeedback>
 
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Run search"
-          onPress={() => void runSearch()}
-          isDisabled={searching || !query.trim()}
-          style={[styles.goBtn, (!query.trim() || searching) && { opacity: 0.5 }]}
-        >
-          <Search size={16} color={ink.black} strokeWidth={2.2} />
-        </PressableFeedback>
+        {searching ? (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Cancel search"
+            onPress={handleCancelSearch}
+            style={[styles.goBtn, styles.cancelBtn]}
+          >
+            <X size={16} color={ink.danger} strokeWidth={2.2} />
+          </PressableFeedback>
+        ) : (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Run search"
+            onPress={() => void runSearch()}
+            isDisabled={!query.trim()}
+            style={[styles.goBtn, !query.trim() && { opacity: 0.5 }]}
+          >
+            <Search size={16} color={ink.black} strokeWidth={2.2} />
+          </PressableFeedback>
+        )}
       </View>
 
       {/* Expandable Filter Panel */}
@@ -971,6 +989,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: ink.accent,
+  },
+  cancelBtn: {
+    backgroundColor: ink.dangerSoft,
+    borderWidth: 1,
+    borderColor: ink.dangerBorder,
   },
   filterPanel: {
     backgroundColor: ink.panel,

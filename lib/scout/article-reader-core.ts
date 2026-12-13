@@ -148,6 +148,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
           fetchedAt: row.fetchedAt,
           url: row.url,
         };
+        persistedArticles.add(article);
         rememberInMemory(storyId, article);
         return article;
       }
@@ -167,6 +168,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
             fetchedAt: legacy.fetchedAt,
           });
           migrated = true;
+          persistedArticles.add(legacy);
         } catch {
           // Keep legacy cache entry intact if durable migration write fails.
         }
@@ -207,7 +209,20 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       if (signal?.aborted) {
         throw makeArticleAbortError();
       }
-      if (cached && cached.paragraphs.length > 0) return cached;
+      if (cached && cached.paragraphs.length > 0) {
+        if (requirePersist && !persistedArticles.has(cached)) {
+          await deps.writeCachedArticle({
+            storyId: story.id,
+            title: cached.title,
+            url: cached.url,
+            paragraphsJson: JSON.stringify(cached.paragraphs),
+            fetchedAt: cached.fetchedAt,
+          });
+          persistedArticles.add(cached);
+          rememberInMemory(story.id, cached);
+        }
+        return cached;
+      }
     }
 
     const article = await requestPool.acquire(

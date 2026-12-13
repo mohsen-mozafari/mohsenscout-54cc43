@@ -179,7 +179,6 @@ function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): P
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     const onAbort = () => {
-      releaseSlot();
       if (!settled) {
         settled = true;
         reject(makeAbortError());

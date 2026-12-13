@@ -259,8 +259,28 @@ def classify_error(status: int, body: object) -> ScoutError:
     return ScoutError(f"YouTube request failed ({status}): {reason or 'no detail'}", EXIT_API, low)
 
 
+class ScoutCancelledError(ScoutError):
+    def __init__(self, message: str = "Python Scout scan cancelled."):
+        super().__init__(message, EXIT_API, "cancelled")
+
+
+def _sleep_interruptible(seconds: float, sleeper, cancel_check=None) -> None:
+    if cancel_check is None:
+        sleeper(seconds)
+        return
+    remaining = max(0.0, float(seconds))
+    while remaining > 0:
+        if cancel_check():
+            raise ScoutCancelledError()
+        step = min(0.1, remaining)
+        sleeper(step)
+        remaining -= step
+    if cancel_check():
+        raise ScoutCancelledError()
+
+
 def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
-           sleeper=None) -> dict:
+           sleeper=None, cancel_check=None) -> dict:
     """GET one Data API endpoint. Retries once on 5xx, timeouts, and network errors."""
     sleeper = sleeper or time.sleep
     query = dict(params)
@@ -269,38 +289,54 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
     req = urllib.request.Request(url, headers={"Accept": "application/json"})
     attempt = 0
     while True:
+        if cancel_check and cancel_check():
+            raise ScoutCancelledError()
         attempt += 1
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+                if cancel_check and cancel_check():
+                    raise ScoutCancelledError()
                 raw = resp.read()
+            if cancel_check and cancel_check():
+                raise ScoutCancelledError()
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ScoutError("YouTube returned an unexpected response format.", EXIT_API)
             return payload
+        except ScoutCancelledError:
+            raise
         except urllib.error.HTTPError as exc:
+            if cancel_check and cancel_check():
+                raise ScoutCancelledError() from None
             try:
                 body = json.loads(exc.read().decode("utf-8"))
             except Exception:
                 body = None
             err = classify_error(exc.code, body)
             if exc.code >= 500 and attempt <= retries:
-                sleeper(2.0)
+                _sleep_interruptible(2.0, sleeper, cancel_check)
                 continue
             raise err from None
         except TimeoutError:
+            if cancel_check and cancel_check():
+                raise ScoutCancelledError() from None
             if attempt <= retries:
-                sleeper(2.0)
+                _sleep_interruptible(2.0, sleeper, cancel_check)
                 continue
             raise ScoutError("YouTube did not answer within 15 seconds.", EXIT_API) from None
         except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            if cancel_check and cancel_check():
+                raise ScoutCancelledError() from None
             if attempt <= retries:
-                sleeper(2.0)
+                _sleep_interruptible(2.0, sleeper, cancel_check)
                 continue
             reason = getattr(exc, "reason", None) or str(exc) or "network error"
             raise ScoutError(f"Could not reach YouTube: {reason}", EXIT_API) from None
         except (json.JSONDecodeError, UnicodeDecodeError):
+            if cancel_check and cancel_check():
+                raise ScoutCancelledError() from None
             if attempt <= retries:
-                sleeper(2.0)
+                _sleep_interruptible(2.0, sleeper, cancel_check)
                 continue
             raise ScoutError("YouTube returned an unreadable response. Try again.", EXIT_API) from None
 
@@ -356,11 +392,13 @@ class Quota:
 
 
 def search_ids(topic: str, max_results: int, since: str, length: str,
-               api_key: str, quota: Quota) -> list[str]:
+               api_key: str, quota: Quota, cancel_check=None) -> list[str]:
     ids: list[str] = []
     seen: set[str] = set()
     page_token: str | None = None
     while len(ids) < max_results:
+        if cancel_check and cancel_check():
+            raise ScoutCancelledError()
         params = {
             "part": "snippet",
             "q": topic,
@@ -375,7 +413,7 @@ def search_ids(topic: str, max_results: int, since: str, length: str,
             params["videoDuration"] = length
         if page_token:
             params["pageToken"] = page_token
-        data = yt_get("search", params, api_key)
+        data = yt_get("search", params, api_key, cancel_check=cancel_check)
         quota.searches += 1
         for item in data.get("items", []):
             vid = (item.get("id") or {}).get("videoId")
@@ -388,35 +426,39 @@ def search_ids(topic: str, max_results: int, since: str, length: str,
     return ids[:max_results]
 
 
-def fetch_videos(ids: list[str], api_key: str, quota: Quota) -> list[dict]:
+def fetch_videos(ids: list[str], api_key: str, quota: Quota, cancel_check=None) -> list[dict]:
     videos: list[dict] = []
     for batch in chunked(ids):
+        if cancel_check and cancel_check():
+            raise ScoutCancelledError()
         data = yt_get("videos", {
             "part": VIDEO_PARTS,
             "id": ",".join(batch),
             "maxResults": "50",
-        }, api_key)
+        }, api_key, cancel_check=cancel_check)
         quota.units += 1
         videos.extend(data.get("items", []))
     return videos
 
 
-def fetch_channels(channel_ids: list[str], api_key: str, quota: Quota) -> dict[str, dict]:
+def fetch_channels(channel_ids: list[str], api_key: str, quota: Quota, cancel_check=None) -> dict[str, dict]:
     out: dict[str, dict] = {}
     for batch in chunked(channel_ids):
+        if cancel_check and cancel_check():
+            raise ScoutCancelledError()
         data = yt_get("channels", {
             "part": CHANNEL_PARTS,
             "id": ",".join(batch),
             "maxResults": "50",
-        }, api_key)
+        }, api_key, cancel_check=cancel_check)
         quota.units += 1
         for ch in data.get("items", []):
             out[ch.get("id", "")] = ch
     return out
 
 
-def fetch_categories(api_key: str, quota: Quota, region: str = "US") -> dict[str, str]:
-    data = yt_get("videoCategories", {"part": "snippet", "regionCode": region}, api_key)
+def fetch_categories(api_key: str, quota: Quota, region: str = "US", cancel_check=None) -> dict[str, str]:
+    data = yt_get("videoCategories", {"part": "snippet", "regionCode": region}, api_key, cancel_check=cancel_check)
     quota.units += 1
     return {
         item.get("id", ""): (item.get("snippet") or {}).get("title", "")
@@ -1828,7 +1870,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
         }, ensure_ascii=False)
 
     try:
-        ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota)
+        ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota, cancel_check=is_cancelled)
         if is_cancelled():
             return cancelled_response()
         if not ids:
@@ -1840,7 +1882,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             }, ensure_ascii=False)
 
         relevance = {video_id: index for index, video_id in enumerate(ids, start=1)}
-        videos = fetch_videos(ids, api_key.strip(), quota)
+        videos = fetch_videos(ids, api_key.strip(), quota, cancel_check=is_cancelled)
         if is_cancelled():
             return cancelled_response()
         channel_ids = sorted({
@@ -1851,7 +1893,9 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
         channels: dict[str, dict] = {}
         if channel_ids:
             try:
-                channels = fetch_channels(channel_ids, api_key.strip(), quota)
+                channels = fetch_channels(channel_ids, api_key.strip(), quota, cancel_check=is_cancelled)
+            except ScoutCancelledError:
+                return cancelled_response()
             except ScoutError as exc:
                 if exc.code in (EXIT_QUOTA, EXIT_BAD_KEY):
                     raise
@@ -1860,7 +1904,9 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             return cancelled_response()
 
         try:
-            categories = fetch_categories(api_key.strip(), quota)
+            categories = fetch_categories(api_key.strip(), quota, cancel_check=is_cancelled)
+        except ScoutCancelledError:
+            return cancelled_response()
         except ScoutError as exc:
             if exc.code in (EXIT_QUOTA, EXIT_BAD_KEY):
                 raise
@@ -1903,6 +1949,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "warnings": warnings,
             "error": None,
         }, ensure_ascii=False)
+    except ScoutCancelledError:
+        return cancelled_response()
     except ScoutError as exc:
         return json.dumps({
             "ok": False,
