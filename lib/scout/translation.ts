@@ -178,9 +178,13 @@ function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): P
 
   return new Promise<T>((resolve, reject) => {
     let settled = false;
+    let started = false;
     const onAbort = () => {
       if (!settled) {
         settled = true;
+        if (!started) {
+          releaseSlot();
+        }
         reject(makeAbortError());
       }
     };
@@ -190,6 +194,7 @@ function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): P
       if (signal?.aborted || settled) {
         throw makeAbortError();
       }
+      started = true;
       return operation();
     });
 

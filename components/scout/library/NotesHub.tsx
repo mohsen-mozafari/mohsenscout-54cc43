@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { ArticleReaderModal } from '@/components/scout/ArticleReaderModal';
 import { Empty, SearchBar, ui } from '@/components/scout/DeskUI';
 import type { Story } from '@/lib/scout/feed';
@@ -218,7 +218,9 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
         if (mountedRef.current) setCopiedKey('');
       }, 1800);
     } catch {
-      // ignore clipboard errors
+      if (mountedRef.current) {
+        Alert.alert('Copy failed', 'Could not copy note to clipboard.');
+      }
     }
   };
 

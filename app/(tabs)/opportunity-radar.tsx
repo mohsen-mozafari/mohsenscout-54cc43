@@ -48,6 +48,7 @@ import {
   type OpportunityContentType,
 } from '@/lib/scout/opportunity';
 import {
+  currentQuotaDay,
   releaseQuotaReservation,
   tryReserveQuota,
   useResearch,
@@ -384,6 +385,7 @@ export default function OpportunityRadarScreen() {
           return;
         }
         if (keyRevision !== useConnection.getState().revision) return;
+        const quotaDay = currentQuotaDay();
         const result = await searchVideos(
           cleanQuery,
           {
@@ -403,7 +405,7 @@ export default function OpportunityRadarScreen() {
             if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
           },
           (kind) => tryReserveQuota(kind),
-          (kind) => releaseQuotaReservation(kind),
+          (kind) => releaseQuotaReservation(kind, 1, quotaDay),
         );
         if (
           !mountedRef.current ||

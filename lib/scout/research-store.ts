@@ -917,6 +917,9 @@ function flushDirtySections(getState: () => ResearchStore): Promise<boolean> {
   if (!dirtySections.size) return Promise.resolve(true);
 
   const state = getState();
+  if (!state.ready) {
+    return Promise.resolve(false);
+  }
   const snapshotVersions = new Map<ResearchSectionKey, number>();
   const payload: Partial<Record<ResearchSectionKey, string>> = {};
   for (const section of dirtySections) {

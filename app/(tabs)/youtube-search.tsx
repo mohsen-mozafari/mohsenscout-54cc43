@@ -21,6 +21,7 @@ import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
 import { createKeyRevisionController } from '@/lib/scout/key-revision';
 import {
+  currentQuotaDay,
   DAILY_YOUTUBE_QUOTA_LIMIT,
   DAILY_YOUTUBE_SEARCH_LIMIT,
   isSameSavedSearch,
@@ -274,6 +275,7 @@ export default function YouTubeSearchScreen() {
         activeDateAnchorRef.current = requestDateAnchor;
       }
 
+      const quotaDay = currentQuotaDay();
       try {
         const res = await searchVideos(
           cleanQuery,
@@ -295,7 +297,7 @@ export default function YouTubeSearchScreen() {
             if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
           },
           (kind) => tryReserveQuota(kind),
-          (kind) => releaseQuotaReservation(kind),
+          (kind) => releaseQuotaReservation(kind, 1, quotaDay),
         );
 
         if (

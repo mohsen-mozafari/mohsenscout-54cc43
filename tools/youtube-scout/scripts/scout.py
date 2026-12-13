@@ -294,11 +294,7 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
         attempt += 1
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-                if cancel_check and cancel_check():
-                    raise ScoutCancelledError()
                 raw = resp.read()
-            if cancel_check and cancel_check():
-                raise ScoutCancelledError()
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ScoutError("YouTube returned an unexpected response format.", EXIT_API)
@@ -1943,6 +1939,12 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             channel_rows=build_channel_rows(rows),
             summary=build_summary(safe_topic, args, rows, quota.summary()),
         )
+        if is_cancelled():
+            try:
+                report_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return cancelled_response()
         return json.dumps({
             "ok": True,
             "topic": safe_topic,

@@ -45,7 +45,12 @@ import {
   type RankedChannelVideo,
 } from '@/lib/scout/channel-analysis';
 import { getKey, useConnection } from '@/lib/scout/connection';
-import { releaseQuotaReservation, tryReserveQuota, useResearch } from '@/lib/scout/research-store';
+import {
+  currentQuotaDay,
+  releaseQuotaReservation,
+  tryReserveQuota,
+  useResearch,
+} from '@/lib/scout/research-store';
 import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday } from '@/lib/scout/research-utils';
 import { ink } from '@/lib/scout/theme';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
@@ -270,6 +275,7 @@ export default function ChannelAnalyzerScreen() {
       setError('');
       setProgress(null);
 
+      let activeReservationDay = '';
       const fetchJson = createChannelFetchJson(
         (units, buckets) => recordQuotaUsage(units, buckets),
         15_000,
@@ -277,12 +283,13 @@ export default function ChannelAnalyzerScreen() {
           if (useConnection.getState().revision !== keyRevision) {
             throw new Error('The YouTube API key changed during this channel scan. Run the scan again.');
           }
+          activeReservationDay = currentQuotaDay();
           if (!tryReserveQuota('details')) {
             throw new Error('Daily YouTube API unit budget reached during channel collection.');
           }
         },
         () => {
-          releaseQuotaReservation('details');
+          releaseQuotaReservation('details', 1, activeReservationDay);
         },
       );
 

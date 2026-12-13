@@ -133,13 +133,13 @@ void test('Opportunity Radar keeps primary search available when only the genera
   // Search and detail endpoints use separate budgets via atomic quota reservation.
   // Only the search-call budget may block the initial text search; details use the general budget.
   assert.match(radar, /\(kind\)\s*=>\s*tryReserveQuota\(kind\)/);
-  assert.match(radar, /\(kind\)\s*=>\s*releaseQuotaReservation\(kind\)/);
+  assert.match(radar, /\(kind\)\s*=>\s*releaseQuotaReservation\(kind(?:,\s*1,\s*quotaDay)?\)/);
   assert.doesNotMatch(
     radar,
     /if \(currentUsage\.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT\)/,
   );
-  assert.match(store, /usage\.searchCalls \+ reservedSearchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT/);
-  assert.match(store, /usage\.generalUnits \+ reservedGeneralUnits >= DAILY_YOUTUBE_QUOTA_LIMIT/);
+  assert.match(store, /usage\.searchCalls \+ reservedSearchCalls \+ amount > DAILY_YOUTUBE_SEARCH_LIMIT/);
+  assert.match(store, /usage\.generalUnits \+ reservedGeneralUnits \+ amount > DAILY_YOUTUBE_QUOTA_LIMIT/);
 });
 
 void test('Opportunity Radar keeps the same working bilingual video card as YouTube Search', async () => {

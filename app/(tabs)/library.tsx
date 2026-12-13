@@ -25,6 +25,7 @@ import * as Clipboard from 'expo-clipboard';
 import { setLocal } from '@biltme/notifications-expo';
 import { Input, Label, PressableFeedback, Skeleton, Switch, TextField } from 'heroui-native';
 import {
+  Alert,
   FlatList,
   I18nManager,
   KeyboardAvoidingView,
@@ -481,13 +482,14 @@ export default function Library() {
           setKeyError('Save a key first.');
           return;
         }
+        const quotaDay = todayKey();
         try {
           await testKey(
             current,
             undefined,
             (units, buckets) => recordQuotaUsage(units, buckets),
             () => tryReserveQuota('details'),
-            () => releaseQuotaReservation('details'),
+            () => releaseQuotaReservation('details', 1, quotaDay),
           );
           mark('Connected');
         } catch (e) {
@@ -664,7 +666,11 @@ export default function Library() {
                         if (mountedRef.current) setCopiedVideoId('');
                       }, 2000);
                     })
-                    .catch(() => undefined);
+                    .catch(() => {
+                      if (mountedRef.current) {
+                        Alert.alert('Copy failed', 'Could not copy brief to clipboard.');
+                      }
+                    });
                 }}
                 icon={
                   copiedVideoId === item.video.id ? (
