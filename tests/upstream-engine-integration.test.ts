@@ -638,11 +638,13 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
   assert.match(config, /with-scout-python/);
   assert.match(plugin, /CHAQUOPY_VERSION = ['"]17\.2\.0['"]/);
   assert.match(plugin, /com\.chaquo\.python:gradle:/);
-  assert.match(plugin, /tools\/youtube-scout\/scripts/);
-  assert.match(plugin, /tools\/youtube-scout\/requirements\.txt/);
+  assert.doesNotMatch(plugin, /withAppBuildGradle/, 'Chaquopy must not also be applied to the app module');
   assert.match(moduleConfig, /ScoutPythonModule/);
-  assert.match(moduleGradle, /com\.chaquo\.python\.runtime:chaquopy_java:17\.2\.0/);
-  assert.doesNotMatch(moduleGradle, /com\.chaquo\.python:android:17\.2\.0/);
+  assert.match(moduleGradle, /apply plugin: ['"]com\.chaquo\.python['"]/);
+  assert.match(moduleGradle, /version = ['"]3\.11['"]/);
+  assert.match(moduleGradle, /install\(['"]-r['"], ['"]\.\.\/\.\.\/tools\/youtube-scout\/requirements\.txt['"]\)/);
+  assert.match(moduleGradle, /srcDir\(['"]\.\.\/\.\.\/tools\/youtube-scout\/scripts['"]\)/);
+  assert.doesNotMatch(moduleGradle, /chaquopy_java/, 'The Chaquopy plugin supplies the runtime; do not add a duplicate binary dependency');
   assert.match(bridge, /requireNativeModule/);
   assert.match(bridge, /analyzeTopic/);
   assert.match(bridge, /shareWorkbook/);

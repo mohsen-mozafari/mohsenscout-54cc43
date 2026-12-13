@@ -3,14 +3,30 @@ plugins {
   id 'expo-module-gradle-plugin'
 }
 
+// Chaquopy is applied to this library module only. Its AAR carries the Python
+// runtime to the app, avoiding a second runtime copy from the app module.
+apply plugin: "com.chaquo.python"
+
 version = "1.0.0"
 
 android {
   namespace 'me.bilt.scout.python'
 }
 
+chaquopy {
+  defaultConfig {
+    version = "3.11"
+    pip {
+      install("-r", "../../tools/youtube-scout/requirements.txt")
+    }
+  }
+  sourceSets {
+    getByName("main") {
+      srcDir("../../tools/youtube-scout/scripts")
+    }
+  }
+}
+
 dependencies {
-  // Compile against Chaquopy's published Java API; the app module packages the Python runtime.
-  implementation 'com.chaquo.python.runtime:chaquopy_java:17.2.0'
   implementation 'androidx.core:core:1.13.1'
 }
