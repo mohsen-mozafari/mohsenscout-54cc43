@@ -109,6 +109,9 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
-    "ws": "7.5.14"
+    "ws": "7.5.14",
+    "external-editor": {
+      "tmp": "0.2.7"
+    }
   }
 }
