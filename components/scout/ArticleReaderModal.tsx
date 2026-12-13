@@ -17,13 +17,13 @@ import {
 } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  FlatList,
   I18nManager,
   KeyboardAvoidingView,
   Modal,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -501,126 +501,137 @@ function ArticleReaderModalInner({
             </View>
           )}
 
-          {/* Main Article Scroll Canvas */}
-          <ScrollView
+          {/* Main Article Scroll Canvas (virtualized for long bilingual articles) */}
+          <FlatList
             style={{ flex: 1 }}
             contentContainerStyle={styles.content}
             showsVerticalScrollIndicator={false}
             keyboardShouldPersistTaps="handled"
             onScroll={handleScroll}
             scrollEventThrottle={32}
-          >
-            <View style={styles.metaStrip}>
-              <Text style={styles.metaSource}>{story.source}</Text>
-              <Text style={styles.metaDot}>·</Text>
-              <Text style={styles.metaDate}>{prettyDate(story.date)}</Text>
-              <Text style={styles.metaDot}>·</Text>
-              <Text style={styles.metaDate}>{readMinutes} min read</Text>
-            </View>
+            data={isLoadingArticle ? [] : paragraphItems}
+            keyExtractor={(item) => item.key}
+            initialNumToRender={10}
+            maxToRenderPerBatch={8}
+            windowSize={7}
+            removeClippedSubviews={Platform.OS === 'android'}
+            ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
+            ListHeaderComponent={
+              <View style={styles.articleHeader}>
+                <View style={styles.metaStrip}>
+                  <Text style={styles.metaSource}>{story.source}</Text>
+                  <Text style={styles.metaDot}>·</Text>
+                  <Text style={styles.metaDate}>{prettyDate(story.date)}</Text>
+                  <Text style={styles.metaDot}>·</Text>
+                  <Text style={styles.metaDate}>{readMinutes} min read</Text>
+                </View>
 
-            {showEn && (
-              <Text
-                selectable
-                style={[
-                  styles.articleTitle,
-                  { fontSize: fontSize + 6.5, lineHeight: fontSize + 13.5 },
-                ]}
-              >
-                {story.title}
-              </Text>
-            )}
+                {showEn && (
+                  <Text
+                    selectable
+                    style={[
+                      styles.articleTitle,
+                      { fontSize: fontSize + 6.5, lineHeight: fontSize + 13.5 },
+                    ]}
+                  >
+                    {story.title}
+                  </Text>
+                )}
 
-            {showFa && !!faTitle && (
-              <Text
-                selectable
-                style={[styles.faTitle, { fontSize: fontSize + 3.5, lineHeight: fontSize + 14 }]}
-              >
-                {displayFa(faTitle)}
-              </Text>
-            )}
+                {showFa && !!faTitle && (
+                  <Text
+                    selectable
+                    style={[
+                      styles.faTitle,
+                      { fontSize: fontSize + 3.5, lineHeight: fontSize + 14 },
+                    ]}
+                  >
+                    {displayFa(faTitle)}
+                  </Text>
+                )}
 
-            {hasImage && (
-              <View style={styles.heroWrap}>
-                <NewsStoryImage
-                  uri={story.image}
-                  alternatives={story.imageAlternatives}
-                  articleUrl={story.url}
-                  featured
-                />
-                {!!story.credit && <Text style={styles.creditText}>Image: {story.credit}</Text>}
+                {hasImage && (
+                  <View style={styles.heroWrap}>
+                    <NewsStoryImage
+                      uri={story.image}
+                      alternatives={story.imageAlternatives}
+                      articleUrl={story.url}
+                      featured
+                    />
+                    {!!story.credit && (
+                      <Text style={styles.creditText}>Image: {story.credit}</Text>
+                    )}
+                  </View>
+                )}
+
+                {!!error && <ErrorText>{error}</ErrorText>}
+
+                {isLoadingArticle && (
+                  <View style={styles.loadingBox}>
+                    <Spinner size="md" color={ink.accent} />
+                    <Text style={ui.small}>Extracting clean article text…</Text>
+                  </View>
+                )}
               </View>
-            )}
-
-            {!!error && <ErrorText>{error}</ErrorText>}
-
-            {isLoadingArticle ? (
-              <View style={styles.loadingBox}>
-                <Spinner size="md" color={ink.accent} />
-                <Text style={ui.small}>Extracting clean article text…</Text>
-              </View>
-            ) : (
-              <View style={styles.paragraphs}>
-                {paragraphItems.map(({ key, text: p, idx }) => {
-                  const isSavedQuote = savedQuotes.includes(p.trim());
-                  const faText = faParagraphs?.[idx];
-                  return (
-                    <View
-                      key={key}
-                      style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
+            }
+            renderItem={({ item: { text: p, idx } }) => {
+              const isSavedQuote = savedQuotes.includes(p.trim());
+              const faText = faParagraphs?.[idx];
+              return (
+                <View
+                  style={[styles.paraBlock, isSavedQuote && styles.paraBlockHighlighted]}
+                >
+                  {showEn && (
+                    <Text
+                      selectable
+                      style={[
+                        styles.paraText,
+                        { fontSize, lineHeight: Math.round(fontSize * 1.68) },
+                      ]}
                     >
-                      {showEn && (
-                        <Text
-                          selectable
-                          style={[
-                            styles.paraText,
-                            { fontSize, lineHeight: Math.round(fontSize * 1.68) },
-                          ]}
-                        >
-                          {p}
-                        </Text>
-                      )}
+                      {p}
+                    </Text>
+                  )}
 
-                      {showFa && !!faText && (
-                        <View style={readMode === 'both' ? styles.faBox : styles.faSoloBox}>
-                          <Text
-                            selectable
-                            style={[
-                              styles.faPara,
-                              {
-                                fontSize: readMode === 'fa' ? fontSize + 0.5 : fontSize - 0.5,
-                                lineHeight: Math.round(fontSize * 1.88),
-                              },
-                            ]}
-                          >
-                            {displayFa(faText)}
-                          </Text>
-                        </View>
-                      )}
-
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        accessibilityLabel={
-                          isSavedQuote ? 'Remove saved quote' : 'Highlight and save quote to notes'
-                        }
-                        hitSlop={8}
-                        onPress={() => handleSaveQuote(p)}
-                        style={styles.quoteSaveRow}
+                  {showFa && !!faText && (
+                    <View style={readMode === 'both' ? styles.faBox : styles.faSoloBox}>
+                      <Text
+                        selectable
+                        style={[
+                          styles.faPara,
+                          {
+                            fontSize: readMode === 'fa' ? fontSize + 0.5 : fontSize - 0.5,
+                            lineHeight: Math.round(fontSize * 1.88),
+                          },
+                        ]}
                       >
-                        {isSavedQuote ? (
-                          <Check size={12} color={ink.live} strokeWidth={2.2} />
-                        ) : (
-                          <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
-                        )}
-                        <Text style={[styles.quoteSaveText, isSavedQuote && { color: ink.live }]}>
-                          {isSavedQuote ? 'Saved in Notes' : 'Highlight quote'}
-                        </Text>
-                      </PressableFeedback>
+                        {displayFa(faText)}
+                      </Text>
                     </View>
-                  );
-                })}
-              </View>
-            )}
-          </ScrollView>
+                  )}
+
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      isSavedQuote ? 'Remove saved quote' : 'Highlight and save quote to notes'
+                    }
+                    hitSlop={8}
+                    onPress={() => handleSaveQuote(p)}
+                    style={styles.quoteSaveRow}
+                  >
+                    {isSavedQuote ? (
+                      <Check size={12} color={ink.live} strokeWidth={2.2} />
+                    ) : (
+                      <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
+                    )}
+                    <Text style={[styles.quoteSaveText, isSavedQuote && { color: ink.live }]}>
+                      {isSavedQuote ? 'Saved in Notes' : 'Highlight quote'}
+                    </Text>
+                  </PressableFeedback>
+                </View>
+              );
+            }}
+          />
 
           {/* Floating Liquid-Glass Bottom Reader Dock */}
           <View style={styles.bottomDockWrap}>
@@ -871,10 +882,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 18,
     paddingTop: 18,
     paddingBottom: 96,
-    gap: 14,
     maxWidth: 720,
     width: '100%',
     alignSelf: 'center',
+  },
+  articleHeader: {
+    gap: 14,
+    marginBottom: 14,
   },
   metaStrip: {
     flexDirection: 'row',

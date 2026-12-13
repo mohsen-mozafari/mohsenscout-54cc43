@@ -795,12 +795,13 @@ export default function YouTubeSearchScreen() {
           }
           ListFooterComponent={
             nextPage ? (
-              <View style={styles.footerWrap}>
+              <View style={[styles.footerWrap, loadingMore && styles.footerRow]}>
                 <Action
                   title={loadingMore ? 'Loading...' : 'Load more videos'}
                   busy={loadingMore}
                   onPress={handleLoadMore}
                 />
+                {loadingMore && <Action title="Cancel" onPress={handleCancelSearch} />}
               </View>
             ) : undefined
           }
@@ -1167,5 +1168,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingTop: 16,
     paddingBottom: 6,
+  },
+  footerRow: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
   },
 });

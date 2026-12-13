@@ -39,12 +39,11 @@ import {
   shareAndroidPythonWorkbook,
   type AndroidPythonScoutResponse,
 } from '@/lib/scout/python-scout';
-import { useResearch } from '@/lib/scout/research-store';
 import {
-  DAILY_YOUTUBE_QUOTA_LIMIT,
-  DAILY_YOUTUBE_SEARCH_LIMIT,
-  quotaUsageToday,
-} from '@/lib/scout/research-utils';
+  releaseQuotaReservation,
+  tryReserveQuota,
+  useResearch,
+} from '@/lib/scout/research-store';
 import { ink } from '@/lib/scout/theme';
 import type { Video } from '@/lib/scout/youtube';
 
@@ -259,12 +258,12 @@ export default function PythonScoutScreen() {
       }
       setApiKeyReady(true);
 
-      const usage = quotaUsageToday(useResearch.getState().quota);
-      if (usage.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT) {
+      if (!tryReserveQuota('search')) {
         setError('Today’s YouTube search budget is reached. Wait for the Pacific midnight reset.');
         return;
       }
-      if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+      if (!tryReserveQuota('details')) {
+        releaseQuotaReservation('search');
         setError('Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
         return;
       }
@@ -321,6 +320,8 @@ export default function PythonScoutScreen() {
         }
         setError(err instanceof Error ? err.message : 'Python Scout could not complete this scan.');
       } finally {
+        releaseQuotaReservation('search');
+        releaseQuotaReservation('details');
         if (mountedRef.current && scanTokenRef.current === token) {
           setLoading(false);
           if (abortRef.current === controller) abortRef.current = null;

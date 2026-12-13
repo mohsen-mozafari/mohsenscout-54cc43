@@ -125,19 +125,21 @@ void test('quotaUsageToday sanitizes invalid and negative persisted counters', (
 });
 
 void test('Opportunity Radar keeps primary search available when only the general API budget is exhausted', async () => {
-  const radar = await readFile(
-    new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url),
-    'utf8',
-  );
+  const [radar, store] = await Promise.all([
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/research-store.ts', import.meta.url), 'utf8'),
+  ]);
 
-  // Search and detail endpoints use separate budgets. Only the search-call budget
-  // may block the initial text search; the shared API guard can skip details later.
-  assert.match(radar, /if \(currentUsage\.searchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT\)/);
-  assert.match(radar, /return usage\.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;/);
+  // Search and detail endpoints use separate budgets via atomic quota reservation.
+  // Only the search-call budget may block the initial text search; details use the general budget.
+  assert.match(radar, /\(kind\)\s*=>\s*tryReserveQuota\(kind\)/);
+  assert.match(radar, /\(kind\)\s*=>\s*releaseQuotaReservation\(kind\)/);
   assert.doesNotMatch(
     radar,
     /if \(currentUsage\.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT\)/,
   );
+  assert.match(store, /usage\.searchCalls \+ reservedSearchCalls >= DAILY_YOUTUBE_SEARCH_LIMIT/);
+  assert.match(store, /usage\.generalUnits \+ reservedGeneralUnits >= DAILY_YOUTUBE_QUOTA_LIMIT/);
 });
 
 void test('Opportunity Radar keeps the same working bilingual video card as YouTube Search', async () => {

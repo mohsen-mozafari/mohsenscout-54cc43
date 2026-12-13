@@ -1289,8 +1289,9 @@ def enrich_transcribe(rows: list[dict], hook_seconds: float, transcriber, *,
     todo = [r for r in rows if not r.get("Transcript Words")]
     transcript_rows: list[dict] = []
     warnings: list[str] = []
-    audio_dir = (cache_dir or CACHE_DIR) / "audio"
-    prune_cache_dir(cache_dir or CACHE_DIR)
+    effective_cache_dir = cache_dir or CACHE_DIR
+    audio_dir = effective_cache_dir / "audio"
+    prune_cache_dir(effective_cache_dir)
     fetch = audio_fetcher or (lambda row: fetch_audio(
         row["Video Link"], row["Video ID"], audio_dir, timeout=_media_timeout(row, 900)))
 
@@ -1300,14 +1301,14 @@ def enrich_transcribe(rows: list[dict], hook_seconds: float, transcriber, *,
             return candidate if candidate.exists() else None
         return None
 
-    need_audio = [r for r in todo if not (cache_read(r["Video ID"], cache_dir) or {}).get("whisper")
+    need_audio = [r for r in todo if not (cache_read(r["Video ID"], effective_cache_dir) or {}).get("whisper")
                   and local_media(r) is None]
     pool = ThreadPoolExecutor(max_workers=AUDIO_WORKERS)
     pending = {r["Video ID"]: pool.submit(fetch, r) for r in need_audio}
     try:
         for i, row in enumerate(todo, start=1):
             vid = row["Video ID"]
-            cached = cache_read(vid, cache_dir) or {}
+            cached = cache_read(vid, effective_cache_dir) or {}
             result = cached.get("whisper")
             if not result:
                 media = local_media(row)
@@ -1336,7 +1337,7 @@ def enrich_transcribe(rows: list[dict], hook_seconds: float, transcriber, *,
                         warnings.append(f"{vid}: transcription failed ({type(exc2).__name__})")
                         continue
                 cached["whisper"] = result
-                cache_write(vid, cache_dir, cached)
+                cache_write(vid, effective_cache_dir, cached)
             full = " ".join(seg[2] for seg in result.get("segments", [])).strip()
             if not full:
                 row["Transcript Source"] = "no speech"
@@ -1869,8 +1870,10 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "warnings": [], "error": "One or more search filters are invalid.",
         }, ensure_ascii=False)
 
+    cancel_kwargs = {"cancel_check": is_cancelled} if cancel_flag is not None else {}
+
     try:
-        ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota, cancel_check=is_cancelled)
+        ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota, **cancel_kwargs)
         if is_cancelled():
             return cancelled_response()
         if not ids:
@@ -1882,7 +1885,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             }, ensure_ascii=False)
 
         relevance = {video_id: index for index, video_id in enumerate(ids, start=1)}
-        videos = fetch_videos(ids, api_key.strip(), quota, cancel_check=is_cancelled)
+        videos = fetch_videos(ids, api_key.strip(), quota, **cancel_kwargs)
         if is_cancelled():
             return cancelled_response()
         channel_ids = sorted({
@@ -1893,7 +1896,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
         channels: dict[str, dict] = {}
         if channel_ids:
             try:
-                channels = fetch_channels(channel_ids, api_key.strip(), quota, cancel_check=is_cancelled)
+                channels = fetch_channels(channel_ids, api_key.strip(), quota, **cancel_kwargs)
             except ScoutCancelledError:
                 return cancelled_response()
             except ScoutError as exc:
@@ -1904,7 +1907,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             return cancelled_response()
 
         try:
-            categories = fetch_categories(api_key.strip(), quota, cancel_check=is_cancelled)
+            categories = fetch_categories(api_key.strip(), quota, **cancel_kwargs)
         except ScoutCancelledError:
             return cancelled_response()
         except ScoutError as exc:

@@ -114,6 +114,23 @@ class AndroidEntryPointTests(unittest.TestCase):
             self.assertEqual(list(Path(output).iterdir()), [])
             search.assert_called_once()
 
+    def test_android_scan_honors_cancel_flag_before_network_calls(self) -> None:
+        class FakeAtomicBoolean:
+            def get(self) -> bool:
+                return True
+
+        with patch.object(scout, "search_ids") as search:
+            result = json.loads(
+                scout.run_for_android(
+                    "space science", "test-api-key", 50, "week", "any", "breakout", ".",
+                    cancel_flag=FakeAtomicBoolean(),
+                )
+            )
+        self.assertFalse(result["ok"])
+        self.assertIn("cancelled", result["error"].lower())
+        self.assertEqual(result["quota"]["searchCalls"], 0)
+        search.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
