@@ -16,6 +16,10 @@ import { useResearch } from './research-store';
 import { storagePool } from './scheduler';
 import { sources } from './sources';
 import { translateArticleText, translateStory } from './translation';
+import {
+  prunePersistedYouTubeQueryCache,
+  YOUTUBE_QUERY_CACHE_TTL_MS,
+} from './youtube-fallback';
 
 const META_MAINTENANCE_KEY = 'maintenance:last';
 const LEGACY_MAINTENANCE_KEY = 'scout:maintenance:last';
@@ -314,18 +318,23 @@ async function executeStorageMaintenance(options?: {
       [...sources.youtube, ...latestCustom.youtube].map((s) => s.name),
     );
   }).catch(() => undefined);
+  const ytCachePruned = await runBgStep(() =>
+    prunePersistedYouTubeQueryCache(aggressive ? 0 : YOUTUBE_QUERY_CACHE_TTL_MS),
+  ).catch(() => 0);
   await runBgStep(() => pruneMigrationQuarantine()).catch(() => undefined);
 
   let removedKeys =
     articlesPruned.removedCount +
     storyFaPruned.removedCount +
     videoFaPruned.removedCount +
-    articleFaPruned.removedCount;
+    articleFaPruned.removedCount +
+    ytCachePruned;
   let freedBytes =
     articlesPruned.freedBytes +
     storyFaPruned.freedBytes +
     videoFaPruned.freedBytes +
-    articleFaPruned.freedBytes;
+    articleFaPruned.freedBytes +
+    ytCachePruned * 4096;
 
   // 2. Sweep any leftover legacy AsyncStorage article/translation cache keys from v1
   let legacySweepFailed = false;
@@ -428,7 +437,7 @@ export async function downloadProjectOfflinePack(
       }
       let storyTranslateFailed = false;
       try {
-        await translateStory(story, signal);
+        await translateStory(story, signal, 'low');
       } catch (err) {
         if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
           return { done, total, failed, failedTranslations, cancelled: true };
@@ -442,6 +451,7 @@ export async function downloadProjectOfflinePack(
             story.title,
             article.paragraphs.slice(0, 20),
             signal,
+            'low',
           );
         } catch (err) {
           if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {

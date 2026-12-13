@@ -2,6 +2,7 @@ import { decodeHTML } from 'entities';
 import { z } from 'zod';
 import { HttpError, request, TimeoutError } from './network';
 import { DAY, httpUrl } from './feed';
+import { networkPool } from './scheduler';
 import { URL, URLSearchParams } from './urls';
 
 class UnexpectedApiResponse extends Error {}
@@ -158,26 +159,39 @@ async function api<T>(
   signal?: AbortSignal,
 ) {
   const headers: Record<string, string> = { 'X-Goog-Api-Key': key };
-  return request(
-    `https://youtube.googleapis.com/youtube/v3/${endpoint}?${new URLSearchParams(params)}`,
-    async (res) => {
-      const data: unknown = await res.json().catch(() => null);
-      if (!res.ok) {
-        const info = errorSchema.safeParse(data).data?.error;
-        throw new HttpError(
-          res.status,
-          info?.details?.[0]?.reason ?? info?.errors?.[0]?.reason ?? info?.status,
-        );
-      }
-      const result = z
-        .object({ items: z.array(schema).optional(), nextPageToken: text })
-        .safeParse(data);
-      if (!result.success) throw new UnexpectedApiResponse();
-      return result.data;
-    },
-    { headers, signal },
-    15000,
-  );
+  const targetUrl = `https://youtube.googleapis.com/youtube/v3/${endpoint}?${new URLSearchParams(params)}`;
+  const runRequest = (reqSignal?: AbortSignal) =>
+    request(
+      targetUrl,
+      async (res) => {
+        const data: unknown = await res.json().catch(() => null);
+        if (!res.ok) {
+          const info = errorSchema.safeParse(data).data?.error;
+          throw new HttpError(
+            res.status,
+            info?.details?.[0]?.reason ?? info?.errors?.[0]?.reason ?? info?.status,
+          );
+        }
+        const result = z
+          .object({ items: z.array(schema).optional(), nextPageToken: text })
+          .safeParse(data);
+        if (!result.success) throw new UnexpectedApiResponse();
+        return result.data;
+      },
+      { headers, signal: reqSignal },
+      15000,
+    );
+  try {
+    return await networkPool.enqueue((pooledSignal) => runRequest(pooledSignal), {
+      priority: 'critical',
+      signal,
+    });
+  } catch (err) {
+    if (err instanceof Error && err.name === 'QueueFullError' && !signal?.aborted) {
+      return runRequest(signal);
+    }
+    throw err;
+  }
 }
 export async function testKey(
   key: string,

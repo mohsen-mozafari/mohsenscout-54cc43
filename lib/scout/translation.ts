@@ -15,6 +15,11 @@ import { storySchema, type Story } from './feed';
 import { translatePartsOnline } from './online-translate';
 import { protectGlossaryTerms, restoreGlossaryTerms, useResearch } from './research-store';
 import { createTranslationModeController, type TranslationMode } from './translation-mode';
+import {
+  createBoundedWorkQueue,
+  makeAbortError,
+  type TranslationPriority,
+} from './translation-queue';
 import { translateFields } from './translation-text';
 import { recordTranslationError } from './perf-metrics';
 import { SharedRequestPool } from './shared-request-pool';
@@ -152,105 +157,12 @@ function putInMemory(kind: TranslationKind, itemId: string, fp: string, payload:
 const storyTranslationPool = new SharedRequestPool<Translated>();
 const videoTranslationPool = new SharedRequestPool<TranslatedVideo>();
 const articleTranslationPool = new SharedRequestPool<TranslatedArticle>();
+export type { TranslationPriority };
+export { createBoundedWorkQueue };
+
 const MAX_QUEUED_NATIVE_OPS = 24;
 const MAX_QUEUED_ONLINE_OPS = 32;
 const ONLINE_TRANSLATION_CONCURRENCY = 3;
-
-function makeAbortError(): Error {
-  const err = new Error('Translation cancelled.');
-  err.name = 'AbortError';
-  return err;
-}
-
-function createBoundedWorkQueue(maxPending: number, maxConcurrent: number) {
-  type Entry = {
-    run: () => Promise<void>;
-    cancel: () => void;
-  };
-  const pending: Entry[] = [];
-  let runningCount = 0;
-
-  function drain(): void {
-    while (runningCount < maxConcurrent && pending.length > 0) {
-      const entry = pending.shift();
-      if (!entry) break;
-      runningCount += 1;
-      void entry.run().finally(() => {
-        runningCount = Math.max(0, runningCount - 1);
-        drain();
-      });
-    }
-  }
-
-  return function enqueue<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
-    if (signal?.aborted) {
-      return Promise.reject(makeAbortError());
-    }
-    if (pending.length + runningCount >= maxPending) {
-      return Promise.reject(
-        new Error('Translation queue is busy. Please wait a moment and try again.'),
-      );
-    }
-
-    return new Promise<T>((resolve, reject) => {
-      let settled = false;
-      let started = false;
-
-      const cleanup = () => {
-        signal?.removeEventListener('abort', onAbort);
-      };
-
-      const entry: Entry = {
-        run: async () => {
-          if (settled || signal?.aborted) {
-            cleanup();
-            if (!settled) {
-              settled = true;
-              reject(makeAbortError());
-            }
-            return;
-          }
-          started = true;
-          try {
-            const value = await operation();
-            cleanup();
-            if (!settled) {
-              settled = true;
-              resolve(value);
-            }
-          } catch (err) {
-            cleanup();
-            if (!settled) {
-              settled = true;
-              reject(err);
-            }
-          }
-        },
-        cancel: () => {
-          cleanup();
-          if (!settled) {
-            settled = true;
-            reject(makeAbortError());
-          }
-        },
-      };
-
-      const onAbort = () => {
-        if (!started) {
-          const idx = pending.indexOf(entry);
-          if (idx >= 0) {
-            pending.splice(idx, 1);
-          }
-        }
-        entry.cancel();
-      };
-
-      signal?.addEventListener('abort', onAbort, { once: true });
-      pending.push(entry);
-      drain();
-    });
-  };
-}
 
 // Native ML Kit pack checks/downloads/translations must remain serialized on Android.
 const queueNativeOperation = createBoundedWorkQueue(MAX_QUEUED_NATIVE_OPS, 1);
@@ -355,6 +267,7 @@ async function runTranslationWithGlossary(
   fields: { title: string; summary: string; body: string },
   glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
   signal?: AbortSignal,
+  priority: TranslationPriority = 'high',
 ): Promise<Translated> {
   if (signal?.aborted) throw makeAbortError();
   await modeController.ensureHydrated();
@@ -379,6 +292,7 @@ async function runTranslationWithGlossary(
           wrap((parts) => translatePartsOffline(native, parts, signal)),
         ),
       signal,
+      priority,
     );
     return { ...out, engine: 'offline' };
   }
@@ -390,6 +304,7 @@ async function runTranslationWithGlossary(
           wrap((parts) => translatePartsOnline(parts, signal)),
         ),
       signal,
+      priority,
     );
     return { ...out, engine: 'online' };
   }
@@ -399,18 +314,22 @@ async function runTranslationWithGlossary(
   let out: Pick<Story, 'title' | 'summary' | 'body'> | undefined;
 
   try {
-    out = await queueNativeOperation(async () => {
-      const ready = await native.isReady();
-      if (signal?.aborted) throw makeAbortError();
-      if (!ready) return undefined;
-      const offlineOut = await translateFields(
-        fields,
-        wrap((parts) => translatePartsOffline(native, parts, signal)),
-      );
-      usedOffline = true;
-      useModel.setState({ status: 'Ready', problem: '' });
-      return offlineOut;
-    }, signal);
+    out = await queueNativeOperation(
+      async () => {
+        const ready = await native.isReady();
+        if (signal?.aborted) throw makeAbortError();
+        if (!ready) return undefined;
+        const offlineOut = await translateFields(
+          fields,
+          wrap((parts) => translatePartsOffline(native, parts, signal)),
+        );
+        usedOffline = true;
+        useModel.setState({ status: 'Ready', problem: '' });
+        return offlineOut;
+      },
+      signal,
+      priority,
+    );
   } catch (err) {
     if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
       throw makeAbortError();
@@ -426,6 +345,7 @@ async function runTranslationWithGlossary(
           wrap((parts) => translatePartsOnline(parts, signal)),
         ),
       signal,
+      priority,
     );
   }
   return { ...out, engine: usedOffline ? 'offline' : 'online' };
@@ -485,7 +405,11 @@ export async function cachedTranslation(story: Story): Promise<Translated | unde
   }
 }
 
-export function translateStory(story: Story, signal?: AbortSignal): Promise<Translated> {
+export function translateStory(
+  story: Story,
+  signal?: AbortSignal,
+  priority: TranslationPriority = 'high',
+): Promise<Translated> {
   if (signal?.aborted) return Promise.reject(makeAbortError());
   const startGen = cacheGeneration;
   const initialContent = storyFingerprint(story);
@@ -499,8 +423,12 @@ export function translateStory(story: Story, signal?: AbortSignal): Promise<Tran
       const cached = await cachedTranslation(story).catch(() => undefined);
       if (cached) return cached;
 
-      const translation = await runTranslationWithGlossary(story, glossary, upstreamSignal).catch(
-        (err) => {
+      const translation = await runTranslationWithGlossary(
+        story,
+        glossary,
+        upstreamSignal,
+        priority,
+      ).catch((err) => {
           if (!(err instanceof Error && err.name === 'AbortError')) {
             recordTranslationError();
           }
@@ -577,7 +505,11 @@ export async function cachedVideoTranslation(video: Video): Promise<TranslatedVi
   }
 }
 
-export function translateVideo(video: Video, signal?: AbortSignal): Promise<TranslatedVideo> {
+export function translateVideo(
+  video: Video,
+  signal?: AbortSignal,
+  priority: TranslationPriority = 'high',
+): Promise<TranslatedVideo> {
   if (signal?.aborted) return Promise.reject(makeAbortError());
   const startGen = cacheGeneration;
   const initialContent = videoFingerprint(video);
@@ -599,6 +531,7 @@ export function translateVideo(video: Video, signal?: AbortSignal): Promise<Tran
         },
         glossary,
         upstreamSignal,
+        priority,
       ).catch((err) => {
         if (!(err instanceof Error && err.name === 'AbortError')) {
           recordTranslationError();
@@ -631,6 +564,7 @@ export function translateArticleText(
   title: string,
   paragraphs: string[],
   signal?: AbortSignal,
+  priority: TranslationPriority = 'high',
 ): Promise<TranslatedArticle> {
   if (signal?.aborted) return Promise.reject(makeAbortError());
   const startGen = cacheGeneration;
@@ -707,6 +641,7 @@ export function translateArticleText(
         { title, summary: '', body },
         glossary,
         upstreamSignal,
+        priority,
       ).catch((err) => {
         if (!(err instanceof Error && err.name === 'AbortError')) {
           recordTranslationError();

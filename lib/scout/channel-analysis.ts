@@ -4,6 +4,7 @@ import { collectChannelDataset } from './vendor/tubescope/lib/collect';
 import type { ProgressCb } from './vendor/tubescope/lib/collect';
 import type { FetchJson } from './vendor/tubescope/lib/youtube-api';
 import { HttpError, request } from './network';
+import { networkPool } from './scheduler';
 import { URL } from './urls';
 import {
   consistencyCV,
@@ -113,38 +114,50 @@ export function createChannelFetchJson<TToken = void>(
       const requestUrl = new URL(url);
       const apiKey = requestUrl.searchParams.get('key');
       requestUrl.searchParams.delete('key');
-      return await request(
-        requestUrl.toString(),
-        async (response) => {
-          responseReceived = true;
-          // A YouTube API response consumes a read unit even when its HTTP status is an error.
-          onQuotaCharge(1, { detailRequests: 1 });
-          const payload: unknown = await response.json().catch(() => ({}));
-          if (!response.ok) {
-            const parsed = channelApiErrorSchema.safeParse(payload);
-            const apiError = parsed.success ? parsed.data.error : undefined;
-            const firstReason =
-              apiError?.details?.[0]?.reason ??
-              apiError?.errors?.[0]?.reason ??
-              apiError?.status ??
-              '';
-            throw new ChannelApiError(
-              response.status,
-              firstReason,
-              apiError?.message ?? `YouTube API request failed (HTTP ${response.status}).`,
-            );
-          }
-          if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
-            throw new Error('YouTube returned an invalid API response.');
-          }
-          return payload;
-        },
-        {
+      const execRequest = (reqSignal?: AbortSignal) =>
+        request(
+          requestUrl.toString(),
+          async (response) => {
+            responseReceived = true;
+            // A YouTube API response consumes a read unit even when its HTTP status is an error.
+            onQuotaCharge(1, { detailRequests: 1 });
+            const payload: unknown = await response.json().catch(() => ({}));
+            if (!response.ok) {
+              const parsed = channelApiErrorSchema.safeParse(payload);
+              const apiError = parsed.success ? parsed.data.error : undefined;
+              const firstReason =
+                apiError?.details?.[0]?.reason ??
+                apiError?.errors?.[0]?.reason ??
+                apiError?.status ??
+                '';
+              throw new ChannelApiError(
+                response.status,
+                firstReason,
+                apiError?.message ?? `YouTube API request failed (HTTP ${response.status}).`,
+              );
+            }
+            if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+              throw new Error('YouTube returned an invalid API response.');
+            }
+            return payload;
+          },
+          {
+            signal: reqSignal,
+            ...(apiKey ? { headers: { 'X-Goog-Api-Key': apiKey } } : {}),
+          },
+          timeoutMs,
+        );
+      try {
+        return await networkPool.enqueue((pooledSignal) => execRequest(pooledSignal), {
+          priority: 'critical',
           signal,
-          ...(apiKey ? { headers: { 'X-Goog-Api-Key': apiKey } } : {}),
-        },
-        timeoutMs,
-      );
+        });
+      } catch (poolErr) {
+        if (poolErr instanceof Error && poolErr.name === 'QueueFullError' && !signal?.aborted) {
+          return await execRequest(signal);
+        }
+        throw poolErr;
+      }
     } catch (error) {
       // If no response arrived and the user did not abort locally, record it as uncertain.
       if (!responseReceived && !signal?.aborted) {

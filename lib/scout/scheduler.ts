@@ -13,7 +13,7 @@
  */
 
 export type TaskPriority = 'critical' | 'high' | 'normal' | 'low' | 'background';
-export type ActiveDeskScope = 'space' | 'youtube' | 'other';
+export type ActiveDeskScope = 'space' | 'youtube' | 'search' | 'radar' | 'library' | 'other';
 
 const PRIORITY_WEIGHT: Record<TaskPriority, number> = {
   critical: 0,
@@ -55,7 +55,7 @@ export function getActiveDesk(): ActiveDeskScope {
 }
 
 /**
- * Notify the scheduler which desk the user is currently viewing.
+ * Notify the scheduler which tab or desk the user is currently viewing.
  * Immediately reprioritizes queued Network and Feed Processing jobs so the active
  * tab jumps ahead of background desks.
  */
@@ -73,6 +73,14 @@ export function effectiveDeskPriority(
 ): TaskPriority {
   if (isManual) return 'critical';
   return activeDesk === desk ? 'high' : 'low';
+}
+
+export function activeScopePriority(
+  scope: ActiveDeskScope,
+  isManual = false,
+): TaskPriority {
+  if (isManual) return 'critical';
+  return activeDesk === scope ? 'high' : 'low';
 }
 
 function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -253,7 +261,7 @@ export class PriorityTaskPool {
     if (job.desk && job.priority !== 'critical') {
       if (job.desk === activeDesk) {
         weight = Math.min(weight, PRIORITY_WEIGHT.high);
-      } else if (activeDesk === 'space' || activeDesk === 'youtube') {
+      } else if (activeDesk !== 'other') {
         weight = Math.max(weight, PRIORITY_WEIGHT.low);
       }
     }

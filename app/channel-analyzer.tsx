@@ -55,6 +55,10 @@ import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday } from '@/lib/scout/research
 import { ink } from '@/lib/scout/theme';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
 import { invalidKey, type Video } from '@/lib/scout/youtube';
+import {
+  isYouTubeFallbackEligible,
+  matchesCachedChannelTarget,
+} from '@/lib/scout/youtube-fallback';
 
 type ChannelBandFilter = 'all' | ScoreBand;
 type ChannelLengthFilter = 'all' | 'long' | 'short';
@@ -187,6 +191,7 @@ export default function ChannelAnalyzerScreen() {
     () => lastChannelAnalysis?.savedAt ?? null,
   );
   const [userEdited, setUserEdited] = useState(false);
+  const [fallbackNotice, setFallbackNotice] = useState('');
 
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
@@ -238,6 +243,40 @@ export default function ChannelAnalyzerScreen() {
     setProgress(null);
   }, []);
 
+  const tryRestoreMatchingCachedChannel = useCallback(
+    (target: string, reason: string): boolean => {
+      const cached = useResearch.getState().lastChannelAnalysis;
+      if (
+        cached &&
+        matchesCachedChannelTarget(target, {
+          input: cached.input,
+          channelId: cached.channelId,
+          title: cached.dataset.channel.title,
+        })
+      ) {
+        setAnalysis(buildChannelAnalysis(cached.dataset, cached.channelId));
+        setHydratedFrom(cached.savedAt);
+        setError('');
+        setFallbackNotice(reason);
+        return true;
+      }
+      if (
+        analysis &&
+        matchesCachedChannelTarget(target, {
+          input: channelInput,
+          channelId: analysis.channelId,
+          title: analysis.dataset.channel.title,
+        })
+      ) {
+        setError('');
+        setFallbackNotice(reason);
+        return true;
+      }
+      return false;
+    },
+    [analysis, channelInput],
+  );
+
   const handleAnalyze = useCallback(
     async (overrideInput?: string) => {
       const target = (overrideInput ?? channelInput).trim();
@@ -252,25 +291,41 @@ export default function ChannelAnalyzerScreen() {
         key = (await getKey()).trim();
       } catch (err) {
         if (!mountedRef.current) return;
-        setError(
+        const msg =
           err instanceof Error
             ? err.message
-            : 'Could not read the saved YouTube API key from secure storage.',
-        );
+            : 'Could not read the saved YouTube API key from secure storage.';
+        if (!tryRestoreMatchingCachedChannel(target, `${msg} Showing cached channel report.`)) {
+          setError(msg);
+        }
         return;
       }
       if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
       if (!key) {
         markConnection('Not configured');
-        setError('Add a YouTube Data API v3 key in YouTube Search first.');
+        if (
+          !tryRestoreMatchingCachedChannel(
+            target,
+            'No API key configured — showing the last cached channel report.',
+          )
+        ) {
+          setError('Add a YouTube Data API v3 key in YouTube Search first.');
+        }
         return;
       }
 
       const usage = quotaUsageToday(useResearch.getState().quota);
       if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-        setError(
-          'Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
-        );
+        if (
+          !tryRestoreMatchingCachedChannel(
+            target,
+            'Daily YouTube API unit budget reached — showing the last cached channel report.',
+          )
+        ) {
+          setError(
+            'Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
+          );
+        }
         return;
       }
 
@@ -280,6 +335,7 @@ export default function ChannelAnalyzerScreen() {
 
       setLoading(true);
       setError('');
+      setFallbackNotice('');
       setProgress(null);
 
       const fetchJson = createChannelFetchJson<string>(
@@ -322,6 +378,7 @@ export default function ChannelAnalyzerScreen() {
         }
         const savedAt = Date.now();
         markConnection('Connected');
+        setFallbackNotice('');
         setAnalysis(result);
         setHydratedFrom(savedAt);
         setBandFilter('all');
@@ -339,6 +396,15 @@ export default function ChannelAnalyzerScreen() {
         if (invalidKey(err)) markConnection('Invalid');
         const message =
           err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
+        if (
+          isYouTubeFallbackEligible(err) &&
+          tryRestoreMatchingCachedChannel(
+            target,
+            `${message} Showing the last cached channel report.`,
+          )
+        ) {
+          return;
+        }
         setError(message);
       } finally {
         if (mountedRef.current && abortRef.current === controller) {
@@ -347,7 +413,13 @@ export default function ChannelAnalyzerScreen() {
         }
       }
     },
-    [channelInput, markConnection, recordQuotaUsage, setLastChannelAnalysis],
+    [
+      channelInput,
+      markConnection,
+      recordQuotaUsage,
+      setLastChannelAnalysis,
+      tryRestoreMatchingCachedChannel,
+    ],
   );
 
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
@@ -720,6 +792,21 @@ export default function ChannelAnalyzerScreen() {
         </View>
       )}
 
+      {!!fallbackNotice && (
+        <ErrorBanner
+          tone="amber"
+          actionLabel={!keyReady ? 'Set API Key' : channelInput.trim() ? 'Retry Live API' : undefined}
+          onAction={
+            !keyReady
+              ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+              : channelInput.trim()
+                ? () => void handleAnalyze()
+                : undefined
+          }
+        >
+          {fallbackNotice}
+        </ErrorBanner>
+      )}
       {!!error && (
         <ErrorBanner
           actionLabel={!keyReady ? 'Open API Key Settings' : channelInput.trim() ? 'Retry' : undefined}

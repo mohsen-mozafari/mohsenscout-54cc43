@@ -14,6 +14,48 @@ import {
   writeCachedTranslation,
   writeDeskSnapshots,
 } from '../lib/scout/db';
+import { DAY, type Story } from '../lib/scout/feed';
+import { HttpError, TimeoutError } from '../lib/scout/network';
+import {
+  activeScopePriority,
+  effectiveDeskPriority,
+  setActiveDesk,
+} from '../lib/scout/scheduler';
+import { createBoundedWorkQueue } from '../lib/scout/translation-queue';
+import { YouTubeQuotaLimitError, type Video } from '../lib/scout/youtube';
+import {
+  buildYouTubeFallbackNotice,
+  clearPersistedYouTubeQueryCache,
+  isYouTubeFallbackEligible,
+  loadPersistedYouTubeQueryCache,
+  matchesCachedChannelTarget,
+  prunePersistedYouTubeQueryCache,
+  recordAndPersistYouTubeQueryCache,
+  searchYouTubeFallback,
+  YOUTUBE_QUERY_CACHE_TTL_MS,
+  youtubeStoriesToVideos,
+} from '../lib/scout/youtube-fallback';
+import { DAY, type Story } from '../lib/scout/feed';
+import { HttpError, TimeoutError } from '../lib/scout/network';
+import {
+  activeScopePriority,
+  effectiveDeskPriority,
+  setActiveDesk,
+} from '../lib/scout/scheduler';
+import { createBoundedWorkQueue } from '../lib/scout/translation-queue';
+import { YouTubeQuotaLimitError, type Video } from '../lib/scout/youtube';
+import {
+  buildYouTubeFallbackNotice,
+  clearPersistedYouTubeQueryCache,
+  isYouTubeFallbackEligible,
+  loadPersistedYouTubeQueryCache,
+  matchesCachedChannelTarget,
+  prunePersistedYouTubeQueryCache,
+  recordAndPersistYouTubeQueryCache,
+  searchYouTubeFallback,
+  YOUTUBE_QUERY_CACHE_TTL_MS,
+  youtubeStoriesToVideos,
+} from '../lib/scout/youtube-fallback';
 
 function withInMemoryAsyncStorage() {
   const store = new Map<string, string>();
@@ -295,3 +337,268 @@ void test('final audit — Kotlin native translation cancellation & XML entity/g
     'Channel Analyzer and Python Scout shortcuts must stay strictly inside Opportunity Radar',
   );
 });
+
+void test('final audit — 5-tab active priority scheduling & translation queue high-priority preemption', async () => {
+  try {
+    setActiveDesk('search');
+    assert.equal(activeScopePriority('search'), 'high');
+    assert.equal(activeScopePriority('space'), 'low');
+    assert.equal(effectiveDeskPriority('space', false), 'low');
+    assert.equal(effectiveDeskPriority('youtube', false), 'low');
+    assert.equal(effectiveDeskPriority('space', true), 'critical');
+
+    setActiveDesk('radar');
+    assert.equal(activeScopePriority('radar'), 'high');
+    assert.equal(activeScopePriority('radar', true), 'critical');
+    assert.equal(effectiveDeskPriority('space', false), 'low');
+
+    setActiveDesk('library');
+    assert.equal(activeScopePriority('library'), 'high');
+    assert.equal(effectiveDeskPriority('youtube', false), 'low');
+
+    // Bounded translation queue lets queued 'high' work jump ahead of queued 'low' work behind active job
+    const enqueue = createBoundedWorkQueue(8, 1);
+    const order: string[] = [];
+    const { promise: firstGate, resolve: releaseFirst } = Promise.withResolvers<void>();
+
+    const p1 = enqueue(
+      async () => {
+        order.push('first-start');
+        await firstGate;
+        order.push('first-end');
+      },
+      undefined,
+      'normal',
+    );
+    const p2 = enqueue(
+      async () => {
+        order.push('low-1');
+      },
+      undefined,
+      'low',
+    );
+    const p3 = enqueue(
+      async () => {
+        order.push('low-2');
+      },
+      undefined,
+      'low',
+    );
+    const p4 = enqueue(
+      async () => {
+        order.push('high-1');
+      },
+      undefined,
+      'high',
+    );
+
+    releaseFirst();
+    await Promise.all([p1, p2, p3, p4]);
+    assert.deepEqual(order, ['first-start', 'first-end', 'high-1', 'low-1', 'low-2']);
+  } finally {
+    setActiveDesk('space');
+  }
+});
+
+void test('final audit — YouTube persistent query cache, RSS/library fallback matching, and channel restore', async () => {
+  const mem = withInMemoryAsyncStorage();
+  try {
+    const now = Date.now();
+    const expiredAt = now - YOUTUBE_QUERY_CACHE_TTL_MS - DAY;
+
+    const sampleVideo: Video = {
+      id: 'dQw4w9WgXcQ',
+      title: 'Artemis II Moon Orbit Live Telemetry',
+      description: 'Deep space communications downlink test',
+      channel: 'Space Flight Desk',
+      date: new Date(now - 2 * DAY).toISOString(),
+      duration: '12:30',
+      stats: [{ label: 'views', count: '125000' }],
+    };
+    const oldVideo: Video = {
+      id: '9bZkp7q19f0',
+      title: 'Stale Lunar Briefing',
+      description: 'Old archive',
+      channel: 'Archive',
+      date: new Date(now - 40 * DAY).toISOString(),
+      duration: '3:10',
+      stats: [{ label: 'views', count: '500' }],
+    };
+
+    // Expired entry is pruned during subsequent upsert, and deduplication keeps latest entry
+    await recordAndPersistYouTubeQueryCache('stale lunar', {}, [oldVideo], expiredAt);
+    await recordAndPersistYouTubeQueryCache('artemis orbit', { order: 'viewCount' }, [sampleVideo], now);
+    await recordAndPersistYouTubeQueryCache('artemis orbit', { order: 'viewCount' }, [sampleVideo], now + 100);
+
+    const afterWrite = await loadPersistedYouTubeQueryCache(now + 200);
+    assert.equal(afterWrite.length, 1);
+    assert.equal(afterWrite[0].query, 'artemis orbit');
+
+    // Add a second fresh query slightly older, then advance clock so only the newer entry survives TTL prune
+    await recordAndPersistYouTubeQueryCache('lunar gateway', { order: 'date' }, [oldVideo], now);
+    const futureCutoff = now + YOUTUBE_QUERY_CACHE_TTL_MS + 50;
+    await recordAndPersistYouTubeQueryCache(
+      'artemis orbit',
+      { order: 'viewCount' },
+      [sampleVideo],
+      now + 5 * DAY,
+    );
+    const loadedBeforePrune = await loadPersistedYouTubeQueryCache(now + 5 * DAY);
+    assert.equal(loadedBeforePrune.length, 2);
+
+    const removed = await prunePersistedYouTubeQueryCache(YOUTUBE_QUERY_CACHE_TTL_MS, futureCutoff);
+    assert.equal(removed, 1);
+
+    const loaded = await loadPersistedYouTubeQueryCache(futureCutoff);
+    assert.equal(loaded.length, 1);
+    assert.equal(loaded[0].query, 'artemis orbit');
+
+    // Public feed extraction converts YouTube Atom/RSS stories with valid 11-char IDs
+    const feedStories: Story[] = [
+      {
+        id: 'yt:video:M7lc1UVf-VE',
+        title: 'YouTube Developers Starliner Documentary',
+        summary: 'Crew capsule telemetry and dock simulation',
+        body: '',
+        source: 'YouTube Tech',
+        publisher: 'YouTube Tech',
+        official: false,
+        url: 'https://www.youtube.com/watch?v=M7lc1UVf-VE',
+        date: now - DAY,
+      },
+      {
+        id: 'non-yt-story',
+        title: 'ESA Webb Deep Field Update',
+        summary: 'Infrared spectrum analysis',
+        body: '',
+        source: 'ESA',
+        publisher: 'European Space Agency',
+        official: true,
+        url: 'https://www.esa.int/webb-update',
+        date: now - DAY,
+      },
+    ];
+    const feedVideos = youtubeStoriesToVideos(feedStories);
+    assert.equal(feedVideos.length, 1);
+    assert.equal(feedVideos[0].id, 'M7lc1UVf-VE');
+
+    // Direct video URL/ID lookup
+    const directRes = searchYouTubeFallback(
+      'https://youtu.be/M7lc1UVf-VE',
+      {},
+      { cachedEntries: loaded, feedStories },
+      now + 200,
+    );
+    assert.equal(directRes.source, 'public_feeds');
+    assert.equal(directRes.items[0]?.id, 'M7lc1UVf-VE');
+
+    // Exact query cache match
+    const exactRes = searchYouTubeFallback(
+      'artemis orbit',
+      { order: 'viewCount' },
+      { cachedEntries: loaded, feedStories },
+      now + 200,
+    );
+    assert.equal(exactRes.source, 'cache');
+    assert.equal(exactRes.items[0]?.id, 'dQw4w9WgXcQ');
+
+    // Fuzzy token lookup across feeds + cache + saved library with duration/days filtering
+    const savedExtra: Video = {
+      id: 'aqz-KE-bpKQ',
+      title: 'Starliner Docking Sequence 4K',
+      description: 'Orbital rendezvous footage',
+      channel: 'Orbital Lab',
+      date: new Date(now - DAY).toISOString(),
+      duration: '08:00',
+      stats: [],
+    };
+    const fuzzyRes = searchYouTubeFallback(
+      'starliner orbital',
+      { duration: 'medium', days: 7 },
+      { cachedEntries: loaded, feedStories, savedVideos: [savedExtra] },
+      now + 200,
+    );
+    assert.ok(fuzzyRes.items.length >= 1);
+    assert.ok(fuzzyRes.items.some((v) => v.id === 'aqz-KE-bpKQ'));
+
+    // Fallback eligibility and clear error notices
+    assert.equal(isYouTubeFallbackEligible(new YouTubeQuotaLimitError('quota exceeded')), true);
+    assert.equal(isYouTubeFallbackEligible(new HttpError(403, 'dailyLimitExceeded')), true);
+    assert.equal(isYouTubeFallbackEligible(new TimeoutError('timed out')), true);
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    assert.equal(isYouTubeFallbackEligible(abortErr), false);
+
+    const notice = buildYouTubeFallbackNotice(exactRes, {
+      error: new YouTubeQuotaLimitError('quotaExceeded'),
+    });
+    assert.ok(notice.includes('quota') && notice.includes('cached search'));
+
+    // Channel analyzer cached target matching
+    assert.equal(
+      matchesCachedChannelTarget('@nasaspaceflight', {
+        input: 'NASASpaceflight',
+        channelId: 'UCSUu1lih2RifWkKtDOJdsBA',
+        title: 'NASASpaceflight',
+      }),
+      true,
+    );
+    assert.equal(
+      matchesCachedChannelTarget('https://youtube.com/channel/UCSUu1lih2RifWkKtDOJdsBA', {
+        input: '@nasa',
+        channelId: 'UCSUu1lih2RifWkKtDOJdsBA',
+        title: 'NASA',
+      }),
+      true,
+    );
+
+    await clearPersistedYouTubeQueryCache();
+    assert.deepEqual(await loadPersistedYouTubeQueryCache(now + 200), []);
+  } finally {
+    mem.restore();
+  }
+});
+
+void test('final audit — release v1.0.9 / versionCode 10 lockstep & fallback screen wiring', async () => {
+  const [pkgRaw, appConfig, checksYml, libraryScreen, ytSearch, radarScreen, channelScreen, storageMgr] =
+    await Promise.all([
+      readFile(new URL('../package.json', import.meta.url), 'utf8'),
+      readFile(new URL('../app.config.ts', import.meta.url), 'utf8'),
+      readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8'),
+      readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
+    ]);
+
+  const pkg: unknown = JSON.parse(pkgRaw);
+  assert.ok(pkg && typeof pkg === 'object' && 'version' in pkg && pkg.version === '1.0.9');
+  assert.ok(appConfig.includes("'1.0.9'") && appConfig.includes('versionCode: 10'));
+  assert.ok(
+    checksYml.includes("versionCode='10'") &&
+      checksYml.includes("versionName='1.0.9'") &&
+      checksYml.includes('1.0.9 (versionCode 10)'),
+  );
+  assert.ok(libraryScreen.includes("Constants.expoConfig?.version ?? '1.0.9'"));
+
+  // Quota/offline fallback wiring & cache cleanup
+  assert.ok(
+    ytSearch.includes('searchYouTubeFallback') &&
+      ytSearch.includes('fallbackNotice') &&
+      ytSearch.includes('recordAndPersistYouTubeQueryCache'),
+  );
+  assert.ok(
+    radarScreen.includes('searchYouTubeFallback') &&
+      radarScreen.includes('recordAndPersistYouTubeQueryCache'),
+  );
+  assert.ok(
+    channelScreen.includes('matchesCachedChannelTarget') &&
+      channelScreen.includes('fallbackNotice'),
+  );
+  assert.ok(
+    storageMgr.includes('prunePersistedYouTubeQueryCache') &&
+      libraryScreen.includes('clearPersistedYouTubeQueryCache'),
+  );
+});
+

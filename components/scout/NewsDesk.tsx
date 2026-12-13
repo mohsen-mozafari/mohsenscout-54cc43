@@ -1321,8 +1321,8 @@ const styles = StyleSheet.create({
     backgroundColor: ink.accent,
   },
   iconPill: {
-    width: 32,
-    height: 30,
+    width: 34,
+    height: 34,
     borderRadius: 999,
     backgroundColor: ink.panel,
     borderWidth: 1,
