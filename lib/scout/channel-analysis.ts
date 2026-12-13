@@ -130,17 +130,39 @@ export function createChannelFetchJson(
 
 const DAY_NAMES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
+function parseYouTubeChannelUrl(input: string): URL | null {
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+  // Require an exact YouTube hostname; a YouTube-looking path on another host is not a channel URL.
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : 'https://' + trimmed;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') ||
+      !['youtube.com', 'www.youtube.com', 'm.youtube.com'].includes(host)
+    ) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
 export function extractChannelId(input: string): string | null {
   const trimmed = input.trim();
   if (/^UC[\w-]{20,}$/i.test(trimmed)) return trimmed;
-  const match = trimmed.match(/youtube\.com\/channel\/(UC[\w-]{20,})/i);
+  const parsed = parseYouTubeChannelUrl(trimmed);
+  const match = parsed?.pathname.match(/^\/channel\/(UC[\w-]{20,})(?:\/[^/]+)?\/?$/i);
   return match?.[1] ?? null;
 }
 
 export function extractChannelHandle(input: string): string | null {
   const trimmed = input.trim();
   if (/^@[\w.-]+$/.test(trimmed)) return trimmed.slice(1);
-  const match = trimmed.match(/youtube\.com\/@([\w.-]+)/i);
+  const parsed = parseYouTubeChannelUrl(trimmed);
+  const match = parsed?.pathname.match(/^\/@([\w.-]+)(?:\/.*)?$/i);
   return match?.[1] ?? null;
 }
 
