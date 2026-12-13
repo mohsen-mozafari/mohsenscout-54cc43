@@ -1,4 +1,5 @@
 import { strict as assert } from 'node:assert';
+import { createRequire } from 'node:module';
 import { readFile } from 'node:fs/promises';
 import { quotaUsageToday } from '../lib/scout/research-utils';
 import { test } from 'node:test';
@@ -7,7 +8,7 @@ import { TimeoutError, feedText } from '../lib/scout/network';
 import { extractYouTubeVideoId } from '../lib/scout/youtube';
 import { isAllowedYouTubeAuthUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
-import { fetchChannelMeta } from '../lib/scout/vendor/tubescope/lib/youtube-api';
+import { fetchChannelMeta, fetchVideosByIds } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
 import { bestTimeHeatmap, topTags, velocityLeaders, winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
 import { consistencyCV, distributionBuckets, durationSplit, uploadsPerMonth, viewsSkew } from '../lib/scout/vendor/tubescope/lib/report-metrics';
@@ -569,4 +570,46 @@ void test('Expo dependency compatibility is a required CI and release gate', asy
       `${path} must not suppress Expo compatibility check failures`,
     );
   }
+});
+
+void test('Expo Metro receives the WebSocketServer export required by Expo SDK 58', () => {
+  const localRequire = createRequire(import.meta.url);
+  const ws = localRequire('ws') as { WebSocketServer?: unknown };
+  assert.equal(
+    typeof ws.WebSocketServer,
+    'function',
+    'Expo CLI Metro requires ws v8 WebSocketServer; a global ws v7 override breaks release bundling',
+  );
+});
+
+void test('Channel Analyzer passes fetched YouTube descriptions to the shared bilingual VideoCard', async () => {
+  const response = {
+    items: [{
+      id: 'video000001',
+      snippet: {
+        title: 'James Webb discovers a black hole',
+        description: 'NASA explains the new observations and the scientific context.',
+        publishedAt: '2026-12-01T05:00:00Z',
+        tags: ['NASA'],
+        categoryId: '28',
+        thumbnails: { high: { url: 'https://i.ytimg.com/vi/video000001/hqdefault.jpg' } },
+      },
+      statistics: { viewCount: '1000', likeCount: '50', commentCount: '4' },
+      contentDetails: { duration: 'PT7M', definition: 'hd', caption: 'true' },
+    }],
+  };
+  const rows = await fetchVideosByIds(async () => response, 'test-key', ['video000001']);
+  assert.equal(
+    rows[0]?.description,
+    'NASA explains the new observations and the scientific context.',
+    'the YouTube video description must survive channel collection for translation',
+  );
+
+  const analyzer = await readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8');
+  const videoCard = await readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8');
+  assert.match(analyzer, /import \{ VideoCard \} from ['"]@\/components\/scout\/VideoCard['"]/);
+  assert.match(analyzer, /description:\s*row\.description/);
+  assert.match(analyzer, /<VideoCard[\s\S]*?video=\{video\}/);
+  assert.match(videoCard, /title=\{bilingual \? ['"]EN \+ FA['"] : ['"]Bilingual['"]\}/);
+  assert.match(videoCard, /translateVideo\(video\)/);
 });
