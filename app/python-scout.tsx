@@ -145,6 +145,7 @@ export default function PythonScoutScreen() {
   );
   const [showFilters, setShowFilters] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [opening, setOpening] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [error, setError] = useState('');
@@ -219,14 +220,15 @@ export default function PythonScoutScreen() {
   );
 
   const handleCancel = useCallback(() => {
+    if (!loading || cancelling) return;
     scanTokenRef.current += 1;
+    setCancelling(true);
     abortRef.current?.abort();
-    abortRef.current = null;
-    setLoading(false);
-  }, []);
+  }, [cancelling, loading]);
 
   const handleRun = useCallback(
     async (overrideTopic?: string) => {
+      if (loading || cancelling) return;
       const target = (overrideTopic ?? topic).trim();
       if (!target) {
         setError('Enter a topic to scan with Python Scout.');
@@ -279,6 +281,7 @@ export default function PythonScoutScreen() {
       const token = scanTokenRef.current + 1;
       scanTokenRef.current = token;
       setLoading(true);
+      setCancelling(false);
       setError('');
 
       try {
@@ -327,13 +330,14 @@ export default function PythonScoutScreen() {
       } finally {
         releaseQuotaReservation('search', 1, quotaDay);
         releaseQuotaReservation('details', reservedGeneralUnits, quotaDay);
-        if (mountedRef.current && scanTokenRef.current === token) {
+        if (mountedRef.current && (scanTokenRef.current === token || abortRef.current === controller)) {
           setLoading(false);
+          setCancelling(false);
           if (abortRef.current === controller) abortRef.current = null;
         }
       }
     },
-    [isAndroid, length, maxResults, recordQuotaUsage, setLastPythonScout, since, sort, topic],
+    [cancelling, isAndroid, length, loading, maxResults, recordQuotaUsage, setLastPythonScout, since, sort, topic],
   );
 
   const handleOpenWorkbook = useCallback(async () => {
@@ -536,8 +540,10 @@ export default function PythonScoutScreen() {
 
         {loading ? (
           <PressableFeedback
+            isDisabled={cancelling}
             accessibilityRole="button"
-            accessibilityLabel="Cancel Python Scout scan"
+            accessibilityLabel={cancelling ? 'Cancelling Python Scout scan' : 'Cancel Python Scout scan'}
+            accessibilityState={{ disabled: cancelling, busy: cancelling }}
             onPress={handleCancel}
             style={[
               styles.scanBtn,
@@ -545,10 +551,15 @@ export default function PythonScoutScreen() {
                 backgroundColor: ink.dangerSoft,
                 borderWidth: 1,
                 borderColor: ink.dangerBorder,
+                opacity: cancelling ? 0.6 : 1,
               },
             ]}
           >
-            <X size={17} color={ink.danger} strokeWidth={2.2} />
+            {cancelling ? (
+              <ActivityIndicator size="small" color={ink.danger} />
+            ) : (
+              <X size={17} color={ink.danger} strokeWidth={2.2} />
+            )}
           </PressableFeedback>
         ) : (
           <PressableFeedback

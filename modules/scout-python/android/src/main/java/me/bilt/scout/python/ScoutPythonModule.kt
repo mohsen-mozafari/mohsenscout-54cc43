@@ -164,12 +164,15 @@ class ScoutPythonModule : Module() {
         return@AsyncFunction
       }
       task.cancelled.set(true)
-      task.future?.cancel(true)
-      // If the task had not started yet (queued), reject immediately.
-      // When already executing in Python, let run_for_android return cancelled_response() so
-      // partial API quota spent before cancellation is still reported back to JS.
-      if (!task.started && pendingPromises.remove(task.promise)) {
-        task.promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
+      // If the task has not started yet (queued), cancel the Future without interrupting
+      // the active worker and reject immediately. When already executing in Python, let
+      // run_for_android observe task.cancelled and return cancelled_response() so partial
+      // API quota spent before cancellation is still reported back to JS.
+      if (!task.started) {
+        task.future?.cancel(false)
+        if (pendingPromises.remove(task.promise)) {
+          task.promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
+        }
       }
       promise.resolve(true)
     }

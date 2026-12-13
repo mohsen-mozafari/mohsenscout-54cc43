@@ -570,12 +570,13 @@ function VideoPlayerSheet({
   }, [video]);
 
   useEffect(() => {
-    if (!loading) return undefined;
+    if (!loading || !stageMounted || playerError || signInPrompt) return undefined;
     const timer = setTimeout(() => {
       setLoading(false);
-    }, 3500);
+      setPlayerError(true);
+    }, 12000);
     return () => clearTimeout(timer);
-  }, [loading]);
+  }, [loading, playerError, signInPrompt, stageMounted]);
 
   const nextCmdKey = useCallback(() => {
     const now = Date.now();

@@ -6,7 +6,17 @@ import { SharedRequestPool } from './shared-request-pool';
 
 export const MAX_ARTICLE_HTML_BYTES = 2 * 1024 * 1024; // 2 MB cap
 const MEMORY_CACHE_LIMIT = 30;
+const MEMORY_CACHE_MAX_BYTES = 6 * 1024 * 1024; // 6 MiB total RAM budget for extracted articles
+const MEMORY_CACHE_MAX_ENTRY_BYTES = 1.5 * 1024 * 1024; // 1.5 MiB single-article RAM cap
 const LATEST_TOKEN_LIMIT = 500;
+
+function estimateArticleBytes(article: FullArticle): number {
+  let chars = article.title.length + article.url.length;
+  for (const p of article.paragraphs) {
+    chars += p.length;
+  }
+  return chars * 2 + 128;
+}
 
 export const cachedArticleSchema = z.object({
   title: z.string(),
@@ -101,6 +111,8 @@ export async function readBoundedResponseText(
  */
 export function createArticleReader(deps: ArticleReaderDeps) {
   const memoryCache = new Map<string, FullArticle>();
+  const memoryCacheEntryBytes = new Map<string, number>();
+  let memoryCacheBytes = 0;
   const persistedArticles = new WeakSet<FullArticle>();
   const requestPool = new SharedRequestPool<FullArticle>();
   const latestStoryToken = new Map<string, number>();
@@ -135,12 +147,28 @@ export function createArticleReader(deps: ArticleReaderDeps) {
     return nextRequestToken;
   }
 
+  function deleteFromMemory(storyId: string) {
+    const prevBytes = memoryCacheEntryBytes.get(storyId);
+    if (prevBytes !== undefined) {
+      memoryCacheBytes = Math.max(0, memoryCacheBytes - prevBytes);
+      memoryCacheEntryBytes.delete(storyId);
+    }
+    memoryCache.delete(storyId);
+  }
+
   function rememberInMemory(storyId: string, article: FullArticle) {
-    if (memoryCache.has(storyId)) memoryCache.delete(storyId);
+    deleteFromMemory(storyId);
+    const entryBytes = estimateArticleBytes(article);
+    if (entryBytes > MEMORY_CACHE_MAX_ENTRY_BYTES) {
+      return;
+    }
     memoryCache.set(storyId, article);
-    if (memoryCache.size > MEMORY_CACHE_LIMIT) {
+    memoryCacheEntryBytes.set(storyId, entryBytes);
+    memoryCacheBytes += entryBytes;
+    while (memoryCache.size > MEMORY_CACHE_LIMIT || memoryCacheBytes > MEMORY_CACHE_MAX_BYTES) {
       const oldest = memoryCache.keys().next().value;
-      if (oldest) memoryCache.delete(oldest);
+      if (!oldest) break;
+      deleteFromMemory(oldest);
     }
   }
 
@@ -343,6 +371,8 @@ export function createArticleReader(deps: ArticleReaderDeps) {
   function clearMemoryCache() {
     clearEpoch += 1;
     memoryCache.clear();
+    memoryCacheEntryBytes.clear();
+    memoryCacheBytes = 0;
   }
 
   return {

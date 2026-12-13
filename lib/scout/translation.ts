@@ -152,8 +152,14 @@ const storyTranslationPool = new SharedRequestPool<Translated>();
 const videoTranslationPool = new SharedRequestPool<TranslatedVideo>();
 const articleTranslationPool = new SharedRequestPool<TranslatedArticle>();
 const MAX_QUEUED_TRANSLATIONS = 24;
-let pendingQueueCount = 0;
-let operationQueue = Promise.resolve();
+
+type QueuedTranslationEntry = {
+  run: () => Promise<void>;
+  cancel: () => void;
+};
+
+const pendingQueue: QueuedTranslationEntry[] = [];
+let queueRunning = false;
 
 function makeAbortError(): Error {
   const err = new Error('Translation cancelled.');
@@ -161,70 +167,81 @@ function makeAbortError(): Error {
   return err;
 }
 
+function drainTranslationQueue(): void {
+  if (queueRunning) return;
+  const entry = pendingQueue.shift();
+  if (!entry) return;
+  queueRunning = true;
+  void entry.run().finally(() => {
+    queueRunning = false;
+    drainTranslationQueue();
+  });
+}
+
 function queueOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) {
     return Promise.reject(makeAbortError());
   }
-  if (pendingQueueCount >= MAX_QUEUED_TRANSLATIONS) {
+  if (pendingQueue.length + (queueRunning ? 1 : 0) >= MAX_QUEUED_TRANSLATIONS) {
     return Promise.reject(new Error('Translation queue is busy. Please wait a moment and try again.'));
   }
-  pendingQueueCount += 1;
-  let released = false;
-  const releaseSlot = () => {
-    if (released) return;
-    released = true;
-    pendingQueueCount = Math.max(0, pendingQueueCount - 1);
-  };
 
   return new Promise<T>((resolve, reject) => {
     let settled = false;
     let started = false;
-    const onAbort = () => {
-      if (!settled) {
-        settled = true;
-        if (!started) {
-          releaseSlot();
-        }
-        reject(makeAbortError());
-      }
+
+    const cleanup = () => {
+      signal?.removeEventListener('abort', onAbort);
     };
-    signal?.addEventListener('abort', onAbort, { once: true });
 
-    const next = operationQueue.then(() => {
-      if (signal?.aborted || settled) {
-        throw makeAbortError();
+    const entry: QueuedTranslationEntry = {
+      run: async () => {
+        if (settled || signal?.aborted) {
+          cleanup();
+          if (!settled) {
+            settled = true;
+            reject(makeAbortError());
+          }
+          return;
+        }
+        started = true;
+        try {
+          const value = await operation();
+          cleanup();
+          if (!settled) {
+            settled = true;
+            resolve(value);
+          }
+        } catch (err) {
+          cleanup();
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        }
+      },
+      cancel: () => {
+        cleanup();
+        if (!settled) {
+          settled = true;
+          reject(makeAbortError());
+        }
+      },
+    };
+
+    const onAbort = () => {
+      if (!started) {
+        const idx = pendingQueue.indexOf(entry);
+        if (idx >= 0) {
+          pendingQueue.splice(idx, 1);
+        }
       }
-      started = true;
-      return operation();
-    });
+      entry.cancel();
+    };
 
-    operationQueue = next.then(
-      () => {
-        releaseSlot();
-      },
-      () => {
-        releaseSlot();
-      },
-    );
-
-    next.then(
-      (value) => {
-        signal?.removeEventListener('abort', onAbort);
-        releaseSlot();
-        if (!settled) {
-          settled = true;
-          resolve(value);
-        }
-      },
-      (err) => {
-        signal?.removeEventListener('abort', onAbort);
-        releaseSlot();
-        if (!settled) {
-          settled = true;
-          reject(err);
-        }
-      },
-    );
+    signal?.addEventListener('abort', onAbort, { once: true });
+    pendingQueue.push(entry);
+    drainTranslationQueue();
   });
 }
 

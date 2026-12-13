@@ -137,13 +137,13 @@ class AndroidEntryPointTests(unittest.TestCase):
         search.assert_not_called()
 
     def test_android_scan_returns_quota_on_unexpected_exception(self) -> None:
-        def fake_search_ids(_topic, _key, _quota, **_kwargs):
-            _quota.searches += 1
+        def fake_search_ids(_topic, _max_results, _since, _length, _api_key, quota, **_kwargs):
+            quota.searches += 1
             return ["vid-err-1"]
 
         with (
             patch.object(scout, "search_ids", side_effect=fake_search_ids),
-            patch.object(scout, "hydrate_videos", side_effect=RuntimeError("unexpected parser crash")),
+            patch.object(scout, "fetch_videos", side_effect=RuntimeError("unexpected parser crash")),
         ):
             result = json.loads(
                 scout.run_for_android(
