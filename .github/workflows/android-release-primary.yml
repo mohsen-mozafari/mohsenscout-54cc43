@@ -4,7 +4,6 @@ on:
   push:
     branches:
       - main
-      - fix/channel-analyzer-translation-ws-compat
   workflow_dispatch:
 
 permissions:
