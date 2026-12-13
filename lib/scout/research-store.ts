@@ -1073,8 +1073,12 @@ export function releaseQuotaReservation(
 }
 
 export async function flushResearchStoreNow(): Promise<boolean> {
-  if (!useResearch.getState().ready && loadJob) {
-    await loadJob.catch(() => undefined);
+  if (!useResearch.getState().ready) {
+    if (dirtySections.size > 0 || preReadyMutationJournal.length > 0) {
+      await useResearch.getState().load().catch(() => undefined);
+    } else if (loadJob) {
+      await loadJob.catch(() => undefined);
+    }
   }
   return flushDirtySections(() => useResearch.getState());
 }

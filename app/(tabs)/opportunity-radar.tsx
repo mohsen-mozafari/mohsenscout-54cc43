@@ -54,6 +54,7 @@ import {
   tryReserveQuota,
   useResearch,
 } from '@/lib/scout/research-store';
+import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 import type { ScoreBand, TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
 import {
@@ -787,7 +788,13 @@ export default function OpportunityRadarScreen() {
 
           <View style={styles.controlGroup}>
             <Text style={styles.controlLabel}>Momentum band</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+              onScrollBeginDrag={() => suppressTabSwipe(650)}
+              onScrollEndDrag={() => suppressTabSwipe(400)}
+            >
               {(
                 [
                   { id: 'all', label: 'All', count: analysis.analyzedVideos },
@@ -849,7 +856,13 @@ export default function OpportunityRadarScreen() {
 
           <View style={styles.controlGroup}>
             <Text style={styles.controlLabel}>Sort results</Text>
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+              onScrollBeginDrag={() => suppressTabSwipe(650)}
+              onScrollEndDrag={() => suppressTabSwipe(400)}
+            >
               {SORT_OPTIONS.map((opt) => {
                 const active = sortMode === opt.id;
                 return (

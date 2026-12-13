@@ -13,6 +13,7 @@ import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-na
 import { ink } from '@/lib/scout/theme';
 import { httpUrl, isPublicHttpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
+import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { sources } from '@/lib/scout/sources';
 import { URL } from '@/lib/scout/urls';
 
@@ -227,6 +228,8 @@ export function Choices<T extends string | number>({
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={ui.horizontalRow}
+          onScrollBeginDrag={() => suppressTabSwipe(650)}
+          onScrollEndDrag={() => suppressTabSwipe(400)}
         >
           {chips}
         </ScrollView>

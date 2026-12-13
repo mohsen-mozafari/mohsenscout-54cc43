@@ -173,6 +173,7 @@ export default function RootLayout() {
         if (research.ready && (research.failedSections.length > 0 || Boolean(research.storageError))) {
           void research.retryPersist().catch(() => undefined);
         }
+        void runStorageMaintenance().catch(() => undefined);
       }
     });
     return () => {

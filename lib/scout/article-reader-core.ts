@@ -288,9 +288,11 @@ export function createArticleReader(deps: ArticleReaderDeps) {
       }
     }
 
+    const fetchClearEpoch = clearEpoch;
     const article = await requestPool.acquire(
       story.id,
       async (upstreamSignal) => {
+        const runClearEpoch = clearEpoch;
         const token = allocateStoryToken(story.id);
         const safeUrl = httpUrl(story.url);
         if (!safeUrl || !isPublicHttpUrl(safeUrl)) {
@@ -316,9 +318,9 @@ export function createArticleReader(deps: ArticleReaderDeps) {
           url: safeUrl,
         };
 
-        // Guard against any stale request (including ABA-reordered completions) overwriting
-        // memory cache or persistent cache.
-        if (latestStoryToken.get(story.id) === token) {
+        // Guard against any stale request (including ABA-reordered completions or an intervening
+        // cache clear) overwriting memory cache or persistent cache.
+        if (latestStoryToken.get(story.id) === token && clearEpoch === runClearEpoch) {
           bumpStoryWriteEpoch(story.id);
           const writePromise = deps.writeCachedArticle({
             storyId: story.id,
@@ -330,7 +332,9 @@ export function createArticleReader(deps: ArticleReaderDeps) {
           if (requirePersist) {
             await writePromise;
             persistedArticles.add(extractedArticle);
-            rememberInMemory(story.id, extractedArticle);
+            if (clearEpoch === runClearEpoch) {
+              rememberInMemory(story.id, extractedArticle);
+            }
           } else {
             rememberInMemory(story.id, extractedArticle);
             await writePromise
@@ -348,8 +352,8 @@ export function createArticleReader(deps: ArticleReaderDeps) {
     );
 
     // If a requirePersist caller joined an in-flight non-persisting request whose write failed,
-    // guarantee durable persistence before resolving.
-    if (requirePersist && !persistedArticles.has(article)) {
+    // guarantee durable persistence before resolving (unless the user cleared the cache meanwhile).
+    if (requirePersist && !persistedArticles.has(article) && clearEpoch === fetchClearEpoch) {
       if (signal?.aborted) throw makeArticleAbortError();
       await deps.writeCachedArticle({
         storyId: story.id,
@@ -359,7 +363,9 @@ export function createArticleReader(deps: ArticleReaderDeps) {
         fetchedAt: article.fetchedAt,
       });
       persistedArticles.add(article);
-      rememberInMemory(story.id, article);
+      if (clearEpoch === fetchClearEpoch) {
+        rememberInMemory(story.id, article);
+      }
     }
 
     return article;

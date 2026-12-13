@@ -33,6 +33,7 @@ import {
   validateLoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
+import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
 import { translateVideo, type TranslatedVideo } from '@/lib/scout/translation';
 import type { Video } from '@/lib/scout/youtube';
@@ -439,6 +440,8 @@ function VideoCardInner({
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.actions}
+          onScrollBeginDrag={() => suppressTabSwipe(650)}
+          onScrollEndDrag={() => suppressTabSwipe(400)}
         >
           <Action
             title={bilingual ? 'EN + FA' : 'Bilingual'}

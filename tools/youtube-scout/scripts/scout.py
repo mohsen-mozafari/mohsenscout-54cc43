@@ -294,9 +294,9 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
         attempt += 1
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
+                if on_response:
+                    on_response()
                 raw = resp.read()
-            if on_response:
-                on_response()
             payload = json.loads(raw.decode("utf-8"))
             if not isinstance(payload, dict):
                 raise ScoutError("YouTube returned an unexpected response format.", EXIT_API)

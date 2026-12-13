@@ -366,7 +366,7 @@ async function executeStorageMaintenance(options?: {
       }
     }
   } catch {
-    // Legacy sweep is best-effort
+    legacySweepFailed = true;
   }
 
   await runBgStep(() =>

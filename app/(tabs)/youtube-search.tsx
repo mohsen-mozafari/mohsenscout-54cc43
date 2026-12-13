@@ -760,10 +760,12 @@ export default function YouTubeSearchScreen() {
           ListEmptyComponent={
             !searching ? (
               searchedOnce ? (
-                <View style={styles.emptyBox}>
-                  <Search size={24} color={ink.quiet} strokeWidth={1.6} />
-                  <Text style={styles.emptyText}>No videos matched that search.</Text>
-                </View>
+                error ? undefined : (
+                  <View style={styles.emptyBox}>
+                    <Search size={24} color={ink.quiet} strokeWidth={1.6} />
+                    <Text style={styles.emptyText}>No videos matched that search.</Text>
+                  </View>
+                )
               ) : (
                 <View style={styles.discoveryWrap}>
                   {savedVideos.length > 0 ? (
