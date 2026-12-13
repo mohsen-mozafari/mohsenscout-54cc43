@@ -684,7 +684,7 @@ const styles = StyleSheet.create({
   trendingOverlay: {
     position: 'absolute',
     top: 8,
-    left: 8,
+    start: 8,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,

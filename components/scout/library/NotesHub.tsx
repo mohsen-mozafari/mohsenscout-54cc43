@@ -376,13 +376,13 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
                         </Text>
                         <PressableFeedback
                           accessibilityRole="button"
-                          accessibilityLabel="Remove quote"
+                          accessibilityLabel={`Remove quote from ${item.title}`}
                           onPress={() => {
                             toggleStoryQuote(item.itemId, quote);
                           }}
                           style={styles.iconMini}
                         >
-                          <Trash2 size={12} color={ink.quiet} strokeWidth={1.9} />
+                          <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
                         </PressableFeedback>
                       </View>
                     ))}
@@ -403,13 +403,13 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
                         </Text>
                         <PressableFeedback
                           accessibilityRole="button"
-                          accessibilityLabel="Delete timestamp note"
+                          accessibilityLabel={`Delete timestamp note at ${formatTimestamp(ts.seconds)}`}
                           onPress={() => {
                             removeTimestampNote(item.itemId, ts.id);
                           }}
                           style={styles.iconMini}
                         >
-                          <Trash2 size={12} color={ink.quiet} strokeWidth={1.9} />
+                          <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
                         </PressableFeedback>
                       </View>
                     ))}
@@ -468,11 +468,11 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
                   {noteText ? (
                     <PressableFeedback
                       accessibilityRole="button"
-                      accessibilityLabel="Delete note"
+                      accessibilityLabel={`Delete note for ${item.title}`}
                       onPress={() => handleClearNote(item)}
                       style={styles.smallBtn}
                     >
-                      <Trash2 size={12.5} color={ink.danger} strokeWidth={1.9} />
+                      <Trash2 size={14} color={ink.danger} strokeWidth={1.9} />
                     </PressableFeedback>
                   ) : null}
                 </View>
@@ -632,7 +632,12 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   iconMini: {
-    padding: 4,
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginVertical: -10,
+    marginEnd: -10,
   },
   editBox: {
     gap: 8,

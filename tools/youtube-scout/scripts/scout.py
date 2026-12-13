@@ -565,6 +565,10 @@ def cache_read(video_id: str, cache_dir: Path | None) -> dict | None:
     if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)):
         return None
     if time.time() - float(saved_at) > CACHE_TTL_S:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            pass
         return None
     return data
 

@@ -126,7 +126,12 @@ export async function fetchVideosByIds(
         caption: item.contentDetails?.caption === 'true',
         tags: item.snippet?.tags ?? [],
         categoryId: item.snippet?.categoryId ?? '',
-        thumbnail: item.snippet?.thumbnails?.maxres?.url ?? item.snippet?.thumbnails?.high?.url ?? item.snippet?.thumbnails?.medium?.url ?? '',
+        thumbnail:
+          item.snippet?.thumbnails?.maxres?.url ??
+          item.snippet?.thumbnails?.high?.url ??
+          item.snippet?.thumbnails?.medium?.url ??
+          item.snippet?.thumbnails?.default?.url ??
+          '',
       });
     }
     onBatch?.(out.length);

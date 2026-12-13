@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import {
   BarChart3,
+  ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
   KeyRound,
@@ -15,6 +16,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
+  I18nManager,
   Platform,
   ScrollView,
   StyleSheet,
@@ -403,6 +405,7 @@ export default function OpportunityRadarScreen() {
 
   const keyReady = configured && connectionStatus !== 'Invalid';
   const hasResults = searched && videos.length > 0;
+  const EngineChevron = I18nManager.isRTL ? ChevronLeft : ChevronRight;
 
   const header = (
     <View style={styles.header}>
@@ -463,20 +466,43 @@ export default function OpportunityRadarScreen() {
           {activeFilterCount > 0 && <View style={styles.filterDot} />}
         </PressableFeedback>
 
-        <PressableFeedback
-          isDisabled={!query.trim() || loading}
-          accessibilityRole="button"
-          accessibilityLabel="Scan topic"
-          accessibilityState={{ disabled: !query.trim() || loading, busy: loading }}
-          onPress={() => void runSearch()}
-          style={[styles.scanBtn, (!query.trim() || loading) && styles.scanBtnDisabled]}
-        >
-          {loading ? (
-            <ActivityIndicator size="small" color={ink.black} />
-          ) : (
-            <Search size={17} color={ink.black} strokeWidth={2.2} />
-          )}
-        </PressableFeedback>
+        {loading ? (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Cancel topic scan"
+            onPress={() => {
+              controllerRef.current?.abort();
+              controllerRef.current = null;
+              setLoading(false);
+              void Haptics.selectionAsync();
+            }}
+            style={[
+              styles.scanBtn,
+              {
+                backgroundColor: ink.dangerSoft,
+                borderWidth: 1,
+                borderColor: ink.dangerBorder,
+              },
+            ]}
+          >
+            <X size={17} color={ink.danger} strokeWidth={2.2} />
+          </PressableFeedback>
+        ) : (
+          <PressableFeedback
+            isDisabled={!query.trim() || loading}
+            accessibilityRole="button"
+            accessibilityLabel="Scan topic"
+            accessibilityState={{ disabled: !query.trim() || loading, busy: loading }}
+            onPress={() => void runSearch()}
+            style={[styles.scanBtn, (!query.trim() || loading) && styles.scanBtnDisabled]}
+          >
+            {loading ? (
+              <ActivityIndicator size="small" color={ink.black} />
+            ) : (
+              <Search size={17} color={ink.black} strokeWidth={2.2} />
+            )}
+          </PressableFeedback>
+        )}
       </View>
 
       {/* Slim animated progress line */}
@@ -671,13 +697,13 @@ export default function OpportunityRadarScreen() {
         >
           <View style={styles.engineTop}>
             <BarChart3 size={15} color={ink.accent} strokeWidth={1.9} />
-            <ChevronRight size={14} color={ink.accent} strokeWidth={2} />
+            <EngineChevron size={14} color={ink.accent} strokeWidth={2} />
           </View>
           <Text numberOfLines={1} style={styles.engineTitle}>
             Channel Analyzer
           </Text>
           <Text numberOfLines={1} style={styles.engineMeta}>
-            TubeScope metrics
+            Up to 200 uploads
           </Text>
         </PressableFeedback>
 
@@ -690,13 +716,13 @@ export default function OpportunityRadarScreen() {
           >
             <View style={styles.engineTop}>
               <FileSpreadsheet size={15} color={ink.live} strokeWidth={1.9} />
-              <ChevronRight size={14} color={ink.live} strokeWidth={2} />
+              <EngineChevron size={14} color={ink.live} strokeWidth={2} />
             </View>
             <Text numberOfLines={1} style={[styles.engineTitle, styles.engineTitlePython]}>
               Python Scout
             </Text>
             <Text numberOfLines={1} style={styles.engineMeta}>
-              Excel research report
+              Excel .xlsx report
             </Text>
           </PressableFeedback>
         )}

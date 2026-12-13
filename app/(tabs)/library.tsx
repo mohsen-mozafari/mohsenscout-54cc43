@@ -25,6 +25,7 @@ import { setLocal } from '@biltme/notifications-expo';
 import { Input, Label, PressableFeedback, Skeleton, Switch, TextField } from 'heroui-native';
 import {
   FlatList,
+  I18nManager,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -179,6 +180,7 @@ export default function Library() {
   } | null>(null);
 
   const [newProjectTitle, setNewProjectTitle] = useState('');
+  const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
   const [packingProjectId, setPackingProjectId] = useState('');
   const [packProgress, setPackProgress] = useState('');
@@ -954,17 +956,51 @@ export default function Library() {
                                   <Share2 size={14} color={ink.accent} strokeWidth={1.85} />
                                 </PressableFeedback>
                               )}
-                              <PressableFeedback
-                                accessibilityRole="button"
-                                accessibilityLabel={`Delete ${project.name}`}
-                                onPress={() => {
-                                  if (projectFilter === project.id) setProjectFilter('');
-                                  deleteProject(project.id);
-                                }}
-                                style={styles.iconBtn}
-                              >
-                                <Trash2 size={14} color={ink.danger} strokeWidth={1.85} />
-                              </PressableFeedback>
+                              {confirmDeleteProjectId === project.id ? (
+                                <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                                  <PressableFeedback
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Confirm delete ${project.name}`}
+                                    onPress={() => {
+                                      if (projectFilter === project.id) setProjectFilter('');
+                                      setConfirmDeleteProjectId('');
+                                      deleteProject(project.id);
+                                    }}
+                                    style={[
+                                      styles.iconBtn,
+                                      {
+                                        paddingHorizontal: 10,
+                                        width: 'auto',
+                                        backgroundColor: ink.dangerSoft,
+                                        borderColor: ink.dangerBorder,
+                                      },
+                                    ]}
+                                  >
+                                    <Text style={{ color: ink.danger, fontSize: 11.5, fontWeight: '700' }}>
+                                      Delete
+                                    </Text>
+                                  </PressableFeedback>
+                                  <PressableFeedback
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Cancel delete ${project.name}`}
+                                    onPress={() => setConfirmDeleteProjectId('')}
+                                    style={[styles.iconBtn, { paddingHorizontal: 8, width: 'auto' }]}
+                                  >
+                                    <Text style={{ color: ink.secondary, fontSize: 11.5, fontWeight: '600' }}>
+                                      Cancel
+                                    </Text>
+                                  </PressableFeedback>
+                                </View>
+                              ) : (
+                                <PressableFeedback
+                                  accessibilityRole="button"
+                                  accessibilityLabel={`Delete ${project.name}`}
+                                  onPress={() => setConfirmDeleteProjectId(project.id)}
+                                  style={styles.iconBtn}
+                                >
+                                  <Trash2 size={14} color={ink.danger} strokeWidth={1.85} />
+                                </PressableFeedback>
+                              )}
                             </View>
                           </View>
                         );
@@ -1026,13 +1062,16 @@ export default function Library() {
                       {glossary.map((entry) => (
                         <View key={entry.id} style={styles.glossaryRow}>
                           <Text style={styles.glossarySource}>{entry.source}</Text>
-                          <Text style={styles.glossaryArrow}>→</Text>
+                          <Text style={styles.glossaryArrow}>
+                            {I18nManager.isRTL ? '←' : '→'}
+                          </Text>
                           <Text style={styles.glossaryTarget}>{entry.target}</Text>
                           <PressableFeedback
                             accessibilityRole="button"
                             accessibilityLabel={`Remove ${entry.source}`}
                             onPress={() => removeGlossaryEntry(entry.id)}
-                            hitSlop={8}
+                            hitSlop={12}
+                            style={{ minWidth: 36, minHeight: 36, alignItems: 'center', justifyContent: 'center' }}
                           >
                             <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
                           </PressableFeedback>

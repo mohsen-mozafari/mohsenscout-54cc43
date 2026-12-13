@@ -253,8 +253,6 @@ async function executeStorageMaintenance(options?: {
     return { removedKeys: 0, freedBytes: 0 };
   }
 
-  const { storyIds, videoIds } = getProtectedIds();
-
   // Prune stale lastSearch session older than 14 days
   const research = useResearch.getState();
   if (research.lastSearch && Date.now() - research.lastSearch.savedAt > 14 * 24 * 60 * 60 * 1000) {
@@ -263,31 +261,36 @@ async function executeStorageMaintenance(options?: {
 
   // 1. Prune SQLite caches in discrete background-priority steps so critical user writes
   //    (bookmarks, notes, settings) can preempt between phases without waiting for a full sweep.
-  const articlesPruned = await runBgStep(() =>
-    pruneCachedArticles(storyIds, {
+  //    Re-read protected IDs right before each phase so items saved while yielding are never pruned.
+  const articlesPruned = await runBgStep(() => {
+    const { storyIds } = getProtectedIds();
+    return pruneCachedArticles(storyIds, {
       maxUnprotected: MAX_UNPROTECTED_ARTICLES,
       maxAgeMs: MAX_ARTICLE_AGE_MS,
       aggressive,
-    }),
-  );
-  const storyFaPruned = await runBgStep(() =>
-    pruneCachedTranslations('story', storyIds, {
+    });
+  });
+  const storyFaPruned = await runBgStep(() => {
+    const { storyIds } = getProtectedIds();
+    return pruneCachedTranslations('story', storyIds, {
       maxUnprotected: MAX_UNPROTECTED_STORY_FA,
       aggressive,
-    }),
-  );
-  const videoFaPruned = await runBgStep(() =>
-    pruneCachedTranslations('video', videoIds, {
+    });
+  });
+  const videoFaPruned = await runBgStep(() => {
+    const { videoIds } = getProtectedIds();
+    return pruneCachedTranslations('video', videoIds, {
       maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
       aggressive,
-    }),
-  );
-  const articleFaPruned = await runBgStep(() =>
-    pruneCachedTranslations('article', storyIds, {
+    });
+  });
+  const articleFaPruned = await runBgStep(() => {
+    const { storyIds } = getProtectedIds();
+    return pruneCachedTranslations('article', storyIds, {
       maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
       aggressive,
-    }),
-  );
+    });
+  });
   await runBgStep(() => pruneMigrationQuarantine()).catch(() => undefined);
 
   let removedKeys =
@@ -303,6 +306,7 @@ async function executeStorageMaintenance(options?: {
 
   // 2. Sweep any leftover legacy AsyncStorage article/translation cache keys from v1
   try {
+    const { storyIds, videoIds } = getProtectedIds();
     const allKeys = await AsyncStorage.getAllKeys();
     const legacyToRemove: string[] = [];
     for (const k of allKeys) {

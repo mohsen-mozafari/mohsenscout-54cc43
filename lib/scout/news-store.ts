@@ -72,10 +72,11 @@ function getSourceWriteRevision(desk: Desk, sourceName: string): number {
 }
 
 const MAX_SOURCE_WRITE_REVISIONS = 250;
+let nextSourceWriteRevision = 0;
 
 function bumpSourceWriteRevision(desk: Desk, sourceName: string): number {
   const key = retryKey(desk, sourceName);
-  const next = (sourceWriteRevisions.get(key) ?? 0) + 1;
+  const next = ++nextSourceWriteRevision;
   sourceWriteRevisions.delete(key);
   sourceWriteRevisions.set(key, next);
   if (sourceWriteRevisions.size > MAX_SOURCE_WRITE_REVISIONS) {
@@ -653,6 +654,20 @@ export const useNews = create<NewsStore>((set, get) => ({
     const generation = cacheGeneration;
     await get().hydrate(desk);
     if (generation !== cacheGeneration) return;
+
+    // Never run a refresh over an unhydrated desk after a storage read error —
+    // starting from empty in-memory snapshots would overwrite a still-valid persisted cache.
+    const hydratedState = get()[desk];
+    if (!hydratedState.hydrated && hydratedState.storageError) {
+      set((s) => ({
+        [desk]: {
+          ...s[desk],
+          pending: false,
+          progress: 0,
+        },
+      }));
+      return;
+    }
 
     // Wait for Research source configuration before starting any feed refresh.
     if (!useResearch.getState().ready || useResearch.getState().storageError) {

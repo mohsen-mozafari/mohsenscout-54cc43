@@ -291,8 +291,10 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
 const styles = StyleSheet.create({
   engineRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 12,
@@ -309,6 +311,7 @@ const styles = StyleSheet.create({
     color: ink.accent,
     fontSize: 12.5,
     fontWeight: '700',
+    flexShrink: 1,
   },
   perfCard: {
     paddingHorizontal: 12,
@@ -327,9 +330,10 @@ const styles = StyleSheet.create({
   },
   metricRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
+    gap: 6,
   },
   metricLabel: {
     color: ink.quiet,
@@ -341,6 +345,7 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   statusMsg: {
     color: ink.live,

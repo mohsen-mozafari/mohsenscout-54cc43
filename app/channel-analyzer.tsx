@@ -1,446 +1,1380 @@
-import { ArrowLeft, ArrowRight, BarChart3, ScanSearch } from 'lucide-react-native';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, I18nManager, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
-import { PressableFeedback } from 'heroui-native';
+import { useFocusEffect, useRouter } from 'expo-router';
+import {
+  ArrowLeft,
+  ArrowRight,
+  BarChart3,
+  ChevronDown,
+  ChevronUp,
+  Clock,
+  Film,
+  Flame,
+  Hash,
+  KeyRound,
+  Search,
+  Sparkles,
+  TrendingUp,
+  Users,
+  X,
+} from 'lucide-react-native';
+import * as Haptics from 'expo-haptics';
+import { Input, PressableFeedback } from 'heroui-native';
+import {
+  ActivityIndicator,
+  FlatList,
+  I18nManager,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
+import { ErrorText } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
-import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { goBackOrReplace } from '@/lib/navigation';
-import { getKey, useConnection } from '@/lib/scout/connection';
-import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday, useResearch } from '@/lib/scout/research-store';
 import {
   createChannelFetchJson,
   loadChannelAnalysis,
   type ChannelAnalysis,
   type RankedChannelVideo,
 } from '@/lib/scout/channel-analysis';
-import { TimeoutError } from '@/lib/scout/network';
-import type { Video } from '@/lib/scout/youtube';
+import { getKey, useConnection } from '@/lib/scout/connection';
+import { useResearch } from '@/lib/scout/research-store';
+import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday } from '@/lib/scout/research-utils';
 import { ink } from '@/lib/scout/theme';
+import type { Video } from '@/lib/scout/youtube';
+
+const QUICK_CHANNELS = ['@NASA', '@SpaceX', '@Kurzgesagt', '@pbsspacetime', '@esa'] as const;
 
 function compactCount(value: number): string {
   if (!Number.isFinite(value)) return '—';
-  if (value >= 1_000_000_000) return (value / 1_000_000_000).toFixed(1) + 'B';
-  if (value >= 1_000_000) return (value / 1_000_000).toFixed(1) + 'M';
-  if (value >= 1_000) return (value / 1_000).toFixed(1) + 'K';
-  return Math.round(value).toString();
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(Math.round(value));
 }
 
-function formatDuration(seconds: number): string {
-  const safe = Math.max(0, Math.floor(seconds));
-  const hours = Math.floor(safe / 3600);
-  const minutes = Math.floor((safe % 3600) / 60);
-  const remainder = safe % 60;
-  return hours > 0
-    ? hours + ':' + String(minutes).padStart(2, '0') + ':' + String(remainder).padStart(2, '0')
-    : minutes + ':' + String(remainder).padStart(2, '0');
-}
-
-function toScoutVideo(row: RankedChannelVideo['row'], channelName: string): Video {
-  const stats: Video['stats'] = [];
+function channelVideoToCardVideo(candidate: RankedChannelVideo, channelTitle: string): Video {
+  const { row } = candidate;
+  const stats: Array<{ label: string; count: string }> = [];
   if (row.viewsAvailable !== false) stats.push({ label: 'views', count: String(row.viewCount) });
   if (row.likesAvailable !== false) stats.push({ label: 'likes', count: String(row.likeCount) });
-  if (row.commentsAvailable !== false) stats.push({ label: 'comments', count: String(row.commentCount) });
+  if (row.commentsAvailable !== false) {
+    stats.push({ label: 'comments', count: String(row.commentCount) });
+  }
   return {
     id: row.videoId,
     title: row.title,
     description: row.description ?? '',
-    channel: channelName,
+    channel: channelTitle,
     date: row.publishedAt,
     image: row.thumbnail || undefined,
-    duration: formatDuration(row.durationSeconds),
-    isHd: row.definition === 'hd',
-    hasCaptions: row.caption,
     stats,
   };
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof TimeoutError) {
-    return 'YouTube took too long to respond. Check your connection and try again.';
+function bandLabel(band: RankedChannelVideo['band']): string {
+  if (band === 'fire') return 'Breakout';
+  if (band === 'hot') return 'Momentum';
+  if (band === 'warm') return 'Baseline';
+  return 'Unscored';
+}
+
+function bandTone(band: RankedChannelVideo['band']) {
+  if (band === 'fire') return { color: ink.live, bg: ink.liveSoft, border: ink.liveBorder };
+  if (band === 'hot') return { color: ink.amber, bg: ink.amberSoft, border: ink.amberBorder };
+  if (band === 'warm') return { color: ink.accent, bg: ink.accentSoft, border: ink.accentBorder };
+  return { color: ink.quiet, bg: ink.raised, border: ink.line };
+}
+
+function formatDurationSeconds(seconds: number): string {
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  if (mins >= 60) {
+    const hrs = Math.floor(mins / 60);
+    return `${hrs}h ${mins % 60}m`;
   }
-  const message = error instanceof Error ? error.message : String(error);
-  if (/quotaExceeded|quota.*exhaust|dailyLimit/i.test(message)) {
-    return 'YouTube API quota is exhausted. Try again after it resets.';
-  }
-  if (/API key|keyInvalid|forbidden|permission_denied|HTTP 401/i.test(message)) {
-    return 'YouTube rejected this API key or its restrictions. Check the key in YouTube Search settings.';
-  }
-  if (/not found/i.test(message)) {
-    return 'The channel was not found or does not expose public channel data.';
-  }
-  return message || 'Channel analysis failed. Check your connection and try again.';
+  return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
 
 export default function ChannelAnalyzerScreen() {
-  const initializeConnection = useConnection((state) => state.initialize);
-  const markConnection = useConnection((state) => state.mark);
-  const savedVideos = useResearch((state) => state.savedVideos);
-  const toggleSavedVideo = useResearch((state) => state.toggleSavedVideo);
-  const recordQuotaUsage = useResearch((state) => state.recordQuotaUsage);
-  const quota = useResearch((state) => state.quota);
-  const [input, setInput] = useState('');
+  const router = useRouter();
+  const [channelInput, setChannelInput] = useState('');
   const [analysis, setAnalysis] = useState<ChannelAnalysis | null>(null);
   const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState({ fetched: 0, total: 0 });
+  const [progress, setProgress] = useState<{ fetched: number; total: number } | null>(null);
   const [error, setError] = useState('');
-  const [playing, setPlaying] = useState<Video | null>(null);
+  const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
+  const [apiKeyReady, setApiKeyReady] = useState<boolean | null>(null);
+  const [showMetricGuide, setShowMetricGuide] = useState(false);
+
+  const savedVideos = useResearch((s) => s.savedVideos);
+  const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
+  const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
+
+  const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
-  const sequenceRef = useRef(0);
-  const controllerRef = useRef<AbortController | null>(null);
+  const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
+
+  const checkApiKey = useCallback(async () => {
+    const key = await getKey();
+    if (mountedRef.current) setApiKeyReady(Boolean(key));
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    void initializeConnection();
+    void checkApiKey();
     return () => {
       mountedRef.current = false;
-      sequenceRef.current += 1;
-      controllerRef.current?.abort();
-      controllerRef.current = null;
+      abortRef.current?.abort();
     };
-  }, [initializeConnection]);
+  }, [checkApiKey]);
 
-  const candidateVideos = useMemo(
-    () => (analysis?.candidates ?? []).slice(0, 20).map((item) => toScoutVideo(item.row, analysis?.dataset.channel.title ?? '')),
-    [analysis],
+  useFocusEffect(
+    useCallback(() => {
+      void checkApiKey();
+    }, [checkApiKey]),
   );
-  const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
-  const runAnalysis = useCallback(async () => {
-    const cleanInput = input.trim();
-    if (!cleanInput || loading) return;
-    const quotaToday = quotaUsageToday(quota).generalUnits;
-    if (quotaToday >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-      setError('The daily YouTube API quota has been reached. Try again after it resets.');
-      return;
-    }
-    controllerRef.current?.abort();
-    const controller = new AbortController();
-    controllerRef.current = controller;
-    const requestId = ++sequenceRef.current;
-    const keyRevision = useConnection.getState().revision;
-    setLoading(true);
-    setError('');
-    setProgress({ fetched: 0, total: 0 });
-    setAnalysis(null);
-    try {
-      const apiKey = (await getKey()).trim();
-      if (!mountedRef.current || requestId !== sequenceRef.current) return;
-      if (!apiKey) {
-        setError('Add your YouTube Data API v3 key in the YouTube Search tab first.');
+  const handleCancel = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLoading(false);
+    setProgress(null);
+    void Haptics.selectionAsync();
+  }, []);
+
+  const handleAnalyze = useCallback(
+    async (overrideInput?: string) => {
+      const target = (overrideInput ?? channelInput).trim();
+      if (!target) {
+        setError('Enter a YouTube @handle, channel ID, or channel link.');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         return;
       }
-      if (keyRevision !== useConnection.getState().revision) return;
+
+      const key = await getKey();
+      const keyRevision = useConnection.getState().revision;
+      if (!mountedRef.current) return;
+      if (!key) {
+        setApiKeyReady(false);
+        setError('Add a YouTube Data API v3 key in YouTube Search first.');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        return;
+      }
+      setApiKeyReady(true);
+
+      const usage = quotaUsageToday(useResearch.getState().quota);
+      if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+        setError('Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.');
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+        return;
+      }
+
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+
+      setLoading(true);
+      setError('');
+      setProgress(null);
+
       const fetchJson = createChannelFetchJson(
         (units, buckets) => recordQuotaUsage(units, buckets),
         15_000,
         () => {
-          if (keyRevision !== useConnection.getState().revision) {
-            throw new Error('The YouTube API key changed during this scan. Run the analysis again.');
+          if (useConnection.getState().revision !== keyRevision) {
+            throw new Error('The YouTube API key changed during this channel scan. Run the scan again.');
           }
-          const latestUsage = quotaUsageToday(useResearch.getState().quota);
-          if (latestUsage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-            throw new Error('YouTube API quota is exhausted.');
+          const latest = quotaUsageToday(useResearch.getState().quota);
+          if (latest.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
+            throw new Error('Daily YouTube API unit budget reached during channel collection.');
           }
         },
       );
-      const result = await loadChannelAnalysis(
-        cleanInput,
-        apiKey,
-        fetchJson,
-        (fetched, total) => {
-          if (mountedRef.current && requestId === sequenceRef.current) setProgress({ fetched, total });
-        },
-        controller.signal,
-      );
-      if (!mountedRef.current || requestId !== sequenceRef.current) return;
-      if (keyRevision !== useConnection.getState().revision) {
-        setError('The YouTube API key changed during this scan. Run the analysis again.');
-        return;
+
+      try {
+        const result = await loadChannelAnalysis(
+          target,
+          key,
+          fetchJson,
+          (fetched, total) => {
+            if (!mountedRef.current || controller.signal.aborted) return;
+            setProgress({ fetched, total });
+          },
+          controller.signal,
+        );
+        if (
+          !mountedRef.current ||
+          controller.signal.aborted ||
+          useConnection.getState().revision !== keyRevision
+        ) {
+          return;
+        }
+        setAnalysis(result);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } catch (err) {
+        if (!mountedRef.current || controller.signal.aborted) return;
+        const message = err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
+        setError(message);
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      } finally {
+        if (mountedRef.current && abortRef.current === controller) {
+          setLoading(false);
+          abortRef.current = null;
+        }
       }
-      setAnalysis(result);
-      markConnection('Connected');
-    } catch (requestError) {
-      if (!mountedRef.current || requestId !== sequenceRef.current) return;
-      const message = errorMessage(requestError);
-      if (/API key|keyInvalid|forbidden|permission_denied|HTTP 401/i.test(message)) markConnection('Invalid');
-      setError(message);
-    } finally {
-      if (mountedRef.current && requestId === sequenceRef.current) {
-        setLoading(false);
-        controllerRef.current = null;
-      }
+    },
+    [channelInput, recordQuotaUsage],
+  );
+
+  const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
+
+  const candidates = useMemo(
+    () => (analysis ? analysis.candidates.slice(0, 20) : []),
+    [analysis],
+  );
+
+  const maxBucket = useMemo(
+    () => Math.max(1, ...(analysis?.distribution.map((bucket) => bucket.count) ?? [1])),
+    [analysis],
+  );
+
+  const progressRatio = useMemo(() => {
+    if (!progress || progress.total <= 0) return 0;
+    return Math.min(1, Math.max(0.06, progress.fetched / progress.total));
+  }, [progress]);
+
+  const summaryStats = useMemo(() => {
+    if (!analysis) {
+      return {
+        hasViews: false,
+        avgEngagement: null as number | null,
+        medianDuration: 0,
+      };
     }
-  }, [input, loading, markConnection, quota, recordQuotaUsage]);
+    const videos = analysis.dataset.videos;
+    const withViews = videos.filter((v) => v.viewsAvailable !== false);
+    const withEngagement = withViews.filter(
+      (v) => v.viewCount > 0 && (v.likesAvailable !== false || v.commentsAvailable !== false),
+    );
+    const avgEngagement =
+      withEngagement.length > 0
+        ? (withEngagement.reduce((acc, v) => acc + v.engagementRate, 0) / withEngagement.length) *
+          100
+        : null;
+    const durations = videos
+      .map((v) => v.durationSeconds)
+      .filter((d) => Number.isFinite(d) && d > 0)
+      .sort((a, b) => a - b);
+    const medianDuration =
+      durations.length === 0 ? 0 : durations[Math.floor(durations.length / 2)] ?? 0;
+    return {
+      hasViews: withViews.length > 0,
+      avgEngagement,
+      medianDuration,
+    };
+  }, [analysis]);
 
-  const handlePlay = useCallback((video: Video) => setPlaying(video), []);
-  const closePlayer = useCallback(() => setPlaying(null), []);
-  const channel = analysis?.dataset.channel;
-  const summary = analysis?.dataset.summary;
-  const hasPublicViewCounts = analysis?.dataset.videos.some((row) => row.viewsAvailable !== false) ?? false;
-  const hasShortViewCounts = analysis?.dataset.videos.some(
-    (row) => row.durationSeconds > 0 && row.durationSeconds <= 180 && row.viewsAvailable !== false,
-  ) ?? false;
-  const hasLongViewCounts = analysis?.dataset.videos.some(
-    (row) => row.durationSeconds > 180 && row.viewsAvailable !== false,
-  ) ?? false;
-
-  return (
-    <View style={styles.screen}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
-        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
-          <PressableFeedback
-            onPress={() => goBackOrReplace('/(tabs)/opportunity-radar')}
-            accessibilityRole="button"
-            hitSlop={10}
-            style={styles.backButton}
-          >
-            {I18nManager.isRTL ? (
-              <ArrowRight size={17} color={ink.secondary} />
-            ) : (
-              <ArrowLeft size={17} color={ink.secondary} />
-            )}
-            <Text style={styles.backText}>Back to Opportunity Radar</Text>
-          </PressableFeedback>
-          <View style={styles.heading}>
-            <View style={styles.titleLine}>
-              <BarChart3 size={22} color={ink.accent} />
-              <Text style={styles.title}>Channel Analyzer</Text>
+  const renderCandidate = useCallback(
+    ({ item: candidate }: { item: RankedChannelVideo }) => {
+      if (!analysis) return null;
+      const video = channelVideoToCardVideo(candidate, analysis.dataset.channel.title);
+      const tone = bandTone(candidate.band);
+      return (
+        <View style={styles.candidateCard}>
+          <View style={styles.candidateTop}>
+            <View style={styles.candidateBadges}>
+              <View
+                style={[
+                  styles.bandPill,
+                  { backgroundColor: tone.bg, borderColor: tone.border },
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.bandText, { color: tone.color }]}>
+                  {bandLabel(candidate.band)}
+                </Text>
+                {candidate.momentumScore !== null && (
+                  <Text style={[styles.bandScore, { color: tone.color }]}>
+                    {candidate.momentumScore.toFixed(1)}
+                  </Text>
+                )}
+              </View>
+              {candidate.contentType === 'short' && (
+                <View style={styles.shortBadge}>
+                  <Text numberOfLines={1} style={styles.shortBadgeText}>
+                    Short
+                  </Text>
+                </View>
+              )}
             </View>
-            <Text style={styles.subtitle}>Original TubeScope channel collection and reporting modules, ranked with the original OpenOutlier scoring and title-similarity core.</Text>
+            <View style={styles.candidateRight}>
+              {candidate.row.viewsAvailable !== false && (
+                <Text numberOfLines={1} style={styles.candidateMeta}>
+                  {compactCount(Math.round(candidate.row.viewsPerDay))}/day
+                </Text>
+              )}
+              {candidate.row.viewsAvailable !== false && candidate.row.outlierScore > 0 && (
+                <Text numberOfLines={1} style={styles.candidateMultiplier}>
+                  {candidate.row.outlierScore.toFixed(1)}× med
+                </Text>
+              )}
+            </View>
           </View>
-          <View style={styles.form}>
-            <Text style={styles.inputLabel}>YouTube channel ID, /channel/ URL, or @handle</Text>
-            <TextInput
-              value={input}
-              onChangeText={setInput}
-              onSubmitEditing={() => void runAnalysis()}
-              editable={!loading}
-              placeholder="UC… or https://youtube.com/@NASA"
-              placeholderTextColor={ink.quiet}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-              style={styles.input}
-            />
+          <VideoCard
+            video={video}
+            saved={savedSet.has(video.id)}
+            onPlay={handlePlay}
+            onToggleSave={toggleSavedVideo}
+          />
+        </View>
+      );
+    },
+    [analysis, handlePlay, savedSet, toggleSavedVideo],
+  );
+
+  const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
+  const keyReady = apiKeyReady === true;
+
+  const listHeader = (
+    <View style={styles.headerStack}>
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Back to Opportunity Radar"
+          onPress={() => goBackOrReplace('/opportunity-radar')}
+          style={styles.backPill}
+        >
+          <BackIcon size={15} color={ink.text} strokeWidth={2} />
+          <Text numberOfLines={1} style={styles.backPillText}>
+            Radar
+          </Text>
+        </PressableFeedback>
+
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Configure YouTube API key in YouTube Search"
+          onPress={() => router.navigate('/youtube-search')}
+          style={[styles.keyPill, keyReady ? styles.keyPillReady : styles.keyPillMissing]}
+        >
+          <KeyRound size={12.5} color={keyReady ? ink.live : ink.amber} strokeWidth={2} />
+          <Text
+            numberOfLines={1}
+            style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}
+          >
+            {keyReady ? 'API Ready' : 'Set API Key'}
+          </Text>
+        </PressableFeedback>
+      </View>
+
+      {/* Screen Title */}
+      <View style={styles.titleRow}>
+        <BarChart3 size={21} color={ink.accent} strokeWidth={1.9} />
+        <Text style={styles.pageTitle}>Channel Analyzer</Text>
+      </View>
+
+      {/* Glass Search Capsule */}
+      <View style={styles.searchRow}>
+        <View style={styles.searchBox}>
+          <Search size={15} color={ink.quiet} strokeWidth={2} />
+          <Input
+            aria-label="YouTube channel handle, ID, or URL"
+            value={channelInput}
+            onChangeText={setChannelInput}
+            editable={!loading}
+            placeholder="@NASA, channel ID, or link..."
+            placeholderTextColor={ink.quiet}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            onSubmitEditing={() => void handleAnalyze()}
+            style={styles.queryInput}
+          />
+          {channelInput.length > 0 && !loading && (
             <PressableFeedback
-              onPress={() => {
-                if (!input.trim() || loading) return;
-                void runAnalysis();
-              }}
               accessibilityRole="button"
-              style={[styles.scanButton, (!input.trim() || loading) && styles.disabled]}
+              accessibilityLabel="Clear channel input"
+              onPress={() => setChannelInput('')}
+              style={styles.clearBtn}
             >
-              {loading ? <ActivityIndicator size="small" color={ink.black} /> : <ScanSearch size={16} color={ink.black} />}
-              <Text style={styles.scanButtonText}>{loading ? 'Analyzing…' : 'Analyze last 200 uploads'}</Text>
+              <X size={14} color={ink.quiet} strokeWidth={2} />
             </PressableFeedback>
-            <Text style={styles.quotaNote}>Fetches up to 200 recent public uploads. Channel, playlist and video-list requests are counted in the existing YouTube quota tracker. No external backend.</Text>
+          )}
+        </View>
+
+        {loading ? (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Cancel channel analysis"
+            onPress={handleCancel}
+            style={styles.cancelBtn}
+          >
+            <X size={17} color={ink.danger} strokeWidth={2.2} />
+          </PressableFeedback>
+        ) : (
+          <PressableFeedback
+            isDisabled={!channelInput.trim()}
+            accessibilityRole="button"
+            accessibilityLabel="Analyze channel"
+            accessibilityState={{ disabled: !channelInput.trim(), busy: false }}
+            onPress={() => void handleAnalyze()}
+            style={[styles.scanBtn, !channelInput.trim() && styles.scanBtnDisabled]}
+          >
+            <Search size={17} color={ink.black} strokeWidth={2.2} />
+          </PressableFeedback>
+        )}
+      </View>
+
+      {/* Quick Channel Chips */}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={styles.quickRow}
+      >
+        {QUICK_CHANNELS.map((handle) => {
+          const active = channelInput.trim().toLowerCase() === handle.toLowerCase();
+          return (
+            <PressableFeedback
+              key={handle}
+              isDisabled={loading}
+              accessibilityRole="button"
+              accessibilityState={{ selected: active, disabled: loading }}
+              onPress={() => {
+                void Haptics.selectionAsync();
+                setChannelInput(handle);
+                void handleAnalyze(handle);
+              }}
+              style={[
+                styles.quickChip,
+                active && styles.quickChipActive,
+                loading && styles.controlDisabled,
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[styles.quickChipText, active && styles.quickChipTextActive]}
+              >
+                {handle}
+              </Text>
+            </PressableFeedback>
+          );
+        })}
+      </ScrollView>
+
+      {/* Loading Progress Card */}
+      {loading && (
+        <View style={styles.progressCard}>
+          <View style={styles.progressTop}>
+            <ActivityIndicator size="small" color={ink.accent} />
+            <Text style={styles.progressLabel}>
+              {progress
+                ? `Collected ${progress.fetched} of ${progress.total} uploads`
+                : 'Resolving channel and recent uploads...'}
+            </Text>
           </View>
-          {loading && (
-            <View style={styles.progressCard}>
-              <ActivityIndicator color={ink.accent} />
-              <Text style={styles.progressText}>
-                {progress.total > 0 ? 'Fetched ' + compactCount(progress.fetched) + ' of ' + compactCount(progress.total) + ' videos' : 'Loading public channel data…'}
+          <View style={styles.progressTrack}>
+            <View
+              style={[
+                styles.progressFill,
+                { width: `${Math.round((progress ? progressRatio : 0.18) * 100)}%` },
+              ]}
+            />
+          </View>
+        </View>
+      )}
+
+      {!!error && <ErrorText>{error}</ErrorText>}
+
+      {/* Empty State */}
+      {!analysis && !loading && (
+        <View style={styles.emptyCard}>
+          <BarChart3 size={28} color={ink.accent} strokeWidth={1.7} />
+          <Text style={styles.emptyTitle}>Analyze up to 200 uploads</Text>
+          <Text style={styles.emptyBody}>
+            Enter a @handle, UC channel ID, or YouTube link — or pick a space channel above.
+          </Text>
+        </View>
+      )}
+
+      {/* Results Dashboard */}
+      {analysis && (
+        <View style={styles.resultsStack}>
+          {/* Channel Identity Banner */}
+          <View style={styles.channelHero}>
+            <Text style={styles.channelName}>{analysis.dataset.channel.title}</Text>
+            <View style={styles.heroPills}>
+              <View style={styles.heroPill}>
+                <Users size={12} color={ink.accent} strokeWidth={2} />
+                <Text numberOfLines={1} style={styles.heroPillText}>
+                  {analysis.dataset.channel.subscriberCountAvailable === false
+                    ? 'Subs hidden'
+                    : `${compactCount(analysis.dataset.channel.subscriberCount)} subs`}
+                </Text>
+              </View>
+              <View style={styles.heroPill}>
+                <Film size={12} color={ink.secondary} strokeWidth={2} />
+                <Text numberOfLines={1} style={styles.heroPillText}>
+                  {analysis.dataset.videos.length}{' '}
+                  {analysis.dataset.videos.length === 1 ? 'upload' : 'uploads'} analyzed
+                </Text>
+              </View>
+              {analysis.uploadsPerMonth !== null && (
+                <View style={styles.heroPill}>
+                  <TrendingUp size={12} color={ink.live} strokeWidth={2} />
+                  <Text numberOfLines={1} style={styles.heroPillText}>
+                    {analysis.uploadsPerMonth.toFixed(1)}/mo
+                  </Text>
+                </View>
+              )}
+            </View>
+          </View>
+
+          {/* 2-column flex-1 KPI Grid (320pt safe) */}
+          <View style={styles.kpiGrid}>
+            <View style={styles.kpiRow}>
+              <View style={styles.kpiCell}>
+                <Text numberOfLines={1} style={styles.kpiLabel}>
+                  Median views
+                </Text>
+                <Text numberOfLines={1} style={styles.kpiValue}>
+                  {summaryStats.hasViews
+                    ? compactCount(analysis.dataset.summary.medianViews)
+                    : '—'}
+                </Text>
+              </View>
+              <View style={styles.kpiCell}>
+                <Text numberOfLines={1} style={styles.kpiLabel}>
+                  Average views
+                </Text>
+                <Text numberOfLines={1} style={styles.kpiValue}>
+                  {summaryStats.hasViews
+                    ? compactCount(analysis.dataset.summary.meanViews)
+                    : '—'}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.kpiRow}>
+              <View style={styles.kpiCell}>
+                <Text numberOfLines={1} style={styles.kpiLabel}>
+                  Engagement
+                </Text>
+                <Text numberOfLines={1} style={styles.kpiValue}>
+                  {summaryStats.avgEngagement !== null
+                    ? `${summaryStats.avgEngagement.toFixed(2)}%`
+                    : '—'}
+                </Text>
+              </View>
+              <View style={styles.kpiCell}>
+                <Text numberOfLines={1} style={styles.kpiLabel}>
+                  Views skew
+                </Text>
+                <Text numberOfLines={1} style={styles.kpiValue}>
+                  {analysis.viewsSkew === null ? '—' : `${analysis.viewsSkew.toFixed(2)}×`}
+                </Text>
+              </View>
+            </View>
+
+            <View style={styles.kpiRow}>
+              <View style={styles.kpiCell}>
+                <Text numberOfLines={1} style={styles.kpiLabel}>
+                  Consistency (CV)
+                </Text>
+                <Text numberOfLines={1} style={styles.kpiValue}>
+                  {analysis.consistencyCV === null ? '—' : analysis.consistencyCV.toFixed(2)}
+                </Text>
+              </View>
+              <View style={styles.kpiCell}>
+                <Text numberOfLines={1} style={styles.kpiLabel}>
+                  Median length
+                </Text>
+                <Text numberOfLines={1} style={styles.kpiValue}>
+                  {summaryStats.medianDuration > 0
+                    ? formatDurationSeconds(summaryStats.medianDuration)
+                    : '—'}
+                </Text>
+              </View>
+            </View>
+          </View>
+
+          {/* Collapsible Metric Guide */}
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ expanded: showMetricGuide }}
+            onPress={() => {
+              void Haptics.selectionAsync();
+              setShowMetricGuide((prev) => !prev);
+            }}
+            style={styles.guideToggle}
+          >
+            <Text style={styles.guideToggleText}>How to read these metrics</Text>
+            {showMetricGuide ? (
+              <ChevronUp size={15} color={ink.accent} strokeWidth={2} />
+            ) : (
+              <ChevronDown size={15} color={ink.accent} strokeWidth={2} />
+            )}
+          </PressableFeedback>
+          {showMetricGuide && (
+            <View style={styles.guideCard}>
+              <Text style={styles.guideText}>
+                Median views shows a typical upload without viral spikes. Views skew compares
+                average to median (above 1.5× means breakout hits drive the channel). Consistency
+                CV measures upload spacing stability (lower is steadier). Breakout scores weight
+                channel-relative views and engagement against subscriber scale.
               </Text>
             </View>
           )}
-          {!!error && (
-            <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={styles.error}>
-              {error}
-            </Text>
-          )}
-          {analysis && channel && summary && (
-            <View style={styles.results}>
-              <View style={styles.channelCard}>
-                <Text style={styles.channelName}>{channel.title}</Text>
-                <Text style={styles.channelMeta}>
-                  {channel.subscriberCountAvailable === false ? 'Hidden' : compactCount(channel.subscriberCount)} subscribers · {channel.videoCountAvailable === false ? 'Unavailable' : compactCount(channel.videoCount)} uploads · {analysis.dataset.videos.length} analyzed
+
+          {/* Shorts vs Long-Form */}
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>Format split</Text>
+            <View style={styles.kpiRow}>
+              <View style={styles.splitCard}>
+                <Text numberOfLines={1} style={styles.splitHeading}>
+                  Shorts ≤3m
                 </Text>
-                <Text style={styles.channelDescription}>
-                  Analysis covers up to the latest 200 public uploads, not the channel’s lifetime totals. Subscriber numbers may be hidden by the channel owner.
+                <Text style={styles.splitCount}>
+                  {analysis.durationSplit.shorts.count}{' '}
+                  {analysis.durationSplit.shorts.count === 1 ? 'video' : 'videos'}
+                </Text>
+                <Text numberOfLines={1} style={styles.splitSub}>
+                  {analysis.durationSplit.shorts.medianViews !== null
+                    ? `${compactCount(analysis.durationSplit.shorts.medianViews)} median`
+                    : 'No views'}
                 </Text>
               </View>
-              <View style={styles.metricGrid}>
-                <Metric label="Median views" value={hasPublicViewCounts ? compactCount(summary.medianViews) : 'Not available'} />
-                <Metric label="Mean views" value={hasPublicViewCounts ? compactCount(summary.meanViews) : 'Not available'} />
-                <Metric label="Total views in sample" value={hasPublicViewCounts ? compactCount(summary.totalViews) : 'Not available'} />
-                <Metric label="Upload pace" value={analysis.uploadsPerMonth === null ? 'Not enough data' : analysis.uploadsPerMonth.toFixed(1) + '/month'} />
-                <Metric label="Mean / median" value={analysis.viewsSkew === null ? 'Not enough data' : analysis.viewsSkew.toFixed(2) + '×'} />
-                <Metric label="Consistency CV" value={analysis.consistencyCV === null ? 'Not enough data' : analysis.consistencyCV.toFixed(2)} />
+              <View style={styles.splitCard}>
+                <Text numberOfLines={1} style={styles.splitHeading}>
+                  Long-form &gt;3m
+                </Text>
+                <Text style={styles.splitCount}>
+                  {analysis.durationSplit.long.count}{' '}
+                  {analysis.durationSplit.long.count === 1 ? 'video' : 'videos'}
+                </Text>
+                <Text numberOfLines={1} style={styles.splitSub}>
+                  {analysis.durationSplit.long.medianViews !== null
+                    ? `${compactCount(analysis.durationSplit.long.medianViews)} median`
+                    : 'No views'}
+                </Text>
               </View>
-              <Section title="How to read the channel metrics">
-                <Text style={styles.bodyText}>Median views is the middle result in this sample: half the analyzed uploads have more views and half have fewer.</Text>
-                <Text style={styles.bodyText}>Mean ÷ median compares the average with the middle video. A much higher average usually means a few hits are pulling the average upward.</Text>
-                <Text style={styles.bodyText}>Consistency CV is standard deviation ÷ mean. Lower values mean view counts are more tightly grouped; higher values mean wider variation. It is not a quality score.</Text>
-                <Text style={styles.bodyText}>Upload pace is estimated from the time span between sampled uploads. With fewer than two distinct upload dates, it is shown as unavailable.</Text>
-                <Text style={styles.bodyText}>All sample totals below refer to up to 200 recent uploads, not the channel’s lifetime performance.</Text>
-              </Section>
-              <Section title="Video length comparison">
-                <Text style={styles.bodyText}>3 minutes or less: {analysis.durationSplit.shorts.count} short-length candidates · median {analysis.durationSplit.shorts.count === 0 ? '—' : hasShortViewCounts ? compactCount(analysis.durationSplit.shorts.medianViews) : 'Not available'} views</Text>
-                <Text style={styles.bodyText}>Longer than 3 minutes: {analysis.durationSplit.long.count} videos · median {analysis.durationSplit.long.count === 0 ? '—' : hasLongViewCounts ? compactCount(analysis.durationSplit.long.medianViews) : 'Not available'} views</Text>
-                <Text style={styles.bodyText}>Length alone cannot confirm a YouTube Short. The public data used here does not reliably establish the video’s vertical format.</Text>
-              </Section>
-              <Section title="Observed upload times with higher average views">
-                <Text style={styles.bodyText}>These are historical averages, not guaranteed best publishing times. Times are UTC; check the upload count before drawing a conclusion.</Text>
-                {analysis.bestTimes.length === 0
-                  ? <Text style={styles.bodyText}>Not enough public view data to compare upload times.</Text>
-                  : analysis.bestTimes.map((slot) => (
-                    <Text key={slot.day + slot.hourUtc} style={styles.bodyText}>
-                      {slot.day} · {String(slot.hourUtc).padStart(2, '0')}:00 UTC · {compactCount(slot.averageViews)} average views · {slot.uploadCount} uploads{slot.uploadCount < 3 ? ' (small sample)' : ''}
+            </View>
+          </View>
+
+          {/* Best Upload Windows */}
+          {analysis.bestTimes.length > 0 && (
+            <View style={styles.panel}>
+              <View style={styles.panelHead}>
+                <Clock size={15} color={ink.accent} strokeWidth={1.9} />
+                <Text style={styles.panelTitle}>Best upload windows (UTC)</Text>
+              </View>
+              <View style={styles.listStack}>
+                {analysis.bestTimes.map((slot) => (
+                  <View key={`${slot.day}-${slot.hourUtc}`} style={styles.slotRow}>
+                    <Text style={styles.slotTime}>
+                      {slot.day} {String(slot.hourUtc).padStart(2, '0')}:00
                     </Text>
-                  ))}
-              </Section>
-              <Section title="Tags and title patterns">
-                <Text style={styles.microHeading}>Most-used tags</Text>
-                <Text style={styles.bodyText}>How often creators used each tag in this sample; frequency does not prove that a tag caused higher views.</Text>
-                <Text style={styles.bodyText}>{analysis.topTags.length ? analysis.topTags.map((tag) => tag.tag + ' (' + tag.count + ')').join(' · ') : 'Tags are not publicly available for these videos.'}</Text>
-                <Text style={styles.microHeading}>Words in the highest relative-view titles</Text>
-                <Text style={styles.bodyText}>Words that appear most often among the 15 videos with the highest views-to-median ratio.</Text>
-                <Text style={styles.bodyText}>{analysis.winningTitleWords.length ? analysis.winningTitleWords.map((word) => word.word + ' (' + word.count + ')').join(' · ') : 'No title-word pattern detected.'}</Text>
-                <Text style={styles.microHeading}>Repeated title terms</Text>
-                <Text style={styles.bodyText}>Common title words across the sample, not automatically a winning formula.</Text>
-                <Text style={styles.bodyText}>{analysis.titlePatterns.length ? analysis.titlePatterns.join(' · ') : 'No repeated title terms detected.'}</Text>
-              </Section>
-              <Section title="Related title structures">
-                <Text style={styles.bodyText}>Similarity is based on shared meaningful words (token overlap), not AI understanding of the title’s meaning.</Text>
-                {analysis.relatedTitlePairs.length === 0
-                  ? <Text style={styles.bodyText}>No strong title-similarity pairs among the top 20 results.</Text>
-                  : analysis.relatedTitlePairs.slice(0, 5).map((pair) => (
-                    <View key={pair.firstTitle + '::' + pair.secondTitle} style={styles.pairCard}>
-                      <Text style={styles.pairText}>{pair.firstTitle}</Text>
-                      <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% token overlap</Text>
-                      <Text style={styles.pairText}>{pair.secondTitle}</Text>
-                    </View>
-                  ))}
-              </Section>
-              <Section title="View distribution">
-                <Text style={styles.bodyText}>Each bar shows how many sampled uploads fall into that view range. The ranges are logarithmic so smaller and larger channels of views can both be seen.</Text>
-                {analysis.distribution.length === 0
-                  ? <Text style={styles.bodyText}>No public view counts were available for the distribution.</Text>
-                  : analysis.distribution.map((bucket) => {
-                    const maxCount = Math.max(1, ...analysis.distribution.map((item) => item.count));
-                    const width = Math.max(2, (bucket.count / maxCount) * 100);
-                    return (
-                      <View key={bucket.label} style={styles.distributionRow}>
-                        <Text style={styles.distributionRange}>{bucket.label}</Text>
-                        <View style={styles.distributionTrack}>
-                          <View style={[styles.distributionFill, { width: width + '%' }]} />
-                        </View>
-                        <Text style={styles.distributionCount}>{bucket.count}</Text>
-                      </View>
-                    );
-                  })}
-              </Section>
-              <Section title="How the breakout score works">
-                <Text style={styles.bodyText}>Outlier ratio = a video’s views ÷ the sample median. A value of 2× means twice the median views in this channel sample.</Text>
-                <Text style={styles.bodyText}>Momentum combines that ratio, average views per day and a channel-size adjustment. It is a ranking aid, not a percentage, probability or forecast.</Text>
-                <Text style={styles.bodyText}>FIRE starts at 10 points, HOT at 5 points, and WARM is below 5. These are upstream score bands, not guarantees of future growth.</Text>
-                <Text style={styles.bodyText}>Videos with hidden public view counts or a zero sample median are not scored.</Text>
-              </Section>
-              <Section title="Breakout candidates">
-                {analysis.candidates.slice(0, 20).map((candidate) => {
-                  const video = toScoutVideo(candidate.row, channel.title);
-                  return (
-                    <View key={candidate.row.videoId} style={styles.candidate}>
-                      <View style={styles.candidateHeader}>
-                        <Text style={styles.candidateScore}>
-                          {candidate.band === null || candidate.momentumScore === null
-                            ? 'NOT SCORED · Public view data unavailable'
-                            : candidate.band.toUpperCase() + ' · ' + candidate.momentumScore.toFixed(2)}
-                        </Text>
-                        <Text style={styles.candidateMeta}>
-                          {candidate.row.viewsAvailable === false
-                            ? 'Public view count unavailable'
-                            : candidate.row.outlierScore.toFixed(1) + '× sample median · ' + compactCount(candidate.row.viewsPerDay) + ' views/day · ' + (candidate.contentType === 'unknown' ? 'duration unavailable' : candidate.contentType)}
-                        </Text>
-                      </View>
-                      <VideoCard
-                        video={video}
-                        saved={savedSet.has(video.id)}
-                        onPlay={handlePlay}
-                        onToggleSave={toggleSavedVideo}
-                      />
-                    </View>
-                  );
-                })}
-              </Section>
+                    <Text style={styles.slotMetric}>
+                      {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
+                      {slot.uploadCount === 1 ? 'upload' : 'uploads'}
+                    </Text>
+                  </View>
+                ))}
+              </View>
             </View>
           )}
-        </ScrollView>
-        <VideoPlayerModal
-          video={playing}
-          queue={candidateVideos}
-          onSelect={setPlaying}
-          onClose={closePlayer}
-          saved={playing ? savedSet.has(playing.id) : false}
-          onToggleSave={toggleSavedVideo}
+
+          {/* Winning Title Words & Top Tags */}
+          {(analysis.winningTitleWords.length > 0 || analysis.topTags.length > 0) && (
+            <View style={styles.panel}>
+              <View style={styles.panelHead}>
+                <Hash size={15} color={ink.accent} strokeWidth={1.9} />
+                <Text style={styles.panelTitle}>Title words & tags</Text>
+              </View>
+              {analysis.winningTitleWords.length > 0 && (
+                <View style={styles.chipSection}>
+                  <Text style={styles.chipSectionLabel}>High-performing title words</Text>
+                  <View style={styles.tagWrap}>
+                    {analysis.winningTitleWords.slice(0, 10).map((item) => (
+                      <View key={item.word} style={styles.wordPill}>
+                        <Text numberOfLines={1} style={styles.wordPillText}>
+                          {item.word}
+                        </Text>
+                        <Text numberOfLines={1} style={styles.wordPillMeta}>
+                          ×{item.count}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
+              {analysis.topTags.length > 0 && (
+                <View style={styles.chipSection}>
+                  <Text style={styles.chipSectionLabel}>Frequent tags</Text>
+                  <View style={styles.tagWrap}>
+                    {analysis.topTags.slice(0, 12).map((item) => (
+                      <View key={item.tag} style={styles.tagPill}>
+                        <Text numberOfLines={1} style={styles.tagPillText}>
+                          #{item.tag} · {item.count}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                </View>
+              )}
+              {analysis.titlePatterns.length > 0 && (
+                <Text style={styles.patternNote}>
+                  Recurring hooks: {analysis.titlePatterns.join(' · ')}
+                </Text>
+              )}
+            </View>
+          )}
+
+          {/* Related Title Structures */}
+          {analysis.relatedTitlePairs.length > 0 && (
+            <View style={styles.panel}>
+              <View style={styles.panelHead}>
+                <Sparkles size={15} color={ink.accent} strokeWidth={1.9} />
+                <Text style={styles.panelTitle}>Related title structures</Text>
+              </View>
+              <View style={styles.listStack}>
+                {analysis.relatedTitlePairs.map((pair) => (
+                  <View
+                    key={`${pair.firstTitle}::${pair.secondTitle}`}
+                    style={styles.pairCard}
+                  >
+                    <View style={styles.pairHeader}>
+                      <Text style={styles.pairScore}>
+                        {Math.round(pair.similarity * 100)}% overlap
+                      </Text>
+                    </View>
+                    <Text numberOfLines={2} style={styles.pairTitle}>
+                      {pair.firstTitle}
+                    </Text>
+                    <Text numberOfLines={2} style={styles.pairTitleMuted}>
+                      {pair.secondTitle}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </View>
+          )}
+
+          {/* View Distribution */}
+          <View style={styles.panel}>
+            <Text style={styles.panelTitle}>View distribution</Text>
+            <View style={styles.listStack}>
+              {analysis.distribution.map((bucket) => (
+                <View key={bucket.label} style={styles.bucketRow}>
+                  <Text numberOfLines={1} style={styles.bucketLabel}>
+                    {bucket.label}
+                  </Text>
+                  <View style={styles.bucketTrack}>
+                    <View
+                      style={[
+                        styles.bucketFill,
+                        { width: `${Math.round((bucket.count / maxBucket) * 100)}%` },
+                      ]}
+                    />
+                  </View>
+                  <Text style={styles.bucketCount}>{bucket.count}</Text>
+                </View>
+              ))}
+            </View>
+          </View>
+
+          {/* Breakout Candidates Header */}
+          <View style={styles.candidatesHeader}>
+            <Flame size={16} color={ink.live} strokeWidth={2} />
+            <Text style={styles.candidatesTitle}>
+              Breakout candidates ({candidates.length})
+            </Text>
+          </View>
+        </View>
+      )}
+    </View>
+  );
+
+  return (
+    <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+      <CosmicBackdrop />
+      <KeyboardAvoidingView
+        style={styles.flex}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      >
+        <FlatList
+          data={candidates}
+          keyExtractor={(item) => item.row.videoId}
+          renderItem={renderCandidate}
+          ListHeaderComponent={listHeader}
+          contentContainerStyle={styles.listContent}
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+          initialNumToRender={5}
+          maxToRenderPerBatch={6}
+          windowSize={7}
+          removeClippedSubviews={Platform.OS === 'android'}
         />
-      </SafeAreaView>
-    </View>
-  );
-}
-
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.metricCard}>
-      <Text style={styles.metricLabel}>{label}</Text>
-      <Text style={styles.metricValue}>{value}</Text>
-    </View>
-  );
-}
-
-function Section({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.section}>
-      <Text style={styles.sectionTitle}>{title}</Text>
-      {children}
-    </View>
+      </KeyboardAvoidingView>
+      <VideoPlayerModal
+        video={playingVideo}
+        onClose={() => setPlayingVideo(null)}
+        onSelect={setPlayingVideo}
+      />
+    </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: 'transparent' },
-  safeArea: { flex: 1 },
-  content: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 36, gap: 13 },
-  backButton: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', minHeight: 44, paddingVertical: 8 },
-  backText: { color: ink.secondary, fontSize: 12, fontWeight: '600' },
-  heading: { gap: 7 },
-  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 9 },
-  title: { color: ink.text, fontSize: 23, fontWeight: '800', letterSpacing: -0.5 },
-  subtitle: { color: ink.secondary, fontSize: 12, lineHeight: 18 },
-  form: { padding: 14, borderRadius: 18, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, gap: 10 },
-  inputLabel: { color: ink.text, fontSize: 11, fontWeight: '700' },
-  input: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: ink.lineStrong, color: ink.text, backgroundColor: 'rgba(255,255,255,0.035)', fontSize: 13 },
-  scanButton: { minHeight: 42, borderRadius: 999, backgroundColor: ink.accent, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 16 },
-  scanButtonText: { color: ink.black, fontSize: 12, fontWeight: '800' },
-  disabled: { opacity: 0.45 },
-  quotaNote: { color: ink.quiet, fontSize: 10.5, lineHeight: 15 },
-  progressCard: { padding: 15, borderRadius: 15, backgroundColor: ink.panel, borderWidth: 1, borderColor: ink.line, alignItems: 'center', gap: 9 },
-  progressText: { color: ink.secondary, fontSize: 11.5 },
-  error: { color: ink.danger, fontSize: 12, lineHeight: 18 },
-  results: { gap: 12 },
-  channelCard: { padding: 15, borderRadius: 18, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, gap: 5 },
-  channelName: { color: ink.text, fontSize: 17, fontWeight: '800' },
-  channelMeta: { color: ink.accent, fontSize: 11, fontWeight: '700' },
-  channelDescription: { color: ink.quiet, fontSize: 10.5, lineHeight: 15 },
-  metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  metricCard: { width: '48%', minHeight: 70, padding: 11, borderRadius: 14, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, justifyContent: 'center', gap: 5 },
-  metricLabel: { color: ink.quiet, fontSize: 10 },
-  metricValue: { color: ink.text, fontSize: 17, fontWeight: '800' },
-  section: { padding: 14, borderRadius: 17, borderWidth: 1, borderColor: ink.line, backgroundColor: ink.panel, gap: 8 },
-  sectionTitle: { color: ink.text, fontSize: 13.5, fontWeight: '800' },
-  bodyText: { color: ink.secondary, fontSize: 11, lineHeight: 17 },
-  microHeading: { color: ink.accent, fontSize: 10.5, fontWeight: '700', marginTop: 4 },
-  pairCard: { gap: 4, padding: 9, borderRadius: 10, backgroundColor: 'rgba(255,255,255,0.025)' },
-  pairText: { color: ink.secondary, fontSize: 10.5, lineHeight: 15 },
-  pairScore: { color: ink.amber, fontSize: 10, fontWeight: '800' },
-  candidate: { gap: 5, marginTop: 8 },
-  candidateHeader: { gap: 3, paddingHorizontal: 4 },
-  candidateScore: { color: ink.live, fontSize: 10.5, fontWeight: '900' },
-  candidateMeta: { color: ink.quiet, fontSize: 10 },
-  distributionRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  distributionRange: { width: 98, color: ink.secondary, fontSize: 10 },
-  distributionTrack: { flex: 1, height: 8, borderRadius: 999, overflow: 'hidden', backgroundColor: 'rgba(255,255,255,0.07)' },
-  distributionFill: { height: 8, borderRadius: 999, backgroundColor: ink.accent },
-  distributionCount: { width: 24, textAlign: 'right', color: ink.text, fontSize: 10, fontWeight: '700' },
+  root: {
+    flex: 1,
+    backgroundColor: ink.bg,
+  },
+  flex: {
+    flex: 1,
+  },
+  listContent: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+    paddingBottom: 40,
+    gap: 14,
+  },
+  headerStack: {
+    gap: 14,
+  },
+  topBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  backPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 38,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  backPillText: {
+    color: ink.text,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  keyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 7,
+    minHeight: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  keyPillReady: {
+    backgroundColor: ink.liveSoft,
+    borderColor: ink.liveBorder,
+  },
+  keyPillMissing: {
+    backgroundColor: ink.amberSoft,
+    borderColor: ink.amberBorder,
+  },
+  keyPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 9,
+  },
+  pageTitle: {
+    color: ink.text,
+    fontSize: 22,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+  },
+  searchRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  searchBox: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 46,
+    paddingHorizontal: 13,
+    borderRadius: 15,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+  },
+  queryInput: {
+    flex: 1,
+    color: ink.text,
+    fontSize: 14.5,
+    paddingVertical: 8,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+  },
+  clearBtn: {
+    padding: 6,
+  },
+  scanBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: ink.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  scanBtnDisabled: {
+    opacity: 0.4,
+  },
+  cancelBtn: {
+    width: 46,
+    height: 46,
+    borderRadius: 15,
+    backgroundColor: ink.dangerSoft,
+    borderWidth: 1,
+    borderColor: ink.dangerBorder,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  quickRow: {
+    gap: 8,
+    paddingVertical: 2,
+  },
+  quickChip: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  quickChipActive: {
+    backgroundColor: ink.accentSoft,
+    borderColor: ink.accentBorder,
+  },
+  quickChipText: {
+    color: ink.secondary,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  quickChipTextActive: {
+    color: ink.accent,
+  },
+  controlDisabled: {
+    opacity: 0.5,
+  },
+  progressCard: {
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+    gap: 10,
+  },
+  progressTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  progressLabel: {
+    flex: 1,
+    color: ink.text,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  progressTrack: {
+    height: 5,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: ink.accent,
+  },
+  emptyCard: {
+    alignItems: 'center',
+    paddingVertical: 32,
+    paddingHorizontal: 22,
+    borderRadius: 20,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 10,
+  },
+  emptyTitle: {
+    color: ink.text,
+    fontSize: 16,
+    fontWeight: '700',
+  },
+  emptyBody: {
+    color: ink.secondary,
+    fontSize: 13.5,
+    lineHeight: 20,
+    textAlign: 'center',
+  },
+  resultsStack: {
+    gap: 14,
+  },
+  channelHero: {
+    padding: 16,
+    borderRadius: 18,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.lineStrong,
+    gap: 10,
+  },
+  channelName: {
+    color: ink.text,
+    fontSize: 18,
+    fontWeight: '800',
+    letterSpacing: -0.2,
+  },
+  heroPills: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  heroPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  heroPillText: {
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  kpiGrid: {
+    gap: 10,
+  },
+  kpiRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  kpiCell: {
+    flex: 1,
+    padding: 13,
+    borderRadius: 16,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 4,
+  },
+  kpiLabel: {
+    color: ink.quiet,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  kpiValue: {
+    color: ink.text,
+    fontSize: 18,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  guideToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  guideToggleText: {
+    color: ink.accent,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  guideCard: {
+    padding: 13,
+    borderRadius: 14,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  guideText: {
+    color: ink.secondary,
+    fontSize: 12.5,
+    lineHeight: 19,
+  },
+  panel: {
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 11,
+  },
+  panelHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  panelTitle: {
+    color: ink.text,
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  splitCard: {
+    flex: 1,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 4,
+  },
+  splitHeading: {
+    color: ink.quiet,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  splitCount: {
+    color: ink.text,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  splitSub: {
+    color: ink.accent,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  listStack: {
+    gap: 8,
+  },
+  slotRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    flexWrap: 'wrap',
+    gap: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 9,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  slotTime: {
+    color: ink.text,
+    fontSize: 13,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  slotMetric: {
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  chipSection: {
+    gap: 7,
+  },
+  chipSectionLabel: {
+    color: ink.quiet,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  tagWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+  },
+  wordPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.accentSoft,
+    borderWidth: 1,
+    borderColor: ink.accentBorder,
+  },
+  wordPillText: {
+    color: ink.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  wordPillMeta: {
+    color: ink.accent,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  tagPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  tagPillText: {
+    color: ink.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  patternNote: {
+    color: ink.quiet,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  pairCard: {
+    padding: 11,
+    borderRadius: 12,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+    gap: 4,
+  },
+  pairHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  pairScore: {
+    color: ink.accent,
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  pairTitle: {
+    color: ink.text,
+    fontSize: 13,
+    fontWeight: '600',
+    lineHeight: 18,
+  },
+  pairTitleMuted: {
+    color: ink.secondary,
+    fontSize: 12.5,
+    lineHeight: 18,
+  },
+  bucketRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  bucketLabel: {
+    width: 82,
+    color: ink.secondary,
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  bucketTrack: {
+    flex: 1,
+    height: 8,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    overflow: 'hidden',
+  },
+  bucketFill: {
+    height: '100%',
+    borderRadius: 999,
+    backgroundColor: ink.accent,
+  },
+  bucketCount: {
+    width: 28,
+    textAlign: 'right',
+    color: ink.text,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  candidatesHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    paddingTop: 4,
+  },
+  candidatesTitle: {
+    color: ink.text,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  candidateCard: {
+    gap: 8,
+  },
+  candidateTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  candidateBadges: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  bandPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  bandText: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  bandScore: {
+    fontSize: 11.5,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  shortBadge: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 999,
+    backgroundColor: ink.raised,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  shortBadgeText: {
+    color: ink.secondary,
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  candidateRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  candidateMeta: {
+    color: ink.quiet,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  candidateMultiplier: {
+    color: ink.accent,
+    fontSize: 12,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
 });
