@@ -543,9 +543,14 @@ void test('Channel resolution rejects URL substrings hosted by non-YouTube domai
 
 void test('live feed-health validation is a required CI gate, not an advisory job', async () => {
   const workflow = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
-  const jobStart = workflow.indexOf('  feed-health:');
+  const lines = workflow.split(/\r?\n/);
+  const jobStart = lines.findIndex((line) => /^  feed-health:\s*$/.test(line));
   assert.ok(jobStart >= 0, 'feed-health job should exist');
-  const nextJob = workflow.indexOf('\n  ', jobStart + 3);
-  const jobBlock = workflow.slice(jobStart, nextJob < 0 ? undefined : nextJob);
-  assert.doesNotMatch(jobBlock, /continue-on-error:\s*true/);
+  const jobLines = [lines[jobStart]];
+  for (const line of lines.slice(jobStart + 1)) {
+    if (/^  [A-Za-z0-9_-]+:\s*$/.test(line)) break;
+    jobLines.push(line);
+  }
+  const jobBlock = jobLines.join('\n');
+  assert.doesNotMatch(jobBlock, /^    continue-on-error:\s*true\s*$/m);
 });
