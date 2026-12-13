@@ -1155,11 +1155,15 @@ export async function pruneMigrationQuarantine(
   }
 }
 
-export async function optimizeDatabase(): Promise<void> {
+export async function optimizeDatabase(aggressive = false): Promise<void> {
   try {
     await enqueueLibraryWrite(async () => {
       const db = await getDb();
-      await db.execAsync('PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);');
+      if (aggressive) {
+        await db.execAsync('PRAGMA optimize; PRAGMA wal_checkpoint(TRUNCATE); VACUUM;');
+      } else {
+        await db.execAsync('PRAGMA optimize; PRAGMA wal_checkpoint(PASSIVE);');
+      }
     });
   } catch {
     // Ignore optimization error

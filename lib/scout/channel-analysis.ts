@@ -215,6 +215,7 @@ export function buildChannelAnalysis(dataset: ChannelDataset, channelId = datase
   const heatmap = bestTimeHeatmap(dataset.videos);
   const slotCounts = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
   for (const row of dataset.videos) {
+    if (row.viewsAvailable === false) continue;
     const date = new Date(row.publishedAt);
     const day = date.getUTCDay();
     const hour = date.getUTCHours();

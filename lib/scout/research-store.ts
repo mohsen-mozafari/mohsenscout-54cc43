@@ -320,10 +320,14 @@ let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryAttempt = 0;
 const dirtySections = new Set<ResearchSectionKey>();
 const sectionVersions = new Map<ResearchSectionKey, number>();
+const MAX_PRE_READY_MUTATIONS = 500;
 const preReadyMutationJournal: PreReadyMutation[] = [];
 
 function recordPreReadyMutation(ready: boolean, mutation: PreReadyMutation): void {
   if (!ready) {
+    if (preReadyMutationJournal.length >= MAX_PRE_READY_MUTATIONS) {
+      preReadyMutationJournal.shift();
+    }
     preReadyMutationJournal.push(mutation);
   }
 }

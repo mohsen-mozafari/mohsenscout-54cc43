@@ -500,6 +500,7 @@ function ArticleReaderModalInner({
             style={{ flex: 1 }}
             contentContainerStyle={styles.content}
             showsVerticalScrollIndicator={false}
+            keyboardShouldPersistTaps="handled"
             onScroll={handleScroll}
             scrollEventThrottle={32}
           >

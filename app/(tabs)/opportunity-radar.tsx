@@ -112,6 +112,7 @@ function bandLabel(band: OpportunityCandidate['band']): string {
 export default function OpportunityRadarScreen() {
   const configured = useConnection((state) => state.configured);
   const connectionStatus = useConnection((state) => state.status);
+  const connectionRevision = useConnection((state) => state.revision);
   const initializeConnection = useConnection((state) => state.initialize);
   const markConnection = useConnection((state) => state.mark);
   const savedVideos = useResearch((state) => state.savedVideos);
@@ -170,6 +171,18 @@ export default function OpportunityRadarScreen() {
       controllerRef.current = null;
     };
   }, [initializeConnection]);
+
+  const lastKeyRevisionRef = useRef(connectionRevision);
+  useEffect(() => {
+    if (lastKeyRevisionRef.current === connectionRevision) return;
+    lastKeyRevisionRef.current = connectionRevision;
+    // Invalidate any in-flight scan if the YouTube API key is updated or cleared.
+    if (!controllerRef.current) return;
+    sequenceRef.current += 1;
+    controllerRef.current.abort();
+    controllerRef.current = null;
+    setLoading(false);
+  }, [connectionRevision]);
 
   const analysis = useMemo(() => analyzeOpportunityVideos(videos), [videos]);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
@@ -268,7 +281,13 @@ export default function OpportunityRadarScreen() {
             return usage.generalUnits < DAILY_YOUTUBE_QUOTA_LIMIT;
           },
         );
-        if (!mountedRef.current || requestId !== sequenceRef.current) return;
+        if (
+          !mountedRef.current ||
+          requestId !== sequenceRef.current ||
+          keyRevision !== useConnection.getState().revision
+        ) {
+          return;
+        }
         setVideos(result.items);
         setBandFilter('all');
         setLengthFilter('all');
@@ -278,7 +297,13 @@ export default function OpportunityRadarScreen() {
         pushSearchHistory(cleanQuery);
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch (requestError) {
-        if (!mountedRef.current || requestId !== sequenceRef.current) return;
+        if (
+          !mountedRef.current ||
+          requestId !== sequenceRef.current ||
+          keyRevision !== useConnection.getState().revision
+        ) {
+          return;
+        }
         if (invalidKey(requestError)) markConnection('Invalid');
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         setError(apiProblem(requestError));

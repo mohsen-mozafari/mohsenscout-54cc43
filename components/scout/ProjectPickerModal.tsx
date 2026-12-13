@@ -33,8 +33,8 @@ export function ProjectPickerModal({
   const toggleItemInProject = useResearch((s) => s.toggleItemInProject);
   const [newName, setNewName] = useState('');
   const { height: windowHeight } = useWindowDimensions();
-  const cardMaxHeight = Math.max(340, Math.round(windowHeight * 0.84));
-  const listMaxHeight = Math.max(160, Math.round(windowHeight * 0.42));
+  const cardMaxHeight = Math.max(260, Math.round(windowHeight * 0.82));
+  const listMaxHeight = Math.max(100, Math.round(windowHeight * 0.38));
 
   const handleClose = () => {
     setNewName('');
@@ -52,7 +52,7 @@ export function ProjectPickerModal({
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={handleClose}>
       <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.backdrop}
       >
         <View style={[styles.card, { maxHeight: cardMaxHeight }]}>
@@ -95,7 +95,7 @@ export function ProjectPickerModal({
           </View>
 
           <ScrollView
-            style={[styles.list, { maxHeight: listMaxHeight }]}
+            style={[styles.list, { maxHeight: listMaxHeight, flexShrink: 1 }]}
             contentContainerStyle={{ gap: 8 }}
             keyboardShouldPersistTaps="handled"
           >

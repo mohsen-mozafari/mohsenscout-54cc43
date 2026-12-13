@@ -120,6 +120,7 @@ export function SearchFiltersPanel({
         <View style={styles.filterToggleRow}>
           <PressableFeedback
             accessibilityRole="button"
+            accessibilityState={{ selected: options.definition === 'high' }}
             onPress={() =>
               onSelectFilter('definition', options.definition === 'high' ? 'any' : 'high')
             }
@@ -139,6 +140,7 @@ export function SearchFiltersPanel({
           </PressableFeedback>
           <PressableFeedback
             accessibilityRole="button"
+            accessibilityState={{ selected: options.caption === 'closedCaption' }}
             onPress={() =>
               onSelectFilter(
                 'caption',

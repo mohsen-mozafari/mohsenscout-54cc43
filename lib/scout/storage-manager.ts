@@ -171,19 +171,52 @@ export async function getStorageReport(): Promise<StorageReport> {
   };
 }
 
-let activeMaintenanceJob: Promise<MaintenanceResult> | null = null;
-
-export async function runStorageMaintenance(options?: {
+type MaintenanceOptions = {
   force?: boolean;
   aggressive?: boolean;
-}): Promise<MaintenanceResult> {
+};
+
+let activeMaintenanceJob: Promise<MaintenanceResult> | null = null;
+let activeMaintenanceOptions: { force: boolean; aggressive: boolean } | null = null;
+let pendingEscalatedOptions: { force: boolean; aggressive: boolean } | null = null;
+
+export async function runStorageMaintenance(
+  options?: MaintenanceOptions,
+): Promise<MaintenanceResult> {
+  const requested = {
+    force: options?.force ?? false,
+    aggressive: options?.aggressive ?? false,
+  };
+
   if (activeMaintenanceJob) {
-    return activeMaintenanceJob;
+    const active = activeMaintenanceOptions;
+    const needsEscalation =
+      (requested.force && !active?.force) || (requested.aggressive && !active?.aggressive);
+    if (!needsEscalation) {
+      return activeMaintenanceJob;
+    }
+    pendingEscalatedOptions = {
+      force: (pendingEscalatedOptions?.force ?? false) || requested.force,
+      aggressive: (pendingEscalatedOptions?.aggressive ?? false) || requested.aggressive,
+    };
+    const firstResult = await activeMaintenanceJob;
+    if (pendingEscalatedOptions) {
+      const nextOptions = pendingEscalatedOptions;
+      pendingEscalatedOptions = null;
+      const followUp = await runStorageMaintenance(nextOptions);
+      return {
+        removedKeys: firstResult.removedKeys + followUp.removedKeys,
+        freedBytes: firstResult.freedBytes + followUp.freedBytes,
+      };
+    }
+    return firstResult;
   }
 
-  const job = executeStorageMaintenance(options).finally(() => {
+  activeMaintenanceOptions = requested;
+  const job = executeStorageMaintenance(requested).finally(() => {
     if (activeMaintenanceJob === job) {
       activeMaintenanceJob = null;
+      activeMaintenanceOptions = null;
     }
   });
   activeMaintenanceJob = job;
@@ -308,7 +341,7 @@ async function executeStorageMaintenance(options?: {
     // Legacy sweep is best-effort
   }
 
-  await runBgStep(() => optimizeDatabase()).catch(() => undefined);
+  await runBgStep(() => optimizeDatabase(aggressive)).catch(() => undefined);
   await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
   return { removedKeys, freedBytes };

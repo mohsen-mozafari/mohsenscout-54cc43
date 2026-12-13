@@ -21,10 +21,10 @@ export function similarityScore(left: string, right: string): number {
 export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
 
 export function titleFormat(title: string): TitleFormat {
-  if (/^\d+/.test(title)) {
+  if (/^[\d۰-۹٠-٩]+/.test(title)) {
     return "number-led";
   }
-  if (title.includes("?")) {
+  if (title.includes("?") || title.includes("؟")) {
     return "question";
   }
   if (/how /i.test(title)) {

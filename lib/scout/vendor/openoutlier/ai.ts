@@ -29,7 +29,7 @@ const STOP_WORDS = new Set([
 export function tokenizeTitle(title: string): string[] {
   return title
     .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, " ")
+    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
     .split(/\s+/)
     .filter((token) => token.length >= 3)
     .filter((token) => !STOP_WORDS.has(token));

@@ -679,13 +679,15 @@ export async function pruneMigrationQuarantine(
   // No-op on AsyncStorage web fallback
 }
 
-export async function optimizeDatabase(): Promise<void> {
+export async function optimizeDatabase(_aggressive = false): Promise<void> {
   // No-op on AsyncStorage web fallback
 }
 
 // ---------------------------------------------------------------------------
 // Crash & Diagnostic Logs
 // ---------------------------------------------------------------------------
+
+const CRASH_LOGS_QUARANTINE_KEY = 'scout:db:quarantine:crash_logs';
 
 export async function appendCrashLog(entry: CrashLogEntry): Promise<void> {
   try {
@@ -700,12 +702,20 @@ export async function appendCrashLog(entry: CrashLogEntry): Promise<void> {
 }
 
 export async function readCrashLogs(limit = MAX_CRASH_LOGS): Promise<CrashLogEntry[]> {
+  let raw: string | null = null;
   try {
-    const raw = await AsyncStorage.getItem(CRASH_LOGS_KEY);
+    raw = await AsyncStorage.getItem(CRASH_LOGS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter(isCrashLogEntry).slice(0, limit) : [];
+    if (!Array.isArray(parsed)) {
+      await AsyncStorage.setItem(CRASH_LOGS_QUARANTINE_KEY, raw).catch(() => undefined);
+      return [];
+    }
+    return parsed.filter(isCrashLogEntry).slice(0, limit);
   } catch {
+    if (raw) {
+      await AsyncStorage.setItem(CRASH_LOGS_QUARANTINE_KEY, raw).catch(() => undefined);
+    }
     return [];
   }
 }
