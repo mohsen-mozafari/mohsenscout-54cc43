@@ -399,8 +399,9 @@ void test('1.0.8 — third-pass structural regressions: workingChanged, recovery
     imageRecovery.includes('globalGeneration += 1'),
     'clearRecoveryCache() must advance globalGeneration to invalidate in-flight requests',
   );
-  assert.ok(
-    youtube.includes("if (signal?.aborted) throw new Error('Aborted');\n\n  const hits"),
+  assert.match(
+    youtube,
+    /if \(signal\?\.aborted\) throw (?:makeAbortError\(\)|new Error\('Aborted'\));\s+const hits/,
     'searchVideos must abort before returning/caching un-enriched results',
   );
   assert.ok(
