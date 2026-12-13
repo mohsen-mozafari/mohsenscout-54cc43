@@ -642,6 +642,11 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
   assert.match(moduleConfig, /ScoutPythonModule/);
   assert.match(moduleGradle, /apply plugin: ['"]com\.chaquo\.python['"]/);
   assert.match(moduleGradle, /version = ['"]3\.11['"]/);
+  assert.match(
+    moduleGradle,
+    /android\s*\{\s*namespace\s+['"]me\.bilt\.scout\.python['"]\s*defaultConfig\s*\{\s*ndk\s*\{\s*abiFilters\s+['"]arm64-v8a['"]/,
+    'Chaquopy requires an explicit ARM64 ABI filter in the Android module which owns its Python runtime',
+  );
   assert.match(moduleGradle, /install\(['"]-r['"], ['"]\.\.\/\.\.\/tools\/youtube-scout\/requirements\.txt['"]\)/);
   assert.match(moduleGradle, /srcDir\(['"]\.\.\/\.\.\/tools\/youtube-scout\/scripts['"]\)/);
   assert.doesNotMatch(moduleGradle, /chaquopy_java/, 'The Chaquopy plugin supplies the runtime; do not add a duplicate binary dependency');
