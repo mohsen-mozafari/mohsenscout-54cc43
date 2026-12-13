@@ -7,6 +7,7 @@ on:
       - 'package.json'
       - 'package-lock.json'
       - '.github/workflows/validate-tmp-override.yml'
+      - 'tests/upstream-engine-integration.test.ts'
 permissions:
   contents: write
 jobs:
