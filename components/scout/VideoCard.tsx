@@ -168,15 +168,18 @@ function VideoCardInner({
 
   const mountedRef = useRef(true);
   const activeVideoIdRef = useRef(video.id);
+  const translateAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     activeVideoIdRef.current = video.id;
+    translateAbortRef.current?.abort();
   }, [video.id]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      translateAbortRef.current?.abort();
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
     };
   }, []);
@@ -192,17 +195,28 @@ function VideoCardInner({
       return;
     }
     const targetId = video.id;
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
     setTranslating(true);
     try {
-      const next = await translateVideo(video);
-      if (!mountedRef.current || activeVideoIdRef.current !== targetId) return;
+      const next = await translateVideo(video, controller.signal);
+      if (!mountedRef.current || activeVideoIdRef.current !== targetId || controller.signal.aborted) {
+        return;
+      }
       setTranslation(next);
       setBilingual(true);
     } catch (err) {
-      if (!mountedRef.current || activeVideoIdRef.current !== targetId) return;
+      if (!mountedRef.current || activeVideoIdRef.current !== targetId || controller.signal.aborted) {
+        return;
+      }
       setTranslateError(err instanceof Error ? err.message : 'Could not translate this video.');
     } finally {
-      if (mountedRef.current && activeVideoIdRef.current === targetId) {
+      if (
+        mountedRef.current &&
+        activeVideoIdRef.current === targetId &&
+        translateAbortRef.current === controller
+      ) {
         setTranslating(false);
       }
     }

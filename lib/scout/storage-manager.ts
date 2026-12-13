@@ -171,7 +171,26 @@ export async function getStorageReport(): Promise<StorageReport> {
   };
 }
 
+let activeMaintenanceJob: Promise<MaintenanceResult> | null = null;
+
 export async function runStorageMaintenance(options?: {
+  force?: boolean;
+  aggressive?: boolean;
+}): Promise<MaintenanceResult> {
+  if (activeMaintenanceJob) {
+    return activeMaintenanceJob;
+  }
+
+  const job = executeStorageMaintenance(options).finally(() => {
+    if (activeMaintenanceJob === job) {
+      activeMaintenanceJob = null;
+    }
+  });
+  activeMaintenanceJob = job;
+  return job;
+}
+
+async function executeStorageMaintenance(options?: {
   force?: boolean;
   aggressive?: boolean;
 }): Promise<MaintenanceResult> {

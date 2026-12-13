@@ -192,6 +192,7 @@ export default function ChannelAnalyzerScreen() {
           <PressableFeedback
             onPress={() => goBackOrReplace('/(tabs)/opportunity-radar')}
             accessibilityRole="button"
+            hitSlop={10}
             style={styles.backButton}
           >
             <ArrowLeft size={17} color={ink.secondary} />
@@ -391,8 +392,8 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
   safeArea: { flex: 1 },
-  content: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112, gap: 13 },
-  backButton: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', paddingVertical: 6 },
+  content: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 36, gap: 13 },
+  backButton: { flexDirection: 'row', alignItems: 'center', gap: 7, alignSelf: 'flex-start', minHeight: 44, paddingVertical: 8 },
   backText: { color: ink.secondary, fontSize: 12, fontWeight: '600' },
   heading: { gap: 7 },
   titleLine: { flexDirection: 'row', alignItems: 'center', gap: 9 },

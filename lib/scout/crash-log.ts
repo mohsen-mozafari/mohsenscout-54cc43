@@ -9,6 +9,7 @@ export type { CrashLogEntry };
 
 const recentSignatures = new Map<string, number>();
 const DEDUPE_WINDOW_MS = 10_000;
+const MAX_RECENT_SIGNATURES = 100;
 
 function truncate(value: string | undefined, max: number): string | undefined {
   if (!value) return undefined;
@@ -33,6 +34,11 @@ export function recordDiagnostic(
     const cutoff = now - DEDUPE_WINDOW_MS;
     for (const [key, ts] of recentSignatures) {
       if (ts < cutoff) recentSignatures.delete(key);
+    }
+    while (recentSignatures.size > MAX_RECENT_SIGNATURES) {
+      const oldestKey = recentSignatures.keys().next().value;
+      if (!oldestKey) break;
+      recentSignatures.delete(oldestKey);
     }
   }
 

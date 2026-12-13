@@ -71,10 +71,19 @@ function getSourceWriteRevision(desk: Desk, sourceName: string): number {
   return sourceWriteRevisions.get(retryKey(desk, sourceName)) ?? 0;
 }
 
+const MAX_SOURCE_WRITE_REVISIONS = 250;
+
 function bumpSourceWriteRevision(desk: Desk, sourceName: string): number {
   const key = retryKey(desk, sourceName);
   const next = (sourceWriteRevisions.get(key) ?? 0) + 1;
+  sourceWriteRevisions.delete(key);
   sourceWriteRevisions.set(key, next);
+  if (sourceWriteRevisions.size > MAX_SOURCE_WRITE_REVISIONS) {
+    const oldestKey = sourceWriteRevisions.keys().next().value;
+    if (oldestKey && oldestKey !== key) {
+      sourceWriteRevisions.delete(oldestKey);
+    }
+  }
   return next;
 }
 
@@ -1173,6 +1182,13 @@ export const useSaved = create<SavedStore>((set, get) => ({
             );
           }
           const unique = dedupeStories(parsed);
+          if (malformedRows.length > 0) {
+            await storagePool
+              .enqueue(() => replaceSavedStories(toSavedEntries(unique)), {
+                priority: 'critical',
+              })
+              .catch(() => undefined);
+          }
           set({ items: unique, idSet: new Set(unique.map((s) => s.id)), ready: true, error: '' });
           return;
         }

@@ -109,6 +109,8 @@ function ArticleReaderModalInner({
   const requestIdRef = useRef(0);
   const modeIntentRef = useRef<ReadMode>('en');
   const articleAbortRef = useRef<AbortController | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
+  const savingStoryRef = useRef(false);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
@@ -138,6 +140,8 @@ function ArticleReaderModalInner({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      articleAbortRef.current?.abort();
+      translateAbortRef.current?.abort();
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
     };
@@ -157,10 +161,14 @@ function ArticleReaderModalInner({
   };
 
   const handleToggleSaveStory = async () => {
+    if (savingStoryRef.current) return;
+    savingStoryRef.current = true;
     try {
       await toggleSaved(story);
     } catch {
       if (mountedRef.current) setError('Could not update saved stories.');
+    } finally {
+      savingStoryRef.current = false;
     }
   };
 
@@ -209,9 +217,11 @@ function ArticleReaderModalInner({
   useEffect(() => {
     if (!visible) {
       articleAbortRef.current?.abort();
+      translateAbortRef.current?.abort();
       return undefined;
     }
     articleAbortRef.current?.abort();
+    translateAbortRef.current?.abort();
     const controller = new AbortController();
     articleAbortRef.current = controller;
     const reqId = ++requestIdRef.current;
@@ -257,6 +267,7 @@ function ArticleReaderModalInner({
     return () => {
       active = false;
       controller.abort();
+      translateAbortRef.current?.abort();
       requestIdRef.current += 1;
     };
   }, [visible, story, scrollProgress]);
@@ -274,21 +285,37 @@ function ArticleReaderModalInner({
     }
     const reqId = requestIdRef.current;
     const targetStoryId = story.id;
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
     setTranslating(true);
     setError('');
     try {
-      const translated = await translateArticleText(targetStoryId, story.title, paragraphs);
-      if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
+      const translated = await translateArticleText(
+        targetStoryId,
+        story.title,
+        paragraphs,
+        controller.signal,
+      );
+      if (requestIdRef.current !== reqId || story.id !== targetStoryId || controller.signal.aborted) {
+        return;
+      }
       setFaTitle(translated.title);
       setFaParagraphs(translated.paragraphs);
       if (modeIntentRef.current === mode) {
         setReadMode(mode);
       }
     } catch (err) {
-      if (requestIdRef.current !== reqId || story.id !== targetStoryId) return;
+      if (requestIdRef.current !== reqId || story.id !== targetStoryId || controller.signal.aborted) {
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Could not translate article.');
     } finally {
-      if (requestIdRef.current === reqId && story.id === targetStoryId) {
+      if (
+        requestIdRef.current === reqId &&
+        story.id === targetStoryId &&
+        translateAbortRef.current === controller
+      ) {
         setTranslating(false);
       }
     }

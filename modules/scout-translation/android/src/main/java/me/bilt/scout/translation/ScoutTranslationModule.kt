@@ -42,6 +42,7 @@ class ScoutTranslationModule : Module() {
   private var destroyed = false
   private var client: Translator? = null
   private var savedCutoutMode: Int? = null
+  private var immersiveActive = false
 
   private fun translator(): Translator = client ?: Translation.getClient(
     TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
@@ -306,6 +307,7 @@ class ScoutTranslationModule : Module() {
               controller.systemBarsBehavior =
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
               controller.hide(WindowInsetsCompat.Type.systemBars())
+              immersiveActive = true
             } else {
               if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 savedCutoutMode?.let { previousMode ->
@@ -316,6 +318,7 @@ class ScoutTranslationModule : Module() {
                 savedCutoutMode = null
               }
               controller.show(WindowInsetsCompat.Type.systemBars())
+              immersiveActive = false
             }
           }
           promise.resolve(true)
@@ -331,7 +334,7 @@ class ScoutTranslationModule : Module() {
         job?.let { fail(it, OperationError("MODULE_CLOSED", "Offline translation has closed. Try again.")) }
         try {
           val window = appContext.currentActivity?.window
-          if (window != null && savedCutoutMode != null) {
+          if (window != null && (immersiveActive || savedCutoutMode != null)) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
               savedCutoutMode?.let { previousMode ->
                 window.attributes = window.attributes.apply {
@@ -340,6 +343,7 @@ class ScoutTranslationModule : Module() {
               }
             }
             savedCutoutMode = null
+            immersiveActive = false
             WindowCompat.getInsetsController(window, window.decorView)
               .show(WindowInsetsCompat.Type.systemBars())
           }

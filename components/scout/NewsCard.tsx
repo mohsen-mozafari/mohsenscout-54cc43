@@ -101,11 +101,13 @@ function NewsCardInner({
   const activeKeyRef = useRef(storyKey);
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const translateAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      translateAbortRef.current?.abort();
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
     };
   }, []);
@@ -113,6 +115,7 @@ function NewsCardInner({
   useEffect(() => {
     if (activeKeyRef.current !== storyKey) {
       activeKeyRef.current = storyKey;
+      translateAbortRef.current?.abort();
       setTranslated(undefined);
       setLangView('en');
       setError('');
@@ -139,17 +142,28 @@ function NewsCardInner({
     }
     if (busy) return;
     const requestedKey = storyKey;
+    translateAbortRef.current?.abort();
+    const controller = new AbortController();
+    translateAbortRef.current = controller;
     setBusy(true);
     try {
-      const output = await translateStory(story);
-      if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
+      const output = await translateStory(story, controller.signal);
+      if (!mountedRef.current || activeKeyRef.current !== requestedKey || controller.signal.aborted) {
+        return;
+      }
       setTranslated(output);
       setLangView('both');
     } catch (e) {
-      if (!mountedRef.current || activeKeyRef.current !== requestedKey) return;
+      if (!mountedRef.current || activeKeyRef.current !== requestedKey || controller.signal.aborted) {
+        return;
+      }
       setError(e instanceof Error ? e.message : 'Could not translate this story.');
     } finally {
-      if (mountedRef.current && activeKeyRef.current === requestedKey) {
+      if (
+        mountedRef.current &&
+        activeKeyRef.current === requestedKey &&
+        translateAbortRef.current === controller
+      ) {
         setBusy(false);
       }
     }

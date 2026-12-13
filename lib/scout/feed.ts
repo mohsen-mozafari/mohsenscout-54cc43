@@ -967,8 +967,11 @@ function mapFeedEntry(entry: unknown, source: Source): Story | null {
   const bodyHtml = decoded(
     pick(item, 'content:encoded', 'content', 'atom:content', 'body', 'fulltext'),
   );
-  const body = plain(bodyHtml);
-  const summary = plain(summaryHtml);
+  const rawBody = plain(bodyHtml);
+  const rawSummary = plain(summaryHtml);
+  const body = rawBody.length > 25_000 ? `${rawBody.slice(0, 25_000)}…` : rawBody;
+  const summary = rawSummary.length > 2_000 ? `${rawSummary.slice(0, 2_000)}…` : rawSummary;
+  const safeTitle = title.length > 500 ? `${title.slice(0, 500)}…` : title;
   const categories = pickAll(item, 'category', 'atom:category', 'dc:subject')
     .map((c) => str(c) || str(node(c)['@_term']) || str(node(c)['@_label']))
     .join(' ');
@@ -1012,8 +1015,8 @@ function mapFeedEntry(entry: unknown, source: Source): Story | null {
   }
   return {
     id: url,
-    title,
-    summary: summary || body.split(/\n+/)[0] || '',
+    title: safeTitle,
+    summary: summary || (body.split(/\n+/)[0] || '').slice(0, 2_000),
     body,
     date,
     image,

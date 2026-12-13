@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import http.client
 import json
 import os
 import re
@@ -271,7 +272,11 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
         attempt += 1
         try:
             with urllib.request.urlopen(req, timeout=TIMEOUT_S) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                raw = resp.read()
+            payload = json.loads(raw.decode("utf-8"))
+            if not isinstance(payload, dict):
+                raise ScoutError("YouTube returned an unexpected response format.", EXIT_API)
+            return payload
         except urllib.error.HTTPError as exc:
             try:
                 body = json.loads(exc.read().decode("utf-8"))
@@ -282,16 +287,22 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
                 sleeper(2.0)
                 continue
             raise err from None
-        except urllib.error.URLError as exc:
-            if attempt <= retries:
-                sleeper(2.0)
-                continue
-            raise ScoutError(f"Could not reach YouTube: {exc.reason}", EXIT_API) from None
         except TimeoutError:
             if attempt <= retries:
                 sleeper(2.0)
                 continue
             raise ScoutError("YouTube did not answer within 15 seconds.", EXIT_API) from None
+        except (urllib.error.URLError, http.client.HTTPException, OSError) as exc:
+            if attempt <= retries:
+                sleeper(2.0)
+                continue
+            reason = getattr(exc, "reason", None) or str(exc) or "network error"
+            raise ScoutError(f"Could not reach YouTube: {reason}", EXIT_API) from None
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            if attempt <= retries:
+                sleeper(2.0)
+                continue
+            raise ScoutError("YouTube returned an unreadable response. Try again.", EXIT_API) from None
 
 
 # --------------------------------------------------------------------------- #
@@ -546,9 +557,14 @@ def cache_read(video_id: str, cache_dir: Path | None) -> dict | None:
         return None
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
-    if time.time() - float(data.get("saved_at") or 0) > CACHE_TTL_S:
+    if not isinstance(data, dict):
+        return None
+    saved_at = data.get("saved_at")
+    if isinstance(saved_at, bool) or not isinstance(saved_at, (int, float)):
+        return None
+    if time.time() - float(saved_at) > CACHE_TTL_S:
         return None
     return data
 

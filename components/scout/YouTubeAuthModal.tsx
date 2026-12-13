@@ -64,6 +64,7 @@ function YouTubeAuthModalInner({
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
   const [ambiguousRedirect, setAmbiguousRedirect] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const webViewRef = useRef<WebView<object> | null>(null);
   const notifiedRef = useRef(false);
   const retryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -202,10 +203,30 @@ function YouTubeAuthModalInner({
             domStorageEnabled
             sharedCookiesEnabled
             thirdPartyCookiesEnabled
-            onLoadStart={() => setLoading(true)}
+            onLoadStart={() => {
+              setLoading(true);
+              setLoadError('');
+            }}
             onLoadEnd={() => {
               setLoading(false);
               webViewRef.current?.injectJavaScript(AUTH_STATE_PROBE_JS);
+            }}
+            onError={(event) => {
+              setLoading(false);
+              const desc = event.nativeEvent.description?.trim();
+              setLoadError(
+                desc
+                  ? `Could not load YouTube sign-in (${desc}).`
+                  : 'Could not load YouTube sign-in. Check your connection and retry.',
+              );
+            }}
+            onHttpError={(event) => {
+              if (event.nativeEvent.statusCode >= 400) {
+                setLoading(false);
+                setLoadError(
+                  `YouTube returned HTTP ${event.nativeEvent.statusCode}. Please try again.`,
+                );
+              }
             }}
             onShouldStartLoadWithRequest={(req) => {
               if (!req.url) return false;
@@ -218,6 +239,19 @@ function YouTubeAuthModalInner({
           {loading && (
             <View pointerEvents="none" style={styles.loading}>
               <Spinner size="md" color={ink.accent} />
+            </View>
+          )}
+          {!!loadError && !completed && (
+            <View style={styles.errorBanner}>
+              <Text style={[ui.small, { color: ink.danger, flex: 1 }]}>{loadError}</Text>
+              <Action
+                title="Retry"
+                onPress={() => {
+                  setLoadError('');
+                  setLoading(true);
+                  webViewRef.current?.reload();
+                }}
+              />
             </View>
           )}
         </View>
@@ -289,5 +323,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: 'rgba(6, 9, 17, 0.35)',
+  },
+  errorBanner: {
+    position: 'absolute',
+    left: 14,
+    right: 14,
+    bottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: ink.panel,
+    borderWidth: 1,
+    borderColor: ink.danger,
   },
 });

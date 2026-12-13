@@ -78,7 +78,9 @@ function YouTubeEmbedInner({
     onSpeedChange,
   ]);
 
-  const postYouTubeCommand = useCallback((func: string, args: unknown[] = []) => {
+  const pendingCommandsRef = useRef<{ func: string; args: unknown[] }[]>([]);
+
+  const dispatchYouTubeCommand = useCallback((func: string, args: unknown[] = []) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     try {
@@ -90,6 +92,20 @@ function YouTubeEmbedInner({
       // Cross-origin frame not ready yet
     }
   }, []);
+
+  const postYouTubeCommand = useCallback(
+    (func: string, args: unknown[] = []) => {
+      if (!readyReportedRef.current) {
+        if (pendingCommandsRef.current.length >= 12) {
+          pendingCommandsRef.current.shift();
+        }
+        pendingCommandsRef.current.push({ func, args });
+        return;
+      }
+      dispatchYouTubeCommand(func, args);
+    },
+    [dispatchYouTubeCommand],
+  );
 
   const clearLoadTimers = useCallback(() => {
     if (readyFallbackTimerRef.current) {
@@ -105,6 +121,7 @@ function YouTubeEmbedInner({
     isPlayingRef.current = false;
     readyReportedRef.current = false;
     erroredRef.current = false;
+    pendingCommandsRef.current = [];
     clearLoadTimers();
     return clearLoadTimers;
   }, [clearLoadTimers, initialTime]);
@@ -125,9 +142,13 @@ function YouTubeEmbedInner({
     if (readyReportedRef.current || erroredRef.current) return;
     readyReportedRef.current = true;
     clearLoadTimers();
+    const queued = pendingCommandsRef.current.splice(0);
+    for (const cmd of queued) {
+      dispatchYouTubeCommand(cmd.func, cmd.args);
+    }
     callbacksRef.current.onLoadEnd?.();
     callbacksRef.current.onReady?.();
-  }, [clearLoadTimers]);
+  }, [clearLoadTimers, dispatchYouTubeCommand]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;

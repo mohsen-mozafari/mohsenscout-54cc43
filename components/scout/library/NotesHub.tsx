@@ -118,7 +118,10 @@ export function NotesHub({ onPlayVideo }: { onPlayVideo: (video: Video) => void 
       if (!tsList || tsList.length === 0) continue;
       const key = `video:${videoId}`;
       const existing = map.get(key);
-      const latestTs = Math.max(...tsList.map((t) => t.createdAt || 0));
+      let latestTs = 0;
+      for (const t of tsList) {
+        if ((t.createdAt || 0) > latestTs) latestTs = t.createdAt || 0;
+      }
       if (existing) {
         existing.timestamps = tsList;
         existing.updatedAt = Math.max(existing.updatedAt, latestTs);

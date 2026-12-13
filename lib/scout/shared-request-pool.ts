@@ -36,6 +36,9 @@ export class SharedRequestPool<T> {
     }
 
     let entry = forceNew ? undefined : this.entries.get(key);
+    if (entry?.controller.signal.aborted) {
+      entry = undefined;
+    }
     if (!entry) {
       const controller = new AbortController();
       const promise = Promise.resolve()
@@ -72,6 +75,9 @@ export class SharedRequestPool<T> {
         settled = true;
         activeEntry.consumers = Math.max(0, activeEntry.consumers - 1);
         if (activeEntry.consumers === 0) {
+          if (this.entries.get(key) === activeEntry) {
+            this.entries.delete(key);
+          }
           activeEntry.controller.abort();
         }
         reject(createAbortError());

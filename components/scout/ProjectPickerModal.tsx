@@ -8,6 +8,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { Action, ui } from '@/components/scout/DeskUI';
@@ -31,6 +32,9 @@ export function ProjectPickerModal({
   const createProject = useResearch((s) => s.createProject);
   const toggleItemInProject = useResearch((s) => s.toggleItemInProject);
   const [newName, setNewName] = useState('');
+  const { height: windowHeight } = useWindowDimensions();
+  const cardMaxHeight = Math.max(340, Math.round(windowHeight * 0.84));
+  const listMaxHeight = Math.max(160, Math.round(windowHeight * 0.42));
 
   const handleClose = () => {
     setNewName('');
@@ -51,7 +55,7 @@ export function ProjectPickerModal({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.backdrop}
       >
-        <View style={styles.card}>
+        <View style={[styles.card, { maxHeight: cardMaxHeight }]}>
           <View style={styles.header}>
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={styles.title}>Research Projects</Text>
@@ -91,7 +95,7 @@ export function ProjectPickerModal({
           </View>
 
           <ScrollView
-            style={styles.list}
+            style={[styles.list, { maxHeight: listMaxHeight }]}
             contentContainerStyle={{ gap: 8 }}
             keyboardShouldPersistTaps="handled"
           >
