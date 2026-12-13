@@ -1,6 +1,6 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
-import { Clock, KeyRound, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
+import { Clock, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -14,7 +14,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Action, ErrorText, ui } from '@/components/scout/DeskUI';
+import { Action, ApiKeyStatusPill, ErrorBanner, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';
@@ -563,7 +563,7 @@ export default function YouTubeSearchScreen() {
                 setUserEdited(true);
                 setQuery('');
               }}
-              hitSlop={8}
+              hitSlop={10}
             >
               <X size={15} color={ink.quiet} strokeWidth={2} />
             </PressableFeedback>
@@ -650,7 +650,7 @@ export default function YouTubeSearchScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={`Unpin ${p.query}`}
                 onPress={() => removeSavedSearch(p.id)}
-                hitSlop={6}
+                hitSlop={12}
               >
                 <X size={12} color={ink.quiet} strokeWidth={2} />
               </PressableFeedback>
@@ -689,19 +689,31 @@ export default function YouTubeSearchScreen() {
       )}
 
       {!!error && (
-        <View style={{ gap: 8 }}>
-          <ErrorText>{error}</ErrorText>
-          {(!configured || status === 'Invalid') && !showKeyEditor && (
-            <Action title="Open API Key Editor" onPress={() => setShowKeyEditor(true)} />
-          )}
-        </View>
+        <ErrorBanner
+          actionLabel={
+            (!configured || status === 'Invalid') && !showKeyEditor
+              ? 'Open API Key Editor'
+              : query.trim()
+                ? 'Retry'
+                : undefined
+          }
+          onAction={
+            (!configured || status === 'Invalid') && !showKeyEditor
+              ? () => setShowKeyEditor(true)
+              : query.trim()
+                ? () => void runSearch()
+                : undefined
+          }
+        >
+          {error}
+        </ErrorBanner>
       )}
-      {!!enrichmentWarning && <ErrorText>{enrichmentWarning}</ErrorText>}
+      {!!enrichmentWarning && <ErrorBanner tone="amber">{enrichmentWarning}</ErrorBanner>}
 
       {/* Results Summary Strip */}
       {items.length > 0 && (
         <View style={styles.resultsBar}>
-          <Text style={ui.small}>
+          <Text style={[ui.small, styles.tabularText]}>
             {items.length} {items.length === 1 ? 'video' : 'videos'}
             {todaySearchCalls > 0 || uncertainSearchToday > 0
               ? ` · ${uncertainSearchToday > 0 ? `~${todaySearchCalls}+ (${uncertainSearchToday} uncertain)` : todaySearchCalls}/${DAILY_YOUTUBE_SEARCH_LIMIT} searches`
@@ -713,6 +725,7 @@ export default function YouTubeSearchScreen() {
           {!!query.trim() && (
             <PressableFeedback
               accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={handleTogglePin}
               style={[styles.pinAction, matchedPinned && styles.pinActionActive]}
             >
@@ -731,33 +744,15 @@ export default function YouTubeSearchScreen() {
     <View style={styles.screen}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
         {/* Pinned Top Bar: paints immediately on frame 1 without waiting for list cards */}
-        <View style={styles.pinnedBar}>
+        <View style={[styles.pinnedBar, ui.screenFrame]}>
           <Text accessibilityRole="header" style={styles.pageTitle}>
             YouTube
           </Text>
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityLabel="Configure YouTube API key"
+          <ApiKeyStatusPill
+            configured={configured}
+            status={status}
             onPress={() => setShowKeyEditor((v) => !v)}
-            style={[
-              styles.keyPill,
-              configured && status !== 'Invalid' ? styles.keyPillReady : styles.keyPillMissing,
-            ]}
-          >
-            <KeyRound
-              size={12.5}
-              color={configured && status !== 'Invalid' ? ink.live : ink.amber}
-              strokeWidth={2}
-            />
-            <Text
-              style={[
-                styles.keyPillText,
-                { color: configured && status !== 'Invalid' ? ink.live : ink.amber },
-              ]}
-            >
-              {configured ? (status === 'Invalid' ? 'Key Invalid' : 'API Ready') : 'Set API Key'}
-            </Text>
-          </PressableFeedback>
+          />
         </View>
         {searching && (
           <View pointerEvents="none" style={styles.searchProgressTrack}>
@@ -773,7 +768,11 @@ export default function YouTubeSearchScreen() {
           maxToRenderPerBatch={3}
           updateCellsBatchingPeriod={50}
           windowSize={5}
-          contentContainerStyle={[styles.list, { paddingBottom: Math.max(insets.bottom, 16) + 92 }]}
+          contentContainerStyle={[
+            styles.list,
+            ui.screenFrame,
+            { paddingBottom: Math.max(insets.bottom, 16) + 92 },
+          ]}
           ItemSeparatorComponent={ListGap}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
@@ -901,30 +900,13 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     color: ink.text,
-    fontSize: 23,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '800',
-    letterSpacing: -0.4,
+    letterSpacing: -0.45,
   },
-  keyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  keyPillReady: {
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
-    borderColor: 'rgba(16, 185, 129, 0.3)',
-  },
-  keyPillMissing: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
-  },
-  keyPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+  tabularText: {
+    fontVariant: ['tabular-nums'],
   },
   keyCard: {
     backgroundColor: ink.panel,
@@ -1012,6 +994,7 @@ const styles = StyleSheet.create({
     color: ink.black,
     fontSize: 9.5,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   goBtn: {
     width: 44,

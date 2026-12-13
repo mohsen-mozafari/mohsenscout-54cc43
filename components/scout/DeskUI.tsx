@@ -2,6 +2,9 @@ import { Button, Input, PressableFeedback, Spinner } from 'heroui-native';
 import { Image } from 'expo-image';
 import {
   AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  KeyRound,
   Orbit,
   Search,
   SlidersHorizontal,
@@ -9,7 +12,7 @@ import {
   X,
 } from 'lucide-react-native';
 import { memo, useState, type ReactNode } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
 import { httpUrl, isPublicHttpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
@@ -144,6 +147,7 @@ export function SearchBar({
             onPress={() => onChange('')}
             accessibilityRole="button"
             accessibilityLabel="Clear search"
+            hitSlop={8}
             style={ui.clearBtn}
           >
             <X size={14} strokeWidth={2} color={ink.secondary} />
@@ -211,6 +215,7 @@ export function Choices<T extends string | number>({
         }}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
+        hitSlop={{ top: 5, bottom: 5 }}
         style={[ui.chip, active ? ui.chipActive : null]}
       >
         <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
@@ -269,6 +274,87 @@ export function ErrorText({ children }: { children: ReactNode }) {
   );
 }
 
+export function ErrorBanner({
+  children,
+  actionLabel,
+  onAction,
+  tone = 'danger',
+}: {
+  children: ReactNode;
+  actionLabel?: string;
+  onAction?: () => void;
+  tone?: 'danger' | 'amber';
+}) {
+  const isAmber = tone === 'amber';
+  const color = isAmber ? ink.amber : ink.danger;
+  const Icon = isAmber ? AlertTriangle : AlertCircle;
+  return (
+    <View
+      accessibilityRole="alert"
+      style={[
+        ui.errorBanner,
+        isAmber
+          ? { backgroundColor: ink.amberSoft, borderColor: ink.amberBorder }
+          : { backgroundColor: ink.dangerSoft, borderColor: ink.dangerBorder },
+      ]}
+    >
+      <Icon size={15} color={color} strokeWidth={2} />
+      <Text style={[ui.errorBannerText, { color }]}>{children}</Text>
+      {actionLabel && onAction ? (
+        <Action title={actionLabel} tone={tone} onPress={onAction} />
+      ) : null}
+    </View>
+  );
+}
+
+export function ApiKeyStatusPill({
+  configured,
+  status,
+  onPress,
+  accessibilityLabel = 'Configure YouTube API key',
+}: {
+  configured: boolean;
+  status: string;
+  onPress: () => void;
+  accessibilityLabel?: string;
+}) {
+  const isInvalid = configured && status === 'Invalid';
+  const isReady = configured && !isInvalid;
+  const color = isReady ? ink.live : isInvalid ? ink.danger : ink.amber;
+  const Icon = isReady ? CheckCircle2 : isInvalid ? AlertTriangle : KeyRound;
+  const label = isReady ? 'API Ready' : isInvalid ? 'Key Invalid' : 'Set API Key';
+  return (
+    <PressableFeedback
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={6}
+      onPress={onPress}
+      style={[
+        ui.keyPill,
+        isReady
+          ? ui.keyPillReady
+          : isInvalid
+            ? ui.keyPillInvalid
+            : ui.keyPillMissing,
+      ]}
+    >
+      <Icon size={12.5} color={color} strokeWidth={2} />
+      <Text numberOfLines={1} style={[ui.keyPillText, { color }]}>
+        {label}
+      </Text>
+    </PressableFeedback>
+  );
+}
+
+const PERSIAN_SCRIPT_RE = /[\u0600-\u06FF]/;
+export function hasPersianScript(text: string): boolean {
+  return PERSIAN_SCRIPT_RE.test(text);
+}
+
+export function displayFaText(text: string): string {
+  return Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
+}
+
 export type ActionTone = 'default' | 'accent' | 'live' | 'nebula' | 'amber' | 'blue' | 'danger';
 
 const tonePalette: Record<
@@ -316,6 +402,7 @@ export const Action = memo(function Action({
       accessibilityRole="button"
       accessibilityState={{ disabled: isDisabled, selected: Boolean(active) }}
       disabled={isDisabled}
+      hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
       onPress={onPress}
       style={({ pressed }) => [
         ui.actionBase,
@@ -361,6 +448,7 @@ export function IconAction({
     <PressableFeedback
       onPress={onPress}
       isDisabled={disabled}
+      hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={label}
       style={[ui.iconAction, active ? ui.iconActionActive : null]}
@@ -406,6 +494,18 @@ export const ui = StyleSheet.create({
     alignSelf: 'center',
     paddingHorizontal: 18,
     paddingBottom: 112,
+  },
+  screenFrame: {
+    width: '100%',
+    maxWidth: 740,
+    alignSelf: 'center',
+  },
+  pageTitle: {
+    color: ink.text,
+    fontSize: 24,
+    lineHeight: 30,
+    fontWeight: '800',
+    letterSpacing: -0.45,
   },
   header: { gap: 10, paddingTop: 10, paddingBottom: 12 },
   topline: {
@@ -519,7 +619,7 @@ export const ui = StyleSheet.create({
     backgroundColor: ink.glass,
   },
   chipActive: { borderColor: ink.accentBorder, backgroundColor: ink.accentSoft },
-  chipText: { fontSize: 12, color: ink.secondary, fontWeight: '600' },
+  chipText: { fontSize: 12, color: ink.secondary, fontWeight: '600', fontVariant: ['tabular-nums'] },
   chipTextActive: { color: ink.accent, fontWeight: '700' },
   label: { fontSize: 13, fontWeight: '700', color: ink.text },
   panel: {
@@ -591,6 +691,49 @@ export const ui = StyleSheet.create({
     paddingHorizontal: 15,
   },
   error: { color: ink.danger, fontSize: 13, lineHeight: 19 },
+  errorBanner: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: 14,
+    borderWidth: 1,
+  },
+  errorBannerText: {
+    flex: 1,
+    minWidth: 160,
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
+  },
+  keyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5.5,
+    paddingHorizontal: 11,
+    paddingVertical: 6.5,
+    minHeight: 36,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  keyPillReady: {
+    backgroundColor: ink.liveSoft,
+    borderColor: ink.liveBorder,
+  },
+  keyPillInvalid: {
+    backgroundColor: ink.dangerSoft,
+    borderColor: ink.dangerBorder,
+  },
+  keyPillMissing: {
+    backgroundColor: ink.amberSoft,
+    borderColor: ink.amberBorder,
+  },
+  keyPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   small: { color: ink.secondary, fontSize: 12, lineHeight: 17 },
   text: { color: ink.secondary, fontSize: 14, lineHeight: 21 },
   heading: { color: ink.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },

@@ -148,7 +148,7 @@ class ScoutTranslationModule : Module() {
     onResult: (ScoutModelRepairPolicy.VerificationOutcome, Int?) -> Unit,
   ) {
     translator().translate("Hello").addOnCompleteListener { sanity ->
-      if (job !== current) return@addOnCompleteListener
+      if (job !== current || current.cancelled) return@addOnCompleteListener
       val exception = sanity.exception
       val mlKitCode = (exception as? MlKitException)?.errorCode
       val outcome = ScoutModelRepairPolicy.classifyVerification(
@@ -196,7 +196,7 @@ class ScoutTranslationModule : Module() {
       fun download() {
         // Download via translator first; if that fails, retry directly via RemoteModelManager.
         translator().downloadModelIfNeeded(conditions).addOnCompleteListener { firstAttempt ->
-          if (job !== current) return@addOnCompleteListener
+          if (job !== current || current.cancelled) return@addOnCompleteListener
           if (firstAttempt.isSuccessful) {
             verifyInstalled()
           } else {
@@ -259,9 +259,14 @@ class ScoutTranslationModule : Module() {
       if (!hasPersian(status.result)) {
         throw OperationError("MODEL_MISSING", "Offline Persian pack is not installed yet.")
       }
+      if (parts.isEmpty()) {
+        resolve(current, emptyList<String>())
+        return@await
+      }
       val translator = translator()
       val output = ArrayList<String>(parts.size)
       fun next() {
+        if (job !== current || current.cancelled) return
         val index = output.size
         if (index == parts.size) {
           resolve(current, output)
@@ -298,6 +303,7 @@ class ScoutTranslationModule : Module() {
         val active = job
         if (active != null && active.operation == Operation.TRANSLATE && !active.cancelled) {
           active.cancelled = true
+          job = null
           active.promise.reject("CANCELLED", "Offline translation was cancelled.", null)
           promise.resolve(true)
         } else {

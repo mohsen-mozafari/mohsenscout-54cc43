@@ -1,7 +1,7 @@
 import { PressableFeedback } from 'heroui-native';
 import { ChevronDown, ChevronUp, Sparkles, TrendingUp, Users } from 'lucide-react-native';
 import { useState } from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { I18nManager, StyleSheet, Text, View } from 'react-native';
 import type { OpportunityAnalysis } from '@/lib/scout/opportunity';
 import { ink } from '@/lib/scout/theme';
 import type { TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
@@ -127,6 +127,7 @@ export function RadarInsightsPanel({
                       key={fmt}
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
+                      hitSlop={{ top: 6, bottom: 6 }}
                       onPress={() => {
                         onSelectFormat(selected ? 'all' : fmt);
                       }}
@@ -157,6 +158,7 @@ export function RadarInsightsPanel({
                     accessibilityRole="button"
                     accessibilityLabel={`Scan topic ${word}`}
                     accessibilityState={{ disabled: scanning }}
+                    hitSlop={{ top: 6, bottom: 6 }}
                     onPress={() => {
                       if (!scanning) onSelectPattern(word);
                     }}
@@ -210,10 +212,13 @@ export function RadarInsightsPanel({
                 </View>
                 <PressableFeedback
                   accessibilityRole="button"
+                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
                   onPress={onOpenChannelAnalyzer}
                   style={styles.inlineLink}
                 >
-                  <Text style={styles.inlineLinkText}>Channel Analyzer →</Text>
+                  <Text style={styles.inlineLinkText}>
+                    {I18nManager.isRTL ? '← Channel Analyzer' : 'Channel Analyzer →'}
+                  </Text>
                 </PressableFeedback>
               </View>
               <View style={styles.channelList}>
@@ -330,6 +335,7 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 11,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   details: {
     paddingHorizontal: 13,
@@ -378,6 +384,7 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 11.5,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   miniChipTextActive: {
     color: ink.accent,
@@ -475,6 +482,7 @@ const styles = StyleSheet.create({
   pairSub: {
     color: ink.quiet,
     fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
   methodNote: {
     color: ink.quiet,

@@ -6,7 +6,6 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
-  KeyRound,
   Radar,
   RotateCcw,
   Search,
@@ -34,7 +33,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { Action, Choices, ErrorText } from '@/components/scout/DeskUI';
+import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import {
@@ -594,26 +593,14 @@ export default function OpportunityRadarScreen() {
           <Radar size={20} color={ink.accent} strokeWidth={1.9} />
           <Text style={styles.pageTitle}>Radar</Text>
         </View>
-        <PressableFeedback
-          accessibilityRole="button"
+        <ApiKeyStatusPill
+          configured={configured}
+          status={connectionStatus}
           accessibilityLabel="Configure YouTube API key in YouTube Search"
           onPress={() =>
             router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
           }
-          style={[styles.keyPill, keyReady ? styles.keyPillReady : styles.keyPillMissing]}
-        >
-          <KeyRound size={12.5} color={keyReady ? ink.live : ink.amber} strokeWidth={2} />
-          <Text
-            numberOfLines={1}
-            style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}
-          >
-            {configured
-              ? connectionStatus === 'Invalid'
-                ? 'Key Invalid'
-                : 'API Ready'
-              : 'Set API Key'}
-          </Text>
-        </PressableFeedback>
+        />
       </View>
 
       {/* Glass Search Capsule + Filter + Scan */}
@@ -644,7 +631,7 @@ export default function OpportunityRadarScreen() {
                 setUserEdited(true);
                 setQuery('');
               }}
-              hitSlop={8}
+              hitSlop={10}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -735,7 +722,7 @@ export default function OpportunityRadarScreen() {
               <PressableFeedback
                 accessibilityRole="button"
                 onPress={resetAllFilters}
-                hitSlop={8}
+                hitSlop={10}
                 style={styles.resetBtn}
               >
                 <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
@@ -830,6 +817,7 @@ export default function OpportunityRadarScreen() {
                     onPress={() => {
                       setBandFilter(opt.id);
                     }}
+                    hitSlop={{ top: 5, bottom: 5 }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
                     <Text
@@ -864,6 +852,7 @@ export default function OpportunityRadarScreen() {
                     onPress={() => {
                       setLengthFilter(opt.id);
                     }}
+                    hitSlop={{ top: 5, bottom: 5 }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
                     <Text
@@ -897,6 +886,7 @@ export default function OpportunityRadarScreen() {
                     onPress={() => {
                       setSortMode(opt.id);
                     }}
+                    hitSlop={{ top: 5, bottom: 5 }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
                     <Text
@@ -955,20 +945,21 @@ export default function OpportunityRadarScreen() {
       </View>
 
       {!!error && (
-        <View style={styles.errorBlock}>
-          <ErrorText>{error}</ErrorText>
-          {!keyReady && (
-            <Action
-              title="Open YouTube Search settings"
-              onPress={() =>
-                router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-              }
-            />
-          )}
-        </View>
+        <ErrorBanner
+          actionLabel={!keyReady ? 'Open API Key Settings' : query.trim() ? 'Retry' : undefined}
+          onAction={
+            !keyReady
+              ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+              : query.trim()
+                ? () => void runSearch()
+                : undefined
+          }
+        >
+          {error}
+        </ErrorBanner>
       )}
 
-      {!!warning && <Text style={styles.warning}>{warning}</Text>}
+      {!!warning && <ErrorBanner tone="amber">{warning}</ErrorBanner>}
 
       {/* Topic Intelligence Card (OpenOutlier + sample analytics) */}
       {hasResults && (
@@ -989,7 +980,7 @@ export default function OpportunityRadarScreen() {
             Showing {filteredCandidates.length} of {analysis.analyzedVideos}
             {formatFilter !== 'all' ? ` · ${formatTitleFormatLabel(formatFilter)}` : ''}
           </Text>
-          <PressableFeedback accessibilityRole="button" hitSlop={8} onPress={resetResultFilters}>
+          <PressableFeedback accessibilityRole="button" hitSlop={10} onPress={resetResultFilters}>
             <Text style={styles.resetText}>Clear</Text>
           </PressableFeedback>
         </View>
@@ -1051,6 +1042,7 @@ export default function OpportunityRadarScreen() {
           }
           contentContainerStyle={[
             styles.listContent,
+            ui.screenFrame,
             { paddingBottom: Math.max(insets.bottom, 16) + 92 },
           ]}
           initialNumToRender={3}
@@ -1092,30 +1084,10 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     color: ink.text,
-    fontSize: 23,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '800',
-    letterSpacing: -0.4,
-  },
-  keyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 11,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  keyPillReady: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
-  },
-  keyPillMissing: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
-  },
-  keyPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
+    letterSpacing: -0.45,
   },
 
   searchRow: {
@@ -1344,6 +1316,7 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 12,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
 
   candidate: {
@@ -1421,6 +1394,7 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 11.5,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   detailDot: {
     color: ink.quiet,

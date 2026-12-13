@@ -1016,7 +1016,7 @@ export async function clearCachedTranslations(
 export async function pruneCachedTranslations(
   kind: TranslationKind,
   protectedIds: ReadonlySet<string>,
-  options: { maxUnprotected: number; aggressive: boolean },
+  options: { maxUnprotected: number; maxAgeMs?: number; aggressive: boolean },
 ): Promise<DbPruneResult> {
   try {
     const candidates = await enqueueLibraryWrite(async () => {
@@ -1033,6 +1033,7 @@ export async function pruneCachedTranslations(
         [kind],
       );
 
+      const now = Date.now();
       let unprotectedSeen = 0;
       const toDelete: Array<{
         rowid: number;
@@ -1045,7 +1046,12 @@ export async function pruneCachedTranslations(
 
       for (const row of rows) {
         if (protectedIds.has(row.item_id)) continue;
-        if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
+        const expired =
+          typeof options.maxAgeMs === 'number' &&
+          options.maxAgeMs > 0 &&
+          row.updated_at > 0 &&
+          now - row.updated_at > options.maxAgeMs;
+        if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
           toDelete.push({
             rowid: row.rowid,
             itemId: row.item_id,

@@ -19,7 +19,7 @@ import { type ComponentType, memo, useEffect, useMemo, useRef, useState } from '
 import { I18nManager, Platform, StyleSheet, Text, View, type TextProps } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 import { PressableFeedback } from 'heroui-native';
-import { Link } from 'expo-router';
+import { useRouter } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
 import { faFont, ink } from '@/lib/scout/theme';
 import { useSaved } from '@/lib/scout/news-store';
@@ -32,7 +32,7 @@ import {
 } from '@/lib/scout/translation';
 import { AnnotationEditor } from './AnnotationEditor';
 import { ArticleReaderModal } from './ArticleReaderModal';
-import { Action, ErrorText, openLink, prettyDate, ui } from './DeskUI';
+import { Action, ErrorBanner, openLink, prettyDate, ui } from './DeskUI';
 import { NewsStoryImage } from './NewsStoryImage';
 import { ProjectPickerModal } from './ProjectPickerModal';
 
@@ -74,6 +74,7 @@ function NewsCardInner({
   trendingSources?: number;
   relatedStories?: Story[];
 }) {
+  const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const [clusterOpen, setClusterOpen] = useState(false);
@@ -325,6 +326,7 @@ function NewsCardInner({
               accessibilityRole="button"
               accessibilityLabel="More story actions"
               accessibilityState={{ expanded: moreOpen }}
+              hitSlop={6}
               onPress={() => {
                 setMoreOpen((v) => !v);
               }}
@@ -339,7 +341,7 @@ function NewsCardInner({
           </View>
 
           {secondaryActions}
-          {!!error && <ErrorText>{error}</ErrorText>}
+          {!!error && <ErrorBanner>{error}</ErrorBanner>}
         </View>
 
         {readerOpen && (
@@ -543,6 +545,7 @@ function NewsCardInner({
               accessibilityRole="button"
               accessibilityLabel="More story actions"
               accessibilityState={{ expanded: moreOpen }}
+              hitSlop={6}
               onPress={() => {
                 setMoreOpen((v) => !v);
               }}
@@ -604,14 +607,16 @@ function NewsCardInner({
           {library && <AnnotationEditor itemKey={`story:${story.id}`} />}
 
           {!!error && (
-            <>
-              <ErrorText>{error}</ErrorText>
-              {translationAvailable && /pack/i.test(error) && (
-                <Link href="/library" style={styles.publisher}>
-                  Go to Library
-                </Link>
-              )}
-            </>
+            <ErrorBanner
+              actionLabel={translationAvailable && /pack/i.test(error) ? 'Go to Library' : undefined}
+              onAction={
+                translationAvailable && /pack/i.test(error)
+                  ? () => router.push('/library')
+                  : undefined
+              }
+            >
+              {error}
+            </ErrorBanner>
           )}
         </View>
       </View>
@@ -699,6 +704,7 @@ const styles = StyleSheet.create({
     fontSize: 10.5,
     fontWeight: '700',
     color: ink.amber,
+    fontVariant: ['tabular-nums'],
   },
   body: {
     padding: 13,
@@ -756,6 +762,7 @@ const styles = StyleSheet.create({
     color: ink.amber,
     fontSize: 11.5,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   watchlistRow: {
     flexDirection: 'row',
@@ -849,6 +856,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    minHeight: 40,
     paddingHorizontal: 11,
     paddingVertical: 8,
   },

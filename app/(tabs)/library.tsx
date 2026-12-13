@@ -47,8 +47,10 @@ import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import {
   Action,
   Choices,
+  displayFaText,
   Empty,
-  ErrorText,
+  ErrorBanner,
+  hasPersianScript,
   openLink,
   prettyDate,
   SearchBar,
@@ -90,7 +92,7 @@ import {
   type TranslationMode,
 } from '@/lib/scout/translation';
 import { apiProblem, clearVideoCache, invalidKey, testKey, type Video } from '@/lib/scout/youtube';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 
 type LibraryEntry =
   | { kind: 'story'; key: string; story: Story }
@@ -718,7 +720,7 @@ export default function Library() {
               renderItem={renderLibraryItem}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
               ItemSeparatorComponent={ListGap}
               initialNumToRender={4}
               maxToRenderPerBatch={4}
@@ -889,7 +891,7 @@ export default function Library() {
               onPlayVideo={setPlayingVideo}
               header={topChrome}
               listRef={notesListRef}
-              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
             />
           )}
 
@@ -898,7 +900,7 @@ export default function Library() {
               ref={scrollRef}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
             >
               {topChrome}
 
@@ -973,6 +975,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Cancel offline pack download for ${project.name}`}
+                                    hitSlop={6}
                                     onPress={handleCancelPack}
                                     style={[
                                       styles.iconBtn,
@@ -988,6 +991,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Download offline pack for ${project.name}`}
+                                    hitSlop={6}
                                     isDisabled={Boolean(packingProjectId)}
                                     onPress={() => void handlePackProject(project.id)}
                                     style={styles.iconBtn}
@@ -1003,6 +1007,7 @@ export default function Library() {
                                 <PressableFeedback
                                   accessibilityRole="button"
                                   accessibilityLabel={`Share ${project.name}`}
+                                  hitSlop={6}
                                   onPress={() => void handleExportProject(project.id, true)}
                                   style={styles.iconBtn}
                                 >
@@ -1016,6 +1021,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Confirm delete ${project.name}`}
+                                    hitSlop={6}
                                     onPress={() => {
                                       if (projectFilter === project.id) setProjectFilter('');
                                       setConfirmDeleteProjectId('');
@@ -1044,6 +1050,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Cancel delete ${project.name}`}
+                                    hitSlop={6}
                                     onPress={() => setConfirmDeleteProjectId('')}
                                     style={[
                                       styles.iconBtn,
@@ -1065,6 +1072,7 @@ export default function Library() {
                                 <PressableFeedback
                                   accessibilityRole="button"
                                   accessibilityLabel={`Delete ${project.name}`}
+                                  hitSlop={6}
                                   onPress={() => setConfirmDeleteProjectId(project.id)}
                                   style={styles.iconBtn}
                                 >
@@ -1129,27 +1137,37 @@ export default function Library() {
                   </View>
                   {glossary.length > 0 && (
                     <View style={styles.listStack}>
-                      {glossary.map((entry) => (
-                        <View key={entry.id} style={styles.glossaryRow}>
-                          <Text style={styles.glossarySource}>{entry.source}</Text>
-                          <Text style={styles.glossaryArrow}>{I18nManager.isRTL ? '←' : '→'}</Text>
-                          <Text style={styles.glossaryTarget}>{entry.target}</Text>
-                          <PressableFeedback
-                            accessibilityRole="button"
-                            accessibilityLabel={`Remove ${entry.source}`}
-                            onPress={() => removeGlossaryEntry(entry.id)}
-                            hitSlop={12}
-                            style={{
-                              minWidth: 36,
-                              minHeight: 36,
-                              alignItems: 'center',
-                              justifyContent: 'center',
-                            }}
-                          >
-                            <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
-                          </PressableFeedback>
-                        </View>
-                      ))}
+                      {glossary.map((entry) => {
+                        const isFa = hasPersianScript(entry.target);
+                        return (
+                          <View key={entry.id} style={styles.glossaryRow}>
+                            <Text style={styles.glossarySource}>{entry.source}</Text>
+                            <Text style={styles.glossaryArrow}>{I18nManager.isRTL ? '←' : '→'}</Text>
+                            <Text
+                              style={[
+                                styles.glossaryTarget,
+                                isFa && styles.glossaryTargetFa,
+                              ]}
+                            >
+                              {isFa ? displayFaText(entry.target) : entry.target}
+                            </Text>
+                            <PressableFeedback
+                              accessibilityRole="button"
+                              accessibilityLabel={`Remove ${entry.source}`}
+                              onPress={() => removeGlossaryEntry(entry.id)}
+                              hitSlop={12}
+                              style={{
+                                minWidth: 36,
+                                minHeight: 36,
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                              }}
+                            >
+                              <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
+                            </PressableFeedback>
+                          </View>
+                        );
+                      })}
                     </View>
                   )}
                 </View>
@@ -1162,7 +1180,7 @@ export default function Library() {
               ref={scrollRef}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={[styles.list, { paddingBottom: bottomPad }]}
+              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
             >
               {topChrome}
 
@@ -1192,7 +1210,9 @@ export default function Library() {
                   {nativeOfflineAvailable && (
                     <>
                       {status === 'Error' ? (
-                        <ErrorText>{problem}</ErrorText>
+                        <ErrorBanner tone="amber">
+                          {problem || 'Could not verify the offline Persian pack.'}
+                        </ErrorBanner>
                       ) : status !== 'Ready' ? (
                         <Text style={ui.small}>
                           Offline pack status: {status}. Optional (~35 MB download via Google ML
@@ -1283,7 +1303,7 @@ export default function Library() {
                       The browser keeps your key only until you close or reload the app.
                     </Text>
                   )}
-                  {!!keyError && <ErrorText>{keyError}</ErrorText>}
+                  {!!keyError && <ErrorBanner>{keyError}</ErrorBanner>}
                   <View style={ui.wrap}>
                     <Action
                       title={configured ? 'Replace key' : 'Save key'}
@@ -1415,7 +1435,7 @@ export default function Library() {
                       {cacheState}
                     </Text>
                   )}
-                  {!!resourcesError && <ErrorText>{resourcesError}</ErrorText>}
+                  {!!resourcesError && <ErrorBanner>{resourcesError}</ErrorBanner>}
                   <View style={ui.wrap}>
                     <Action
                       title="Optimize DB"
@@ -1502,9 +1522,10 @@ const styles = StyleSheet.create({
   },
   title: {
     color: ink.text,
-    fontSize: 23,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '800',
-    letterSpacing: -0.4,
+    letterSpacing: -0.45,
   },
   summaryPill: {
     paddingHorizontal: 11,
@@ -1518,6 +1539,7 @@ const styles = StyleSheet.create({
     fontSize: 11.5,
     fontWeight: '700',
     color: ink.secondary,
+    fontVariant: ['tabular-nums'],
   },
   segmentBar: {
     flexDirection: 'row',
@@ -1743,6 +1765,12 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     fontWeight: '600',
   },
+  glossaryTargetFa: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
+  },
   statusPill: {
     backgroundColor: ink.accentSoft,
     borderWidth: 1,
@@ -1823,6 +1851,7 @@ const styles = StyleSheet.create({
     color: ink.text,
     fontSize: 13.5,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   storageAlert: {
     flexDirection: 'row',

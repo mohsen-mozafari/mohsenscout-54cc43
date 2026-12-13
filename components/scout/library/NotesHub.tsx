@@ -16,6 +16,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import {
   Alert,
   FlatList,
+  I18nManager,
+  Platform,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,7 +27,13 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { ArticleReaderModal } from '@/components/scout/ArticleReaderModal';
-import { Empty, SearchBar, ui } from '@/components/scout/DeskUI';
+import {
+  displayFaText,
+  Empty,
+  hasPersianScript,
+  SearchBar,
+  ui,
+} from '@/components/scout/DeskUI';
 import type { Story } from '@/lib/scout/feed';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import {
@@ -35,7 +43,7 @@ import {
   type TimestampNote,
 } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import type { Video } from '@/lib/scout/youtube';
 
 type NoteFilter = 'all' | 'notes' | 'quotes' | 'timestamps';
@@ -281,6 +289,7 @@ export function NotesHub({
                   key={chip.value}
                   accessibilityRole="button"
                   accessibilityState={{ selected: active }}
+                  hitSlop={{ top: 5, bottom: 5 }}
                   onPress={() => {
                     setFilter(chip.value);
                   }}
@@ -342,6 +351,7 @@ export function NotesHub({
               <View style={styles.editActions}>
                 <PressableFeedback
                   accessibilityRole="button"
+                  hitSlop={{ top: 6, bottom: 6 }}
                   onPress={() => setEditingKey('')}
                   style={styles.smallBtn}
                 >
@@ -350,6 +360,7 @@ export function NotesHub({
                 </PressableFeedback>
                 <PressableFeedback
                   accessibilityRole="button"
+                  hitSlop={{ top: 6, bottom: 6 }}
                   onPress={() => handleSaveEdit(item)}
                   style={[styles.smallBtn, styles.smallBtnPrimary]}
                 >
@@ -360,8 +371,11 @@ export function NotesHub({
             </View>
           ) : noteText ? (
             <View style={styles.noteBubble}>
-              <Text selectable style={styles.noteBody}>
-                {noteText}
+              <Text
+                selectable
+                style={[styles.noteBody, hasPersianScript(noteText) && styles.faRtlText]}
+              >
+                {hasPersianScript(noteText) ? displayFaText(noteText) : noteText}
               </Text>
             </View>
           ) : null}
@@ -369,56 +383,62 @@ export function NotesHub({
           {/* Highlighted Quotes */}
           {quotes.length > 0 && (
             <View style={styles.quotesWrap}>
-              {quotes.map((quote) => (
-                <View key={quote} style={styles.quoteRow}>
-                  <Highlighter
-                    size={12}
-                    color={ink.accent}
-                    strokeWidth={2}
-                    style={{ marginTop: 3 }}
-                  />
-                  <Text selectable style={styles.quoteText}>
-                    “{quote}”
-                  </Text>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove quote from ${item.title}`}
-                    onPress={() => {
-                      toggleStoryQuote(item.itemId, quote);
-                    }}
-                    style={styles.iconMini}
-                  >
-                    <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
-                  </PressableFeedback>
-                </View>
-              ))}
+              {quotes.map((quote) => {
+                const quoteFa = hasPersianScript(quote);
+                return (
+                  <View key={quote} style={styles.quoteRow}>
+                    <Highlighter
+                      size={12}
+                      color={ink.accent}
+                      strokeWidth={2}
+                      style={{ marginTop: 3 }}
+                    />
+                    <Text selectable style={[styles.quoteText, quoteFa && styles.faRtlText]}>
+                      “{quoteFa ? displayFaText(quote) : quote}”
+                    </Text>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel={`Remove quote from ${item.title}`}
+                      onPress={() => {
+                        toggleStoryQuote(item.itemId, quote);
+                      }}
+                      style={styles.iconMini}
+                    >
+                      <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
+                    </PressableFeedback>
+                  </View>
+                );
+              })}
             </View>
           )}
 
           {/* Video Timestamp Notes */}
           {item.timestamps.length > 0 && (
             <View style={styles.quotesWrap}>
-              {item.timestamps.map((ts) => (
-                <View key={ts.id} style={styles.tsRow}>
-                  <View style={styles.tsBadge}>
-                    <Clock size={10.5} color={ink.accent} strokeWidth={2} />
-                    <Text style={styles.tsBadgeText}>{formatTimestamp(ts.seconds)}</Text>
+              {item.timestamps.map((ts) => {
+                const tsFa = hasPersianScript(ts.text);
+                return (
+                  <View key={ts.id} style={styles.tsRow}>
+                    <View style={styles.tsBadge}>
+                      <Clock size={10.5} color={ink.accent} strokeWidth={2} />
+                      <Text style={styles.tsBadgeText}>{formatTimestamp(ts.seconds)}</Text>
+                    </View>
+                    <Text selectable style={[styles.tsText, tsFa && styles.faRtlText]}>
+                      {tsFa ? displayFaText(ts.text) : ts.text}
+                    </Text>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel={`Delete timestamp note at ${formatTimestamp(ts.seconds)}`}
+                      onPress={() => {
+                        removeTimestampNote(item.itemId, ts.id);
+                      }}
+                      style={styles.iconMini}
+                    >
+                      <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
+                    </PressableFeedback>
                   </View>
-                  <Text selectable style={styles.tsText}>
-                    {ts.text}
-                  </Text>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    accessibilityLabel={`Delete timestamp note at ${formatTimestamp(ts.seconds)}`}
-                    onPress={() => {
-                      removeTimestampNote(item.itemId, ts.id);
-                    }}
-                    style={styles.iconMini}
-                  >
-                    <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
-                  </PressableFeedback>
-                </View>
-              ))}
+                );
+              })}
             </View>
           )}
 
@@ -427,6 +447,7 @@ export function NotesHub({
             {item.story && (
               <PressableFeedback
                 accessibilityRole="button"
+                hitSlop={{ top: 6, bottom: 6 }}
                 onPress={() => setReaderStory(item.story ?? null)}
                 style={[styles.smallBtn, styles.smallBtnPrimary]}
               >
@@ -437,6 +458,7 @@ export function NotesHub({
             {item.video && (
               <PressableFeedback
                 accessibilityRole="button"
+                hitSlop={{ top: 6, bottom: 6 }}
                 onPress={() => {
                   if (item.video) onPlayVideo(item.video);
                 }}
@@ -448,6 +470,7 @@ export function NotesHub({
             )}
             <PressableFeedback
               accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => {
                 setEditDraft(noteText);
                 setEditingKey(item.key);
@@ -459,6 +482,7 @@ export function NotesHub({
             </PressableFeedback>
             <PressableFeedback
               accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => void handleCopyItem(item)}
               style={styles.smallBtn}
             >
@@ -475,6 +499,7 @@ export function NotesHub({
               <PressableFeedback
                 accessibilityRole="button"
                 accessibilityLabel={`Delete note for ${item.title}`}
+                hitSlop={{ top: 6, bottom: 6 }}
                 onPress={() => handleClearNote(item)}
                 style={styles.smallBtn}
               >
@@ -663,12 +688,19 @@ const styles = StyleSheet.create({
     color: ink.accent,
     fontSize: 11,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   tsText: {
     flex: 1,
     color: ink.text,
     fontSize: 12.8,
     lineHeight: 18,
+  },
+  faRtlText: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
   },
   iconMini: {
     minWidth: 44,

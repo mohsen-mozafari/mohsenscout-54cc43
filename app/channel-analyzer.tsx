@@ -11,7 +11,6 @@ import {
   Film,
   Flame,
   Hash,
-  KeyRound,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -34,7 +33,7 @@ import {
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
-import { Action, Choices, ErrorText } from '@/components/scout/DeskUI';
+import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
@@ -539,26 +538,14 @@ export default function ChannelAnalyzerScreen() {
           </Text>
         </PressableFeedback>
 
-        <PressableFeedback
-          accessibilityRole="button"
+        <ApiKeyStatusPill
+          configured={configured}
+          status={connectionStatus}
           accessibilityLabel="Configure YouTube API key in YouTube Search"
           onPress={() =>
             router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
           }
-          style={[styles.keyPill, keyReady ? styles.keyPillReady : styles.keyPillMissing]}
-        >
-          <KeyRound size={12.5} color={keyReady ? ink.live : ink.amber} strokeWidth={2} />
-          <Text
-            numberOfLines={1}
-            style={[styles.keyPillText, { color: keyReady ? ink.live : ink.amber }]}
-          >
-            {configured
-              ? connectionStatus === 'Invalid'
-                ? 'Key Invalid'
-                : 'API Ready'
-              : 'Set API Key'}
-          </Text>
-        </PressableFeedback>
+        />
       </View>
 
       {/* Screen Title */}
@@ -595,7 +582,7 @@ export default function ChannelAnalyzerScreen() {
                 setUserEdited(true);
                 setChannelInput('');
               }}
-              hitSlop={8}
+              hitSlop={10}
               style={styles.clearBtn}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
@@ -663,7 +650,7 @@ export default function ChannelAnalyzerScreen() {
               <PressableFeedback
                 accessibilityRole="button"
                 onPress={handleResetFilters}
-                hitSlop={8}
+                hitSlop={10}
                 style={styles.resetBtn}
               >
                 <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
@@ -734,17 +721,18 @@ export default function ChannelAnalyzerScreen() {
       )}
 
       {!!error && (
-        <View style={{ gap: 8 }}>
-          <ErrorText>{error}</ErrorText>
-          {!keyReady && (
-            <Action
-              title="Open YouTube Search settings"
-              onPress={() =>
-                router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-              }
-            />
-          )}
-        </View>
+        <ErrorBanner
+          actionLabel={!keyReady ? 'Open API Key Settings' : channelInput.trim() ? 'Retry' : undefined}
+          onAction={
+            !keyReady
+              ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+              : channelInput.trim()
+                ? () => void handleAnalyze()
+                : undefined
+          }
+        >
+          {error}
+        </ErrorBanner>
       )}
 
       {/* Empty State */}
@@ -859,6 +847,7 @@ export default function ChannelAnalyzerScreen() {
           <PressableFeedback
             accessibilityRole="button"
             accessibilityState={{ expanded: showMetricGuide }}
+            hitSlop={{ top: 4, bottom: 4 }}
             onPress={() => {
               setShowMetricGuide((prev) => !prev);
             }}
@@ -1072,6 +1061,7 @@ export default function ChannelAnalyzerScreen() {
           }
           contentContainerStyle={[
             styles.listContent,
+            ui.screenFrame,
             { paddingBottom: Math.max(insets.bottom, 20) + 20 },
           ]}
           keyboardShouldPersistTaps="handled"
@@ -1134,28 +1124,6 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '600',
   },
-  keyPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    paddingVertical: 7,
-    minHeight: 36,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  keyPillReady: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
-  },
-  keyPillMissing: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
-  },
-  keyPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -1163,9 +1131,10 @@ const styles = StyleSheet.create({
   },
   pageTitle: {
     color: ink.text,
-    fontSize: 22,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '800',
-    letterSpacing: -0.3,
+    letterSpacing: -0.45,
   },
   searchRow: {
     flexDirection: 'row',
@@ -1458,11 +1427,13 @@ const styles = StyleSheet.create({
     color: ink.text,
     fontSize: 16,
     fontWeight: '800',
+    fontVariant: ['tabular-nums'],
   },
   splitSub: {
     color: ink.accent,
     fontSize: 12,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   listStack: {
     gap: 8,
@@ -1490,6 +1461,7 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 12,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   chipSection: {
     gap: 7,
@@ -1524,6 +1496,7 @@ const styles = StyleSheet.create({
     color: ink.accent,
     fontSize: 11.5,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   tagPill: {
     paddingHorizontal: 10,
@@ -1537,6 +1510,7 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 12,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   patternNote: {
     color: ink.quiet,
@@ -1560,6 +1534,7 @@ const styles = StyleSheet.create({
     color: ink.accent,
     fontSize: 11.5,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   pairTitle: {
     color: ink.text,

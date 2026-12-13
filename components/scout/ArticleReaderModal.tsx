@@ -31,7 +31,7 @@ import {
 } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
-import { ErrorText, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
+import { ErrorBanner, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
 import { NewsStoryImage } from '@/components/scout/NewsStoryImage';
 import { fetchFullArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
@@ -482,6 +482,7 @@ function ArticleReaderModalInner({
                 <PressableFeedback
                   accessibilityRole="button"
                   accessibilityLabel="Save note"
+                  hitSlop={8}
                   onPress={handleSaveNote}
                   style={styles.noteSaveBtn}
                 >
@@ -570,7 +571,11 @@ function ArticleReaderModalInner({
                   </View>
                 )}
 
-                {!!error && <ErrorText>{error}</ErrorText>}
+                {!!error && (
+                  <ErrorBanner actionLabel="Retry" onAction={() => void loadArticle(true)}>
+                    {error}
+                  </ErrorBanner>
+                )}
 
                 {isLoadingArticle && (
                   <View style={styles.loadingBox}>
@@ -652,6 +657,7 @@ function ArticleReaderModalInner({
                       accessibilityRole="button"
                       accessibilityLabel={`Switch reading mode to ${label}`}
                       accessibilityState={{ selected: active }}
+                      hitSlop={{ top: 6, bottom: 6 }}
                       onPress={() => void handleSelectMode(mode)}
                       style={[
                         styles.modePill,
@@ -778,6 +784,7 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 11,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   topRight: {
     flexDirection: 'row',
@@ -885,6 +892,7 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 11.5,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   content: {
     paddingHorizontal: 18,
@@ -917,6 +925,7 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 12,
     fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
   articleTitle: {
     color: ink.text,

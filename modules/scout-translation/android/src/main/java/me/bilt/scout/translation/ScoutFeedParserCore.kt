@@ -50,6 +50,8 @@ class ScoutFeedParserCore(
     private val EXTERNAL_DOCTYPE_RE = Regex("<!DOCTYPE\\s+[^\\[>]*>", RegexOption.IGNORE_CASE)
     private val FIRST_FEED_TAG_RE = Regex("<\\?xml\\b|<(?:rss|rss:rss|feed|atom:feed|rdf:rdf|rdf|channel)\\b", RegexOption.IGNORE_CASE)
     private val BARE_AMP_RE = Regex("&(?!#(?:\\d+|x[0-9a-fA-F]+);|(?:amp|lt|gt|quot|apos);)")
+    private val NON_XML_NAMED_ENTITY_RE = Regex("&([a-zA-Z][a-zA-Z0-9]*);")
+    private val XML_BUILTIN_ENTITIES = setOf("amp", "lt", "gt", "quot", "apos")
     private val STOP_NODE_RE = Regex(
       "<((?:atom:)?(?:description|summary|content|subtitle)|content:encoded|media:description|itunes:summary|dc:description)(\\b[^>]*)>([\\s\\S]*?)</\\1\\s*>",
       RegexOption.IGNORE_CASE,
@@ -89,6 +91,8 @@ class ScoutFeedParserCore(
     private val LOOSE_LINK_HREF_RE = Regex("\\bhref=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
     private val NON_ARTICLE_REL_RE = Regex("\\b(?:self|enclosure|replies|hub|edit|via|payment|license|related|icon|logo|stylesheet)\\b", RegexOption.IGNORE_CASE)
     private val LOOSE_YT_RE = Regex("<yt:videoId\\b[^>]*>([\\w-]{6,20})</yt:videoId>", RegexOption.IGNORE_CASE)
+    private val LOOSE_GUID_RE = Regex("<guid\\b([^>]*)>([\\s\\S]*?)</guid\\s*>", RegexOption.IGNORE_CASE)
+    private val GUID_PERMALINK_FALSE_RE = Regex("\\bisPermaLink\\s*=\\s*[\"']?false[\"']?", RegexOption.IGNORE_CASE)
 
     private val TZ_OFFSETS = mapOf(
       "UTC" to "+0000", "GMT" to "+0000", "UT" to "+0000",
@@ -219,18 +223,30 @@ class ScoutFeedParserCore(
     return escapeBareAmpersands(xml)
   }
 
+  private fun escapeNonCdataAmpersands(chunk: String): String {
+    if (!chunk.contains('&')) return chunk
+    val resolvedNamed = NON_XML_NAMED_ENTITY_RE.replace(chunk) { match ->
+      val key = match.groupValues[1].lowercase(Locale.US)
+      if (key in XML_BUILTIN_ENTITIES) return@replace match.value
+      val decoded = NAMED_ENTITIES[key] ?: return@replace match.value
+      val cp = decoded.codePointAt(0)
+      "&#$cp;"
+    }
+    return BARE_AMP_RE.replace(resolvedNamed, "&amp;")
+  }
+
   private fun escapeBareAmpersands(xml: String): String {
     if (!xml.contains('&')) return xml
     val sb = StringBuilder(xml.length + 64)
     var lastIndex = 0
     for (match in CDATA_RE.findAll(xml)) {
       val before = xml.substring(lastIndex, match.range.first)
-      sb.append(BARE_AMP_RE.replace(before, "&amp;"))
+      sb.append(escapeNonCdataAmpersands(before))
       sb.append(match.value)
       lastIndex = match.range.last + 1
     }
     if (lastIndex < xml.length) {
-      sb.append(BARE_AMP_RE.replace(xml.substring(lastIndex), "&amp;"))
+      sb.append(escapeNonCdataAmpersands(xml.substring(lastIndex)))
     }
     return sb.toString()
   }
@@ -333,6 +349,7 @@ class ScoutFeedParserCore(
     var bodyRaw = ""
     val pubDateCandidates = LinkedHashMap<Int, String>()
     var guidRaw = ""
+    var guidIsPermaLink = true
     var idRaw = ""
     var ytVideoId = ""
     var origLink = ""
@@ -456,8 +473,12 @@ class ScoutFeedParserCore(
             }
           }
           local == "guid" -> {
+            val permaAttr = attr(parser, "isPermaLink").trim().lowercase(Locale.US)
             val text = readElementTextSafe(parser, cancelled)
-            if (text.isNotEmpty() && guidRaw.isEmpty()) guidRaw = text
+            if (text.isNotEmpty() && guidRaw.isEmpty()) {
+              guidRaw = text
+              guidIsPermaLink = permaAttr != "false"
+            }
           }
           local == "id" -> {
             val text = readElementTextSafe(parser, cancelled)
@@ -507,7 +528,7 @@ class ScoutFeedParserCore(
       eventType = parser.next()
     }
 
-    val url = resolveEntryUrl(links, origLink, directUrl, ytVideoId, guidRaw, idRaw, rdfAbout, source.site)
+    val url = resolveEntryUrl(links, origLink, directUrl, ytVideoId, if (guidIsPermaLink) guidRaw else "", idRaw, rdfAbout, source.site)
       ?: return null
     val title = plain(decodeField(titleRaw.ifEmpty { mediaTitleRaw }))
     if (title.isEmpty()) return null
@@ -888,7 +909,11 @@ class ScoutFeedParserCore(
       val linkTag = decodeField(extractLooseTag(block, listOf("link", "feedburner:origLink", "origLink")))
       val ytMatch = LOOSE_YT_RE.find(block)?.groupValues?.getOrNull(1) ?: ""
       val rawUrl = href.ifEmpty { linkTag }.ifEmpty { if (ytMatch.isNotEmpty()) "https://www.youtube.com/watch?v=$ytMatch" else "" }
-      val fallbackId = decodeField(extractLooseTag(block, listOf("guid", "id"))).trim()
+      val guidMatch = LOOSE_GUID_RE.find(block)
+      val looseGuid = if (guidMatch != null && !GUID_PERMALINK_FALSE_RE.containsMatchIn(guidMatch.groupValues[1])) {
+        decodeField(guidMatch.groupValues[2]).trim()
+      } else ""
+      val fallbackId = looseGuid.ifEmpty { decodeField(extractLooseTag(block, listOf("id"))).trim() }
       val url = httpUrl(decodeHtmlEntities(rawUrl), source.site, clean = true)
         ?: (if (fallbackId.startsWith("http://", ignoreCase = true) || fallbackId.startsWith("https://", ignoreCase = true)) {
           httpUrl(decodeHtmlEntities(fallbackId), null, clean = true)

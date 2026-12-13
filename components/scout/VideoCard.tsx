@@ -15,7 +15,7 @@ import {
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Action, ErrorText, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorBanner, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
@@ -374,7 +374,7 @@ function VideoCardInner({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Inspect HD thumbnail"
-            hitSlop={6}
+            hitSlop={8}
             onPress={() => setThumbOpen(true)}
             style={styles.hdThumbBtn}
           >
@@ -503,8 +503,12 @@ function VideoCardInner({
           />
         </ScrollView>
 
-        {!!translateError && <ErrorText>{translateError}</ErrorText>}
-        {!!linkError && <ErrorText>{linkError}</ErrorText>}
+        {!!translateError && (
+          <ErrorBanner actionLabel="Retry" onAction={() => void handleToggleBilingual()}>
+            {translateError}
+          </ErrorBanner>
+        )}
+        {!!linkError && <ErrorBanner>{linkError}</ErrorBanner>}
       </View>
 
       {thumbOpen && !!hdThumbUri && (

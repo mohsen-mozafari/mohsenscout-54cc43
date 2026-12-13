@@ -1,9 +1,9 @@
 import { Button, PressableFeedback, Skeleton } from 'heroui-native';
 import {
+  AlertTriangle,
   ArrowUpRight,
   ChevronDown,
   ChevronUp,
-  CircleAlert,
   Flame,
   LayoutList,
   Plus,
@@ -59,7 +59,7 @@ import {
 import { sources, spaceTopics, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
-import { Action, Choices, Empty, ErrorText, openLink, SearchBar, ui } from './DeskUI';
+import { Action, Choices, Empty, ErrorBanner, openLink, SearchBar, ui } from './DeskUI';
 import { NewsCard } from './NewsCard';
 
 const PAGE_SIZE = 15;
@@ -1079,7 +1079,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               autoCorrect={false}
               style={styles.textInput}
             />
-            {!!sourceFormError && <ErrorText>{sourceFormError}</ErrorText>}
+            {!!sourceFormError && <ErrorBanner>{sourceFormError}</ErrorBanner>}
             <View style={ui.wrap}>
               <Action
                 title="Test & Add Source"
@@ -1091,33 +1091,35 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             </View>
           </View>
 
-          {!!linkError && <ErrorText>{linkError}</ErrorText>}
+          {!!linkError && <ErrorBanner>{linkError}</ErrorBanner>}
         </Animated.View>
       )}
 
       {!!deskStorageError && (
-        <View style={styles.notice}>
-          <CircleAlert size={13} color={ink.danger} strokeWidth={1.8} />
-          <Text style={[ui.small, { flex: 1, color: ink.danger }]}>{deskStorageError}</Text>
-          <Action
-            title="Retry"
-            onPress={() => {
-              void useResearch
-                .getState()
-                .load()
-                .then(() => refresh(desk, true));
-            }}
-          />
-        </View>
+        <ErrorBanner
+          actionLabel="Retry"
+          onAction={() => {
+            void useResearch
+              .getState()
+              .load()
+              .then(() => refresh(desk, true));
+          }}
+        >
+          {deskStorageError}
+        </ErrorBanner>
       )}
 
       {!deskPending && errors > 0 && (
         <View style={styles.notice}>
-          <CircleAlert size={13} color={ink.quiet} strokeWidth={1.8} />
+          <AlertTriangle size={13} color={ink.amber} strokeWidth={1.9} />
           <Text style={[ui.small, { flex: 1 }]}>
             {errors === 1 ? '1 feed unavailable.' : `${errors} feeds unavailable.`}{' '}
             {active ? 'Other sources still shown.' : 'Tap Refresh to retry.'}
           </Text>
+          <Action
+            title={!active ? 'Refresh' : 'Sources'}
+            onPress={!active ? handleForceRefresh : () => togglePanel('sources')}
+          />
         </View>
       )}
 
@@ -1148,7 +1150,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   return (
     <View style={styles.screen}>
       <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
-        <View style={styles.pinnedBar}>
+        <View style={[styles.pinnedBar, ui.screenFrame]}>
           <Text accessibilityRole="header" style={styles.title}>
             {isSpace ? 'Space' : 'YT News'}
           </Text>
@@ -1174,6 +1176,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel="Toggle daily briefing and radar"
               accessibilityState={{ expanded: showBriefingDrawer }}
+              hitSlop={{ top: 5, bottom: 5 }}
               onPress={() => {
                 togglePanel('briefing');
                 listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -1192,6 +1195,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel="Toggle sources status"
               accessibilityState={{ expanded: showSources }}
+              hitSlop={{ top: 5, bottom: 5 }}
               onPress={() => {
                 togglePanel('sources');
                 listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -1243,6 +1247,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             }
             contentContainerStyle={[
               styles.list,
+              ui.screenFrame,
               { paddingBottom: Math.max(insets.bottom, 16) + 92 },
             ]}
             keyboardShouldPersistTaps="handled"
@@ -1336,9 +1341,10 @@ const styles = StyleSheet.create({
   },
   title: {
     color: ink.text,
-    fontSize: 23,
+    fontSize: 24,
+    lineHeight: 30,
     fontWeight: '800',
-    letterSpacing: -0.4,
+    letterSpacing: -0.45,
   },
   headerRight: {
     flexDirection: 'row',
@@ -1349,6 +1355,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
+    minHeight: 34,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
@@ -1364,6 +1371,7 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 11.5,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   headerPillTextActive: {
     color: ink.accent,
@@ -1535,6 +1543,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sourceOpen: {
+    minWidth: 36,
+    minHeight: 36,
     borderRadius: 999,
     backgroundColor: ink.surfaceSoft,
     borderWidth: 1,
@@ -1565,6 +1575,7 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 11.5,
     fontWeight: '500',
+    fontVariant: ['tabular-nums'],
   },
   loadMoreWrap: {
     alignItems: 'center',

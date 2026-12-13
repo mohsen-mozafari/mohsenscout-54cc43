@@ -6,6 +6,7 @@ import {
   optimizeDatabase,
   pruneCachedArticles,
   pruneCachedTranslations,
+  pruneDeskSourcesNotIn,
   pruneMigrationQuarantine,
   setMetaValue,
 } from './db';
@@ -13,6 +14,7 @@ import type { Story } from './feed';
 import { useSaved } from './news-store';
 import { useResearch } from './research-store';
 import { storagePool } from './scheduler';
+import { sources } from './sources';
 import { translateArticleText, translateStory } from './translation';
 
 const META_MAINTENANCE_KEY = 'maintenance:last';
@@ -29,6 +31,7 @@ const MAX_ARTICLE_AGE_MS = 21 * 24 * 60 * 60 * 1000;
 const MAX_UNPROTECTED_STORY_FA = 250;
 const MAX_UNPROTECTED_VIDEO_FA = 120;
 const MAX_UNPROTECTED_ARTICLE_FA = 60;
+const MAX_TRANSLATION_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 
 function runBgStep<T>(fn: () => Promise<T>): Promise<T> {
   return storagePool.enqueue(fn, { priority: 'background' });
@@ -280,6 +283,7 @@ async function executeStorageMaintenance(options?: {
     const { storyIds } = getProtectedIds();
     return pruneCachedTranslations('story', storyIds, {
       maxUnprotected: MAX_UNPROTECTED_STORY_FA,
+      maxAgeMs: MAX_TRANSLATION_AGE_MS,
       aggressive,
     });
   });
@@ -287,6 +291,7 @@ async function executeStorageMaintenance(options?: {
     const { videoIds } = getProtectedIds();
     return pruneCachedTranslations('video', videoIds, {
       maxUnprotected: MAX_UNPROTECTED_VIDEO_FA,
+      maxAgeMs: MAX_TRANSLATION_AGE_MS,
       aggressive,
     });
   });
@@ -294,9 +299,21 @@ async function executeStorageMaintenance(options?: {
     const { storyIds } = getProtectedIds();
     return pruneCachedTranslations('article', storyIds, {
       maxUnprotected: MAX_UNPROTECTED_ARTICLE_FA,
+      maxAgeMs: MAX_TRANSLATION_AGE_MS,
       aggressive,
     });
   });
+  await runBgStep(async () => {
+    const latestCustom = useResearch.getState().customSources;
+    await pruneDeskSourcesNotIn(
+      'space',
+      [...sources.space, ...latestCustom.space].map((s) => s.name),
+    );
+    await pruneDeskSourcesNotIn(
+      'youtube',
+      [...sources.youtube, ...latestCustom.youtube].map((s) => s.name),
+    );
+  }).catch(() => undefined);
   await runBgStep(() => pruneMigrationQuarantine()).catch(() => undefined);
 
   let removedKeys =

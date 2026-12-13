@@ -389,6 +389,7 @@ const styles = StyleSheet.create({
   logTime: {
     color: ink.quiet,
     fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
   logMessage: {
     color: ink.secondary,

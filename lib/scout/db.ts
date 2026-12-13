@@ -487,7 +487,7 @@ export function clearCachedTranslations(
 export async function pruneCachedTranslations(
   kind: TranslationKind,
   protectedIds: ReadonlySet<string>,
-  options: { maxUnprotected: number; aggressive: boolean },
+  options: { maxUnprotected: number; maxAgeMs?: number; aggressive: boolean },
 ): Promise<DbPruneResult> {
   try {
     const prefix = TRANSLATION_KIND_PREFIX(kind);
@@ -496,6 +496,7 @@ export async function pruneCachedTranslations(
     if (!matching.length) return { removedCount: 0, freedBytes: 0 };
 
     const pairs = await AsyncStorage.multiGet(matching);
+    const now = Date.now();
     const parsed = pairs.map(([key, raw]) => {
       const itemId = key.slice(prefix.length);
       let updatedAt = 0;
@@ -518,7 +519,12 @@ export async function pruneCachedTranslations(
 
     for (const item of parsed) {
       if (protectedIds.has(item.itemId)) continue;
-      if (options.aggressive || unprotectedSeen >= options.maxUnprotected) {
+      const expired =
+        typeof options.maxAgeMs === 'number' &&
+        options.maxAgeMs > 0 &&
+        item.updatedAt > 0 &&
+        now - item.updatedAt > options.maxAgeMs;
+      if (options.aggressive || unprotectedSeen >= options.maxUnprotected || expired) {
         toRemove.push({ key: item.key, updatedAt: item.updatedAt, size: item.size, raw: item.raw });
       } else {
         unprotectedSeen += 1;
@@ -666,24 +672,107 @@ export async function getDbStorageStats(): Promise<DbStorageStats> {
   };
 }
 
+const LEGACY_QUARANTINE_PREFIX = 'scout:db:quarantine:legacy:';
+const QUARANTINE_QUEUE_KEY = 'scout:db:quarantine';
+
 export async function quarantineLegacyPayload(
-  _sourceTable: string,
-  _rowContext: string,
-  _reason: string,
-  _rawPayload: string,
+  sourceTable: string,
+  rowContext: string,
+  reason: string,
+  rawPayload: string,
 ): Promise<void> {
-  // No-op on AsyncStorage web fallback
+  try {
+    await enqueueWrite(QUARANTINE_QUEUE_KEY, async () => {
+      const createdAt = Date.now();
+      const bounded = rawPayload.length > 65536 ? rawPayload.slice(0, 65536) : rawPayload;
+      const key = `${LEGACY_QUARANTINE_PREFIX}${createdAt}:${Math.random().toString(36).slice(2, 7)}`;
+      await AsyncStorage.setItem(
+        key,
+        JSON.stringify({ sourceTable, rowContext, reason, rawPayload: bounded, createdAt }),
+      );
+    });
+  } catch {
+    // Quarantine preservation is best-effort
+  }
 }
 
 export async function pruneMigrationQuarantine(
-  _maxRows = 50,
-  _maxAgeMs = 30 * 24 * 60 * 60 * 1000,
+  maxRows = 50,
+  maxAgeMs = 30 * 24 * 60 * 60 * 1000,
 ): Promise<void> {
-  // No-op on AsyncStorage web fallback
+  try {
+    await enqueueWrite(QUARANTINE_QUEUE_KEY, async () => {
+      const allKeys = await AsyncStorage.getAllKeys();
+      const qKeys = allKeys.filter((k) => k.startsWith(LEGACY_QUARANTINE_PREFIX));
+      if (!qKeys.length) return;
+      const pairs = await AsyncStorage.multiGet(qKeys);
+      const cutoff = Date.now() - maxAgeMs;
+      const entries = pairs.map(([key, raw]) => {
+        let createdAt = 0;
+        if (raw) {
+          try {
+            const parsed: unknown = JSON.parse(raw);
+            if (
+              parsed &&
+              typeof parsed === 'object' &&
+              'createdAt' in parsed &&
+              typeof parsed.createdAt === 'number'
+            ) {
+              createdAt = parsed.createdAt;
+            }
+          } catch {
+            createdAt = 0;
+          }
+        }
+        return { key, createdAt };
+      });
+      entries.sort((a, b) => b.createdAt - a.createdAt);
+      const toRemove: string[] = [];
+      let kept = 0;
+      for (const entry of entries) {
+        if ((entry.createdAt > 0 && entry.createdAt < cutoff) || kept >= maxRows) {
+          toRemove.push(entry.key);
+        } else {
+          kept += 1;
+        }
+      }
+      if (toRemove.length > 0) {
+        await AsyncStorage.multiRemove(toRemove);
+      }
+    });
+  } catch {
+    // Best-effort quarantine cleanup
+  }
 }
 
-export async function optimizeDatabase(_aggressive = false): Promise<void> {
-  // No-op on AsyncStorage web fallback
+export async function optimizeDatabase(aggressive = false): Promise<void> {
+  if (!aggressive) return;
+  try {
+    const allKeys = await AsyncStorage.getAllKeys();
+    const cacheKeys = allKeys.filter(
+      (k) => k.startsWith(ARTICLE_PREFIX) || k.startsWith(TRANSLATION_ANY_PREFIX),
+    );
+    if (!cacheKeys.length) return;
+    const pairs = await AsyncStorage.multiGet(cacheKeys);
+    const corruptKeys: string[] = [];
+    for (const [key, raw] of pairs) {
+      if (!raw) {
+        corruptKeys.push(key);
+        continue;
+      }
+      try {
+        const parsed: unknown = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object') corruptKeys.push(key);
+      } catch {
+        corruptKeys.push(key);
+      }
+    }
+    if (corruptKeys.length > 0) {
+      await AsyncStorage.multiRemove(corruptKeys);
+    }
+  } catch {
+    // Ignore optimization error
+  }
 }
 
 // ---------------------------------------------------------------------------

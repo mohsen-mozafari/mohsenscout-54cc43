@@ -54,7 +54,7 @@ import {
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
-import { Action, ErrorText, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorBanner, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
@@ -960,6 +960,7 @@ function VideoPlayerSheet({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Player options"
+            hitSlop={6}
             onPress={() => setShowMoreMenu((v) => !v)}
             style={[styles.topIconBtn, showMoreMenu && styles.topIconBtnActive]}
           >
@@ -972,6 +973,7 @@ function VideoPlayerSheet({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Close video player"
+            hitSlop={6}
             onPress={onClose}
             style={styles.closeBtn}
           >
@@ -1138,6 +1140,7 @@ function VideoPlayerSheet({
                   key={q}
                   accessibilityRole="button"
                   accessibilityLabel={`Set quality ${formatQualityLabel(q)}`}
+                  hitSlop={{ top: 5, bottom: 5 }}
                   onPress={() => handleSelectQuality(q)}
                   style={[styles.qualityChip, active && styles.qualityChipActive]}
                 >
@@ -1164,6 +1167,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="button"
                     accessibilityLabel="Rewind 10 seconds"
+                    hitSlop={6}
                     onPress={() => sendCommand({ type: 'seekBy', seconds: -10 })}
                     style={styles.ctrlBtn}
                   >
@@ -1173,6 +1177,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="button"
                     accessibilityLabel={isPlaying ? 'Pause video' : 'Play video'}
+                    hitSlop={6}
                     onPress={() => {
                       setIsPlaying((p) => !p);
                       sendCommand({ type: 'togglePlay' });
@@ -1188,6 +1193,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="button"
                     accessibilityLabel="Forward 10 seconds"
+                    hitSlop={6}
                     onPress={() => sendCommand({ type: 'seekBy', seconds: 10 })}
                     style={styles.ctrlBtn}
                   >
@@ -1204,6 +1210,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="button"
                     accessibilityLabel={captionsOn ? 'Disable subtitles' : 'Enable subtitles'}
+                    hitSlop={6}
                     onPress={() => {
                       sendCommand({ type: 'toggleCaptions' });
                     }}
@@ -1218,6 +1225,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="button"
                     accessibilityLabel={`Playback speed ${speed}x`}
+                    hitSlop={6}
                     onPress={handleCycleSpeed}
                     style={[styles.ctrlBtn, speed !== 1 && styles.ctrlBtnActive]}
                   >
@@ -1233,6 +1241,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="button"
                     accessibilityLabel={`Video quality ${qualityButtonLabel}`}
+                    hitSlop={6}
                     onPress={() => {
                       setShowMoreMenu(false);
                       setShowQualityPicker((v) => !v);
@@ -1259,6 +1268,7 @@ function VideoPlayerSheet({
               <PressableFeedback
                 accessibilityRole="button"
                 accessibilityLabel="Fullscreen video"
+                hitSlop={6}
                 onPress={() => {
                   setShowQualityPicker(false);
                   revealFsHud();
@@ -1282,6 +1292,7 @@ function VideoPlayerSheet({
                       key={q}
                       accessibilityRole="button"
                       accessibilityLabel={`Set video quality to ${formatQualityLabel(q)}`}
+                      hitSlop={{ top: 5, bottom: 5 }}
                       onPress={() => handleSelectQuality(q)}
                       style={[styles.qualityChip, active && styles.qualityChipActive]}
                     >
@@ -1490,14 +1501,19 @@ function VideoPlayerSheet({
                 />
               </ScrollView>
 
-              {!!translateError && <ErrorText>{translateError}</ErrorText>}
-              {!!linkError && <ErrorText>{linkError}</ErrorText>}
+              {!!translateError && (
+                <ErrorBanner actionLabel="Retry" onAction={() => void handleToggleBilingual()}>
+                  {translateError}
+                </ErrorBanner>
+              )}
+              {!!linkError && <ErrorBanner>{linkError}</ErrorBanner>}
 
               {/* Clean Segmented Tabs: Overview | Notes | Up Next */}
               <View style={styles.segmentBar}>
                 <PressableFeedback
                   accessibilityRole="tab"
                   accessibilityState={{ selected: activeTab === 'overview' }}
+                  hitSlop={{ top: 6, bottom: 6 }}
                   onPress={() => {
                     setActiveTab('overview');
                   }}
@@ -1517,6 +1533,7 @@ function VideoPlayerSheet({
                 <PressableFeedback
                   accessibilityRole="tab"
                   accessibilityState={{ selected: activeTab === 'notes' }}
+                  hitSlop={{ top: 6, bottom: 6 }}
                   onPress={() => {
                     setActiveTab('notes');
                   }}
@@ -1534,6 +1551,7 @@ function VideoPlayerSheet({
                   <PressableFeedback
                     accessibilityRole="tab"
                     accessibilityState={{ selected: activeTab === 'upnext' }}
+                    hitSlop={{ top: 6, bottom: 6 }}
                     onPress={() => {
                       setActiveTab('upnext');
                     }}
@@ -2150,6 +2168,7 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 12.5,
     fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   segmentTextActive: {
     color: ink.accent,
