@@ -17,6 +17,7 @@ export interface ChannelMeta {
 export interface RawVideo {
   videoId: string;
   title: string;
+  description?: string;
   publishedAt: string;
   viewCount: number;
   likeCount: number;
