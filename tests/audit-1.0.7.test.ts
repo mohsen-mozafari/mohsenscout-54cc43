@@ -32,8 +32,9 @@ void test('1.0.7 — ArticleReaderModal translates full paragraph list without 2
     !src.includes('paragraphs.slice(0, 24)'),
     'ArticleReaderModal must not truncate article paragraphs at 24 before translation',
   );
-  assert.ok(
-    src.includes('translateArticleText(targetStoryId, story.title, paragraphs)'),
+  assert.match(
+    src,
+    /translateArticleText\(\s*targetStoryId,\s*story\.title,\s*paragraphs(?:,\s*[^)]+)?,?\s*\)/,
     'ArticleReaderModal must pass the full paragraphs array to translateArticleText',
   );
 });
