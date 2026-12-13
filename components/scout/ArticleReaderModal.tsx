@@ -395,12 +395,18 @@ function ArticleReaderModalInner({
           <View style={styles.topRight}>
             <PressableFeedback
               accessibilityRole="button"
-              accessibilityLabel="Refetch full article"
+              accessibilityLabel={loading ? 'Refreshing full article' : 'Refetch full article'}
+              accessibilityState={{ disabled: loading, busy: loading }}
+              isDisabled={loading}
               hitSlop={6}
               onPress={() => void loadArticle(true)}
-              style={styles.topIconBtn}
+              style={[styles.topIconBtn, loading && { opacity: 0.55 }]}
             >
-              <RefreshCw size={14.5} color={ink.blue} strokeWidth={2} />
+              {loading ? (
+                <Spinner size="sm" color={ink.blue} />
+              ) : (
+                <RefreshCw size={14.5} color={ink.blue} strokeWidth={2} />
+              )}
             </PressableFeedback>
             <PressableFeedback
               accessibilityRole="button"

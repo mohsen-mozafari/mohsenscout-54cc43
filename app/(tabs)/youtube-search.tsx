@@ -255,6 +255,7 @@ export default function YouTubeSearchScreen() {
 
       setError('');
       if (!effectiveToken) {
+        setItems([]);
         setEnrichmentWarning('');
         setNextPage(undefined);
         setLoadingMore(false);

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from 'heroui-native';
 import { ExternalLink, X } from 'lucide-react-native';
 import { Linking, Modal, StyleSheet, Text, View } from 'react-native';
@@ -16,11 +16,21 @@ export function YouTubeAuthModal({
   onSignedOut?: () => void;
 }) {
   const [error, setError] = useState('');
+  const visibleRef = useRef(visible);
+
+  useEffect(() => {
+    visibleRef.current = visible;
+  }, [visible]);
+
+  const handleClose = () => {
+    setError('');
+    onClose();
+  };
 
   if (!visible) return null;
 
   return (
-    <Modal visible transparent animationType="fade" onRequestClose={onClose}>
+    <Modal visible transparent animationType="fade" onRequestClose={handleClose}>
       <View style={styles.backdrop}>
         <View style={styles.card}>
           <View style={styles.header}>
@@ -30,7 +40,7 @@ export function YouTubeAuthModal({
               variant="secondary"
               size="sm"
               accessibilityLabel="Close"
-              onPress={onClose}
+              onPress={handleClose}
             >
               <X size={16} color={ink.text} strokeWidth={2} />
             </Button>
@@ -48,11 +58,17 @@ export function YouTubeAuthModal({
               onPress={() => {
                 setError('');
                 void Linking.openURL('https://www.youtube.com/')
-                  .then(() => onClose())
-                  .catch(() => setError('Could not open YouTube in your browser.'));
+                  .then(() => {
+                    if (visibleRef.current) handleClose();
+                  })
+                  .catch(() => {
+                    if (visibleRef.current) {
+                      setError('Could not open YouTube in your browser.');
+                    }
+                  });
               }}
             />
-            <Action title="Close" onPress={onClose} />
+            <Action title="Close" onPress={handleClose} />
           </View>
         </View>
       </View>

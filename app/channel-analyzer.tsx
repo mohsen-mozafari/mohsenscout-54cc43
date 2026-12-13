@@ -187,7 +187,7 @@ export default function ChannelAnalyzerScreen() {
 
   return (
     <View style={styles.screen}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
         <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <PressableFeedback
             onPress={() => goBackOrReplace('/(tabs)/opportunity-radar')}
@@ -211,6 +211,7 @@ export default function ChannelAnalyzerScreen() {
               value={input}
               onChangeText={setInput}
               onSubmitEditing={() => void runAnalysis()}
+              editable={!loading}
               placeholder="UC… or https://youtube.com/@NASA"
               placeholderTextColor={ink.quiet}
               autoCapitalize="none"

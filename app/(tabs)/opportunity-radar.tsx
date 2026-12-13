@@ -123,6 +123,7 @@ export default function OpportunityRadarScreen() {
 
   const [query, setQuery] = useState('James Webb Space Telescope');
   const [days, setDays] = useState<number>(30);
+  const [scannedDays, setScannedDays] = useState<number | null>(null);
   const [videos, setVideos] = useState<Video[]>([]);
   const [searched, setSearched] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -252,6 +253,8 @@ export default function OpportunityRadarScreen() {
       const requestId = ++sequenceRef.current;
       const keyRevision = useConnection.getState().revision;
       setLoading(true);
+      setVideos([]);
+      setScannedDays(null);
       setError('');
       setWarning('');
       setSearched(true);
@@ -289,6 +292,7 @@ export default function OpportunityRadarScreen() {
           return;
         }
         setVideos(result.items);
+        setScannedDays(days);
         setBandFilter('all');
         setLengthFilter('all');
         setFormatFilter('all');
@@ -510,6 +514,11 @@ export default function OpportunityRadarScreen() {
           );
         })}
       </View>
+      {videos.length > 0 && scannedDays !== null && scannedDays !== days ? (
+        <Text style={{ color: ink.quiet, fontSize: 11.5 }}>
+          Showing Last {scannedDays} days · tap Scan to refresh for Last {days} days.
+        </Text>
+      ) : null}
 
       {/* Quick Topics Horizontal Rail */}
       <View style={styles.quickRow}>

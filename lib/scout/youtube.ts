@@ -298,6 +298,12 @@ export function formatDuration(duration?: string) {
     ? `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
     : `${minutes}:${seconds}`;
 }
+function makeAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 export async function searchVideos(
   query: string,
   options: Options,
@@ -310,9 +316,7 @@ export async function searchVideos(
 ): Promise<VideoPage> {
   const startCacheEpoch = cacheEpoch;
   if (signal?.aborted) {
-    const abortErr = new Error('Aborted');
-    abortErr.name = 'AbortError';
-    throw abortErr;
+    throw makeAbortError();
   }
   const directId = !token ? extractYouTubeVideoId(query) : undefined;
   const cacheId = JSON.stringify([
@@ -328,7 +332,7 @@ export async function searchVideos(
 
   // Direct lookup by pasted YouTube URL or 11-char video ID (1 general API unit, 0 Search Queries).
   if (directId) {
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
     if (beforeApiRequest?.('direct') === false) {
       throw new YouTubeQuotaLimitError('The daily YouTube API quota has been reached. Try again after it resets.');
     }
@@ -358,7 +362,7 @@ export async function searchVideos(
       }
       throw err;
     }
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
     const hits: Hit[] = (detail.items ?? []).map((d) => ({
       id: { videoId: d.id },
       snippet: d.snippet,
@@ -374,7 +378,7 @@ export async function searchVideos(
     return value;
   }
 
-  if (signal?.aborted) throw new Error('Aborted');
+  if (signal?.aborted) throw makeAbortError();
 
   const eventType = options.eventType && options.eventType !== 'any' ? options.eventType : undefined;
   const params: Record<string, string> = {
@@ -432,7 +436,7 @@ export async function searchVideos(
     throw err;
   }
 
-  if (signal?.aborted) throw new Error('Aborted');
+  if (signal?.aborted) throw makeAbortError();
 
   const hits = search.items ?? [];
   const ids = [

@@ -55,7 +55,7 @@ export function ProjectPickerModal({
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.backdrop}
       >
-        <View style={[styles.card, { maxHeight: cardMaxHeight }]}>
+        <View style={[styles.card, { maxHeight: cardMaxHeight, flexShrink: 1 }]}>
           <View style={styles.header}>
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={styles.title}>Research Projects</Text>

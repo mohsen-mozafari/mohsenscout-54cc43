@@ -258,7 +258,7 @@ export default function PythonScoutScreen() {
   );
   return (
     <View style={styles.screen}>
-      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right']}>
+      <SafeAreaView style={styles.safeArea} edges={['top', 'left', 'right', 'bottom']}>
         <FlatList
           data={videos}
           keyExtractor={keyExtractor}

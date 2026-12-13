@@ -96,8 +96,21 @@ const videoFingerprint = (
   glossary: ReturnType<typeof useResearch.getState>['glossary'] = useResearch.getState().glossary,
 ) => JSON.stringify([v.title, v.description, glossarySignatureFor(glossary)]);
 
-type MemoryEntry = { fingerprint: string; payload: unknown };
+type MemoryEntry = { fingerprint: string; payload: unknown; approxBytes: number };
+const MEMORY_CACHE_MAX_BYTES = 4 * 1024 * 1024;
+const MEMORY_ENTRY_MAX_BYTES = 1_500_000;
 const memoryCache = new Map<string, MemoryEntry>();
+let memoryCacheBytes = 0;
+
+function estimateMemoryEntryBytes(fp: string, payload: unknown): number {
+  let payloadBytes = 0;
+  try {
+    payloadBytes = JSON.stringify(payload).length * 2;
+  } catch {
+    payloadBytes = 1024;
+  }
+  return fp.length * 2 + payloadBytes;
+}
 
 function memoryKey(kind: TranslationKind, itemId: string) {
   return `${kind}:${itemId}`;
@@ -114,12 +127,24 @@ function getFromMemory(kind: TranslationKind, itemId: string, fp: string): unkno
 }
 
 function putInMemory(kind: TranslationKind, itemId: string, fp: string, payload: unknown) {
+  const approxBytes = estimateMemoryEntryBytes(fp, payload);
+  if (approxBytes > MEMORY_ENTRY_MAX_BYTES) return;
   const key = memoryKey(kind, itemId);
-  if (memoryCache.has(key)) memoryCache.delete(key);
-  memoryCache.set(key, { fingerprint: fp, payload });
-  if (memoryCache.size > MEMORY_CACHE_LIMIT) {
-    const oldest = memoryCache.keys().next().value;
-    if (oldest) memoryCache.delete(oldest);
+  const existing = memoryCache.get(key);
+  if (existing) {
+    memoryCacheBytes = Math.max(0, memoryCacheBytes - existing.approxBytes);
+    memoryCache.delete(key);
+  }
+  memoryCache.set(key, { fingerprint: fp, payload, approxBytes });
+  memoryCacheBytes += approxBytes;
+  while (memoryCache.size > MEMORY_CACHE_LIMIT || memoryCacheBytes > MEMORY_CACHE_MAX_BYTES) {
+    const oldestKey = memoryCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = memoryCache.get(oldestKey);
+    if (oldest) {
+      memoryCacheBytes = Math.max(0, memoryCacheBytes - oldest.approxBytes);
+    }
+    memoryCache.delete(oldestKey);
   }
 }
 
@@ -608,6 +633,7 @@ export function clearTranslationCache(saved: Story[]) {
     cacheGeneration += 1;
     const keepIds = new Set(saved.map((s) => s.id));
     memoryCache.clear();
+    memoryCacheBytes = 0;
     await clearCachedTranslations(keepIds).catch(() => undefined);
 
     // Also sweep any leftover legacy AsyncStorage translation keys

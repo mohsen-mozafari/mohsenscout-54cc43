@@ -341,7 +341,9 @@ async function executeStorageMaintenance(options?: {
     // Legacy sweep is best-effort
   }
 
-  await runBgStep(() => optimizeDatabase(aggressive)).catch(() => undefined);
+  await runBgStep(() =>
+    optimizeDatabase(aggressive || removedKeys >= 100 || freedBytes >= 1_000_000),
+  ).catch(() => undefined);
   await setMetaValue(META_MAINTENANCE_KEY, String(Date.now())).catch(() => undefined);
   await AsyncStorage.removeItem(LEGACY_MAINTENANCE_KEY).catch(() => undefined);
   return { removedKeys, freedBytes };

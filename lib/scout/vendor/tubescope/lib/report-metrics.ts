@@ -31,7 +31,11 @@ export interface Bucket {
 export function distributionBuckets(rows: VideoRow[], bucketCount = 6): Bucket[] {
   const views = measuredViews(rows).filter((value) => value >= 0);
   if (views.length === 0) return [];
-  const max = Math.max(...views, 1);
+  const rawMax = Math.max(...views);
+  if (rawMax === 0) {
+    return [{ label: '0', min: 0, max: 0, count: views.length }];
+  }
+  const max = Math.max(rawMax, 1);
   const logMax = Math.log10(max + 1);
   const edges: number[] = [];
   for (let i = 0; i <= bucketCount; i++) {

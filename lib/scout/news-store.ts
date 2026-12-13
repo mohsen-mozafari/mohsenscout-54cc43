@@ -455,13 +455,21 @@ export const useNews = create<NewsStore>((set, get) => ({
       if (rows.length > 0) {
         const parseStart = Date.now();
         const { snapshots: raw, updated } = snapshotsFromRows(desk, rows);
-        const { items, snapshots } = retain(desk, raw);
+        const researchReady = useResearch.getState().ready;
+        const { items, snapshots } = researchReady
+          ? retain(desk, raw)
+          : (() => {
+              const { configured, disabledSet } = activeSourcesForDesk(desk);
+              const allowed = new Set([...configured, ...Object.keys(raw)]);
+              return retainDeskCache(raw, allowed, disabledSet);
+            })();
         const parseElapsed = Date.now() - parseStart;
         if (desk === 'space') recordStartupDuration('spaceJsonParseMs', parseElapsed);
         const retained = Object.entries(snapshots);
         if (
-          rows.length !== retained.length ||
-          retained.some(([name, snap]) => snap.stories.length !== raw[name]?.stories.length)
+          researchReady &&
+          (rows.length !== retained.length ||
+            retained.some(([name, snap]) => snap.stories.length !== raw[name]?.stories.length))
         ) {
           void queueFeedWrite(async () => {
             if (cacheGeneration !== hydrateGen) return;

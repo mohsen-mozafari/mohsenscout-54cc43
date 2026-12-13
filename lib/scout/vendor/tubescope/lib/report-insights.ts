@@ -52,7 +52,7 @@ export function winningTitleWords(rows: VideoRow[], topN = 15, limit = 20): Word
   const winners = [...rows].sort((a, b) => b.outlierScore - a.outlierScore).slice(0, topN);
   const counts = new Map<string, number>();
   for (const v of winners) {
-    const tokens = v.title.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+    const tokens = v.title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
     for (const w of tokens) {
       if (w.length < 3 || STOPWORDS.has(w)) continue;
       counts.set(w, (counts.get(w) ?? 0) + 1);

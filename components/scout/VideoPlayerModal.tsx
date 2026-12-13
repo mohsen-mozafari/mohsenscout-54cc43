@@ -312,6 +312,7 @@ function VideoPlayerSheet({
   const [isVertical, setIsVertical] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
   const [activeTab, setActiveTab] = useState<PlayerTab>('overview');
+  const [failedUpNextThumbs, setFailedUpNextThumbs] = useState<Record<string, true>>({});
   const [playerCommand, setPlayerCommand] = useState<PlayerCommand | null>(null);
   const [playerError, setPlayerError] = useState(false);
   const [captionsNotice, setCaptionsNotice] = useState(false);
@@ -1680,11 +1681,16 @@ function VideoPlayerSheet({
                       style={styles.upNextRow}
                     >
                       <View style={styles.thumbWrap}>
-                        {item.image ? (
+                        {item.image && !failedUpNextThumbs[item.id] ? (
                           <Image
                             source={{ uri: item.image }}
                             contentFit="cover"
                             style={styles.thumb}
+                            onError={() =>
+                              setFailedUpNextThumbs((prev) =>
+                                prev[item.id] ? prev : { ...prev, [item.id]: true },
+                              )
+                            }
                           />
                         ) : (
                           <View style={[styles.thumb, styles.thumbFallback]}>
