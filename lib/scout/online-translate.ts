@@ -217,10 +217,13 @@ async function withBoundedRetry<T>(
         error instanceof TimeoutError || (error instanceof HttpError && error.status >= 500);
       if (!isRetryable || attempt >= maxRetries) break;
       await new Promise<void>((resolve, reject) => {
-        const timer = setTimeout(() => {
-          signal?.removeEventListener('abort', onAbort);
-          resolve();
-        }, 400 * (attempt + 1));
+        const timer = setTimeout(
+          () => {
+            signal?.removeEventListener('abort', onAbort);
+            resolve();
+          },
+          400 * (attempt + 1),
+        );
         const onAbort = () => {
           clearTimeout(timer);
           reject(makeTranslateAbortError());

@@ -1,10 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { StyleSheet } from 'react-native';
-import {
-  WebView,
-  type WebViewMessageEvent,
-  type WebViewNavigation,
-} from 'react-native-webview';
+import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 import { isAllowedYouTubeEmbedMessageUrl } from '@/lib/scout/youtube-auth';
 import { URL } from '@/lib/scout/urls';
 
@@ -778,9 +774,7 @@ function isAllowedCinemaNavigation(req: WebViewNavigation, expectedVideoId: stri
     }
 
     const isYouTube =
-      host === 'www.youtube.com' ||
-      host === 'm.youtube.com' ||
-      host === 'youtube.com';
+      host === 'www.youtube.com' || host === 'm.youtube.com' || host === 'youtube.com';
     if (!isYouTube) return false;
 
     if (parsed.pathname.startsWith('/watch')) {
@@ -944,9 +938,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
       return;
     }
     const payload = JSON.stringify(command);
-    webRef.current?.injectJavaScript(
-      `window.__scoutCmd && window.__scoutCmd(${payload}); true;`,
-    );
+    webRef.current?.injectJavaScript(`window.__scoutCmd && window.__scoutCmd(${payload}); true;`);
   }, [command]);
 
   useEffect(() => {
@@ -990,9 +982,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
     [videoId, startSec],
   );
 
-  const injectedBeforeLoad = initialAutoplay
-    ? INITIAL_AUTOPLAY_TRUE_JS
-    : INITIAL_AUTOPLAY_FALSE_JS;
+  const injectedBeforeLoad = initialAutoplay ? INITIAL_AUTOPLAY_TRUE_JS : INITIAL_AUTOPLAY_FALSE_JS;
 
   return (
     <WebView
@@ -1106,9 +1096,7 @@ export const YouTubeEmbed = memo(function YouTubeEmbed({
                 ? parsed.available.filter((q): q is string => typeof q === 'string')
                 : [];
             const current =
-              'current' in parsed && typeof parsed.current === 'string'
-                ? parsed.current
-                : 'auto';
+              'current' in parsed && typeof parsed.current === 'string' ? parsed.current : 'auto';
             cb.onQualitiesChange?.(available, current);
           }
           if (type === 'dimensions' && typeof width === 'number' && typeof height === 'number') {

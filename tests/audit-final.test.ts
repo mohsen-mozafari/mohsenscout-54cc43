@@ -216,7 +216,9 @@ void test('final audit — Kotlin native translation cancellation & XML entity/g
   // Kotlin translation race & empty-parts safety
   assert.ok(
     kotlinModule.includes('job = null') &&
-      kotlinModule.includes('if (job !== current || current.cancelled) return@addOnCompleteListener') &&
+      kotlinModule.includes(
+        'if (job !== current || current.cancelled) return@addOnCompleteListener',
+      ) &&
       kotlinModule.includes('if (parts.isEmpty())'),
     'ScoutTranslationModule.kt must clear job on cancel, guard Play Services callbacks, and handle empty parts',
   );
@@ -231,7 +233,8 @@ void test('final audit — Kotlin native translation cancellation & XML entity/g
 
   // Native SQLite maxAgeMs translation pruning
   assert.ok(
-    dbNative.includes('maxAgeMs?: number') && dbNative.includes('now - row.updated_at > options.maxAgeMs'),
+    dbNative.includes('maxAgeMs?: number') &&
+      dbNative.includes('now - row.updated_at > options.maxAgeMs'),
     'db.native.ts pruneCachedTranslations must support maxAgeMs age expiration',
   );
 
@@ -271,7 +274,10 @@ void test('final audit — Kotlin native translation cancellation & XML entity/g
     ['ArticleReaderModal.tsx', articleReader],
     ['VideoPlayerModal.tsx', videoPlayer],
   ] as const) {
-    assert.ok(src.includes('ErrorBanner'), `${name} must use ErrorBanner for inline error feedback`);
+    assert.ok(
+      src.includes('ErrorBanner'),
+      `${name} must use ErrorBanner for inline error feedback`,
+    );
   }
 
   assert.ok(

@@ -122,11 +122,7 @@ export function LiquidGlassTabBar({
     >
       <View style={styles.shadowShell}>
         <View
-          className={
-            Platform.OS === 'web'
-              ? 'backdrop-blur-2xl backdrop-saturate-150'
-              : undefined
-          }
+          className={Platform.OS === 'web' ? 'backdrop-blur-2xl backdrop-saturate-150' : undefined}
           style={styles.glassCapsule}
         >
           {/* Use native BlurView on iOS; use crisp hardware-cheap translucent surface on Android to eliminate tab-switch frame drops */}
@@ -190,9 +186,9 @@ export function LiquidGlassTabBar({
                     });
                 const prevented = Boolean(
                   event &&
-                    typeof event === 'object' &&
-                    'defaultPrevented' in event &&
-                    event.defaultPrevented === true,
+                  typeof event === 'object' &&
+                  'defaultPrevented' in event &&
+                  event.defaultPrevented === true,
                 );
                 if (!isFocused && !prevented) {
                   markUiBusy(380);

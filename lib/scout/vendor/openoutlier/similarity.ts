@@ -1,4 +1,4 @@
-import { tokenizeTitle } from "./ai";
+import { tokenizeTitle } from './ai';
 
 export function similarityScore(left: string, right: string): number {
   const leftTokens = new Set(tokenizeTitle(left));
@@ -22,16 +22,16 @@ export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story
 
 export function titleFormat(title: string): TitleFormat {
   if (/^[\d۰-۹٠-٩]+/.test(title)) {
-    return "number-led";
+    return 'number-led';
   }
-  if (title.includes("?") || title.includes("؟")) {
-    return "question";
+  if (title.includes('?') || title.includes('؟')) {
+    return 'question';
   }
   if (/how /i.test(title)) {
-    return "how-to";
+    return 'how-to';
   }
   if (/\bI(?:\s|['’]m\b)/i.test(title)) {
-    return "personal-story";
+    return 'personal-story';
   }
-  return "statement";
+  return 'statement';
 }

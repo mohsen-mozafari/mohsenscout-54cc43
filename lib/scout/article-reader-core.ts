@@ -184,10 +184,7 @@ export function createArticleReader(deps: ArticleReaderDeps) {
 
     try {
       const row = await deps.readCachedArticle(storyId);
-      if (
-        clearEpoch !== readClearEpoch ||
-        (storyWriteEpoch.get(storyId) ?? 0) !== readStoryEpoch
-      ) {
+      if (clearEpoch !== readClearEpoch || (storyWriteEpoch.get(storyId) ?? 0) !== readStoryEpoch) {
         return memoryCache.get(storyId);
       }
       if (row) {

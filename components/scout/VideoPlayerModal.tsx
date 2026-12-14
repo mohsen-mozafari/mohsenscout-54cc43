@@ -1794,6 +1794,7 @@ function VideoPlayerSheet({
         kind="video"
         itemId={video.id}
         itemTitle={video.title}
+        video={video}
         onClose={() => setProjectOpen(false)}
       />
     </View>

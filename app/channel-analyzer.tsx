@@ -189,6 +189,7 @@ export default function ChannelAnalyzerScreen() {
   const [userEdited, setUserEdited] = useState(false);
 
   const abortRef = useRef<AbortController | null>(null);
+  const runSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
@@ -205,9 +206,7 @@ export default function ChannelAnalyzerScreen() {
 
   // Only count active filtering criteria (exclude sortMode).
   const activeFilterCount =
-    (bandFilter !== 'all' ? 1 : 0) +
-    (lengthFilter !== 'all' ? 1 : 0) +
-    (windowDays !== 0 ? 1 : 0);
+    (bandFilter !== 'all' ? 1 : 0) + (lengthFilter !== 'all' ? 1 : 0) + (windowDays !== 0 ? 1 : 0);
 
   const handleResetFilters = useCallback(() => {
     setBandFilter('all');
@@ -221,6 +220,7 @@ export default function ChannelAnalyzerScreen() {
     void initializeConnection();
     return () => {
       mountedRef.current = false;
+      runSeqRef.current += 1;
       abortRef.current?.abort();
     };
   }, [initializeConnection]);
@@ -232,6 +232,7 @@ export default function ChannelAnalyzerScreen() {
   );
 
   const handleCancel = useCallback(() => {
+    runSeqRef.current += 1;
     abortRef.current?.abort();
     abortRef.current = null;
     setLoading(false);
@@ -246,12 +247,13 @@ export default function ChannelAnalyzerScreen() {
         return;
       }
 
+      const myRunSeq = ++runSeqRef.current;
       const keyRevision = useConnection.getState().revision;
       let key = '';
       try {
         key = (await getKey()).trim();
       } catch (err) {
-        if (!mountedRef.current) return;
+        if (!mountedRef.current || myRunSeq !== runSeqRef.current) return;
         setError(
           err instanceof Error
             ? err.message
@@ -259,7 +261,13 @@ export default function ChannelAnalyzerScreen() {
         );
         return;
       }
-      if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
+      if (
+        !mountedRef.current ||
+        myRunSeq !== runSeqRef.current ||
+        useConnection.getState().revision !== keyRevision
+      ) {
+        return;
+      }
       if (!key) {
         markConnection('Not configured');
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
@@ -315,6 +323,7 @@ export default function ChannelAnalyzerScreen() {
         );
         if (
           !mountedRef.current ||
+          myRunSeq !== runSeqRef.current ||
           controller.signal.aborted ||
           useConnection.getState().revision !== keyRevision
         ) {
@@ -335,13 +344,19 @@ export default function ChannelAnalyzerScreen() {
           savedAt,
         });
       } catch (err) {
-        if (!mountedRef.current || controller.signal.aborted) return;
+        if (!mountedRef.current || myRunSeq !== runSeqRef.current || controller.signal.aborted) {
+          return;
+        }
         if (invalidKey(err)) markConnection('Invalid');
         const message =
           err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
         setError(message);
       } finally {
-        if (mountedRef.current && abortRef.current === controller) {
+        if (
+          mountedRef.current &&
+          myRunSeq === runSeqRef.current &&
+          abortRef.current === controller
+        ) {
           setLoading(false);
           abortRef.current = null;
         }
@@ -551,7 +566,9 @@ export default function ChannelAnalyzerScreen() {
       {/* Screen Title */}
       <View style={styles.titleRow}>
         <BarChart3 size={21} color={ink.accent} strokeWidth={1.9} />
-        <Text style={styles.pageTitle}>Channel Analyzer</Text>
+        <Text accessibilityRole="header" style={styles.pageTitle}>
+          Channel Analyzer
+        </Text>
       </View>
 
       {/* Glass Search Capsule + Filter + Scan */}
@@ -722,7 +739,9 @@ export default function ChannelAnalyzerScreen() {
 
       {!!error && (
         <ErrorBanner
-          actionLabel={!keyReady ? 'Open API Key Settings' : channelInput.trim() ? 'Retry' : undefined}
+          actionLabel={
+            !keyReady ? 'Open API Key Settings' : channelInput.trim() ? 'Retry' : undefined
+          }
           onAction={
             !keyReady
               ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
@@ -1032,7 +1051,8 @@ export default function ChannelAnalyzerScreen() {
               Breakout candidates ({candidates.length}
               {activeFilterCount > 0 && candidates.length < analysis.candidates.length
                 ? ` of ${analysis.candidates.length}`
-                : ''})
+                : ''}
+              )
             </Text>
           </View>
         </View>

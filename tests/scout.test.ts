@@ -228,15 +228,17 @@ void test('searchVideos skips optional videos.list enrichment when the general q
     requested.push(url);
     if (url.includes('/search?')) {
       return Response.json({
-        items: [{
-          id: { videoId: 'dQw4w9WgXcQ' },
-          snippet: {
-            title: 'Artemis Launch',
-            description: 'NASA mission update',
-            channelTitle: 'NASA',
-            publishedAt: '2026-12-01T10:00:00Z',
+        items: [
+          {
+            id: { videoId: 'dQw4w9WgXcQ' },
+            snippet: {
+              title: 'Artemis Launch',
+              description: 'NASA mission update',
+              channelTitle: 'NASA',
+              publishedAt: '2026-12-01T10:00:00Z',
+            },
           },
-        }],
+        ],
       });
     }
     throw new Error('videos.list must not run when the quota guard refuses enrichment');
@@ -284,7 +286,9 @@ void test('YouTube API key tests do not send a request after the general quota g
       testKey(
         'fixture-key',
         undefined,
-        () => { quotaCharges += 1; },
+        () => {
+          quotaCharges += 1;
+        },
         () => false,
       ),
       (error) => error instanceof YouTubeQuotaLimitError && /quota/i.test(error.message),
@@ -334,22 +338,57 @@ void test('YouTube tries the Android app first and falls back to the exact HTTPS
   const watch = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
   const app = 'vnd.youtube:dQw4w9WgXcQ';
   const opened: string[] = [];
-  await launchYouTube(id, async (url) => { opened.push(url); }, true);
+  await launchYouTube(
+    id,
+    async (url) => {
+      opened.push(url);
+    },
+    true,
+  );
   assert.deepEqual(opened.splice(0), [app]);
-  await launchYouTube(id, async (url) => {
-    opened.push(url);
-    if (url === app) throw new Error('No app');
-  }, true);
+  await launchYouTube(
+    id,
+    async (url) => {
+      opened.push(url);
+      if (url === app) throw new Error('No app');
+    },
+    true,
+  );
   assert.deepEqual(opened.splice(0), [app, watch]);
-  await launchYouTube(id, async (url) => { opened.push(url); }, false);
+  await launchYouTube(
+    id,
+    async (url) => {
+      opened.push(url);
+    },
+    false,
+  );
   assert.deepEqual(opened.splice(0), [watch]);
-  await assert.rejects(launchYouTube(id, async () => { throw new Error('No handler'); }, true), /Copy the link/);
-  await assert.rejects(launchYouTube('foo&bar', async (url) => { opened.push(url); }, true), /invalid/i);
+  await assert.rejects(
+    launchYouTube(
+      id,
+      async () => {
+        throw new Error('No handler');
+      },
+      true,
+    ),
+    /Copy the link/,
+  );
+  await assert.rejects(
+    launchYouTube(
+      'foo&bar',
+      async (url) => {
+        opened.push(url);
+      },
+      true,
+    ),
+    /invalid/i,
+  );
   assert.deepEqual(opened, []);
   assert.equal(youtubeWatchUrl(id), watch);
-  assert.deepEqual(youtubeThumbnails(id).map(({ uri }) => uri.split('/').pop()), [
-    'maxresdefault.jpg', 'sddefault.jpg', 'hqdefault.jpg', 'mqdefault.jpg',
-  ]);
+  assert.deepEqual(
+    youtubeThumbnails(id).map(({ uri }) => uri.split('/').pop()),
+    ['maxresdefault.jpg', 'sddefault.jpg', 'hqdefault.jpg', 'mqdefault.jpg'],
+  );
 });
 
 void test('feed media picks the highest measured resolution, preserves signed URLs and retains fallbacks and credit', () => {
@@ -463,16 +502,23 @@ void test('parseFeed preserves the original Phys.org thumbnail for card and view
 void test('card photos try lighter CDN variants without discarding original addresses', () => {
   const future = 'https://cdn.mos.cms.futurecdn.net/GvJVdhnEsA4svAN6Sj8gyD-1920-80.png';
   assert.deepEqual(cardPhotoCandidates([future]), [
-    'https://cdn.mos.cms.futurecdn.net/GvJVdhnEsA4svAN6Sj8gyD-768-80.jpg', future,
+    'https://cdn.mos.cms.futurecdn.net/GvJVdhnEsA4svAN6Sj8gyD-768-80.jpg',
+    future,
   ]);
   assert.deepEqual(cardPhotoCandidates([`${future}?token=abc`]), [`${future}?token=abc`]);
   const hires = 'https://scx2.b-cdn.net/gfx/news/hires/2026/illustration-of-mg-b20.jpg';
-  assert.equal(cardPhotoCandidates([hires])[0], 'https://scx1.b-cdn.net/csz/news/800a/2026/illustration-of-mg-b20.jpg');
+  assert.equal(
+    cardPhotoCandidates([hires])[0],
+    'https://scx1.b-cdn.net/csz/news/800a/2026/illustration-of-mg-b20.jpg',
+  );
   assert.ok(cardPhotoCandidates([hires]).includes(hires));
 });
 
 void test('desk retention keeps up to 350 unique stories on disk and prioritizes enabled sources', () => {
-  const [story] = parseFeed('<rss version="2.0"><channel><item><title>Rocket</title><link>https://example.test/rocket</link></item></channel></rss>', nasa);
+  const [story] = parseFeed(
+    '<rss version="2.0"><channel><item><title>Rocket</title><link>https://example.test/rocket</link></item></channel></rss>',
+    nasa,
+  );
   const enabled = Array.from({ length: 400 }, (_, i) => ({
     ...story,
     id: `active-${i}`,
@@ -480,12 +526,16 @@ void test('desk retention keeps up to 350 unique stories on disk and prioritizes
     date: i,
   }));
   const hidden = { ...story, id: 'hidden', url: 'https://example.test/hidden', date: 1000 };
-  const cache = retainDeskCache({
-    A: { stories: enabled },
-    B: { stories: [enabled[399]], problem: 'Offline' },
-    Disabled: { stories: [hidden] },
-    Removed: { stories: [hidden] },
-  }, new Set(['A', 'B', 'Disabled']), new Set(['Disabled']));
+  const cache = retainDeskCache(
+    {
+      A: { stories: enabled },
+      B: { stories: [enabled[399]], problem: 'Offline' },
+      Disabled: { stories: [hidden] },
+      Removed: { stories: [hidden] },
+    },
+    new Set(['A', 'B', 'Disabled']),
+    new Set(['Disabled']),
+  );
   assert.equal(cache.items.length, 350);
   assert.equal(cache.items[0].id, 'active-399');
   assert.equal(cache.items.at(-1)?.id, 'active-50');
@@ -507,7 +557,9 @@ void test('custom source normalization handles RSS URLs, YouTube channel URLs, a
     'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890abcdefghijkl',
   );
 
-  const ytFromUrl = normalizeCustomFeedInput('https://www.youtube.com/channel/UC1234567890abcdefghijkl');
+  const ytFromUrl = normalizeCustomFeedInput(
+    'https://www.youtube.com/channel/UC1234567890abcdefghijkl',
+  );
   assert.equal(ytFromUrl.isYouTube, true);
   assert.equal(
     ytFromUrl.feed,
@@ -794,7 +846,10 @@ void test('parseFeed supports RDF/RSS 1.0, RSS 0.91 DOCTYPE, bare ampersands, un
     () => parseFeed('<!DOCTYPE rss [<!ENTITY x "boom">]><rss><channel></channel></rss>', nasa),
     /Invalid feed/,
   );
-  assert.throws(() => parseFeed('<!DOCTYPE html><html><body>404</body></html>', nasa), /Invalid feed/);
+  assert.throws(
+    () => parseFeed('<!DOCTYPE html><html><body>404</body></html>', nasa),
+    /Invalid feed/,
+  );
 });
 
 void test('discoverFeedUrl extracts RSS, Atom, JSON Feed and YouTube channel feeds from HTML', () => {
@@ -1299,7 +1354,10 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
     ),
     'package.json test script must execute all maintained test suites',
   );
-  assert.ok(pkgSrc.includes('tests/opportunity-radar.test.ts'), 'package.json must run Opportunity Radar regression tests');
+  assert.ok(
+    pkgSrc.includes('tests/opportunity-radar.test.ts'),
+    'package.json must run Opportunity Radar regression tests',
+  );
 
   const releaseWorkflow = await readFile(
     new URL('../.github/workflows/checks.yml', import.meta.url),
@@ -1591,7 +1649,9 @@ void test('splitUtf8ByBytes respects UTF-8 byte limits for Persian text and surr
     const byteLen = Buffer.byteLength(chunk, 'utf8');
     assert.ok(byteLen <= 420, `Chunk exceeded 420 UTF-8 bytes: ${byteLen}`);
     // Ensure no unpaired UTF-16 surrogates
-    assert.ok(!/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(chunk));
+    assert.ok(
+      !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(chunk),
+    );
   }
 });
 

@@ -302,9 +302,7 @@ export default function OpportunityRadarScreen() {
 
   // Only count active filtering criteria (exclude fetch sorting and sample size).
   const scanFilterCount =
-    (days !== DEFAULT_RADAR_DAYS ? 1 : 0) +
-    (language !== '' ? 1 : 0) +
-    (regionCode !== '' ? 1 : 0);
+    (days !== DEFAULT_RADAR_DAYS ? 1 : 0) + (language !== '' ? 1 : 0) + (regionCode !== '' ? 1 : 0);
 
   const resultFilterCount =
     (bandFilter !== 'all' ? 1 : 0) +
@@ -589,7 +587,9 @@ export default function OpportunityRadarScreen() {
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
           <Radar size={20} color={ink.accent} strokeWidth={1.9} />
-          <Text style={styles.pageTitle}>Radar</Text>
+          <Text accessibilityRole="header" style={styles.pageTitle}>
+            Radar
+          </Text>
         </View>
         <ApiKeyStatusPill
           configured={configured}
@@ -972,17 +972,19 @@ export default function OpportunityRadarScreen() {
       )}
 
       {/* Active filter summary strip — only visible when results are filtered down */}
-      {hasResults && resultFilterCount > 0 && filteredCandidates.length < analysis.analyzedVideos && (
-        <View style={styles.activeStrip}>
-          <Text numberOfLines={1} style={styles.activeStripText}>
-            Showing {filteredCandidates.length} of {analysis.analyzedVideos}
-            {formatFilter !== 'all' ? ` · ${formatTitleFormatLabel(formatFilter)}` : ''}
-          </Text>
-          <PressableFeedback accessibilityRole="button" hitSlop={10} onPress={resetResultFilters}>
-            <Text style={styles.resetText}>Clear</Text>
-          </PressableFeedback>
-        </View>
-      )}
+      {hasResults &&
+        resultFilterCount > 0 &&
+        filteredCandidates.length < analysis.analyzedVideos && (
+          <View style={styles.activeStrip}>
+            <Text numberOfLines={1} style={styles.activeStripText}>
+              Showing {filteredCandidates.length} of {analysis.analyzedVideos}
+              {formatFilter !== 'all' ? ` · ${formatTitleFormatLabel(formatFilter)}` : ''}
+            </Text>
+            <PressableFeedback accessibilityRole="button" hitSlop={10} onPress={resetResultFilters}>
+              <Text style={styles.resetText}>Clear</Text>
+            </PressableFeedback>
+          </View>
+        )}
     </View>
   );
 

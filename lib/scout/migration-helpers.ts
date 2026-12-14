@@ -39,7 +39,13 @@ export function parseLegacyFeedPayload(payload: string): LegacyPayloadParseResul
   const valid: LegacyParsedStory[] = [];
   let invalidCount = 0;
   for (const item of parsed) {
-    if (!item || typeof item !== 'object' || !('id' in item) || typeof item.id !== 'string' || !item.id.trim()) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      !('id' in item) ||
+      typeof item.id !== 'string' ||
+      !item.id.trim()
+    ) {
       invalidCount += 1;
       continue;
     }

@@ -59,13 +59,13 @@ void test('1.0.7 — StoryPhotoViewer checks saved state across displayed fallba
 });
 
 void test('1.0.7 — YouTube search supersedes older in-flight search before awaiting getKey()', async () => {
-  const src = await readFile(
-    new URL('../app/(tabs)/youtube-search.tsx', import.meta.url),
-    'utf8',
-  );
+  const src = await readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8');
   const cancelIdx = src.indexOf('requestCtrlRef.current.cancelAll()');
   const getKeyIdx = src.indexOf('await getKey()');
-  assert.ok(cancelIdx > 0 && getKeyIdx > 0, 'youtube-search must cancel active requests and await getKey');
+  assert.ok(
+    cancelIdx > 0 && getKeyIdx > 0,
+    'youtube-search must cancel active requests and await getKey',
+  );
   assert.ok(
     cancelIdx < getKeyIdx,
     'youtube-search must cancel older in-flight requests before awaiting getKey()',
@@ -180,9 +180,14 @@ void test('1.0.7 — SQLite cache/meta/crash writes and web clearDeskSnapshots a
 });
 
 void test('1.0.7 — Repeated feed failures persist metadata, FA copy respects readMode, cinema is HTTPS-only, web supports setFitMode', async () => {
-  const newsStoreSrc = await readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8');
+  const newsStoreSrc = await readFile(
+    new URL('../lib/scout/news-store.ts', import.meta.url),
+    'utf8',
+  );
   assert.ok(
-    !newsStoreSrc.includes('if (prev?.problem !== classified.problem) {\n            changedSources.add(src.name);'),
+    !newsStoreSrc.includes(
+      'if (prev?.problem !== classified.problem) {\n            changedSources.add(src.name);',
+    ),
     'news-store must persist repeated failure metadata even when the problem message is unchanged',
   );
 

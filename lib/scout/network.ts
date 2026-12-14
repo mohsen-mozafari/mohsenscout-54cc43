@@ -2,12 +2,7 @@ import { discoverFeedUrl, isPublicHttpUrl, parseFeedAsync, type Story } from './
 import { hasOffThreadFeedParser } from './feed-worker';
 import { recordNetworkError, recordNetworkTimeout } from './perf-metrics';
 import { readBoundedTextResponse } from './recovery-html';
-import {
-  feedParsePool,
-  networkPool,
-  waitForUiIdle,
-  type TaskPriority,
-} from './scheduler';
+import { feedParsePool, networkPool, waitForUiIdle, type TaskPriority } from './scheduler';
 import type { Source } from './sources';
 import { URL } from './urls';
 
@@ -494,7 +489,8 @@ export async function fetchAndParseFeed(
           },
         );
         const discoveredStories = await runPrioritizedParse(
-          (jobSignal) => parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal: jobSignal }),
+          (jobSignal) =>
+            parseFeedAsync(discoveredRaw, source, { maxEntries: 24, signal: jobSignal }),
           signal,
           ctx,
         );
@@ -538,7 +534,8 @@ export function classifyFeedError(error: unknown): {
   if (error instanceof EmptyFeedError) {
     return {
       outcome: error.code,
-      problem: error.code === 'no_relevant_items' ? 'No relevant stories' : 'Feed returned no stories',
+      problem:
+        error.code === 'no_relevant_items' ? 'No relevant stories' : 'Feed returned no stories',
     };
   }
   if (error instanceof TimeoutError) {

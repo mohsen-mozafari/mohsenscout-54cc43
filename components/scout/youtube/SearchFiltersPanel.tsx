@@ -163,11 +163,7 @@ export function SearchFiltersPanel({
           </PressableFeedback>
         </View>
         {activeFilterCount > 0 && (
-          <PressableFeedback
-            accessibilityRole="button"
-            onPress={onReset}
-            style={styles.resetBtn}
-          >
+          <PressableFeedback accessibilityRole="button" onPress={onReset} style={styles.resetBtn}>
             <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
             <Text style={styles.resetBtnText}>Reset</Text>
           </PressableFeedback>

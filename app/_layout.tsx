@@ -170,7 +170,10 @@ export default function RootLayout() {
         void flushResearchStoreNow().catch(() => undefined);
       } else if (nextState === 'active') {
         const research = useResearch.getState();
-        if (research.ready && (research.failedSections.length > 0 || Boolean(research.storageError))) {
+        if (
+          research.ready &&
+          (research.failedSections.length > 0 || Boolean(research.storageError))
+        ) {
           void research.retryPersist().catch(() => undefined);
         }
         void runStorageMaintenance().catch(() => undefined);
@@ -194,8 +197,14 @@ export default function RootLayout() {
           <ThemeProvider value={theme === 'dark' ? scoutTheme : DefaultTheme}>
             <Stack>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
-              <Stack.Screen name="channel-analyzer" options={{ title: 'Channel Analyzer', headerShown: false }} />
-              <Stack.Screen name="python-scout" options={{ title: 'Python Scout', headerShown: false }} />
+              <Stack.Screen
+                name="channel-analyzer"
+                options={{ title: 'Channel Analyzer', headerShown: false }}
+              />
+              <Stack.Screen
+                name="python-scout"
+                options={{ title: 'Python Scout', headerShown: false }}
+              />
             </Stack>
             <VideoPlayerPortalHost />
           </ThemeProvider>

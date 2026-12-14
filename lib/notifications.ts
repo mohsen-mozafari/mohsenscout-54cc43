@@ -1,1 +1,1 @@
-import '@biltme/notifications-expo'
+import '@biltme/notifications-expo';

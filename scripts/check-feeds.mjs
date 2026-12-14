@@ -20,7 +20,10 @@ function looksLikeNonEmptyFeed(text) {
       return false;
     }
   }
-  return /<(?:rss|rss:rss|feed|atom:feed|rdf:RDF)\b/i.test(trimmed) && /<(?:item|entry|atom:entry|rss:item)\b/i.test(trimmed);
+  return (
+    /<(?:rss|rss:rss|feed|atom:feed|rdf:RDF)\b/i.test(trimmed) &&
+    /<(?:item|entry|atom:entry|rss:item)\b/i.test(trimmed)
+  );
 }
 
 const MAX_FEED_HEALTH_BYTES = 5 * 1024 * 1024;
@@ -69,7 +72,12 @@ function isGoogleOrYouTubeUrl(url) {
 }
 
 function isTransientStatus(status) {
-  return typeof status === 'string' || status === 408 || status === 429 || (typeof status === 'number' && status >= 500);
+  return (
+    typeof status === 'string' ||
+    status === 408 ||
+    status === 429 ||
+    (typeof status === 'number' && status >= 500)
+  );
 }
 
 async function checkUrlOnce(url) {
@@ -170,7 +178,9 @@ async function main() {
   );
 
   if (failed.length > 0) {
-    console.warn(`::warning::${failed.length} active feed(s) failed health check: ${failed.map((f) => f.name).join(', ')}`);
+    console.warn(
+      `::warning::${failed.length} active feed(s) failed health check: ${failed.map((f) => f.name).join(', ')}`,
+    );
   }
 
   // Fail if any official source failed or if more than 25% of active feeds failed.

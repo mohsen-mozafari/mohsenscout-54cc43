@@ -1190,6 +1190,7 @@ type SavedStore = {
   error: string;
   load: () => Promise<void>;
   toggle: (story: Story) => Promise<void>;
+  ensureSaved: (story: Story) => Promise<void>;
   has: (id: string) => boolean;
   merge: (incoming: Story[]) => Promise<void>;
   replace: (next: Story[]) => Promise<void>;
@@ -1404,6 +1405,42 @@ export const useSaved = create<SavedStore>((set, get) => ({
           error: msg,
         });
         recordDiagnostic('storage', 'Saved story toggle failed', msg);
+        throw err;
+      }
+    });
+  },
+
+  ensureSaved(story) {
+    return enqueueSavedMutation(async () => {
+      if (!get().ready) {
+        await get().load();
+        if (!get().ready) {
+          throw new Error(get().error || 'Could not load saved stories before saving.');
+        }
+      }
+
+      const currentItems = get().items;
+      const currentSet = get().idSet;
+      if (currentSet.has(story.id)) return;
+
+      const next = [story, ...currentItems];
+      const nextSet = new Set(currentSet);
+      nextSet.add(story.id);
+      set({ items: next, idSet: nextSet, error: '' });
+      try {
+        await storagePool.enqueue(
+          () => upsertSavedStory(story.id, JSON.stringify(story), Date.now()),
+          { priority: 'critical' },
+        );
+      } catch (err) {
+        const latestItems = get().items.filter((s) => s.id !== story.id);
+        const msg = err instanceof Error ? err.message : 'Could not update saved stories.';
+        set({
+          items: latestItems,
+          idSet: new Set(latestItems.map((s) => s.id)),
+          error: msg,
+        });
+        recordDiagnostic('storage', 'Saved story ensureSaved failed', msg);
         throw err;
       }
     });

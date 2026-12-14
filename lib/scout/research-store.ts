@@ -321,6 +321,7 @@ type ResearchStore = Persisted & {
   setLastPythonScout: (session: LastPythonScoutSession | null) => void;
   setLastChannelAnalysis: (session: LastChannelAnalysisSession | null) => void;
   toggleSavedVideo: (video: Video) => void;
+  ensureSavedVideo: (video: Video) => void;
   setAnnotation: (key: string, patch: ItemAnnotation) => void;
   createProject: (name: string, description?: string) => ResearchProject;
   deleteProject: (projectId: string) => void;
@@ -1464,6 +1465,20 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     const next = desiredSaved
       ? [video, ...get().savedVideos.filter((v) => v.id !== video.id)]
       : get().savedVideos.filter((v) => v.id !== video.id);
+    set({ savedVideos: next });
+    persist(get(), 'saved_videos');
+  },
+
+  ensureSavedVideo(video) {
+    const exists = get().savedVideos.some((v) => v.id === video.id);
+    if (exists) return;
+    recordPreReadyMutation(get().ready, {
+      section: 'saved_videos',
+      op: 'setSavedVideo',
+      video,
+      saved: true,
+    });
+    const next = [video, ...get().savedVideos.filter((v) => v.id !== video.id)];
     set({ savedVideos: next });
     persist(get(), 'saved_videos');
   },

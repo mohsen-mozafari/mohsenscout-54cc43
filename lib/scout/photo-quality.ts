@@ -11,10 +11,7 @@ export const NATIVE_IMAGE_HEADERS: Readonly<Record<string, string>> = {
   Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8',
 };
 
-export function nativeImageHeadersFor(
-  uri: string,
-  articleUrl?: string,
-): Record<string, string> {
+export function nativeImageHeadersFor(uri: string, articleUrl?: string): Record<string, string> {
   const refererSource = articleUrl || uri;
   try {
     const parsed = new URL(refererSource);
@@ -125,7 +122,9 @@ export function cardPhotoCandidates(uris: string[]): string[] {
       }
 
       if (host.endsWith('.futurecdn.net') && !url.search) {
-        const match = url.pathname.match(/^\/(.+)-(\d{2,4})-(\d{2})\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i);
+        const match = url.pathname.match(
+          /^\/(.+)-(\d{2,4})-(\d{2})\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i,
+        );
         if (match && (Number(match[2]) > 900 || /\.(?:avif|webp)$/i.test(url.pathname))) {
           primary.push(`https://${host}/${match[1]}-768-${match[3]}.jpg`);
         }
@@ -267,11 +266,7 @@ export function getImageTelemetry(): ImageTelemetry {
   };
 }
 
-export function isYouTubePlaceholderPhoto(
-  uri: string,
-  width: number,
-  height: number,
-): boolean {
+export function isYouTubePlaceholderPhoto(uri: string, width: number, height: number): boolean {
   if (!(width > 0 && width <= 120 && height > 0 && height <= 90)) return false;
   const lower = uri.toLowerCase();
   return lower.includes('ytimg.com') || lower.includes('ytimg%2ecom');
@@ -358,7 +353,10 @@ export function isImageRecentlyFailed(uri: string, now = Date.now()): boolean {
   return true;
 }
 
-export function getImageFailureReason(uri: string, now = Date.now()): ImageFailureReason | undefined {
+export function getImageFailureReason(
+  uri: string,
+  now = Date.now(),
+): ImageFailureReason | undefined {
   const entry = failedImageCache.get(uri);
   if (!entry) return undefined;
   if (now >= entry.expiresAt) {
@@ -464,7 +462,12 @@ export function highResPhotoVariants(uri: string): string[] {
 
     // CDN resize query params (w=150, width=300, resize=300,200)
     const widthParam = parsed.searchParams.get('w') ?? parsed.searchParams.get('width');
-    if (widthParam && /^\d+$/.test(widthParam) && Number(widthParam) > 0 && Number(widthParam) <= 480) {
+    if (
+      widthParam &&
+      /^\d+$/.test(widthParam) &&
+      Number(widthParam) > 0 &&
+      Number(widthParam) <= 480
+    ) {
       const larger = new URL(parsed.href);
       if (larger.searchParams.has('w')) larger.searchParams.set('w', '1200');
       if (larger.searchParams.has('width')) larger.searchParams.set('width', '1200');
@@ -535,14 +538,14 @@ export function photoIdentityKey(uri: string): string {
       host === 'phys.org' ||
       host.endsWith('.phys.org')
     ) {
-      const physMatch = parsed.pathname.match(
-        /^\/(?:csz|gfx)\/news\/(?:tmb|hires|\d+a?)\/(.+)$/i,
-      );
+      const physMatch = parsed.pathname.match(/^\/(?:csz|gfx)\/news\/(?:tmb|hires|\d+a?)\/(.+)$/i);
       if (physMatch?.[1]) return `phys:${physMatch[1].toLowerCase()}`;
     }
 
     if (host.endsWith('.futurecdn.net')) {
-      const asset = parsed.pathname.match(/^(.+)-\d{2,4}-\d{2}\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i);
+      const asset = parsed.pathname.match(
+        /^(.+)-\d{2,4}-\d{2}\.(?:jpe?g|png|webp|avif)(?:\.webp)?$/i,
+      );
       if (asset?.[1]) return `future:${host}:${asset[1]}`;
     }
 
@@ -552,7 +555,10 @@ export function photoIdentityKey(uri: string): string {
     const normalizedFile = file
       .toLowerCase()
       .replace(/\.(?:jpe?g|png|webp|avif|gif)$/i, '')
-      .replace(/(?:[-_]\d{2,4}x\d{2,4}|[-_](?:scaled|thumb|thumbnail|small|medium|large|orig|original|pillars|article|preview|\d{3,4}w?))+$/i, '');
+      .replace(
+        /(?:[-_]\d{2,4}x\d{2,4}|[-_](?:scaled|thumb|thumbnail|small|medium|large|orig|original|pillars|article|preview|\d{3,4}w?))+$/i,
+        '',
+      );
 
     return `${host}:${normalizedFile ? `${parentPath}/${normalizedFile}` : parsed.pathname.toLowerCase()}`;
   } catch {

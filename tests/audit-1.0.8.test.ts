@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createArticleReader } from '../lib/scout/article-reader-core';
 import { parseFeed, parseFeedDate, type Story } from '../lib/scout/feed';
 import { createChannelFetchJson } from '../lib/scout/channel-analysis';
@@ -1103,4 +1104,147 @@ void test('1.0.8 — tenth-pass release audit: Channel API key classification & 
       articleReader.includes('hitSlop={6}'),
     'StoryPhotoViewer must use validateLoadedPhoto and ArticleReaderModal dock icon buttons must specify hitSlop',
   );
+});
+
+void test('project auto-save idempotency, UI feedback, concurrency guards, RTL, and theme toggle', async () => {
+  const mem = new Map<string, string>();
+  const origGet = AsyncStorage.getItem;
+  const origSet = AsyncStorage.setItem;
+  const origRm = AsyncStorage.removeItem;
+  const origKeys = AsyncStorage.getAllKeys;
+  const origMGet = AsyncStorage.multiGet;
+  const origMSet = AsyncStorage.multiSet;
+  const origMRm = AsyncStorage.multiRemove;
+  AsyncStorage.getItem = async (k: string) => mem.get(k) ?? null;
+  AsyncStorage.setItem = async (k: string, v: string) => {
+    mem.set(k, v);
+  };
+  AsyncStorage.removeItem = async (k: string) => {
+    mem.delete(k);
+  };
+  AsyncStorage.getAllKeys = async () => Array.from(mem.keys());
+  AsyncStorage.multiGet = async (ks: readonly string[]) =>
+    ks.map((k) => [k, mem.get(k) ?? null] as [string, string | null]);
+  AsyncStorage.multiSet = async (pairs: readonly (readonly [string, string])[]) => {
+    for (const [k, v] of pairs) mem.set(k, v);
+  };
+  AsyncStorage.multiRemove = async (ks: readonly string[]) => {
+    for (const k of ks) mem.delete(k);
+  };
+
+  try {
+    const { useSaved } = await import('../lib/scout/news-store');
+    const { useResearch } = await import('../lib/scout/research-store');
+
+    const testStory: Story = {
+      id: 'story-autosave-1',
+      source: 'NASA',
+      official: true,
+      publisher: 'nasa.gov',
+      title: 'Artemis II Mission Timeline',
+      url: 'https://www.nasa.gov/artemis-ii',
+      date: Date.now(),
+      summary: 'Crew capsule readiness update.',
+      body: 'Full crew capsule readiness details.',
+    };
+
+    await useSaved.getState().load();
+    await useSaved.getState().ensureSaved(testStory);
+    await useSaved.getState().ensureSaved(testStory);
+    assert.equal(
+      useSaved.getState().items.filter((s) => s.id === testStory.id).length,
+      1,
+      'ensureSaved must be idempotent and never unsave on repeated taps',
+    );
+
+    const testVideo = {
+      id: 'vid-autosave-1',
+      title: 'JWST Deep Field Breakdown',
+      description: 'Detailed spectrum analysis',
+      channel: 'Space Brief',
+      stats: [{ label: 'views', count: '120K' }],
+    };
+
+    useResearch.getState().ensureSavedVideo(testVideo);
+    useResearch.getState().ensureSavedVideo(testVideo);
+    assert.equal(
+      useResearch.getState().savedVideos.filter((v) => v.id === testVideo.id).length,
+      1,
+      'ensureSavedVideo must be idempotent even if called twice rapidly',
+    );
+
+    const [
+      librarySrc,
+      notesHubSrc,
+      projectPickerSrc,
+      newsCardSrc,
+      videoCardSrc,
+      videoPlayerSrc,
+      annotationSrc,
+      channelSrc,
+      pythonSrc,
+      radarSrc,
+      ytSearchSrc,
+    ] = await Promise.all([
+      readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/ProjectPickerModal.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/NewsCard.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/AnnotationEditor.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    ]);
+
+    assert.ok(
+      !librarySrc.includes('Alert.alert') && !notesHubSrc.includes('Alert.alert'),
+      'Library and NotesHub must use inline ErrorBanner instead of Alert.alert (no-op on Web)',
+    );
+    assert.ok(
+      librarySrc.includes('packError') &&
+        librarySrc.includes('savedActionError') &&
+        librarySrc.includes('Backdrop theme') &&
+        librarySrc.includes('Obsidian (AMOLED)'),
+      'Library must separate packError from successText, surface clipboard errors, and expose themeMode toggle',
+    );
+    assert.ok(
+      projectPickerSrc.includes('ensureSaved') &&
+        projectPickerSrc.includes('ensureSavedVideo') &&
+        newsCardSrc.includes('story={story}') &&
+        videoCardSrc.includes('video={video}') &&
+        videoPlayerSrc.includes('video={video}'),
+      'ProjectPickerModal must auto-save linked stories/videos passed from NewsCard, VideoCard, and VideoPlayerModal',
+    );
+    assert.ok(
+      channelSrc.includes('runSeqRef') && pythonSrc.includes('runningRef'),
+      'Channel Analyzer and Python Scout must guard async runs synchronously across await getKey()',
+    );
+    assert.ok(
+      radarSrc.includes('accessibilityRole="header"') &&
+        channelSrc.includes('accessibilityRole="header"') &&
+        pythonSrc.includes('accessibilityRole="header"'),
+      'Radar, Channel Analyzer, and Python Scout page titles must expose accessibilityRole="header"',
+    );
+    assert.ok(
+      ytSearchSrc.includes('actionLabel="Retry" onAction={handleLoadMore}'),
+      'YouTube Search footer must display pagination errors with Retry when items are already loaded',
+    );
+    assert.ok(
+      annotationSrc.includes('hasPersianScript') &&
+        projectPickerSrc.includes('hasPersianScript') &&
+        notesHubSrc.includes('hasPersianScript(item.title)'),
+      'AnnotationEditor, ProjectPickerModal, and NotesHub must support Persian RTL display',
+    );
+  } finally {
+    AsyncStorage.getItem = origGet;
+    AsyncStorage.setItem = origSet;
+    AsyncStorage.removeItem = origRm;
+    AsyncStorage.getAllKeys = origKeys;
+    AsyncStorage.multiGet = origMGet;
+    AsyncStorage.multiSet = origMSet;
+    AsyncStorage.multiRemove = origMRm;
+  }
 });

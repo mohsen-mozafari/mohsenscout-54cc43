@@ -13,6 +13,7 @@ The Android build intentionally exposes only the core research pipeline. The des
 ## Windows desktop setup
 
 Requirements:
+
 - Windows 10/11.
 - Python 3.11 installed with the Windows py launcher.
 - A YouTube Data API v3 key with the API enabled in its Google Cloud project.

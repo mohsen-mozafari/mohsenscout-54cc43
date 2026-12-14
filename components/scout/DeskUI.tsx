@@ -79,13 +79,7 @@ export async function openYouTubeUrl(url: string) {
   await openLink(url);
 }
 
-export function DeskHeader({
-  title,
-  right,
-}: {
-  title: string;
-  right?: ReactNode;
-}) {
+export function DeskHeader({ title, right }: { title: string; right?: ReactNode }) {
   return (
     <View style={ui.header}>
       <View style={ui.topline}>
@@ -331,11 +325,7 @@ export function ApiKeyStatusPill({
       onPress={onPress}
       style={[
         ui.keyPill,
-        isReady
-          ? ui.keyPillReady
-          : isInvalid
-            ? ui.keyPillInvalid
-            : ui.keyPillMissing,
+        isReady ? ui.keyPillReady : isInvalid ? ui.keyPillInvalid : ui.keyPillMissing,
       ]}
     >
       <Icon size={12.5} color={color} strokeWidth={2} />
@@ -390,13 +380,7 @@ export const Action = memo(function Action({
 }) {
   const isDisabled = Boolean(busy || disabled);
   const palette = tone !== 'default' ? tonePalette[tone] : undefined;
-  const labelColor = primary
-    ? ink.black
-    : palette
-      ? palette.text
-      : active
-        ? ink.accent
-        : ink.text;
+  const labelColor = primary ? ink.black : palette ? palette.text : active ? ink.accent : ink.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -418,13 +402,7 @@ export const Action = memo(function Action({
       ]}
     >
       {busy ? <Spinner size="sm" color={primary ? ink.black : labelColor} /> : icon}
-      <Text
-        numberOfLines={1}
-        style={[
-          ui.actionLabel,
-          { color: labelColor },
-        ]}
-      >
+      <Text numberOfLines={1} style={[ui.actionLabel, { color: labelColor }]}>
         {title}
       </Text>
     </Pressable>
@@ -619,7 +597,12 @@ export const ui = StyleSheet.create({
     backgroundColor: ink.glass,
   },
   chipActive: { borderColor: ink.accentBorder, backgroundColor: ink.accentSoft },
-  chipText: { fontSize: 12, color: ink.secondary, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  chipText: {
+    fontSize: 12,
+    color: ink.secondary,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   chipTextActive: { color: ink.accent, fontWeight: '700' },
   label: { fontSize: 13, fontWeight: '700', color: ink.text },
   panel: {

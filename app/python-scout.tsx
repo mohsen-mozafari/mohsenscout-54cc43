@@ -167,6 +167,7 @@ export default function PythonScoutScreen() {
 
   const mountedRef = useRef(true);
   const scanTokenRef = useRef(0);
+  const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
   const isAndroid = Platform.OS === 'android';
@@ -188,9 +189,7 @@ export default function PythonScoutScreen() {
   }, [userEdited, hydratedFrom, lastPythonScout]);
 
   // Only count active filtering criteria (exclude sort ranking and maxResults count).
-  const activeFilterCount =
-    (since !== DEFAULT_SINCE ? 1 : 0) +
-    (length !== DEFAULT_LENGTH ? 1 : 0);
+  const activeFilterCount = (since !== DEFAULT_SINCE ? 1 : 0) + (length !== DEFAULT_LENGTH ? 1 : 0);
 
   const handleResetFilters = useCallback(() => {
     setUserEdited(true);
@@ -243,7 +242,7 @@ export default function PythonScoutScreen() {
 
   const handleRun = useCallback(
     async (overrideTopic?: string) => {
-      if (loading || cancelling) return;
+      if (runningRef.current || loading || cancelling) return;
       const target = (overrideTopic ?? topic).trim();
       if (!target) {
         setError('Enter a topic to scan with Python Scout.');
@@ -255,11 +254,13 @@ export default function PythonScoutScreen() {
         return;
       }
 
+      runningRef.current = true;
       const keyRevision = useConnection.getState().revision;
       let key = '';
       try {
         key = (await getKey()).trim();
       } catch (err) {
+        runningRef.current = false;
         if (!mountedRef.current) return;
         setError(
           err instanceof Error
@@ -268,8 +269,12 @@ export default function PythonScoutScreen() {
         );
         return;
       }
-      if (!mountedRef.current || useConnection.getState().revision !== keyRevision) return;
+      if (!mountedRef.current || useConnection.getState().revision !== keyRevision) {
+        runningRef.current = false;
+        return;
+      }
       if (!key) {
+        runningRef.current = false;
         markConnection('Not configured');
         setError('Add a YouTube Data API v3 key in YouTube Search first.');
         return;
@@ -277,6 +282,7 @@ export default function PythonScoutScreen() {
 
       const quotaDay = currentQuotaDay();
       if (!tryReserveQuota('search')) {
+        runningRef.current = false;
         setError('Today’s YouTube search budget is reached. Wait for the Pacific midnight reset.');
         return;
       }
@@ -284,6 +290,7 @@ export default function PythonScoutScreen() {
       const reservedGeneralUnits = 3;
       if (!tryReserveQuota('details', reservedGeneralUnits)) {
         releaseQuotaReservation('search', 1, quotaDay);
+        runningRef.current = false;
         setError(
           'Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
         );
@@ -352,6 +359,7 @@ export default function PythonScoutScreen() {
       } finally {
         releaseQuotaReservation('search', 1, quotaDay);
         releaseQuotaReservation('details', reservedGeneralUnits, quotaDay);
+        runningRef.current = false;
         if (
           mountedRef.current &&
           (scanTokenRef.current === token || abortRef.current === controller)
@@ -500,7 +508,9 @@ export default function PythonScoutScreen() {
       {/* Screen Title */}
       <View style={styles.titleRow}>
         <FileSpreadsheet size={21} color={ink.live} strokeWidth={1.9} />
-        <Text style={styles.pageTitle}>Python Scout</Text>
+        <Text accessibilityRole="header" style={styles.pageTitle}>
+          Python Scout
+        </Text>
       </View>
 
       {/* Android-only Notice on Web/iOS */}
@@ -701,11 +711,7 @@ export default function PythonScoutScreen() {
       {!!error && (
         <ErrorBanner
           actionLabel={
-            !keyReady
-              ? 'Open API Key Settings'
-              : topic.trim() && isAndroid
-                ? 'Retry'
-                : undefined
+            !keyReady ? 'Open API Key Settings' : topic.trim() && isAndroid ? 'Retry' : undefined
           }
           onAction={
             !keyReady

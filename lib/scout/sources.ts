@@ -102,18 +102,14 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Universe Today',
       site: 'https://www.universetoday.com/',
       feed: 'https://www.universetoday.com/feed/',
-      fallbackFeeds: [
-        'https://www.universetoday.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://www.universetoday.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
       name: 'Sky & Telescope',
       site: 'https://www.skyandtelescope.com/astronomy-news/',
       feed: 'https://www.skyandtelescope.com/astronomy-news/feed/',
-      fallbackFeeds: [
-        'https://www.skyandtelescope.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://www.skyandtelescope.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
@@ -133,9 +129,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Spaceflight Now',
       site: 'https://spaceflightnow.com/',
       feed: 'https://spaceflightnow.com/feed/',
-      fallbackFeeds: [
-        'https://spaceflightnow.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://spaceflightnow.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
@@ -149,9 +143,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'NASASpaceFlight',
       site: 'https://www.nasaspaceflight.com/',
       feed: 'https://www.nasaspaceflight.com/feed/',
-      fallbackFeeds: [
-        'https://www.nasaspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://www.nasaspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
@@ -165,9 +157,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Astronomy Magazine',
       site: 'https://www.astronomy.com/',
       feed: 'https://www.astronomy.com/feed/',
-      fallbackFeeds: [
-        'https://www.astronomy.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://www.astronomy.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
@@ -181,18 +171,14 @@ export const sources: Record<Desk, Source[]> = {
       name: 'SpacePolicyOnline',
       site: 'https://spacepolicyonline.com/',
       feed: 'https://spacepolicyonline.com/feed/',
-      fallbackFeeds: [
-        'https://spacepolicyonline.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://spacepolicyonline.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
       name: 'European Spaceflight',
       site: 'https://europeanspaceflight.com/',
       feed: 'https://europeanspaceflight.com/feed/',
-      fallbackFeeds: [
-        'https://europeanspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://europeanspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
     {
@@ -205,9 +191,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Everyday Astronaut',
       site: 'https://everydayastronaut.com/',
       feed: 'https://everydayastronaut.com/feed/',
-      fallbackFeeds: [
-        'https://everydayastronaut.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://everydayastronaut.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
     },
   ],
@@ -226,10 +210,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Google — YouTube',
       site: 'https://blog.google/products-and-platforms/products/youtube/',
       feed: 'https://blog.google/products-and-platforms/products/youtube/rss/',
-      fallbackFeeds: [
-        'https://blog.google/products/youtube/rss/',
-        'https://blog.youtube/rss/',
-      ],
+      fallbackFeeds: ['https://blog.google/products/youtube/rss/', 'https://blog.youtube/rss/'],
       official: true,
     },
     {
@@ -272,9 +253,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Tubefilter',
       site: 'https://www.tubefilter.com/',
       feed: 'https://www.tubefilter.com/feed/',
-      fallbackFeeds: [
-        'https://www.tubefilter.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
-      ],
+      fallbackFeeds: ['https://www.tubefilter.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
       official: false,
       relevance: true,
     },
@@ -402,12 +381,20 @@ export const topics: Readonly<Record<string, RegExp | undefined>> = {
 };
 
 export const spaceTopics: Readonly<Record<string, RegExp | undefined>> = {
-  'Telescopes & JWST': /\b(?:jwst|james webb|hubble|chandra|euclid|telescope|observatory|roman space)\b/i,
-  'Launches & Rockets': /\b(?:launch|starship|falcon 9|falcon heavy|sls|artemis|vulcan|ariane|new glenn|rocket|booster|liftoff)\b/i,
-  'Mars & Moon': /\b(?:mars|lunar|moon|perseverance|curiosity|ingenuity|artemis|chandrayaan|chang'e|martian)\b/i,
-  Exoplanets: /\b(?:exoplanet|habitable|super-earth|hot jupiter|biosignature|kepler|tess|proxima)\b/i,
-  'Black Holes & Cosmology': /\b(?:black hole|dark matter|dark energy|cosmology|big bang|quasar|pulsar|neutron star|gravitational wave|supernova|galaxy|galaxies)\b/i,
-  'Solar & Asteroids': /\b(?:solar flare|sunspot|coronal mass|geomagnetic|aurora|asteroid|comet|meteor|neowise|apophis|bennu|psyche)\b/i,
-  'ISS & Astronauts': /\b(?:iss|space station|astronaut|cosmonaut|spacewalk|eva|crew dragon|starliner|tiangong)\b/i,
-  'Deep Space Missions': /\b(?:voyager|juno|europa clipper|cassini|new horizons|osiris|bepicolombo|juice|parker solar|probe|spacecraft|orbiter)\b/i,
+  'Telescopes & JWST':
+    /\b(?:jwst|james webb|hubble|chandra|euclid|telescope|observatory|roman space)\b/i,
+  'Launches & Rockets':
+    /\b(?:launch|starship|falcon 9|falcon heavy|sls|artemis|vulcan|ariane|new glenn|rocket|booster|liftoff)\b/i,
+  'Mars & Moon':
+    /\b(?:mars|lunar|moon|perseverance|curiosity|ingenuity|artemis|chandrayaan|chang'e|martian)\b/i,
+  Exoplanets:
+    /\b(?:exoplanet|habitable|super-earth|hot jupiter|biosignature|kepler|tess|proxima)\b/i,
+  'Black Holes & Cosmology':
+    /\b(?:black hole|dark matter|dark energy|cosmology|big bang|quasar|pulsar|neutron star|gravitational wave|supernova|galaxy|galaxies)\b/i,
+  'Solar & Asteroids':
+    /\b(?:solar flare|sunspot|coronal mass|geomagnetic|aurora|asteroid|comet|meteor|neowise|apophis|bennu|psyche)\b/i,
+  'ISS & Astronauts':
+    /\b(?:iss|space station|astronaut|cosmonaut|spacewalk|eva|crew dragon|starliner|tiangong)\b/i,
+  'Deep Space Missions':
+    /\b(?:voyager|juno|europa clipper|cassini|new horizons|osiris|bepicolombo|juice|parker solar|probe|spacecraft|orbiter)\b/i,
 };

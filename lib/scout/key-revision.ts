@@ -63,11 +63,7 @@ export function createKeyRevisionController(): KeyRevisionController {
     },
 
     isCurrent(token, liveKeyRevision) {
-      return (
-        !token.signal.aborted &&
-        token.gen === gen &&
-        token.keyRevision === liveKeyRevision
-      );
+      return !token.signal.aborted && token.gen === gen && token.keyRevision === liveKeyRevision;
     },
 
     finish(token) {

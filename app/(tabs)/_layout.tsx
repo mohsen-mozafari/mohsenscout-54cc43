@@ -12,7 +12,12 @@ import { ink } from '@/lib/scout/theme';
 const views = [
   { name: 'index', href: '/', title: 'Space', label: 'Space News' },
   { name: 'youtube-news', href: '/youtube-news', title: 'YT News', label: 'YouTube News' },
-  { name: 'opportunity-radar', href: '/opportunity-radar', title: 'Radar', label: 'Opportunity Radar' },
+  {
+    name: 'opportunity-radar',
+    href: '/opportunity-radar',
+    title: 'Radar',
+    label: 'Opportunity Radar',
+  },
   { name: 'youtube-search', href: '/youtube-search', title: 'YouTube', label: 'YouTube Search' },
   { name: 'library', href: '/library', title: 'Library', label: 'Research Library' },
 ] as const;
@@ -27,10 +32,7 @@ function createTabSwipeGesture(onDelta: (delta: number) => void) {
     .onEnd((event) => {
       'worklet';
       if (Math.abs(event.translationY) > Math.abs(event.translationX) * 0.35) return;
-      if (
-        event.translationX <= -120 ||
-        (event.translationX <= -72 && event.velocityX <= -1000)
-      ) {
+      if (event.translationX <= -120 || (event.translationX <= -72 && event.velocityX <= -1000)) {
         scheduleOnRN(onDelta, 1);
       } else if (
         event.translationX >= 120 ||
@@ -52,11 +54,7 @@ export default function TabLayout() {
   useEffect(() => {
     currentTabIndex = activeIndex;
     const scope =
-      tabSegment === 'index'
-        ? 'space'
-        : tabSegment === 'youtube-news'
-          ? 'youtube'
-          : 'other';
+      tabSegment === 'index' ? 'space' : tabSegment === 'youtube-news' ? 'youtube' : 'other';
     setActiveDesk(scope);
   }, [activeIndex, tabSegment]);
 
@@ -75,10 +73,7 @@ export default function TabLayout() {
     [router],
   );
 
-  const swipeGesture = useMemo(
-    () => createTabSwipeGesture(switchTabByDelta),
-    [switchTabByDelta],
-  );
+  const swipeGesture = useMemo(() => createTabSwipeGesture(switchTabByDelta), [switchTabByDelta]);
 
   return (
     <View style={styles.root}>

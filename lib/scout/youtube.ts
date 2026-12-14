@@ -190,7 +190,9 @@ export async function testKey(
     throw new Error('Aborted');
   }
   if (beforeApiRequest?.('direct') === false) {
-    throw new YouTubeQuotaLimitError('The daily YouTube API quota has been reached. Wait for the Pacific-time quota reset before testing the key.');
+    throw new YouTubeQuotaLimitError(
+      'The daily YouTube API quota has been reached. Wait for the Pacific-time quota reset before testing the key.',
+    );
   }
   let charged = false;
   const chargeOnce = (units: number, buckets: QuotaBucketDelta) => {
@@ -269,8 +271,7 @@ export function mapVideos(hits: Hit[], details: Details[]): Video[] {
       data.thumbnails?.medium?.url ??
       data.thumbnails?.default?.url;
     const liveRaw = data.liveBroadcastContent;
-    const liveStatus =
-      liveRaw === 'live' || liveRaw === 'upcoming' ? liveRaw : undefined;
+    const liveStatus = liveRaw === 'live' || liveRaw === 'upcoming' ? liveRaw : undefined;
     return [
       {
         id: value,
@@ -338,7 +339,9 @@ export async function searchVideos(
   if (directId) {
     if (signal?.aborted) throw makeAbortError();
     if (beforeApiRequest?.('direct') === false) {
-      throw new YouTubeQuotaLimitError('The daily YouTube API quota has been reached. Try again after it resets.');
+      throw new YouTubeQuotaLimitError(
+        'The daily YouTube API quota has been reached. Try again after it resets.',
+      );
     }
     let detail: { items?: Details[]; nextPageToken?: string };
     let directCharged = false;
@@ -386,7 +389,8 @@ export async function searchVideos(
 
   if (signal?.aborted) throw makeAbortError();
 
-  const eventType = options.eventType && options.eventType !== 'any' ? options.eventType : undefined;
+  const eventType =
+    options.eventType && options.eventType !== 'any' ? options.eventType : undefined;
   const params: Record<string, string> = {
     part: 'snippet',
     type: 'video',
@@ -412,7 +416,9 @@ export async function searchVideos(
     ).toISOString();
 
   if (beforeApiRequest?.('search') === false) {
-    throw new YouTubeQuotaLimitError('The daily YouTube search-call limit has been reached. Try again after it resets.');
+    throw new YouTubeQuotaLimitError(
+      'The daily YouTube search-call limit has been reached. Try again after it resets.',
+    );
   }
 
   // search.list consumes 1 call from the independent Search Queries bucket (default 100/day),

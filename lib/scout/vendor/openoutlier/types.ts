@@ -1,4 +1,4 @@
-export type ScoreBand = "warm" | "hot" | "fire";
+export type ScoreBand = 'warm' | 'hot' | 'fire';
 
 export type DiscoverVideo = {
   videoId: string;
@@ -19,7 +19,7 @@ export type DiscoverVideo = {
   engagementRatio: number;
   duration: string | null;
   durationSeconds: number;
-  contentType: "long" | "short";
+  contentType: 'long' | 'short';
   scoreBand: ScoreBand;
   lists: string[];
   projectReferenceId?: number | null;

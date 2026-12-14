@@ -106,7 +106,11 @@ void test('5.1: createArticleReader prevents ABA token reuse across all A/B/C co
   gates[1].resolve(makeHtml('Article B fresh'));
   const resB = await reqB;
   assert.ok(resB.paragraphs.some((p) => p.includes('Article B fresh')));
-  assert.ok((await reader.getCachedArticle(story.id))?.paragraphs.some((p) => p.includes('Article B fresh')));
+  assert.ok(
+    (await reader.getCachedArticle(story.id))?.paragraphs.some((p) =>
+      p.includes('Article B fresh'),
+    ),
+  );
 
   // 4. Start forced refresh C (token 3, NEVER reuses token 1) while A is still pending
   const reqC = reader.fetchFullArticle(story, { forceRefresh: true });
@@ -122,11 +126,7 @@ void test('5.1: createArticleReader prevents ABA token reuse across all A/B/C co
     cachedAfterA?.paragraphs.some((p) => p.includes('Article B fresh')),
     'Stale request A must NOT overwrite newer memory cache from B',
   );
-  assert.equal(
-    persistedWrites.length,
-    1,
-    'Stale request A must NOT write to persistent cache',
-  );
+  assert.equal(persistedWrites.length, 1, 'Stale request A must NOT write to persistent cache');
   assert.equal(
     reader.getActiveConsumerCount(story.id),
     1,
@@ -395,7 +395,9 @@ void test('5.3: TranslationModeController awaits single hydration, prevents stal
     const meta = new Map<string, string>([[META_MODE_KEY, 'offline']]);
     const storage: TranslationModeStorage = {
       getMetaStrict: async (k) =>
-        fail ? { ok: false, error: 'Transient read error' } : { ok: true, data: meta.get(k) ?? null },
+        fail
+          ? { ok: false, error: 'Transient read error' }
+          : { ok: true, data: meta.get(k) ?? null },
       setMetaStrict: async (k, v) => {
         meta.set(k, v);
       },

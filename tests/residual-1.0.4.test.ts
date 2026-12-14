@@ -133,9 +133,7 @@ void test('3.1: useSaved.replace aborts destructive write when hydration failed 
     newsSrc.includes('if (!current.ready || current.error)'),
     'useSaved.replace must verify ready === true and no read error after load()',
   );
-  assert.ok(
-    newsSrc.includes('Saved stories replace aborted: storage unreadable'),
-  );
+  assert.ok(newsSrc.includes('Saved stories replace aborted: storage unreadable'));
 });
 
 void test('3.2: ResearchStore pre-hydration journal records explicit desired membership/state instead of blind toggles', async () => {
@@ -145,12 +143,7 @@ void test('3.2: ResearchStore pre-hydration journal records explicit desired mem
   );
 
   // Must use explicit desired-state ops rather than blind toggle replays
-  for (const op of [
-    'setSourceEnabled',
-    'setSavedVideo',
-    'setStoryQuote',
-    'setProjectMembership',
-  ]) {
+  for (const op of ['setSourceEnabled', 'setSavedVideo', 'setStoryQuote', 'setProjectMembership']) {
     assert.ok(researchSrc.includes(`case '${op}':`), `Journal must replay explicit op ${op}`);
   }
   for (const blindToggle of [
@@ -520,10 +513,7 @@ void test('3.10: YouTube quota separates Search Queries, General units, and unce
   // Collision-safe savedSearchKey with '|' embedded in query
   const optA: Options = { ...defaultOptions, order: 'relevance', regionCode: 'US' };
   const optB: Options = { ...defaultOptions, order: 'date', regionCode: '' };
-  assert.notEqual(
-    savedSearchKey('mars|relevance|any', optA),
-    savedSearchKey('mars', optB),
-  );
+  assert.notEqual(savedSearchKey('mars|relevance|any', optA), savedSearchKey('mars', optB));
   assert.equal(
     isSameSavedSearch(
       { query: '  Starship | Orbital  ', options: optA },
@@ -535,7 +525,15 @@ void test('3.10: YouTube quota separates Search Queries, General units, and unce
   // Timeout on search.list records uncertainSearchCalls: 1 (not exact searchRequests)
   t.mock.method(globalThis, 'fetch', () => Promise.reject(new TimeoutError('timeout')));
   await assert.rejects(
-    searchVideos('timeout-query', defaultOptions, 'test-key', undefined, undefined, Date.now(), onCharge),
+    searchVideos(
+      'timeout-query',
+      defaultOptions,
+      'test-key',
+      undefined,
+      undefined,
+      Date.now(),
+      onCharge,
+    ),
   );
   assert.deepEqual(charges, [
     { units: 0, buckets: { uncertainRequests: 1, uncertainSearchCalls: 1 } },

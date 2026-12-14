@@ -153,7 +153,8 @@ function buildSimilarPairs(candidates: OpportunityCandidate[]): OpportunitySimil
     for (let j = i + 1; j < sample.length; j += 1) {
       const right = sample[j];
       if (!right) continue;
-      if (left.video.title.trim().toLowerCase() === right.video.title.trim().toLowerCase()) continue;
+      if (left.video.title.trim().toLowerCase() === right.video.title.trim().toLowerCase())
+        continue;
       const score = similarityScore(left.video.title, right.video.title);
       if (score >= 0.35) {
         pairs.push({

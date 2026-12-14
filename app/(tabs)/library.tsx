@@ -25,7 +25,6 @@ import * as Clipboard from 'expo-clipboard';
 import { setLocal } from '@biltme/notifications-expo';
 import { Input, Label, PressableFeedback, Skeleton, Switch, TextField } from 'heroui-native';
 import {
-  Alert,
   FlatList,
   I18nManager,
   KeyboardAvoidingView,
@@ -77,6 +76,7 @@ import {
   tryReserveQuota,
   useResearch,
   type ProductionTag,
+  type ThemeMode,
 } from '@/lib/scout/research-store';
 import {
   downloadProjectOfflinePack,
@@ -172,6 +172,8 @@ export default function Library() {
   const setDailyReminderEnabled = useResearch((s) => s.setDailyReminderEnabled);
   const reminderHour = useResearch((s) => s.dailyReminderHour);
   const setDailyReminderHour = useResearch((s) => s.setDailyReminderHour);
+  const themeMode = useResearch((s) => s.themeMode);
+  const setThemeMode = useResearch((s) => s.setThemeMode);
   const storageError = useResearch((s) => s.storageError);
   const retryPersist = useResearch((s) => s.retryPersist);
   const packAbortRef = useRef<AbortController | null>(null);
@@ -183,6 +185,7 @@ export default function Library() {
   const [showSavedFilters, setShowSavedFilters] = useState(false);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
   const [copiedVideoId, setCopiedVideoId] = useState('');
+  const [savedActionError, setSavedActionError] = useState('');
   const [projectPickerItem, setProjectPickerItem] = useState<{
     kind: 'story' | 'video';
     itemId: string;
@@ -194,6 +197,7 @@ export default function Library() {
   const [copiedProjectId, setCopiedProjectId] = useState('');
   const [packingProjectId, setPackingProjectId] = useState('');
   const [packProgress, setPackProgress] = useState('');
+  const [packError, setPackError] = useState('');
 
   const [glossarySource, setGlossarySource] = useState('');
   const [glossaryTarget, setGlossaryTarget] = useState('');
@@ -323,6 +327,7 @@ export default function Library() {
       annotations,
       timestampNotes,
     });
+    setPackError('');
     try {
       await Clipboard.setStringAsync(md);
       if (share && Platform.OS !== 'web') {
@@ -335,7 +340,7 @@ export default function Library() {
         if (mountedRef.current) setCopiedProjectId('');
       }, 2200);
     } catch {
-      if (mountedRef.current) setPackProgress('Could not copy project Markdown to clipboard.');
+      if (mountedRef.current) setPackError('Could not copy project Markdown to clipboard.');
     }
   };
 
@@ -357,9 +362,11 @@ export default function Library() {
     if (packingProjectId) return;
     const project = projects.find((p) => p.id === projectId);
     if (!project) return;
+    setPackError('');
+    setPackProgress('');
     const projectStories = items.filter((s) => project.storyIds.includes(s.id));
     if (!projectStories.length) {
-      setPackProgress('Link at least one story to download an offline pack.');
+      setPackError('Link at least one story to download an offline pack.');
       return;
     }
     const controller = new AbortController();
@@ -394,7 +401,10 @@ export default function Library() {
       );
       refreshStorageReport();
     } catch {
-      if (mountedRef.current) setPackProgress('Could not finish downloading the offline pack.');
+      if (mountedRef.current) {
+        setPackProgress('');
+        setPackError('Could not finish downloading the offline pack.');
+      }
     } finally {
       if (packAbortRef.current === controller) packAbortRef.current = null;
       if (mountedRef.current) setPackingProjectId('');
@@ -663,6 +673,7 @@ export default function Library() {
               <Action
                 title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy brief'}
                 onPress={() => {
+                  setSavedActionError('');
                   void Clipboard.setStringAsync(formatVideoBrief(item.video))
                     .then(() => {
                       if (!mountedRef.current) return;
@@ -674,7 +685,7 @@ export default function Library() {
                     })
                     .catch(() => {
                       if (mountedRef.current) {
-                        Alert.alert('Copy failed', 'Could not copy brief to clipboard.');
+                        setSavedActionError('Could not copy brief to clipboard.');
                       }
                     });
                 }}
@@ -729,6 +740,7 @@ export default function Library() {
               ListHeaderComponent={
                 <View style={styles.savedHeader}>
                   {topChrome}
+                  {!!savedActionError && <ErrorBanner>{savedActionError}</ErrorBanner>}
                   {hasSavedAnything && (
                     <View style={styles.savedControls}>
                       <SearchBar
@@ -785,8 +797,18 @@ export default function Library() {
                             }}
                             style={[ui.chip, ui.chipActive]}
                           >
-                            <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
-                              {activeProject.name} ×
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                ui.chipText,
+                                ui.chipTextActive,
+                                hasPersianScript(activeProject.name) && styles.faRtlInline,
+                              ]}
+                            >
+                              {hasPersianScript(activeProject.name)
+                                ? displayFaText(activeProject.name)
+                                : activeProject.name}{' '}
+                              ×
                             </Text>
                           </PressableFeedback>
                         )}
@@ -952,7 +974,16 @@ export default function Library() {
                               }}
                               style={{ flex: 1, gap: 2 }}
                             >
-                              <Text style={styles.projectTitle}>{project.name}</Text>
+                              <Text
+                                style={[
+                                  styles.projectTitle,
+                                  hasPersianScript(project.name) && styles.glossaryTargetFa,
+                                ]}
+                              >
+                                {hasPersianScript(project.name)
+                                  ? displayFaText(project.name)
+                                  : project.name}
+                              </Text>
                               <Text style={ui.small}>
                                 {count === 1 ? '1 linked item' : `${count} linked items`} · Tap to
                                 filter
@@ -1090,6 +1121,7 @@ export default function Library() {
                       script brief or download an offline pack.
                     </Text>
                   )}
+                  {!!packError && <ErrorBanner>{packError}</ErrorBanner>}
                   {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
                 </View>
 
@@ -1142,13 +1174,10 @@ export default function Library() {
                         return (
                           <View key={entry.id} style={styles.glossaryRow}>
                             <Text style={styles.glossarySource}>{entry.source}</Text>
-                            <Text style={styles.glossaryArrow}>{I18nManager.isRTL ? '←' : '→'}</Text>
-                            <Text
-                              style={[
-                                styles.glossaryTarget,
-                                isFa && styles.glossaryTargetFa,
-                              ]}
-                            >
+                            <Text style={styles.glossaryArrow}>
+                              {I18nManager.isRTL ? '←' : '→'}
+                            </Text>
+                            <Text style={[styles.glossaryTarget, isFa && styles.glossaryTargetFa]}>
                               {isFa ? displayFaText(entry.target) : entry.target}
                             </Text>
                             <PressableFeedback
@@ -1383,6 +1412,15 @@ export default function Library() {
                   onToggle={() => toggleSetting('storage')}
                 >
                   <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.8'}</Text>
+                  <Choices<ThemeMode>
+                    label="Backdrop theme"
+                    choices={[
+                      { label: 'Cosmic', value: 'cosmic' },
+                      { label: 'Obsidian (AMOLED)', value: 'obsidian' },
+                    ]}
+                    value={themeMode}
+                    onChange={(nextTheme) => setThemeMode(nextTheme)}
+                  />
                   <Text style={ui.small}>
                     Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                     {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}
@@ -1768,6 +1806,11 @@ const styles = StyleSheet.create({
   glossaryTargetFa: {
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
+  },
+  faRtlInline: {
+    writingDirection: 'rtl',
     fontFamily: faFont.regular,
     letterSpacing: 0,
   },

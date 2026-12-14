@@ -9,8 +9,14 @@ import { createPhotoSaver, type SavePhotoResult } from './save-photo-core';
 export type { SavePhotoResult };
 
 const formats: Record<string, string> = {
-  'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif',
-  'image/heic': 'heic', 'image/heif': 'heif', 'image/avif': 'avif', 'image/bmp': 'bmp',
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/avif': 'avif',
+  'image/bmp': 'bmp',
 };
 const PHOTO_DOWNLOAD_TIMEOUT_MS = 30_000;
 const MAX_PHOTO_BYTES = 25 * 1024 * 1024; // 25 MB
@@ -41,10 +47,12 @@ export function savePhoto(
 }
 
 async function saveOriginal(photo: LoadedPhoto, onProgress: (value: number | null) => void) {
-  if (Platform.OS !== 'android' || !FileSystem.cacheDirectory) throw new Error('Photo saving is unavailable.');
+  if (Platform.OS !== 'android' || !FileSystem.cacheDirectory)
+    throw new Error('Photo saving is unavailable.');
   if (Platform.Version < 30) {
     const permission = await requestPermissionsAsync(true, []);
-    if (!permission.granted) throw new Error('Allow photo saving in your device settings and try again.');
+    if (!permission.granted)
+      throw new Error('Allow photo saving in your device settings and try again.');
   }
 
   const base = `${FileSystem.cacheDirectory}MOHSEN-SCOUT-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -60,7 +68,9 @@ async function saveOriginal(photo: LoadedPhoto, onProgress: (value: number | nul
         void download.cancelAsync().catch(() => undefined);
         return;
       }
-      onProgress(total > 0 ? Math.min(99, Math.round(event.totalBytesWritten * 100 / total)) : null);
+      onProgress(
+        total > 0 ? Math.min(99, Math.round((event.totalBytesWritten * 100) / total)) : null,
+      );
     });
     const timer = setTimeout(() => {
       timedOut = true;
@@ -75,12 +85,20 @@ async function saveOriginal(photo: LoadedPhoto, onProgress: (value: number | nul
     if (tooLarge) throw new Error('This photo exceeds the 25 MB download limit.');
     if (timedOut) throw new Error('Photo download timed out. Try again on a faster connection.');
     if (!result || result.status !== 200) throw new Error('Could not download the photo.');
-    const contentType = Object.entries(result.headers).find(([key]) => key.toLowerCase() === 'content-type')?.[1];
+    const contentType = Object.entries(result.headers).find(
+      ([key]) => key.toLowerCase() === 'content-type',
+    )?.[1];
     const mediaType = contentType?.split(';')[0].trim().toLowerCase();
-    const extension = (mediaType ? formats[mediaType] : undefined)
-      ?? (photo.mimeType ? formats[photo.mimeType] : undefined)
-      ?? /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.exec(new URL(photo.uri).pathname)?.[1].toLowerCase();
-    if (!extension || (mediaType && !mediaType.startsWith('image/') && mediaType !== 'application/octet-stream')) {
+    const extension =
+      (mediaType ? formats[mediaType] : undefined) ??
+      (photo.mimeType ? formats[photo.mimeType] : undefined) ??
+      /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i
+        .exec(new URL(photo.uri).pathname)?.[1]
+        .toLowerCase();
+    if (
+      !extension ||
+      (mediaType && !mediaType.startsWith('image/') && mediaType !== 'application/octet-stream')
+    ) {
       throw new Error('This photo format cannot be saved.');
     }
     local = `${base}.${extension}`;
@@ -91,8 +109,10 @@ async function saveOriginal(photo: LoadedPhoto, onProgress: (value: number | nul
     }
     await Album.create('MOHSEN SCOUT', [local]);
   } finally {
-    await Promise.all([temporary, ...(local ? [local] : [])].map((file) =>
-      FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined),
-    ));
+    await Promise.all(
+      [temporary, ...(local ? [local] : [])].map((file) =>
+        FileSystem.deleteAsync(file, { idempotent: true }).catch(() => undefined),
+      ),
+    );
   }
 }

@@ -1,10 +1,10 @@
 import { PressableFeedback } from 'heroui-native';
 import { Check, StickyNote, Tag } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { I18nManager, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { PRODUCTION_TAGS, useResearch, type ProductionTag } from '@/lib/scout/research-store';
-import { ink } from '@/lib/scout/theme';
-import { ui } from './DeskUI';
+import { faFont, ink } from '@/lib/scout/theme';
+import { displayFaText, hasPersianScript, ui } from './DeskUI';
 
 export function AnnotationEditor({ itemKey }: { itemKey: string }) {
   return <AnnotationEditorInner key={itemKey} itemKey={itemKey} />;
@@ -79,7 +79,7 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
             placeholder="Add a short research note or video angle..."
             placeholderTextColor={ink.quiet}
             multiline
-            style={styles.noteInput}
+            style={[styles.noteInput, hasPersianScript(draft) && styles.faRtlInput]}
             onBlur={commitNote}
             returnKeyType="done"
             onSubmitEditing={commitNote}
@@ -107,8 +107,18 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
             color={annotation?.note ? ink.amber : ink.quiet}
             strokeWidth={1.9}
           />
-          <Text numberOfLines={2} style={annotation?.note ? styles.noteText : ui.small}>
-            {annotation?.note ? annotation.note : 'Add note'}
+          <Text
+            numberOfLines={2}
+            style={[
+              annotation?.note ? styles.noteText : ui.small,
+              !!annotation?.note && hasPersianScript(annotation.note) && styles.faRtlText,
+            ]}
+          >
+            {annotation?.note
+              ? hasPersianScript(annotation.note)
+                ? displayFaText(annotation.note)
+                : annotation.note
+              : 'Add note'}
           </Text>
           {justSaved && (
             <View style={styles.savedPill}>
@@ -183,6 +193,18 @@ const styles = StyleSheet.create({
     fontSize: 13,
     minHeight: 54,
     textAlignVertical: 'top',
+  },
+  faRtlInput: {
+    writingDirection: 'rtl',
+    textAlign: 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
+  },
+  faRtlText: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
   },
   saveNoteBtn: {
     alignSelf: 'flex-start',

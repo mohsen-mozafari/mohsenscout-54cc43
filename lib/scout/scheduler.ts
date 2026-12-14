@@ -67,10 +67,7 @@ export function setActiveDesk(desk: ActiveDeskScope): void {
   }
 }
 
-export function effectiveDeskPriority(
-  desk: 'space' | 'youtube',
-  isManual = false,
-): TaskPriority {
+export function effectiveDeskPriority(desk: 'space' | 'youtube', isManual = false): TaskPriority {
   if (isManual) return 'critical';
   return activeDesk === desk ? 'high' : 'low';
 }
@@ -82,10 +79,13 @@ function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
       clearTimeout(timer);
       resolve();
     };
-    const timer = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, Math.max(0, ms));
+    const timer = setTimeout(
+      () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      },
+      Math.max(0, ms),
+    );
     signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
@@ -353,10 +353,7 @@ export class PriorityTaskPool {
     job.consumers.clear();
   }
 
-  enqueue<T>(
-    run: (signal: AbortSignal) => Promise<T>,
-    options: EnqueueOptions = {},
-  ): Promise<T> {
+  enqueue<T>(run: (signal: AbortSignal) => Promise<T>, options: EnqueueOptions = {}): Promise<T> {
     const priority = options.priority ?? 'normal';
     const signal = options.signal;
 

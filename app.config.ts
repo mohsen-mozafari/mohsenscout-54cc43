@@ -91,8 +91,10 @@ export default ({ config }: ConfigContext): ExpoConfig => {
       [
         'expo-media-library',
         {
-          photosPermission: 'Allow MOHSEN SCOUT to access your photo library when saving space photos.',
-          savePhotosPermission: 'Allow MOHSEN SCOUT to save high-resolution space photos to your device.',
+          photosPermission:
+            'Allow MOHSEN SCOUT to access your photo library when saving space photos.',
+          savePhotosPermission:
+            'Allow MOHSEN SCOUT to save high-resolution space photos to your device.',
           granularPermissions: [],
         },
       ],

@@ -97,23 +97,22 @@
     "typescript": "~7.0.2",
     "workbox-cli": "^7.4.1"
   },
-  "engines": {
-    "node": ">=20.19.4"
-  },
-  "packageManager": "npm@10.9.0",
-  "expo": {
-    "install": {
-      "exclude": [
-        "typescript"
-      ]
-    }
-  },
   "overrides": {
     "cross-spawn": "7.1.2",
     "expo": {
       "@expo/cli": {
         "ws": "8.23.1"
       }
+    }
+  },
+  "engines": {
+    "node": ">=20.19.4"
+  },
+  "expo": {
+    "install": {
+      "exclude": [
+        "typescript"
+      ]
     }
   }
 }

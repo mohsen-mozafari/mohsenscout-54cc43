@@ -55,7 +55,8 @@ export const useConnection = create<{
         if (webSession) sessionKey = key;
         else await SecureStore.setItemAsync(id, key);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Could not save API key to secure storage.';
+        const msg =
+          err instanceof Error ? err.message : 'Could not save API key to secure storage.';
         recordDiagnostic('storage', 'SecureStore key write failed', msg);
         set({ storageError: msg });
         throw new Error('Could not save the API key to secure storage. Try again.', { cause: err });
@@ -76,10 +77,13 @@ export const useConnection = create<{
         if (webSession) sessionKey = '';
         else await SecureStore.deleteItemAsync(id);
       } catch (err) {
-        const msg = err instanceof Error ? err.message : 'Could not remove API key from secure storage.';
+        const msg =
+          err instanceof Error ? err.message : 'Could not remove API key from secure storage.';
         recordDiagnostic('storage', 'SecureStore key delete failed', msg);
         set({ storageError: msg });
-        throw new Error('Could not remove the API key from secure storage. Try again.', { cause: err });
+        throw new Error('Could not remove the API key from secure storage. Try again.', {
+          cause: err,
+        });
       }
       clearVideoCache();
       set((state) => ({
@@ -99,6 +103,8 @@ export async function getKey(): Promise<string> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : 'Secure storage unavailable.';
     recordDiagnostic('storage', 'SecureStore getItemAsync failed', msg);
-    throw new Error('Could not read the saved YouTube API key from secure storage.', { cause: err });
+    throw new Error('Could not read the saved YouTube API key from secure storage.', {
+      cause: err,
+    });
   }
 }

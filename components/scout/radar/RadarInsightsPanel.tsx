@@ -52,9 +52,10 @@ export function RadarInsightsPanel({
     setExpanded((prev) => !prev);
   };
 
-  const formatEntries = TITLE_FORMAT_ORDER.map(
-    (fmt): [TitleFormat, number] => [fmt, analysis.titleFormats[fmt]],
-  ).filter(([, count]) => count > 0);
+  const formatEntries = TITLE_FORMAT_ORDER.map((fmt): [TitleFormat, number] => [
+    fmt,
+    analysis.titleFormats[fmt],
+  ]).filter(([, count]) => count > 0);
   const hasLengthSplit = analysis.lengthSplit.shortCount > 0 || analysis.lengthSplit.longCount > 0;
 
   return (

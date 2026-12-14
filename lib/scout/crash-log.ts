@@ -1,9 +1,4 @@
-import {
-  appendCrashLog,
-  clearCrashLogs,
-  readCrashLogs,
-  type CrashLogEntry,
-} from './db';
+import { appendCrashLog, clearCrashLogs, readCrashLogs, type CrashLogEntry } from './db';
 
 export type { CrashLogEntry };
 

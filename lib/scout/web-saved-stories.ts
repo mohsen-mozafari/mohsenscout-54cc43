@@ -26,7 +26,9 @@ export function createWebSavedStoriesStore(
   storage: KeyValueStorageAdapter,
   enqueue: <T>(task: () => Promise<T>) => Promise<T> = (task) => task(),
 ) {
-  async function preserveRawToQuarantine(raw: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  async function preserveRawToQuarantine(
+    raw: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
     try {
       const existing = await storage.getItem(SAVED_QUARANTINE_KEY).catch(() => null);
       if (existing && existing !== raw) {

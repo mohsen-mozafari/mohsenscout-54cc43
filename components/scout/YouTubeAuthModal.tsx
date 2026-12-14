@@ -3,11 +3,7 @@ import { Button, Spinner } from 'heroui-native';
 import { CheckCircle2, LogOut, ShieldCheck, X } from 'lucide-react-native';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import {
-  WebView,
-  type WebViewMessageEvent,
-  type WebViewNavigation,
-} from 'react-native-webview';
+import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
 import { ink } from '@/lib/scout/theme';
 import {
   AUTH_STATE_PROBE_JS,
@@ -114,11 +110,7 @@ function YouTubeAuthModalInner({
 
   const handleMessage = (event: WebViewMessageEvent) => {
     if (notifiedRef.current) return;
-    const result = parseYouTubeAuthMessage(
-      event.nativeEvent.data,
-      mode,
-      event.nativeEvent.url,
-    );
+    const result = parseYouTubeAuthMessage(event.nativeEvent.data, mode, event.nativeEvent.url);
     if (!result.valid) return;
 
     if (result.state === 'unknown') {

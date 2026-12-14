@@ -1,7 +1,8 @@
 import { Button, Input, PressableFeedback } from 'heroui-native';
 import { Check, FolderPlus, Plus, X } from 'lucide-react-native';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  I18nManager,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -11,43 +12,113 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import { Action, ui } from '@/components/scout/DeskUI';
+import {
+  Action,
+  displayFaText,
+  ErrorBanner,
+  hasPersianScript,
+  ui,
+} from '@/components/scout/DeskUI';
+import type { Story } from '@/lib/scout/feed';
+import { useSaved } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
+import type { Video } from '@/lib/scout/youtube';
 
 export function ProjectPickerModal({
   visible,
   kind,
   itemId,
   itemTitle,
+  story,
+  video,
   onClose,
 }: {
   visible: boolean;
   kind: 'story' | 'video';
   itemId: string;
   itemTitle: string;
+  story?: Story;
+  video?: Video;
   onClose: () => void;
 }) {
   const projects = useResearch((s) => s.projects);
   const createProject = useResearch((s) => s.createProject);
   const toggleItemInProject = useResearch((s) => s.toggleItemInProject);
+  const ensureSaved = useSaved((s) => s.ensureSaved);
+  const ensureSavedVideo = useResearch((s) => s.ensureSavedVideo);
   const [newName, setNewName] = useState('');
+  const [linkError, setLinkError] = useState('');
+  const [savingLink, setSavingLink] = useState(false);
+  const mountedRef = useRef(true);
   const { height: windowHeight } = useWindowDimensions();
   const cardMaxHeight = Math.min(Math.round(windowHeight * 0.85), Math.max(180, windowHeight - 36));
   const listMaxHeight = Math.max(88, Math.round(cardMaxHeight * 0.45));
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const handleClose = () => {
     setNewName('');
+    setLinkError('');
     onClose();
   };
 
-  const handleCreate = () => {
-    const clean = newName.trim();
-    if (!clean) return;
-    const created = createProject(clean);
-    toggleItemInProject(created.id, kind, itemId);
-    setNewName('');
+  const ensureBackedUp = async () => {
+    if (kind === 'story' && story) {
+      await ensureSaved(story);
+    } else if (kind === 'video' && video) {
+      ensureSavedVideo(video);
+    }
   };
+
+  const handleCreate = async () => {
+    const clean = newName.trim();
+    if (!clean || savingLink) return;
+    setLinkError('');
+    setSavingLink(true);
+    try {
+      await ensureBackedUp();
+      const created = createProject(clean);
+      toggleItemInProject(created.id, kind, itemId);
+      if (mountedRef.current) setNewName('');
+    } catch (err) {
+      if (mountedRef.current) {
+        setLinkError(
+          err instanceof Error ? err.message : 'Could not save this item to your Library.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) setSavingLink(false);
+    }
+  };
+
+  const handleToggleProject = async (projectId: string, included: boolean) => {
+    if (savingLink) return;
+    setLinkError('');
+    if (!included) {
+      setSavingLink(true);
+      try {
+        await ensureBackedUp();
+      } catch (err) {
+        if (mountedRef.current) {
+          setLinkError(
+            err instanceof Error ? err.message : 'Could not save this item to your Library.',
+          );
+          setSavingLink(false);
+        }
+        return;
+      }
+      if (mountedRef.current) setSavingLink(false);
+    }
+    toggleItemInProject(projectId, kind, itemId);
+  };
+
+  const titleIsFa = hasPersianScript(itemTitle);
 
   return (
     <Modal visible={visible} animationType="fade" transparent onRequestClose={handleClose}>
@@ -59,8 +130,8 @@ export function ProjectPickerModal({
           <View style={styles.header}>
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={styles.title}>Research Projects</Text>
-              <Text numberOfLines={1} style={ui.small}>
-                {itemTitle}
+              <Text numberOfLines={1} style={[ui.small, titleIsFa && styles.faRtlText]}>
+                {titleIsFa ? displayFaText(itemTitle) : itemTitle}
               </Text>
             </View>
             <Button
@@ -82,17 +153,20 @@ export function ProjectPickerModal({
               onChangeText={setNewName}
               placeholder="New project (e.g. JWST Video)"
               placeholderTextColor={ink.quiet}
-              onSubmitEditing={handleCreate}
-              style={styles.input}
+              onSubmitEditing={() => void handleCreate()}
+              style={[styles.input, hasPersianScript(newName) && styles.faRtlInput]}
             />
             <Action
               title="Create"
               primary
-              onPress={handleCreate}
-              disabled={!newName.trim()}
+              busy={savingLink}
+              onPress={() => void handleCreate()}
+              disabled={!newName.trim() || savingLink}
               icon={<Plus size={14} color={ink.black} strokeWidth={2.2} />}
             />
           </View>
+
+          {!!linkError && <ErrorBanner>{linkError}</ErrorBanner>}
 
           <ScrollView
             style={[styles.list, { maxHeight: listMaxHeight, flexShrink: 1 }]}
@@ -111,17 +185,21 @@ export function ProjectPickerModal({
                 const list = kind === 'story' ? project.storyIds : project.videoIds;
                 const included = list.includes(itemId);
                 const total = project.storyIds.length + project.videoIds.length;
+                const nameIsFa = hasPersianScript(project.name);
                 return (
                   <PressableFeedback
                     key={project.id}
                     accessibilityRole="button"
                     accessibilityState={{ selected: included }}
-                    onPress={() => toggleItemInProject(project.id, kind, itemId)}
+                    onPress={() => void handleToggleProject(project.id, included)}
                     style={[styles.projectRow, included ? styles.projectRowActive : null]}
                   >
                     <View style={{ flex: 1, gap: 2 }}>
-                      <Text numberOfLines={1} style={styles.projectName}>
-                        {project.name}
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.projectName, nameIsFa && styles.faRtlText]}
+                      >
+                        {nameIsFa ? displayFaText(project.name) : project.name}
                       </Text>
                       <Text style={ui.small}>{total === 1 ? '1 item' : `${total} items`}</Text>
                     </View>
@@ -195,6 +273,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     minHeight: 40,
     fontSize: 13.5,
+  },
+  faRtlInput: {
+    writingDirection: 'rtl',
+    textAlign: 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
+  },
+  faRtlText: {
+    writingDirection: 'rtl',
+    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
   },
   list: {
     maxHeight: 260,

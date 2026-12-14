@@ -12,7 +12,9 @@ export function bestTimeHeatmap(rows: VideoRow[]): number[][] {
     sum[day][hour] += r.viewCount;
     cnt[day][hour] += 1;
   }
-  return sum.map((rowSum, day) => rowSum.map((s, hour) => (cnt[day][hour] ? s / cnt[day][hour] : 0)));
+  return sum.map((rowSum, day) =>
+    rowSum.map((s, hour) => (cnt[day][hour] ? s / cnt[day][hour] : 0)),
+  );
 }
 
 export interface TagCount {
@@ -36,11 +38,66 @@ export function topTags(rows: VideoRow[], limit = 25): TagCount[] {
 }
 
 const STOPWORDS = new Set([
-  'the', 'a', 'an', 'and', 'or', 'but', 'to', 'of', 'in', 'on', 'for', 'with', 'at', 'by',
-  'from', 'up', 'out', 'if', 'is', 'are', 'was', 'were', 'be', 'been', 'it', 'its', 'this',
-  'that', 'these', 'those', 'as', 'how', 'why', 'what', 'when', 'who', 'you', 'your', 'i',
-  'my', 'we', 'our', 'they', 'their', 'he', 'she', 'his', 'her', 'do', 'does', 'did', 'not',
-  'no', 'yes', 'can', 'will', 'just', 'get', 'got', 'vs',
+  'the',
+  'a',
+  'an',
+  'and',
+  'or',
+  'but',
+  'to',
+  'of',
+  'in',
+  'on',
+  'for',
+  'with',
+  'at',
+  'by',
+  'from',
+  'up',
+  'out',
+  'if',
+  'is',
+  'are',
+  'was',
+  'were',
+  'be',
+  'been',
+  'it',
+  'its',
+  'this',
+  'that',
+  'these',
+  'those',
+  'as',
+  'how',
+  'why',
+  'what',
+  'when',
+  'who',
+  'you',
+  'your',
+  'i',
+  'my',
+  'we',
+  'our',
+  'they',
+  'their',
+  'he',
+  'she',
+  'his',
+  'her',
+  'do',
+  'does',
+  'did',
+  'not',
+  'no',
+  'yes',
+  'can',
+  'will',
+  'just',
+  'get',
+  'got',
+  'vs',
 ]);
 
 export interface WordCount {
@@ -52,7 +109,10 @@ export function winningTitleWords(rows: VideoRow[], topN = 15, limit = 20): Word
   const winners = [...rows].sort((a, b) => b.outlierScore - a.outlierScore).slice(0, topN);
   const counts = new Map<string, number>();
   for (const v of winners) {
-    const tokens = v.title.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    const tokens = v.title
+      .toLowerCase()
+      .split(/[^\p{L}\p{N}]+/u)
+      .filter(Boolean);
     for (const w of tokens) {
       if (w.length < 3 || STOPWORDS.has(w)) continue;
       counts.set(w, (counts.get(w) ?? 0) + 1);
@@ -65,5 +125,9 @@ export function winningTitleWords(rows: VideoRow[], topN = 15, limit = 20): Word
 }
 
 export function velocityLeaders(rows: VideoRow[], limit = 10): VideoRow[] {
-  return rows.filter((row) => row.viewsAvailable !== false).slice().sort((a, b) => b.viewsPerDay - a.viewsPerDay).slice(0, limit);
+  return rows
+    .filter((row) => row.viewsAvailable !== false)
+    .slice()
+    .sort((a, b) => b.viewsPerDay - a.viewsPerDay)
+    .slice(0, limit);
 }

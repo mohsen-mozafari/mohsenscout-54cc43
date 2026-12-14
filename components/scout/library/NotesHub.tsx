@@ -12,9 +12,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import {
-  Alert,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from 'react';
+import {
   FlatList,
   I18nManager,
   Platform,
@@ -30,6 +37,7 @@ import { ArticleReaderModal } from '@/components/scout/ArticleReaderModal';
 import {
   displayFaText,
   Empty,
+  ErrorBanner,
   hasPersianScript,
   SearchBar,
   ui,
@@ -92,6 +100,7 @@ export function NotesHub({
   const [editingKey, setEditingKey] = useState('');
   const [editDraft, setEditDraft] = useState('');
   const [copiedKey, setCopiedKey] = useState('');
+  const [copyError, setCopyError] = useState('');
   const [readerStory, setReaderStory] = useState<Story | null>(null);
 
   const storyMap = useMemo(() => {
@@ -228,6 +237,7 @@ export function NotesHub({
       ...(item.annotation?.quotes ?? []).map((q) => `> "${q}"`),
       ...item.timestamps.map((t) => `[${formatTimestamp(t.seconds)}] ${t.text}`),
     ].filter(Boolean);
+    setCopyError('');
     try {
       await Clipboard.setStringAsync(parts.join('\n\n'));
       if (!mountedRef.current) return;
@@ -238,7 +248,7 @@ export function NotesHub({
       }, 1800);
     } catch {
       if (mountedRef.current) {
-        Alert.alert('Copy failed', 'Could not copy note to clipboard.');
+        setCopyError('Could not copy note to clipboard.');
       }
     }
   }, []);
@@ -261,6 +271,7 @@ export function NotesHub({
   const listHeader = (
     <View style={styles.wrap}>
       {header}
+      {!!copyError && <ErrorBanner>{copyError}</ErrorBanner>}
       {allItems.length > 0 && (
         <View style={styles.controls}>
           <SearchBar
@@ -313,6 +324,9 @@ export function NotesHub({
       const isCopied = copiedKey === item.key;
       const quotes = item.annotation?.quotes ?? [];
       const noteText = item.annotation?.note?.trim() ?? '';
+      const subtitleIsFa = hasPersianScript(item.subtitle);
+      const titleIsFa = hasPersianScript(item.title);
+      const draftIsFa = hasPersianScript(editDraft);
 
       return (
         <View style={styles.card}>
@@ -320,8 +334,11 @@ export function NotesHub({
             <View style={styles.cardHeaderLeft}>
               <View style={styles.sourceRow}>
                 <StickyNote size={12.5} color={ink.amber} strokeWidth={2} />
-                <Text numberOfLines={1} style={styles.sourceText}>
-                  {item.subtitle}
+                <Text
+                  numberOfLines={1}
+                  style={[styles.sourceText, subtitleIsFa && styles.faRtlInline]}
+                >
+                  {subtitleIsFa ? displayFaText(item.subtitle) : item.subtitle}
                 </Text>
                 {!!item.annotation?.tag && (
                   <View style={styles.tagBadge}>
@@ -331,8 +348,8 @@ export function NotesHub({
                   </View>
                 )}
               </View>
-              <Text numberOfLines={2} style={styles.cardTitle}>
-                {item.title}
+              <Text numberOfLines={2} style={[styles.cardTitle, titleIsFa && styles.faRtlText]}>
+                {titleIsFa ? displayFaText(item.title) : item.title}
               </Text>
             </View>
           </View>
@@ -346,7 +363,7 @@ export function NotesHub({
                 placeholder="Update your research note…"
                 placeholderTextColor={ink.quiet}
                 multiline
-                style={styles.editInput}
+                style={[styles.editInput, draftIsFa && styles.faRtlInput]}
               />
               <View style={styles.editActions}>
                 <PressableFeedback
@@ -699,6 +716,17 @@ const styles = StyleSheet.create({
   faRtlText: {
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
+  },
+  faRtlInline: {
+    writingDirection: 'rtl',
+    fontFamily: faFont.regular,
+    letterSpacing: 0,
+  },
+  faRtlInput: {
+    writingDirection: 'rtl',
+    textAlign: 'right',
     fontFamily: faFont.regular,
     letterSpacing: 0,
   },

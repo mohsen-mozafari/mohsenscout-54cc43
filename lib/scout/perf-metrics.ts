@@ -233,7 +233,11 @@ export function startPerfMonitor() {
       if (drift > maxEventLoopLagMs) maxEventLoopLagMs = drift;
     }, MONITOR_INTERVAL_MS);
   }
-  if (rafHandle === null && totalFrameSamples < 120 && typeof requestAnimationFrame === 'function') {
+  if (
+    rafHandle === null &&
+    totalFrameSamples < 120 &&
+    typeof requestAnimationFrame === 'function'
+  ) {
     lastRafAt = 0;
     rafHandle = requestAnimationFrame(stepFrameMonitor);
   }

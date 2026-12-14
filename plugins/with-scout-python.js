@@ -1,7 +1,4 @@
-const {
-  createRunOncePlugin,
-  withProjectBuildGradle,
-} = require('@expo/config-plugins');
+const { createRunOncePlugin, withProjectBuildGradle } = require('@expo/config-plugins');
 
 const CHAQUOPY_VERSION = '17.2.0';
 const ROOT_CLASSPATH = 'classpath("com.chaquo.python:gradle:' + CHAQUOPY_VERSION + '")';

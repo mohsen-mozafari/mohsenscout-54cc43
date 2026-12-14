@@ -1,7 +1,8 @@
 import type { ChannelDataset, VideoRow } from '../types';
 import { median } from './metrics';
 
-const measuredViews = (rows: VideoRow[]) => rows.filter((row) => row.viewsAvailable !== false).map((row) => row.viewCount);
+const measuredViews = (rows: VideoRow[]) =>
+  rows.filter((row) => row.viewsAvailable !== false).map((row) => row.viewCount);
 
 export function viewsSkew(rows: VideoRow[]): number {
   const views = measuredViews(rows);
@@ -66,12 +67,17 @@ export interface DurationSplit {
 }
 
 export function durationSplit(rows: VideoRow[], thresholdSeconds = 180): DurationSplit {
-  const shorts = rows.filter((row) => row.durationSeconds > 0 && row.durationSeconds <= thresholdSeconds);
+  const shorts = rows.filter(
+    (row) => row.durationSeconds > 0 && row.durationSeconds <= thresholdSeconds,
+  );
   const long = rows.filter((row) => row.durationSeconds > thresholdSeconds);
   const measurableShorts = shorts.filter((row) => row.viewsAvailable !== false);
   const measurableLong = long.filter((row) => row.viewsAvailable !== false);
   return {
-    shorts: { count: shorts.length, medianViews: median(measurableShorts.map((row) => row.viewCount)) },
+    shorts: {
+      count: shorts.length,
+      medianViews: median(measurableShorts.map((row) => row.viewCount)),
+    },
     long: { count: long.length, medianViews: median(measurableLong.map((row) => row.viewCount)) },
   };
 }

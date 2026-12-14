@@ -37,11 +37,7 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
       />
 
       {/* Crisp native-DPI minimal observatory geometry */}
-      <Svg
-        viewBox="0 0 400 280"
-        preserveAspectRatio="xMidYMin slice"
-        style={styles.orbitalSvg}
-      >
+      <Svg viewBox="0 0 400 280" preserveAspectRatio="xMidYMin slice" style={styles.orbitalSvg}>
         {/* Primary clean orbital arc */}
         <Path
           d="M -40 168 Q 195 22 440 116"
@@ -77,8 +73,22 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
         <Circle cx={88} cy={124} r={0.65} fill="rgba(210, 230, 255, 0.24)" />
 
         {/* Minimal observatory reticle */}
-        <Line x1={158} y1={28} x2={166} y2={28} stroke="rgba(220, 242, 255, 0.24)" strokeWidth={0.55} />
-        <Line x1={162} y1={24} x2={162} y2={32} stroke="rgba(220, 242, 255, 0.24)" strokeWidth={0.55} />
+        <Line
+          x1={158}
+          y1={28}
+          x2={166}
+          y2={28}
+          stroke="rgba(220, 242, 255, 0.24)"
+          strokeWidth={0.55}
+        />
+        <Line
+          x1={162}
+          y1={24}
+          x2={162}
+          y2={32}
+          stroke="rgba(220, 242, 255, 0.24)"
+          strokeWidth={0.55}
+        />
       </Svg>
 
       {/* Seamless dissolve into pure AMOLED black */}

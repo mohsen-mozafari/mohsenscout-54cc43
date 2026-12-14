@@ -116,7 +116,9 @@ function isCrashLogEntry(value: unknown): value is CrashLogEntry {
 
 const FEED_QUARANTINE_KEY = (desk: Desk) => `scout:db:quarantine:feeds:${desk}`;
 
-export async function readDeskSnapshotsStrict(desk: Desk): Promise<DbReadResult<StoredSnapshotRow[]>> {
+export async function readDeskSnapshotsStrict(
+  desk: Desk,
+): Promise<DbReadResult<StoredSnapshotRow[]>> {
   try {
     const raw = await AsyncStorage.getItem(FEED_ROWS_KEY(desk));
     if (raw === null) return { ok: true, data: [] };
@@ -214,10 +216,7 @@ export function upsertDeskSnapshotsBatch(
   });
 }
 
-export function pruneDeskSourcesNotIn(
-  desk: Desk,
-  keepSources: readonly string[],
-): Promise<void> {
+export function pruneDeskSourcesNotIn(desk: Desk, keepSources: readonly string[]): Promise<void> {
   return enqueueWrite(FEED_ROWS_KEY(desk), async () => {
     const existingRes = await readDeskSnapshotsStrict(desk);
     if (!existingRes.ok) return;
@@ -293,7 +292,9 @@ export async function readAllResearchSectionsStrict(): Promise<
   }
 }
 
-export async function readAllResearchSections(): Promise<Partial<Record<ResearchSectionKey, string>>> {
+export async function readAllResearchSections(): Promise<
+  Partial<Record<ResearchSectionKey, string>>
+> {
   const res = await readAllResearchSectionsStrict();
   return res.ok ? res.data : {};
 }
@@ -367,7 +368,12 @@ export async function pruneCachedArticles(
       if (raw) {
         try {
           const obj: unknown = JSON.parse(raw);
-          if (obj && typeof obj === 'object' && 'fetchedAt' in obj && typeof obj.fetchedAt === 'number') {
+          if (
+            obj &&
+            typeof obj === 'object' &&
+            'fetchedAt' in obj &&
+            typeof obj.fetchedAt === 'number'
+          ) {
             fetchedAt = obj.fetchedAt;
           }
         } catch {
@@ -400,7 +406,12 @@ export async function pruneCachedArticles(
         let currentFetchedAt = 0;
         try {
           const obj: unknown = JSON.parse(currentRaw);
-          if (obj && typeof obj === 'object' && 'fetchedAt' in obj && typeof obj.fetchedAt === 'number') {
+          if (
+            obj &&
+            typeof obj === 'object' &&
+            'fetchedAt' in obj &&
+            typeof obj.fetchedAt === 'number'
+          ) {
             currentFetchedAt = obj.fetchedAt;
           }
         } catch {
@@ -464,9 +475,7 @@ export function writeCachedTranslation(row: CachedTranslationRow): Promise<void>
   );
 }
 
-export function clearCachedTranslations(
-  protectedStoryIds: ReadonlySet<string>,
-): Promise<void> {
+export function clearCachedTranslations(protectedStoryIds: ReadonlySet<string>): Promise<void> {
   return enqueueWrite(TRANSLATION_ANY_PREFIX, async () => {
     const allKeys = await AsyncStorage.getAllKeys();
     const storyPrefix = TRANSLATION_KIND_PREFIX('story');
@@ -503,7 +512,12 @@ export async function pruneCachedTranslations(
       if (raw) {
         try {
           const obj: unknown = JSON.parse(raw);
-          if (obj && typeof obj === 'object' && 'updatedAt' in obj && typeof obj.updatedAt === 'number') {
+          if (
+            obj &&
+            typeof obj === 'object' &&
+            'updatedAt' in obj &&
+            typeof obj.updatedAt === 'number'
+          ) {
             updatedAt = obj.updatedAt;
           }
         } catch {
@@ -540,7 +554,12 @@ export async function pruneCachedTranslations(
         let currentUpdatedAt = 0;
         try {
           const obj: unknown = JSON.parse(currentRaw);
-          if (obj && typeof obj === 'object' && 'updatedAt' in obj && typeof obj.updatedAt === 'number') {
+          if (
+            obj &&
+            typeof obj === 'object' &&
+            'updatedAt' in obj &&
+            typeof obj.updatedAt === 'number'
+          ) {
             currentUpdatedAt = obj.updatedAt;
           }
         } catch {

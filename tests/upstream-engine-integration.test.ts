@@ -5,16 +5,40 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { quotaUsageToday } from '../lib/scout/research-utils';
 import { test } from 'node:test';
-import { buildChannelAnalysis, createChannelFetchJson, loadChannelAnalysis, resolveChannelId } from '../lib/scout/channel-analysis';
+import {
+  buildChannelAnalysis,
+  createChannelFetchJson,
+  loadChannelAnalysis,
+  resolveChannelId,
+} from '../lib/scout/channel-analysis';
 import { TimeoutError, feedText } from '../lib/scout/network';
 import { extractYouTubeVideoId } from '../lib/scout/youtube';
-import { isAllowedYouTubeAuthUrl, isAllowedYouTubeEmbedMessageUrl } from '../lib/scout/youtube-auth';
+import {
+  isAllowedYouTubeAuthUrl,
+  isAllowedYouTubeEmbedMessageUrl,
+} from '../lib/scout/youtube-auth';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { fetchChannelMeta, fetchVideosByIds } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
-import { bestTimeHeatmap, topTags, velocityLeaders, winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
-import { consistencyCV, distributionBuckets, durationSplit, uploadsPerMonth, viewsSkew } from '../lib/scout/vendor/tubescope/lib/report-metrics';
-import { computeMomentumScore, getScoreBand, similarityScore, summarizePatterns } from '../lib/scout/vendor/openoutlier-scoring';
+import {
+  bestTimeHeatmap,
+  topTags,
+  velocityLeaders,
+  winningTitleWords,
+} from '../lib/scout/vendor/tubescope/lib/report-insights';
+import {
+  consistencyCV,
+  distributionBuckets,
+  durationSplit,
+  uploadsPerMonth,
+  viewsSkew,
+} from '../lib/scout/vendor/tubescope/lib/report-metrics';
+import {
+  computeMomentumScore,
+  getScoreBand,
+  similarityScore,
+  summarizePatterns,
+} from '../lib/scout/vendor/openoutlier-scoring';
 
 function raw(overrides: Partial<RawVideo> = {}): RawVideo {
   return {
@@ -36,11 +60,29 @@ function raw(overrides: Partial<RawVideo> = {}): RawVideo {
 
 function makeDataset(): ChannelDataset {
   const now = new Date('2026-12-13T00:00:00Z');
-  const rows = computeVideoRows([
-    raw({ videoId: 'video000001', viewCount: 100, title: 'James Webb discovers black holes', durationSeconds: 120 }),
-    raw({ videoId: 'video000002', viewCount: 1000, title: 'James Webb finds a black hole', publishedAt: '2026-12-05T05:00:00Z' }),
-    raw({ videoId: 'video000003', viewCount: 10000, title: 'The biggest black hole ever found', publishedAt: '2026-12-09T05:00:00Z' }),
-  ], now);
+  const rows = computeVideoRows(
+    [
+      raw({
+        videoId: 'video000001',
+        viewCount: 100,
+        title: 'James Webb discovers black holes',
+        durationSeconds: 120,
+      }),
+      raw({
+        videoId: 'video000002',
+        viewCount: 1000,
+        title: 'James Webb finds a black hole',
+        publishedAt: '2026-12-05T05:00:00Z',
+      }),
+      raw({
+        videoId: 'video000003',
+        viewCount: 10000,
+        title: 'The biggest black hole ever found',
+        publishedAt: '2026-12-09T05:00:00Z',
+      }),
+    ],
+    now,
+  );
   return {
     channel: {
       id: 'UC1234567890123456789012',
@@ -61,21 +103,24 @@ function makeDataset(): ChannelDataset {
 
 void test('quotaUsageToday conservatively includes uncertain requests and resets at Pacific midnight', () => {
   const now = Date.parse('2026-12-13T02:00:00Z');
-  const today = quotaUsageToday({
-    date: '2026-12-12',
-    used: 9_990,
-    searchCalls: 98,
-    buckets: {
-      searchRequests: 98,
-      detailRequests: 9_990,
-      directLookups: 0,
-      keyTests: 0,
-      paginationRequests: 0,
-      uncertainRequests: 3,
-      uncertainGeneralRequests: 2,
-      uncertainSearchCalls: 1,
+  const today = quotaUsageToday(
+    {
+      date: '2026-12-12',
+      used: 9_990,
+      searchCalls: 98,
+      buckets: {
+        searchRequests: 98,
+        detailRequests: 9_990,
+        directLookups: 0,
+        keyTests: 0,
+        paginationRequests: 0,
+        uncertainRequests: 3,
+        uncertainGeneralRequests: 2,
+        uncertainSearchCalls: 1,
+      },
     },
-  }, now);
+    now,
+  );
   assert.deepEqual(today, {
     knownGeneralUnits: 9_990,
     knownSearchCalls: 98,
@@ -85,41 +130,47 @@ void test('quotaUsageToday conservatively includes uncertain requests and resets
     searchCalls: 99,
   });
 
-  const previousPacificDay = quotaUsageToday({
-    date: '2026-12-11',
-    used: 10_000,
-    searchCalls: 100,
-    buckets: {
-      searchRequests: 100,
-      detailRequests: 10_000,
-      directLookups: 0,
-      keyTests: 0,
-      paginationRequests: 0,
-      uncertainRequests: 12,
-      uncertainGeneralRequests: 12,
-      uncertainSearchCalls: 12,
+  const previousPacificDay = quotaUsageToday(
+    {
+      date: '2026-12-11',
+      used: 10_000,
+      searchCalls: 100,
+      buckets: {
+        searchRequests: 100,
+        detailRequests: 10_000,
+        directLookups: 0,
+        keyTests: 0,
+        paginationRequests: 0,
+        uncertainRequests: 12,
+        uncertainGeneralRequests: 12,
+        uncertainSearchCalls: 12,
+      },
     },
-  }, now);
+    now,
+  );
   assert.equal(previousPacificDay.generalUnits, 0);
   assert.equal(previousPacificDay.searchCalls, 0);
 });
 
 void test('quotaUsageToday sanitizes invalid and negative persisted counters', () => {
-  const usage = quotaUsageToday({
-    date: '2026-12-13',
-    used: Number.NaN,
-    searchCalls: -5,
-    buckets: {
-      searchRequests: 0,
-      detailRequests: 0,
-      directLookups: 0,
-      keyTests: 0,
-      paginationRequests: 0,
-      uncertainRequests: 0,
-      uncertainGeneralRequests: -2,
-      uncertainSearchCalls: Number.POSITIVE_INFINITY,
+  const usage = quotaUsageToday(
+    {
+      date: '2026-12-13',
+      used: Number.NaN,
+      searchCalls: -5,
+      buckets: {
+        searchRequests: 0,
+        detailRequests: 0,
+        directLookups: 0,
+        keyTests: 0,
+        paginationRequests: 0,
+        uncertainRequests: 0,
+        uncertainGeneralRequests: -2,
+        uncertainSearchCalls: Number.POSITIVE_INFINITY,
+      },
     },
-  }, Date.parse('2026-12-13T18:00:00Z'));
+    Date.parse('2026-12-13T18:00:00Z'),
+  );
   assert.equal(usage.generalUnits, 0);
   assert.equal(usage.searchCalls, 0);
 });
@@ -134,12 +185,15 @@ void test('Opportunity Radar keeps primary search available when only the genera
   // Only the search-call budget may block the initial text search; details use the general budget.
   assert.match(radar, /\(kind\)\s*=>\s*tryReserveQuota\(kind\)/);
   assert.match(radar, /\(kind\)\s*=>\s*releaseQuotaReservation\(kind(?:,\s*1,\s*quotaDay)?\)/);
-  assert.doesNotMatch(
-    radar,
-    /if \(currentUsage\.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT\)/,
+  assert.doesNotMatch(radar, /if \(currentUsage\.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT\)/);
+  assert.match(
+    store,
+    /usage\.searchCalls \+ reservedSearchCalls \+ amount > DAILY_YOUTUBE_SEARCH_LIMIT/,
   );
-  assert.match(store, /usage\.searchCalls \+ reservedSearchCalls \+ amount > DAILY_YOUTUBE_SEARCH_LIMIT/);
-  assert.match(store, /usage\.generalUnits \+ reservedGeneralUnits \+ amount > DAILY_YOUTUBE_QUOTA_LIMIT/);
+  assert.match(
+    store,
+    /usage\.generalUnits \+ reservedGeneralUnits \+ amount > DAILY_YOUTUBE_QUOTA_LIMIT/,
+  );
 });
 
 void test('Opportunity Radar keeps the same working bilingual video card as YouTube Search', async () => {
@@ -156,7 +210,10 @@ void test('Opportunity Radar keeps the same working bilingual video card as YouT
   assert.match(search, /<VideoCard\s+video=\{item\}/);
 
   // The shared card owns the same translation action and renders both translated fields.
-  assert.match(card, /import \{ translateVideo, type TranslatedVideo \} from ['"]@\/lib\/scout\/translation['"]/);
+  assert.match(
+    card,
+    /import \{ translateVideo, type TranslatedVideo \} from ['"]@\/lib\/scout\/translation['"]/,
+  );
   assert.match(card, /const handleToggleBilingual = useCallback\(async \(\) =>/);
   assert.match(card, /const next = await translateVideo\(video(?:,\s*[^)]+)?\)/);
   assert.match(card, /title=\{bilingual \? 'EN \+ FA' : 'Bilingual'\}/);
@@ -181,7 +238,11 @@ void test('Google and YouTube feed requests retain consent-bypass headers withou
       writable: true,
       value: undefined,
     });
-    await feedText('https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012', undefined, { retries: 0 });
+    await feedText(
+      'https://www.youtube.com/feeds/videos.xml?channel_id=UC1234567890123456789012',
+      undefined,
+      { retries: 0 },
+    );
     assert.equal(receivedCookie, 'SOCS=CAI');
   } finally {
     if (descriptor) Object.defineProperty(globalThis, 'URL', descriptor);
@@ -199,7 +260,10 @@ void test('YouTube video ID extraction works without a global URL constructor', 
     });
     assert.equal(extractYouTubeVideoId('https://youtu.be/video000001'), 'video000001');
     assert.equal(isAllowedYouTubeAuthUrl('https://www.youtube.com/'), true);
-    assert.equal(isAllowedYouTubeEmbedMessageUrl('https://m.youtube.com/watch?v=video000001'), true);
+    assert.equal(
+      isAllowedYouTubeEmbedMessageUrl('https://m.youtube.com/watch?v=video000001'),
+      true,
+    );
   } finally {
     if (descriptor) Object.defineProperty(globalThis, 'URL', descriptor);
   }
@@ -216,7 +280,10 @@ void test('TubeScope channel summary does not require Array.prototype.toReversed
     });
     const dataset = makeDataset();
     const summary = computeChannelSummary(dataset.videos);
-    assert.deepEqual(summary.bottomPerformers.map((row) => row.videoId), ['video000001', 'video000002', 'video000003']);
+    assert.deepEqual(
+      summary.bottomPerformers.map((row) => row.videoId),
+      ['video000001', 'video000002', 'video000003'],
+    );
   } finally {
     if (descriptor) {
       // oxlint-disable-next-line no-extend-native
@@ -252,8 +319,15 @@ void test('TubeScope source insight modules calculate schedule, tags, title word
 void test('OpenOutlier original core preserves scoring, similarity and patterns', () => {
   assert.equal(getScoreBand(10), 'fire');
   assert.equal(computeMomentumScore(2, 100, 0, 1000), 4);
-  assert.ok(similarityScore('James Webb discovers black holes', 'James Webb finds black holes') > 0.3);
-  assert.ok(summarizePatterns([{ title: 'James Webb discovers black holes' }, { title: 'James Webb finds black holes' }]).includes('james'));
+  assert.ok(
+    similarityScore('James Webb discovers black holes', 'James Webb finds black holes') > 0.3,
+  );
+  assert.ok(
+    summarizePatterns([
+      { title: 'James Webb discovers black holes' },
+      { title: 'James Webb finds black holes' },
+    ]).includes('james'),
+  );
 });
 
 void test('Channel Analyzer composes TubeScope reporting with subscriber-aware OpenOutlier ranking', () => {
@@ -278,7 +352,6 @@ void test('Channel resolution supports channel IDs and @handles', async () => {
   assert.equal(resolved, channelId);
 });
 
-
 void test('Channel collection fetches channel, upload playlist and video details before building a report', async () => {
   const channelId = 'UC1234567890123456789012';
   const now = new Date();
@@ -292,17 +365,19 @@ void test('Channel collection fetches channel, upload playlist and video details
     const resource = parsed.pathname.split('/').pop();
     if (resource === 'channels') {
       return {
-        items: [{
-          id: channelId,
-          snippet: {
-            title: 'NASA Space Research',
-            description: 'Public channel data',
-            publishedAt: '2000-01-01T00:00:00Z',
-            thumbnails: { default: { url: 'https://example.com/channel.jpg' } },
+        items: [
+          {
+            id: channelId,
+            snippet: {
+              title: 'NASA Space Research',
+              description: 'Public channel data',
+              publishedAt: '2000-01-01T00:00:00Z',
+              thumbnails: { default: { url: 'https://example.com/channel.jpg' } },
+            },
+            statistics: { subscriberCount: '1000000', viewCount: '500000000', videoCount: '2' },
+            contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
           },
-          statistics: { subscriberCount: '1000000', viewCount: '500000000', videoCount: '2' },
-          contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
-        }],
+        ],
       };
     }
     if (resource === 'playlistItems') {
@@ -318,13 +393,23 @@ void test('Channel collection fetches channel, upload playlist and video details
         items: [
           {
             id: 'video000001',
-            snippet: { title: 'James Webb finds a new galaxy', publishedAt: recentA, tags: ['NASA', 'Webb'], thumbnails: { medium: { url: 'https://example.com/a.jpg' } } },
+            snippet: {
+              title: 'James Webb finds a new galaxy',
+              publishedAt: recentA,
+              tags: ['NASA', 'Webb'],
+              thumbnails: { medium: { url: 'https://example.com/a.jpg' } },
+            },
             statistics: { viewCount: '150000', likeCount: '7000', commentCount: '300' },
             contentDetails: { duration: 'PT8M30S', definition: 'hd', caption: 'true' },
           },
           {
             id: 'video000002',
-            snippet: { title: 'What did the telescope discover?', publishedAt: recentB, tags: ['NASA'], thumbnails: { medium: { url: 'https://example.com/b.jpg' } } },
+            snippet: {
+              title: 'What did the telescope discover?',
+              publishedAt: recentB,
+              tags: ['NASA'],
+              thumbnails: { medium: { url: 'https://example.com/b.jpg' } },
+            },
             statistics: { viewCount: '60000' },
             contentDetails: { duration: 'PT2M00S', definition: 'hd', caption: 'false' },
           },
@@ -333,11 +418,8 @@ void test('Channel collection fetches channel, upload playlist and video details
     }
     throw new Error('Unexpected mocked YouTube endpoint: ' + resource);
   };
-  const result = await loadChannelAnalysis(
-    channelId,
-    'test-api-key',
-    fetchJson,
-    (fetched, total) => progress.push({ fetched, total }),
+  const result = await loadChannelAnalysis(channelId, 'test-api-key', fetchJson, (fetched, total) =>
+    progress.push({ fetched, total }),
   );
   assert.equal(result.dataset.channel.title, 'NASA Space Research');
   assert.equal(result.dataset.videos.length, 2);
@@ -361,7 +443,6 @@ void test('Channel collection reports empty or malformed public channel response
     /public channel details|No public uploads/,
   );
 });
-
 
 void test('Channel reporting excludes unavailable view counts from winning title words and marks undefined ratios unavailable', () => {
   const dataset = makeDataset();
@@ -393,7 +474,11 @@ void test('Channel reporting excludes unavailable view counts from winning title
     outlierScore: 0,
   }));
   const zeroViewSummary = computeChannelSummary(zeroViewRows);
-  const zeroViewAnalysis = buildChannelAnalysis({ ...dataset, videos: zeroViewRows, summary: zeroViewSummary });
+  const zeroViewAnalysis = buildChannelAnalysis({
+    ...dataset,
+    videos: zeroViewRows,
+    summary: zeroViewSummary,
+  });
   assert.deepEqual(zeroViewAnalysis.winningTitleWords, []);
 
   const missingDurationAnalysis = buildChannelAnalysis({
@@ -406,17 +491,23 @@ void test('Channel reporting excludes unavailable view counts from winning title
 
 void test('TubeScope channel metadata distinguishes hidden subscriber counts from an actual zero', async () => {
   const channelId = 'UC1234567890123456789012';
-  const channel = await fetchChannelMeta(async (url: string) => {
-    assert.ok(url.includes(encodeURIComponent(channelId)));
-    return {
-      items: [{
-        id: channelId,
-        snippet: { title: 'Hidden Subscriber Channel' },
-        statistics: { videoCount: '12', viewCount: '3456' },
-        contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
-      }],
-    };
-  }, 'test-api-key', channelId);
+  const channel = await fetchChannelMeta(
+    async (url: string) => {
+      assert.ok(url.includes(encodeURIComponent(channelId)));
+      return {
+        items: [
+          {
+            id: channelId,
+            snippet: { title: 'Hidden Subscriber Channel' },
+            statistics: { videoCount: '12', viewCount: '3456' },
+            contentDetails: { relatedPlaylists: { uploads: 'UU123' } },
+          },
+        ],
+      };
+    },
+    'test-api-key',
+    channelId,
+  );
 
   assert.equal(channel.subscriberCount, 0);
   assert.equal(channel.subscriberCountAvailable, false);
@@ -456,7 +547,8 @@ void test('Channel API adapter uses the platform URL polyfill instead of requiri
 void test('Channel API adapter moves API keys out of request URLs and into the Google API header', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
-    const rawUrl = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    const rawUrl =
+      typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     const url = new URL(rawUrl);
     assert.equal(url.searchParams.has('key'), false);
     assert.equal(new Headers(init?.headers).get('X-Goog-Api-Key'), 'test-secret-key');
@@ -484,9 +576,13 @@ void test('Channel API adapter checks stale-key preconditions before making a re
     return new Response(JSON.stringify({ items: [] }), { status: 200 });
   };
   try {
-    const fetchJson = createChannelFetchJson(() => undefined, 15_000, () => {
-      throw new Error('The YouTube API key changed during this scan.');
-    });
+    const fetchJson = createChannelFetchJson(
+      () => undefined,
+      15_000,
+      () => {
+        throw new Error('The YouTube API key changed during this scan.');
+      },
+    );
     await assert.rejects(
       fetchJson('https://www.googleapis.com/youtube/v3/channels?key=stale-key'),
       /API key changed/,
@@ -499,8 +595,15 @@ void test('Channel API adapter checks stale-key preconditions before making a re
 
 void test('Channel API adapter times out and records uncertain quota when no response arrives', async () => {
   const originalFetch = globalThis.fetch;
-  const charges: Array<{ units: number; buckets: { detailRequests?: number; uncertainRequests?: number; uncertainGeneralRequests?: number } }> = [];
-  globalThis.fetch = ((_: RequestInfo | URL, init?: RequestInit) =>
+  const charges: Array<{
+    units: number;
+    buckets: {
+      detailRequests?: number;
+      uncertainRequests?: number;
+      uncertainGeneralRequests?: number;
+    };
+  }> = [];
+  globalThis.fetch = (_: RequestInfo | URL, init?: RequestInit) =>
     new Promise<Response>((_resolve, reject) => {
       const signal = init?.signal;
       const abort = () => {
@@ -510,18 +613,23 @@ void test('Channel API adapter times out and records uncertain quota when no res
       };
       if (signal?.aborted) abort();
       else signal?.addEventListener('abort', abort, { once: true });
-    }));
+    });
 
   try {
-    const fetchJson = createChannelFetchJson((units, buckets) => charges.push({ units, buckets }), 10);
+    const fetchJson = createChannelFetchJson(
+      (units, buckets) => charges.push({ units, buckets }),
+      10,
+    );
     await assert.rejects(
       fetchJson('https://example.test/youtube/v3/channels', undefined),
       TimeoutError,
     );
-    assert.deepEqual(charges, [{
-      units: 0,
-      buckets: { uncertainRequests: 1, uncertainGeneralRequests: 1 },
-    }]);
+    assert.deepEqual(charges, [
+      {
+        units: 0,
+        buckets: { uncertainRequests: 1, uncertainGeneralRequests: 1 },
+      },
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -539,15 +647,22 @@ void test('Channel resolution rejects URL substrings hosted by non-YouTube domai
       /Enter a channel ID|could not resolve|valid YouTube/i,
     );
   }
-  const resolved = await resolveChannelId('https://m.youtube.com/@NASA/videos', 'test-key', async (url: string) => {
-    assert.ok(url.includes('forHandle=NASA'));
-    return { items: [{ id: channelId }] };
-  });
+  const resolved = await resolveChannelId(
+    'https://m.youtube.com/@NASA/videos',
+    'test-key',
+    async (url: string) => {
+      assert.ok(url.includes('forHandle=NASA'));
+      return { items: [{ id: channelId }] };
+    },
+  );
   assert.equal(resolved, channelId);
 });
 
 void test('live feed-health validation is a required CI gate, not an advisory job', async () => {
-  const workflow = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
+  const workflow = await readFile(
+    new URL('../.github/workflows/checks.yml', import.meta.url),
+    'utf8',
+  );
   const lines = workflow.split(/\r?\n/);
   const jobStart = lines.findIndex((line) => /^  feed-health:\s*$/.test(line));
   assert.ok(jobStart >= 0, 'feed-health job should exist');
@@ -584,7 +699,9 @@ void test('Expo Metro resolves the WebSocketServer export required by Expo SDK 5
     wsModule === null ||
     !('WebSocketServer' in wsModule)
   ) {
-    assert.fail('Expo CLI Metro requires ws v8 WebSocketServer; a global ws v7 override breaks release bundling');
+    assert.fail(
+      'Expo CLI Metro requires ws v8 WebSocketServer; a global ws v7 override breaks release bundling',
+    );
   }
   assert.equal(
     typeof Reflect.get(wsModule, 'WebSocketServer'),
@@ -595,19 +712,21 @@ void test('Expo Metro resolves the WebSocketServer export required by Expo SDK 5
 
 void test('Channel Analyzer passes fetched YouTube descriptions to the shared bilingual VideoCard', async () => {
   const response = {
-    items: [{
-      id: 'video000001',
-      snippet: {
-        title: 'James Webb discovers a black hole',
-        description: 'NASA explains the new observations and the scientific context.',
-        publishedAt: '2026-12-01T05:00:00Z',
-        tags: ['NASA'],
-        categoryId: '28',
-        thumbnails: { high: { url: 'https://i.ytimg.com/vi/video000001/hqdefault.jpg' } },
+    items: [
+      {
+        id: 'video000001',
+        snippet: {
+          title: 'James Webb discovers a black hole',
+          description: 'NASA explains the new observations and the scientific context.',
+          publishedAt: '2026-12-01T05:00:00Z',
+          tags: ['NASA'],
+          categoryId: '28',
+          thumbnails: { high: { url: 'https://i.ytimg.com/vi/video000001/hqdefault.jpg' } },
+        },
+        statistics: { viewCount: '1000', likeCount: '50', commentCount: '4' },
+        contentDetails: { duration: 'PT7M', definition: 'hd', caption: 'true' },
       },
-      statistics: { viewCount: '1000', likeCount: '50', commentCount: '4' },
-      contentDetails: { duration: 'PT7M', definition: 'hd', caption: 'true' },
-    }],
+    ],
   };
   const rows = await fetchVideosByIds(async () => response, 'test-key', ['video000001']);
   const fetchedDescription = rows[0]?.description;
@@ -618,14 +737,16 @@ void test('Channel Analyzer passes fetched YouTube descriptions to the shared bi
   );
 
   const analyzer = await readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8');
-  const videoCard = await readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8');
+  const videoCard = await readFile(
+    new URL('../components/scout/VideoCard.tsx', import.meta.url),
+    'utf8',
+  );
   assert.match(analyzer, /import \{ VideoCard \} from ['"]@\/components\/scout\/VideoCard['"]/);
   assert.match(analyzer, /description:\s*row\.description/);
   assert.match(analyzer, /<VideoCard[\s\S]*?video=\{video\}/);
   assert.match(videoCard, /title=\{bilingual \? ['"]EN \+ FA['"] : ['"]Bilingual['"]\}/);
   assert.match(videoCard, /translateVideo\(video(?:,\s*[^)]+)?\)/);
 });
-
 
 void test('Chaquopy requirements and Python sources resolve from the Android module project directory', async () => {
   const buildFile = new URL('../modules/scout-python/android/build.gradle', import.meta.url);
@@ -642,21 +763,26 @@ void test('Chaquopy requirements and Python sources resolve from the Android mod
 });
 
 void test('Python YouTube Scout is embedded for Android through Chaquopy and exposed by the native bridge', async () => {
-  const [config, plugin, moduleConfig, moduleGradle, bridge, screen, radar, workflow] = await Promise.all([
-    readFile(new URL('../app.config.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../plugins/with-scout-python.js', import.meta.url), 'utf8'),
-    readFile(new URL('../modules/scout-python/expo-module.config.json', import.meta.url), 'utf8'),
-    readFile(new URL('../modules/scout-python/android/build.gradle', import.meta.url), 'utf8'),
-    readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
-    readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8'),
-  ]);
+  const [config, plugin, moduleConfig, moduleGradle, bridge, screen, radar, workflow] =
+    await Promise.all([
+      readFile(new URL('../app.config.ts', import.meta.url), 'utf8'),
+      readFile(new URL('../plugins/with-scout-python.js', import.meta.url), 'utf8'),
+      readFile(new URL('../modules/scout-python/expo-module.config.json', import.meta.url), 'utf8'),
+      readFile(new URL('../modules/scout-python/android/build.gradle', import.meta.url), 'utf8'),
+      readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
+      readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8'),
+    ]);
 
   assert.match(config, /with-scout-python/);
   assert.match(plugin, /CHAQUOPY_VERSION = ['"]17\.2\.0['"]/);
   assert.match(plugin, /com\.chaquo\.python:gradle:/);
-  assert.doesNotMatch(plugin, /withAppBuildGradle/, 'Chaquopy must not also be applied to the app module');
+  assert.doesNotMatch(
+    plugin,
+    /withAppBuildGradle/,
+    'Chaquopy must not also be applied to the app module',
+  );
   assert.match(moduleConfig, /ScoutPythonModule/);
   assert.match(moduleGradle, /apply plugin: ['"]com\.chaquo\.python['"]/);
   assert.match(moduleGradle, /version = ['"]3\.11['"]/);
@@ -665,9 +791,16 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
     /android\s*\{[\s\S]*?defaultConfig\s*\{[\s\S]*?ndk\s*\{[\s\S]*?abiFilters\s+['"]arm64-v8a['"]/,
     'Chaquopy requires an explicit ARM64 ABI filter in the Android module which owns its Python runtime',
   );
-  assert.match(moduleGradle, /install\(['"]-r['"], ['"]\.\.\/\.\.\/\.\.\/tools\/youtube-scout\/requirements\.txt['"]\)/);
+  assert.match(
+    moduleGradle,
+    /install\(['"]-r['"], ['"]\.\.\/\.\.\/\.\.\/tools\/youtube-scout\/requirements\.txt['"]\)/,
+  );
   assert.match(moduleGradle, /srcDir\(['"]\.\.\/\.\.\/\.\.\/tools\/youtube-scout\/scripts['"]\)/);
-  assert.doesNotMatch(moduleGradle, /chaquopy_java/, 'The Chaquopy plugin supplies the runtime; do not add a duplicate binary dependency');
+  assert.doesNotMatch(
+    moduleGradle,
+    /chaquopy_java/,
+    'The Chaquopy plugin supplies the runtime; do not add a duplicate binary dependency',
+  );
   assert.match(bridge, /requireNativeModule/);
   assert.match(bridge, /analyzeTopic/);
   assert.match(bridge, /shareWorkbook/);
@@ -679,7 +812,10 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
 });
 
 void test('Android Release CI installs and verifies the exact API 37.0 platform and signing tools', async () => {
-  const workflow = await readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8');
+  const workflow = await readFile(
+    new URL('../.github/workflows/checks.yml', import.meta.url),
+    'utf8',
+  );
   assert.ok(workflow.includes("grep -Eq '^[[:space:]]*platforms/android-37\\.0[[:space:]]'"));
   assert.ok(workflow.includes("grep -Eq '^[[:space:]]*platforms;android-37\\.0([[:space:]]|$)'"));
   assert.ok(workflow.includes('platforms/android-37.0'));

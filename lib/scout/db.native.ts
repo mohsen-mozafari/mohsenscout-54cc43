@@ -863,7 +863,9 @@ export async function pruneCachedArticles(
         url: string;
         fetched_at: number;
         byte_size: number;
-      }>('SELECT rowid, story_id, title, paragraphs_json, url, fetched_at, byte_size FROM articles_cache ORDER BY fetched_at DESC');
+      }>(
+        'SELECT rowid, story_id, title, paragraphs_json, url, fetched_at, byte_size FROM articles_cache ORDER BY fetched_at DESC',
+      );
 
       const now = Date.now();
       let unprotectedSeen = 0;

@@ -1,5 +1,10 @@
 import type { ChannelDataset } from '../types';
-import { fetchChannelMeta, fetchAllVideoIds, fetchVideosByIds, type FetchJson } from './youtube-api';
+import {
+  fetchChannelMeta,
+  fetchAllVideoIds,
+  fetchVideosByIds,
+  type FetchJson,
+} from './youtube-api';
 import { computeVideoRows, computeChannelSummary } from './metrics';
 
 export interface CollectDeps {

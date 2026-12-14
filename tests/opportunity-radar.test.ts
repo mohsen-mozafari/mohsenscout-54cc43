@@ -2,21 +2,55 @@ import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
-import { computeMomentumScore, getScoreBand, titleFormat } from '../lib/scout/vendor/openoutlier-scoring';
+import {
+  computeMomentumScore,
+  getScoreBand,
+  titleFormat,
+} from '../lib/scout/vendor/openoutlier-scoring';
 import type { Video } from '../lib/scout/youtube';
 
-function makeVideo(id: string, title: string, views: string, date: string, likes = '400', comments = '150'): Video {
+function makeVideo(
+  id: string,
+  title: string,
+  views: string,
+  date: string,
+  likes = '400',
+  comments = '150',
+): Video {
   return {
-    id, title, description: '', channel: 'Test channel', date,
-    stats: [{ label: 'views', count: views }, { label: 'likes', count: likes }, { label: 'comments', count: comments }],
+    id,
+    title,
+    description: '',
+    channel: 'Test channel',
+    date,
+    stats: [
+      { label: 'views', count: views },
+      { label: 'likes', count: likes },
+      { label: 'comments', count: comments },
+    ],
   };
 }
 void test('Opportunity Radar ranks topic results using a deterministic median and momentum signal', () => {
   const now = Date.parse('2026-12-13T00:00:00.000Z');
   const videos = [
-    makeVideo('video000001', '10 discoveries from the Webb telescope', '100000', new Date(now - 2 * 86400000).toISOString()),
-    makeVideo('video000002', 'How NASA found a new planet', '60000', new Date(now - 86400000).toISOString()),
-    makeVideo('video000003', 'A quiet look at Mars', '20000', new Date(now - 2 * 86400000).toISOString()),
+    makeVideo(
+      'video000001',
+      '10 discoveries from the Webb telescope',
+      '100000',
+      new Date(now - 2 * 86400000).toISOString(),
+    ),
+    makeVideo(
+      'video000002',
+      'How NASA found a new planet',
+      '60000',
+      new Date(now - 86400000).toISOString(),
+    ),
+    makeVideo(
+      'video000003',
+      'A quiet look at Mars',
+      '20000',
+      new Date(now - 2 * 86400000).toISOString(),
+    ),
   ];
   const result = analyzeOpportunityVideos(videos, now);
   assert.equal(result.analyzedVideos, 3);
@@ -36,7 +70,12 @@ void test('Opportunity Radar excludes zero, missing, malformed, and future-dated
     ...makeVideo('video000005', 'Malformed views', '12', new Date(now - 86400000).toISOString()),
     stats: [{ label: 'views', count: 'not-a-number' }],
   };
-  const future = makeVideo('video000006', 'Future video', '1000', new Date(now + 86400000).toISOString());
+  const future = makeVideo(
+    'video000006',
+    'Future video',
+    '1000',
+    new Date(now + 86400000).toISOString(),
+  );
   const result = analyzeOpportunityVideos([zero, malformed, future], now);
   assert.equal(result.medianViews, 0);
   assert.equal(result.scoredVideos, 0);
@@ -62,14 +101,25 @@ void test('Opportunity Radar is the centre tab and reuses the established video 
     readFile(new URL('../components/scout/LiquidGlassTabBar.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
   ]);
-  assert.ok(layoutText.indexOf("name: 'opportunity-radar'") > layoutText.indexOf("name: 'youtube-news'"));
-  assert.ok(layoutText.indexOf("name: 'opportunity-radar'") < layoutText.indexOf("name: 'youtube-search'"));
+  assert.ok(
+    layoutText.indexOf("name: 'opportunity-radar'") > layoutText.indexOf("name: 'youtube-news'"),
+  );
+  assert.ok(
+    layoutText.indexOf("name: 'opportunity-radar'") < layoutText.indexOf("name: 'youtube-search'"),
+  );
   assert.ok(tabBarText.includes("name === 'opportunity-radar'"));
-  assert.ok(screenText.includes('VideoCard') && screenText.includes('VideoPlayerModal') && screenText.includes('searchVideos'));
+  assert.ok(
+    screenText.includes('VideoCard') &&
+      screenText.includes('VideoPlayerModal') &&
+      screenText.includes('searchVideos'),
+  );
 });
 
 void test('Opportunity Radar locks search-defining controls while a scan is in flight', async () => {
-  const screenText = await readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8');
+  const screenText = await readFile(
+    new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url),
+    'utf8',
+  );
 
   const inputStart = screenText.indexOf('aria-label="Opportunity topic"');
   const inputEnd = screenText.indexOf('style={styles.queryInput}', inputStart);
@@ -90,10 +140,10 @@ void test('Opportunity Radar, Channel Analyzer, and Python Scout filter count an
 
   // Radar filter count excludes sortMode, searchOrder, and sampleCount
   assert.ok(
-    radarText.includes("const activeFilterCount = scanFilterCount + resultFilterCount;") &&
+    radarText.includes('const activeFilterCount = scanFilterCount + resultFilterCount;') &&
       !radarText.includes("sortMode !== 'momentum' ? 1 : 0") &&
-      !radarText.includes("sampleCount !== DEFAULT_RADAR_COUNT ? 1 : 0") &&
-      !radarText.includes("searchOrder !== DEFAULT_RADAR_ORDER ? 1 : 0"),
+      !radarText.includes('sampleCount !== DEFAULT_RADAR_COUNT ? 1 : 0') &&
+      !radarText.includes('searchOrder !== DEFAULT_RADAR_ORDER ? 1 : 0'),
     'Radar activeFilterCount must count only filtering criteria, excluding sortMode and sampleCount',
   );
 
@@ -125,8 +175,8 @@ void test('Opportunity Radar, Channel Analyzer, and Python Scout filter count an
   // Python Scout activeFilterCount counts only filtering criteria (since and length), excluding sort and maxResults
   assert.ok(
     pythonText.includes('const activeFilterCount =') &&
-      !pythonText.includes("(sort !== DEFAULT_SORT ? 1 : 0)") &&
-      !pythonText.includes("(maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0)"),
+      !pythonText.includes('(sort !== DEFAULT_SORT ? 1 : 0)') &&
+      !pythonText.includes('(maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0)'),
     'Python Scout activeFilterCount must exclude sort and maxResults',
   );
 });

@@ -459,10 +459,7 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     if (!isNode(entry)) return [];
     const primaryUrl = httpUrl(
       decodeHTML(
-        str(entry.url) ||
-          str(entry.external_url) ||
-          str(entry.link) ||
-          str(entry.canonical_url),
+        str(entry.url) || str(entry.external_url) || str(entry.link) || str(entry.canonical_url),
       ),
       source.site,
       true,
@@ -738,10 +735,7 @@ function extractEntryUrl(item: Node, base: string): string | undefined {
 
   // Only treat RSS guid / Atom id as a link when it is an absolute public HTTP(S) URL
   // (never resolve opaque identifiers against the publisher base URL).
-  const identifierCandidates = [
-    guidIsPermaLink ? str(guidRaw) : '',
-    str(pick(item, 'id')),
-  ];
+  const identifierCandidates = [guidIsPermaLink ? str(guidRaw) : '', str(pick(item, 'id'))];
   for (const raw of identifierCandidates) {
     if (!raw) continue;
     const cleaned = httpUrl(decodeHTML(raw), undefined, true);

@@ -149,13 +149,21 @@ function NewsCardInner({
     setBusy(true);
     try {
       const output = await translateStory(story, controller.signal);
-      if (!mountedRef.current || activeKeyRef.current !== requestedKey || controller.signal.aborted) {
+      if (
+        !mountedRef.current ||
+        activeKeyRef.current !== requestedKey ||
+        controller.signal.aborted
+      ) {
         return;
       }
       setTranslated(output);
       setLangView('both');
     } catch (e) {
-      if (!mountedRef.current || activeKeyRef.current !== requestedKey || controller.signal.aborted) {
+      if (
+        !mountedRef.current ||
+        activeKeyRef.current !== requestedKey ||
+        controller.signal.aborted
+      ) {
         return;
       }
       setError(e instanceof Error ? e.message : 'Could not translate this story.');
@@ -358,6 +366,7 @@ function NewsCardInner({
             kind="story"
             itemId={story.id}
             itemTitle={story.title}
+            story={story}
             onClose={() => setProjectOpen(false)}
           />
         )}
@@ -608,7 +617,9 @@ function NewsCardInner({
 
           {!!error && (
             <ErrorBanner
-              actionLabel={translationAvailable && /pack/i.test(error) ? 'Go to Library' : undefined}
+              actionLabel={
+                translationAvailable && /pack/i.test(error) ? 'Go to Library' : undefined
+              }
               onAction={
                 translationAvailable && /pack/i.test(error)
                   ? () => router.push('/library')
@@ -635,6 +646,7 @@ function NewsCardInner({
           kind="story"
           itemId={story.id}
           itemTitle={story.title}
+          story={story}
           onClose={() => setProjectOpen(false)}
         />
       )}

@@ -1,6 +1,7 @@
 # Upstream engines and licenses
 
 ## TubeScope
+
 - Source: https://github.com/konnen916/tubescope
 - Pinned source commit: c71295f88e4c599d5f85d5a3aff3461bc212fb10
 - Vendored original modules: types, YouTube API channel/video collection, metrics, channel summary, report metrics, and report insights.
@@ -11,6 +12,7 @@
 - License: ../LICENSE.tubescope
 
 ## OpenOutlier
+
 - Source: https://github.com/theograe/open-outlier
 - Pinned source commit: 84e4e1fdfe5a9b15009a958cb99d8bfecfc696ce
 - Vendored original core modules: types, scoring, title tokenization/patterns, title similarity and exports.
@@ -18,6 +20,7 @@
 - License: ../LICENSE.open-outlier
 
 ## youtube-scout
+
 - Source: https://github.com/AgriciDaniel/youtube-scout
 - Pinned source commit: 8edb2b66cb2da969d54ece257d0a81047f5f8c8e
 - Original Python research engine copied to tools/youtube-scout/scripts/scout.py, with its requirements file and MIT license.

@@ -824,13 +824,20 @@ export default function YouTubeSearchScreen() {
           }
           ListFooterComponent={
             nextPage ? (
-              <View style={[styles.footerWrap, loadingMore && styles.footerRow]}>
-                <Action
-                  title={loadingMore ? 'Loading...' : 'Load more videos'}
-                  busy={loadingMore}
-                  onPress={handleLoadMore}
-                />
-                {loadingMore && <Action title="Cancel" onPress={handleCancelSearch} />}
+              <View style={styles.footerWrap}>
+                {!!error && items.length > 0 && !loadingMore && (
+                  <ErrorBanner actionLabel="Retry" onAction={handleLoadMore}>
+                    {error}
+                  </ErrorBanner>
+                )}
+                <View style={styles.footerRow}>
+                  <Action
+                    title={loadingMore ? 'Loading...' : 'Load more videos'}
+                    busy={loadingMore}
+                    onPress={handleLoadMore}
+                  />
+                  {loadingMore && <Action title="Cancel" onPress={handleCancelSearch} />}
+                </View>
               </View>
             ) : undefined
           }
@@ -1179,13 +1186,15 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   footerWrap: {
-    alignItems: 'center',
+    width: '100%',
+    gap: 10,
     paddingTop: 16,
     paddingBottom: 6,
   },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
+    alignItems: 'center',
     gap: 10,
   },
 });

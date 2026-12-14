@@ -25,7 +25,9 @@ function isoDurationToSeconds(iso: string): number {
   const m = iso.match(/P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
   if (!m) return 0;
   const [, d, h, min, s] = m;
-  return (Number(d) || 0) * 86400 + (Number(h) || 0) * 3600 + (Number(min) || 0) * 60 + (Number(s) || 0);
+  return (
+    (Number(d) || 0) * 86400 + (Number(h) || 0) * 3600 + (Number(min) || 0) * 60 + (Number(s) || 0)
+  );
 }
 
 export async function fetchChannelMeta(
@@ -68,9 +70,7 @@ export async function fetchAllVideoIds(
   limit = 200,
   signal?: AbortSignal,
 ): Promise<string[]> {
-  const safeLimit = Number.isFinite(limit)
-    ? Math.max(1, Math.min(200, Math.floor(limit)))
-    : 200;
+  const safeLimit = Number.isFinite(limit) ? Math.max(1, Math.min(200, Math.floor(limit))) : 200;
   const ids: string[] = [];
   const seen = new Set<string>();
   const seenTokens = new Set<string>();
@@ -94,7 +94,8 @@ export async function fetchAllVideoIds(
         ids.push(id);
       }
     }
-    const nextToken = ids.length >= safeLimit || items.length === 0 ? '' : (data.nextPageToken ?? '');
+    const nextToken =
+      ids.length >= safeLimit || items.length === 0 ? '' : (data.nextPageToken ?? '');
     pageToken = nextToken && !seenTokens.has(nextToken) ? nextToken : '';
     onPage?.(ids.length);
   } while (pageToken);
@@ -115,7 +116,12 @@ export async function fetchVideosByIds(
     const url = `${BASE}/videos?part=snippet,statistics,contentDetails&id=${batch.map(encodeURIComponent).join(',')}&key=${encodeURIComponent(apiKey)}`;
     const data = await fj(url, signal);
     for (const item of data.items ?? []) {
-      if (!item?.id || typeof item.snippet?.title !== 'string' || typeof item.snippet?.publishedAt !== 'string') continue;
+      if (
+        !item?.id ||
+        typeof item.snippet?.title !== 'string' ||
+        typeof item.snippet?.publishedAt !== 'string'
+      )
+        continue;
       const views = readPublicCount(item.statistics?.viewCount);
       const likes = readPublicCount(item.statistics?.likeCount);
       const comments = readPublicCount(item.statistics?.commentCount);
