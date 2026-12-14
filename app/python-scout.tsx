@@ -652,29 +652,31 @@ export default function PythonScoutScreen() {
           )}
         </View>
 
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Toggle Python Scout filters"
-          accessibilityState={{ expanded: showFilters }}
-          onPress={() => {
-            setShowFilters((prev) => !prev);
-          }}
-          style={[
-            styles.filterBtn,
-            (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
-          ]}
-        >
-          <SlidersHorizontal
-            size={16}
-            color={showFilters || activeFilterCount > 0 ? ink.live : ink.secondary}
-            strokeWidth={1.9}
-          />
+        <View style={styles.filterBtnWrap}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Toggle Python Scout filters"
+            accessibilityState={{ expanded: showFilters }}
+            onPress={() => {
+              setShowFilters((prev) => !prev);
+            }}
+            style={[
+              styles.filterBtn,
+              (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
+            ]}
+          >
+            <SlidersHorizontal
+              size={16}
+              color={showFilters || activeFilterCount > 0 ? ink.live : ink.secondary}
+              strokeWidth={1.9}
+            />
+          </PressableFeedback>
           {activeFilterCount > 0 && (
-            <View style={styles.filterBadge}>
+            <View pointerEvents="none" style={styles.filterBadge}>
               <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
             </View>
           )}
-        </PressableFeedback>
+        </View>
 
         {loading ? (
           <PressableFeedback
@@ -1035,6 +1037,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    overflow: 'visible',
   },
   searchBox: {
     flex: 1,
@@ -1059,6 +1062,10 @@ const styles = StyleSheet.create({
   clearBtn: {
     padding: 6,
   },
+  filterBtnWrap: {
+    position: 'relative',
+    overflow: 'visible',
+  },
   filterBtn: {
     width: 46,
     height: 46,
@@ -1068,8 +1075,6 @@ const styles = StyleSheet.create({
     borderColor: ink.line,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-    overflow: 'visible',
   },
   filterBtnActive: {
     backgroundColor: ink.liveSoft,
@@ -1077,20 +1082,26 @@ const styles = StyleSheet.create({
   },
   filterBadge: {
     position: 'absolute',
-    top: -4,
-    right: -4,
-    minWidth: 17,
-    height: 17,
+    top: -5,
+    right: -5,
+    minWidth: 18,
+    height: 18,
     borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: ink.bg,
     paddingHorizontal: 4,
     backgroundColor: ink.live,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 2,
   },
   filterBadgeText: {
     color: ink.black,
     fontSize: 10,
+    lineHeight: 12,
     fontWeight: '800',
+    textAlign: 'center',
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
   filterSummaryText: {

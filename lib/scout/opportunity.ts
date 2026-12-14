@@ -169,7 +169,16 @@ function buildSimilarPairs(candidates: OpportunityCandidate[]): OpportunitySimil
 }
 
 export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): OpportunityAnalysis {
-  const rows = videos.map((video) => {
+  const seenIds = new Set<string>();
+  const uniqueVideos: Video[] = [];
+  for (const video of videos) {
+    if (video.id) {
+      if (seenIds.has(video.id)) continue;
+      seenIds.add(video.id);
+    }
+    uniqueVideos.push(video);
+  }
+  const rows = uniqueVideos.map((video) => {
     const publishedAt = Date.parse(video.date ?? '');
     const isFutureDated = Number.isFinite(publishedAt) && publishedAt > now + 60_000;
     const views = isFutureDated ? null : readCount(video, 'views');
@@ -279,7 +288,7 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     topPatterns: summarizePatterns(candidates.map((c) => ({ title: c.video.title }))),
     topChannels: buildTopChannels(candidates),
     similarPairs: buildSimilarPairs(candidates),
-    analyzedVideos: videos.length,
+    analyzedVideos: uniqueVideos.length,
     scoredVideos: candidates.filter((candidate) => candidate.momentumScore !== null).length,
   };
 }

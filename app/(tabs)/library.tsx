@@ -674,7 +674,9 @@ export default function Library() {
                 title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy brief'}
                 onPress={() => {
                   setSavedActionError('');
-                  void Clipboard.setStringAsync(formatVideoBrief(item.video))
+                  void Clipboard.setStringAsync(
+                    formatVideoBrief(item.video, timestampNotes[item.video.id]),
+                  )
                     .then(() => {
                       if (!mountedRef.current) return;
                       setCopiedVideoId(item.video.id);
@@ -713,7 +715,7 @@ export default function Library() {
           </View>
         </View>
       ),
-    [copiedVideoId, toggleSavedVideo],
+    [copiedVideoId, timestampNotes, toggleSavedVideo],
   );
 
   return (

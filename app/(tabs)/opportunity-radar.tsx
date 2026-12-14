@@ -642,26 +642,28 @@ export default function OpportunityRadarScreen() {
           )}
         </View>
 
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Toggle radar filters and sort"
-          accessibilityState={{ expanded: showControls }}
-          onPress={() => {
-            setShowControls((prev) => !prev);
-          }}
-          style={[styles.iconBtn, (showControls || activeFilterCount > 0) && styles.iconBtnActive]}
-        >
-          <SlidersHorizontal
-            size={16}
-            color={showControls || activeFilterCount > 0 ? ink.accent : ink.secondary}
-            strokeWidth={1.9}
-          />
+        <View style={styles.filterBtnWrap}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Toggle radar filters and sort"
+            accessibilityState={{ expanded: showControls }}
+            onPress={() => {
+              setShowControls((prev) => !prev);
+            }}
+            style={[styles.iconBtn, (showControls || activeFilterCount > 0) && styles.iconBtnActive]}
+          >
+            <SlidersHorizontal
+              size={16}
+              color={showControls || activeFilterCount > 0 ? ink.accent : ink.secondary}
+              strokeWidth={1.9}
+            />
+          </PressableFeedback>
           {activeFilterCount > 0 && (
-            <View style={styles.filterBadge}>
+            <View pointerEvents="none" style={styles.filterBadge}>
               <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
             </View>
           )}
-        </PressableFeedback>
+        </View>
 
         {loading ? (
           <PressableFeedback
@@ -1048,7 +1050,9 @@ export default function OpportunityRadarScreen() {
           ListFooterComponent={
             filteredCandidates.length > 0 ? (
               <Text style={styles.footerNote}>
-                Missing or hidden metrics are never estimated. Save videos to your Library.
+                Scores compare videos against this topic sample median — not a forecast or channel
+                baseline. Missing or hidden metrics are never estimated. Save videos to your
+                Library.
               </Text>
             ) : undefined
           }
@@ -1082,7 +1086,7 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: 'transparent' },
   safeArea: { flex: 1 },
   listContent: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112 },
-  header: { gap: 11, marginBottom: 12 },
+  header: { gap: 11, marginBottom: 12, overflow: 'visible' },
 
   topBar: {
     flexDirection: 'row',
@@ -1107,6 +1111,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    overflow: 'visible',
   },
   searchBox: {
     flex: 1,
@@ -1132,6 +1137,10 @@ const styles = StyleSheet.create({
   clearBtn: {
     padding: 4,
   },
+  filterBtnWrap: {
+    position: 'relative',
+    overflow: 'visible',
+  },
   iconBtn: {
     width: 44,
     height: 44,
@@ -1141,8 +1150,6 @@ const styles = StyleSheet.create({
     backgroundColor: ink.glass,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-    overflow: 'visible',
   },
   iconBtnActive: {
     borderColor: ink.accentBorder,
@@ -1150,20 +1157,26 @@ const styles = StyleSheet.create({
   },
   filterBadge: {
     position: 'absolute',
-    top: -4,
-    right: -4,
-    minWidth: 17,
-    height: 17,
+    top: -5,
+    right: -5,
+    minWidth: 18,
+    height: 18,
     borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: ink.bg,
     paddingHorizontal: 4,
     backgroundColor: ink.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 2,
   },
   filterBadgeText: {
     color: ink.black,
     fontSize: 10,
+    lineHeight: 12,
     fontWeight: '800',
+    textAlign: 'center',
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
   scanBtn: {

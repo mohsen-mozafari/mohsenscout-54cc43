@@ -279,14 +279,25 @@ def _sleep_interruptible(seconds: float, sleeper, cancel_check=None) -> None:
         raise ScoutCancelledError()
 
 
+def _redact_secret(text: str, secret: str) -> str:
+    if not text or not secret:
+        return text
+    return text.replace(secret, "[REDACTED]")
+
+
 def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
            sleeper=None, cancel_check=None, on_response=None) -> dict:
     """GET one Data API endpoint. Retries once on 5xx, timeouts, and network errors."""
     sleeper = sleeper or time.sleep
     query = dict(params)
-    query["key"] = api_key
     url = f"{BASE_URL}/{endpoint}?{urllib.parse.urlencode(query)}"
-    req = urllib.request.Request(url, headers={"Accept": "application/json"})
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "X-Goog-Api-Key": api_key,
+        },
+    )
     attempt = 0
     while True:
         if cancel_check and cancel_check():
@@ -330,7 +341,10 @@ def yt_get(endpoint: str, params: dict, api_key: str, retries: int = 1,
             if attempt <= retries:
                 _sleep_interruptible(2.0, sleeper, cancel_check)
                 continue
-            reason = getattr(exc, "reason", None) or str(exc) or "network error"
+            reason = _redact_secret(
+                getattr(exc, "reason", None) or str(exc) or "network error",
+                api_key,
+            )
             raise ScoutError(f"Could not reach YouTube: {reason}", EXIT_API) from None
         except (json.JSONDecodeError, UnicodeDecodeError):
             if cancel_check and cancel_check():
@@ -1905,10 +1919,11 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "errorCode": "API",
         }, ensure_ascii=False)
 
+    clean_key = api_key.strip()
     cancel_kwargs = {"cancel_check": is_cancelled} if cancel_flag is not None else {}
 
     try:
-        ids = search_ids(safe_topic, max_results, since, length, api_key.strip(), quota, **cancel_kwargs)
+        ids = search_ids(safe_topic, max_results, since, length, clean_key, quota, **cancel_kwargs)
         if is_cancelled():
             return cancelled_response()
         if not ids:
@@ -1920,7 +1935,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             }, ensure_ascii=False)
 
         relevance = {video_id: index for index, video_id in enumerate(ids, start=1)}
-        videos = fetch_videos(ids, api_key.strip(), quota, **cancel_kwargs)
+        videos = fetch_videos(ids, clean_key, quota, **cancel_kwargs)
         if is_cancelled():
             return cancelled_response()
         channel_ids = sorted({
@@ -1931,7 +1946,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
         channels: dict[str, dict] = {}
         if channel_ids:
             try:
-                channels = fetch_channels(channel_ids, api_key.strip(), quota, **cancel_kwargs)
+                channels = fetch_channels(channel_ids, clean_key, quota, **cancel_kwargs)
             except ScoutCancelledError:
                 return cancelled_response()
             except ScoutError as exc:
@@ -1942,7 +1957,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             return cancelled_response()
 
         try:
-            categories = fetch_categories(api_key.strip(), quota, **cancel_kwargs)
+            categories = fetch_categories(clean_key, quota, **cancel_kwargs)
         except ScoutCancelledError:
             return cancelled_response()
         except ScoutError as exc:
@@ -1990,7 +2005,7 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "rows": [strip_meta(row) for row in rows],
             "workbookFileName": filename,
             "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
-            "warnings": warnings,
+            "warnings": [_redact_secret(w, clean_key) for w in warnings],
             "error": None,
         }, ensure_ascii=False)
     except ScoutCancelledError:
@@ -2008,8 +2023,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "rows": [],
             "workbookFileName": None,
             "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
-            "warnings": warnings,
-            "error": str(exc),
+            "warnings": [_redact_secret(w, clean_key) for w in warnings],
+            "error": _redact_secret(str(exc), clean_key),
             "errorCode": error_code,
         }, ensure_ascii=False)
     except Exception as exc:
@@ -2019,8 +2034,8 @@ def run_for_android(topic: str, api_key: str, max_results: int, since: str,
             "rows": [],
             "workbookFileName": None,
             "quota": {"searchCalls": quota.searches, "generalUnits": quota.units},
-            "warnings": warnings,
-            "error": str(exc) or exc.__class__.__name__,
+            "warnings": [_redact_secret(w, clean_key) for w in warnings],
+            "error": _redact_secret(str(exc) or exc.__class__.__name__, clean_key),
             "errorCode": "API",
         }, ensure_ascii=False)
 
@@ -2161,10 +2176,10 @@ def run(argv: list[str] | None = None) -> int:
             progress(f"wrote {len(rows)} rows to {path} (sheets: {', '.join(sheets)}). "
                      f"Quota used: {quota.summary()}.")
         for w in warnings:
-            print(f"scout: warning: {w}", file=sys.stderr)
+            print(f"scout: warning: {_redact_secret(w, api_key)}", file=sys.stderr)
         return EXIT_OK
     except ScoutError as exc:
-        print(f"scout: {exc}", file=sys.stderr)
+        print(f"scout: {_redact_secret(str(exc), locals().get('api_key', ''))}", file=sys.stderr)
         return exc.code
 
 

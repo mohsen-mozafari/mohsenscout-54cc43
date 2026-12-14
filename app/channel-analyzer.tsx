@@ -65,7 +65,7 @@ import type { CollectPhase } from '@/lib/scout/vendor/tubescope/lib/collect';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
 import { invalidKey, type Video } from '@/lib/scout/youtube';
 
-type ChannelBandFilter = 'all' | ScoreBand;
+type ChannelBandFilter = 'all' | ScoreBand | 'unscored';
 type ChannelLengthFilter = 'all' | 'long' | 'short';
 type ChannelSortMode = 'momentum' | 'velocity' | 'outlier' | 'views' | 'engagement' | 'newest';
 
@@ -566,11 +566,117 @@ const ViewDistributionPanel = memo(function ViewDistributionPanel({
   );
 });
 
+interface ChannelDashboardProps {
+  analysis: ChannelAnalysis;
+  summaryStats: {
+    hasViews: boolean;
+    avgEngagement: number | null;
+    medianDuration: number;
+  };
+  maxBucket: number;
+  showMetricGuide: boolean;
+  onToggleMetricGuide: () => void;
+  candidates: RankedChannelVideo[];
+  activeFilterCount: number;
+}
+
+const ChannelDashboard = memo(function ChannelDashboard({
+  analysis,
+  summaryStats,
+  maxBucket,
+  showMetricGuide,
+  onToggleMetricGuide,
+  candidates,
+  activeFilterCount,
+}: ChannelDashboardProps) {
+  return (
+    <View style={styles.resultsStack}>
+      {/* Channel Identity Banner */}
+      <ChannelHeroCard
+        title={analysis.dataset.channel.title}
+        subscriberCountAvailable={analysis.dataset.channel.subscriberCountAvailable}
+        subscriberCount={analysis.dataset.channel.subscriberCount}
+        videoCount={analysis.dataset.videos.length}
+        uploadsPerMonth={analysis.uploadsPerMonth}
+      />
+
+      {/* 2-column flex-1 KPI Grid (320pt safe) */}
+      <KpiGrid
+        hasViews={summaryStats.hasViews}
+        medianViews={analysis.dataset.summary.medianViews}
+        meanViews={analysis.dataset.summary.meanViews}
+        avgEngagement={summaryStats.avgEngagement}
+        viewsSkew={analysis.viewsSkew}
+        consistencyCV={analysis.consistencyCV}
+        medianDuration={summaryStats.medianDuration}
+      />
+
+      {/* Collapsible Metric Guide */}
+      <PressableFeedback
+        accessibilityRole="button"
+        accessibilityState={{ expanded: showMetricGuide }}
+        hitSlop={{ top: 4, bottom: 4 }}
+        onPress={onToggleMetricGuide}
+        style={styles.guideToggle}
+      >
+        <Text style={styles.guideToggleText}>How to read these metrics</Text>
+        {showMetricGuide ? (
+          <ChevronUp size={15} color={ink.accent} strokeWidth={2} />
+        ) : (
+          <ChevronDown size={15} color={ink.accent} strokeWidth={2} />
+        )}
+      </PressableFeedback>
+      {showMetricGuide && (
+        <View style={styles.guideCard}>
+          <Text style={styles.guideText}>
+            Median views shows a typical upload without viral spikes. Views skew compares average to
+            median (above 1.5× means breakout hits drive the channel). Consistency CV measures upload
+            spacing stability (lower is steadier). Breakout scores weight channel-relative views
+            and engagement against subscriber scale.
+          </Text>
+        </View>
+      )}
+
+      {/* Shorts vs Long-Form */}
+      <DurationSplitCard durationSplit={analysis.durationSplit} />
+
+      {/* Best Upload Windows */}
+      <BestUploadTimesPanel bestTimes={analysis.bestTimes} />
+
+      {/* Winning Title Words & Top Tags */}
+      <TitleWordsAndTagsPanel
+        winningTitleWords={analysis.winningTitleWords}
+        topTags={analysis.topTags}
+        titlePatterns={analysis.titlePatterns}
+      />
+
+      {/* Related Title Structures */}
+      <RelatedTitlePairsPanel relatedTitlePairs={analysis.relatedTitlePairs} />
+
+      {/* View Distribution */}
+      <ViewDistributionPanel distribution={analysis.distribution} maxBucket={maxBucket} />
+
+      {/* Breakout Candidates Header */}
+      <View style={styles.candidatesHeader}>
+        <Flame size={16} color={ink.live} strokeWidth={2} />
+        <Text style={styles.candidatesTitle}>
+          Breakout candidates ({candidates.length}
+          {activeFilterCount > 0 && candidates.length < analysis.candidates.length
+            ? ` of ${analysis.candidates.length}`
+            : ''}
+          )
+        </Text>
+      </View>
+    </View>
+  );
+});
+
 export default function ChannelAnalyzerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const configured = useConnection((s) => s.configured);
   const connectionStatus = useConnection((s) => s.status);
+  const keyRevision = useConnection((s) => s.revision);
   const initializeConnection = useConnection((s) => s.initialize);
   const markConnection = useConnection((s) => s.mark);
   const savedVideos = useResearch((s) => s.savedVideos);
@@ -608,6 +714,7 @@ export default function ChannelAnalyzerScreen() {
   const abortRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
   const mountedRef = useRef(true);
+  const lastKeyRevisionRef = useRef(keyRevision);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
   useEffect(() => {
@@ -631,6 +738,23 @@ export default function ChannelAnalyzerScreen() {
     setWindowDays(0);
     setSortMode('momentum');
   }, []);
+
+  const handleToggleMetricGuide = useCallback(() => {
+    setShowMetricGuide((prev) => !prev);
+  }, []);
+
+  useEffect(() => {
+    if (keyRevision === lastKeyRevisionRef.current) return;
+    lastKeyRevisionRef.current = keyRevision;
+    if (abortRef.current) {
+      runSeqRef.current += 1;
+      abortRef.current.abort();
+      abortRef.current = null;
+      setLoading(false);
+      setProgress(null);
+      setError('The YouTube API key changed. Run the channel scan again.');
+    }
+  }, [keyRevision]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -665,7 +789,7 @@ export default function ChannelAnalyzerScreen() {
       }
 
       const myRunSeq = ++runSeqRef.current;
-      const keyRevision = useConnection.getState().revision;
+      const scanKeyRevision = useConnection.getState().revision;
       let key = '';
       try {
         key = (await getKey()).trim();
@@ -681,7 +805,7 @@ export default function ChannelAnalyzerScreen() {
       if (
         !mountedRef.current ||
         myRunSeq !== runSeqRef.current ||
-        useConnection.getState().revision !== keyRevision
+        useConnection.getState().revision !== scanKeyRevision
       ) {
         return;
       }
@@ -711,7 +835,7 @@ export default function ChannelAnalyzerScreen() {
         (units, buckets) => recordQuotaUsage(units, buckets),
         15_000,
         () => {
-          if (useConnection.getState().revision !== keyRevision) {
+          if (useConnection.getState().revision !== scanKeyRevision) {
             throw new Error(
               'The YouTube API key changed during this channel scan. Run the scan again.',
             );
@@ -750,7 +874,7 @@ export default function ChannelAnalyzerScreen() {
           !mountedRef.current ||
           myRunSeq !== runSeqRef.current ||
           controller.signal.aborted ||
-          useConnection.getState().revision !== keyRevision
+          useConnection.getState().revision !== scanKeyRevision
         ) {
           return;
         }
@@ -792,13 +916,30 @@ export default function ChannelAnalyzerScreen() {
 
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
 
+  const unscoredCount = useMemo(
+    () => (analysis ? analysis.candidates.filter((item) => item.band === null).length : 0),
+    [analysis],
+  );
+
+  const bandChoices = useMemo(
+    () =>
+      unscoredCount > 0
+        ? [...BAND_CHOICES, { label: 'Unscored', value: 'unscored' as const }]
+        : BAND_CHOICES,
+    [unscoredCount],
+  );
+
   const candidates = useMemo(() => {
     if (!analysis) return [];
     const baseMs = Date.parse(analysis.dataset.generatedAt);
     const cutoffMs =
       windowDays > 0 && Number.isFinite(baseMs) ? baseMs - windowDays * 86_400_000 : 0;
     const filtered = analysis.candidates.filter((item) => {
-      if (bandFilter !== 'all' && item.band !== bandFilter) return false;
+      if (bandFilter === 'unscored') {
+        if (item.band !== null) return false;
+      } else if (bandFilter !== 'all' && item.band !== bandFilter) {
+        return false;
+      }
       if (lengthFilter !== 'all' && item.contentType !== lengthFilter) return false;
       if (cutoffMs > 0) {
         const publishedMs = Date.parse(item.row.publishedAt);
@@ -990,29 +1131,31 @@ export default function ChannelAnalyzerScreen() {
             )}
           </View>
 
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityLabel="Toggle video filters and sort"
-            accessibilityState={{ expanded: showFilters }}
-            onPress={() => {
-              setShowFilters((prev) => !prev);
-            }}
-            style={[
-              styles.filterBtn,
-              (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
-            ]}
-          >
-            <SlidersHorizontal
-              size={16}
-              color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
-              strokeWidth={1.9}
-            />
+          <View style={styles.filterBtnWrap}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Toggle video filters and sort"
+              accessibilityState={{ expanded: showFilters }}
+              onPress={() => {
+                setShowFilters((prev) => !prev);
+              }}
+              style={[
+                styles.filterBtn,
+                (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
+              ]}
+            >
+              <SlidersHorizontal
+                size={16}
+                color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
+                strokeWidth={1.9}
+              />
+            </PressableFeedback>
             {activeFilterCount > 0 && (
-              <View style={styles.filterBadge}>
+              <View pointerEvents="none" style={styles.filterBadge}>
                 <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
               </View>
             )}
-          </PressableFeedback>
+          </View>
 
           {loading ? (
             <PressableFeedback
@@ -1061,7 +1204,7 @@ export default function ChannelAnalyzerScreen() {
 
             <Choices
               label="Momentum band"
-              choices={BAND_CHOICES}
+              choices={bandChoices}
               value={bandFilter}
               onChange={(val) => {
                 setBandFilter(val);
@@ -1152,86 +1295,15 @@ export default function ChannelAnalyzerScreen() {
 
         {/* Results Dashboard */}
         {analysis && (
-          <View style={styles.resultsStack}>
-            {/* Channel Identity Banner */}
-            <ChannelHeroCard
-              title={analysis.dataset.channel.title}
-              subscriberCountAvailable={analysis.dataset.channel.subscriberCountAvailable}
-              subscriberCount={analysis.dataset.channel.subscriberCount}
-              videoCount={analysis.dataset.videos.length}
-              uploadsPerMonth={analysis.uploadsPerMonth}
-            />
-
-            {/* 2-column flex-1 KPI Grid (320pt safe) */}
-            <KpiGrid
-              hasViews={summaryStats.hasViews}
-              medianViews={analysis.dataset.summary.medianViews}
-              meanViews={analysis.dataset.summary.meanViews}
-              avgEngagement={summaryStats.avgEngagement}
-              viewsSkew={analysis.viewsSkew}
-              consistencyCV={analysis.consistencyCV}
-              medianDuration={summaryStats.medianDuration}
-            />
-
-            {/* Collapsible Metric Guide */}
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityState={{ expanded: showMetricGuide }}
-              hitSlop={{ top: 4, bottom: 4 }}
-              onPress={() => {
-                setShowMetricGuide((prev) => !prev);
-              }}
-              style={styles.guideToggle}
-            >
-              <Text style={styles.guideToggleText}>How to read these metrics</Text>
-              {showMetricGuide ? (
-                <ChevronUp size={15} color={ink.accent} strokeWidth={2} />
-              ) : (
-                <ChevronDown size={15} color={ink.accent} strokeWidth={2} />
-              )}
-            </PressableFeedback>
-            {showMetricGuide && (
-              <View style={styles.guideCard}>
-                <Text style={styles.guideText}>
-                  Median views shows a typical upload without viral spikes. Views skew compares
-                  average to median (above 1.5× means breakout hits drive the channel). Consistency
-                  CV measures upload spacing stability (lower is steadier). Breakout scores weight
-                  channel-relative views and engagement against subscriber scale.
-                </Text>
-              </View>
-            )}
-
-            {/* Shorts vs Long-Form */}
-            <DurationSplitCard durationSplit={analysis.durationSplit} />
-
-            {/* Best Upload Windows */}
-            <BestUploadTimesPanel bestTimes={analysis.bestTimes} />
-
-            {/* Winning Title Words & Top Tags */}
-            <TitleWordsAndTagsPanel
-              winningTitleWords={analysis.winningTitleWords}
-              topTags={analysis.topTags}
-              titlePatterns={analysis.titlePatterns}
-            />
-
-            {/* Related Title Structures */}
-            <RelatedTitlePairsPanel relatedTitlePairs={analysis.relatedTitlePairs} />
-
-            {/* View Distribution */}
-            <ViewDistributionPanel distribution={analysis.distribution} maxBucket={maxBucket} />
-
-            {/* Breakout Candidates Header */}
-            <View style={styles.candidatesHeader}>
-              <Flame size={16} color={ink.live} strokeWidth={2} />
-              <Text style={styles.candidatesTitle}>
-                Breakout candidates ({candidates.length}
-                {activeFilterCount > 0 && candidates.length < analysis.candidates.length
-                  ? ` of ${analysis.candidates.length}`
-                  : ''}
-                )
-              </Text>
-            </View>
-          </View>
+          <ChannelDashboard
+            analysis={analysis}
+            summaryStats={summaryStats}
+            maxBucket={maxBucket}
+            showMetricGuide={showMetricGuide}
+            onToggleMetricGuide={handleToggleMetricGuide}
+            candidates={candidates}
+            activeFilterCount={activeFilterCount}
+          />
         )}
       </View>
     ),
@@ -1239,8 +1311,9 @@ export default function ChannelAnalyzerScreen() {
       BackIcon,
       activeFilterCount,
       analysis,
+      bandChoices,
       bandFilter,
-      candidates.length,
+      candidates,
       channelInput,
       configured,
       connectionStatus,
@@ -1248,6 +1321,7 @@ export default function ChannelAnalyzerScreen() {
       handleAnalyze,
       handleCancel,
       handleResetFilters,
+      handleToggleMetricGuide,
       keyReady,
       lengthFilter,
       loading,
@@ -1331,6 +1405,7 @@ const styles = StyleSheet.create({
   },
   headerStack: {
     gap: 14,
+    overflow: 'visible',
   },
   topBar: {
     flexDirection: 'row',
@@ -1371,6 +1446,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    overflow: 'visible',
   },
   searchBox: {
     flex: 1,
@@ -1395,6 +1471,10 @@ const styles = StyleSheet.create({
   clearBtn: {
     padding: 6,
   },
+  filterBtnWrap: {
+    position: 'relative',
+    overflow: 'visible',
+  },
   filterBtn: {
     width: 46,
     height: 46,
@@ -1404,8 +1484,6 @@ const styles = StyleSheet.create({
     borderColor: ink.line,
     alignItems: 'center',
     justifyContent: 'center',
-    position: 'relative',
-    overflow: 'visible',
   },
   filterBtnActive: {
     backgroundColor: ink.accentSoft,
@@ -1413,20 +1491,26 @@ const styles = StyleSheet.create({
   },
   filterBadge: {
     position: 'absolute',
-    top: -4,
-    right: -4,
-    minWidth: 17,
-    height: 17,
+    top: -5,
+    right: -5,
+    minWidth: 18,
+    height: 18,
     borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: ink.bg,
     paddingHorizontal: 4,
     backgroundColor: ink.accent,
     alignItems: 'center',
     justifyContent: 'center',
+    zIndex: 2,
   },
   filterBadgeText: {
     color: ink.black,
     fontSize: 10,
+    lineHeight: 12,
     fontWeight: '800',
+    textAlign: 'center',
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
   filterPanel: {

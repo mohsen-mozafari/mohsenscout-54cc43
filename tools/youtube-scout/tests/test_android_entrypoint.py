@@ -229,6 +229,32 @@ class AndroidEntryPointTests(unittest.TestCase):
             self.assertEqual(target.read_bytes(), b"original-intact")
             self.assertEqual(list(Path(tmpdir).glob("*.tmp")), [])
 
+    def test_yt_get_uses_header_key_and_redacts_secret_from_network_errors(self) -> None:
+        import urllib.error
+
+        seen_requests: list[object] = []
+
+        def fake_urlopen(req, timeout=None):
+            seen_requests.append(req)
+            raise urllib.error.URLError("dial failed for secret-test-key-999")
+
+        with patch.object(scout.urllib.request, "urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(scout.ScoutError) as ctx:
+                scout.yt_get(
+                    "search",
+                    {"part": "snippet", "q": "space"},
+                    "secret-test-key-999",
+                    retries=0,
+                )
+
+        self.assertEqual(len(seen_requests), 1)
+        req = seen_requests[0]
+        self.assertNotIn("key=", req.full_url)
+        headers = {k.lower(): v for k, v in req.header_items()}
+        self.assertEqual(headers.get("x-goog-api-key"), "secret-test-key-999")
+        self.assertNotIn("secret-test-key-999", str(ctx.exception))
+        self.assertIn("[REDACTED]", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

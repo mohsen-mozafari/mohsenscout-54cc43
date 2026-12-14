@@ -377,7 +377,10 @@ export default function YouTubeSearchScreen() {
 
   const handleSaveKey = useCallback(async () => {
     const clean = keyInput.trim();
-    if (!clean) return;
+    if (!clean || /\s/.test(clean)) {
+      setError('Enter a valid API key without spaces.');
+      return;
+    }
     try {
       await replaceKey(clean);
       const nextRev = useConnection.getState().revision;
@@ -570,26 +573,28 @@ export default function YouTubeSearchScreen() {
           )}
         </View>
 
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Search filters"
-          onPress={() => setShowFilters((v) => !v)}
-          style={[
-            styles.filterBtn,
-            (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
-          ]}
-        >
-          <SlidersHorizontal
-            size={16}
-            color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
-            strokeWidth={1.9}
-          />
+        <View style={styles.filterBtnWrap}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Search filters"
+            onPress={() => setShowFilters((v) => !v)}
+            style={[
+              styles.filterBtn,
+              (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
+            ]}
+          >
+            <SlidersHorizontal
+              size={16}
+              color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
+              strokeWidth={1.9}
+            />
+          </PressableFeedback>
           {activeFilterCount > 0 && (
-            <View style={styles.filterBadge}>
+            <View pointerEvents="none" style={styles.filterBadge}>
               <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
             </View>
           )}
-        </PressableFeedback>
+        </View>
 
         {searching ? (
           <PressableFeedback
@@ -952,6 +957,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
+    overflow: 'visible',
   },
   searchBox: {
     flex: 1,
@@ -974,6 +980,10 @@ const styles = StyleSheet.create({
     borderWidth: 0,
     paddingHorizontal: 0,
   },
+  filterBtnWrap: {
+    position: 'relative',
+    overflow: 'visible',
+  },
   filterBtn: {
     width: 44,
     height: 44,
@@ -983,8 +993,6 @@ const styles = StyleSheet.create({
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.line,
-    position: 'relative',
-    overflow: 'visible',
   },
   filterBtnActive: {
     backgroundColor: ink.accentSoft,
@@ -992,20 +1000,26 @@ const styles = StyleSheet.create({
   },
   filterBadge: {
     position: 'absolute',
-    top: 5,
-    right: 5,
-    minWidth: 15,
-    height: 15,
-    borderRadius: 999,
+    top: -5,
+    right: -5,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    borderWidth: 1.5,
+    borderColor: ink.bg,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: ink.accent,
-    paddingHorizontal: 3,
+    paddingHorizontal: 4,
+    zIndex: 2,
   },
   filterBadgeText: {
     color: ink.black,
-    fontSize: 9.5,
+    fontSize: 10,
+    lineHeight: 12,
     fontWeight: '800',
+    textAlign: 'center',
+    includeFontPadding: false,
     fontVariant: ['tabular-nums'],
   },
   goBtn: {

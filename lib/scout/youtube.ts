@@ -113,11 +113,28 @@ export type VideoPage = {
   enrichmentWarning?: string;
 };
 const videoId = /^[\w-]{11}$/;
+const plainLowerWord = /^[a-z]+(?:[-_][a-z]+)*$/;
+const plainUpperWord = /^[A-Z]+(?:[-_][A-Z]+)*$/;
+const plainTitleWord = /^[A-Z][a-z]+(?:[-_][A-Za-z]+)*$/;
+
+function isLikelyRawVideoId(candidate: string): boolean {
+  if (!videoId.test(candidate)) return false;
+  if (!/\d/.test(candidate)) {
+    if (
+      plainLowerWord.test(candidate) ||
+      plainUpperWord.test(candidate) ||
+      plainTitleWord.test(candidate)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
 
 export function extractYouTubeVideoId(input: string): string | undefined {
   const trimmed = input.trim();
   if (!trimmed) return undefined;
-  if (videoId.test(trimmed)) return trimmed;
+  if (isLikelyRawVideoId(trimmed)) return trimmed;
   try {
     const parsed = new URL(/^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`);
     const host = parsed.hostname.toLowerCase();

@@ -7,7 +7,7 @@ import {
   getScoreBand,
   titleFormat,
 } from '../lib/scout/vendor/openoutlier-scoring';
-import type { Video } from '../lib/scout/youtube';
+import { extractYouTubeVideoId, type Video } from '../lib/scout/youtube';
 
 function makeVideo(
   id: string,
@@ -179,4 +179,54 @@ void test('Opportunity Radar, Channel Analyzer, and Python Scout filter count an
       !pythonText.includes('(maxResults !== DEFAULT_MAX_RESULTS ? 1 : 0)'),
     'Python Scout activeFilterCount must exclude sort and maxResults',
   );
+});
+
+void test('extractYouTubeVideoId avoids plain 11-char English search words while keeping real IDs and URLs', () => {
+  assert.equal(extractYouTubeVideoId('Spaceflight'), undefined);
+  assert.equal(extractYouTubeVideoId('Exploration'), undefined);
+  assert.equal(extractYouTubeVideoId('Documentary'), undefined);
+  assert.equal(extractYouTubeVideoId('earth-orbit'), undefined);
+  assert.equal(extractYouTubeVideoId('dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('video000001'), 'video000001');
+  assert.equal(extractYouTubeVideoId('_OBlgSz8sSM'), '_OBlgSz8sSM');
+  assert.equal(extractYouTubeVideoId('https://youtu.be/Spaceflight'), 'Spaceflight');
+  assert.equal(
+    extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
+    'dQw4w9WgXcQ',
+  );
+});
+
+void test('analyzeOpportunityVideos deduplicates repeated video IDs before scoring', () => {
+  const now = Date.parse('2026-12-13T00:00:00.000Z');
+  const dupA = makeVideo('dup00000001', '10 signals', '10000', new Date(now - 86400000).toISOString());
+  const dupB = makeVideo('dup00000001', '10 signals', '999999', new Date(now - 86400000).toISOString());
+  const other = makeVideo('vid00000002', 'How it works', '20000', new Date(now - 86400000).toISOString());
+
+  const result = analyzeOpportunityVideos([dupA, dupB, other], now);
+  assert.equal(result.analyzedVideos, 2);
+  assert.equal(result.candidates.length, 2);
+  assert.equal(result.candidates[0]?.video.id, 'vid00000002');
+});
+
+void test('Filter count badges sit outside PressableFeedback with unclipped wrapper styles across all search screens', async () => {
+  const paths = [
+    '../app/(tabs)/opportunity-radar.tsx',
+    '../app/channel-analyzer.tsx',
+    '../app/python-scout.tsx',
+    '../app/(tabs)/youtube-search.tsx',
+  ];
+  const sources = await Promise.all(
+    paths.map(async (rel) => [rel, await readFile(new URL(rel, import.meta.url), 'utf8')] as const),
+  );
+
+  for (const [rel, src] of sources) {
+    assert.ok(src.includes('styles.filterBtnWrap'), `${rel} must wrap filter button in filterBtnWrap`);
+    const badgeIdx = src.indexOf('style={styles.filterBadge}');
+    const closeBtnIdx = src.lastIndexOf('</PressableFeedback>', badgeIdx);
+    const openBtnIdx = src.lastIndexOf('<PressableFeedback', badgeIdx);
+    assert.ok(
+      badgeIdx > 0 && closeBtnIdx > openBtnIdx,
+      `${rel} must place filterBadge outside </PressableFeedback> so native ripple/overflow does not clip it`,
+    );
+  }
 });

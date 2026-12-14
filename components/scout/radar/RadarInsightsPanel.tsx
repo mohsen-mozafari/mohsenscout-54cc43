@@ -101,8 +101,8 @@ export function RadarInsightsPanel({
         <View style={styles.toggleLeft}>
           <Sparkles size={13} color={ink.accent} strokeWidth={1.9} />
           <Text style={styles.toggleTitle}>Signals, hooks & channels</Text>
-          <Text style={styles.toggleMeta}>
-            {analysis.scoredVideos}/{analysis.analyzedVideos} scored
+          <Text numberOfLines={1} style={styles.toggleMeta}>
+            {analysis.scoredVideos}/{analysis.analyzedVideos} vs sample
             {analysis.avgEngagementPct !== null
               ? ` · ${analysis.avgEngagementPct.toFixed(1)}% eng`
               : ''}
@@ -275,8 +275,8 @@ export function RadarInsightsPanel({
           )}
 
           <Text style={styles.methodNote}>
-            OpenOutlier sample bands: Breakout ≥ 10, Momentum ≥ 5, Baseline &lt; 5 relative to this
-            topic sample median.
+            Sample-relative only (not a growth forecast or channel baseline): Breakout ≥ 10,
+            Momentum ≥ 5, Baseline &lt; 5 against this topic sample median.
           </Text>
         </View>
       )}
