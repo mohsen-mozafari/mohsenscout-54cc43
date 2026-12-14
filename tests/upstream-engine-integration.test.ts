@@ -763,13 +763,14 @@ void test('Chaquopy requirements and Python sources resolve from the Android mod
 });
 
 void test('Python YouTube Scout is embedded for Android through Chaquopy and exposed by the native bridge', async () => {
-  const [config, plugin, moduleConfig, moduleGradle, bridge, screen, radar, workflow] =
+  const [config, plugin, moduleConfig, moduleGradle, bridge, coordinator, screen, radar, workflow] =
     await Promise.all([
       readFile(new URL('../app.config.ts', import.meta.url), 'utf8'),
       readFile(new URL('../plugins/with-scout-python.js', import.meta.url), 'utf8'),
       readFile(new URL('../modules/scout-python/expo-module.config.json', import.meta.url), 'utf8'),
       readFile(new URL('../modules/scout-python/android/build.gradle', import.meta.url), 'utf8'),
       readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
+      readFile(new URL('../lib/scout/scan-coordinator.ts', import.meta.url), 'utf8'),
       readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
       readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
       readFile(new URL('../.github/workflows/checks.yml', import.meta.url), 'utf8'),
@@ -804,7 +805,8 @@ void test('Python YouTube Scout is embedded for Android through Chaquopy and exp
   assert.match(bridge, /requireNativeModule/);
   assert.match(bridge, /analyzeTopic/);
   assert.match(bridge, /shareWorkbook/);
-  assert.match(screen, /runAndroidPythonScout/);
+  assert.match(`${screen}\n${coordinator}`, /runAndroidPythonScout/);
+  assert.match(screen, /startPythonScan/);
   assert.match(screen, /shareAndroidPythonWorkbook/);
   assert.match(radar, /router\.push\('\/python-scout'\)/);
   assert.match(workflow, /setup-python@v6/);

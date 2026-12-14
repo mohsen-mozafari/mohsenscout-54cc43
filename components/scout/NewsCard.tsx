@@ -22,6 +22,7 @@ import { PressableFeedback } from 'heroui-native';
 import { useRouter } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { useSaved } from '@/lib/scout/news-store';
 import { formatStoryBrief, matchingKeywords, useResearch } from '@/lib/scout/research-store';
 import {
@@ -74,6 +75,8 @@ function NewsCardInner({
   trendingSources?: number;
   relatedStories?: Story[];
 }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -654,24 +657,25 @@ function NewsCardInner({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    borderRadius: 20,
-    backgroundColor: ink.panel,
-    borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
-    overflow: 'hidden',
-  },
-  compactCard: {
-    borderRadius: 18,
-    backgroundColor: ink.panel,
-    borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
-    padding: 12,
-    gap: 9,
-  },
+const getStyles = createThemedStyles((palette) =>
+  StyleSheet.create({
+    card: {
+      borderRadius: 20,
+      backgroundColor: palette.panel,
+      borderWidth: 1,
+      borderColor: palette.line,
+      borderTopColor: palette.specular,
+      overflow: 'hidden',
+    },
+    compactCard: {
+      borderRadius: 18,
+      backgroundColor: palette.panel,
+      borderWidth: 1,
+      borderColor: palette.line,
+      borderTopColor: palette.specular,
+      padding: 12,
+      gap: 9,
+    },
   compactRow: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -708,9 +712,9 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: 'rgba(10, 12, 20, 0.84)',
+    backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.88)' : 'rgba(10, 12, 20, 0.84)',
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: palette.amberBorder,
   },
   trendingOverlayText: {
     fontSize: 10.5,
@@ -801,10 +805,10 @@ const styles = StyleSheet.create({
     lineHeight: 19.5,
   },
   faPanel: {
-    backgroundColor: ink.raised,
+    backgroundColor: palette.raised,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: palette.accentBorder,
     paddingHorizontal: 12,
     paddingVertical: 10,
     gap: 5,
@@ -838,30 +842,30 @@ const styles = StyleSheet.create({
     gap: 7,
     paddingTop: 6,
     borderTopWidth: 1,
-    borderTopColor: ink.line,
+    borderTopColor: palette.line,
   },
   moreButton: {
     minHeight: 34,
     minWidth: 36,
     paddingHorizontal: 9,
     borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: palette.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: palette.lineStrong,
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 'auto',
   },
   moreButtonActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
+    borderColor: palette.accentBorder,
+    backgroundColor: palette.accentSoft,
   },
   clusterBox: {
     marginTop: 2,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: palette.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: palette.line,
     overflow: 'hidden',
   },
   clusterHeader: {
@@ -873,13 +877,13 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   clusterLabel: {
-    color: ink.accent,
+    color: palette.accent,
     fontSize: 11.5,
     fontWeight: '700',
   },
   clusterList: {
     borderTopWidth: 1,
-    borderTopColor: ink.line,
+    borderTopColor: palette.line,
     paddingHorizontal: 11,
     paddingVertical: 8,
     gap: 8,
@@ -890,12 +894,12 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   clusterSource: {
-    color: ink.accent,
+    color: palette.accent,
     fontSize: 11,
     fontWeight: '700',
   },
   clusterTitle: {
-    color: ink.secondary,
+    color: palette.secondary,
     fontSize: 12.5,
     lineHeight: 17,
   },
@@ -903,11 +907,12 @@ const styles = StyleSheet.create({
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
     fontFamily: faFont.regular,
-    color: ink.faText,
+    color: palette.faText,
     letterSpacing: 0,
   },
   en: {
     writingDirection: 'ltr',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'right' : 'left',
   },
-});
+  }),
+);

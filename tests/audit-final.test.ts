@@ -22,6 +22,7 @@ import {
   pruneExpiredImageFailures,
   recordImageFailure,
 } from '../lib/scout/photo-quality';
+import { getScoutPalette } from '../lib/scout/theme';
 import { tokenizeTitle } from '../lib/scout/vendor/openoutlier/ai';
 import { titleFormat } from '../lib/scout/vendor/openoutlier/similarity';
 import { winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
@@ -476,5 +477,96 @@ void test('final audit — Channel Analyzer Unicode handles, /user/ resolution, 
   assert.ok(
     newsDeskSrc.includes('hitSlop={15}'),
     'NewsDesk close buttons must meet >=44px tap targets',
+  );
+});
+
+void test('final audit — Cosmic/Obsidian dual-theme fidelity, background scan continuity, and Excel workbook cleanup', async () => {
+  const cosmic = getScoutPalette('cosmic');
+  const obsidian = getScoutPalette('obsidian');
+  assert.equal(cosmic.isObsidian, false);
+  assert.equal(obsidian.isObsidian, true);
+  assert.equal(obsidian.bg, '#000000');
+  assert.notEqual(obsidian.panel, cosmic.panel);
+  assert.notEqual(obsidian.raised, cosmic.raised);
+  assert.notEqual(obsidian.line, cosmic.line);
+
+  const [
+    tabsLayoutSrc,
+    channelSrc,
+    pythonSrc,
+    radarSrc,
+    librarySrc,
+    pythonKotlinSrc,
+    storageSrc,
+    pythonBridgeSrc,
+    coordinatorSrc,
+  ] = await Promise.all([
+    readFile(new URL('../app/(tabs)/_layout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(
+      new URL(
+        '../modules/scout-python/android/src/main/java/me/bilt/scout/python/ScoutPythonModule.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/scan-coordinator.ts', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    tabsLayoutSrc.includes("backgroundColor: 'transparent'"),
+    'Tabs layout must keep transparent sceneStyle so root CosmicBackdrop shows consistently',
+  );
+
+  for (const [name, src] of [
+    ['channel-analyzer.tsx', channelSrc],
+    ['python-scout.tsx', pythonSrc],
+  ] as const) {
+    const backdropIdx = src.indexOf('<CosmicBackdrop />');
+    const safeAreaIdx = src.indexOf('<SafeAreaView');
+    assert.ok(
+      backdropIdx > 0 && safeAreaIdx > backdropIdx,
+      `${name} must render CosmicBackdrop outside SafeAreaView inside a transparent-safe root container`,
+    );
+    assert.ok(
+      src.includes('useScanCoordinator'),
+      `${name} must use useScanCoordinator for background scan continuity`,
+    );
+  }
+
+  assert.ok(
+    coordinatorSrc.includes('startChannelScan') &&
+      coordinatorSrc.includes('startPythonScan') &&
+      coordinatorSrc.includes('runAndroidPythonScout'),
+    'scan-coordinator.ts must coordinate Channel Analyzer and Python Scout background scans',
+  );
+  assert.ok(
+    radarSrc.includes('useScanCoordinator') && radarSrc.includes('Scanning…'),
+    'Opportunity Radar must reflect active background companion engine scans',
+  );
+  assert.ok(
+    pythonKotlinSrc.includes('AsyncFunction("getWorkbookStats")') &&
+      pythonKotlinSrc.includes('AsyncFunction("clearWorkbooks")'),
+    'ScoutPythonModule.kt must expose getWorkbookStats and clearWorkbooks',
+  );
+  assert.ok(
+    pythonBridgeSrc.includes('getAndroidPythonWorkbookStats') &&
+      pythonBridgeSrc.includes('clearAndroidPythonWorkbooks'),
+    'python-scout.ts must expose getAndroidPythonWorkbookStats and clearAndroidPythonWorkbooks',
+  );
+  assert.ok(
+    storageSrc.includes('workbookCount: number') &&
+      storageSrc.includes('workbookBytes: number') &&
+      storageSrc.includes('getAndroidPythonWorkbookStats'),
+    'storage-manager.ts must include Excel workbook counts and bytes in StorageReport',
+  );
+  assert.ok(
+    librarySrc.includes('Excel Reports (') && librarySrc.includes('Clear Excel reports'),
+    'Library storage panel must display Excel workbook metrics and cleanup control',
   );
 });

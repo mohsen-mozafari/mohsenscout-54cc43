@@ -20,7 +20,6 @@ import {
   KeyboardAvoidingView,
   Platform,
   ScrollView,
-  StyleSheet,
   Switch,
   Text,
   TextInput,
@@ -59,7 +58,8 @@ import {
 import { sources, spaceTopics, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
 import { ink } from '@/lib/scout/theme';
-import { Action, Choices, Empty, ErrorBanner, openLink, SearchBar, ui } from './DeskUI';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
+import { Action, Choices, Empty, ErrorBanner, openLink, SearchBar, ui, useDeskUi } from './DeskUI';
 import { NewsCard } from './NewsCard';
 
 const PAGE_SIZE = 15;
@@ -101,6 +101,7 @@ function CompactListGap() {
  * background sync progress updates never re-render NewsDesk or its FlatList.
  */
 const DeskSyncProgressBar = memo(function DeskSyncProgressBar({ desk }: { desk: Desk }) {
+  const styles = getStyles(useThemeMode());
   const pending = useNews((s) => s[desk].pending);
   const progress = useNews((s) => s[desk].progress);
   const barProgress = useSharedValue(0);
@@ -132,6 +133,7 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
   desk: Desk;
   onRefresh: () => void;
 }) {
+  const styles = getStyles(useThemeMode());
   const pending = useNews((s) => s[desk].pending);
   const spinDeg = useSharedValue(0);
 
@@ -170,6 +172,10 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
 });
 
 export function NewsDesk({ desk }: { desk: Desk }) {
+  const mode = useThemeMode();
+  const styles = getStyles(mode);
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const isSpace = desk === 'space';
   const insets = useSafeAreaInsets();
   const deskItems = useNews((s) => s[desk].items);
@@ -545,7 +551,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   set('kind', option.value);
                 }
               }}
-              style={[ui.chip, isActive && ui.chipActive]}
+              style={[ui.chip, deskUi.chip, isActive && ui.chipActive]}
             >
               <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
                 {option.label}
@@ -566,7 +572,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               togglePanel('briefing');
             }
           }}
-          style={[ui.chip, trendingOnly && styles.watchChipActive]}
+          style={[ui.chip, deskUi.chip, trendingOnly && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
             <Flame size={12} color={ink.amber} strokeWidth={1.9} />
@@ -584,7 +590,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           accessibilityState={{ selected: watchlistOnly, expanded: showWatchlist }}
           hitSlop={{ top: 6, bottom: 6 }}
           onPress={() => togglePanel('watchlist')}
-          style={[ui.chip, (watchlistOnly || showWatchlist) && styles.watchChipActive]}
+          style={[ui.chip, deskUi.chip, (watchlistOnly || showWatchlist) && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
             <Sparkles size={12} color={ink.amber} strokeWidth={1.85} />
@@ -603,7 +609,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             accessibilityLabel="Reset all filters"
             hitSlop={{ top: 6, bottom: 6 }}
             onPress={clearAllFilters}
-            style={[ui.chip, styles.dangerChipActive]}
+            style={[ui.chip, deskUi.chip, styles.dangerChipActive]}
           >
             <View style={styles.chipInner}>
               <X size={12} color={ink.danger} strokeWidth={2.2} />
@@ -624,7 +630,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityLabel={`Clear publisher filter ${filters.publisher}`}
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('publisher', '')}
-              style={[ui.chip, ui.chipActive]}
+              style={[ui.chip, deskUi.chip, ui.chipActive]}
             >
               <View style={styles.chipInner}>
                 <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
@@ -640,7 +646,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityLabel={`Clear topic filter ${filters.topic}`}
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('topic', '')}
-              style={[ui.chip, ui.chipActive]}
+              style={[ui.chip, deskUi.chip, ui.chipActive]}
             >
               <View style={styles.chipInner}>
                 <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
@@ -656,7 +662,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityLabel="Clear date filter"
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('days', 0)}
-              style={[ui.chip, ui.chipActive]}
+              style={[ui.chip, deskUi.chip, ui.chipActive]}
             >
               <View style={styles.chipInner}>
                 <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
@@ -751,7 +757,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                     setTrendingOnly((v) => !v);
                     setShowBriefingDrawer(false);
                   }}
-                  style={[ui.chip, trendingOnly && styles.watchChipActive]}
+                  style={[ui.chip, deskUi.chip, trendingOnly && styles.watchChipActive]}
                 >
                   <Text
                     numberOfLines={1}
@@ -808,7 +814,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   accessibilityRole="button"
                   accessibilityState={{ selected: watchlistOnly }}
                   onPress={() => setWatchlistOnly((v) => !v)}
-                  style={[ui.chip, watchlistOnly && styles.watchChipActive]}
+                  style={[ui.chip, deskUi.chip, watchlistOnly && styles.watchChipActive]}
                 >
                   <Text
                     numberOfLines={1}
@@ -857,7 +863,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   onPress={() => {
                     removeKeyword(word);
                   }}
-                  style={[ui.chip, ui.chipActive]}
+                  style={[ui.chip, deskUi.chip, ui.chipActive]}
                 >
                   <View style={styles.chipInner}>
                     <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
@@ -1033,7 +1039,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                       toggleSourceEnabled(desk, source.name);
                       void refresh(desk);
                     }}
-                    trackColor={{ false: ink.lineStrong, true: ink.accentBorder }}
+                    trackColor={{ false: palette.lineStrong, true: palette.accentBorder }}
                     thumbColor={enabled ? ink.accent : ink.quiet}
                   />
                 )}
@@ -1294,7 +1300,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   screen: {
     flex: 1,
     backgroundColor: 'transparent',
@@ -1315,39 +1321,39 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 8,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: p.line,
   },
   syncTrack: {
     height: 2.5,
     width: '100%',
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     overflow: 'hidden',
   },
   syncBar: {
     height: '100%',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   iconPill: {
     width: 32,
     height: 30,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconPillBusy: {
     opacity: 0.65,
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
   },
   header: {
     gap: 10,
     marginBottom: 12,
   },
   title: {
-    color: ink.text,
+    color: p.text,
     fontSize: 24,
     lineHeight: 30,
     fontWeight: '800',
@@ -1366,22 +1372,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   headerPillActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
   },
   headerPillText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   headerPillTextActive: {
-    color: ink.accent,
+    color: p.accent,
   },
   dot: {
     width: 6.5,
@@ -1397,7 +1403,7 @@ const styles = StyleSheet.create({
   chipDivider: {
     width: 1,
     height: 18,
-    backgroundColor: ink.lineStrong,
+    backgroundColor: p.lineStrong,
     marginHorizontal: 2,
   },
   chipInner: {
@@ -1406,42 +1412,42 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   watchChipActive: {
-    borderColor: ink.amberBorder,
-    backgroundColor: ink.amberSoft,
+    borderColor: p.amberBorder,
+    backgroundColor: p.amberSoft,
   },
   watchChipTextActive: {
-    color: ink.amber,
+    color: p.amber,
     fontWeight: '700',
   },
   nebulaChipActive: {
-    borderColor: ink.nebulaBorder,
-    backgroundColor: ink.nebulaSoft,
+    borderColor: p.nebulaBorder,
+    backgroundColor: p.nebulaSoft,
   },
   nebulaChipTextActive: {
-    color: ink.nebula,
+    color: p.nebula,
     fontWeight: '700',
   },
   blueChipActive: {
-    borderColor: ink.blueBorder,
-    backgroundColor: ink.blueSoft,
+    borderColor: p.blueBorder,
+    backgroundColor: p.blueSoft,
   },
   blueChipTextActive: {
-    color: ink.blue,
+    color: p.blue,
     fontWeight: '700',
   },
   dangerChipActive: {
-    borderColor: ink.dangerBorder,
-    backgroundColor: ink.dangerSoft,
+    borderColor: p.dangerBorder,
+    backgroundColor: p.dangerSoft,
   },
   dangerChipTextActive: {
-    color: ink.danger,
+    color: p.danger,
     fontWeight: '700',
   },
   drawer: {
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     padding: 13,
     gap: 10,
   },
@@ -1451,7 +1457,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   drawerTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1470,54 +1476,54 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     paddingHorizontal: 6,
     borderRadius: 12,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     alignItems: 'center',
     gap: 2,
   },
   briefingStatActive: {
-    borderColor: ink.amberBorder,
-    backgroundColor: ink.amberSoft,
+    borderColor: p.amberBorder,
+    backgroundColor: p.amberSoft,
   },
   briefingNum: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   briefingLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 10.5,
     fontWeight: '600',
   },
   radarSection: {
     paddingTop: 8,
     borderTopWidth: 1,
-    borderTopColor: ink.line,
+    borderTopColor: p.line,
     gap: 8,
   },
   radarSectionTitle: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '700',
   },
   radarRow: {
     padding: 10,
     borderRadius: 12,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 4,
   },
   radarHeadline: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '700',
     lineHeight: 18,
   },
   radarSources: {
-    color: ink.amber,
+    color: p.amber,
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1529,13 +1535,13 @@ const styles = StyleSheet.create({
   textInput: {
     flex: 1,
     minHeight: 40,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
+    backgroundColor: p.raised,
+    borderColor: p.lineStrong,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
   },
   statusStart: {
@@ -1553,19 +1559,19 @@ const styles = StyleSheet.create({
     minWidth: 40,
     minHeight: 40,
     borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   addSourceBox: {
     marginTop: 6,
     paddingTop: 12,
     borderTopWidth: 1,
-    borderTopColor: ink.line,
+    borderTopColor: p.line,
     gap: 8,
   },
   disabledLabel: {
-    color: ink.quiet,
+    color: p.quiet,
   },
   notice: {
     flexDirection: 'row',
@@ -1579,7 +1585,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   metaCaptionText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
@@ -1593,4 +1599,4 @@ const styles = StyleSheet.create({
     gap: 12,
     marginTop: 6,
   },
-});
+}));

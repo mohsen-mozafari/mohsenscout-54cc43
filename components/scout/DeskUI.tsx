@@ -14,6 +14,7 @@ import {
 import { memo, useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { ink } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { httpUrl, isPublicHttpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
@@ -121,9 +122,19 @@ export function SearchBar({
   expanded?: boolean;
   hasActiveFilters?: boolean;
 }) {
+  const palette = useScoutPalette();
   return (
     <View style={ui.searchRow}>
-      <View style={ui.searchBox}>
+      <View
+        style={[
+          ui.searchBox,
+          {
+            backgroundColor: palette.glass,
+            borderColor: palette.lineStrong,
+            borderTopColor: palette.specular,
+          },
+        ]}
+      >
         <Search size={16} strokeWidth={1.85} color={ink.quiet} />
         <Input
           aria-label={placeholder}
@@ -142,7 +153,7 @@ export function SearchBar({
             accessibilityRole="button"
             accessibilityLabel="Clear search"
             hitSlop={8}
-            style={ui.clearBtn}
+            style={[ui.clearBtn, { backgroundColor: palette.surfaceSoft }]}
           >
             <X size={14} strokeWidth={2} color={ink.secondary} />
           </PressableFeedback>
@@ -171,7 +182,11 @@ export function SearchBar({
             onPress={filters}
             accessibilityLabel="Filters"
             accessibilityState={{ expanded }}
-            style={[ui.filterButton, expanded || hasActiveFilters ? ui.filterButtonActive : null]}
+            style={[
+              ui.filterButton,
+              { backgroundColor: palette.glass, borderColor: palette.lineStrong },
+              expanded || hasActiveFilters ? ui.filterButtonActive : null,
+            ]}
           >
             <SlidersHorizontal size={17} color={ink.accent} strokeWidth={1.85} />
           </Button>
@@ -197,6 +212,7 @@ export function Choices<T extends string | number>({
   onChange: (v: T) => void;
   scrollable?: boolean;
 }) {
+  const palette = useScoutPalette();
   const chips = choices.map((option) => {
     const active = option.value === value;
     return (
@@ -210,7 +226,11 @@ export function Choices<T extends string | number>({
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
         hitSlop={{ top: 6, bottom: 6 }}
-        style={[ui.chip, active ? ui.chipActive : null]}
+        style={[
+          ui.chip,
+          { backgroundColor: palette.glass, borderColor: palette.line },
+          active ? ui.chipActive : null,
+        ]}
       >
         <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
           {option.label}
@@ -250,9 +270,10 @@ export function Empty({
   onPress?: () => void;
   error?: boolean;
 }) {
+  const palette = useScoutPalette();
   const Icon = error ? AlertCircle : Telescope;
   return (
-    <View style={ui.empty}>
+    <View style={[ui.empty, { backgroundColor: palette.panel, borderColor: palette.line }]}>
       <Icon size={24} strokeWidth={1.8} color={error ? ink.danger : ink.accent} />
       <Text style={ui.emptyText}>{text}</Text>
       {action && <Action title={action} onPress={onPress} />}
@@ -378,6 +399,7 @@ export const Action = memo(function Action({
   tone?: ActionTone;
   icon?: ReactNode;
 }) {
+  const theme = useScoutPalette();
   const isDisabled = Boolean(busy || disabled);
   const palette = tone !== 'default' ? tonePalette[tone] : undefined;
   const labelColor = primary ? ink.black : palette ? palette.text : active ? ink.accent : ink.text;
@@ -396,7 +418,10 @@ export const Action = memo(function Action({
             ? [ui.action, { backgroundColor: palette.bg, borderColor: palette.border }]
             : active
               ? ui.actionActive
-              : ui.action,
+              : [
+                  ui.action,
+                  { backgroundColor: theme.surfaceSoft, borderColor: theme.lineStrong },
+                ],
         pressed && !isDisabled ? ui.actionPressed : null,
         isDisabled ? ui.actionDisabled : null,
       ]}
@@ -422,6 +447,7 @@ export function IconAction({
   disabled?: boolean;
   icon: ReactNode;
 }) {
+  const palette = useScoutPalette();
   return (
     <PressableFeedback
       onPress={onPress}
@@ -429,7 +455,11 @@ export function IconAction({
       hitSlop={6}
       accessibilityRole="button"
       accessibilityLabel={label}
-      style={[ui.iconAction, active ? ui.iconActionActive : null]}
+      style={[
+        ui.iconAction,
+        { backgroundColor: palette.surfaceSoft, borderColor: palette.line },
+        active ? ui.iconActionActive : null,
+      ]}
     >
       {icon}
     </PressableFeedback>
@@ -437,6 +467,7 @@ export function IconAction({
 }
 
 export function StoryImage({ uri, featured = false }: { uri?: string; featured?: boolean }) {
+  const palette = useScoutPalette();
   const [broken, setBroken] = useState('');
   if (!uri || broken === uri) return null;
   return (
@@ -448,7 +479,7 @@ export function StoryImage({ uri, featured = false }: { uri?: string; featured?:
         onError={() => setBroken(uri)}
         contentFit="cover"
         contentPosition={featured ? { top: '47%', left: '50%' } : 'center'}
-        style={{ width: '100%', height: featured ? 228 : 172, backgroundColor: ink.raised }}
+        style={{ width: '100%', height: featured ? 228 : 172, backgroundColor: palette.raised }}
       />
     </View>
   );
@@ -722,3 +753,23 @@ export const ui = StyleSheet.create({
   heading: { color: ink.text, fontSize: 19, fontWeight: '700', letterSpacing: -0.3 },
   divider: { height: 1, backgroundColor: ink.line },
 });
+
+const getDeskUiStyles = createThemedStyles((p) => ({
+  root: { backgroundColor: p.bg },
+  panel: {
+    backgroundColor: p.panel,
+    borderColor: p.line,
+    borderTopColor: p.specular,
+  },
+  chip: {
+    backgroundColor: p.glass,
+    borderColor: p.line,
+  },
+  divider: {
+    backgroundColor: p.line,
+  },
+}));
+
+export function useDeskUi() {
+  return getDeskUiStyles(useThemeMode());
+}

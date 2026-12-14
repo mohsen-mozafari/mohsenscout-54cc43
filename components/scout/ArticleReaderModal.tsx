@@ -24,7 +24,6 @@ import {
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Platform,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -38,6 +37,7 @@ import type { Story } from '@/lib/scout/feed';
 import { useSaved } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { translateArticleText } from '@/lib/scout/translation';
 
 type ReadMode = 'en' | 'both' | 'fa';
@@ -75,6 +75,7 @@ function ArticleReaderModalInner({
   story: Story;
   onClose: () => void;
 }) {
+  const styles = getStyles(useThemeMode());
   const [paragraphs, setParagraphs] = useState<string[]>([]);
   const [loadedStoryId, setLoadedStoryId] = useState<string | null>(null);
   const [faParagraphs, setFaParagraphs] = useState<string[] | null>(null);
@@ -740,10 +741,10 @@ function ArticleReaderModalInner({
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   root: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: p.bg,
   },
   topBar: {
     flexDirection: 'row',
@@ -751,9 +752,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 10,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: p.line,
     gap: 8,
   },
   topLeft: {
@@ -764,7 +765,7 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   topTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 14.5,
     fontWeight: '700',
     flexShrink: 1,
@@ -776,12 +777,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2.5,
     borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   timeText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -796,43 +797,43 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   topIconBtnLive: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
+    backgroundColor: p.liveSoft,
+    borderColor: p.liveBorder,
   },
   topIconBtnAmber: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
+    backgroundColor: p.amberSoft,
+    borderColor: p.amberBorder,
   },
   closeBtn: {
     width: 32,
     height: 32,
     borderRadius: 10,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   progressTrack: {
     height: 2.5,
     width: '100%',
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
   },
   progressFill: {
     height: '100%',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   noteDrawer: {
     paddingHorizontal: 14,
     paddingVertical: 12,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderBottomWidth: 1,
-    borderBottomColor: ink.amberBorder,
+    borderBottomColor: p.amberBorder,
     gap: 8,
   },
   noteDrawerHeader: {
@@ -849,12 +850,12 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   noteDrawerTitle: {
-    color: ink.amber,
+    color: p.amber,
     fontSize: 13,
     fontWeight: '700',
   },
   noteDrawerHint: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '500',
   },
@@ -865,12 +866,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   noteSaveText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -878,18 +879,18 @@ const styles = StyleSheet.create({
     minHeight: 68,
     maxHeight: 140,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     lineHeight: 20,
     textAlignVertical: 'top',
   },
   quoteCountText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -913,27 +914,27 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   metaSource: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12.5,
     fontWeight: '700',
   },
   metaDot: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
   },
   metaDate: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
   },
   articleTitle: {
-    color: ink.text,
+    color: p.text,
     fontWeight: '800',
     letterSpacing: -0.4,
   },
   faTitle: {
-    color: ink.faTitle,
+    color: p.faTitle,
     fontFamily: faFont.bold,
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
@@ -942,11 +943,11 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: ink.bg,
+    borderColor: p.line,
+    backgroundColor: p.bg,
   },
   creditText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11,
     paddingHorizontal: 12,
     paddingVertical: 7,
@@ -964,13 +965,13 @@ const styles = StyleSheet.create({
     gap: 9,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: 'rgba(13, 19, 30, 0.45)',
+    backgroundColor: p.bg === '#000000' ? 'rgba(18, 18, 22, 0.72)' : 'rgba(13, 19, 30, 0.45)',
     borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.04)',
+    borderColor: p.line,
   },
   paraBlockHighlighted: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   quoteSaveRow: {
     flexDirection: 'row',
@@ -982,27 +983,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
   },
   quoteSaveText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '600',
   },
   paraText: {
-    color: ink.text,
+    color: p.text,
     writingDirection: 'ltr',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'right' : 'left',
   },
   faBox: {
     padding: 13,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   faSoloBox: {
     paddingVertical: 2,
   },
   faPara: {
-    color: ink.faText,
+    color: p.faText,
     fontFamily: faFont.regular,
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
@@ -1024,10 +1025,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 7,
     borderRadius: 22,
-    backgroundColor: ink.glass,
+    backgroundColor: p.glass,
     borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
+    borderColor: p.line,
+    borderTopColor: p.specular,
     overflow: 'hidden',
   },
   modeSegment: {
@@ -1036,9 +1037,9 @@ const styles = StyleSheet.create({
     gap: 2,
     padding: 3,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     flexShrink: 1,
   },
   modePill: {
@@ -1050,18 +1051,18 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modePillActive: {
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   modePillNebula: {
-    backgroundColor: ink.nebula,
+    backgroundColor: p.nebula,
   },
   modePillText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11,
     fontWeight: '700',
   },
   modePillTextActive: {
-    color: ink.black,
+    color: p.black,
   },
   dockActions: {
     flexDirection: 'row',
@@ -1073,18 +1074,18 @@ const styles = StyleSheet.create({
     width: 32,
     height: 32,
     borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     alignItems: 'center',
     justifyContent: 'center',
   },
   dockIconBtnActive: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
+    backgroundColor: p.liveSoft,
+    borderColor: p.liveBorder,
   },
   dockIconBtnBlue: {
-    backgroundColor: ink.blueSoft,
-    borderColor: ink.blueBorder,
+    backgroundColor: p.blueSoft,
+    borderColor: p.blueBorder,
   },
-});
+}));

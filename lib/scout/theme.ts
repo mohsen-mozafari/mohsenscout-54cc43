@@ -42,6 +42,97 @@ export const ink = {
   black: '#020b12',
 } as const;
 
+export type ScoutThemeMode = 'cosmic' | 'obsidian';
+
+export type ScoutPalette = {
+  mode: ScoutThemeMode;
+  isObsidian: boolean;
+  bg: string;
+  bgObsidian: string;
+  panel: string;
+  panelFade: string;
+  glass: string;
+  raised: string;
+  surfaceSoft: string;
+  line: string;
+  lineStrong: string;
+  specular: string;
+  text: string;
+  secondary: string;
+  quiet: string;
+  accent: string;
+  accentSoft: string;
+  accentBorder: string;
+  faText: string;
+  faTitle: string;
+  nebula: string;
+  nebulaSoft: string;
+  nebulaBorder: string;
+  amber: string;
+  amberSoft: string;
+  amberBorder: string;
+  blue: string;
+  blueSoft: string;
+  blueBorder: string;
+  live: string;
+  liveSoft: string;
+  liveBorder: string;
+  danger: string;
+  dangerSoft: string;
+  dangerBorder: string;
+  black: string;
+  tabBarFill: string;
+  tabBarIosFill: string;
+  tabBarWebFill: string;
+  tabBarBorder: string;
+  tabBarTopBorder: string;
+  activePillFill: string;
+  activePillBorder: string;
+  inactiveTabColor: string;
+};
+
+const COSMIC_PALETTE: ScoutPalette = {
+  ...ink,
+  mode: 'cosmic',
+  isObsidian: false,
+  tabBarFill: 'rgba(10, 15, 26, 0.94)',
+  tabBarIosFill: 'rgba(10, 15, 26, 0.66)',
+  tabBarWebFill: 'rgba(10, 15, 26, 0.86)',
+  tabBarBorder: 'rgba(150, 214, 255, 0.18)',
+  tabBarTopBorder: 'rgba(214, 236, 255, 0.28)',
+  activePillFill: 'rgba(114, 230, 255, 0.14)',
+  activePillBorder: 'rgba(114, 230, 255, 0.28)',
+  inactiveTabColor: 'rgba(205, 218, 240, 0.62)',
+};
+
+const OBSIDIAN_PALETTE: ScoutPalette = {
+  ...ink,
+  mode: 'obsidian',
+  isObsidian: true,
+  bg: '#000000',
+  bgObsidian: '#000000',
+  panel: '#09090b',
+  panelFade: 'rgba(9, 9, 11, 0.97)',
+  glass: 'rgba(12, 12, 15, 0.92)',
+  raised: '#141418',
+  surfaceSoft: 'rgba(255, 255, 255, 0.065)',
+  line: 'rgba(255, 255, 255, 0.11)',
+  lineStrong: 'rgba(255, 255, 255, 0.22)',
+  specular: 'rgba(255, 255, 255, 0.18)',
+  tabBarFill: 'rgba(10, 10, 12, 0.95)',
+  tabBarIosFill: 'rgba(10, 10, 12, 0.72)',
+  tabBarWebFill: 'rgba(10, 10, 12, 0.88)',
+  tabBarBorder: 'rgba(255, 255, 255, 0.14)',
+  tabBarTopBorder: 'rgba(255, 255, 255, 0.22)',
+  activePillFill: 'rgba(99, 235, 255, 0.12)',
+  activePillBorder: 'rgba(99, 235, 255, 0.26)',
+  inactiveTabColor: 'rgba(212, 212, 220, 0.62)',
+};
+
+export function getScoutPalette(mode: ScoutThemeMode): ScoutPalette {
+  return mode === 'obsidian' ? OBSIDIAN_PALETTE : COSMIC_PALETTE;
+}
+
 export const faFont = {
   regular: 'Vazirmatn_400Regular',
   medium: 'Vazirmatn_500Medium',

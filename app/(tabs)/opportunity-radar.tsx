@@ -19,7 +19,6 @@ import {
   I18nManager,
   Platform,
   ScrollView,
-  StyleSheet,
   Text,
   View,
 } from 'react-native';
@@ -55,7 +54,9 @@ import {
   useResearch,
 } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
+import { useScanCoordinator } from '@/lib/scout/scan-coordinator';
+import { type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 import type { ScoreBand, TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
 import {
   apiProblem,
@@ -127,16 +128,19 @@ function compactCount(value: number): string {
   return Math.round(value).toString();
 }
 
-function bandColor(band: OpportunityCandidate['band']): string {
-  if (band === 'fire') return ink.live;
-  if (band === 'hot') return ink.amber;
-  return ink.accent;
+function bandColor(band: OpportunityCandidate['band'], p: ScoutPalette): string {
+  if (band === 'fire') return p.live;
+  if (band === 'hot') return p.amber;
+  return p.accent;
 }
 
-function bandSurface(band: OpportunityCandidate['band']): { bg: string; border: string } {
-  if (band === 'fire') return { bg: ink.liveSoft, border: ink.liveBorder };
-  if (band === 'hot') return { bg: ink.amberSoft, border: ink.amberBorder };
-  return { bg: ink.accentSoft, border: ink.accentBorder };
+function bandSurface(
+  band: OpportunityCandidate['band'],
+  p: ScoutPalette,
+): { bg: string; border: string } {
+  if (band === 'fire') return { bg: p.liveSoft, border: p.liveBorder };
+  if (band === 'hot') return { bg: p.amberSoft, border: p.amberBorder };
+  return { bg: p.accentSoft, border: p.accentBorder };
 }
 
 function bandLabel(band: OpportunityCandidate['band']): string {
@@ -148,6 +152,10 @@ function bandLabel(band: OpportunityCandidate['band']): string {
 
 export default function OpportunityRadarScreen() {
   const insets = useSafeAreaInsets();
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const channelScanning = useScanCoordinator((state) => state.channel.active);
+  const pythonScanning = useScanCoordinator((state) => state.python.active);
   const configured = useConnection((state) => state.configured);
   const connectionStatus = useConnection((state) => state.status);
   const connectionRevision = useConnection((state) => state.revision);
@@ -488,7 +496,12 @@ export default function OpportunityRadarScreen() {
 
   const handlePlay = useCallback((video: Video) => setPlaying(video), []);
   const handleClosePlayer = useCallback(() => setPlaying(null), []);
-  const handleOpenChannelAnalyzer = useCallback(() => {
+  const handleOpenChannelAnalyzer = useCallback((channelTarget?: string) => {
+    const trimmed = typeof channelTarget === 'string' ? channelTarget.trim() : '';
+    if (trimmed) {
+      router.push({ pathname: '/channel-analyzer', params: { channelQuery: trimmed } });
+      return;
+    }
     router.push('/channel-analyzer');
   }, []);
   const handleOpenPythonScout = useCallback(() => {
@@ -515,8 +528,8 @@ export default function OpportunityRadarScreen() {
 
   const renderCandidate = useCallback(
     ({ item }: { item: OpportunityCandidate }) => {
-      const color = bandColor(item.band);
-      const surface = bandSurface(item.band);
+      const color = bandColor(item.band, palette);
+      const surface = bandSurface(item.band, palette);
       return (
         <View style={styles.candidate}>
           <View style={styles.signalRow}>
@@ -579,7 +592,7 @@ export default function OpportunityRadarScreen() {
         </View>
       );
     },
-    [handlePlay, savedSet, toggleSavedVideo],
+    [handlePlay, palette, savedSet, styles, toggleSavedVideo],
   );
 
   const keyReady = configured && connectionStatus !== 'Invalid';
@@ -591,7 +604,7 @@ export default function OpportunityRadarScreen() {
       {/* Top Bar — matches YouTube Search & Space Desk rhythm */}
       <View style={styles.topBar}>
         <View style={styles.brandRow}>
-          <Radar size={20} color={ink.accent} strokeWidth={1.9} />
+          <Radar size={20} color={palette.accent} strokeWidth={1.9} />
           <Text accessibilityRole="header" style={styles.pageTitle}>
             Radar
           </Text>
@@ -609,7 +622,7 @@ export default function OpportunityRadarScreen() {
       {/* Glass Search Capsule + Filter + Scan */}
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
-          <Search size={15} color={ink.quiet} strokeWidth={2} />
+          <Search size={15} color={palette.quiet} strokeWidth={2} />
           <Input
             aria-label="Opportunity topic"
             value={query}
@@ -619,7 +632,7 @@ export default function OpportunityRadarScreen() {
             }}
             editable={!loading}
             placeholder="Scan a topic..."
-            placeholderTextColor={ink.quiet}
+            placeholderTextColor={palette.quiet}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="search"
@@ -637,7 +650,7 @@ export default function OpportunityRadarScreen() {
               hitSlop={10}
               style={styles.clearBtn}
             >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
+              <X size={14} color={palette.quiet} strokeWidth={2} />
             </PressableFeedback>
           )}
         </View>
@@ -654,7 +667,7 @@ export default function OpportunityRadarScreen() {
           >
             <SlidersHorizontal
               size={16}
-              color={showControls || activeFilterCount > 0 ? ink.accent : ink.secondary}
+              color={showControls || activeFilterCount > 0 ? palette.accent : palette.secondary}
               strokeWidth={1.9}
             />
           </PressableFeedback>
@@ -679,13 +692,13 @@ export default function OpportunityRadarScreen() {
             style={[
               styles.scanBtn,
               {
-                backgroundColor: ink.dangerSoft,
+                backgroundColor: palette.dangerSoft,
                 borderWidth: 1,
-                borderColor: ink.dangerBorder,
+                borderColor: palette.dangerBorder,
               },
             ]}
           >
-            <X size={17} color={ink.danger} strokeWidth={2.2} />
+            <X size={17} color={palette.danger} strokeWidth={2.2} />
           </PressableFeedback>
         ) : (
           <PressableFeedback
@@ -697,9 +710,9 @@ export default function OpportunityRadarScreen() {
             style={[styles.scanBtn, (!query.trim() || loading) && styles.scanBtnDisabled]}
           >
             {loading ? (
-              <ActivityIndicator size="small" color={ink.black} />
+              <ActivityIndicator size="small" color={palette.black} />
             ) : (
-              <Search size={17} color={ink.black} strokeWidth={2.2} />
+              <Search size={17} color={palette.black} strokeWidth={2.2} />
             )}
           </PressableFeedback>
         )}
@@ -730,7 +743,7 @@ export default function OpportunityRadarScreen() {
                 hitSlop={10}
                 style={styles.resetBtn}
               >
-                <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
+                <RotateCcw size={12} color={palette.accent} strokeWidth={2} />
                 <Text style={styles.resetText}>Reset</Text>
               </PressableFeedback>
             )}
@@ -920,18 +933,18 @@ export default function OpportunityRadarScreen() {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityLabel="Open full YouTube channel analysis"
-          onPress={handleOpenChannelAnalyzer}
+          onPress={() => handleOpenChannelAnalyzer()}
           style={[styles.engineTile, styles.engineTileChannel]}
         >
           <View style={styles.engineTop}>
-            <BarChart3 size={15} color={ink.accent} strokeWidth={1.9} />
-            <EngineChevron size={14} color={ink.accent} strokeWidth={2} />
+            <BarChart3 size={15} color={palette.accent} strokeWidth={1.9} />
+            <EngineChevron size={14} color={palette.accent} strokeWidth={2} />
           </View>
           <Text numberOfLines={1} style={styles.engineTitle}>
             Channel Analyzer
           </Text>
-          <Text numberOfLines={1} style={styles.engineMeta}>
-            Up to 200 uploads
+          <Text numberOfLines={1} style={[styles.engineMeta, channelScanning && styles.engineMetaActive]}>
+            {channelScanning ? 'Scanning…' : 'Up to 200 uploads'}
           </Text>
         </PressableFeedback>
 
@@ -943,14 +956,14 @@ export default function OpportunityRadarScreen() {
             style={[styles.engineTile, styles.engineTilePython]}
           >
             <View style={styles.engineTop}>
-              <FileSpreadsheet size={15} color={ink.live} strokeWidth={1.9} />
-              <EngineChevron size={14} color={ink.live} strokeWidth={2} />
+              <FileSpreadsheet size={15} color={palette.live} strokeWidth={1.9} />
+              <EngineChevron size={14} color={palette.live} strokeWidth={2} />
             </View>
             <Text numberOfLines={1} style={[styles.engineTitle, styles.engineTitlePython]}>
               Python Scout
             </Text>
-            <Text numberOfLines={1} style={styles.engineMeta}>
-              Excel .xlsx report
+            <Text numberOfLines={1} style={[styles.engineMeta, pythonScanning && styles.engineMetaLive]}>
+              {pythonScanning ? 'Scanning…' : 'Excel .xlsx report'}
             </Text>
           </PressableFeedback>
         )}
@@ -1013,23 +1026,23 @@ export default function OpportunityRadarScreen() {
           ListEmptyComponent={
             loading ? (
               <View style={styles.emptyCard}>
-                <ActivityIndicator color={ink.accent} />
+                <ActivityIndicator color={palette.accent} />
                 <Text style={styles.emptyTitle}>Scanning topic signals</Text>
               </View>
             ) : searched && videos.length > 0 && filteredCandidates.length === 0 ? (
               <View style={styles.emptyCard}>
-                <SlidersHorizontal size={24} color={ink.quiet} strokeWidth={1.7} />
+                <SlidersHorizontal size={24} color={palette.quiet} strokeWidth={1.7} />
                 <Text style={styles.emptyTitle}>No videos match these filters</Text>
                 <Action title="Reset filters" onPress={resetResultFilters} />
               </View>
             ) : searched ? (
               <View style={styles.emptyCard}>
-                <Radar size={24} color={ink.quiet} strokeWidth={1.7} />
+                <Radar size={24} color={palette.quiet} strokeWidth={1.7} />
                 <Text style={styles.emptyTitle}>No recent videos found for this topic</Text>
               </View>
             ) : (
               <View style={styles.emptyCard}>
-                <Radar size={26} color={ink.accent} strokeWidth={1.7} />
+                <Radar size={26} color={palette.accent} strokeWidth={1.7} />
                 <Text style={styles.emptyTitle}>Outlier & momentum radar</Text>
                 <Text style={styles.emptyBody}>
                   Scan a space topic to rank breakout videos, recurring title hooks, and active
@@ -1082,7 +1095,7 @@ export default function OpportunityRadarScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   screen: { flex: 1, backgroundColor: 'transparent' },
   safeArea: { flex: 1 },
   listContent: { paddingHorizontal: 14, paddingTop: 10, paddingBottom: 112 },
@@ -1100,7 +1113,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   pageTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 24,
     lineHeight: 30,
     fontWeight: '800',
@@ -1122,8 +1135,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: ink.glass,
+    borderColor: p.line,
+    backgroundColor: p.glass,
   },
   queryInput: {
     flex: 1,
@@ -1131,7 +1144,7 @@ const styles = StyleSheet.create({
     borderWidth: 0,
     backgroundColor: 'transparent',
     paddingHorizontal: 0,
-    color: ink.text,
+    color: p.text,
     fontSize: 14,
   },
   clearBtn: {
@@ -1146,14 +1159,14 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: ink.glass,
+    borderColor: p.line,
+    backgroundColor: p.glass,
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconBtnActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
   },
   filterBadge: {
     position: 'absolute',
@@ -1163,15 +1176,15 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: ink.bg,
+    borderColor: p.bg,
     paddingHorizontal: 4,
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,
   },
   filterBadgeText: {
-    color: ink.black,
+    color: p.black,
     fontSize: 10,
     lineHeight: 12,
     fontWeight: '800',
@@ -1183,7 +1196,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 14,
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1201,14 +1214,14 @@ const styles = StyleSheet.create({
   progressBar: {
     height: 2.5,
     width: '100%',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
 
   controlDisabled: {
     opacity: 0.45,
   },
   staleHint: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
   },
   scanFiltersStack: {
@@ -1216,7 +1229,7 @@ const styles = StyleSheet.create({
   },
   drawerDivider: {
     height: 1,
-    backgroundColor: ink.line,
+    backgroundColor: p.line,
     marginVertical: 2,
   },
   resetBtn: {
@@ -1230,9 +1243,9 @@ const styles = StyleSheet.create({
   controlsDrawer: {
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
-    borderTopColor: ink.specular,
-    backgroundColor: ink.panel,
+    borderColor: p.lineStrong,
+    borderTopColor: p.specular,
+    backgroundColor: p.panel,
     padding: 13,
     gap: 11,
   },
@@ -1242,12 +1255,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   drawerTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '700',
   },
   resetText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1255,7 +1268,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   controlLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1266,22 +1279,22 @@ const styles = StyleSheet.create({
   filterChip: {
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: ink.surfaceSoft,
+    borderColor: p.line,
+    backgroundColor: p.surfaceSoft,
     paddingHorizontal: 11,
     paddingVertical: 5,
   },
   filterChipActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
   },
   filterChipText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontWeight: '600',
   },
   filterChipTextActive: {
-    color: ink.accent,
+    color: p.accent,
     fontWeight: '700',
   },
 
@@ -1298,12 +1311,12 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   engineTileChannel: {
-    borderColor: ink.accentBorder,
-    backgroundColor: 'rgba(99, 235, 255, 0.065)',
+    borderColor: p.accentBorder,
+    backgroundColor: p.isObsidian ? 'rgba(99, 235, 255, 0.08)' : 'rgba(99, 235, 255, 0.065)',
   },
   engineTilePython: {
-    borderColor: ink.liveBorder,
-    backgroundColor: 'rgba(59, 227, 164, 0.065)',
+    borderColor: p.liveBorder,
+    backgroundColor: p.isObsidian ? 'rgba(59, 227, 164, 0.08)' : 'rgba(59, 227, 164, 0.065)',
   },
   engineTop: {
     flexDirection: 'row',
@@ -1312,24 +1325,30 @@ const styles = StyleSheet.create({
     marginBottom: 2,
   },
   engineTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '700',
   },
   engineTitlePython: {
-    color: ink.text,
+    color: p.text,
   },
   engineMeta: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11,
     fontWeight: '600',
+  },
+  engineMetaActive: {
+    color: p.accent,
+  },
+  engineMetaLive: {
+    color: p.live,
   },
 
   errorBlock: {
     gap: 8,
   },
   warning: {
-    color: ink.amber,
+    color: p.amber,
     fontSize: 12,
     lineHeight: 17,
   },
@@ -1341,7 +1360,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   activeStripText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -1387,11 +1406,11 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: ink.nebulaBorder,
-    backgroundColor: ink.nebulaSoft,
+    borderColor: p.nebulaBorder,
+    backgroundColor: p.nebulaSoft,
   },
   shortBadgeText: {
-    color: ink.nebula,
+    color: p.nebula,
     fontSize: 11,
     fontWeight: '700',
   },
@@ -1401,13 +1420,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   velocityText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   medianMultText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -1419,22 +1438,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   detailText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   detailDot: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
   },
 
   emptyCard: {
     borderRadius: 20,
     borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
-    backgroundColor: ink.panel,
+    borderColor: p.line,
+    borderTopColor: p.specular,
+    backgroundColor: p.panel,
     paddingHorizontal: 22,
     paddingVertical: 30,
     alignItems: 'center',
@@ -1442,22 +1461,22 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
   emptyTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',
   },
   emptyBody: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 13,
     lineHeight: 19,
     textAlign: 'center',
   },
   footerNote: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     lineHeight: 17,
     textAlign: 'center',
     paddingVertical: 8,
   },
-});
+}));

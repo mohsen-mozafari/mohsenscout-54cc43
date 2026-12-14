@@ -1,10 +1,19 @@
 import { PressableFeedback } from 'heroui-native';
-import { ChevronDown, ChevronUp, Sparkles, TrendingUp, Users } from 'lucide-react-native';
+import {
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ChevronUp,
+  Sparkles,
+  TrendingUp,
+  Users,
+} from 'lucide-react-native';
 import { useState } from 'react';
-import { I18nManager, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Text, View } from 'react-native';
 import { displayFaText, hasPersianScript } from '@/components/scout/DeskUI';
 import type { OpportunityAnalysis } from '@/lib/scout/opportunity';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import type { TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
 
 function compactCount(value: number): string {
@@ -27,7 +36,7 @@ type Props = {
   activeFormat: TitleFormat | 'all';
   onSelectFormat: (format: TitleFormat | 'all') => void;
   onSelectPattern: (pattern: string) => void;
-  onOpenChannelAnalyzer: () => void;
+  onOpenChannelAnalyzer: (channelTarget?: string) => void;
   scanning?: boolean;
 };
 
@@ -47,7 +56,9 @@ export function RadarInsightsPanel({
   onOpenChannelAnalyzer,
   scanning = false,
 }: Props) {
+  const styles = getStyles(useThemeMode());
   const [expanded, setExpanded] = useState(false);
+  const ChannelChevron = I18nManager.isRTL ? ChevronLeft : ChevronRight;
 
   const toggleExpanded = () => {
     setExpanded((prev) => !prev);
@@ -218,7 +229,7 @@ export function RadarInsightsPanel({
                 <PressableFeedback
                   accessibilityRole="button"
                   hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                  onPress={onOpenChannelAnalyzer}
+                  onPress={() => onOpenChannelAnalyzer()}
                   style={styles.inlineLink}
                 >
                   <Text style={styles.inlineLinkText}>
@@ -229,8 +240,8 @@ export function RadarInsightsPanel({
               <View style={styles.channelList}>
                 {analysis.topChannels.map((ch) => {
                   const chFa = hasPersianScript(ch.channel);
-                  return (
-                    <View key={ch.channel} style={styles.channelRow}>
+                  const rowContent = (
+                    <>
                       <Text numberOfLines={1} style={[styles.channelName, chFa && styles.faRtl]}>
                         {chFa ? displayFaText(ch.channel) : ch.channel}
                       </Text>
@@ -240,6 +251,28 @@ export function RadarInsightsPanel({
                           ? ` · ${compactCount(ch.avgViewsPerDay)}/d`
                           : ''}
                       </Text>
+                      {ch.channelId && (
+                        <ChannelChevron size={13} color={ink.accent} strokeWidth={2} />
+                      )}
+                    </>
+                  );
+                  if (ch.channelId) {
+                    const targetId = ch.channelId;
+                    return (
+                      <PressableFeedback
+                        key={ch.channel}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Open ${ch.channel} in Channel Analyzer`}
+                        onPress={() => onOpenChannelAnalyzer(targetId)}
+                        style={styles.channelRow}
+                      >
+                        {rowContent}
+                      </PressableFeedback>
+                    );
+                  }
+                  return (
+                    <View key={ch.channel} style={styles.channelRow}>
+                      {rowContent}
                     </View>
                   );
                 })}
@@ -284,229 +317,232 @@ export function RadarInsightsPanel({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
-    backgroundColor: ink.panel,
-    overflow: 'hidden',
-  },
-  metricsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 11,
-    paddingHorizontal: 10,
-  },
-  metricCell: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 2,
-  },
-  metricValue: {
-    color: ink.text,
-    fontSize: 15,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  metricLive: {
-    color: ink.live,
-  },
-  metricLabel: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  divider: {
-    width: 1,
-    height: 24,
-    backgroundColor: ink.line,
-  },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 13,
-    paddingVertical: 10,
-    borderTopWidth: 1,
-    borderTopColor: ink.line,
-    backgroundColor: 'rgba(186, 222, 255, 0.035)',
-  },
-  toggleLeft: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    minWidth: 0,
-  },
-  toggleTitle: {
-    color: ink.secondary,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  toggleMeta: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  details: {
-    paddingHorizontal: 13,
-    paddingVertical: 12,
-    gap: 13,
-    borderTopWidth: 1,
-    borderTopColor: ink.line,
-  },
-  section: {
-    gap: 7,
-  },
-  sectionHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  sectionHeadLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  sectionLabel: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  chipWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
-  },
-  miniChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: ink.surfaceSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  miniChipActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
-  },
-  miniChipText: {
-    color: ink.secondary,
-    fontSize: 11.5,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  miniChipTextActive: {
-    color: ink.accent,
-    fontWeight: '700',
-  },
-  patternChip: {
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: ink.nebulaBorder,
-    backgroundColor: ink.nebulaSoft,
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-  },
-  patternText: {
-    color: ink.nebula,
-    fontSize: 11.5,
-    fontWeight: '700',
-  },
-  splitRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  splitBox: {
-    flex: 1,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: ink.line,
-    backgroundColor: 'rgba(186, 222, 255, 0.035)',
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-    gap: 2,
-  },
-  splitTitle: {
-    color: ink.text,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  splitVal: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  inlineLink: {
-    paddingVertical: 2,
-    paddingHorizontal: 4,
-  },
-  inlineLinkText: {
-    color: ink.accent,
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  channelList: {
-    gap: 5,
-  },
-  channelRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingVertical: 5,
-    paddingHorizontal: 9,
-    borderRadius: 10,
-    backgroundColor: 'rgba(186, 222, 255, 0.035)',
-  },
-  channelName: {
-    flex: 1,
-    color: ink.text,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  channelStat: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
-  },
-  pairList: {
-    gap: 6,
-  },
-  pairRow: {
-    paddingVertical: 6,
-    paddingHorizontal: 9,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: 'rgba(255, 203, 87, 0.18)',
-    backgroundColor: 'rgba(255, 203, 87, 0.05)',
-    gap: 2,
-  },
-  pairText: {
-    color: ink.text,
-    fontSize: 11.5,
-    fontWeight: '600',
-  },
-  pairSub: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
-  },
-  methodNote: {
-    color: ink.quiet,
-    fontSize: 11,
-    lineHeight: 16,
-  },
-  faRtl: {
-    fontFamily: faFont.medium,
-    writingDirection: 'rtl',
-    textAlign: 'right',
-  },
+const getStyles = createThemedStyles((p) => {
+  const softInset = p.bg === '#000000' ? p.surfaceSoft : 'rgba(186, 222, 255, 0.035)';
+  return {
+    card: {
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: p.line,
+      borderTopColor: p.specular,
+      backgroundColor: p.panel,
+      overflow: 'hidden',
+    },
+    metricsRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingVertical: 11,
+      paddingHorizontal: 10,
+    },
+    metricCell: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 2,
+    },
+    metricValue: {
+      color: p.text,
+      fontSize: 15,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    metricLive: {
+      color: p.live,
+    },
+    metricLabel: {
+      color: p.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    divider: {
+      width: 1,
+      height: 24,
+      backgroundColor: p.line,
+    },
+    toggleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      borderTopWidth: 1,
+      borderTopColor: p.line,
+      backgroundColor: softInset,
+    },
+    toggleLeft: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      minWidth: 0,
+    },
+    toggleTitle: {
+      color: p.secondary,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    toggleMeta: {
+      color: p.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    details: {
+      paddingHorizontal: 13,
+      paddingVertical: 12,
+      gap: 13,
+      borderTopWidth: 1,
+      borderTopColor: p.line,
+    },
+    section: {
+      gap: 7,
+    },
+    sectionHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    sectionHeadLeft: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    sectionLabel: {
+      color: p.quiet,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    chipWrap: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    miniChip: {
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: p.line,
+      backgroundColor: p.surfaceSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
+    miniChipActive: {
+      borderColor: p.accentBorder,
+      backgroundColor: p.accentSoft,
+    },
+    miniChipText: {
+      color: p.secondary,
+      fontSize: 11.5,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    miniChipTextActive: {
+      color: p.accent,
+      fontWeight: '700',
+    },
+    patternChip: {
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: p.nebulaBorder,
+      backgroundColor: p.nebulaSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 4,
+    },
+    patternText: {
+      color: p.nebula,
+      fontSize: 11.5,
+      fontWeight: '700',
+    },
+    splitRow: {
+      flexDirection: 'row',
+      gap: 8,
+    },
+    splitBox: {
+      flex: 1,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: p.line,
+      backgroundColor: softInset,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 2,
+    },
+    splitTitle: {
+      color: p.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    splitVal: {
+      color: p.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    inlineLink: {
+      paddingVertical: 2,
+      paddingHorizontal: 4,
+    },
+    inlineLinkText: {
+      color: p.accent,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    channelList: {
+      gap: 5,
+    },
+    channelRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      paddingVertical: 5,
+      paddingHorizontal: 9,
+      borderRadius: 10,
+      backgroundColor: softInset,
+    },
+    channelName: {
+      flex: 1,
+      color: p.text,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    channelStat: {
+      color: p.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    pairList: {
+      gap: 6,
+    },
+    pairRow: {
+      paddingVertical: 6,
+      paddingHorizontal: 9,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: 'rgba(255, 203, 87, 0.18)',
+      backgroundColor: 'rgba(255, 203, 87, 0.05)',
+      gap: 2,
+    },
+    pairText: {
+      color: p.text,
+      fontSize: 11.5,
+      fontWeight: '600',
+    },
+    pairSub: {
+      color: p.quiet,
+      fontSize: 11,
+      fontVariant: ['tabular-nums'],
+    },
+    methodNote: {
+      color: p.quiet,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    faRtl: {
+      fontFamily: faFont.medium,
+      writingDirection: 'rtl',
+      textAlign: 'right',
+    },
+  };
 });

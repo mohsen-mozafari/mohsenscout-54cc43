@@ -4,7 +4,8 @@ import { CheckCircle2, LogOut, ShieldCheck, X } from 'lucide-react-native';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
-import { ink } from '@/lib/scout/theme';
+import { ink, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import {
   AUTH_STATE_PROBE_JS,
   isAllowedYouTubeAuthNavigationUrl,
@@ -57,6 +58,8 @@ function YouTubeAuthModalInner({
   onSignedIn?: () => void;
   onSignedOut?: () => void;
 }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
   const [ambiguousRedirect, setAmbiguousRedirect] = useState(false);
@@ -252,82 +255,84 @@ function YouTubeAuthModalInner({
   );
 }
 
-const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-    backgroundColor: ink.bg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: ink.line,
-  },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  title: {
-    color: ink.text,
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  closeBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 12,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-  },
-  banner: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    backgroundColor: ink.panel,
-    borderBottomWidth: 1,
-    borderBottomColor: ink.line,
-  },
-  bannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  webWrap: {
-    flex: 1,
-    position: 'relative',
-  },
-  webview: {
-    flex: 1,
-    backgroundColor: ink.bg,
-  },
-  loading: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(6, 9, 17, 0.35)',
-  },
-  errorBanner: {
-    position: 'absolute',
-    left: 14,
-    right: 14,
-    bottom: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    padding: 12,
-    borderRadius: 14,
-    backgroundColor: ink.panel,
-    borderWidth: 1,
-    borderColor: ink.danger,
-  },
-});
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    root: {
+      flex: 1,
+      backgroundColor: palette.bg,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 12,
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: palette.line,
+    },
+    titleRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flex: 1,
+    },
+    title: {
+      color: palette.text,
+      fontSize: 16,
+      fontWeight: '700',
+    },
+    closeBtn: {
+      width: 36,
+      height: 36,
+      borderRadius: 12,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+    },
+    banner: {
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      backgroundColor: palette.panel,
+      borderBottomWidth: 1,
+      borderBottomColor: palette.line,
+    },
+    bannerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    webWrap: {
+      flex: 1,
+      position: 'relative',
+    },
+    webview: {
+      flex: 1,
+      backgroundColor: palette.bg,
+    },
+    loading: {
+      position: 'absolute',
+      top: 0,
+      right: 0,
+      bottom: 0,
+      left: 0,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: palette.bg === '#000000' ? 'rgba(0, 0, 0, 0.45)' : 'rgba(6, 9, 17, 0.35)',
+    },
+    errorBanner: {
+      position: 'absolute',
+      left: 14,
+      right: 14,
+      bottom: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      padding: 12,
+      borderRadius: 14,
+      backgroundColor: palette.panel,
+      borderWidth: 1,
+      borderColor: palette.danger,
+    },
+  }),
+);

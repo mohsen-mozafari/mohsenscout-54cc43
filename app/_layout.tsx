@@ -12,7 +12,7 @@ import {
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { AppState, Platform } from 'react-native';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { requireOptionalNativeModule } from 'expo';
 import * as DevClient from 'expo-dev-client';
 import { declareCategories } from '@biltme/notifications-expo';
@@ -45,6 +45,7 @@ import {
 } from '@/lib/scout/perf-metrics';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
 import { ink } from '@/lib/scout/theme';
+import { useScoutPalette } from '@/lib/scout/use-theme';
 
 void declareCategories(['Daily Briefing', 'Watchlist Alerts']).catch((err: unknown) => {
   recordDiagnostic(
@@ -95,6 +96,14 @@ void SplashScreen.preventAutoHideAsync().catch(() => undefined);
 
 export default function RootLayout() {
   const { theme } = useUniwind();
+  const palette = useScoutPalette();
+  const navTheme = useMemo(
+    () => ({
+      ...scoutTheme,
+      colors: { ...scoutTheme.colors, background: palette.bg, card: palette.panel },
+    }),
+    [palette.bg, palette.panel],
+  );
   const [fontsLoaded, fontError] = useFonts({
     Vazirmatn_400Regular,
     Vazirmatn_500Medium,
@@ -194,7 +203,7 @@ export default function RootLayout() {
     >
       <KeyboardProvider>
         <HeroUINativeProvider>
-          <ThemeProvider value={theme === 'dark' ? scoutTheme : DefaultTheme}>
+          <ThemeProvider value={theme === 'dark' ? navTheme : DefaultTheme}>
             <Stack>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
               <Stack.Screen

@@ -31,7 +31,6 @@ import {
   Platform,
   ScrollView,
   Share,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -54,6 +53,7 @@ import {
   prettyDate,
   SearchBar,
   ui,
+  useDeskUi,
 } from '@/components/scout/DeskUI';
 import { AccordionCard } from '@/components/scout/library/AccordionCard';
 import { DiagnosticsCard } from '@/components/scout/library/DiagnosticsCard';
@@ -79,6 +79,7 @@ import {
   type ThemeMode,
 } from '@/lib/scout/research-store';
 import {
+  clearSavedExcelReports,
   downloadProjectOfflinePack,
   formatBytes,
   getStorageReport,
@@ -93,6 +94,7 @@ import {
 } from '@/lib/scout/translation';
 import { apiProblem, clearVideoCache, invalidKey, testKey, type Video } from '@/lib/scout/youtube';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles } from '@/lib/scout/use-theme';
 
 type LibraryEntry =
   | { kind: 'story'; key: string; story: Story }
@@ -173,6 +175,8 @@ export default function Library() {
   const reminderHour = useResearch((s) => s.dailyReminderHour);
   const setDailyReminderHour = useResearch((s) => s.setDailyReminderHour);
   const themeMode = useResearch((s) => s.themeMode);
+  const styles = getStyles(themeMode);
+  const deskUi = useDeskUi();
   const setThemeMode = useResearch((s) => s.setThemeMode);
   const storageError = useResearch((s) => s.storageError);
   const retryPersist = useResearch((s) => s.retryPersist);
@@ -207,6 +211,7 @@ export default function Library() {
   const [keyError, setKeyError] = useState('');
   const [cacheState, setCacheState] = useState('');
   const [cacheBusy, setCacheBusy] = useState(false);
+  const [clearingWorkbooks, setClearingWorkbooks] = useState(false);
   const [optimizing, setOptimizing] = useState(false);
   const [storageReport, setStorageReport] = useState<StorageReport | null>(null);
   const [resourcesError, setResourcesError] = useState('');
@@ -550,6 +555,28 @@ export default function Library() {
     }
   };
 
+  const handleClearWorkbooks = async () => {
+    if (clearingWorkbooks || cacheBusy || optimizing) return;
+    setClearingWorkbooks(true);
+    setCacheState('');
+    try {
+      const res = await clearSavedExcelReports();
+      if (!mountedRef.current) return;
+      refreshStorageReport();
+      setCacheState(
+        res.removed > 0
+          ? `Removed ${res.removed} Excel ${
+              res.removed === 1 ? 'report' : 'reports'
+            } (${formatBytes(res.freedBytes)} freed).`
+          : 'No saved Excel reports to remove.',
+      );
+    } catch {
+      if (mountedRef.current) setCacheState('Could not remove saved Excel reports.');
+    } finally {
+      if (mountedRef.current) setClearingWorkbooks(false);
+    }
+  };
+
   const totalSaved = items.length + savedVideos.length;
   const totalNotes = useMemo(() => {
     const keys = new Set<string>();
@@ -715,7 +742,7 @@ export default function Library() {
           </View>
         </View>
       ),
-    [copiedVideoId, timestampNotes, toggleSavedVideo],
+    [copiedVideoId, styles, timestampNotes, toggleSavedVideo],
   );
 
   return (
@@ -782,7 +809,7 @@ export default function Library() {
                                   setLibTab(opt.value);
                                 }
                               }}
-                              style={[ui.chip, active && ui.chipActive]}
+                              style={[ui.chip, deskUi.chip, active && ui.chipActive]}
                             >
                               <Text
                                 numberOfLines={1}
@@ -800,7 +827,7 @@ export default function Library() {
                             onPress={() => {
                               setProjectFilter('');
                             }}
-                            style={[ui.chip, ui.chipActive]}
+                            style={[ui.chip, deskUi.chip, ui.chipActive]}
                           >
                             <Text
                               numberOfLines={1}
@@ -824,7 +851,7 @@ export default function Library() {
                             onPress={() => {
                               setTagFilter('');
                             }}
-                            style={[ui.chip, ui.chipActive]}
+                            style={[ui.chip, deskUi.chip, ui.chipActive]}
                           >
                             <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
                               {tagFilter} ×
@@ -1466,8 +1493,24 @@ export default function Library() {
                           {formatBytes(storageReport.translationBytes)}
                         </Text>
                       </View>
+                      {(Platform.OS === 'android' || storageReport.workbookCount > 0) && (
+                        <View style={styles.storageCell}>
+                          <Text style={styles.storageCellLabel}>
+                            Excel Reports ({storageReport.workbookCount})
+                          </Text>
+                          <Text style={styles.storageCellVal}>
+                            {formatBytes(storageReport.workbookBytes)}
+                          </Text>
+                        </View>
+                      )}
                     </View>
                   ) : null}
+                  {storageReport?.health === 'heavy' && (
+                    <Text style={[ui.small, { color: ink.amber }]}>
+                      Storage is heavy — export finished project briefs, clear old Excel reports, or
+                      run Optimize DB.
+                    </Text>
+                  )}
                   <Text style={ui.small}>
                     Automatic daily maintenance prunes stale caches while protecting saved stories,
                     notes, and project offline packs.
@@ -1493,6 +1536,13 @@ export default function Library() {
                       onPress={() => void clearCache()}
                       busy={cacheBusy}
                     />
+                    {storageReport && storageReport.workbookCount > 0 && (
+                      <Action
+                        title="Clear Excel reports"
+                        onPress={() => void handleClearWorkbooks()}
+                        busy={clearingWorkbooks}
+                      />
+                    )}
                     <Action
                       title="Creator resources"
                       icon={<ExternalLink size={14} color={ink.secondary} strokeWidth={1.8} />}
@@ -1542,7 +1592,7 @@ export default function Library() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   screen: {
     flex: 1,
     backgroundColor: 'transparent',
@@ -1565,7 +1615,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   title: {
-    color: ink.text,
+    color: p.text,
     fontSize: 24,
     lineHeight: 30,
     fontWeight: '800',
@@ -1575,22 +1625,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   summaryPillText: {
     fontSize: 11.5,
     fontWeight: '700',
-    color: ink.secondary,
+    color: p.secondary,
     fontVariant: ['tabular-nums'],
   },
   segmentBar: {
     flexDirection: 'row',
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     padding: 4,
     gap: 4,
   },
@@ -1605,27 +1655,27 @@ const styles = StyleSheet.create({
     borderRadius: 11,
   },
   segmentBtnActive: {
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   segmentLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '600',
   },
   segmentLabelActive: {
-    color: ink.accent,
+    color: p.accent,
     fontWeight: '700',
   },
   segmentCount: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   segmentCountActive: {
-    color: ink.accent,
+    color: p.accent,
   },
   savedHeader: {
     marginBottom: 12,
@@ -1641,9 +1691,9 @@ const styles = StyleSheet.create({
   },
   filterDrawer: {
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     padding: 13,
     gap: 10,
   },
@@ -1657,10 +1707,10 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   videoMetaBox: {
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 16,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     padding: 12,
     gap: 6,
   },
@@ -1668,10 +1718,10 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   card: {
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     padding: 15,
     gap: 12,
   },
@@ -1682,20 +1732,20 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   cardTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 15,
     fontWeight: '700',
     flex: 1,
   },
   accordionCard: {
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     overflow: 'hidden',
   },
   accordionCardOpen: {
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   accordionHeader: {
     flexDirection: 'row',
@@ -1706,7 +1756,7 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   accordionTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 14.5,
     fontWeight: '700',
     flex: 1,
@@ -1721,7 +1771,7 @@ const styles = StyleSheet.create({
     paddingBottom: 15,
     paddingTop: 4,
     borderTopWidth: 1,
-    borderTopColor: ink.line,
+    borderTopColor: p.line,
     gap: 10,
   },
   heading: {
@@ -1741,13 +1791,13 @@ const styles = StyleSheet.create({
   textInput: {
     flex: 1,
     minHeight: 40,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
+    backgroundColor: p.raised,
+    borderColor: p.lineStrong,
     borderWidth: 1,
     borderRadius: 12,
     paddingHorizontal: 12,
     paddingVertical: 8,
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
   },
   listStack: {
@@ -1759,12 +1809,12 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 11,
     borderRadius: 13,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   projectTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     fontWeight: '700',
   },
@@ -1779,9 +1829,9 @@ const styles = StyleSheet.create({
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   glossaryRow: {
     flexDirection: 'row',
@@ -1790,22 +1840,22 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 8,
     borderRadius: 11,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   glossarySource: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12.5,
     fontWeight: '700',
   },
   glossaryArrow: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
   },
   glossaryTarget: {
     flex: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 12.5,
     fontWeight: '600',
   },
@@ -1821,52 +1871,52 @@ const styles = StyleSheet.create({
     letterSpacing: 0,
   },
   statusPill: {
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 3.5,
   },
   statusPillLive: {
-    backgroundColor: ink.liveSoft,
+    backgroundColor: p.liveSoft,
     borderWidth: 1,
-    borderColor: ink.liveBorder,
+    borderColor: p.liveBorder,
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 3.5,
   },
   statusPillAmber: {
-    backgroundColor: ink.amberSoft,
+    backgroundColor: p.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: p.amberBorder,
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 3.5,
   },
   statusPillNeutral: {
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     borderRadius: 999,
     paddingHorizontal: 9,
     paddingVertical: 3.5,
   },
-  statusText: { color: ink.accent, fontSize: 11, fontWeight: '700' },
-  statusTextLive: { color: ink.live, fontSize: 11, fontWeight: '700' },
-  statusTextAmber: { color: ink.amber, fontSize: 11, fontWeight: '700' },
-  statusTextNeutral: { color: ink.secondary, fontSize: 11, fontWeight: '700' },
+  statusText: { color: p.accent, fontSize: 11, fontWeight: '700' },
+  statusTextLive: { color: p.live, fontSize: 11, fontWeight: '700' },
+  statusTextAmber: { color: p.amber, fontSize: 11, fontWeight: '700' },
+  statusTextNeutral: { color: p.secondary, fontSize: 11, fontWeight: '700' },
   keyInput: {
     minHeight: 44,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
+    backgroundColor: p.raised,
+    borderColor: p.lineStrong,
     borderWidth: 1,
     borderRadius: 14,
     paddingHorizontal: 14,
-    color: ink.text,
+    color: p.text,
   },
   successText: {
-    color: ink.live,
+    color: p.live,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1886,18 +1936,18 @@ const styles = StyleSheet.create({
     flexBasis: '45%',
     padding: 10,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 3,
   },
   storageCellLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11,
     fontWeight: '600',
   },
   storageCellVal: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1910,15 +1960,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 10,
     borderRadius: 14,
-    backgroundColor: ink.dangerSoft,
+    backgroundColor: p.dangerSoft,
     borderWidth: 1,
-    borderColor: ink.dangerBorder,
+    borderColor: p.dangerBorder,
   },
   storageAlertText: {
     flex: 1,
-    color: ink.danger,
+    color: p.danger,
     fontSize: 12,
     lineHeight: 17,
     fontWeight: '600',
   },
-});
+}));

@@ -43,6 +43,8 @@ type NativeScoutPythonModule = {
   openWorkbook(fileName: string): Promise<boolean>;
   shareWorkbook(fileName: string): Promise<boolean>;
   pruneWorkbooks?: () => Promise<number>;
+  getWorkbookStats?: () => Promise<{ count: number; bytes: number }>;
+  clearWorkbooks?: (retainLatest: number) => Promise<{ removed: number; freedBytes: number }>;
 };
 
 let pythonScanCounter = 0;
@@ -154,5 +156,47 @@ export async function pruneAndroidPythonWorkbooks(): Promise<number> {
     return typeof removed === 'number' && Number.isFinite(removed) ? removed : 0;
   } catch {
     return 0;
+  }
+}
+
+export async function getAndroidPythonWorkbookStats(): Promise<{ count: number; bytes: number }> {
+  if (Platform.OS !== 'android') return { count: 0, bytes: 0 };
+  try {
+    const mod = nativeModule();
+    if (typeof mod.getWorkbookStats !== 'function') return { count: 0, bytes: 0 };
+    const stats = await mod.getWorkbookStats();
+    const count =
+      typeof stats?.count === 'number' && Number.isFinite(stats.count)
+        ? Math.max(0, Math.round(stats.count))
+        : 0;
+    const bytes =
+      typeof stats?.bytes === 'number' && Number.isFinite(stats.bytes)
+        ? Math.max(0, Math.round(stats.bytes))
+        : 0;
+    return { count, bytes };
+  } catch {
+    return { count: 0, bytes: 0 };
+  }
+}
+
+export async function clearAndroidPythonWorkbooks(
+  retainLatest = 0,
+): Promise<{ removed: number; freedBytes: number }> {
+  if (Platform.OS !== 'android') return { removed: 0, freedBytes: 0 };
+  try {
+    const mod = nativeModule();
+    if (typeof mod.clearWorkbooks !== 'function') return { removed: 0, freedBytes: 0 };
+    const result = await mod.clearWorkbooks(Math.max(0, Math.round(retainLatest)));
+    const removed =
+      typeof result?.removed === 'number' && Number.isFinite(result.removed)
+        ? Math.max(0, Math.round(result.removed))
+        : 0;
+    const freedBytes =
+      typeof result?.freedBytes === 'number' && Number.isFinite(result.freedBytes)
+        ? Math.max(0, Math.round(result.freedBytes))
+        : 0;
+    return { removed, freedBytes };
+  } catch {
+    return { removed: 0, freedBytes: 0 };
   }
 }

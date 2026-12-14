@@ -16,7 +16,8 @@ import {
   getFullRuntimeDiagnostics,
   type FullRuntimeDiagnostics,
 } from '@/lib/scout/perf-metrics';
-import { ink } from '@/lib/scout/theme';
+import { ink, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 
 type DiagnosticsCardProps = {
   expanded: boolean;
@@ -42,6 +43,8 @@ function formatMs(val: number | null | undefined): string {
 }
 
 function MetricRow({ label, value }: { label: string; value: string }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   return (
     <View style={styles.metricRow}>
       <Text style={styles.metricLabel}>{label}</Text>
@@ -51,6 +54,8 @@ function MetricRow({ label, value }: { label: string; value: string }) {
 }
 
 export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const [logs, setLogs] = useState<CrashLogEntry[]>([]);
   const [perfDiag, setPerfDiag] = useState<FullRuntimeDiagnostics | null>(null);
   const [busy, setBusy] = useState(false);
@@ -288,112 +293,114 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   );
 }
 
-const styles = StyleSheet.create({
-  engineRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  engineLabel: {
-    color: ink.quiet,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  engineValue: {
-    color: ink.accent,
-    fontSize: 12.5,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  perfCard: {
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: 12,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.line,
-    gap: 6,
-  },
-  perfHeading: {
-    color: ink.text,
-    fontSize: 12.5,
-    fontWeight: '700',
-    marginBottom: 2,
-  },
-  metricRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 6,
-  },
-  metricLabel: {
-    color: ink.quiet,
-    fontSize: 11.5,
-    flexShrink: 1,
-  },
-  metricValue: {
-    color: ink.secondary,
-    fontSize: 11.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-    flexShrink: 1,
-  },
-  statusMsg: {
-    color: ink.live,
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  emptyBox: {
-    padding: 12,
-    borderRadius: 12,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  emptyText: {
-    color: ink.quiet,
-    fontSize: 12.5,
-  },
-  logList: {
-    gap: 8,
-  },
-  logItem: {
-    padding: 10,
-    borderRadius: 10,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.line,
-    gap: 4,
-  },
-  logHead: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-  },
-  logCategory: {
-    color: ink.amber,
-    fontSize: 10.5,
-    fontWeight: '800',
-    letterSpacing: 0.4,
-  },
-  logTime: {
-    color: ink.quiet,
-    fontSize: 11,
-    fontVariant: ['tabular-nums'],
-  },
-  logMessage: {
-    color: ink.secondary,
-    fontSize: 12,
-    lineHeight: 16,
-  },
-});
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    engineRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.line,
+    },
+    engineLabel: {
+      color: palette.quiet,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    engineValue: {
+      color: palette.accent,
+      fontSize: 12.5,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    perfCard: {
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      borderRadius: 12,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.line,
+      gap: 6,
+    },
+    perfHeading: {
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+      marginBottom: 2,
+    },
+    metricRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 6,
+    },
+    metricLabel: {
+      color: palette.quiet,
+      fontSize: 11.5,
+      flexShrink: 1,
+    },
+    metricValue: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+      flexShrink: 1,
+    },
+    statusMsg: {
+      color: palette.live,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    emptyBox: {
+      padding: 12,
+      borderRadius: 12,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.line,
+    },
+    emptyText: {
+      color: palette.quiet,
+      fontSize: 12.5,
+    },
+    logList: {
+      gap: 8,
+    },
+    logItem: {
+      padding: 10,
+      borderRadius: 10,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.line,
+      gap: 4,
+    },
+    logHead: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    logCategory: {
+      color: palette.amber,
+      fontSize: 10.5,
+      fontWeight: '800',
+      letterSpacing: 0.4,
+    },
+    logTime: {
+      color: palette.quiet,
+      fontSize: 11,
+      fontVariant: ['tabular-nums'],
+    },
+    logMessage: {
+      color: palette.secondary,
+      fontSize: 12,
+      lineHeight: 16,
+    },
+  }),
+);

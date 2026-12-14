@@ -35,6 +35,7 @@ import {
 import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { translateVideo, type TranslatedVideo } from '@/lib/scout/translation';
 import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
@@ -81,6 +82,8 @@ function VideoCardInner({
   onPlay: (video: Video) => void;
   onToggleSave: (video: Video) => void;
 }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const [linkError, setLinkError] = useState('');
   const [bilingual, setBilingual] = useState(false);
   const [translating, setTranslating] = useState(false);
@@ -536,15 +539,16 @@ function VideoCardInner({
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: ink.panel,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
-    overflow: 'hidden',
-  },
+const getStyles = createThemedStyles((palette) =>
+  StyleSheet.create({
+    card: {
+      backgroundColor: palette.panel,
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: palette.line,
+      borderTopColor: palette.specular,
+      overflow: 'hidden',
+    },
   thumbWrap: {
     width: '100%',
     aspectRatio: 16 / 9,
@@ -599,11 +603,11 @@ const styles = StyleSheet.create({
   },
   velocityTrending: {
     backgroundColor: 'rgba(28, 20, 8, 0.85)',
-    borderColor: ink.amberBorder,
+    borderColor: palette.amberBorder,
   },
   velocityNormal: {
-    backgroundColor: 'rgba(7, 17, 29, 0.84)',
-    borderColor: ink.accentBorder,
+    backgroundColor: palette.isObsidian ? 'rgba(12, 12, 15, 0.88)' : 'rgba(7, 17, 29, 0.84)',
+    borderColor: palette.accentBorder,
   },
   velocityText: {
     fontSize: 10.5,
@@ -620,7 +624,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(6, 9, 17, 0.86)',
   },
   durationText: {
-    color: ink.text,
+    color: palette.text,
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -633,7 +637,7 @@ const styles = StyleSheet.create({
     gap: 4,
   },
   title: {
-    color: ink.text,
+    color: palette.text,
     fontSize: 15.5,
     fontWeight: '700',
     lineHeight: 21.5,
@@ -642,14 +646,14 @@ const styles = StyleSheet.create({
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
     fontFamily: faFont.bold,
-    color: ink.faTitle,
+    color: palette.faTitle,
     letterSpacing: 0,
   },
   faText: {
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
     fontFamily: faFont.regular,
-    color: ink.faText,
+    color: palette.faText,
     letterSpacing: 0,
   },
   metaRow: {
@@ -659,7 +663,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   channel: {
-    color: ink.accent,
+    color: palette.accent,
     fontSize: 12.5,
     fontWeight: '700',
     flexShrink: 1,
@@ -671,4 +675,5 @@ const styles = StyleSheet.create({
     paddingTop: 2,
     paddingRight: 6,
   },
-});
+  }),
+);

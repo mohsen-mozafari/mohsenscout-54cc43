@@ -73,6 +73,7 @@ import {
   useResearch,
 } from '@/lib/scout/research-store';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import {
   cachedVideoTranslation,
   translateVideo,
@@ -166,6 +167,7 @@ const useVideoPlayerPortal = create<VideoPlayerPortalState>((set) => ({
  * can genuinely hide both status bar and navigation bar in fullscreen immersive mode.
  */
 export function VideoPlayerPortalHost() {
+  const styles = getStyles(useThemeMode());
   const entry = useVideoPlayerPortal((s) => s.entry);
   const fullscreenRef = useRef(false);
   const exitFullscreenRef = useRef<(() => void) | null>(null);
@@ -291,6 +293,7 @@ function VideoPlayerSheet({
   fullscreenRef: React.MutableRefObject<boolean>;
   exitFullscreenRef: React.MutableRefObject<(() => void) | null>;
 }) {
+  const styles = getStyles(useThemeMode());
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -1801,7 +1804,7 @@ function VideoPlayerSheet({
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   androidOverlay: {
     position: 'absolute',
     top: 0,
@@ -1810,11 +1813,11 @@ const styles = StyleSheet.create({
     bottom: 0,
     zIndex: 9999,
     elevation: 9999,
-    backgroundColor: ink.bg,
+    backgroundColor: p.bg,
   },
   root: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: p.bg,
   },
   rootFullscreen: {
     backgroundColor: '#000000',
@@ -1826,9 +1829,9 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
     paddingVertical: 8,
-    backgroundColor: ink.bg,
+    backgroundColor: p.bg,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: p.line,
   },
   topBarHidden: {
     height: 0,
@@ -1848,7 +1851,7 @@ const styles = StyleSheet.create({
   },
   channelTop: {
     flexShrink: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     fontWeight: '700',
   },
@@ -1859,12 +1862,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   timeBadgeText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1880,13 +1883,13 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   topIconBtnActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   closeBtn: {
     width: 32,
@@ -1894,9 +1897,9 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   stageWrap: {
     backgroundColor: '#000000',
@@ -1918,13 +1921,13 @@ const styles = StyleSheet.create({
     zIndex: 25,
   },
   captionsToastText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 12,
     fontWeight: '600',
   },
   fsPillBtnActive: {
     backgroundColor: 'rgba(114, 230, 255, 0.18)',
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   loadingOverlay: {
     position: 'absolute',
@@ -1955,7 +1958,7 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(255, 255, 255, 0.18)',
   },
   fsPillText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1977,12 +1980,12 @@ const styles = StyleSheet.create({
     gap: 8,
     paddingHorizontal: 12,
     paddingVertical: 10,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: p.line,
   },
   qualityDrawerLabel: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontWeight: '600',
   },
@@ -1995,16 +1998,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 9,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   qualityChipActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   qualityChipText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -2014,9 +2017,9 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 12,
     paddingVertical: 8,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: p.line,
   },
   transportGroup: {
     flexDirection: 'row',
@@ -2032,21 +2035,21 @@ const styles = StyleSheet.create({
     minWidth: 34,
     height: 32,
     borderRadius: 10,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   ctrlBtnPrimary: {
-    backgroundColor: ink.accent,
-    borderColor: ink.accent,
+    backgroundColor: p.accent,
+    borderColor: p.accent,
     paddingHorizontal: 13,
   },
   ctrlBtnActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   ctrlLabel: {
-    color: ink.text,
+    color: p.text,
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -2057,9 +2060,9 @@ const styles = StyleSheet.create({
     gap: 7,
     paddingHorizontal: 12,
     paddingVertical: 9,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderBottomWidth: 1,
-    borderBottomColor: ink.line,
+    borderBottomColor: p.line,
   },
   scroll: {
     flex: 1,
@@ -2076,15 +2079,15 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 10,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   headerBlock: {
     gap: 7,
   },
   title: {
-    color: ink.text,
+    color: p.text,
     fontSize: 17.5,
     fontWeight: '700',
     lineHeight: 24,
@@ -2093,14 +2096,14 @@ const styles = StyleSheet.create({
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
     fontFamily: faFont.bold,
-    color: ink.faTitle,
+    color: p.faTitle,
     letterSpacing: 0,
   },
   faText: {
     writingDirection: 'rtl',
     textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
     fontFamily: faFont.regular,
-    color: ink.faText,
+    color: p.faText,
     letterSpacing: 0,
   },
   metaRow: {
@@ -2110,7 +2113,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   channel: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -2124,12 +2127,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   velocityTrending: {
-    backgroundColor: ink.amberSoft,
-    borderColor: ink.amberBorder,
+    backgroundColor: p.amberSoft,
+    borderColor: p.amberBorder,
   },
   velocityNormal: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   velocityText: {
     fontSize: 11,
@@ -2145,11 +2148,11 @@ const styles = StyleSheet.create({
   segmentBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 13,
     padding: 4,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 4,
   },
   segmentBtn: {
@@ -2161,33 +2164,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
   },
   segmentBtnActive: {
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   segmentText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   segmentTextActive: {
-    color: ink.accent,
+    color: p.accent,
     fontWeight: '700',
   },
   tabPanel: {
     gap: 12,
   },
   descCard: {
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     padding: 13,
     gap: 9,
   },
   descText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 13.5,
     lineHeight: 20,
   },
@@ -2199,7 +2202,7 @@ const styles = StyleSheet.create({
     paddingTop: 2,
   },
   descToggleText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 13,
     fontWeight: '600',
   },
@@ -2215,17 +2218,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 10,
     borderRadius: 12,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   queueNavNext: {
     justifyContent: 'flex-end',
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   queueNavText: {
     flex: 1,
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -2240,12 +2243,12 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   nowChipText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -2255,10 +2258,10 @@ const styles = StyleSheet.create({
     minHeight: 38,
     paddingHorizontal: 11,
     borderRadius: 11,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
-    color: ink.text,
+    borderColor: p.line,
+    color: p.text,
     fontSize: 13,
   },
   addNoteBtn: {
@@ -2267,7 +2270,7 @@ const styles = StyleSheet.create({
     borderRadius: 11,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   noteRow: {
     flexDirection: 'row',
@@ -2276,26 +2279,26 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 9,
     borderRadius: 12,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   tsBadge: {
     paddingHorizontal: 8,
     paddingVertical: 3.5,
     borderRadius: 8,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   tsBadgeText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   emptyTabHint: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 13,
     lineHeight: 19,
     paddingHorizontal: 4,
@@ -2309,16 +2312,16 @@ const styles = StyleSheet.create({
     gap: 11,
     padding: 9,
     borderRadius: 14,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   thumbWrap: {
     width: 116,
     height: 66,
     borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     position: 'relative',
   },
   thumb: {
@@ -2337,7 +2340,7 @@ const styles = StyleSheet.create({
     paddingVertical: 2,
     borderRadius: 5,
     backgroundColor: 'rgba(6, 9, 17, 0.85)',
-    color: ink.text,
+    color: p.text,
     fontSize: 10,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -2348,9 +2351,9 @@ const styles = StyleSheet.create({
     minWidth: 0,
   },
   upNextTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 18,
   },
-});
+}));

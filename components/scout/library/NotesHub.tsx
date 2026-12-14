@@ -26,7 +26,6 @@ import {
   I18nManager,
   Platform,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   View,
@@ -41,6 +40,7 @@ import {
   hasPersianScript,
   SearchBar,
   ui,
+  useDeskUi,
 } from '@/components/scout/DeskUI';
 import type { Story } from '@/lib/scout/feed';
 import { useNews, useSaved } from '@/lib/scout/news-store';
@@ -52,6 +52,7 @@ import {
 } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { faFont, ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import type { Video } from '@/lib/scout/youtube';
 
 type NoteFilter = 'all' | 'notes' | 'quotes' | 'timestamps';
@@ -84,6 +85,8 @@ export function NotesHub({
   contentContainerStyle?: StyleProp<ViewStyle>;
   listRef?: RefObject<FlatList<UnifiedNoteItem> | null>;
 }) {
+  const styles = getStyles(useThemeMode());
+  const deskUi = useDeskUi();
   const annotations = useResearch((s) => s.annotations);
   const timestampNotes = useResearch((s) => s.timestampNotes);
   const savedVideos = useResearch((s) => s.savedVideos);
@@ -304,7 +307,7 @@ export function NotesHub({
                   onPress={() => {
                     setFilter(chip.value);
                   }}
-                  style={[ui.chip, active && ui.chipActive]}
+                  style={[ui.chip, deskUi.chip, active && ui.chipActive]}
                 >
                   <Text numberOfLines={1} style={[ui.chipText, active && ui.chipTextActive]}>
                     {chip.label}
@@ -536,6 +539,7 @@ export function NotesHub({
       handleSaveEdit,
       onPlayVideo,
       removeTimestampNote,
+      styles,
       toggleStoryQuote,
     ],
   );
@@ -583,7 +587,7 @@ export function NotesHub({
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   wrap: {
     gap: 12,
   },
@@ -603,10 +607,10 @@ const styles = StyleSheet.create({
   },
   card: {
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
-    borderTopColor: ink.specular,
+    borderColor: p.line,
+    borderTopColor: p.specular,
     padding: 14,
     gap: 10,
   },
@@ -628,7 +632,7 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
   },
   sourceText: {
-    color: ink.amber,
+    color: p.amber,
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -636,17 +640,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 2,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   tagText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 10.5,
     fontWeight: '700',
   },
   cardTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 15,
     fontWeight: '700',
     lineHeight: 20,
@@ -654,12 +658,12 @@ const styles = StyleSheet.create({
   noteBubble: {
     padding: 11,
     borderRadius: 12,
-    backgroundColor: ink.amberSoft,
+    backgroundColor: p.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: p.amberBorder,
   },
   noteBody: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     lineHeight: 20,
   },
@@ -672,13 +676,13 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 10,
     borderRadius: 12,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   quoteText: {
     flex: 1,
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12.8,
     lineHeight: 19,
   },
@@ -688,9 +692,9 @@ const styles = StyleSheet.create({
     gap: 8,
     padding: 9,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   tsBadge: {
     flexDirection: 'row',
@@ -699,17 +703,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
   },
   tsBadgeText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   tsText: {
     flex: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 12.8,
     lineHeight: 18,
   },
@@ -744,12 +748,12 @@ const styles = StyleSheet.create({
   editInput: {
     minHeight: 68,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     paddingHorizontal: 11,
     paddingVertical: 9,
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     lineHeight: 20,
     textAlignVertical: 'top',
@@ -766,7 +770,7 @@ const styles = StyleSheet.create({
     gap: 7,
     paddingTop: 4,
     borderTopWidth: 1,
-    borderTopColor: ink.line,
+    borderTopColor: p.line,
   },
   smallBtn: {
     flexDirection: 'row',
@@ -775,17 +779,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   smallBtnPrimary: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   smallBtnText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
   },
-});
+}));

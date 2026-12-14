@@ -22,7 +22,8 @@ import {
 import type { Story } from '@/lib/scout/feed';
 import { useSaved } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
-import { faFont, ink } from '@/lib/scout/theme';
+import { faFont, ink, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import type { Video } from '@/lib/scout/youtube';
 
 export function ProjectPickerModal({
@@ -42,6 +43,8 @@ export function ProjectPickerModal({
   video?: Video;
   onClose: () => void;
 }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const projects = useResearch((s) => s.projects);
   const createProject = useResearch((s) => s.createProject);
   const toggleItemInProject = useResearch((s) => s.toggleItemInProject);
@@ -221,118 +224,121 @@ export function ProjectPickerModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(2, 4, 10, 0.78)',
-    justifyContent: 'center',
-    padding: 18,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 480,
-    alignSelf: 'center',
-    backgroundColor: ink.panel,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-    padding: 16,
-    gap: 14,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  title: {
-    color: ink.text,
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  closeBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
-    backgroundColor: ink.raised,
-    borderColor: ink.line,
-    borderWidth: 1,
-  },
-  createRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  input: {
-    flex: 1,
-    minWidth: 0,
-    color: ink.text,
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    minHeight: 40,
-    fontSize: 13.5,
-  },
-  faRtlInput: {
-    writingDirection: 'rtl',
-    textAlign: 'right',
-    fontFamily: faFont.regular,
-    letterSpacing: 0,
-  },
-  faRtlText: {
-    writingDirection: 'rtl',
-    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
-    fontFamily: faFont.regular,
-    letterSpacing: 0,
-  },
-  list: {
-    maxHeight: 260,
-  },
-  emptyBox: {
-    padding: 16,
-    borderRadius: 14,
-    backgroundColor: ink.surfaceSoft,
-    borderWidth: 1,
-    borderColor: ink.line,
-    alignItems: 'center',
-    gap: 8,
-  },
-  projectRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    paddingHorizontal: 13,
-    paddingVertical: 11,
-    borderRadius: 14,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  projectRowActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
-  },
-  projectName: {
-    color: ink.text,
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  checkBox: {
-    width: 24,
-    height: 24,
-    borderRadius: 999,
-    borderWidth: 1.5,
-    borderColor: ink.lineStrong,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  checkBoxActive: {
-    backgroundColor: ink.accent,
-    borderColor: ink.accent,
-  },
-  footer: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-  },
-});
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: palette.bg === '#000000' ? 'rgba(0, 0, 0, 0.82)' : 'rgba(2, 4, 10, 0.78)',
+      justifyContent: 'center',
+      padding: 18,
+    },
+    card: {
+      width: '100%',
+      maxWidth: 480,
+      alignSelf: 'center',
+      backgroundColor: palette.panel,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      borderTopColor: palette.specular,
+      padding: 16,
+      gap: 14,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+    },
+    title: {
+      color: palette.text,
+      fontSize: 17,
+      fontWeight: '700',
+    },
+    closeBtn: {
+      width: 32,
+      height: 32,
+      borderRadius: 10,
+      backgroundColor: palette.raised,
+      borderColor: palette.line,
+      borderWidth: 1,
+    },
+    createRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    input: {
+      flex: 1,
+      minWidth: 0,
+      color: palette.text,
+      backgroundColor: palette.raised,
+      borderColor: palette.lineStrong,
+      borderWidth: 1,
+      borderRadius: 12,
+      paddingHorizontal: 12,
+      minHeight: 40,
+      fontSize: 13.5,
+    },
+    faRtlInput: {
+      writingDirection: 'rtl',
+      textAlign: 'right',
+      fontFamily: faFont.regular,
+      letterSpacing: 0,
+    },
+    faRtlText: {
+      writingDirection: 'rtl',
+      textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+      fontFamily: faFont.regular,
+      letterSpacing: 0,
+    },
+    list: {
+      maxHeight: 260,
+    },
+    emptyBox: {
+      padding: 16,
+      borderRadius: 14,
+      backgroundColor: palette.surfaceSoft,
+      borderWidth: 1,
+      borderColor: palette.line,
+      alignItems: 'center',
+      gap: 8,
+    },
+    projectRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 10,
+      paddingHorizontal: 13,
+      paddingVertical: 11,
+      borderRadius: 14,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.line,
+    },
+    projectRowActive: {
+      backgroundColor: palette.accentSoft,
+      borderColor: palette.accentBorder,
+    },
+    projectName: {
+      color: palette.text,
+      fontSize: 14,
+      fontWeight: '700',
+    },
+    checkBox: {
+      width: 24,
+      height: 24,
+      borderRadius: 999,
+      borderWidth: 1.5,
+      borderColor: palette.lineStrong,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    checkBoxActive: {
+      backgroundColor: palette.accent,
+      borderColor: palette.accent,
+    },
+    footer: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+    },
+  }),
+);

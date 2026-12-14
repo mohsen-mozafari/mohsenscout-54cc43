@@ -16,12 +16,11 @@ import {
 } from 'lucide-react-native';
 import { Input, PressableFeedback } from 'heroui-native';
 import {
+  Platform,
   ActivityIndicator,
   FlatList,
   I18nManager,
   KeyboardAvoidingView,
-  Platform,
-  StyleSheet,
   Text,
   View,
 } from 'react-native';
@@ -49,21 +48,17 @@ import {
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
-import { getKey, useConnection } from '@/lib/scout/connection';
+import { useConnection } from '@/lib/scout/connection';
 import {
   isPythonScoutInvalidKey,
   openAndroidPythonWorkbook,
-  runAndroidPythonScout,
   shareAndroidPythonWorkbook,
   type AndroidPythonScoutResponse,
 } from '@/lib/scout/python-scout';
-import {
-  currentQuotaDay,
-  releaseQuotaReservation,
-  tryReserveQuota,
-  useResearch,
-} from '@/lib/scout/research-store';
-import { faFont, ink } from '@/lib/scout/theme';
+import { useResearch } from '@/lib/scout/research-store';
+import { useScanCoordinator } from '@/lib/scout/scan-coordinator';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 import type { Video } from '@/lib/scout/youtube';
 
 type SinceOption = 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
@@ -170,31 +165,45 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
 export default function PythonScoutScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   const configured = useConnection((s) => s.configured);
   const connectionStatus = useConnection((s) => s.status);
   const initializeConnection = useConnection((s) => s.initialize);
-  const markConnection = useConnection((s) => s.mark);
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
-  const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
   const lastPythonScout = useResearch((s) => s.lastPythonScout);
-  const setLastPythonScout = useResearch((s) => s.setLastPythonScout);
 
-  const [topic, setTopic] = useState(() => lastPythonScout?.topic ?? '');
-  const [since, setSince] = useState<SinceOption>(() => lastPythonScout?.since ?? DEFAULT_SINCE);
-  const [length, setLength] = useState<LengthOption>(
-    () => lastPythonScout?.length ?? DEFAULT_LENGTH,
+  const pythonJob = useScanCoordinator((s) => s.python);
+  const startPythonScan = useScanCoordinator((s) => s.startPythonScan);
+  const cancelPythonScan = useScanCoordinator((s) => s.cancelPythonScan);
+  const abortPythonOnKeyChange = useScanCoordinator((s) => s.abortPythonOnKeyChange);
+  const clearPythonError = useScanCoordinator((s) => s.clearPythonError);
+
+  const loading = pythonJob.active;
+  const cancelling = pythonJob.cancelling;
+  const error = pythonJob.error;
+  const lastRunFailed = pythonJob.lastRunFailed;
+
+  const [topic, setTopic] = useState(() =>
+    pythonJob.active ? pythonJob.topic : (lastPythonScout?.topic ?? ''),
   );
-  const [sort, setSort] = useState<SortOption>(() => lastPythonScout?.sort ?? DEFAULT_SORT);
-  const [maxResults, setMaxResults] = useState<number>(
-    () => lastPythonScout?.maxResults ?? DEFAULT_MAX_RESULTS,
+  const [since, setSince] = useState<SinceOption>(() =>
+    pythonJob.active ? pythonJob.since : (lastPythonScout?.since ?? DEFAULT_SINCE),
+  );
+  const [length, setLength] = useState<LengthOption>(() =>
+    pythonJob.active ? pythonJob.length : (lastPythonScout?.length ?? DEFAULT_LENGTH),
+  );
+  const [sort, setSort] = useState<SortOption>(() =>
+    pythonJob.active ? pythonJob.sort : (lastPythonScout?.sort ?? DEFAULT_SORT),
+  );
+  const [maxResults, setMaxResults] = useState<number>(() =>
+    pythonJob.active ? pythonJob.maxResults : (lastPythonScout?.maxResults ?? DEFAULT_MAX_RESULTS),
   );
   const [showFilters, setShowFilters] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [cancelling, setCancelling] = useState(false);
   const [opening, setOpening] = useState(false);
   const [sharing, setSharing] = useState(false);
-  const [error, setError] = useState('');
+  const [localError, setLocalError] = useState('');
   const [result, setResult] = useState<AndroidPythonScoutResponse | null>(
     () => lastPythonScout?.response ?? null,
   );
@@ -203,19 +212,28 @@ export default function PythonScoutScreen() {
     () => lastPythonScout?.savedAt ?? null,
   );
   const [userEdited, setUserEdited] = useState(false);
-  const [lastRunFailed, setLastRunFailed] = useState(false);
 
   const mountedRef = useRef(true);
-  const scanTokenRef = useRef(0);
-  const runningRef = useRef(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const runningRef = useRef(loading);
+  const wasActiveRef = useRef(loading);
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
   const isAndroid = Platform.OS === 'android';
 
   useEffect(() => {
-    if (userEdited || hydratedFrom !== null || !lastPythonScout) return undefined;
+    runningRef.current = loading;
+    if (loading) {
+      wasActiveRef.current = true;
+    }
+  }, [loading]);
+
+  useEffect(() => {
+    if (!lastPythonScout) return undefined;
+    const backgroundCompleted = wasActiveRef.current && !loading;
+    if (lastPythonScout.savedAt === hydratedFrom) return undefined;
+    if (userEdited && !backgroundCompleted && hydratedFrom !== null) return undefined;
     const frame = requestAnimationFrame(() => {
       if (!mountedRef.current) return;
+      wasActiveRef.current = false;
       setHydratedFrom(lastPythonScout.savedAt);
       setTopic(lastPythonScout.topic);
       setSince(lastPythonScout.since);
@@ -223,10 +241,9 @@ export default function PythonScoutScreen() {
       setSort(lastPythonScout.sort);
       setMaxResults(lastPythonScout.maxResults);
       setResult(lastPythonScout.response);
-      setLastRunFailed(false);
     });
     return () => cancelAnimationFrame(frame);
-  }, [userEdited, hydratedFrom, lastPythonScout]);
+  }, [userEdited, hydratedFrom, lastPythonScout, loading]);
 
   // Only count active filtering criteria (exclude sort ranking and maxResults count).
   const activeFilterCount = (since !== DEFAULT_SINCE ? 1 : 0) + (length !== DEFAULT_LENGTH ? 1 : 0);
@@ -240,30 +257,16 @@ export default function PythonScoutScreen() {
   }, []);
 
   const connectionRevision = useConnection((state) => state.revision);
-  const activeKeyRevisionRef = useRef<number | null>(null);
 
   useEffect(() => {
-    if (
-      activeKeyRevisionRef.current !== null &&
-      activeKeyRevisionRef.current !== connectionRevision &&
-      abortRef.current
-    ) {
-      scanTokenRef.current += 1;
-      setCancelling(true);
-      abortRef.current.abort();
-      setError('The YouTube API key changed during this scan. Run the scan again.');
-    }
-  }, [connectionRevision]);
+    abortPythonOnKeyChange(connectionRevision);
+  }, [abortPythonOnKeyChange, connectionRevision]);
 
   useEffect(() => {
     mountedRef.current = true;
     void initializeConnection();
     return () => {
       mountedRef.current = false;
-      scanTokenRef.current += 1;
-      activeKeyRevisionRef.current = null;
-      abortRef.current?.abort();
-      abortRef.current = null;
     };
   }, [initializeConnection]);
 
@@ -296,169 +299,37 @@ export default function PythonScoutScreen() {
 
   const handleCancel = useCallback(() => {
     if (!loading || cancelling) return;
-    scanTokenRef.current += 1;
-    setCancelling(true);
-    abortRef.current?.abort();
-  }, [cancelling, loading]);
+    cancelPythonScan();
+  }, [cancelPythonScan, cancelling, loading]);
 
   const handleRun = useCallback(
     async (overrideTopic?: string) => {
       if (runningRef.current || loading || cancelling) return;
+      setLocalError('');
+      clearPythonError();
       const target = (overrideTopic ?? topic).trim();
-      if (!target) {
-        setError('Enter a topic to scan with Python Scout.');
-        return;
-      }
-
-      if (!isAndroid) {
-        setError('Python Scout runs on Android devices only.');
-        return;
-      }
-
-      runningRef.current = true;
-      const keyRevision = useConnection.getState().revision;
-      let key = '';
-      try {
-        key = (await getKey()).trim();
-      } catch (err) {
-        runningRef.current = false;
-        if (!mountedRef.current) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Could not read the saved YouTube API key from secure storage.',
-        );
-        return;
-      }
-      if (!mountedRef.current || useConnection.getState().revision !== keyRevision) {
-        runningRef.current = false;
-        return;
-      }
-      if (!key) {
-        runningRef.current = false;
-        markConnection('Not configured');
-        setError('Add a YouTube Data API v3 key in YouTube Search first.');
-        return;
-      }
-
-      const quotaDay = currentQuotaDay();
-      if (!tryReserveQuota('search')) {
-        runningRef.current = false;
-        setError('Today’s YouTube search budget is reached. Wait for the Pacific midnight reset.');
-        return;
-      }
-      // Python Scout can invoke videos.list, channels.list, and videoCategories.list (up to 3 general units).
-      const reservedGeneralUnits = 3;
-      if (!tryReserveQuota('details', reservedGeneralUnits)) {
-        releaseQuotaReservation('search', 1, quotaDay);
-        runningRef.current = false;
-        setError(
-          'Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
-        );
-        return;
-      }
-
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      activeKeyRevisionRef.current = keyRevision;
-      const token = scanTokenRef.current + 1;
-      scanTokenRef.current = token;
-      setLoading(true);
-      setCancelling(false);
-      setError('');
-
-      try {
-        const response = await runAndroidPythonScout(target, key, {
-          maxResults,
-          since,
-          length,
-          sort,
-          signal: controller.signal,
-        });
-        // Native Python scans may have spent API quota before cancellation, so always record real quota spent.
-        if (response.quota.searchCalls > 0 || response.quota.generalUnits > 0) {
-          recordQuotaUsage(response.quota.generalUnits, {
-            searchRequests: response.quota.searchCalls,
-            detailRequests: response.quota.generalUnits,
-          });
-        }
-        if (!mountedRef.current || scanTokenRef.current !== token || controller.signal.aborted) {
-          return;
-        }
-        if (useConnection.getState().revision !== keyRevision) {
-          setLastRunFailed(true);
-          setError('The YouTube API key changed during this scan. Run the scan again.');
-          return;
-        }
-        if (!response.ok) {
-          setLastRunFailed(true);
-          if (isPythonScoutInvalidKey(response)) markConnection('Invalid');
-          setError(response.error ?? 'Python Scout could not complete this scan.');
-        } else {
-          const savedAt = Date.now();
-          markConnection('Connected');
-          setLastRunFailed(false);
-          setResult(response);
-          setHydratedFrom(savedAt);
-          setLastPythonScout({
-            topic: target,
-            since,
-            length,
-            sort,
-            maxResults,
-            response,
-            savedAt,
-          });
-        }
-      } catch (err) {
-        if (!mountedRef.current || scanTokenRef.current !== token || controller.signal.aborted) {
-          return;
-        }
-        setLastRunFailed(true);
-        setError(err instanceof Error ? err.message : 'Python Scout could not complete this scan.');
-      } finally {
-        releaseQuotaReservation('search', 1, quotaDay);
-        releaseQuotaReservation('details', reservedGeneralUnits, quotaDay);
-        runningRef.current = false;
-        if (
-          mountedRef.current &&
-          (scanTokenRef.current === token || abortRef.current === controller)
-        ) {
-          setLoading(false);
-          setCancelling(false);
-          if (abortRef.current === controller) {
-            abortRef.current = null;
-            activeKeyRevisionRef.current = null;
-          }
-        }
-      }
+      wasActiveRef.current = true;
+      await startPythonScan({
+        topic: target,
+        since,
+        length,
+        sort,
+        maxResults,
+      });
     },
-    [
-      cancelling,
-      isAndroid,
-      length,
-      loading,
-      markConnection,
-      maxResults,
-      recordQuotaUsage,
-      setLastPythonScout,
-      since,
-      sort,
-      topic,
-    ],
+    [cancelling, clearPythonError, length, loading, maxResults, since, sort, startPythonScan, topic],
   );
 
   const handleOpenWorkbook = useCallback(async () => {
     const fileName = result?.workbookFileName;
     if (!fileName || opening || sharing) return;
     setOpening(true);
-    setError('');
+    setLocalError('');
     try {
       await openAndroidPythonWorkbook(fileName);
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err instanceof Error ? err.message : 'Could not open the Excel workbook.');
+      setLocalError(err instanceof Error ? err.message : 'Could not open the Excel workbook.');
     } finally {
       if (mountedRef.current) setOpening(false);
     }
@@ -468,12 +339,12 @@ export default function PythonScoutScreen() {
     const fileName = result?.workbookFileName;
     if (!fileName || sharing || opening) return;
     setSharing(true);
-    setError('');
+    setLocalError('');
     try {
       await shareAndroidPythonWorkbook(fileName);
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(err instanceof Error ? err.message : 'Could not share the Excel workbook.');
+      setLocalError(err instanceof Error ? err.message : 'Could not share the Excel workbook.');
     } finally {
       if (mountedRef.current) setSharing(false);
     }
@@ -532,7 +403,7 @@ export default function PythonScoutScreen() {
         <View style={styles.resultTop}>
           {item.breakout !== null && (
             <View style={styles.breakoutPill}>
-              <Sparkles size={11.5} color={ink.live} strokeWidth={2} />
+              <Sparkles size={11.5} color={palette.live} strokeWidth={2} />
               <Text style={styles.breakoutText}>Breakout {item.breakout.toFixed(1)}×</Text>
             </View>
           )}
@@ -566,11 +437,13 @@ export default function PythonScoutScreen() {
         />
       </View>
     ),
-    [handlePlay, savedSet, toggleSavedVideo],
+    [handlePlay, palette.live, savedSet, styles, toggleSavedVideo],
   );
 
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
   const keyReady = configured && connectionStatus !== 'Invalid';
+  const needsKeySetup = !keyReady || Boolean(result && !result.ok && isPythonScoutInvalidKey(result));
+  const displayedError = localError || error;
 
   const listHeader = (
     <View style={styles.headerStack}>
@@ -582,7 +455,7 @@ export default function PythonScoutScreen() {
           onPress={() => goBackOrReplace('/opportunity-radar')}
           style={styles.backPill}
         >
-          <BackIcon size={15} color={ink.text} strokeWidth={2} />
+          <BackIcon size={15} color={palette.text} strokeWidth={2} />
           <Text numberOfLines={1} style={styles.backPillText}>
             Radar
           </Text>
@@ -600,7 +473,7 @@ export default function PythonScoutScreen() {
 
       {/* Screen Title */}
       <View style={styles.titleRow}>
-        <FileSpreadsheet size={21} color={ink.live} strokeWidth={1.9} />
+        <FileSpreadsheet size={21} color={palette.live} strokeWidth={1.9} />
         <Text accessibilityRole="header" style={styles.pageTitle}>
           Python Scout
         </Text>
@@ -609,7 +482,7 @@ export default function PythonScoutScreen() {
       {/* Android-only Notice on Web/iOS */}
       {!isAndroid && (
         <View style={styles.platformBanner}>
-          <Smartphone size={16} color={ink.amber} strokeWidth={1.9} />
+          <Smartphone size={16} color={palette.amber} strokeWidth={1.9} />
           <Text style={styles.platformBannerText}>
             Embedded Excel report generation runs inside the Android APK.
           </Text>
@@ -619,7 +492,7 @@ export default function PythonScoutScreen() {
       {/* Search Capsule + Filters + Scan */}
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
-          <Search size={15} color={ink.quiet} strokeWidth={2} />
+          <Search size={15} color={palette.quiet} strokeWidth={2} />
           <Input
             aria-label="YouTube research topic"
             value={topic}
@@ -629,7 +502,7 @@ export default function PythonScoutScreen() {
             }}
             editable={!loading}
             placeholder="Scan a research topic..."
-            placeholderTextColor={ink.quiet}
+            placeholderTextColor={palette.quiet}
             autoCapitalize="none"
             autoCorrect={false}
             returnKeyType="search"
@@ -647,7 +520,7 @@ export default function PythonScoutScreen() {
               hitSlop={10}
               style={styles.clearBtn}
             >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
+              <X size={14} color={palette.quiet} strokeWidth={2} />
             </PressableFeedback>
           )}
         </View>
@@ -667,7 +540,7 @@ export default function PythonScoutScreen() {
           >
             <SlidersHorizontal
               size={16}
-              color={showFilters || activeFilterCount > 0 ? ink.live : ink.secondary}
+              color={showFilters || activeFilterCount > 0 ? palette.live : palette.secondary}
               strokeWidth={1.9}
             />
           </PressableFeedback>
@@ -690,17 +563,17 @@ export default function PythonScoutScreen() {
             style={[
               styles.scanBtn,
               {
-                backgroundColor: ink.dangerSoft,
+                backgroundColor: palette.dangerSoft,
                 borderWidth: 1,
-                borderColor: ink.dangerBorder,
+                borderColor: palette.dangerBorder,
                 opacity: cancelling ? 0.6 : 1,
               },
             ]}
           >
             {cancelling ? (
-              <ActivityIndicator size="small" color={ink.danger} />
+              <ActivityIndicator size="small" color={palette.danger} />
             ) : (
-              <X size={17} color={ink.danger} strokeWidth={2.2} />
+              <X size={17} color={palette.danger} strokeWidth={2.2} />
             )}
           </PressableFeedback>
         ) : (
@@ -712,7 +585,7 @@ export default function PythonScoutScreen() {
             onPress={() => void handleRun()}
             style={[styles.scanBtn, (!topic.trim() || !isAndroid) && styles.scanBtnDisabled]}
           >
-            <Search size={17} color={ink.black} strokeWidth={2.2} />
+            <Search size={17} color={palette.black} strokeWidth={2.2} />
           </PressableFeedback>
         )}
       </View>
@@ -748,7 +621,7 @@ export default function PythonScoutScreen() {
                 hitSlop={10}
                 style={styles.resetBtn}
               >
-                <RotateCcw size={12} color={ink.live} strokeWidth={2} />
+                <RotateCcw size={12} color={palette.live} strokeWidth={2} />
                 <Text style={styles.resetText}>Reset</Text>
               </PressableFeedback>
             )}
@@ -800,28 +673,32 @@ export default function PythonScoutScreen() {
       {loading && (
         <View style={styles.warningCard}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <ActivityIndicator size="small" color={ink.live} />
-            <Text style={[styles.warningText, { color: ink.text, flex: 1 }]}>
+            <ActivityIndicator size="small" color={palette.live} />
+            <Text style={[styles.warningText, { color: palette.text, flex: 1 }]}>
               Running Python Scout and building the Excel workbook...
             </Text>
           </View>
         </View>
       )}
 
-      {!!error && (
+      {!!displayedError && (
         <ErrorBanner
           actionLabel={
-            !keyReady ? 'Open API Key Settings' : topic.trim() && isAndroid ? 'Retry' : undefined
+            needsKeySetup
+              ? 'Open API Key Settings'
+              : topic.trim() && isAndroid
+                ? 'Retry'
+                : undefined
           }
           onAction={
-            !keyReady
+            needsKeySetup
               ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
               : topic.trim() && isAndroid
                 ? () => void handleRun()
                 : undefined
           }
         >
-          {error}
+          {displayedError}
         </ErrorBanner>
       )}
 
@@ -889,7 +766,7 @@ export default function PythonScoutScreen() {
                   busy={opening}
                   disabled={sharing}
                   onPress={() => void handleOpenWorkbook()}
-                  icon={<ExternalLink size={14} color={ink.black} strokeWidth={2} />}
+                  icon={<ExternalLink size={14} color={palette.black} strokeWidth={2} />}
                 />
               </View>
               <View style={styles.workbookActionCell}>
@@ -898,7 +775,7 @@ export default function PythonScoutScreen() {
                   busy={sharing}
                   disabled={opening}
                   onPress={() => void handleShareWorkbook()}
-                  icon={<Share2 size={14} color={ink.text} strokeWidth={2} />}
+                  icon={<Share2 size={14} color={palette.text} strokeWidth={2} />}
                 />
               </View>
             </View>
@@ -915,7 +792,7 @@ export default function PythonScoutScreen() {
       {/* Initial Empty State */}
       {!result && !loading && (
         <View style={styles.emptyCard}>
-          <FileSpreadsheet size={28} color={ink.live} strokeWidth={1.7} />
+          <FileSpreadsheet size={28} color={palette.live} strokeWidth={1.7} />
           <Text style={styles.emptyTitle}>Excel research report</Text>
           <Text style={styles.emptyBody}>
             Scans up to 50 videos, ranks breakout signals, and builds a 3-sheet .xlsx workbook ready
@@ -927,46 +804,52 @@ export default function PythonScoutScreen() {
   );
 
   return (
-    <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+    <View style={styles.screenRoot}>
       <CosmicBackdrop />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <FlatList
-          data={videos}
-          keyExtractor={(item) => item.video.id}
-          renderItem={renderVideoItem}
-          ListHeaderComponent={listHeader}
-          contentContainerStyle={[
-            styles.listContent,
-            ui.screenFrame,
-            { paddingBottom: Math.max(insets.bottom, 20) + 20 },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          updateCellsBatchingPeriod={50}
-          windowSize={5}
+      <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <FlatList
+            data={videos}
+            keyExtractor={(item) => item.video.id}
+            renderItem={renderVideoItem}
+            ListHeaderComponent={listHeader}
+            contentContainerStyle={[
+              styles.listContent,
+              ui.screenFrame,
+              { paddingBottom: Math.max(insets.bottom, 20) + 20 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            initialNumToRender={3}
+            maxToRenderPerBatch={3}
+            updateCellsBatchingPeriod={50}
+            windowSize={5}
+          />
+        </KeyboardAvoidingView>
+        <VideoPlayerModal
+          video={playingVideo}
+          queue={videoQueue.length > 0 ? videoQueue : savedVideos}
+          onClose={() => setPlayingVideo(null)}
+          onSelect={setPlayingVideo}
+          saved={playingVideo ? savedSet.has(playingVideo.id) : false}
+          onToggleSave={toggleSavedVideo}
         />
-      </KeyboardAvoidingView>
-      <VideoPlayerModal
-        video={playingVideo}
-        queue={videoQueue.length > 0 ? videoQueue : savedVideos}
-        onClose={() => setPlayingVideo(null)}
-        onSelect={setPlayingVideo}
-        saved={playingVideo ? savedSet.has(playingVideo.id) : false}
-        onToggleSave={toggleSavedVideo}
-      />
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
+  screenRoot: {
+    flex: 1,
+    backgroundColor: p.bg,
+  },
   root: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: 'transparent',
   },
   flex: {
     flex: 1,
@@ -981,79 +864,79 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   topBar: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     gap: 10,
   },
   backPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 6,
     paddingHorizontal: 12,
     paddingVertical: 8,
     minHeight: 38,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   backPillText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
-    fontWeight: '600',
+    fontWeight: '600' as const,
   },
   titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 9,
   },
   pageTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 24,
     lineHeight: 30,
-    fontWeight: '800',
+    fontWeight: '800' as const,
     letterSpacing: -0.45,
   },
   platformBanner: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 9,
     paddingHorizontal: 13,
     paddingVertical: 11,
     borderRadius: 14,
-    backgroundColor: ink.amberSoft,
+    backgroundColor: p.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: p.amberBorder,
   },
   platformBannerText: {
     flex: 1,
-    color: ink.amber,
+    color: p.amber,
     fontSize: 12.5,
-    fontWeight: '600',
+    fontWeight: '600' as const,
     lineHeight: 18,
   },
   searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
-    overflow: 'visible',
+    overflow: 'visible' as const,
   },
   searchBox: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 8,
     minHeight: 46,
     paddingHorizontal: 13,
     borderRadius: 15,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   queryInput: {
     flex: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 14.5,
     paddingVertical: 8,
     backgroundColor: 'transparent',
@@ -1063,61 +946,61 @@ const styles = StyleSheet.create({
     padding: 6,
   },
   filterBtnWrap: {
-    position: 'relative',
-    overflow: 'visible',
+    position: 'relative' as const,
+    overflow: 'visible' as const,
   },
   filterBtn: {
     width: 46,
     height: 46,
     borderRadius: 15,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
-    alignItems: 'center',
-    justifyContent: 'center',
+    borderColor: p.line,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   filterBtnActive: {
-    backgroundColor: ink.liveSoft,
-    borderColor: ink.liveBorder,
+    backgroundColor: p.liveSoft,
+    borderColor: p.liveBorder,
   },
   filterBadge: {
-    position: 'absolute',
+    position: 'absolute' as const,
     top: -5,
     right: -5,
     minWidth: 18,
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: ink.bg,
+    borderColor: p.bg,
     paddingHorizontal: 4,
-    backgroundColor: ink.live,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: p.live,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
     zIndex: 2,
   },
   filterBadgeText: {
-    color: ink.black,
+    color: p.black,
     fontSize: 10,
     lineHeight: 12,
-    fontWeight: '800',
-    textAlign: 'center',
+    fontWeight: '800' as const,
+    textAlign: 'center' as const,
     includeFontPadding: false,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
   filterSummaryText: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '600' as const,
     marginTop: -4,
-    fontVariant: ['tabular-nums'],
+    fontVariant: ['tabular-nums' as const],
   },
   scanBtn: {
     width: 46,
     height: 46,
     borderRadius: 15,
-    backgroundColor: ink.live,
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: p.live,
+    alignItems: 'center' as const,
+    justifyContent: 'center' as const,
   },
   scanBtnDisabled: {
     opacity: 0.4,
@@ -1125,50 +1008,50 @@ const styles = StyleSheet.create({
   progressTrack: {
     height: 2.5,
     borderRadius: 1.5,
-    overflow: 'hidden',
+    overflow: 'hidden' as const,
     backgroundColor: 'transparent',
     marginTop: -6,
   },
   progressBar: {
     height: 2.5,
-    width: '100%',
-    backgroundColor: ink.live,
+    width: '100%' as const,
+    backgroundColor: p.live,
   },
   controlsCard: {
     padding: 14,
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     gap: 10,
   },
   drawerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
   },
   drawerTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
-    fontWeight: '700',
+    fontWeight: '700' as const,
   },
   resetBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 4,
     paddingVertical: 2,
     paddingHorizontal: 4,
   },
   resetText: {
-    color: ink.live,
+    color: p.live,
     fontSize: 12,
-    fontWeight: '700',
+    fontWeight: '700' as const,
   },
   controlDisabled: {
     opacity: 0.5,
   },
   workbookActions: {
-    flexDirection: 'row',
+    flexDirection: 'row' as const,
     gap: 10,
   },
   workbookActionCell: {
@@ -1177,155 +1060,155 @@ const styles = StyleSheet.create({
   warningCard: {
     padding: 12,
     borderRadius: 14,
-    backgroundColor: ink.amberSoft,
+    backgroundColor: p.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: p.amberBorder,
     gap: 6,
   },
   warningText: {
-    color: ink.amber,
+    color: p.amber,
     fontSize: 12.5,
     lineHeight: 18,
   },
   summaryCard: {
     padding: 15,
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     gap: 12,
   },
   summaryHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    justifyContent: 'space-between' as const,
     gap: 8,
   },
   summaryTopic: {
     flex: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 14,
-    fontWeight: '700',
+    fontWeight: '700' as const,
   },
   staleBadge: {
     paddingHorizontal: 9,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: ink.amberSoft,
+    backgroundColor: p.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: p.amberBorder,
   },
   staleBadgeText: {
-    color: ink.amber,
+    color: p.amber,
     fontSize: 11,
-    fontWeight: '700',
+    fontWeight: '700' as const,
   },
   statRow: {
-    flexDirection: 'row',
+    flexDirection: 'row' as const,
     gap: 10,
   },
   statCell: {
     flex: 1,
     padding: 11,
     borderRadius: 13,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 3,
   },
   statLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
-    fontWeight: '600',
+    fontWeight: '600' as const,
   },
   statValue: {
-    color: ink.text,
+    color: p.text,
     fontSize: 17,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
+    fontWeight: '800' as const,
+    fontVariant: ['tabular-nums' as const],
   },
   emptyResultText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 13,
     lineHeight: 19,
   },
   emptyCard: {
-    alignItems: 'center',
+    alignItems: 'center' as const,
     paddingVertical: 32,
     paddingHorizontal: 22,
     borderRadius: 20,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 10,
   },
   emptyTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
-    fontWeight: '700',
+    fontWeight: '700' as const,
   },
   emptyBody: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 13.5,
     lineHeight: 20,
-    textAlign: 'center',
+    textAlign: 'center' as const,
   },
   resultItem: {
     gap: 8,
   },
   resultTop: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    flexWrap: 'wrap' as const,
     gap: 8,
   },
   breakoutPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
     gap: 5,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: ink.liveSoft,
+    backgroundColor: p.liveSoft,
     borderWidth: 1,
-    borderColor: ink.liveBorder,
+    borderColor: p.liveBorder,
   },
   breakoutText: {
-    color: ink.live,
+    color: p.live,
     fontSize: 11.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
+    fontWeight: '700' as const,
+    fontVariant: ['tabular-nums' as const],
   },
   metricPill: {
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: ink.surfaceSoft,
+    backgroundColor: p.surfaceSoft,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   metricPillText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11,
-    fontWeight: '600',
-    fontVariant: ['tabular-nums'],
+    fontWeight: '600' as const,
+    fontVariant: ['tabular-nums' as const],
   },
   formatPill: {
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   formatText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '600' as const,
   },
   faRtlText: {
     fontFamily: faFont.medium,
-    writingDirection: 'rtl',
-    textAlign: 'right',
+    writingDirection: 'rtl' as const,
+    textAlign: 'right' as const,
   },
-});
+}));

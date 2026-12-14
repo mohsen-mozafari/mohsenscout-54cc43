@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import { Clock, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, ScrollView, Text, View } from 'react-native';
 import Animated, {
   Easing,
   FadeInDown,
@@ -33,6 +33,7 @@ import {
 } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import {
   apiProblem,
   defaultOptions,
@@ -51,6 +52,7 @@ const STARTER_QUERIES = [
 ];
 
 export default function YouTubeSearchScreen() {
+  const styles = getStyles(useThemeMode());
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { setupKey } = useLocalSearchParams<{ setupKey?: string }>();
@@ -873,7 +875,7 @@ function ListGap() {
   return <View style={{ height: 14 }} />;
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   screen: {
     flex: 1,
     backgroundColor: 'transparent',
@@ -898,7 +900,7 @@ const styles = StyleSheet.create({
   },
   searchProgressFill: {
     height: '100%',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   list: {
     paddingHorizontal: 14,
@@ -915,7 +917,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   pageTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 24,
     lineHeight: 30,
     fontWeight: '800',
@@ -925,15 +927,15 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   keyCard: {
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     padding: 12,
     gap: 9,
   },
   keyHint: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12.5,
     lineHeight: 18,
   },
@@ -947,10 +949,10 @@ const styles = StyleSheet.create({
     minHeight: 38,
     paddingHorizontal: 11,
     borderRadius: 11,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
-    color: ink.text,
+    borderColor: p.line,
+    color: p.text,
     fontSize: 13,
   },
   searchRow: {
@@ -967,14 +969,14 @@ const styles = StyleSheet.create({
     height: 44,
     paddingHorizontal: 12,
     borderRadius: 14,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   searchInput: {
     flex: 1,
     height: 42,
-    color: ink.text,
+    color: p.text,
     fontSize: 14,
     backgroundColor: 'transparent',
     borderWidth: 0,
@@ -990,13 +992,13 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   filterBtnActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   filterBadge: {
     position: 'absolute',
@@ -1006,15 +1008,15 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: ink.bg,
+    borderColor: p.bg,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
     paddingHorizontal: 4,
     zIndex: 2,
   },
   filterBadgeText: {
-    color: ink.black,
+    color: p.black,
     fontSize: 10,
     lineHeight: 12,
     fontWeight: '800',
@@ -1028,18 +1030,18 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   cancelBtn: {
-    backgroundColor: ink.dangerSoft,
+    backgroundColor: p.dangerSoft,
     borderWidth: 1,
-    borderColor: ink.dangerBorder,
+    borderColor: p.dangerBorder,
   },
   filterPanel: {
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderRadius: 15,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     padding: 12,
     gap: 10,
   },
@@ -1061,21 +1063,21 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   filterTogglePillActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   filterToggleText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
   },
   filterToggleTextActive: {
-    color: ink.accent,
+    color: p.accent,
   },
   resetBtn: {
     flexDirection: 'row',
@@ -1084,12 +1086,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   resetBtnText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -1107,9 +1109,9 @@ const styles = StyleSheet.create({
     paddingRight: 8,
     height: 31,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   pinnedChipMain: {
     flexDirection: 'row',
@@ -1117,7 +1119,7 @@ const styles = StyleSheet.create({
     gap: 5,
   },
   pinnedChipText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '600',
     maxWidth: 150,
@@ -1129,12 +1131,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     height: 31,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   recentChipText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '500',
     maxWidth: 150,
@@ -1152,16 +1154,16 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 4,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   pinActionActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   pinActionText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontWeight: '600',
   },
@@ -1172,18 +1174,18 @@ const styles = StyleSheet.create({
     paddingVertical: 40,
     paddingHorizontal: 20,
     borderRadius: 20,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   emptyTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
     fontWeight: '700',
     textAlign: 'center',
   },
   emptyText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
@@ -1195,7 +1197,7 @@ const styles = StyleSheet.create({
     gap: 10,
   },
   sectionLabel: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 13,
     fontWeight: '700',
     paddingHorizontal: 2,
@@ -1215,4 +1217,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
-});
+}));

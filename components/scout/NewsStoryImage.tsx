@@ -38,6 +38,7 @@ import {
 } from '@/lib/scout/photo-quality';
 import { storagePool } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { Action, ui } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
 
@@ -141,6 +142,7 @@ export const NewsStoryImage = memo(function NewsStoryImage({
 });
 
 function DarkPulsePlaceholder() {
+  const styles = getStyles(useThemeMode());
   const opacity = useSharedValue(0.35);
   useEffect(() => {
     opacity.value = withRepeat(
@@ -188,6 +190,7 @@ function Photo({
   featured: boolean;
   compact: boolean;
 }) {
+  const styles = getStyles(useThemeMode());
   const key = originals[0];
   const initialCached = useMemo(() => getResolvedPhoto(key), [key]);
   const [attempt, setAttempt] = useState(0);
@@ -577,7 +580,7 @@ function Photo({
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   preview: { width: '100%', overflow: 'hidden', backgroundColor: '#000000' },
   compactPreview: {
     width: 84,
@@ -586,7 +589,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: '#000000',
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   compactPlaceholder: {
     width: 84,
@@ -594,13 +597,13 @@ const styles = StyleSheet.create({
     borderRadius: 13,
     backgroundColor: '#000000',
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
   image: { width: '100%', height: '100%', backgroundColor: '#000000' },
   loading: { ...StyleSheet.absoluteFill, overflow: 'hidden', backgroundColor: '#000000' },
-  darkPulse: { width: '100%', height: '100%', backgroundColor: '#0c1322' },
+  darkPulse: { width: '100%', height: '100%', backgroundColor: p.raised },
   placeholder: {
     width: '100%',
     backgroundColor: '#000000',
@@ -608,4 +611,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
   },
-});
+}));

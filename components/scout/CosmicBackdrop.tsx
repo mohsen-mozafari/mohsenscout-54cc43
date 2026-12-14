@@ -14,6 +14,7 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
   if (themeMode === 'obsidian') {
     return (
       <View
+        key="obsidian"
         pointerEvents="none"
         style={[StyleSheet.absoluteFill, { backgroundColor: ink.bgObsidian }]}
       />
@@ -22,6 +23,7 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
 
   return (
     <View
+      key="cosmic"
       pointerEvents="none"
       renderToHardwareTextureAndroid
       style={[StyleSheet.absoluteFill, styles.base]}

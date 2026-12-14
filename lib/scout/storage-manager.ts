@@ -13,7 +13,11 @@ import {
 import type { Story } from './feed';
 import { useSaved } from './news-store';
 import { pruneExpiredImageFailures } from './photo-quality';
-import { pruneAndroidPythonWorkbooks } from './python-scout';
+import {
+  clearAndroidPythonWorkbooks,
+  getAndroidPythonWorkbookStats,
+  pruneAndroidPythonWorkbooks,
+} from './python-scout';
 import { useResearch } from './research-store';
 import { storagePool } from './scheduler';
 import { sources } from './sources';
@@ -47,6 +51,8 @@ export type StorageReport = {
   translationBytes: number;
   translationCount: number;
   libraryBytes: number;
+  workbookCount: number;
+  workbookBytes: number;
   savedStoriesCount: number;
   savedVideosCount: number;
   projectsCount: number;
@@ -105,10 +111,11 @@ export function getProtectedIds() {
 export async function getStorageReport(): Promise<StorageReport> {
   await Promise.all([useSaved.getState().load(), useResearch.getState().load()]);
 
-  const [statsRes, metaLast, legacyLast] = await Promise.all([
+  const [statsRes, metaLast, legacyLast, workbookStats] = await Promise.all([
     getDbStorageStatsStrict(),
     getMetaValue(META_MAINTENANCE_KEY).catch(() => null),
     AsyncStorage.getItem(LEGACY_MAINTENANCE_KEY).catch(() => null),
+    getAndroidPythonWorkbookStats().catch(() => ({ count: 0, bytes: 0 })),
   ]);
 
   let lastOptimizedAt: number | null = null;
@@ -137,6 +144,8 @@ export async function getStorageReport(): Promise<StorageReport> {
       translationBytes: 0,
       translationCount: 0,
       libraryBytes: 0,
+      workbookCount: workbookStats.count,
+      workbookBytes: workbookStats.bytes,
       savedStoriesCount: savedState.items.length,
       savedVideosCount: researchState.savedVideos.length,
       projectsCount: researchState.projects.length,
@@ -151,7 +160,8 @@ export async function getStorageReport(): Promise<StorageReport> {
     breakdown.feedBytes +
     breakdown.articleBytes +
     breakdown.translationBytes +
-    breakdown.libraryBytes;
+    breakdown.libraryBytes +
+    workbookStats.bytes;
 
   const health: StorageReport['health'] =
     totalBytes > 10 * 1024 * 1024 ? 'heavy' : totalBytes > 4 * 1024 * 1024 ? 'moderate' : 'healthy';
@@ -164,12 +174,21 @@ export async function getStorageReport(): Promise<StorageReport> {
     translationBytes: breakdown.translationBytes,
     translationCount: breakdown.translationCount,
     libraryBytes: breakdown.libraryBytes,
+    workbookCount: workbookStats.count,
+    workbookBytes: workbookStats.bytes,
     savedStoriesCount: useSaved.getState().items.length,
     savedVideosCount: useResearch.getState().savedVideos.length,
     projectsCount: useResearch.getState().projects.length,
     lastOptimizedAt,
     health,
   };
+}
+
+export async function clearSavedExcelReports(): Promise<{
+  removed: number;
+  freedBytes: number;
+}> {
+  return clearAndroidPythonWorkbooks(0);
 }
 
 type MaintenanceOptions = {

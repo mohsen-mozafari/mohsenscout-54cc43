@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from 'heroui-native';
 import { ExternalLink, X } from 'lucide-react-native';
 import { Linking, Modal, StyleSheet, Text, View } from 'react-native';
-import { ink } from '@/lib/scout/theme';
+import { ink, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { Action, ErrorText, ui } from './DeskUI';
 
 export function YouTubeAuthModal({
@@ -15,6 +16,8 @@ export function YouTubeAuthModal({
   onSignedIn?: () => void;
   onSignedOut?: () => void;
 }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const [error, setError] = useState('');
   const visibleRef = useRef(visible);
 
@@ -76,27 +79,30 @@ export function YouTubeAuthModal({
   );
 }
 
-const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.72)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  card: {
-    width: '100%',
-    maxWidth: 420,
-    backgroundColor: ink.panel,
-    borderRadius: 22,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-    padding: 18,
-    gap: 14,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-});
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    backdrop: {
+      flex: 1,
+      backgroundColor: palette.bg === '#000000' ? 'rgba(0, 0, 0, 0.82)' : 'rgba(0, 0, 0, 0.72)',
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 20,
+    },
+    card: {
+      width: '100%',
+      maxWidth: 420,
+      backgroundColor: palette.panel,
+      borderRadius: 22,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      borderTopColor: palette.specular,
+      padding: 18,
+      gap: 14,
+    },
+    header: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+  }),
+);

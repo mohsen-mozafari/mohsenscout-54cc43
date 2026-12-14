@@ -3,7 +3,8 @@ import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import { ink } from '@/lib/scout/theme';
+import { ink, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 
 export function AccordionCard({
   heading,
@@ -22,6 +23,9 @@ export function AccordionCard({
   onToggle: () => void;
   children: ReactNode;
 }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
+
   const pillStyle =
     tone === 'live'
       ? styles.statusPillLive
@@ -77,100 +81,103 @@ export function AccordionCard({
   );
 }
 
-const styles = StyleSheet.create({
-  accordionCard: {
-    backgroundColor: ink.panel,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: ink.line,
-    overflow: 'hidden',
-  },
-  accordionCardOpen: {
-    borderColor: ink.lineStrong,
-  },
-  accordionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 10,
-    paddingHorizontal: 15,
-    paddingVertical: 14,
-  },
-  heading: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    flex: 1,
-  },
-  accordionTitle: {
-    color: ink.text,
-    fontSize: 15,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  accordionRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  accordionBody: {
-    paddingHorizontal: 15,
-    paddingBottom: 15,
-    gap: 11,
-    borderTopWidth: 1,
-    borderTopColor: ink.line,
-    paddingTop: 12,
-  },
-  statusPill: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: ink.accentSoft,
-    borderWidth: 1,
-    borderColor: ink.accentBorder,
-  },
-  statusText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ink.accent,
-  },
-  statusPillLive: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(134, 239, 172, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(134, 239, 172, 0.35)',
-  },
-  statusTextLive: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ink.live,
-  },
-  statusPillAmber: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: 'rgba(251, 191, 36, 0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(251, 191, 36, 0.35)',
-  },
-  statusTextAmber: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ink.amber,
-  },
-  statusPillNeutral: {
-    paddingHorizontal: 9,
-    paddingVertical: 3,
-    borderRadius: 999,
-    backgroundColor: ink.raised,
-    borderWidth: 1,
-    borderColor: ink.lineStrong,
-  },
-  statusTextNeutral: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ink.secondary,
-  },
-});
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    accordionCard: {
+      backgroundColor: palette.panel,
+      borderRadius: 18,
+      borderWidth: 1,
+      borderColor: palette.line,
+      borderTopColor: palette.specular,
+      overflow: 'hidden',
+    },
+    accordionCardOpen: {
+      borderColor: palette.lineStrong,
+    },
+    accordionHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      paddingHorizontal: 15,
+      paddingVertical: 14,
+    },
+    heading: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flex: 1,
+    },
+    accordionTitle: {
+      color: palette.text,
+      fontSize: 15,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    accordionRight: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    accordionBody: {
+      paddingHorizontal: 15,
+      paddingBottom: 15,
+      gap: 11,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+      paddingTop: 12,
+    },
+    statusPill: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+    },
+    statusText: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: palette.accent,
+    },
+    statusPillLive: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: 'rgba(134, 239, 172, 0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(134, 239, 172, 0.35)',
+    },
+    statusTextLive: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: palette.live,
+    },
+    statusPillAmber: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: 'rgba(251, 191, 36, 0.14)',
+      borderWidth: 1,
+      borderColor: 'rgba(251, 191, 36, 0.35)',
+    },
+    statusTextAmber: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: palette.amber,
+    },
+    statusPillNeutral: {
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+      borderRadius: 999,
+      backgroundColor: palette.raised,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+    },
+    statusTextNeutral: {
+      fontSize: 11,
+      fontWeight: '700',
+      color: palette.secondary,
+    },
+  }),
+);

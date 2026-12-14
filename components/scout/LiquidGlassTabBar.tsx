@@ -11,6 +11,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { markUiBusy } from '@/lib/scout/scheduler';
 import { ink } from '@/lib/scout/theme';
+import { useScoutPalette } from '@/lib/scout/use-theme';
 
 interface TabRoute {
   key: string;
@@ -86,6 +87,7 @@ export function LiquidGlassTabBar({
   navigation,
 }: TabBarProps) {
   const insets = useSafeAreaInsets();
+  const palette = useScoutPalette();
   const [innerWidth, setInnerWidth] = useState(0);
   const count = state.routes.length || 1;
   const tabWidth = innerWidth > 0 ? innerWidth / count : 0;
@@ -123,7 +125,10 @@ export function LiquidGlassTabBar({
       <View style={styles.shadowShell}>
         <View
           className={Platform.OS === 'web' ? 'backdrop-blur-2xl backdrop-saturate-150' : undefined}
-          style={styles.glassCapsule}
+          style={[
+            styles.glassCapsule,
+            { borderColor: palette.tabBarBorder, borderTopColor: palette.tabBarTopBorder },
+          ]}
         >
           {/* Use native BlurView on iOS; use crisp hardware-cheap translucent surface on Android to eliminate tab-switch frame drops */}
           {Platform.OS === 'ios' && (
@@ -137,10 +142,10 @@ export function LiquidGlassTabBar({
               {
                 backgroundColor:
                   Platform.OS === 'ios'
-                    ? 'rgba(10, 15, 26, 0.66)'
+                    ? palette.tabBarIosFill
                     : Platform.OS === 'web'
-                      ? 'rgba(10, 15, 26, 0.86)'
-                      : 'rgba(10, 15, 26, 0.94)',
+                      ? palette.tabBarWebFill
+                      : palette.tabBarFill,
               },
             ]}
           />
@@ -157,7 +162,15 @@ export function LiquidGlassTabBar({
             {tabWidth > 0 && (
               <Animated.View
                 pointerEvents="none"
-                style={[styles.activePill, { width: tabWidth }, pillStyle]}
+                style={[
+                  styles.activePill,
+                  {
+                    width: tabWidth,
+                    backgroundColor: palette.activePillFill,
+                    borderColor: palette.activePillBorder,
+                  },
+                  pillStyle,
+                ]}
               />
             )}
 
@@ -170,7 +183,7 @@ export function LiquidGlassTabBar({
                   : typeof options.title === 'string'
                     ? options.title
                     : route.name;
-              const color = isFocused ? ink.accent : 'rgba(205, 218, 240, 0.62)';
+              const color = isFocused ? ink.accent : palette.inactiveTabColor;
 
               const onPress = () => {
                 const event = emitter

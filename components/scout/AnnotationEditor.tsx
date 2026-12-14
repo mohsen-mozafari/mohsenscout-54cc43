@@ -3,7 +3,8 @@ import { Check, StickyNote, Tag } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { I18nManager, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { PRODUCTION_TAGS, useResearch, type ProductionTag } from '@/lib/scout/research-store';
-import { faFont, ink } from '@/lib/scout/theme';
+import { faFont, ink, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { displayFaText, hasPersianScript, ui } from './DeskUI';
 
 export function AnnotationEditor({ itemKey }: { itemKey: string }) {
@@ -11,6 +12,8 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
 }
 
 function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
+  const themeMode = useThemeMode();
+  const styles = getStyles(themeMode);
   const annotation = useResearch((s) => s.annotations[itemKey]);
   const setAnnotation = useResearch((s) => s.setAnnotation);
   const [editingNote, setEditingNote] = useState(false);
@@ -132,108 +135,110 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
   );
 }
 
-const styles = StyleSheet.create({
-  wrap: {
-    marginTop: 4,
-    paddingTop: 10,
-    borderTopWidth: 1,
-    borderTopColor: ink.line,
-    gap: 8,
-  },
-  tagRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 6,
-  },
-  tagChip: {
-    paddingHorizontal: 9,
-    paddingVertical: 4,
-    borderRadius: 999,
-    backgroundColor: 'rgba(255, 255, 255, 0.04)',
-    borderWidth: 1,
-    borderColor: ink.line,
-  },
-  tagChipActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
-  },
-  tagText: {
-    color: ink.secondary,
-    fontSize: 11,
-    fontWeight: '600',
-  },
-  tagTextActive: {
-    color: ink.accent,
-    fontWeight: '700',
-  },
-  noteRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 7,
-    paddingVertical: 4,
-  },
-  noteText: {
-    color: ink.text,
-    fontSize: 13,
-    lineHeight: 19,
-    flex: 1,
-  },
-  noteEdit: {
-    gap: 8,
-  },
-  noteInput: {
-    backgroundColor: ink.raised,
-    borderColor: ink.lineStrong,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 11,
-    paddingVertical: 8,
-    color: ink.text,
-    fontSize: 13,
-    minHeight: 54,
-    textAlignVertical: 'top',
-  },
-  faRtlInput: {
-    writingDirection: 'rtl',
-    textAlign: 'right',
-    fontFamily: faFont.regular,
-    letterSpacing: 0,
-  },
-  faRtlText: {
-    writingDirection: 'rtl',
-    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
-    fontFamily: faFont.regular,
-    letterSpacing: 0,
-  },
-  saveNoteBtn: {
-    alignSelf: 'flex-start',
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 999,
-    backgroundColor: ink.accentSoft,
-    borderWidth: 1,
-    borderColor: ink.accentBorder,
-  },
-  saveNoteText: {
-    color: ink.accent,
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  savedPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 7,
-    paddingVertical: 2.5,
-    borderRadius: 999,
-    backgroundColor: ink.liveSoft,
-    borderWidth: 1,
-    borderColor: ink.liveBorder,
-  },
-  savedPillText: {
-    color: ink.live,
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-});
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    wrap: {
+      marginTop: 4,
+      paddingTop: 10,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+      gap: 8,
+    },
+    tagRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+    },
+    tagChip: {
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: palette.surfaceSoft,
+      borderWidth: 1,
+      borderColor: palette.line,
+    },
+    tagChipActive: {
+      backgroundColor: palette.accentSoft,
+      borderColor: palette.accentBorder,
+    },
+    tagText: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    tagTextActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    noteRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      paddingVertical: 4,
+    },
+    noteText: {
+      color: palette.text,
+      fontSize: 13,
+      lineHeight: 19,
+      flex: 1,
+    },
+    noteEdit: {
+      gap: 8,
+    },
+    noteInput: {
+      backgroundColor: palette.raised,
+      borderColor: palette.lineStrong,
+      borderWidth: 1,
+      borderRadius: 12,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      color: palette.text,
+      fontSize: 13,
+      minHeight: 54,
+      textAlignVertical: 'top',
+    },
+    faRtlInput: {
+      writingDirection: 'rtl',
+      textAlign: 'right',
+      fontFamily: faFont.regular,
+      letterSpacing: 0,
+    },
+    faRtlText: {
+      writingDirection: 'rtl',
+      textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+      fontFamily: faFont.regular,
+      letterSpacing: 0,
+    },
+    saveNoteBtn: {
+      alignSelf: 'flex-start',
+      paddingHorizontal: 12,
+      paddingVertical: 6,
+      borderRadius: 999,
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+    },
+    saveNoteText: {
+      color: palette.accent,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    savedPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 7,
+      paddingVertical: 2.5,
+      borderRadius: 999,
+      backgroundColor: palette.liveSoft,
+      borderWidth: 1,
+      borderColor: palette.liveBorder,
+    },
+    savedPillText: {
+      color: palette.live,
+      fontSize: 10.5,
+      fontWeight: '700',
+    },
+  }),
+);

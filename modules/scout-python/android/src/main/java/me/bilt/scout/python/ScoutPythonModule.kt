@@ -273,6 +273,67 @@ class ScoutPythonModule : Module() {
       }
     }
 
+    AsyncFunction("getWorkbookStats") { promise: Promise ->
+      try {
+        val context = applicationContext()
+        val reportDirectory = File(context.filesDir, "scout-reports")
+        if (!reportDirectory.isDirectory) {
+          promise.resolve(mapOf("count" to 0, "bytes" to 0L))
+          return@AsyncFunction
+        }
+        val workbooks = reportDirectory.listFiles { file ->
+          file.isFile && file.name.endsWith(".xlsx", ignoreCase = true)
+        } ?: emptyArray()
+        var totalBytes = 0L
+        for (file in workbooks) {
+          totalBytes += file.length().coerceAtLeast(0L)
+        }
+        promise.resolve(mapOf("count" to workbooks.size, "bytes" to totalBytes))
+      } catch (_: Exception) {
+        promise.resolve(mapOf("count" to 0, "bytes" to 0L))
+      }
+    }
+
+    AsyncFunction("clearWorkbooks") { retainLatest: Int, promise: Promise ->
+      try {
+        val context = applicationContext()
+        val reportDirectory = File(context.filesDir, "scout-reports")
+        if (!reportDirectory.isDirectory) {
+          promise.resolve(mapOf("removed" to 0, "freedBytes" to 0L))
+          return@AsyncFunction
+        }
+        var removed = 0
+        var freedBytes = 0L
+        val tmpFiles = reportDirectory.listFiles { file ->
+          file.isFile && file.name.endsWith(".tmp", ignoreCase = true)
+        } ?: emptyArray()
+        for (tmp in tmpFiles) {
+          val size = tmp.length().coerceAtLeast(0L)
+          if (tmp.delete()) {
+            removed += 1
+            freedBytes += size
+          }
+        }
+        val keepCount = retainLatest.coerceAtLeast(0)
+        val workbooks = reportDirectory
+          .listFiles { file -> file.isFile && file.name.endsWith(".xlsx", ignoreCase = true) }
+          ?.sortedByDescending { it.lastModified() }
+          ?: emptyList()
+        workbooks.forEachIndexed { index, file ->
+          if (index >= keepCount) {
+            val size = file.length().coerceAtLeast(0L)
+            if (file.delete()) {
+              removed += 1
+              freedBytes += size
+            }
+          }
+        }
+        promise.resolve(mapOf("removed" to removed, "freedBytes" to freedBytes))
+      } catch (_: Exception) {
+        promise.resolve(mapOf("removed" to 0, "freedBytes" to 0L))
+      }
+    }
+
     OnDestroy {
       for (task in activeScans.values) {
         task.cancelled.set(true)

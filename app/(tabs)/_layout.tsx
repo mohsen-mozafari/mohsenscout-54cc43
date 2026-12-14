@@ -88,7 +88,7 @@ export default function TabLayout() {
               headerShown: false,
               lazy: false,
               freezeOnBlur: true,
-              sceneStyle: { backgroundColor: ink.bg },
+              sceneStyle: { backgroundColor: 'transparent' },
             }}
           >
             {views.map(({ name, title, label }) => (

@@ -230,3 +230,29 @@ void test('Filter count badges sit outside PressableFeedback with unclipped wrap
     );
   }
 });
+
+void test('analyzeOpportunityVideos preserves channelId in topChannels and Radar wires creator handoff', async () => {
+  const now = Date.parse('2026-12-13T00:00:00.000Z');
+  const v1: Video = {
+    ...makeVideo('chvid000001', 'JWST deep field 2026', '80000', new Date(now - 86400000).toISOString()),
+    channel: 'Space Lab',
+    channelId: 'UCspaceLab123456789012',
+  };
+  const v2: Video = {
+    ...makeVideo('chvid000002', 'Mars sample return update', '45000', new Date(now - 2 * 86400000).toISOString()),
+    channel: 'Space Lab',
+    channelId: 'UCspaceLab123456789012',
+  };
+  const result = analyzeOpportunityVideos([v1, v2], now);
+  assert.equal(result.topChannels[0]?.channel, 'Space Lab');
+  assert.equal(result.topChannels[0]?.channelId, 'UCspaceLab123456789012');
+
+  const [insightsSrc, radarSrc, channelSrc] = await Promise.all([
+    readFile(new URL('../components/scout/radar/RadarInsightsPanel.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+  ]);
+  assert.ok(insightsSrc.includes('ch.channelId') && insightsSrc.includes('onOpenChannelAnalyzer('));
+  assert.ok(radarSrc.includes('channelQuery'));
+  assert.ok(channelSrc.includes('useLocalSearchParams') && channelSrc.includes('channelQuery'));
+});

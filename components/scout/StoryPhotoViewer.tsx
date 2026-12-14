@@ -31,6 +31,7 @@ import {
 } from '@/lib/scout/photo-viewer-state';
 import { isPhotoSaved, savePhoto } from '@/lib/scout/save-photo';
 import { ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { Action } from './DeskUI';
 
 const maxZoom = 4;
@@ -182,6 +183,7 @@ function StoryPhotoViewerInner({
     ).catch(() => undefined);
   }, [activeIndex, gallery]);
 
+  const styles = getStyles(useThemeMode());
   const activeUri = displayed?.uri ?? uri;
   const isSaved =
     (saveState.savedUris[activeUri] ?? false) ||
@@ -352,6 +354,7 @@ function ZoomablePhoto({
   onClose: () => void;
   onLoad: (photo: LoadedPhoto | undefined) => void;
 }) {
+  const styles = getStyles(useThemeMode());
   const candidateUris = useMemo(() => (candidates.length ? candidates : [uri]), [candidates, uri]);
   const [fallbackIndex, setFallbackIndex] = useState(0);
   const activeUri = candidateUris[fallbackIndex] ?? uri;
@@ -713,8 +716,8 @@ function ZoomablePhoto({
   );
 }
 
-const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: ink.black },
+const getStyles = createThemedStyles((p) => ({
+  root: { flex: 1, backgroundColor: p.black },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -726,12 +729,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   counterText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -742,12 +745,12 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   captionTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     fontWeight: '600',
   },
   captionCredit: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
   },
   stage: { flex: 1, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
@@ -768,18 +771,18 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
-  error: { color: ink.danger, fontSize: 14, textAlign: 'center', paddingHorizontal: 24 },
+  error: { color: p.danger, fontSize: 14, textAlign: 'center', paddingHorizontal: 24 },
   saveError: {
     position: 'absolute',
     left: 24,
     right: 24,
     bottom: controlsHeight + 10,
-    color: ink.danger,
+    color: p.danger,
     fontSize: 13,
     textAlign: 'center',
   },
-});
+}));

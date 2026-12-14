@@ -1,8 +1,9 @@
 import { PressableFeedback } from 'heroui-native';
 import { RotateCcw } from 'lucide-react-native';
-import { StyleSheet, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Choices } from '@/components/scout/DeskUI';
 import { ink } from '@/lib/scout/theme';
+import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
 import { type Options } from '@/lib/scout/youtube';
 
 export const ORDER_CHOICES: { label: string; value: Options['order'] }[] = [
@@ -65,6 +66,7 @@ export function SearchFiltersPanel({
   onSelectFilter: <K extends keyof Options>(key: K, value: Options[K]) => void;
   onReset: () => void;
 }) {
+  const styles = getStyles(useThemeMode());
   return (
     <View style={styles.filterPanel}>
       <Choices
@@ -180,12 +182,12 @@ export function SearchFiltersPanel({
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
   filterPanel: {
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     padding: 13,
     gap: 10,
   },
@@ -208,20 +210,20 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     borderRadius: 999,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
-    backgroundColor: ink.raised,
+    borderColor: p.lineStrong,
+    backgroundColor: p.raised,
   },
   filterTogglePillActive: {
-    borderColor: ink.accentBorder,
-    backgroundColor: ink.accentSoft,
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
   },
   filterToggleText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
   },
   filterToggleTextActive: {
-    color: ink.accent,
+    color: p.accent,
   },
   resetBtn: {
     flexDirection: 'row',
@@ -230,13 +232,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   resetBtnText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '700',
   },
-});
+}));

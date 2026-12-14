@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
-import { useFocusEffect, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import {
   ArrowLeft,
   ArrowRight,
@@ -26,7 +26,6 @@ import {
   I18nManager,
   KeyboardAvoidingView,
   Platform,
-  StyleSheet,
   Text,
   View,
 } from 'react-native';
@@ -47,23 +46,16 @@ import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
 import {
   buildChannelAnalysis,
-  createChannelFetchJson,
-  loadChannelAnalysis,
   type ChannelAnalysis,
   type RankedChannelVideo,
 } from '@/lib/scout/channel-analysis';
-import { getKey, useConnection } from '@/lib/scout/connection';
-import {
-  currentQuotaDay,
-  releaseQuotaReservation,
-  tryReserveQuota,
-  useResearch,
-} from '@/lib/scout/research-store';
-import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday } from '@/lib/scout/research-utils';
-import { faFont, ink } from '@/lib/scout/theme';
-import type { CollectPhase } from '@/lib/scout/vendor/tubescope/lib/collect';
+import { useConnection } from '@/lib/scout/connection';
+import { useResearch } from '@/lib/scout/research-store';
+import { useScanCoordinator } from '@/lib/scout/scan-coordinator';
+import { faFont, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
-import { invalidKey, type Video } from '@/lib/scout/youtube';
+import { type Video } from '@/lib/scout/youtube';
 
 type ChannelBandFilter = 'all' | ScoreBand | 'unscored';
 type ChannelLengthFilter = 'all' | 'long' | 'short';
@@ -146,11 +138,11 @@ function bandLabel(band: RankedChannelVideo['band']): string {
   return 'Unscored';
 }
 
-function bandTone(band: RankedChannelVideo['band']) {
-  if (band === 'fire') return { color: ink.live, bg: ink.liveSoft, border: ink.liveBorder };
-  if (band === 'hot') return { color: ink.amber, bg: ink.amberSoft, border: ink.amberBorder };
-  if (band === 'warm') return { color: ink.accent, bg: ink.accentSoft, border: ink.accentBorder };
-  return { color: ink.quiet, bg: ink.raised, border: ink.line };
+function bandTone(band: RankedChannelVideo['band'], p: ScoutPalette) {
+  if (band === 'fire') return { color: p.live, bg: p.liveSoft, border: p.liveBorder };
+  if (band === 'hot') return { color: p.amber, bg: p.amberSoft, border: p.amberBorder };
+  if (band === 'warm') return { color: p.accent, bg: p.accentSoft, border: p.accentBorder };
+  return { color: p.quiet, bg: p.raised, border: p.line };
 }
 
 function formatDurationSeconds(seconds: number): string {
@@ -178,7 +170,9 @@ const CandidateCard = memo(function CandidateCard({
   onPlay,
   onToggleSave,
 }: CandidateCardProps) {
-  const tone = bandTone(candidate.band);
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const tone = bandTone(candidate.band, palette);
   return (
     <View style={styles.candidateCard}>
       <View style={styles.candidateTop}>
@@ -234,6 +228,8 @@ const ChannelHeroCard = memo(function ChannelHeroCard({
   videoCount,
   uploadsPerMonth,
 }: ChannelHeroCardProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   const hasFa = hasPersianScript(title);
   return (
     <View style={styles.channelHero}>
@@ -242,7 +238,7 @@ const ChannelHeroCard = memo(function ChannelHeroCard({
       </Text>
       <View style={styles.heroPills}>
         <View style={styles.heroPill}>
-          <Users size={12} color={ink.accent} strokeWidth={2} />
+          <Users size={12} color={palette.accent} strokeWidth={2} />
           <Text numberOfLines={1} style={styles.heroPillText}>
             {subscriberCountAvailable === false
               ? 'Subs hidden'
@@ -250,14 +246,14 @@ const ChannelHeroCard = memo(function ChannelHeroCard({
           </Text>
         </View>
         <View style={styles.heroPill}>
-          <Film size={12} color={ink.secondary} strokeWidth={2} />
+          <Film size={12} color={palette.secondary} strokeWidth={2} />
           <Text numberOfLines={1} style={styles.heroPillText}>
             {videoCount} {videoCount === 1 ? 'upload' : 'uploads'} analyzed
           </Text>
         </View>
         {uploadsPerMonth !== null && (
           <View style={styles.heroPill}>
-            <TrendingUp size={12} color={ink.live} strokeWidth={2} />
+            <TrendingUp size={12} color={palette.live} strokeWidth={2} />
             <Text numberOfLines={1} style={styles.heroPillText}>
               {uploadsPerMonth.toFixed(1)}/mo
             </Text>
@@ -287,6 +283,8 @@ const KpiGrid = memo(function KpiGrid({
   consistencyCV,
   medianDuration,
 }: KpiGridProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   return (
     <View style={styles.kpiGrid}>
       <View style={styles.kpiRow}>
@@ -356,6 +354,8 @@ interface DurationSplitCardProps {
 const DurationSplitCard = memo(function DurationSplitCard({
   durationSplit,
 }: DurationSplitCardProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   return (
     <View style={styles.panel}>
       <Text style={styles.panelTitle}>Format split</Text>
@@ -402,11 +402,13 @@ interface BestUploadTimesPanelProps {
 const BestUploadTimesPanel = memo(function BestUploadTimesPanel({
   bestTimes,
 }: BestUploadTimesPanelProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   if (bestTimes.length === 0) return null;
   return (
     <View style={styles.panel}>
       <View style={styles.panelHead}>
-        <Clock size={15} color={ink.accent} strokeWidth={1.9} />
+        <Clock size={15} color={palette.accent} strokeWidth={1.9} />
         <Text style={styles.panelTitle}>Best upload windows (UTC)</Text>
       </View>
       <View style={styles.listStack}>
@@ -437,11 +439,13 @@ const TitleWordsAndTagsPanel = memo(function TitleWordsAndTagsPanel({
   topTags,
   titlePatterns,
 }: TitleWordsAndTagsPanelProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   if (winningTitleWords.length === 0 && topTags.length === 0) return null;
   return (
     <View style={styles.panel}>
       <View style={styles.panelHead}>
-        <Hash size={15} color={ink.accent} strokeWidth={1.9} />
+        <Hash size={15} color={palette.accent} strokeWidth={1.9} />
         <Text style={styles.panelTitle}>Title words & tags</Text>
       </View>
       {winningTitleWords.length > 0 && (
@@ -502,11 +506,13 @@ interface RelatedTitlePairsPanelProps {
 const RelatedTitlePairsPanel = memo(function RelatedTitlePairsPanel({
   relatedTitlePairs,
 }: RelatedTitlePairsPanelProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   if (relatedTitlePairs.length === 0) return null;
   return (
     <View style={styles.panel}>
       <View style={styles.panelHead}>
-        <Sparkles size={15} color={ink.accent} strokeWidth={1.9} />
+        <Sparkles size={15} color={palette.accent} strokeWidth={1.9} />
         <Text style={styles.panelTitle}>Related title structures</Text>
       </View>
       <View style={styles.listStack}>
@@ -541,6 +547,8 @@ const ViewDistributionPanel = memo(function ViewDistributionPanel({
   distribution,
   maxBucket,
 }: ViewDistributionPanelProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   return (
     <View style={styles.panel}>
       <Text style={styles.panelTitle}>View distribution</Text>
@@ -589,6 +597,8 @@ const ChannelDashboard = memo(function ChannelDashboard({
   candidates,
   activeFilterCount,
 }: ChannelDashboardProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   return (
     <View style={styles.resultsStack}>
       {/* Channel Identity Banner */}
@@ -621,9 +631,9 @@ const ChannelDashboard = memo(function ChannelDashboard({
       >
         <Text style={styles.guideToggleText}>How to read these metrics</Text>
         {showMetricGuide ? (
-          <ChevronUp size={15} color={ink.accent} strokeWidth={2} />
+          <ChevronUp size={15} color={palette.accent} strokeWidth={2} />
         ) : (
-          <ChevronDown size={15} color={ink.accent} strokeWidth={2} />
+          <ChevronDown size={15} color={palette.accent} strokeWidth={2} />
         )}
       </PressableFeedback>
       {showMetricGuide && (
@@ -658,7 +668,7 @@ const ChannelDashboard = memo(function ChannelDashboard({
 
       {/* Breakout Candidates Header */}
       <View style={styles.candidatesHeader}>
-        <Flame size={16} color={ink.live} strokeWidth={2} />
+        <Flame size={16} color={palette.live} strokeWidth={2} />
         <Text style={styles.candidatesTitle}>
           Breakout candidates ({candidates.length}
           {activeFilterCount > 0 && candidates.length < analysis.candidates.length
@@ -674,31 +684,40 @@ const ChannelDashboard = memo(function ChannelDashboard({
 export default function ChannelAnalyzerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { channelQuery } = useLocalSearchParams<{ channelQuery?: string }>();
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+
   const configured = useConnection((s) => s.configured);
   const connectionStatus = useConnection((s) => s.status);
   const keyRevision = useConnection((s) => s.revision);
   const initializeConnection = useConnection((s) => s.initialize);
-  const markConnection = useConnection((s) => s.mark);
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
-  const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
-  const setLastChannelAnalysis = useResearch((s) => s.setLastChannelAnalysis);
 
-  const [channelInput, setChannelInput] = useState(() => lastChannelAnalysis?.input ?? '');
+  const loading = useScanCoordinator((s) => s.channel.active);
+  const progress = useScanCoordinator((s) => s.channel.progress);
+  const error = useScanCoordinator((s) => s.channel.error);
+  const activeTarget = useScanCoordinator((s) => s.channel.target);
+  const startChannelScan = useScanCoordinator((s) => s.startChannelScan);
+  const cancelChannelScan = useScanCoordinator((s) => s.cancelChannelScan);
+  const abortChannelOnKeyChange = useScanCoordinator((s) => s.abortChannelOnKeyChange);
+  const clearChannelError = useScanCoordinator((s) => s.clearChannelError);
+
+  const [channelInput, setChannelInput] = useState(() => {
+    const incoming = typeof channelQuery === 'string' ? channelQuery.trim() : '';
+    if (incoming) return incoming;
+    if (useScanCoordinator.getState().channel.active && useScanCoordinator.getState().channel.target) {
+      return useScanCoordinator.getState().channel.target;
+    }
+    return lastChannelAnalysis?.input ?? '';
+  });
   const [analysis, setAnalysis] = useState<ChannelAnalysis | null>(() =>
     lastChannelAnalysis
       ? buildChannelAnalysis(lastChannelAnalysis.dataset, lastChannelAnalysis.channelId)
       : null,
   );
-  const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState<{
-    fetched: number;
-    total: number;
-    phase: CollectPhase;
-    ratio: number;
-  } | null>(null);
-  const [error, setError] = useState('');
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
   const [showMetricGuide, setShowMetricGuide] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -711,22 +730,44 @@ export default function ChannelAnalyzerScreen() {
   );
   const [userEdited, setUserEdited] = useState(false);
 
-  const abortRef = useRef<AbortController | null>(null);
   const runSeqRef = useRef(0);
   const mountedRef = useRef(true);
   const lastKeyRevisionRef = useRef(keyRevision);
+  const lastParamRef = useRef<string | null>(
+    typeof channelQuery === 'string' && channelQuery.trim() ? channelQuery.trim() : null,
+  );
   const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
+  // Apply Radar -> Channel Analyzer creator handoff without clobbering manual edits or auto-burning quota.
   useEffect(() => {
-    if (userEdited || hydratedFrom !== null || !lastChannelAnalysis) return undefined;
+    const incoming = typeof channelQuery === 'string' ? channelQuery.trim() : '';
+    if (!incoming || incoming === lastParamRef.current || loading) return;
+    lastParamRef.current = incoming;
+    setUserEdited(true);
+    setChannelInput(incoming);
+    clearChannelError();
+  }, [channelQuery, clearChannelError, loading]);
+
+  // Sync newly completed analyses (foreground or background) and initial store hydration.
+  useEffect(() => {
+    if (!lastChannelAnalysis || lastChannelAnalysis.savedAt === hydratedFrom) return undefined;
+    const isInitialHydration = hydratedFrom === null;
     const frame = requestAnimationFrame(() => {
       if (!mountedRef.current) return;
       setHydratedFrom(lastChannelAnalysis.savedAt);
-      setChannelInput(lastChannelAnalysis.input);
       setAnalysis(buildChannelAnalysis(lastChannelAnalysis.dataset, lastChannelAnalysis.channelId));
+      if (!isInitialHydration) {
+        setBandFilter('all');
+        setLengthFilter('all');
+        setWindowDays(0);
+        setSortMode('momentum');
+      }
+      if (!userEdited && !lastParamRef.current && !(loading && activeTarget)) {
+        setChannelInput(lastChannelAnalysis.input);
+      }
     });
     return () => cancelAnimationFrame(frame);
-  }, [userEdited, hydratedFrom, lastChannelAnalysis]);
+  }, [activeTarget, hydratedFrom, lastChannelAnalysis, loading, userEdited]);
 
   // Only count active filtering criteria (exclude sortMode).
   const activeFilterCount =
@@ -746,15 +787,9 @@ export default function ChannelAnalyzerScreen() {
   useEffect(() => {
     if (keyRevision === lastKeyRevisionRef.current) return;
     lastKeyRevisionRef.current = keyRevision;
-    if (abortRef.current) {
-      runSeqRef.current += 1;
-      abortRef.current.abort();
-      abortRef.current = null;
-      setLoading(false);
-      setProgress(null);
-      setError('The YouTube API key changed. Run the channel scan again.');
-    }
-  }, [keyRevision]);
+    runSeqRef.current += 1;
+    abortChannelOnKeyChange(keyRevision);
+  }, [abortChannelOnKeyChange, keyRevision]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -762,7 +797,6 @@ export default function ChannelAnalyzerScreen() {
     return () => {
       mountedRef.current = false;
       runSeqRef.current += 1;
-      abortRef.current?.abort();
     };
   }, [initializeConnection]);
 
@@ -774,144 +808,15 @@ export default function ChannelAnalyzerScreen() {
 
   const handleCancel = useCallback(() => {
     runSeqRef.current += 1;
-    abortRef.current?.abort();
-    abortRef.current = null;
-    setLoading(false);
-    setProgress(null);
-  }, []);
+    cancelChannelScan();
+  }, [cancelChannelScan]);
 
   const handleAnalyze = useCallback(
     async (overrideInput?: string) => {
-      const target = (overrideInput ?? channelInput).trim();
-      if (!target) {
-        setError('Enter a YouTube @handle, channel ID, or channel link.');
-        return;
-      }
-
-      const myRunSeq = ++runSeqRef.current;
-      const scanKeyRevision = useConnection.getState().revision;
-      let key = '';
-      try {
-        key = (await getKey()).trim();
-      } catch (err) {
-        if (!mountedRef.current || myRunSeq !== runSeqRef.current) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Could not read the saved YouTube API key from secure storage.',
-        );
-        return;
-      }
-      if (
-        !mountedRef.current ||
-        myRunSeq !== runSeqRef.current ||
-        useConnection.getState().revision !== scanKeyRevision
-      ) {
-        return;
-      }
-      if (!key) {
-        markConnection('Not configured');
-        setError('Add a YouTube Data API v3 key in YouTube Search first.');
-        return;
-      }
-
-      const usage = quotaUsageToday(useResearch.getState().quota);
-      if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-        setError(
-          'Today’s local YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
-        );
-        return;
-      }
-
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-
-      setLoading(true);
-      setError('');
-      setProgress(null);
-
-      const fetchJson = createChannelFetchJson<string>(
-        (units, buckets) => recordQuotaUsage(units, buckets),
-        15_000,
-        () => {
-          if (useConnection.getState().revision !== scanKeyRevision) {
-            throw new Error(
-              'The YouTube API key changed during this channel scan. Run the scan again.',
-            );
-          }
-          const reservedDay = currentQuotaDay();
-          if (!tryReserveQuota('details')) {
-            throw new Error('Daily YouTube API unit budget reached during channel collection.');
-          }
-          return reservedDay;
-        },
-        (reservedDay) => {
-          if (reservedDay) releaseQuotaReservation('details', 1, reservedDay);
-        },
-      );
-
-      try {
-        const result = await loadChannelAnalysis(
-          target,
-          key,
-          fetchJson,
-          (fetched, total, phase = 'ids') => {
-            if (!mountedRef.current || controller.signal.aborted) return;
-            const rawFraction = total > 0 ? Math.min(1, Math.max(0, fetched / total)) : 0;
-            const phaseRatio =
-              phase === 'details' ? 0.46 + 0.52 * rawFraction : 0.06 + 0.4 * rawFraction;
-            setProgress((prev) => ({
-              fetched,
-              total,
-              phase,
-              ratio: Math.min(1, Math.max(prev?.ratio ?? 0.06, phaseRatio)),
-            }));
-          },
-          controller.signal,
-        );
-        if (
-          !mountedRef.current ||
-          myRunSeq !== runSeqRef.current ||
-          controller.signal.aborted ||
-          useConnection.getState().revision !== scanKeyRevision
-        ) {
-          return;
-        }
-        const savedAt = Date.now();
-        markConnection('Connected');
-        setAnalysis(result);
-        setHydratedFrom(savedAt);
-        setBandFilter('all');
-        setLengthFilter('all');
-        setWindowDays(0);
-        setSortMode('momentum');
-        setLastChannelAnalysis({
-          input: target,
-          channelId: result.channelId,
-          dataset: result.dataset,
-          savedAt,
-        });
-      } catch (err) {
-        if (!mountedRef.current || myRunSeq !== runSeqRef.current || controller.signal.aborted) {
-          return;
-        }
-        if (invalidKey(err)) markConnection('Invalid');
-        const message =
-          err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
-        setError(message);
-      } finally {
-        if (
-          mountedRef.current &&
-          myRunSeq === runSeqRef.current &&
-          abortRef.current === controller
-        ) {
-          setLoading(false);
-          abortRef.current = null;
-        }
-      }
+      runSeqRef.current += 1;
+      await startChannelScan(overrideInput ?? channelInput);
     },
-    [channelInput, markConnection, recordQuotaUsage, setLastChannelAnalysis],
+    [channelInput, startChannelScan],
   );
 
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
@@ -1071,7 +976,7 @@ export default function ChannelAnalyzerScreen() {
             onPress={() => goBackOrReplace('/opportunity-radar')}
             style={styles.backPill}
           >
-            <BackIcon size={15} color={ink.text} strokeWidth={2} />
+            <BackIcon size={15} color={palette.text} strokeWidth={2} />
             <Text numberOfLines={1} style={styles.backPillText}>
               Radar
             </Text>
@@ -1089,7 +994,7 @@ export default function ChannelAnalyzerScreen() {
 
         {/* Screen Title */}
         <View style={styles.titleRow}>
-          <BarChart3 size={21} color={ink.accent} strokeWidth={1.9} />
+          <BarChart3 size={21} color={palette.accent} strokeWidth={1.9} />
           <Text accessibilityRole="header" style={styles.pageTitle}>
             Channel Analyzer
           </Text>
@@ -1098,7 +1003,7 @@ export default function ChannelAnalyzerScreen() {
         {/* Glass Search Capsule + Filter + Scan */}
         <View style={styles.searchRow}>
           <View style={styles.searchBox}>
-            <Search size={15} color={ink.quiet} strokeWidth={2} />
+            <Search size={15} color={palette.quiet} strokeWidth={2} />
             <Input
               aria-label="YouTube channel handle, ID, or URL"
               value={channelInput}
@@ -1108,7 +1013,7 @@ export default function ChannelAnalyzerScreen() {
               }}
               editable={!loading}
               placeholder="@handle, channel ID, or link..."
-              placeholderTextColor={ink.quiet}
+              placeholderTextColor={palette.quiet}
               autoCapitalize="none"
               autoCorrect={false}
               returnKeyType="search"
@@ -1126,7 +1031,7 @@ export default function ChannelAnalyzerScreen() {
                 hitSlop={10}
                 style={styles.clearBtn}
               >
-                <X size={14} color={ink.quiet} strokeWidth={2} />
+                <X size={14} color={palette.quiet} strokeWidth={2} />
               </PressableFeedback>
             )}
           </View>
@@ -1146,7 +1051,7 @@ export default function ChannelAnalyzerScreen() {
             >
               <SlidersHorizontal
                 size={16}
-                color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
+                color={showFilters || activeFilterCount > 0 ? palette.accent : palette.secondary}
                 strokeWidth={1.9}
               />
             </PressableFeedback>
@@ -1164,7 +1069,7 @@ export default function ChannelAnalyzerScreen() {
               onPress={handleCancel}
               style={styles.cancelBtn}
             >
-              <X size={17} color={ink.danger} strokeWidth={2.2} />
+              <X size={17} color={palette.danger} strokeWidth={2.2} />
             </PressableFeedback>
           ) : (
             <PressableFeedback
@@ -1175,7 +1080,7 @@ export default function ChannelAnalyzerScreen() {
               onPress={() => void handleAnalyze()}
               style={[styles.scanBtn, !channelInput.trim() && styles.scanBtnDisabled]}
             >
-              <Search size={17} color={ink.black} strokeWidth={2.2} />
+              <Search size={17} color={palette.black} strokeWidth={2.2} />
             </PressableFeedback>
           )}
         </View>
@@ -1196,7 +1101,7 @@ export default function ChannelAnalyzerScreen() {
                   hitSlop={10}
                   style={styles.resetBtn}
                 >
-                  <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
+                  <RotateCcw size={12} color={palette.accent} strokeWidth={2} />
                   <Text style={styles.resetText}>Reset</Text>
                 </PressableFeedback>
               )}
@@ -1245,7 +1150,7 @@ export default function ChannelAnalyzerScreen() {
         {loading && (
           <View style={styles.progressCard}>
             <View style={styles.progressTop}>
-              <ActivityIndicator size="small" color={ink.accent} />
+              <ActivityIndicator size="small" color={palette.accent} />
               <Text style={styles.progressLabel}>
                 {progress
                   ? progress.phase === 'details'
@@ -1285,7 +1190,7 @@ export default function ChannelAnalyzerScreen() {
         {/* Empty State */}
         {!analysis && !loading && (
           <View style={styles.emptyCard}>
-            <BarChart3 size={28} color={ink.accent} strokeWidth={1.7} />
+            <BarChart3 size={28} color={palette.accent} strokeWidth={1.7} />
             <Text style={styles.emptyTitle}>Analyze up to 200 uploads</Text>
             <Text style={styles.emptyBody}>
               Enter a @handle, UC channel ID, or YouTube channel link.
@@ -1326,12 +1231,19 @@ export default function ChannelAnalyzerScreen() {
       lengthFilter,
       loading,
       maxBucket,
+      palette.accent,
+      palette.black,
+      palette.danger,
+      palette.quiet,
+      palette.secondary,
+      palette.text,
       progress,
       progressRatio,
       router,
       showFilters,
       showMetricGuide,
       sortMode,
+      styles,
       summaryStats,
       windowDays,
     ],
@@ -1341,58 +1253,64 @@ export default function ChannelAnalyzerScreen() {
     if (analysis && activeFilterCount > 0) {
       return (
         <View style={styles.emptyCard}>
-          <SlidersHorizontal size={24} color={ink.quiet} strokeWidth={1.7} />
+          <SlidersHorizontal size={24} color={palette.quiet} strokeWidth={1.7} />
           <Text style={styles.emptyTitle}>No videos match these filters</Text>
           <Action title="Reset filters" onPress={handleResetFilters} />
         </View>
       );
     }
     return undefined;
-  }, [analysis, activeFilterCount, handleResetFilters]);
+  }, [analysis, activeFilterCount, handleResetFilters, palette.quiet, styles]);
 
   return (
-    <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+    <View style={styles.screenRoot}>
       <CosmicBackdrop />
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
-        <FlatList
-          data={candidateItems}
-          keyExtractor={(item) => item.candidate.row.videoId}
-          renderItem={renderCandidate}
-          ListHeaderComponent={listHeader}
-          ListEmptyComponent={listEmpty}
-          contentContainerStyle={[
-            styles.listContent,
-            ui.screenFrame,
-            { paddingBottom: Math.max(insets.bottom, 20) + 20 },
-          ]}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-          removeClippedSubviews={Platform.OS === 'android'}
-          initialNumToRender={4}
-          maxToRenderPerBatch={5}
-          updateCellsBatchingPeriod={60}
-          windowSize={7}
+      <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
+        <KeyboardAvoidingView
+          style={styles.flex}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <FlatList
+            data={candidateItems}
+            keyExtractor={(item) => item.candidate.row.videoId}
+            renderItem={renderCandidate}
+            ListHeaderComponent={listHeader}
+            ListEmptyComponent={listEmpty}
+            contentContainerStyle={[
+              styles.listContent,
+              ui.screenFrame,
+              { paddingBottom: Math.max(insets.bottom, 20) + 20 },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+            removeClippedSubviews={Platform.OS === 'android'}
+            initialNumToRender={4}
+            maxToRenderPerBatch={5}
+            updateCellsBatchingPeriod={60}
+            windowSize={7}
+          />
+        </KeyboardAvoidingView>
+        <VideoPlayerModal
+          video={playingVideo}
+          queue={candidateQueue.length > 0 ? candidateQueue : savedVideos}
+          onClose={() => setPlayingVideo(null)}
+          onSelect={setPlayingVideo}
+          saved={playingVideo ? savedSet.has(playingVideo.id) : false}
+          onToggleSave={toggleSavedVideo}
         />
-      </KeyboardAvoidingView>
-      <VideoPlayerModal
-        video={playingVideo}
-        queue={candidateQueue.length > 0 ? candidateQueue : savedVideos}
-        onClose={() => setPlayingVideo(null)}
-        onSelect={setPlayingVideo}
-        saved={playingVideo ? savedSet.has(playingVideo.id) : false}
-        onToggleSave={toggleSavedVideo}
-      />
-    </SafeAreaView>
+      </SafeAreaView>
+    </View>
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = createThemedStyles((p) => ({
+  screenRoot: {
+    flex: 1,
+    backgroundColor: p.bg,
+  },
   root: {
     flex: 1,
-    backgroundColor: ink.bg,
+    backgroundColor: 'transparent',
   },
   flex: {
     flex: 1,
@@ -1421,12 +1339,12 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     minHeight: 38,
     borderRadius: 999,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   backPillText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13.5,
     fontWeight: '600',
   },
@@ -1436,7 +1354,7 @@ const styles = StyleSheet.create({
     gap: 9,
   },
   pageTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 24,
     lineHeight: 30,
     fontWeight: '800',
@@ -1456,13 +1374,13 @@ const styles = StyleSheet.create({
     minHeight: 46,
     paddingHorizontal: 13,
     borderRadius: 15,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
   },
   queryInput: {
     flex: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 14.5,
     paddingVertical: 8,
     backgroundColor: 'transparent',
@@ -1479,15 +1397,15 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 15,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     alignItems: 'center',
     justifyContent: 'center',
   },
   filterBtnActive: {
-    backgroundColor: ink.accentSoft,
-    borderColor: ink.accentBorder,
+    backgroundColor: p.accentSoft,
+    borderColor: p.accentBorder,
   },
   filterBadge: {
     position: 'absolute',
@@ -1497,15 +1415,15 @@ const styles = StyleSheet.create({
     height: 18,
     borderRadius: 9,
     borderWidth: 1.5,
-    borderColor: ink.bg,
+    borderColor: p.bg,
     paddingHorizontal: 4,
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 2,
   },
   filterBadgeText: {
-    color: ink.black,
+    color: p.black,
     fontSize: 10,
     lineHeight: 12,
     fontWeight: '800',
@@ -1516,9 +1434,9 @@ const styles = StyleSheet.create({
   filterPanel: {
     padding: 14,
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     gap: 10,
   },
   drawerHeader: {
@@ -1527,7 +1445,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   drawerTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1539,7 +1457,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 4,
   },
   resetText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1547,7 +1465,7 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 15,
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1558,18 +1476,18 @@ const styles = StyleSheet.create({
     width: 46,
     height: 46,
     borderRadius: 15,
-    backgroundColor: ink.dangerSoft,
+    backgroundColor: p.dangerSoft,
     borderWidth: 1,
-    borderColor: ink.dangerBorder,
+    borderColor: p.dangerBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   progressCard: {
     padding: 14,
     borderRadius: 16,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
     gap: 10,
   },
   progressTop: {
@@ -1579,38 +1497,38 @@ const styles = StyleSheet.create({
   },
   progressLabel: {
     flex: 1,
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '600',
   },
   progressTrack: {
     height: 5,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     overflow: 'hidden',
   },
   progressFill: {
     height: '100%',
     borderRadius: 999,
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   emptyCard: {
     alignItems: 'center',
     paddingVertical: 32,
     paddingHorizontal: 22,
     borderRadius: 20,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 10,
   },
   emptyTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
     fontWeight: '700',
   },
   emptyBody: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 13.5,
     lineHeight: 20,
     textAlign: 'center',
@@ -1621,13 +1539,13 @@ const styles = StyleSheet.create({
   channelHero: {
     padding: 16,
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.lineStrong,
+    borderColor: p.lineStrong,
     gap: 10,
   },
   channelName: {
-    color: ink.text,
+    color: p.text,
     fontSize: 18,
     fontWeight: '800',
     letterSpacing: -0.2,
@@ -1644,12 +1562,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   heroPillText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1664,18 +1582,18 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 13,
     borderRadius: 16,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 4,
   },
   kpiLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 11.5,
     fontWeight: '600',
   },
   kpiValue: {
-    color: ink.text,
+    color: p.text,
     fontSize: 18,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
@@ -1687,33 +1605,33 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 11,
     borderRadius: 14,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   guideToggleText: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 13,
     fontWeight: '600',
   },
   guideCard: {
     padding: 13,
     borderRadius: 14,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   guideText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12.5,
     lineHeight: 19,
   },
   panel: {
     padding: 15,
     borderRadius: 18,
-    backgroundColor: ink.panel,
+    backgroundColor: p.panel,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 11,
   },
   panelHead: {
@@ -1722,7 +1640,7 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   panelTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 15,
     fontWeight: '700',
   },
@@ -1730,24 +1648,24 @@ const styles = StyleSheet.create({
     flex: 1,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 4,
   },
   splitHeading: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
     fontWeight: '600',
   },
   splitCount: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
   splitSub: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -1764,18 +1682,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 11,
     paddingVertical: 9,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   slotTime: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   slotMetric: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -1784,7 +1702,7 @@ const styles = StyleSheet.create({
     gap: 7,
   },
   chipSectionLabel: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
     fontWeight: '600',
   },
@@ -1800,17 +1718,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: ink.accentSoft,
+    backgroundColor: p.accentSoft,
     borderWidth: 1,
-    borderColor: ink.accentBorder,
+    borderColor: p.accentBorder,
   },
   wordPillText: {
-    color: ink.text,
+    color: p.text,
     fontSize: 12,
     fontWeight: '700',
   },
   wordPillMeta: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 11.5,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
@@ -1819,27 +1737,27 @@ const styles = StyleSheet.create({
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   tagPillText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   patternNote: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
     lineHeight: 18,
   },
   pairCard: {
     padding: 11,
     borderRadius: 12,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
     gap: 4,
   },
   pairHeader: {
@@ -1848,19 +1766,19 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   pairScore: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
   pairTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 13,
     fontWeight: '600',
     lineHeight: 18,
   },
   pairTitleMuted: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 12.5,
     lineHeight: 18,
   },
@@ -1871,7 +1789,7 @@ const styles = StyleSheet.create({
   },
   bucketLabel: {
     width: 82,
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11.5,
     fontVariant: ['tabular-nums'],
   },
@@ -1879,18 +1797,18 @@ const styles = StyleSheet.create({
     flex: 1,
     height: 8,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     overflow: 'hidden',
   },
   bucketFill: {
     height: '100%',
     borderRadius: 999,
-    backgroundColor: ink.accent,
+    backgroundColor: p.accent,
   },
   bucketCount: {
     width: 28,
     textAlign: 'right',
-    color: ink.text,
+    color: p.text,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1902,7 +1820,7 @@ const styles = StyleSheet.create({
     paddingTop: 4,
   },
   candidatesTitle: {
-    color: ink.text,
+    color: p.text,
     fontSize: 16,
     fontWeight: '800',
   },
@@ -1942,12 +1860,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 8,
     paddingVertical: 3,
     borderRadius: 999,
-    backgroundColor: ink.raised,
+    backgroundColor: p.raised,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: p.line,
   },
   shortBadgeText: {
-    color: ink.secondary,
+    color: p.secondary,
     fontSize: 11,
     fontWeight: '600',
   },
@@ -1957,13 +1875,13 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   candidateMeta: {
-    color: ink.quiet,
+    color: p.quiet,
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
   candidateMultiplier: {
-    color: ink.accent,
+    color: p.accent,
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1973,4 +1891,4 @@ const styles = StyleSheet.create({
     writingDirection: 'rtl',
     textAlign: 'right',
   },
-});
+}));
