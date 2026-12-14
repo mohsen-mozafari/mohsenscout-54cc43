@@ -973,6 +973,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: ink.line,
     position: 'relative',
+    overflow: 'visible',
   },
   filterBtnActive: {
     backgroundColor: ink.accentSoft,

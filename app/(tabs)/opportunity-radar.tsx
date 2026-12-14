@@ -1126,6 +1126,8 @@ const styles = StyleSheet.create({
     backgroundColor: ink.glass,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+    overflow: 'visible',
   },
   iconBtnActive: {
     borderColor: ink.accentBorder,

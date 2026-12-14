@@ -958,6 +958,8 @@ const styles = StyleSheet.create({
     borderColor: ink.line,
     alignItems: 'center',
     justifyContent: 'center',
+    position: 'relative',
+    overflow: 'visible',
   },
   filterBtnActive: {
     backgroundColor: ink.liveSoft,
