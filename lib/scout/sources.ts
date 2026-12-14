@@ -217,21 +217,33 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Creator Insider',
       site: 'https://www.youtube.com/@CreatorInsider',
       feed: uploads('UC_0CVCfC_3iuHqmyClu59Uw'),
-      fallbackFeeds: [channel('UC_0CVCfC_3iuHqmyClu59Uw')],
+      fallbackFeeds: [
+        channel('UC_0CVCfC_3iuHqmyClu59Uw'),
+        'https://blog.youtube/rss/',
+        'https://blog.google/products-and-platforms/products/youtube/rss/',
+      ],
       official: true,
     },
     {
       name: 'YouTube Creators',
       site: 'https://www.youtube.com/@YouTubeCreators',
       feed: uploads('UCkRfArvrzheW2E7b6SVT7vQ'),
-      fallbackFeeds: [channel('UCkRfArvrzheW2E7b6SVT7vQ')],
+      fallbackFeeds: [
+        channel('UCkRfArvrzheW2E7b6SVT7vQ'),
+        'https://blog.youtube/rss/',
+        'https://blog.google/products-and-platforms/products/youtube/rss/',
+      ],
       official: true,
     },
     {
       name: 'YouTube Official Channel',
       site: 'https://www.youtube.com/@YouTube',
       feed: uploads('UCBR8-60-B28hp2BmDPdntcQ'),
-      fallbackFeeds: [channel('UCBR8-60-B28hp2BmDPdntcQ')],
+      fallbackFeeds: [
+        channel('UCBR8-60-B28hp2BmDPdntcQ'),
+        'https://blog.youtube/rss/',
+        'https://blog.google/products-and-platforms/products/youtube/rss/',
+      ],
       official: true,
     },
     {

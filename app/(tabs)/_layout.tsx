@@ -86,9 +86,9 @@ export default function TabLayout() {
             tabBar={(props) => <LiquidGlassTabBar {...props} />}
             screenOptions={{
               headerShown: false,
-              lazy: true,
+              lazy: false,
               freezeOnBlur: true,
-              sceneStyle: { backgroundColor: 'transparent' },
+              sceneStyle: { backgroundColor: ink.bg },
             }}
           >
             {views.map(({ name, title, label }) => (

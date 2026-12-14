@@ -2,7 +2,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import { Clock, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Animated, {
   Easing,
   FadeInDown,
@@ -767,10 +767,11 @@ export default function YouTubeSearchScreen() {
           keyExtractor={videoKeyExtractor}
           renderItem={renderVideo}
           ListHeaderComponent={header}
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          updateCellsBatchingPeriod={50}
-          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={4}
+          maxToRenderPerBatch={5}
+          updateCellsBatchingPeriod={60}
+          windowSize={7}
           contentContainerStyle={[
             styles.list,
             ui.screenFrame,

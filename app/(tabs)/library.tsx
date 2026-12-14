@@ -733,10 +733,11 @@ export default function Library() {
               showsVerticalScrollIndicator={false}
               contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
               ItemSeparatorComponent={ListGap}
+              removeClippedSubviews={Platform.OS === 'android'}
               initialNumToRender={4}
-              maxToRenderPerBatch={4}
-              updateCellsBatchingPeriod={50}
-              windowSize={5}
+              maxToRenderPerBatch={5}
+              updateCellsBatchingPeriod={60}
+              windowSize={7}
               ListHeaderComponent={
                 <View style={styles.savedHeader}>
                   {topChrome}

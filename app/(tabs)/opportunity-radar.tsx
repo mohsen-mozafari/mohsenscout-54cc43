@@ -1057,10 +1057,11 @@ export default function OpportunityRadarScreen() {
             ui.screenFrame,
             { paddingBottom: Math.max(insets.bottom, 16) + 92 },
           ]}
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          updateCellsBatchingPeriod={50}
-          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={4}
+          maxToRenderPerBatch={5}
+          updateCellsBatchingPeriod={60}
+          windowSize={7}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         />

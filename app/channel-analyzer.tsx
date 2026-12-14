@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
@@ -162,6 +162,409 @@ function formatDurationSeconds(seconds: number): string {
   }
   return mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
 }
+
+interface CandidateCardProps {
+  candidate: RankedChannelVideo;
+  video: Video;
+  saved: boolean;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}
+
+const CandidateCard = memo(function CandidateCard({
+  candidate,
+  video,
+  saved,
+  onPlay,
+  onToggleSave,
+}: CandidateCardProps) {
+  const tone = bandTone(candidate.band);
+  return (
+    <View style={styles.candidateCard}>
+      <View style={styles.candidateTop}>
+        <View style={styles.candidateBadges}>
+          <View style={[styles.bandPill, { backgroundColor: tone.bg, borderColor: tone.border }]}>
+            <Text numberOfLines={1} style={[styles.bandText, { color: tone.color }]}>
+              {bandLabel(candidate.band)}
+            </Text>
+            {candidate.momentumScore !== null && (
+              <Text style={[styles.bandScore, { color: tone.color }]}>
+                {candidate.momentumScore.toFixed(1)}
+              </Text>
+            )}
+          </View>
+          {candidate.contentType === 'short' && (
+            <View style={styles.shortBadge}>
+              <Text numberOfLines={1} style={styles.shortBadgeText}>
+                Short
+              </Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.candidateRight}>
+          {candidate.row.viewsAvailable !== false && (
+            <Text numberOfLines={1} style={styles.candidateMeta}>
+              {compactCount(Math.round(candidate.row.viewsPerDay))}/day
+            </Text>
+          )}
+          {candidate.row.viewsAvailable !== false && candidate.row.outlierScore > 0 && (
+            <Text numberOfLines={1} style={styles.candidateMultiplier}>
+              {candidate.row.outlierScore.toFixed(1)}× med
+            </Text>
+          )}
+        </View>
+      </View>
+      <VideoCard video={video} saved={saved} onPlay={onPlay} onToggleSave={onToggleSave} />
+    </View>
+  );
+});
+
+interface ChannelHeroCardProps {
+  title: string;
+  subscriberCountAvailable?: boolean;
+  subscriberCount: number;
+  videoCount: number;
+  uploadsPerMonth: number | null;
+}
+
+const ChannelHeroCard = memo(function ChannelHeroCard({
+  title,
+  subscriberCountAvailable,
+  subscriberCount,
+  videoCount,
+  uploadsPerMonth,
+}: ChannelHeroCardProps) {
+  const hasFa = hasPersianScript(title);
+  return (
+    <View style={styles.channelHero}>
+      <Text style={[styles.channelName, hasFa && styles.faRtlText]}>
+        {hasFa ? displayFaText(title) : title}
+      </Text>
+      <View style={styles.heroPills}>
+        <View style={styles.heroPill}>
+          <Users size={12} color={ink.accent} strokeWidth={2} />
+          <Text numberOfLines={1} style={styles.heroPillText}>
+            {subscriberCountAvailable === false
+              ? 'Subs hidden'
+              : `${compactCount(subscriberCount)} subs`}
+          </Text>
+        </View>
+        <View style={styles.heroPill}>
+          <Film size={12} color={ink.secondary} strokeWidth={2} />
+          <Text numberOfLines={1} style={styles.heroPillText}>
+            {videoCount} {videoCount === 1 ? 'upload' : 'uploads'} analyzed
+          </Text>
+        </View>
+        {uploadsPerMonth !== null && (
+          <View style={styles.heroPill}>
+            <TrendingUp size={12} color={ink.live} strokeWidth={2} />
+            <Text numberOfLines={1} style={styles.heroPillText}>
+              {uploadsPerMonth.toFixed(1)}/mo
+            </Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+});
+
+interface KpiGridProps {
+  hasViews: boolean;
+  medianViews: number;
+  meanViews: number;
+  avgEngagement: number | null;
+  viewsSkew: number | null;
+  consistencyCV: number | null;
+  medianDuration: number;
+}
+
+const KpiGrid = memo(function KpiGrid({
+  hasViews,
+  medianViews,
+  meanViews,
+  avgEngagement,
+  viewsSkew,
+  consistencyCV,
+  medianDuration,
+}: KpiGridProps) {
+  return (
+    <View style={styles.kpiGrid}>
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCell}>
+          <Text numberOfLines={1} style={styles.kpiLabel}>
+            Median views
+          </Text>
+          <Text numberOfLines={1} style={styles.kpiValue}>
+            {hasViews ? compactCount(medianViews) : '—'}
+          </Text>
+        </View>
+        <View style={styles.kpiCell}>
+          <Text numberOfLines={1} style={styles.kpiLabel}>
+            Average views
+          </Text>
+          <Text numberOfLines={1} style={styles.kpiValue}>
+            {hasViews ? compactCount(meanViews) : '—'}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCell}>
+          <Text numberOfLines={1} style={styles.kpiLabel}>
+            Engagement
+          </Text>
+          <Text numberOfLines={1} style={styles.kpiValue}>
+            {avgEngagement !== null ? `${avgEngagement.toFixed(2)}%` : '—'}
+          </Text>
+        </View>
+        <View style={styles.kpiCell}>
+          <Text numberOfLines={1} style={styles.kpiLabel}>
+            Views skew
+          </Text>
+          <Text numberOfLines={1} style={styles.kpiValue}>
+            {viewsSkew === null ? '—' : `${viewsSkew.toFixed(2)}×`}
+          </Text>
+        </View>
+      </View>
+
+      <View style={styles.kpiRow}>
+        <View style={styles.kpiCell}>
+          <Text numberOfLines={1} style={styles.kpiLabel}>
+            Consistency (CV)
+          </Text>
+          <Text numberOfLines={1} style={styles.kpiValue}>
+            {consistencyCV === null ? '—' : consistencyCV.toFixed(2)}
+          </Text>
+        </View>
+        <View style={styles.kpiCell}>
+          <Text numberOfLines={1} style={styles.kpiLabel}>
+            Median length
+          </Text>
+          <Text numberOfLines={1} style={styles.kpiValue}>
+            {medianDuration > 0 ? formatDurationSeconds(medianDuration) : '—'}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+});
+
+interface DurationSplitCardProps {
+  durationSplit: ChannelAnalysis['durationSplit'];
+}
+
+const DurationSplitCard = memo(function DurationSplitCard({
+  durationSplit,
+}: DurationSplitCardProps) {
+  return (
+    <View style={styles.panel}>
+      <Text style={styles.panelTitle}>Format split</Text>
+      <View style={styles.kpiRow}>
+        <View style={styles.splitCard}>
+          <Text numberOfLines={1} style={styles.splitHeading}>
+            Shorts ≤3m
+          </Text>
+          <Text style={styles.splitCount}>
+            {durationSplit.shorts.count} {durationSplit.shorts.count === 1 ? 'video' : 'videos'}
+          </Text>
+          <Text numberOfLines={1} style={styles.splitSub}>
+            {durationSplit.shorts.count === 0
+              ? 'No uploads'
+              : durationSplit.shorts.medianViews !== null
+                ? `${compactCount(durationSplit.shorts.medianViews)} median`
+                : 'No views'}
+          </Text>
+        </View>
+        <View style={styles.splitCard}>
+          <Text numberOfLines={1} style={styles.splitHeading}>
+            Long-form &gt;3m
+          </Text>
+          <Text style={styles.splitCount}>
+            {durationSplit.long.count} {durationSplit.long.count === 1 ? 'video' : 'videos'}
+          </Text>
+          <Text numberOfLines={1} style={styles.splitSub}>
+            {durationSplit.long.count === 0
+              ? 'No uploads'
+              : durationSplit.long.medianViews !== null
+                ? `${compactCount(durationSplit.long.medianViews)} median`
+                : 'No views'}
+          </Text>
+        </View>
+      </View>
+    </View>
+  );
+});
+
+interface BestUploadTimesPanelProps {
+  bestTimes: ChannelAnalysis['bestTimes'];
+}
+
+const BestUploadTimesPanel = memo(function BestUploadTimesPanel({
+  bestTimes,
+}: BestUploadTimesPanelProps) {
+  if (bestTimes.length === 0) return null;
+  return (
+    <View style={styles.panel}>
+      <View style={styles.panelHead}>
+        <Clock size={15} color={ink.accent} strokeWidth={1.9} />
+        <Text style={styles.panelTitle}>Best upload windows (UTC)</Text>
+      </View>
+      <View style={styles.listStack}>
+        {bestTimes.map((slot) => (
+          <View key={`${slot.day}-${slot.hourUtc}`} style={styles.slotRow}>
+            <Text style={styles.slotTime}>
+              {slot.day} {String(slot.hourUtc).padStart(2, '0')}:00
+            </Text>
+            <Text style={styles.slotMetric}>
+              {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
+              {slot.uploadCount === 1 ? 'upload · low sample' : 'uploads'}
+            </Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+});
+
+interface TitleWordsAndTagsPanelProps {
+  winningTitleWords: ChannelAnalysis['winningTitleWords'];
+  topTags: ChannelAnalysis['topTags'];
+  titlePatterns: ChannelAnalysis['titlePatterns'];
+}
+
+const TitleWordsAndTagsPanel = memo(function TitleWordsAndTagsPanel({
+  winningTitleWords,
+  topTags,
+  titlePatterns,
+}: TitleWordsAndTagsPanelProps) {
+  if (winningTitleWords.length === 0 && topTags.length === 0) return null;
+  return (
+    <View style={styles.panel}>
+      <View style={styles.panelHead}>
+        <Hash size={15} color={ink.accent} strokeWidth={1.9} />
+        <Text style={styles.panelTitle}>Title words & tags</Text>
+      </View>
+      {winningTitleWords.length > 0 && (
+        <View style={styles.chipSection}>
+          <Text style={styles.chipSectionLabel}>High-performing title words</Text>
+          <View style={styles.tagWrap}>
+            {winningTitleWords.slice(0, 10).map((item) => {
+              const wordFa = hasPersianScript(item.word);
+              return (
+                <View key={item.word} style={styles.wordPill}>
+                  <Text numberOfLines={1} style={[styles.wordPillText, wordFa && styles.faRtlText]}>
+                    {wordFa ? displayFaText(item.word) : item.word}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.wordPillMeta}>
+                    ×{item.count}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+      {topTags.length > 0 && (
+        <View style={styles.chipSection}>
+          <Text style={styles.chipSectionLabel}>Frequent tags</Text>
+          <View style={styles.tagWrap}>
+            {topTags.slice(0, 12).map((item) => {
+              const tagFa = hasPersianScript(item.tag);
+              return (
+                <View key={item.tag} style={styles.tagPill}>
+                  <Text numberOfLines={1} style={[styles.tagPillText, tagFa && styles.faRtlText]}>
+                    #{tagFa ? displayFaText(item.tag) : item.tag} · {item.count}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+      {titlePatterns.length > 0 && (
+        <Text
+          style={[
+            styles.patternNote,
+            titlePatterns.some((p) => hasPersianScript(p)) && styles.faRtlText,
+          ]}
+        >
+          Recurring hooks: {titlePatterns.join(' · ')}
+        </Text>
+      )}
+    </View>
+  );
+});
+
+interface RelatedTitlePairsPanelProps {
+  relatedTitlePairs: ChannelAnalysis['relatedTitlePairs'];
+}
+
+const RelatedTitlePairsPanel = memo(function RelatedTitlePairsPanel({
+  relatedTitlePairs,
+}: RelatedTitlePairsPanelProps) {
+  if (relatedTitlePairs.length === 0) return null;
+  return (
+    <View style={styles.panel}>
+      <View style={styles.panelHead}>
+        <Sparkles size={15} color={ink.accent} strokeWidth={1.9} />
+        <Text style={styles.panelTitle}>Related title structures</Text>
+      </View>
+      <View style={styles.listStack}>
+        {relatedTitlePairs.map((pair) => {
+          const firstFa = hasPersianScript(pair.firstTitle);
+          const secondFa = hasPersianScript(pair.secondTitle);
+          return (
+            <View key={`${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
+              <View style={styles.pairHeader}>
+                <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% overlap</Text>
+              </View>
+              <Text numberOfLines={2} style={[styles.pairTitle, firstFa && styles.faRtlText]}>
+                {firstFa ? displayFaText(pair.firstTitle) : pair.firstTitle}
+              </Text>
+              <Text numberOfLines={2} style={[styles.pairTitleMuted, secondFa && styles.faRtlText]}>
+                {secondFa ? displayFaText(pair.secondTitle) : pair.secondTitle}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+});
+
+interface ViewDistributionPanelProps {
+  distribution: ChannelAnalysis['distribution'];
+  maxBucket: number;
+}
+
+const ViewDistributionPanel = memo(function ViewDistributionPanel({
+  distribution,
+  maxBucket,
+}: ViewDistributionPanelProps) {
+  return (
+    <View style={styles.panel}>
+      <Text style={styles.panelTitle}>View distribution</Text>
+      <View style={styles.listStack}>
+        {distribution.map((bucket) => (
+          <View key={bucket.label} style={styles.bucketRow}>
+            <Text numberOfLines={1} style={styles.bucketLabel}>
+              {bucket.label}
+            </Text>
+            <View style={styles.bucketTrack}>
+              <View
+                style={[
+                  styles.bucketFill,
+                  { width: `${Math.round((bucket.count / maxBucket) * 100)}%` },
+                ]}
+              />
+            </View>
+            <Text style={styles.bucketCount}>{bucket.count}</Text>
+          </View>
+        ))}
+      </View>
+    </View>
+  );
+});
 
 export default function ChannelAnalyzerScreen() {
   const router = useRouter();
@@ -501,625 +904,377 @@ export default function ChannelAnalyzerScreen() {
   }, [analysis]);
 
   const renderCandidate = useCallback(
-    ({ item }: { item: { candidate: RankedChannelVideo; video: Video } }) => {
-      const { candidate, video } = item;
-      const tone = bandTone(candidate.band);
-      return (
-        <View style={styles.candidateCard}>
-          <View style={styles.candidateTop}>
-            <View style={styles.candidateBadges}>
-              <View
-                style={[styles.bandPill, { backgroundColor: tone.bg, borderColor: tone.border }]}
-              >
-                <Text numberOfLines={1} style={[styles.bandText, { color: tone.color }]}>
-                  {bandLabel(candidate.band)}
-                </Text>
-                {candidate.momentumScore !== null && (
-                  <Text style={[styles.bandScore, { color: tone.color }]}>
-                    {candidate.momentumScore.toFixed(1)}
-                  </Text>
-                )}
-              </View>
-              {candidate.contentType === 'short' && (
-                <View style={styles.shortBadge}>
-                  <Text numberOfLines={1} style={styles.shortBadgeText}>
-                    Short
-                  </Text>
-                </View>
-              )}
-            </View>
-            <View style={styles.candidateRight}>
-              {candidate.row.viewsAvailable !== false && (
-                <Text numberOfLines={1} style={styles.candidateMeta}>
-                  {compactCount(Math.round(candidate.row.viewsPerDay))}/day
-                </Text>
-              )}
-              {candidate.row.viewsAvailable !== false && candidate.row.outlierScore > 0 && (
-                <Text numberOfLines={1} style={styles.candidateMultiplier}>
-                  {candidate.row.outlierScore.toFixed(1)}× med
-                </Text>
-              )}
-            </View>
-          </View>
-          <VideoCard
-            video={video}
-            saved={savedSet.has(video.id)}
-            onPlay={handlePlay}
-            onToggleSave={toggleSavedVideo}
-          />
-        </View>
-      );
-    },
+    ({ item }: { item: { candidate: RankedChannelVideo; video: Video } }) => (
+      <CandidateCard
+        candidate={item.candidate}
+        video={item.video}
+        saved={savedSet.has(item.video.id)}
+        onPlay={handlePlay}
+        onToggleSave={toggleSavedVideo}
+      />
+    ),
     [handlePlay, savedSet, toggleSavedVideo],
   );
 
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
   const keyReady = configured && connectionStatus !== 'Invalid';
 
-  const listHeader = (
-    <View style={styles.headerStack}>
-      {/* Top Bar */}
-      <View style={styles.topBar}>
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Back to Opportunity Radar"
-          onPress={() => goBackOrReplace('/opportunity-radar')}
-          style={styles.backPill}
-        >
-          <BackIcon size={15} color={ink.text} strokeWidth={2} />
-          <Text numberOfLines={1} style={styles.backPillText}>
-            Radar
-          </Text>
-        </PressableFeedback>
+  const listHeader = useMemo(
+    () => (
+      <View style={styles.headerStack}>
+        {/* Top Bar */}
+        <View style={styles.topBar}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="Back to Opportunity Radar"
+            onPress={() => goBackOrReplace('/opportunity-radar')}
+            style={styles.backPill}
+          >
+            <BackIcon size={15} color={ink.text} strokeWidth={2} />
+            <Text numberOfLines={1} style={styles.backPillText}>
+              Radar
+            </Text>
+          </PressableFeedback>
 
-        <ApiKeyStatusPill
-          configured={configured}
-          status={connectionStatus}
-          accessibilityLabel="Configure YouTube API key in YouTube Search"
-          onPress={() =>
-            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-          }
-        />
-      </View>
-
-      {/* Screen Title */}
-      <View style={styles.titleRow}>
-        <BarChart3 size={21} color={ink.accent} strokeWidth={1.9} />
-        <Text accessibilityRole="header" style={styles.pageTitle}>
-          Channel Analyzer
-        </Text>
-      </View>
-
-      {/* Glass Search Capsule + Filter + Scan */}
-      <View style={styles.searchRow}>
-        <View style={styles.searchBox}>
-          <Search size={15} color={ink.quiet} strokeWidth={2} />
-          <Input
-            aria-label="YouTube channel handle, ID, or URL"
-            value={channelInput}
-            onChangeText={(text) => {
-              setUserEdited(true);
-              setChannelInput(text);
-            }}
-            editable={!loading}
-            placeholder="@handle, channel ID, or link..."
-            placeholderTextColor={ink.quiet}
-            autoCapitalize="none"
-            autoCorrect={false}
-            returnKeyType="search"
-            onSubmitEditing={() => void handleAnalyze()}
-            style={styles.queryInput}
+          <ApiKeyStatusPill
+            configured={configured}
+            status={connectionStatus}
+            accessibilityLabel="Configure YouTube API key in YouTube Search"
+            onPress={() =>
+              router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+            }
           />
-          {channelInput.length > 0 && !loading && (
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityLabel="Clear channel input"
-              onPress={() => {
-                setUserEdited(true);
-                setChannelInput('');
-              }}
-              hitSlop={10}
-              style={styles.clearBtn}
-            >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
-            </PressableFeedback>
-          )}
         </View>
 
-        <PressableFeedback
-          accessibilityRole="button"
-          accessibilityLabel="Toggle video filters and sort"
-          accessibilityState={{ expanded: showFilters }}
-          onPress={() => {
-            setShowFilters((prev) => !prev);
-          }}
-          style={[
-            styles.filterBtn,
-            (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
-          ]}
-        >
-          <SlidersHorizontal
-            size={16}
-            color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
-            strokeWidth={1.9}
-          />
-          {activeFilterCount > 0 && (
-            <View style={styles.filterBadge}>
-              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
-            </View>
-          )}
-        </PressableFeedback>
+        {/* Screen Title */}
+        <View style={styles.titleRow}>
+          <BarChart3 size={21} color={ink.accent} strokeWidth={1.9} />
+          <Text accessibilityRole="header" style={styles.pageTitle}>
+            Channel Analyzer
+          </Text>
+        </View>
 
-        {loading ? (
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityLabel="Cancel channel analysis"
-            onPress={handleCancel}
-            style={styles.cancelBtn}
-          >
-            <X size={17} color={ink.danger} strokeWidth={2.2} />
-          </PressableFeedback>
-        ) : (
-          <PressableFeedback
-            isDisabled={!channelInput.trim()}
-            accessibilityRole="button"
-            accessibilityLabel="Analyze channel"
-            accessibilityState={{ disabled: !channelInput.trim(), busy: false }}
-            onPress={() => void handleAnalyze()}
-            style={[styles.scanBtn, !channelInput.trim() && styles.scanBtnDisabled]}
-          >
-            <Search size={17} color={ink.black} strokeWidth={2.2} />
-          </PressableFeedback>
-        )}
-      </View>
-
-      {/* Collapsible Video Filter & Sort Panel (inspired by YouTube Search) */}
-      {showFilters && (
-        <Animated.View
-          entering={FadeInDown.duration(170)}
-          exiting={FadeOutUp.duration(130)}
-          style={styles.filterPanel}
-        >
-          <View style={styles.drawerHeader}>
-            <Text style={styles.drawerTitle}>Filter & sort videos</Text>
-            {activeFilterCount > 0 && (
+        {/* Glass Search Capsule + Filter + Scan */}
+        <View style={styles.searchRow}>
+          <View style={styles.searchBox}>
+            <Search size={15} color={ink.quiet} strokeWidth={2} />
+            <Input
+              aria-label="YouTube channel handle, ID, or URL"
+              value={channelInput}
+              onChangeText={(text) => {
+                setUserEdited(true);
+                setChannelInput(text);
+              }}
+              editable={!loading}
+              placeholder="@handle, channel ID, or link..."
+              placeholderTextColor={ink.quiet}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              onSubmitEditing={() => void handleAnalyze()}
+              style={styles.queryInput}
+            />
+            {channelInput.length > 0 && !loading && (
               <PressableFeedback
                 accessibilityRole="button"
-                onPress={handleResetFilters}
+                accessibilityLabel="Clear channel input"
+                onPress={() => {
+                  setUserEdited(true);
+                  setChannelInput('');
+                }}
                 hitSlop={10}
-                style={styles.resetBtn}
+                style={styles.clearBtn}
               >
-                <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
-                <Text style={styles.resetText}>Reset</Text>
+                <X size={14} color={ink.quiet} strokeWidth={2} />
               </PressableFeedback>
             )}
           </View>
 
-          <Choices
-            label="Momentum band"
-            choices={BAND_CHOICES}
-            value={bandFilter}
-            onChange={(val) => {
-              setBandFilter(val);
-            }}
-            scrollable
-          />
-          <Choices
-            label="Duration"
-            choices={LENGTH_CHOICES}
-            value={lengthFilter}
-            onChange={(val) => {
-              setLengthFilter(val);
-            }}
-            scrollable
-          />
-          <Choices
-            label="Uploaded"
-            choices={WINDOW_CHOICES}
-            value={windowDays}
-            onChange={(val) => {
-              setWindowDays(val);
-            }}
-            scrollable
-          />
-          <Choices
-            label="Sort videos"
-            choices={SORT_CHOICES}
-            value={sortMode}
-            onChange={(val) => {
-              setSortMode(val);
-            }}
-            scrollable
-          />
-        </Animated.View>
-      )}
-
-      {/* Loading Progress Card */}
-      {loading && (
-        <View style={styles.progressCard}>
-          <View style={styles.progressTop}>
-            <ActivityIndicator size="small" color={ink.accent} />
-            <Text style={styles.progressLabel}>
-              {progress
-                ? progress.phase === 'details'
-                  ? `Loading video metrics (${progress.fetched}/${progress.total})`
-                  : `Indexing uploads (${progress.fetched}/${progress.total})`
-                : 'Resolving channel and recent uploads...'}
-            </Text>
-          </View>
-          <View style={styles.progressTrack}>
-            <View
-              style={[
-                styles.progressFill,
-                { width: `${Math.round((progress ? progressRatio : 0.18) * 100)}%` },
-              ]}
-            />
-          </View>
-        </View>
-      )}
-
-      {!!error && (
-        <ErrorBanner
-          actionLabel={
-            !keyReady ? 'Open API Key Settings' : channelInput.trim() ? 'Retry' : undefined
-          }
-          onAction={
-            !keyReady
-              ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-              : channelInput.trim()
-                ? () => void handleAnalyze()
-                : undefined
-          }
-        >
-          {error}
-        </ErrorBanner>
-      )}
-
-      {/* Empty State */}
-      {!analysis && !loading && (
-        <View style={styles.emptyCard}>
-          <BarChart3 size={28} color={ink.accent} strokeWidth={1.7} />
-          <Text style={styles.emptyTitle}>Analyze up to 200 uploads</Text>
-          <Text style={styles.emptyBody}>
-            Enter a @handle, UC channel ID, or YouTube channel link.
-          </Text>
-        </View>
-      )}
-
-      {/* Results Dashboard */}
-      {analysis && (
-        <View style={styles.resultsStack}>
-          {/* Channel Identity Banner */}
-          <View style={styles.channelHero}>
-            <Text
-              style={[
-                styles.channelName,
-                hasPersianScript(analysis.dataset.channel.title) && styles.faRtlText,
-              ]}
-            >
-              {hasPersianScript(analysis.dataset.channel.title)
-                ? displayFaText(analysis.dataset.channel.title)
-                : analysis.dataset.channel.title}
-            </Text>
-            <View style={styles.heroPills}>
-              <View style={styles.heroPill}>
-                <Users size={12} color={ink.accent} strokeWidth={2} />
-                <Text numberOfLines={1} style={styles.heroPillText}>
-                  {analysis.dataset.channel.subscriberCountAvailable === false
-                    ? 'Subs hidden'
-                    : `${compactCount(analysis.dataset.channel.subscriberCount)} subs`}
-                </Text>
-              </View>
-              <View style={styles.heroPill}>
-                <Film size={12} color={ink.secondary} strokeWidth={2} />
-                <Text numberOfLines={1} style={styles.heroPillText}>
-                  {analysis.dataset.videos.length}{' '}
-                  {analysis.dataset.videos.length === 1 ? 'upload' : 'uploads'} analyzed
-                </Text>
-              </View>
-              {analysis.uploadsPerMonth !== null && (
-                <View style={styles.heroPill}>
-                  <TrendingUp size={12} color={ink.live} strokeWidth={2} />
-                  <Text numberOfLines={1} style={styles.heroPillText}>
-                    {analysis.uploadsPerMonth.toFixed(1)}/mo
-                  </Text>
-                </View>
-              )}
-            </View>
-          </View>
-
-          {/* 2-column flex-1 KPI Grid (320pt safe) */}
-          <View style={styles.kpiGrid}>
-            <View style={styles.kpiRow}>
-              <View style={styles.kpiCell}>
-                <Text numberOfLines={1} style={styles.kpiLabel}>
-                  Median views
-                </Text>
-                <Text numberOfLines={1} style={styles.kpiValue}>
-                  {summaryStats.hasViews ? compactCount(analysis.dataset.summary.medianViews) : '—'}
-                </Text>
-              </View>
-              <View style={styles.kpiCell}>
-                <Text numberOfLines={1} style={styles.kpiLabel}>
-                  Average views
-                </Text>
-                <Text numberOfLines={1} style={styles.kpiValue}>
-                  {summaryStats.hasViews ? compactCount(analysis.dataset.summary.meanViews) : '—'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.kpiRow}>
-              <View style={styles.kpiCell}>
-                <Text numberOfLines={1} style={styles.kpiLabel}>
-                  Engagement
-                </Text>
-                <Text numberOfLines={1} style={styles.kpiValue}>
-                  {summaryStats.avgEngagement !== null
-                    ? `${summaryStats.avgEngagement.toFixed(2)}%`
-                    : '—'}
-                </Text>
-              </View>
-              <View style={styles.kpiCell}>
-                <Text numberOfLines={1} style={styles.kpiLabel}>
-                  Views skew
-                </Text>
-                <Text numberOfLines={1} style={styles.kpiValue}>
-                  {analysis.viewsSkew === null ? '—' : `${analysis.viewsSkew.toFixed(2)}×`}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.kpiRow}>
-              <View style={styles.kpiCell}>
-                <Text numberOfLines={1} style={styles.kpiLabel}>
-                  Consistency (CV)
-                </Text>
-                <Text numberOfLines={1} style={styles.kpiValue}>
-                  {analysis.consistencyCV === null ? '—' : analysis.consistencyCV.toFixed(2)}
-                </Text>
-              </View>
-              <View style={styles.kpiCell}>
-                <Text numberOfLines={1} style={styles.kpiLabel}>
-                  Median length
-                </Text>
-                <Text numberOfLines={1} style={styles.kpiValue}>
-                  {summaryStats.medianDuration > 0
-                    ? formatDurationSeconds(summaryStats.medianDuration)
-                    : '—'}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* Collapsible Metric Guide */}
           <PressableFeedback
             accessibilityRole="button"
-            accessibilityState={{ expanded: showMetricGuide }}
-            hitSlop={{ top: 4, bottom: 4 }}
+            accessibilityLabel="Toggle video filters and sort"
+            accessibilityState={{ expanded: showFilters }}
             onPress={() => {
-              setShowMetricGuide((prev) => !prev);
+              setShowFilters((prev) => !prev);
             }}
-            style={styles.guideToggle}
+            style={[
+              styles.filterBtn,
+              (showFilters || activeFilterCount > 0) && styles.filterBtnActive,
+            ]}
           >
-            <Text style={styles.guideToggleText}>How to read these metrics</Text>
-            {showMetricGuide ? (
-              <ChevronUp size={15} color={ink.accent} strokeWidth={2} />
-            ) : (
-              <ChevronDown size={15} color={ink.accent} strokeWidth={2} />
+            <SlidersHorizontal
+              size={16}
+              color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
+              strokeWidth={1.9}
+            />
+            {activeFilterCount > 0 && (
+              <View style={styles.filterBadge}>
+                <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+              </View>
             )}
           </PressableFeedback>
-          {showMetricGuide && (
-            <View style={styles.guideCard}>
-              <Text style={styles.guideText}>
-                Median views shows a typical upload without viral spikes. Views skew compares
-                average to median (above 1.5× means breakout hits drive the channel). Consistency CV
-                measures upload spacing stability (lower is steadier). Breakout scores weight
-                channel-relative views and engagement against subscriber scale.
+
+          {loading ? (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="Cancel channel analysis"
+              onPress={handleCancel}
+              style={styles.cancelBtn}
+            >
+              <X size={17} color={ink.danger} strokeWidth={2.2} />
+            </PressableFeedback>
+          ) : (
+            <PressableFeedback
+              isDisabled={!channelInput.trim()}
+              accessibilityRole="button"
+              accessibilityLabel="Analyze channel"
+              accessibilityState={{ disabled: !channelInput.trim(), busy: false }}
+              onPress={() => void handleAnalyze()}
+              style={[styles.scanBtn, !channelInput.trim() && styles.scanBtnDisabled]}
+            >
+              <Search size={17} color={ink.black} strokeWidth={2.2} />
+            </PressableFeedback>
+          )}
+        </View>
+
+        {/* Collapsible Video Filter & Sort Panel (inspired by YouTube Search) */}
+        {showFilters && (
+          <Animated.View
+            entering={FadeInDown.duration(170)}
+            exiting={FadeOutUp.duration(130)}
+            style={styles.filterPanel}
+          >
+            <View style={styles.drawerHeader}>
+              <Text style={styles.drawerTitle}>Filter & sort videos</Text>
+              {activeFilterCount > 0 && (
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={handleResetFilters}
+                  hitSlop={10}
+                  style={styles.resetBtn}
+                >
+                  <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
+                  <Text style={styles.resetText}>Reset</Text>
+                </PressableFeedback>
+              )}
+            </View>
+
+            <Choices
+              label="Momentum band"
+              choices={BAND_CHOICES}
+              value={bandFilter}
+              onChange={(val) => {
+                setBandFilter(val);
+              }}
+              scrollable
+            />
+            <Choices
+              label="Duration"
+              choices={LENGTH_CHOICES}
+              value={lengthFilter}
+              onChange={(val) => {
+                setLengthFilter(val);
+              }}
+              scrollable
+            />
+            <Choices
+              label="Uploaded"
+              choices={WINDOW_CHOICES}
+              value={windowDays}
+              onChange={(val) => {
+                setWindowDays(val);
+              }}
+              scrollable
+            />
+            <Choices
+              label="Sort videos"
+              choices={SORT_CHOICES}
+              value={sortMode}
+              onChange={(val) => {
+                setSortMode(val);
+              }}
+              scrollable
+            />
+          </Animated.View>
+        )}
+
+        {/* Loading Progress Card */}
+        {loading && (
+          <View style={styles.progressCard}>
+            <View style={styles.progressTop}>
+              <ActivityIndicator size="small" color={ink.accent} />
+              <Text style={styles.progressLabel}>
+                {progress
+                  ? progress.phase === 'details'
+                    ? `Loading video metrics (${progress.fetched}/${progress.total})`
+                    : `Indexing uploads (${progress.fetched}/${progress.total})`
+                  : 'Resolving channel and recent uploads...'}
               </Text>
             </View>
-          )}
-
-          {/* Shorts vs Long-Form */}
-          <View style={styles.panel}>
-            <Text style={styles.panelTitle}>Format split</Text>
-            <View style={styles.kpiRow}>
-              <View style={styles.splitCard}>
-                <Text numberOfLines={1} style={styles.splitHeading}>
-                  Shorts ≤3m
-                </Text>
-                <Text style={styles.splitCount}>
-                  {analysis.durationSplit.shorts.count}{' '}
-                  {analysis.durationSplit.shorts.count === 1 ? 'video' : 'videos'}
-                </Text>
-                <Text numberOfLines={1} style={styles.splitSub}>
-                  {analysis.durationSplit.shorts.count === 0
-                    ? 'No uploads'
-                    : analysis.durationSplit.shorts.medianViews !== null
-                      ? `${compactCount(analysis.durationSplit.shorts.medianViews)} median`
-                      : 'No views'}
-                </Text>
-              </View>
-              <View style={styles.splitCard}>
-                <Text numberOfLines={1} style={styles.splitHeading}>
-                  Long-form &gt;3m
-                </Text>
-                <Text style={styles.splitCount}>
-                  {analysis.durationSplit.long.count}{' '}
-                  {analysis.durationSplit.long.count === 1 ? 'video' : 'videos'}
-                </Text>
-                <Text numberOfLines={1} style={styles.splitSub}>
-                  {analysis.durationSplit.long.count === 0
-                    ? 'No uploads'
-                    : analysis.durationSplit.long.medianViews !== null
-                      ? `${compactCount(analysis.durationSplit.long.medianViews)} median`
-                      : 'No views'}
-                </Text>
-              </View>
+            <View style={styles.progressTrack}>
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${Math.round((progress ? progressRatio : 0.18) * 100)}%` },
+                ]}
+              />
             </View>
           </View>
+        )}
 
-          {/* Best Upload Windows */}
-          {analysis.bestTimes.length > 0 && (
-            <View style={styles.panel}>
-              <View style={styles.panelHead}>
-                <Clock size={15} color={ink.accent} strokeWidth={1.9} />
-                <Text style={styles.panelTitle}>Best upload windows (UTC)</Text>
-              </View>
-              <View style={styles.listStack}>
-                {analysis.bestTimes.map((slot) => (
-                  <View key={`${slot.day}-${slot.hourUtc}`} style={styles.slotRow}>
-                    <Text style={styles.slotTime}>
-                      {slot.day} {String(slot.hourUtc).padStart(2, '0')}:00
-                    </Text>
-                    <Text style={styles.slotMetric}>
-                      {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
-                      {slot.uploadCount === 1 ? 'upload · low sample' : 'uploads'}
-                    </Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-          )}
+        {!!error && (
+          <ErrorBanner
+            actionLabel={
+              !keyReady ? 'Open API Key Settings' : channelInput.trim() ? 'Retry' : undefined
+            }
+            onAction={
+              !keyReady
+                ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+                : channelInput.trim()
+                  ? () => void handleAnalyze()
+                  : undefined
+            }
+          >
+            {error}
+          </ErrorBanner>
+        )}
 
-          {/* Winning Title Words & Top Tags */}
-          {(analysis.winningTitleWords.length > 0 || analysis.topTags.length > 0) && (
-            <View style={styles.panel}>
-              <View style={styles.panelHead}>
-                <Hash size={15} color={ink.accent} strokeWidth={1.9} />
-                <Text style={styles.panelTitle}>Title words & tags</Text>
-              </View>
-              {analysis.winningTitleWords.length > 0 && (
-                <View style={styles.chipSection}>
-                  <Text style={styles.chipSectionLabel}>High-performing title words</Text>
-                  <View style={styles.tagWrap}>
-                    {analysis.winningTitleWords.slice(0, 10).map((item) => {
-                      const wordFa = hasPersianScript(item.word);
-                      return (
-                        <View key={item.word} style={styles.wordPill}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.wordPillText, wordFa && styles.faRtlText]}
-                          >
-                            {wordFa ? displayFaText(item.word) : item.word}
-                          </Text>
-                          <Text numberOfLines={1} style={styles.wordPillMeta}>
-                            ×{item.count}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-              {analysis.topTags.length > 0 && (
-                <View style={styles.chipSection}>
-                  <Text style={styles.chipSectionLabel}>Frequent tags</Text>
-                  <View style={styles.tagWrap}>
-                    {analysis.topTags.slice(0, 12).map((item) => {
-                      const tagFa = hasPersianScript(item.tag);
-                      return (
-                        <View key={item.tag} style={styles.tagPill}>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.tagPillText, tagFa && styles.faRtlText]}
-                          >
-                            #{tagFa ? displayFaText(item.tag) : item.tag} · {item.count}
-                          </Text>
-                        </View>
-                      );
-                    })}
-                  </View>
-                </View>
-              )}
-              {analysis.titlePatterns.length > 0 && (
-                <Text
-                  style={[
-                    styles.patternNote,
-                    analysis.titlePatterns.some((p) => hasPersianScript(p)) && styles.faRtlText,
-                  ]}
-                >
-                  Recurring hooks: {analysis.titlePatterns.join(' · ')}
-                </Text>
-              )}
-            </View>
-          )}
-
-          {/* Related Title Structures */}
-          {analysis.relatedTitlePairs.length > 0 && (
-            <View style={styles.panel}>
-              <View style={styles.panelHead}>
-                <Sparkles size={15} color={ink.accent} strokeWidth={1.9} />
-                <Text style={styles.panelTitle}>Related title structures</Text>
-              </View>
-              <View style={styles.listStack}>
-                {analysis.relatedTitlePairs.map((pair) => {
-                  const firstFa = hasPersianScript(pair.firstTitle);
-                  const secondFa = hasPersianScript(pair.secondTitle);
-                  return (
-                    <View key={`${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
-                      <View style={styles.pairHeader}>
-                        <Text style={styles.pairScore}>
-                          {Math.round(pair.similarity * 100)}% overlap
-                        </Text>
-                      </View>
-                      <Text
-                        numberOfLines={2}
-                        style={[styles.pairTitle, firstFa && styles.faRtlText]}
-                      >
-                        {firstFa ? displayFaText(pair.firstTitle) : pair.firstTitle}
-                      </Text>
-                      <Text
-                        numberOfLines={2}
-                        style={[styles.pairTitleMuted, secondFa && styles.faRtlText]}
-                      >
-                        {secondFa ? displayFaText(pair.secondTitle) : pair.secondTitle}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-          )}
-
-          {/* View Distribution */}
-          <View style={styles.panel}>
-            <Text style={styles.panelTitle}>View distribution</Text>
-            <View style={styles.listStack}>
-              {analysis.distribution.map((bucket) => (
-                <View key={bucket.label} style={styles.bucketRow}>
-                  <Text numberOfLines={1} style={styles.bucketLabel}>
-                    {bucket.label}
-                  </Text>
-                  <View style={styles.bucketTrack}>
-                    <View
-                      style={[
-                        styles.bucketFill,
-                        { width: `${Math.round((bucket.count / maxBucket) * 100)}%` },
-                      ]}
-                    />
-                  </View>
-                  <Text style={styles.bucketCount}>{bucket.count}</Text>
-                </View>
-              ))}
-            </View>
-          </View>
-
-          {/* Breakout Candidates Header */}
-          <View style={styles.candidatesHeader}>
-            <Flame size={16} color={ink.live} strokeWidth={2} />
-            <Text style={styles.candidatesTitle}>
-              Breakout candidates ({candidates.length}
-              {activeFilterCount > 0 && candidates.length < analysis.candidates.length
-                ? ` of ${analysis.candidates.length}`
-                : ''}
-              )
+        {/* Empty State */}
+        {!analysis && !loading && (
+          <View style={styles.emptyCard}>
+            <BarChart3 size={28} color={ink.accent} strokeWidth={1.7} />
+            <Text style={styles.emptyTitle}>Analyze up to 200 uploads</Text>
+            <Text style={styles.emptyBody}>
+              Enter a @handle, UC channel ID, or YouTube channel link.
             </Text>
           </View>
-        </View>
-      )}
-    </View>
+        )}
+
+        {/* Results Dashboard */}
+        {analysis && (
+          <View style={styles.resultsStack}>
+            {/* Channel Identity Banner */}
+            <ChannelHeroCard
+              title={analysis.dataset.channel.title}
+              subscriberCountAvailable={analysis.dataset.channel.subscriberCountAvailable}
+              subscriberCount={analysis.dataset.channel.subscriberCount}
+              videoCount={analysis.dataset.videos.length}
+              uploadsPerMonth={analysis.uploadsPerMonth}
+            />
+
+            {/* 2-column flex-1 KPI Grid (320pt safe) */}
+            <KpiGrid
+              hasViews={summaryStats.hasViews}
+              medianViews={analysis.dataset.summary.medianViews}
+              meanViews={analysis.dataset.summary.meanViews}
+              avgEngagement={summaryStats.avgEngagement}
+              viewsSkew={analysis.viewsSkew}
+              consistencyCV={analysis.consistencyCV}
+              medianDuration={summaryStats.medianDuration}
+            />
+
+            {/* Collapsible Metric Guide */}
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showMetricGuide }}
+              hitSlop={{ top: 4, bottom: 4 }}
+              onPress={() => {
+                setShowMetricGuide((prev) => !prev);
+              }}
+              style={styles.guideToggle}
+            >
+              <Text style={styles.guideToggleText}>How to read these metrics</Text>
+              {showMetricGuide ? (
+                <ChevronUp size={15} color={ink.accent} strokeWidth={2} />
+              ) : (
+                <ChevronDown size={15} color={ink.accent} strokeWidth={2} />
+              )}
+            </PressableFeedback>
+            {showMetricGuide && (
+              <View style={styles.guideCard}>
+                <Text style={styles.guideText}>
+                  Median views shows a typical upload without viral spikes. Views skew compares
+                  average to median (above 1.5× means breakout hits drive the channel). Consistency
+                  CV measures upload spacing stability (lower is steadier). Breakout scores weight
+                  channel-relative views and engagement against subscriber scale.
+                </Text>
+              </View>
+            )}
+
+            {/* Shorts vs Long-Form */}
+            <DurationSplitCard durationSplit={analysis.durationSplit} />
+
+            {/* Best Upload Windows */}
+            <BestUploadTimesPanel bestTimes={analysis.bestTimes} />
+
+            {/* Winning Title Words & Top Tags */}
+            <TitleWordsAndTagsPanel
+              winningTitleWords={analysis.winningTitleWords}
+              topTags={analysis.topTags}
+              titlePatterns={analysis.titlePatterns}
+            />
+
+            {/* Related Title Structures */}
+            <RelatedTitlePairsPanel relatedTitlePairs={analysis.relatedTitlePairs} />
+
+            {/* View Distribution */}
+            <ViewDistributionPanel distribution={analysis.distribution} maxBucket={maxBucket} />
+
+            {/* Breakout Candidates Header */}
+            <View style={styles.candidatesHeader}>
+              <Flame size={16} color={ink.live} strokeWidth={2} />
+              <Text style={styles.candidatesTitle}>
+                Breakout candidates ({candidates.length}
+                {activeFilterCount > 0 && candidates.length < analysis.candidates.length
+                  ? ` of ${analysis.candidates.length}`
+                  : ''}
+                )
+              </Text>
+            </View>
+          </View>
+        )}
+      </View>
+    ),
+    [
+      BackIcon,
+      activeFilterCount,
+      analysis,
+      bandFilter,
+      candidates.length,
+      channelInput,
+      configured,
+      connectionStatus,
+      error,
+      handleAnalyze,
+      handleCancel,
+      handleResetFilters,
+      keyReady,
+      lengthFilter,
+      loading,
+      maxBucket,
+      progress,
+      progressRatio,
+      router,
+      showFilters,
+      showMetricGuide,
+      sortMode,
+      summaryStats,
+      windowDays,
+    ],
   );
+
+  const listEmpty = useMemo(() => {
+    if (analysis && activeFilterCount > 0) {
+      return (
+        <View style={styles.emptyCard}>
+          <SlidersHorizontal size={24} color={ink.quiet} strokeWidth={1.7} />
+          <Text style={styles.emptyTitle}>No videos match these filters</Text>
+          <Action title="Reset filters" onPress={handleResetFilters} />
+        </View>
+      );
+    }
+    return undefined;
+  }, [analysis, activeFilterCount, handleResetFilters]);
 
   return (
     <SafeAreaView style={styles.root} edges={['top', 'left', 'right']}>
@@ -1133,15 +1288,7 @@ export default function ChannelAnalyzerScreen() {
           keyExtractor={(item) => item.candidate.row.videoId}
           renderItem={renderCandidate}
           ListHeaderComponent={listHeader}
-          ListEmptyComponent={
-            analysis && activeFilterCount > 0 ? (
-              <View style={styles.emptyCard}>
-                <SlidersHorizontal size={24} color={ink.quiet} strokeWidth={1.7} />
-                <Text style={styles.emptyTitle}>No videos match these filters</Text>
-                <Action title="Reset filters" onPress={handleResetFilters} />
-              </View>
-            ) : undefined
-          }
+          ListEmptyComponent={listEmpty}
           contentContainerStyle={[
             styles.listContent,
             ui.screenFrame,
@@ -1149,10 +1296,11 @@ export default function ChannelAnalyzerScreen() {
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
-          initialNumToRender={3}
-          maxToRenderPerBatch={3}
-          updateCellsBatchingPeriod={50}
-          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          initialNumToRender={4}
+          maxToRenderPerBatch={5}
+          updateCellsBatchingPeriod={60}
+          windowSize={7}
         />
       </KeyboardAvoidingView>
       <VideoPlayerModal
