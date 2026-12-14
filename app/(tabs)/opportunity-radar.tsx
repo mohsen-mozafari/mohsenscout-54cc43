@@ -108,7 +108,7 @@ const DEFAULT_RADAR_DAYS = 30;
 const DEFAULT_RADAR_ORDER: RadarSearchOrder = 'date';
 const DEFAULT_RADAR_COUNT = 50;
 
-type BandFilter = 'all' | ScoreBand;
+type BandFilter = 'all' | ScoreBand | 'unscored';
 type LengthFilter = 'all' | OpportunityContentType;
 type SortMode = 'momentum' | 'velocity' | 'engagement' | 'views' | 'newest';
 
@@ -313,7 +313,12 @@ export default function OpportunityRadarScreen() {
 
   const filteredCandidates = useMemo(() => {
     const filtered = analysis.candidates.filter((item) => {
-      if (bandFilter !== 'all' && item.band !== bandFilter) return false;
+      if (
+        bandFilter === 'unscored'
+          ? item.band !== null
+          : bandFilter !== 'all' && item.band !== bandFilter
+      )
+        return false;
       if (lengthFilter !== 'all' && item.contentType !== lengthFilter) return false;
       if (formatFilter !== 'all' && item.titleFormat !== formatFilter) return false;
       return true;
@@ -798,14 +803,21 @@ export default function OpportunityRadarScreen() {
               onScrollBeginDrag={() => suppressTabSwipe(650)}
               onScrollEndDrag={() => suppressTabSwipe(400)}
             >
-              {(
-                [
-                  { id: 'all', label: 'All', count: analysis.analyzedVideos },
-                  { id: 'fire', label: 'Breakout', count: analysis.bandCounts.fire },
-                  { id: 'hot', label: 'Momentum', count: analysis.bandCounts.hot },
-                  { id: 'warm', label: 'Baseline', count: analysis.bandCounts.warm },
-                ] as const
-              ).map((opt) => {
+              {[
+                { id: 'all' as const, label: 'All', count: analysis.analyzedVideos },
+                { id: 'fire' as const, label: 'Breakout', count: analysis.bandCounts.fire },
+                { id: 'hot' as const, label: 'Momentum', count: analysis.bandCounts.hot },
+                { id: 'warm' as const, label: 'Baseline', count: analysis.bandCounts.warm },
+                ...(bandFilter === 'unscored' || analysis.bandCounts.unscored > 0
+                  ? [
+                      {
+                        id: 'unscored' as const,
+                        label: 'Unscored',
+                        count: analysis.bandCounts.unscored,
+                      },
+                    ]
+                  : []),
+              ].map((opt) => {
                 const active = bandFilter === opt.id;
                 return (
                   <PressableFeedback
@@ -815,7 +827,7 @@ export default function OpportunityRadarScreen() {
                     onPress={() => {
                       setBandFilter(opt.id);
                     }}
-                    hitSlop={{ top: 5, bottom: 5 }}
+                    hitSlop={{ top: 9, bottom: 9 }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
                     <Text
@@ -850,7 +862,7 @@ export default function OpportunityRadarScreen() {
                     onPress={() => {
                       setLengthFilter(opt.id);
                     }}
-                    hitSlop={{ top: 5, bottom: 5 }}
+                    hitSlop={{ top: 9, bottom: 9 }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
                     <Text
@@ -884,7 +896,7 @@ export default function OpportunityRadarScreen() {
                     onPress={() => {
                       setSortMode(opt.id);
                     }}
-                    hitSlop={{ top: 5, bottom: 5 }}
+                    hitSlop={{ top: 9, bottom: 9 }}
                     style={[styles.filterChip, active && styles.filterChipActive]}
                   >
                     <Text
@@ -1166,14 +1178,14 @@ const styles = StyleSheet.create({
   },
 
   progressTrack: {
-    height: 2,
-    borderRadius: 1,
+    height: 2.5,
+    borderRadius: 1.5,
     overflow: 'hidden',
     backgroundColor: 'transparent',
     marginTop: -6,
   },
   progressBar: {
-    height: 2,
+    height: 2.5,
     width: '100%',
     backgroundColor: ink.accent,
   },
@@ -1197,14 +1209,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    paddingVertical: 2,
-    paddingHorizontal: 4,
+    paddingVertical: 4,
+    paddingHorizontal: 6,
   },
 
   controlsDrawer: {
     borderRadius: 18,
     borderWidth: 1,
-    borderColor: ink.line,
+    borderColor: ink.lineStrong,
     borderTopColor: ink.specular,
     backgroundColor: ink.panel,
     padding: 13,

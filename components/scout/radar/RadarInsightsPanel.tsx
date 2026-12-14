@@ -2,8 +2,9 @@ import { PressableFeedback } from 'heroui-native';
 import { ChevronDown, ChevronUp, Sparkles, TrendingUp, Users } from 'lucide-react-native';
 import { useState } from 'react';
 import { I18nManager, StyleSheet, Text, View } from 'react-native';
+import { displayFaText, hasPersianScript } from '@/components/scout/DeskUI';
 import type { OpportunityAnalysis } from '@/lib/scout/opportunity';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import type { TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
 
 function compactCount(value: number): string {
@@ -128,7 +129,7 @@ export function RadarInsightsPanel({
                       key={fmt}
                       accessibilityRole="button"
                       accessibilityState={{ selected }}
-                      hitSlop={{ top: 6, bottom: 6 }}
+                      hitSlop={{ top: 9, bottom: 9 }}
                       onPress={() => {
                         onSelectFormat(selected ? 'all' : fmt);
                       }}
@@ -152,24 +153,27 @@ export function RadarInsightsPanel({
             <View style={styles.section}>
               <Text style={styles.sectionLabel}>Recurring title hooks</Text>
               <View style={styles.chipWrap}>
-                {analysis.topPatterns.map((word) => (
-                  <PressableFeedback
-                    key={word}
-                    isDisabled={scanning}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Scan topic ${word}`}
-                    accessibilityState={{ disabled: scanning }}
-                    hitSlop={{ top: 6, bottom: 6 }}
-                    onPress={() => {
-                      if (!scanning) onSelectPattern(word);
-                    }}
-                    style={[styles.patternChip, scanning && { opacity: 0.45 }]}
-                  >
-                    <Text numberOfLines={1} style={styles.patternText}>
-                      {word}
-                    </Text>
-                  </PressableFeedback>
-                ))}
+                {analysis.topPatterns.map((word) => {
+                  const isFa = hasPersianScript(word);
+                  return (
+                    <PressableFeedback
+                      key={word}
+                      isDisabled={scanning}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Scan topic ${word}`}
+                      accessibilityState={{ disabled: scanning }}
+                      hitSlop={{ top: 9, bottom: 9 }}
+                      onPress={() => {
+                        if (!scanning) onSelectPattern(word);
+                      }}
+                      style={[styles.patternChip, scanning && { opacity: 0.45 }]}
+                    >
+                      <Text numberOfLines={1} style={[styles.patternText, isFa && styles.faRtl]}>
+                        {isFa ? displayFaText(word) : word}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
               </View>
             </View>
           )}
@@ -213,7 +217,7 @@ export function RadarInsightsPanel({
                 </View>
                 <PressableFeedback
                   accessibilityRole="button"
-                  hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
                   onPress={onOpenChannelAnalyzer}
                   style={styles.inlineLink}
                 >
@@ -223,17 +227,22 @@ export function RadarInsightsPanel({
                 </PressableFeedback>
               </View>
               <View style={styles.channelList}>
-                {analysis.topChannels.map((ch) => (
-                  <View key={ch.channel} style={styles.channelRow}>
-                    <Text numberOfLines={1} style={styles.channelName}>
-                      {ch.channel}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.channelStat}>
-                      {ch.count} {ch.count === 1 ? 'vid' : 'vids'}
-                      {ch.avgViewsPerDay !== null ? ` · ${compactCount(ch.avgViewsPerDay)}/d` : ''}
-                    </Text>
-                  </View>
-                ))}
+                {analysis.topChannels.map((ch) => {
+                  const chFa = hasPersianScript(ch.channel);
+                  return (
+                    <View key={ch.channel} style={styles.channelRow}>
+                      <Text numberOfLines={1} style={[styles.channelName, chFa && styles.faRtl]}>
+                        {chFa ? displayFaText(ch.channel) : ch.channel}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.channelStat}>
+                        {ch.count} {ch.count === 1 ? 'vid' : 'vids'}
+                        {ch.avgViewsPerDay !== null
+                          ? ` · ${compactCount(ch.avgViewsPerDay)}/d`
+                          : ''}
+                      </Text>
+                    </View>
+                  );
+                })}
               </View>
             </View>
           )}
@@ -246,16 +255,21 @@ export function RadarInsightsPanel({
                 <Text style={styles.sectionLabel}>Repeated angles</Text>
               </View>
               <View style={styles.pairList}>
-                {analysis.similarPairs.map((pair) => (
-                  <View key={`${pair.leftTitle}::${pair.rightTitle}`} style={styles.pairRow}>
-                    <Text numberOfLines={1} style={styles.pairText}>
-                      {pair.leftTitle}
-                    </Text>
-                    <Text numberOfLines={1} style={styles.pairSub}>
-                      ↔ {pair.rightTitle} ({Math.round(pair.similarity * 100)}%)
-                    </Text>
-                  </View>
-                ))}
+                {analysis.similarPairs.map((pair) => {
+                  const leftFa = hasPersianScript(pair.leftTitle);
+                  const rightFa = hasPersianScript(pair.rightTitle);
+                  return (
+                    <View key={`${pair.leftTitle}::${pair.rightTitle}`} style={styles.pairRow}>
+                      <Text numberOfLines={1} style={[styles.pairText, leftFa && styles.faRtl]}>
+                        {leftFa ? displayFaText(pair.leftTitle) : pair.leftTitle}
+                      </Text>
+                      <Text numberOfLines={1} style={[styles.pairSub, rightFa && styles.faRtl]}>
+                        ↔ {rightFa ? displayFaText(pair.rightTitle) : pair.rightTitle} (
+                        {Math.round(pair.similarity * 100)}%)
+                      </Text>
+                    </View>
+                  );
+                })}
               </View>
             </View>
           )}
@@ -489,5 +503,10 @@ const styles = StyleSheet.create({
     color: ink.quiet,
     fontSize: 11,
     lineHeight: 16,
+  },
+  faRtl: {
+    fontFamily: faFont.medium,
+    writingDirection: 'rtl',
+    textAlign: 'right',
   },
 });

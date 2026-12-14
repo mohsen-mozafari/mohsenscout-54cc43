@@ -195,6 +195,40 @@ class AndroidEntryPointTests(unittest.TestCase):
         self.assertFalse(quota_err["ok"])
         self.assertEqual(quota_err["errorCode"], "QUOTA")
 
+    def test_save_writes_atomically_via_temp_file_and_cleans_up_temp(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "report.xlsx"
+            target.write_bytes(b"existing-valid-workbook")
+            seen_save_paths: list[Path] = []
+
+            class FakeWorkbook:
+                def save(self, out_path: Path) -> None:
+                    seen_save_paths.append(Path(out_path))
+                    Path(out_path).write_bytes(b"new-atomic-workbook")
+
+            scout._save(FakeWorkbook(), target)
+            self.assertEqual(len(seen_save_paths), 1)
+            self.assertNotEqual(seen_save_paths[0], target)
+            self.assertTrue(seen_save_paths[0].name.endswith(".tmp"))
+            self.assertEqual(target.read_bytes(), b"new-atomic-workbook")
+            self.assertEqual(list(Path(tmpdir).glob("*.tmp")), [])
+
+    def test_save_preserves_original_and_unlinks_temp_on_write_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            target = Path(tmpdir) / "report.xlsx"
+            target.write_bytes(b"original-intact")
+
+            class FailingWorkbook:
+                def save(self, out_path: Path) -> None:
+                    Path(out_path).write_bytes(b"partial-corrupt")
+                    raise OSError("disk full")
+
+            with self.assertRaises(scout.ScoutError):
+                scout._save(FailingWorkbook(), target)
+
+            self.assertEqual(target.read_bytes(), b"original-intact")
+            self.assertEqual(list(Path(tmpdir).glob("*.tmp")), [])
+
 
 if __name__ == "__main__":
     unittest.main()

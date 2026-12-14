@@ -773,6 +773,7 @@ export default function Library() {
                               key={opt.value}
                               accessibilityRole="button"
                               accessibilityState={{ selected: active }}
+                              hitSlop={{ top: 6, bottom: 6 }}
                               onPress={() => {
                                 if (!active) {
                                   setLibTab(opt.value);
@@ -792,6 +793,7 @@ export default function Library() {
                         {activeProject && (
                           <PressableFeedback
                             accessibilityRole="button"
+                            hitSlop={{ top: 6, bottom: 6 }}
                             onPress={() => {
                               setProjectFilter('');
                             }}
@@ -815,6 +817,7 @@ export default function Library() {
                         {!!tagFilter && (
                           <PressableFeedback
                             accessibilityRole="button"
+                            hitSlop={{ top: 6, bottom: 6 }}
                             onPress={() => {
                               setTagFilter('');
                             }}
@@ -1006,7 +1009,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Cancel offline pack download for ${project.name}`}
-                                    hitSlop={6}
+                                    hitSlop={7}
                                     onPress={handleCancelPack}
                                     style={[
                                       styles.iconBtn,
@@ -1022,7 +1025,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Download offline pack for ${project.name}`}
-                                    hitSlop={6}
+                                    hitSlop={7}
                                     isDisabled={Boolean(packingProjectId)}
                                     onPress={() => void handlePackProject(project.id)}
                                     style={styles.iconBtn}
@@ -1038,7 +1041,7 @@ export default function Library() {
                                 <PressableFeedback
                                   accessibilityRole="button"
                                   accessibilityLabel={`Share ${project.name}`}
-                                  hitSlop={6}
+                                  hitSlop={7}
                                   onPress={() => void handleExportProject(project.id, true)}
                                   style={styles.iconBtn}
                                 >
@@ -1052,7 +1055,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Confirm delete ${project.name}`}
-                                    hitSlop={6}
+                                    hitSlop={7}
                                     onPress={() => {
                                       if (projectFilter === project.id) setProjectFilter('');
                                       setConfirmDeleteProjectId('');
@@ -1081,7 +1084,7 @@ export default function Library() {
                                   <PressableFeedback
                                     accessibilityRole="button"
                                     accessibilityLabel={`Cancel delete ${project.name}`}
-                                    hitSlop={6}
+                                    hitSlop={7}
                                     onPress={() => setConfirmDeleteProjectId('')}
                                     style={[
                                       styles.iconBtn,
@@ -1103,7 +1106,7 @@ export default function Library() {
                                 <PressableFeedback
                                   accessibilityRole="button"
                                   accessibilityLabel={`Delete ${project.name}`}
-                                  hitSlop={6}
+                                  hitSlop={7}
                                   onPress={() => setConfirmDeleteProjectId(project.id)}
                                   style={styles.iconBtn}
                                 >
@@ -1634,7 +1637,7 @@ const styles = StyleSheet.create({
     paddingRight: 8,
   },
   filterDrawer: {
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.lineStrong,

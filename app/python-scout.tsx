@@ -25,10 +25,27 @@ import {
   Text,
   View,
 } from 'react-native';
-import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
+import Animated, {
+  Easing,
+  FadeInDown,
+  FadeOutUp,
+  useAnimatedStyle,
+  useSharedValue,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
-import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
+import {
+  Action,
+  ApiKeyStatusPill,
+  Choices,
+  displayFaText,
+  ErrorBanner,
+  hasPersianScript,
+  ui,
+} from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
@@ -46,7 +63,7 @@ import {
   tryReserveQuota,
   useResearch,
 } from '@/lib/scout/research-store';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
 import type { Video } from '@/lib/scout/youtube';
 
 type SinceOption = 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
@@ -106,6 +123,27 @@ function numberField(row: Record<string, unknown>, key: string): number | null {
   return null;
 }
 
+function compactCount(value: number): string {
+  if (!Number.isFinite(value)) return '—';
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) return `${(value / 1_000_000_000).toFixed(1)}B`;
+  if (abs >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
+  if (abs >= 1_000) return `${(value / 1_000).toFixed(1)}K`;
+  return String(Math.round(value));
+}
+
+function formatPythonDuration(seconds: number | null): string | undefined {
+  if (seconds === null || !Number.isFinite(seconds) || seconds <= 0) return undefined;
+  const total = Math.floor(seconds);
+  const hrs = Math.floor(total / 3600);
+  const mins = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  if (hrs > 0) {
+    return `${hrs}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  }
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+}
+
 function pythonRowToVideo(row: Record<string, unknown>): Video | null {
   const id = stringField(row, 'Video ID').trim();
   if (!id) return null;
@@ -116,12 +154,14 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
   if (views !== null) stats.push({ label: 'views', count: String(Math.round(views)) });
   if (likes !== null) stats.push({ label: 'likes', count: String(Math.round(likes)) });
   if (comments !== null) stats.push({ label: 'comments', count: String(Math.round(comments)) });
+  const duration = formatPythonDuration(numberField(row, 'Duration s'));
   return {
     id,
     title: stringField(row, 'Title') || id,
     description: stringField(row, 'Description'),
     channel: stringField(row, 'Creator') || stringField(row, 'Channel'),
     date: stringField(row, 'Published') || stringField(row, 'Published (UTC)'),
+    ...(duration ? { duration } : {}),
     image: stringField(row, 'Thumbnail') || stringField(row, 'Thumbnail URL') || undefined,
     stats,
   };
@@ -232,6 +272,27 @@ export default function PythonScoutScreen() {
       void initializeConnection();
     }, [initializeConnection]),
   );
+
+  const progressPulse = useSharedValue(0.25);
+
+  useEffect(() => {
+    if (loading) {
+      progressPulse.value = withRepeat(
+        withSequence(
+          withTiming(1, { duration: 700, easing: Easing.inOut(Easing.quad) }),
+          withTiming(0.25, { duration: 700, easing: Easing.inOut(Easing.quad) }),
+        ),
+        -1,
+        false,
+      );
+    } else {
+      progressPulse.value = withTiming(0, { duration: 180 });
+    }
+  }, [loading, progressPulse]);
+
+  const progressStyle = useAnimatedStyle(() => ({
+    opacity: loading ? progressPulse.value : 0,
+  }));
 
   const handleCancel = useCallback(() => {
     if (!loading || cancelling) return;
@@ -420,13 +481,21 @@ export default function PythonScoutScreen() {
 
   const videos = useMemo(() => {
     if (!result) return [];
-    const list: Array<{ video: Video; breakout: number | null; format: string }> = [];
+    const list: Array<{
+      video: Video;
+      breakout: number | null;
+      viewsPerDay: number | null;
+      engagementPct: number | null;
+      format: string;
+    }> = [];
     for (const row of result.rows) {
       const video = pythonRowToVideo(row);
       if (!video) continue;
       list.push({
         video,
         breakout: numberField(row, 'Views/Sub') ?? numberField(row, 'Breakout'),
+        viewsPerDay: numberField(row, 'Views/day'),
+        engagementPct: numberField(row, 'Engagement %'),
         format: stringField(row, 'Format'),
       });
     }
@@ -448,13 +517,37 @@ export default function PythonScoutScreen() {
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
 
   const renderVideoItem = useCallback(
-    ({ item }: { item: { video: Video; breakout: number | null; format: string } }) => (
+    ({
+      item,
+    }: {
+      item: {
+        video: Video;
+        breakout: number | null;
+        viewsPerDay: number | null;
+        engagementPct: number | null;
+        format: string;
+      };
+    }) => (
       <View style={styles.resultItem}>
         <View style={styles.resultTop}>
           {item.breakout !== null && (
             <View style={styles.breakoutPill}>
               <Sparkles size={11.5} color={ink.live} strokeWidth={2} />
               <Text style={styles.breakoutText}>Breakout {item.breakout.toFixed(1)}×</Text>
+            </View>
+          )}
+          {item.viewsPerDay !== null && (
+            <View style={styles.metricPill}>
+              <Text numberOfLines={1} style={styles.metricPillText}>
+                {compactCount(item.viewsPerDay)}/day
+              </Text>
+            </View>
+          )}
+          {item.engagementPct !== null && (
+            <View style={styles.metricPill}>
+              <Text numberOfLines={1} style={styles.metricPillText}>
+                {item.engagementPct.toFixed(1)}% eng
+              </Text>
             </View>
           )}
           {!!item.format && (
@@ -622,6 +715,11 @@ export default function PythonScoutScreen() {
         )}
       </View>
 
+      {/* Slim animated progress line */}
+      <View style={styles.progressTrack}>
+        <Animated.View style={[styles.progressBar, progressStyle]} />
+      </View>
+
       {/* Compact active settings summary when filter panel is collapsed */}
       {!showFilters && (
         <Text numberOfLines={1} style={styles.filterSummaryText}>
@@ -727,11 +825,14 @@ export default function PythonScoutScreen() {
 
       {result && result.warnings.length > 0 && (
         <View style={styles.warningCard}>
-          {result.warnings.map((warning) => (
-            <Text key={warning} style={styles.warningText}>
-              {warning}
-            </Text>
-          ))}
+          {[...new Set(result.warnings)].map((warning) => {
+            const warningFa = hasPersianScript(warning);
+            return (
+              <Text key={warning} style={[styles.warningText, warningFa && styles.faRtlText]}>
+                {warningFa ? displayFaText(warning) : warning}
+              </Text>
+            );
+          })}
         </View>
       )}
 
@@ -739,8 +840,11 @@ export default function PythonScoutScreen() {
       {result && result.ok && (
         <View style={styles.summaryCard}>
           <View style={styles.summaryHeader}>
-            <Text numberOfLines={1} style={styles.summaryTopic}>
-              {result.topic}
+            <Text
+              numberOfLines={1}
+              style={[styles.summaryTopic, hasPersianScript(result.topic) && styles.faRtlText]}
+            >
+              {hasPersianScript(result.topic) ? displayFaText(result.topic) : result.topic}
             </Text>
             {(loading ||
               lastRunFailed ||
@@ -1007,6 +1111,18 @@ const styles = StyleSheet.create({
   scanBtnDisabled: {
     opacity: 0.4,
   },
+  progressTrack: {
+    height: 2.5,
+    borderRadius: 1.5,
+    overflow: 'hidden',
+    backgroundColor: 'transparent',
+    marginTop: -6,
+  },
+  progressBar: {
+    height: 2.5,
+    width: '100%',
+    backgroundColor: ink.live,
+  },
   controlsCard: {
     padding: 14,
     borderRadius: 18,
@@ -1149,6 +1265,7 @@ const styles = StyleSheet.create({
   resultTop: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     gap: 8,
   },
   breakoutPill: {
@@ -1168,6 +1285,20 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+  metricPill: {
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+    backgroundColor: ink.surfaceSoft,
+    borderWidth: 1,
+    borderColor: ink.line,
+  },
+  metricPillText: {
+    color: ink.secondary,
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   formatPill: {
     paddingHorizontal: 9,
     paddingVertical: 4,
@@ -1180,5 +1311,10 @@ const styles = StyleSheet.create({
     color: ink.secondary,
     fontSize: 11,
     fontWeight: '600',
+  },
+  faRtlText: {
+    fontFamily: faFont.medium,
+    writingDirection: 'rtl',
+    textAlign: 'right',
   },
 });

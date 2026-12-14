@@ -638,6 +638,7 @@ export default function YouTubeSearchScreen() {
             <View key={p.id} style={styles.pinnedChip}>
               <PressableFeedback
                 accessibilityRole="button"
+                hitSlop={{ top: 7, bottom: 7 }}
                 onPress={() => handleQuickQuery(p.query, p.options)}
                 style={styles.pinnedChipMain}
               >
@@ -661,6 +662,7 @@ export default function YouTubeSearchScreen() {
             <PressableFeedback
               key={`recent:${q}`}
               accessibilityRole="button"
+              hitSlop={{ top: 7, bottom: 7 }}
               onPress={() => handleQuickQuery(q)}
               style={styles.recentChip}
             >
@@ -677,6 +679,7 @@ export default function YouTubeSearchScreen() {
               <PressableFeedback
                 key={`starter:${q}`}
                 accessibilityRole="button"
+                hitSlop={{ top: 7, bottom: 7 }}
                 onPress={() => handleQuickQuery(q)}
                 style={styles.recentChip}
               >
@@ -725,7 +728,7 @@ export default function YouTubeSearchScreen() {
           {!!query.trim() && (
             <PressableFeedback
               accessibilityRole="button"
-              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
+              hitSlop={{ top: 9, bottom: 9, left: 6, right: 6 }}
               onPress={handleTogglePin}
               style={[styles.pinAction, matchedPinned && styles.pinActionActive]}
             >

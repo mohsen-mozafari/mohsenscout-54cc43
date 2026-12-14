@@ -157,7 +157,7 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
     <PressableFeedback
       accessibilityRole="button"
       accessibilityLabel="Refresh feeds"
-      hitSlop={6}
+      hitSlop={{ top: 7, bottom: 7, left: 6, right: 6 }}
       isDisabled={pending}
       onPress={onRefresh}
       style={[styles.iconPill, pending && styles.iconPillBusy]}
@@ -539,6 +539,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               key={option.value || 'all'}
               accessibilityRole="button"
               accessibilityState={{ selected: isActive }}
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => {
                 if (!isActive) {
                   set('kind', option.value);
@@ -557,6 +558,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityState={{ selected: trendingOnly }}
+          hitSlop={{ top: 6, bottom: 6 }}
           onPress={() => {
             if (trendingClusters.length > 0) {
               setTrendingOnly((v) => !v);
@@ -580,6 +582,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         <PressableFeedback
           accessibilityRole="button"
           accessibilityState={{ selected: watchlistOnly, expanded: showWatchlist }}
+          hitSlop={{ top: 6, bottom: 6 }}
           onPress={() => togglePanel('watchlist')}
           style={[ui.chip, (watchlistOnly || showWatchlist) && styles.watchChipActive]}
         >
@@ -598,6 +601,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           <PressableFeedback
             accessibilityRole="button"
             accessibilityLabel="Reset all filters"
+            hitSlop={{ top: 6, bottom: 6 }}
             onPress={clearAllFilters}
             style={[ui.chip, styles.dangerChipActive]}
           >
@@ -618,6 +622,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel={`Clear publisher filter ${filters.publisher}`}
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('publisher', '')}
               style={[ui.chip, ui.chipActive]}
             >
@@ -633,6 +638,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel={`Clear topic filter ${filters.topic}`}
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('topic', '')}
               style={[ui.chip, ui.chipActive]}
             >
@@ -648,6 +654,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             <PressableFeedback
               accessibilityRole="button"
               accessibilityLabel="Clear date filter"
+              hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('days', 0)}
               style={[ui.chip, ui.chipActive]}
             >
@@ -678,7 +685,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel="Close daily briefing"
               onPress={() => setShowBriefingDrawer(false)}
-              hitSlop={8}
+              hitSlop={15}
             >
               <X size={14} color={ink.quiet} strokeWidth={2} />
             </PressableFeedback>
@@ -817,7 +824,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 accessibilityRole="button"
                 accessibilityLabel="Close watchlist"
                 onPress={() => setShowWatchlist(false)}
-                hitSlop={8}
+                hitSlop={15}
               >
                 <X size={14} color={ink.quiet} strokeWidth={2} />
               </PressableFeedback>
@@ -944,7 +951,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 accessibilityRole="button"
                 accessibilityLabel="Close sources"
                 onPress={() => setShowSources(false)}
-                hitSlop={8}
+                hitSlop={15}
               >
                 <X size={14} color={ink.quiet} strokeWidth={2} />
               </PressableFeedback>
@@ -1160,7 +1167,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel={compactView ? 'Switch to card view' : 'Switch to compact view'}
               accessibilityState={{ selected: compactView }}
-              hitSlop={6}
+              hitSlop={{ top: 7, bottom: 7, left: 6, right: 6 }}
               onPress={() => {
                 setCompactView((v) => !v);
               }}
@@ -1176,7 +1183,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel="Toggle daily briefing and radar"
               accessibilityState={{ expanded: showBriefingDrawer }}
-              hitSlop={{ top: 5, bottom: 5 }}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={() => {
                 togglePanel('briefing');
                 listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -1195,7 +1202,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityRole="button"
               accessibilityLabel="Toggle sources status"
               accessibilityState={{ expanded: showSources }}
-              hitSlop={{ top: 5, bottom: 5 }}
+              hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
               onPress={() => {
                 togglePanel('sources');
                 listRef.current?.scrollToOffset({ offset: 0, animated: true });
@@ -1431,7 +1438,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   drawer: {
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.lineStrong,
@@ -1543,8 +1550,8 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   sourceOpen: {
-    minWidth: 36,
-    minHeight: 36,
+    minWidth: 40,
+    minHeight: 40,
     borderRadius: 999,
     backgroundColor: ink.surfaceSoft,
     borderWidth: 1,

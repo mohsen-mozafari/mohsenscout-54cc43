@@ -33,7 +33,15 @@ import {
 import Animated, { FadeInDown, FadeOutUp } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
-import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
+import {
+  Action,
+  ApiKeyStatusPill,
+  Choices,
+  displayFaText,
+  ErrorBanner,
+  hasPersianScript,
+  ui,
+} from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
@@ -52,7 +60,8 @@ import {
   useResearch,
 } from '@/lib/scout/research-store';
 import { DAILY_YOUTUBE_QUOTA_LIMIT, quotaUsageToday } from '@/lib/scout/research-utils';
-import { ink } from '@/lib/scout/theme';
+import { faFont, ink } from '@/lib/scout/theme';
+import type { CollectPhase } from '@/lib/scout/vendor/tubescope/lib/collect';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
 import { invalidKey, type Video } from '@/lib/scout/youtube';
 
@@ -174,7 +183,12 @@ export default function ChannelAnalyzerScreen() {
       : null,
   );
   const [loading, setLoading] = useState(false);
-  const [progress, setProgress] = useState<{ fetched: number; total: number } | null>(null);
+  const [progress, setProgress] = useState<{
+    fetched: number;
+    total: number;
+    phase: CollectPhase;
+    ratio: number;
+  } | null>(null);
   const [error, setError] = useState('');
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
   const [showMetricGuide, setShowMetricGuide] = useState(false);
@@ -315,9 +329,17 @@ export default function ChannelAnalyzerScreen() {
           target,
           key,
           fetchJson,
-          (fetched, total) => {
+          (fetched, total, phase = 'ids') => {
             if (!mountedRef.current || controller.signal.aborted) return;
-            setProgress({ fetched, total });
+            const rawFraction = total > 0 ? Math.min(1, Math.max(0, fetched / total)) : 0;
+            const phaseRatio =
+              phase === 'details' ? 0.46 + 0.52 * rawFraction : 0.06 + 0.4 * rawFraction;
+            setProgress((prev) => ({
+              fetched,
+              total,
+              phase,
+              ratio: Math.min(1, Math.max(prev?.ratio ?? 0.06, phaseRatio)),
+            }));
           },
           controller.signal,
         );
@@ -440,10 +462,7 @@ export default function ChannelAnalyzerScreen() {
     [analysis],
   );
 
-  const progressRatio = useMemo(() => {
-    if (!progress || progress.total <= 0) return 0;
-    return Math.min(1, Math.max(0.06, progress.fetched / progress.total));
-  }, [progress]);
+  const progressRatio = progress ? progress.ratio : 0;
 
   const summaryStats = useMemo(() => {
     if (!analysis) {
@@ -722,7 +741,9 @@ export default function ChannelAnalyzerScreen() {
             <ActivityIndicator size="small" color={ink.accent} />
             <Text style={styles.progressLabel}>
               {progress
-                ? `Collected ${progress.fetched} of ${progress.total} uploads`
+                ? progress.phase === 'details'
+                  ? `Loading video metrics (${progress.fetched}/${progress.total})`
+                  : `Indexing uploads (${progress.fetched}/${progress.total})`
                 : 'Resolving channel and recent uploads...'}
             </Text>
           </View>
@@ -770,7 +791,16 @@ export default function ChannelAnalyzerScreen() {
         <View style={styles.resultsStack}>
           {/* Channel Identity Banner */}
           <View style={styles.channelHero}>
-            <Text style={styles.channelName}>{analysis.dataset.channel.title}</Text>
+            <Text
+              style={[
+                styles.channelName,
+                hasPersianScript(analysis.dataset.channel.title) && styles.faRtlText,
+              ]}
+            >
+              {hasPersianScript(analysis.dataset.channel.title)
+                ? displayFaText(analysis.dataset.channel.title)
+                : analysis.dataset.channel.title}
+            </Text>
             <View style={styles.heroPills}>
               <View style={styles.heroPill}>
                 <Users size={12} color={ink.accent} strokeWidth={2} />
@@ -903,9 +933,11 @@ export default function ChannelAnalyzerScreen() {
                   {analysis.durationSplit.shorts.count === 1 ? 'video' : 'videos'}
                 </Text>
                 <Text numberOfLines={1} style={styles.splitSub}>
-                  {analysis.durationSplit.shorts.medianViews !== null
-                    ? `${compactCount(analysis.durationSplit.shorts.medianViews)} median`
-                    : 'No views'}
+                  {analysis.durationSplit.shorts.count === 0
+                    ? 'No uploads'
+                    : analysis.durationSplit.shorts.medianViews !== null
+                      ? `${compactCount(analysis.durationSplit.shorts.medianViews)} median`
+                      : 'No views'}
                 </Text>
               </View>
               <View style={styles.splitCard}>
@@ -917,9 +949,11 @@ export default function ChannelAnalyzerScreen() {
                   {analysis.durationSplit.long.count === 1 ? 'video' : 'videos'}
                 </Text>
                 <Text numberOfLines={1} style={styles.splitSub}>
-                  {analysis.durationSplit.long.medianViews !== null
-                    ? `${compactCount(analysis.durationSplit.long.medianViews)} median`
-                    : 'No views'}
+                  {analysis.durationSplit.long.count === 0
+                    ? 'No uploads'
+                    : analysis.durationSplit.long.medianViews !== null
+                      ? `${compactCount(analysis.durationSplit.long.medianViews)} median`
+                      : 'No views'}
                 </Text>
               </View>
             </View>
@@ -940,7 +974,7 @@ export default function ChannelAnalyzerScreen() {
                     </Text>
                     <Text style={styles.slotMetric}>
                       {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
-                      {slot.uploadCount === 1 ? 'upload' : 'uploads'}
+                      {slot.uploadCount === 1 ? 'upload · low sample' : 'uploads'}
                     </Text>
                   </View>
                 ))}
@@ -959,16 +993,22 @@ export default function ChannelAnalyzerScreen() {
                 <View style={styles.chipSection}>
                   <Text style={styles.chipSectionLabel}>High-performing title words</Text>
                   <View style={styles.tagWrap}>
-                    {analysis.winningTitleWords.slice(0, 10).map((item) => (
-                      <View key={item.word} style={styles.wordPill}>
-                        <Text numberOfLines={1} style={styles.wordPillText}>
-                          {item.word}
-                        </Text>
-                        <Text numberOfLines={1} style={styles.wordPillMeta}>
-                          ×{item.count}
-                        </Text>
-                      </View>
-                    ))}
+                    {analysis.winningTitleWords.slice(0, 10).map((item) => {
+                      const wordFa = hasPersianScript(item.word);
+                      return (
+                        <View key={item.word} style={styles.wordPill}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.wordPillText, wordFa && styles.faRtlText]}
+                          >
+                            {wordFa ? displayFaText(item.word) : item.word}
+                          </Text>
+                          <Text numberOfLines={1} style={styles.wordPillMeta}>
+                            ×{item.count}
+                          </Text>
+                        </View>
+                      );
+                    })}
                   </View>
                 </View>
               )}
@@ -976,18 +1016,29 @@ export default function ChannelAnalyzerScreen() {
                 <View style={styles.chipSection}>
                   <Text style={styles.chipSectionLabel}>Frequent tags</Text>
                   <View style={styles.tagWrap}>
-                    {analysis.topTags.slice(0, 12).map((item) => (
-                      <View key={item.tag} style={styles.tagPill}>
-                        <Text numberOfLines={1} style={styles.tagPillText}>
-                          #{item.tag} · {item.count}
-                        </Text>
-                      </View>
-                    ))}
+                    {analysis.topTags.slice(0, 12).map((item) => {
+                      const tagFa = hasPersianScript(item.tag);
+                      return (
+                        <View key={item.tag} style={styles.tagPill}>
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.tagPillText, tagFa && styles.faRtlText]}
+                          >
+                            #{tagFa ? displayFaText(item.tag) : item.tag} · {item.count}
+                          </Text>
+                        </View>
+                      );
+                    })}
                   </View>
                 </View>
               )}
               {analysis.titlePatterns.length > 0 && (
-                <Text style={styles.patternNote}>
+                <Text
+                  style={[
+                    styles.patternNote,
+                    analysis.titlePatterns.some((p) => hasPersianScript(p)) && styles.faRtlText,
+                  ]}
+                >
                   Recurring hooks: {analysis.titlePatterns.join(' · ')}
                 </Text>
               )}
@@ -1002,21 +1053,31 @@ export default function ChannelAnalyzerScreen() {
                 <Text style={styles.panelTitle}>Related title structures</Text>
               </View>
               <View style={styles.listStack}>
-                {analysis.relatedTitlePairs.map((pair) => (
-                  <View key={`${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
-                    <View style={styles.pairHeader}>
-                      <Text style={styles.pairScore}>
-                        {Math.round(pair.similarity * 100)}% overlap
+                {analysis.relatedTitlePairs.map((pair) => {
+                  const firstFa = hasPersianScript(pair.firstTitle);
+                  const secondFa = hasPersianScript(pair.secondTitle);
+                  return (
+                    <View key={`${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
+                      <View style={styles.pairHeader}>
+                        <Text style={styles.pairScore}>
+                          {Math.round(pair.similarity * 100)}% overlap
+                        </Text>
+                      </View>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.pairTitle, firstFa && styles.faRtlText]}
+                      >
+                        {firstFa ? displayFaText(pair.firstTitle) : pair.firstTitle}
+                      </Text>
+                      <Text
+                        numberOfLines={2}
+                        style={[styles.pairTitleMuted, secondFa && styles.faRtlText]}
+                      >
+                        {secondFa ? displayFaText(pair.secondTitle) : pair.secondTitle}
                       </Text>
                     </View>
-                    <Text numberOfLines={2} style={styles.pairTitle}>
-                      {pair.firstTitle}
-                    </Text>
-                    <Text numberOfLines={2} style={styles.pairTitleMuted}>
-                      {pair.secondTitle}
-                    </Text>
-                  </View>
-                ))}
+                  );
+                })}
               </View>
             </View>
           )}
@@ -1674,5 +1735,10 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  faRtlText: {
+    fontFamily: faFont.medium,
+    writingDirection: 'rtl',
+    textAlign: 'right',
   },
 });

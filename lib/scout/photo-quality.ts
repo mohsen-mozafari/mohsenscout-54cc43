@@ -376,6 +376,17 @@ export function clearImageFailures(uris?: string[]): void {
   }
 }
 
+export function pruneExpiredImageFailures(now = Date.now()): number {
+  let pruned = 0;
+  for (const [uri, entry] of failedImageCache.entries()) {
+    if (now >= entry.expiresAt) {
+      failedImageCache.delete(uri);
+      pruned += 1;
+    }
+  }
+  return pruned;
+}
+
 export function cardPhotoCandidatesWithProxy(
   uris: string[],
   bustAttempt = 0,

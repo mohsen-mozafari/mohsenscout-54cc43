@@ -21,16 +21,17 @@ export function similarityScore(left: string, right: string): number {
 export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story' | 'statement';
 
 export function titleFormat(title: string): TitleFormat {
-  if (/^[\d۰-۹٠-٩]+/.test(title)) {
+  const trimmed = title.trimStart();
+  if (/^[\d۰-۹٠-٩]+/.test(trimmed)) {
     return 'number-led';
   }
-  if (title.includes('?') || title.includes('؟')) {
+  if (trimmed.includes('?') || trimmed.includes('؟')) {
     return 'question';
   }
-  if (/how /i.test(title)) {
+  if (/(?:\bhow(?:\s+to)?\b|(?:^|\s)(?:چگونه|چطور|آموزش|راهنمای)(?:\s|$))/iu.test(trimmed)) {
     return 'how-to';
   }
-  if (/\bI(?:\s|['’]m\b)/i.test(title)) {
+  if (/\bI(?:\s|['’]m\b)/i.test(trimmed)) {
     return 'personal-story';
   }
   return 'statement';

@@ -55,10 +55,11 @@ export function distributionBuckets(rows: VideoRow[], bucketCount = 6): Bucket[]
 
 export function uploadsPerMonth(rows: VideoRow[]): number | null {
   if (rows.length < 2) return null;
-  const times = rows.map((r) => new Date(r.publishedAt).getTime());
+  const times = rows.map((r) => new Date(r.publishedAt).getTime()).filter(Number.isFinite);
+  if (times.length < 2) return null;
   const span = Math.max(...times) - Math.min(...times);
   const months = span / (1000 * 60 * 60 * 24 * 30.44);
-  return months > 0 ? rows.length / months : null;
+  return months > 0 ? times.length / months : null;
 }
 
 export interface DurationSplit {

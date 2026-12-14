@@ -1653,14 +1653,22 @@ def new_workbook_columns(rows: list[dict]) -> list[str]:
 
 
 def _save(wb, path: Path) -> None:
+    tmp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     try:
-        wb.save(path)
+        wb.save(tmp_path)
+        os.replace(tmp_path, path)
     except PermissionError:
         raise ScoutError(
             f"Cannot write {path}: it is open in another program or read-only. "
             f"Close it and rerun.", EXIT_FILE) from None
     except OSError as exc:
         raise ScoutError(f"Cannot write {path}: {exc}", EXIT_FILE) from None
+    finally:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
 
 
 def write_workbook(rows: list[dict], path: Path, *, channel_rows: list[dict] | None = None,

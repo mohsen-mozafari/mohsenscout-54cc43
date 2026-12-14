@@ -12,6 +12,8 @@ import {
 } from './db';
 import type { Story } from './feed';
 import { useSaved } from './news-store';
+import { pruneExpiredImageFailures } from './photo-quality';
+import { pruneAndroidPythonWorkbooks } from './python-scout';
 import { useResearch } from './research-store';
 import { storagePool } from './scheduler';
 import { sources } from './sources';
@@ -315,12 +317,15 @@ async function executeStorageMaintenance(options?: {
     );
   }).catch(() => undefined);
   await runBgStep(() => pruneMigrationQuarantine()).catch(() => undefined);
+  pruneExpiredImageFailures();
+  const workbooksPruned = await runBgStep(() => pruneAndroidPythonWorkbooks()).catch(() => 0);
 
   let removedKeys =
     articlesPruned.removedCount +
     storyFaPruned.removedCount +
     videoFaPruned.removedCount +
-    articleFaPruned.removedCount;
+    articleFaPruned.removedCount +
+    workbooksPruned;
   let freedBytes =
     articlesPruned.freedBytes +
     storyFaPruned.freedBytes +

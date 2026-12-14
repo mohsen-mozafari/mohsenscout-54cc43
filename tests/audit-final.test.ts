@@ -2,6 +2,7 @@ import { strict as assert } from 'node:assert';
 import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { extractChannelHandle, extractChannelUsername } from '../lib/scout/channel-analysis';
 import {
   optimizeDatabase,
   pruneCachedTranslations,
@@ -14,6 +15,19 @@ import {
   writeCachedTranslation,
   writeDeskSnapshots,
 } from '../lib/scout/db';
+import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
+import {
+  clearImageFailures,
+  isImageRecentlyFailed,
+  pruneExpiredImageFailures,
+  recordImageFailure,
+} from '../lib/scout/photo-quality';
+import { tokenizeTitle } from '../lib/scout/vendor/openoutlier/ai';
+import { titleFormat } from '../lib/scout/vendor/openoutlier/similarity';
+import { winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
+import { uploadsPerMonth } from '../lib/scout/vendor/tubescope/lib/report-metrics';
+import type { VideoRow } from '../lib/scout/vendor/tubescope/types';
+import type { Video } from '../lib/scout/youtube';
 
 function withInMemoryAsyncStorage() {
   const store = new Map<string, string>();
@@ -299,5 +313,168 @@ void test('final audit — Kotlin native translation cancellation & XML entity/g
       !libraryScreen.includes('/channel-analyzer') &&
       !libraryScreen.includes('/python-scout'),
     'Channel Analyzer and Python Scout shortcuts must stay strictly inside Opportunity Radar',
+  );
+});
+
+function makeChannelVideoRow(overrides: Partial<VideoRow> = {}): VideoRow {
+  return {
+    videoId: 'vid-1',
+    title: 'Sample video',
+    description: '',
+    publishedAt: '2026-06-01T12:00:00Z',
+    viewCount: 1000,
+    likeCount: 50,
+    commentCount: 5,
+    durationSeconds: 320,
+    definition: 'hd',
+    caption: false,
+    tags: [],
+    categoryId: '28',
+    thumbnail: '',
+    ageDays: 10,
+    viewsPerDay: 100,
+    engagementRate: 0.055,
+    likeRatio: 0.05,
+    outlierScore: 1,
+    ...overrides,
+  };
+}
+
+void test('final audit — Opportunity Radar Unicode/Persian tokenization, title formats, and future-skew gating', async () => {
+  const tokens = tokenizeTitle('آموزش می‌سازم درباره تلسکوپ جیمز وب و Starships!');
+  assert.ok(tokens.includes('می\u200cسازم') || tokens.includes('تلسکوپ'));
+  assert.equal(tokens.includes('درباره'), false);
+  assert.equal(tokens.includes('آموزش'), true);
+
+  assert.equal(titleFormat('  5 راز فضا'), 'number-led');
+  assert.equal(titleFormat('چگونه تلسکوپ بسازیم'), 'how-to');
+  assert.equal(titleFormat('آیا مریخ قابل سکونت است؟'), 'question');
+
+  const now = Date.parse('2026-12-01T12:00:00Z');
+  const futureVideo: Video = {
+    id: 'future-1',
+    title: 'Premiere stream',
+    description: '',
+    channel: 'NASA',
+    date: '2026-12-02T12:00:00Z',
+    duration: '12:00',
+    stats: [
+      { label: 'views', count: '9000' },
+      { label: 'likes', count: '400' },
+      { label: 'comments', count: '50' },
+    ],
+  };
+  const nearFutureVideo: Video = {
+    id: 'skew-1',
+    title: 'Just published within skew tolerance',
+    description: '',
+    channel: 'NASA',
+    date: '2026-12-01T12:00:30Z',
+    duration: '08:00',
+    stats: [
+      { label: 'views', count: '1200' },
+      { label: 'likes', count: '60' },
+      { label: 'comments', count: '10' },
+    ],
+  };
+
+  const analysis = analyzeOpportunityVideos([futureVideo, nearFutureVideo], now);
+  const futureCand = analysis.candidates.find((c) => c.video.id === 'future-1');
+  const skewCand = analysis.candidates.find((c) => c.video.id === 'skew-1');
+  assert.equal(futureCand?.views, null);
+  assert.equal(futureCand?.band, null);
+  assert.equal(skewCand?.views, 1200);
+  assert.equal(analysis.bandCounts.unscored, 1);
+});
+
+void test('final audit — Channel Analyzer Unicode handles, /user/ resolution, metrics, and UI/storage hardening', async () => {
+  assert.equal(
+    extractChannelHandle('https://www.youtube.com/@%D8%B3%D8%A7%DB%8C%D9%86%D8%B3/videos'),
+    'ساینس',
+  );
+  assert.equal(
+    extractChannelUsername('https://www.youtube.com/user/NASAtelevision/featured'),
+    'NASAtelevision',
+  );
+
+  // uploadsPerMonth skips invalid timestamps before computing span & count
+  const upm = uploadsPerMonth([
+    makeChannelVideoRow({ videoId: 'a', publishedAt: '2026-01-01T00:00:00Z' }),
+    makeChannelVideoRow({ videoId: 'b', publishedAt: 'not-a-date' }),
+    makeChannelVideoRow({ videoId: 'c', publishedAt: 'bad-timestamp' }),
+    makeChannelVideoRow({ videoId: 'd', publishedAt: '2026-03-03T00:00:00Z' }),
+  ]);
+  assert.ok(
+    upm !== null && upm > 0.9 && upm < 1.1,
+    `Expected ~1.0/mo for 2 valid rows over 61 days, got ${upm}`,
+  );
+
+  // winningTitleWords preserves combining marks in Persian/Arabic tokens
+  const winning = winningTitleWords(
+    [
+      makeChannelVideoRow({ videoId: 'w1', title: 'بررسی جیمزوب تلسکوپ', outlierScore: 3 }),
+      makeChannelVideoRow({ videoId: 'w2', title: 'آپدیت جیمزوب جدید', outlierScore: 2.5 }),
+      makeChannelVideoRow({ videoId: 'l1', title: 'خبر معمولی دیگر', outlierScore: 0.5 }),
+    ],
+    2,
+  );
+  assert.ok(winning.some((item) => item.word === 'جیمزوب'));
+
+  // pruneExpiredImageFailures cleans expired entries while retaining active cooldowns
+  clearImageFailures();
+  const baseNow = 1_700_000_000_000;
+  recordImageFailure('https://example.com/expired.jpg', 'tiny_pixel', 5_000, baseNow - 20_000);
+  recordImageFailure('https://example.com/fresh.jpg', 'tiny_pixel', 60_000, baseNow);
+  assert.equal(pruneExpiredImageFailures(baseNow), 1);
+  assert.equal(isImageRecentlyFailed('https://example.com/expired.jpg', baseNow), false);
+  assert.equal(isImageRecentlyFailed('https://example.com/fresh.jpg', baseNow + 1000), true);
+  clearImageFailures();
+
+  const [collectSrc, channelUiSrc, pythonUiSrc, pythonKotlinSrc, storageSrc, newsDeskSrc] =
+    await Promise.all([
+      readFile(new URL('../lib/scout/vendor/tubescope/lib/collect.ts', import.meta.url), 'utf8'),
+      readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+      readFile(
+        new URL(
+          '../modules/scout-python/android/src/main/java/me/bilt/scout/python/ScoutPythonModule.kt',
+          import.meta.url,
+        ),
+        'utf8',
+      ),
+      readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
+      readFile(new URL('../components/scout/NewsDesk.tsx', import.meta.url), 'utf8'),
+    ]);
+
+  assert.ok(
+    collectSrc.includes("'ids' | 'details'") &&
+      collectSrc.includes(", 'ids'") &&
+      collectSrc.includes(", 'details'"),
+    'collect.ts must distinguish ids and details collection phases',
+  );
+  assert.ok(
+    channelUiSrc.includes("phase === 'details'") && channelUiSrc.includes('upload · low sample'),
+    'channel-analyzer.tsx must preserve monotonic two-phase progress and low-sample label',
+  );
+  assert.ok(
+    pythonUiSrc.includes('Views/day') &&
+      pythonUiSrc.includes('Engagement %') &&
+      pythonUiSrc.includes('[...new Set(result.warnings)]'),
+    'python-scout.tsx must surface Python metrics and deduplicate warnings without index keys',
+  );
+  assert.ok(
+    pythonKotlinSrc.includes('pruneOldWorkbooks') &&
+      pythonKotlinSrc.includes('file.name.endsWith(".tmp"') &&
+      pythonKotlinSrc.includes('AsyncFunction("pruneWorkbooks")'),
+    'ScoutPythonModule.kt must prune leftover .tmp and aged .xlsx workbooks automatically',
+  );
+  assert.ok(
+    storageSrc.includes('pruneExpiredImageFailures') &&
+      storageSrc.includes('pruneAndroidPythonWorkbooks'),
+    'storage-manager.ts must invoke expired image failure pruning and Python workbook cleanup',
+  );
+  assert.ok(
+    newsDeskSrc.includes('hitSlop={15}'),
+    'NewsDesk close buttons must meet >=44px tap targets',
   );
 });

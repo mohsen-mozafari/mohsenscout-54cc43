@@ -40,22 +40,36 @@ class ScoutPythonModule : Module() {
 
   private companion object {
     const val MAX_RETAINED_WORKBOOKS = 15
+    const val MAX_WORKBOOK_AGE_MS = 30L * 24L * 60L * 60L * 1000L
     const val MAX_QUEUED_ANALYSES = 4
   }
 
-  private fun pruneOldWorkbooks(outputDirectory: File) {
+  private fun pruneOldWorkbooks(outputDirectory: File, nowMs: Long = System.currentTimeMillis()): Int {
+    if (!outputDirectory.isDirectory) return 0
+    var removed = 0
     try {
+      val tmpFiles = outputDirectory.listFiles { file ->
+        file.isFile && file.name.endsWith(".tmp", ignoreCase = true)
+      }
+      if (tmpFiles != null) {
+        for (tmp in tmpFiles) {
+          if (tmp.delete()) removed += 1
+        }
+      }
       val workbooks = outputDirectory
         .listFiles { file -> file.isFile && file.name.endsWith(".xlsx", ignoreCase = true) }
         ?.sortedByDescending { it.lastModified() }
-        ?: return
-      if (workbooks.size <= MAX_RETAINED_WORKBOOKS) return
-      for (stale in workbooks.drop(MAX_RETAINED_WORKBOOKS)) {
-        stale.delete()
+        ?: return removed
+      val cutoff = nowMs - MAX_WORKBOOK_AGE_MS
+      workbooks.forEachIndexed { index, file ->
+        if (index >= MAX_RETAINED_WORKBOOKS || file.lastModified() < cutoff) {
+          if (file.delete()) removed += 1
+        }
       }
     } catch (_: Exception) {
       // Best-effort retention cleanup
     }
+    return removed
   }
 
   private fun applicationContext() =
@@ -90,6 +104,7 @@ class ScoutPythonModule : Module() {
       pendingPromises.add(promise)
       try {
         task.future = executor.submit {
+          var outputDirectory: File? = null
           try {
             if (task.cancelled.get()) {
               if (pendingPromises.remove(promise)) {
@@ -99,10 +114,11 @@ class ScoutPythonModule : Module() {
             }
             task.started = true
             val context = applicationContext()
-            val outputDirectory = File(context.filesDir, "scout-reports")
-            if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
+            val reportDir = File(context.filesDir, "scout-reports")
+            if (!reportDir.exists() && !reportDir.mkdirs()) {
               throw IllegalStateException("Could not create the private research report folder.")
             }
+            outputDirectory = reportDir
             val result = python()
               .getModule("scout")
               .callAttr(
@@ -113,11 +129,10 @@ class ScoutPythonModule : Module() {
                 since,
                 length,
                 sort,
-                outputDirectory.absolutePath,
+                reportDir.absolutePath,
                 task.cancelled,
               )
               .toJava(String::class.java)
-            pruneOldWorkbooks(outputDirectory)
             if (pendingPromises.remove(promise)) {
               promise.resolve(result)
             }
@@ -134,6 +149,7 @@ class ScoutPythonModule : Module() {
               }
             }
           } finally {
+            outputDirectory?.let { pruneOldWorkbooks(it) }
             if (requestId.isNotBlank()) {
               activeScans.remove(requestId, task)
             }
@@ -244,6 +260,16 @@ class ScoutPythonModule : Module() {
           error.localizedMessage ?: "Could not share the Excel workbook.",
           error,
         )
+      }
+    }
+
+    AsyncFunction("pruneWorkbooks") { promise: Promise ->
+      try {
+        val context = applicationContext()
+        val reportDirectory = File(context.filesDir, "scout-reports")
+        promise.resolve(pruneOldWorkbooks(reportDirectory))
+      } catch (_: Exception) {
+        promise.resolve(0)
       }
     }
 

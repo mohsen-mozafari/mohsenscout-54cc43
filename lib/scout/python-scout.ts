@@ -42,6 +42,7 @@ type NativeScoutPythonModule = {
   cancelScan(requestId: string): Promise<boolean>;
   openWorkbook(fileName: string): Promise<boolean>;
   shareWorkbook(fileName: string): Promise<boolean>;
+  pruneWorkbooks?: () => Promise<number>;
 };
 
 let pythonScanCounter = 0;
@@ -142,4 +143,16 @@ export async function shareAndroidPythonWorkbook(fileName: string): Promise<bool
     throw new Error('Invalid Excel workbook name.');
   }
   return nativeModule().shareWorkbook(fileName);
+}
+
+export async function pruneAndroidPythonWorkbooks(): Promise<number> {
+  if (Platform.OS !== 'android') return 0;
+  try {
+    const mod = nativeModule();
+    if (typeof mod.pruneWorkbooks !== 'function') return 0;
+    const removed = await mod.pruneWorkbooks();
+    return typeof removed === 'number' && Number.isFinite(removed) ? removed : 0;
+  } catch {
+    return 0;
+  }
 }

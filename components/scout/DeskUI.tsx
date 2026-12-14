@@ -209,7 +209,7 @@ export function Choices<T extends string | number>({
         }}
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
-        hitSlop={{ top: 5, bottom: 5 }}
+        hitSlop={{ top: 6, bottom: 6 }}
         style={[ui.chip, active ? ui.chipActive : null]}
       >
         <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
@@ -386,7 +386,7 @@ export const Action = memo(function Action({
       accessibilityRole="button"
       accessibilityState={{ disabled: isDisabled, selected: Boolean(active) }}
       disabled={isDisabled}
-      hitSlop={{ top: 5, bottom: 5, left: 2, right: 2 }}
+      hitSlop={{ top: 6, bottom: 6, left: 4, right: 4 }}
       onPress={onPress}
       style={({ pressed }) => [
         ui.actionBase,

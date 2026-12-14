@@ -24,12 +24,23 @@ const STOP_WORDS = new Set([
   'why',
   'video',
   'youtube',
+  'برای',
+  'درباره',
+  'چگونه',
+  'چطور',
+  'ویدیو',
+  'یوتیوب',
+  'این',
+  'است',
+  'هست',
+  'باید',
+  'چرا',
 ]);
 
 export function tokenizeTitle(title: string): string[] {
   return title
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ')
     .split(/\s+/)
     .filter((token) => token.length >= 3)
     .filter((token) => !STOP_WORDS.has(token));

@@ -111,7 +111,7 @@ export function winningTitleWords(rows: VideoRow[], topN = 15, limit = 20): Word
   for (const v of winners) {
     const tokens = v.title
       .toLowerCase()
-      .split(/[^\p{L}\p{N}]+/u)
+      .split(/[^\p{L}\p{M}\p{N}]+/u)
       .filter(Boolean);
     for (const w of tokens) {
       if (w.length < 3 || STOPWORDS.has(w)) continue;

@@ -189,9 +189,30 @@ export function extractChannelId(input: string): string | null {
 
 export function extractChannelHandle(input: string): string | null {
   const trimmed = input.trim();
-  if (/^@[\w.-]+$/.test(trimmed)) return trimmed.slice(1);
+  if (!trimmed) return null;
+  if (/^@[\p{L}\p{M}\p{N}._-]+$/u.test(trimmed)) return trimmed.slice(1);
   const parsed = parseYouTubeChannelUrl(trimmed);
-  const match = parsed?.pathname.match(/^\/@([\w.-]+)(?:\/.*)?$/i);
+  if (!parsed) return null;
+  let decodedPath = parsed.pathname;
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  const match = decodedPath.match(/^\/@([\p{L}\p{M}\p{N}._-]+)(?:\/.*)?$/u);
+  return match?.[1] ?? null;
+}
+
+export function extractChannelUsername(input: string): string | null {
+  const parsed = parseYouTubeChannelUrl(input);
+  if (!parsed) return null;
+  let decodedPath = parsed.pathname;
+  try {
+    decodedPath = decodeURIComponent(parsed.pathname);
+  } catch {
+    return null;
+  }
+  const match = decodedPath.match(/^\/user\/([\p{L}\p{M}\p{N}._-]+)(?:\/.*)?$/iu);
   return match?.[1] ?? null;
 }
 
@@ -204,19 +225,25 @@ export async function resolveChannelId(
   const directId = extractChannelId(input);
   if (directId) return directId;
   const handle = extractChannelHandle(input);
-  if (!handle) {
-    throw new Error('Enter a channel ID, a /channel/UC… URL, or a YouTube @handle URL.');
+  const username = handle ? null : extractChannelUsername(input);
+  if (!handle && !username) {
+    throw new Error(
+      'Enter a channel ID, a /channel/UC… URL, a /user/… link, or a YouTube @handle URL.',
+    );
   }
+  const queryParam = handle
+    ? 'forHandle=' + encodeURIComponent(handle)
+    : 'forUsername=' + encodeURIComponent(username!);
   const url =
-    'https://www.googleapis.com/youtube/v3/channels?part=id&forHandle=' +
-    encodeURIComponent(handle) +
+    'https://www.googleapis.com/youtube/v3/channels?part=id&' +
+    queryParam +
     '&key=' +
     encodeURIComponent(apiKey);
   const response = await fetchJson(url, signal);
   const channelId = response.items?.[0]?.id;
   if (typeof channelId !== 'string' || !/^UC[\w-]{20,}$/i.test(channelId)) {
     throw new Error(
-      'YouTube could not resolve this channel handle. Check the URL or paste its channel ID.',
+      'YouTube could not resolve this channel. Check the URL or paste its channel ID.',
     );
   }
   return channelId;

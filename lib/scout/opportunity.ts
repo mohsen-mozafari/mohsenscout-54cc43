@@ -171,7 +171,7 @@ function buildSimilarPairs(candidates: OpportunityCandidate[]): OpportunitySimil
 export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): OpportunityAnalysis {
   const rows = videos.map((video) => {
     const publishedAt = Date.parse(video.date ?? '');
-    const isFutureDated = Number.isFinite(publishedAt) && publishedAt > now;
+    const isFutureDated = Number.isFinite(publishedAt) && publishedAt > now + 60_000;
     const views = isFutureDated ? null : readCount(video, 'views');
     const likes = isFutureDated ? null : readCount(video, 'likes');
     const comments = isFutureDated ? null : readCount(video, 'comments');

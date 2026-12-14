@@ -121,6 +121,7 @@ export function SearchFiltersPanel({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityState={{ selected: options.definition === 'high' }}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             onPress={() =>
               onSelectFilter('definition', options.definition === 'high' ? 'any' : 'high')
             }
@@ -141,6 +142,7 @@ export function SearchFiltersPanel({
           <PressableFeedback
             accessibilityRole="button"
             accessibilityState={{ selected: options.caption === 'closedCaption' }}
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
             onPress={() =>
               onSelectFilter(
                 'caption',
@@ -163,7 +165,12 @@ export function SearchFiltersPanel({
           </PressableFeedback>
         </View>
         {activeFilterCount > 0 && (
-          <PressableFeedback accessibilityRole="button" onPress={onReset} style={styles.resetBtn}>
+          <PressableFeedback
+            accessibilityRole="button"
+            hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
+            onPress={onReset}
+            style={styles.resetBtn}
+          >
             <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
             <Text style={styles.resetBtnText}>Reset</Text>
           </PressableFeedback>
@@ -175,7 +182,7 @@ export function SearchFiltersPanel({
 
 const styles = StyleSheet.create({
   filterPanel: {
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: ink.panel,
     borderWidth: 1,
     borderColor: ink.lineStrong,

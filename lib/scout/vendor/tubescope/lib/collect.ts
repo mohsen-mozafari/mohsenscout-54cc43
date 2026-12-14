@@ -12,7 +12,8 @@ export interface CollectDeps {
   fetchJson: FetchJson;
 }
 
-export type ProgressCb = (fetched: number, total: number) => void;
+export type CollectPhase = 'ids' | 'details';
+export type ProgressCb = (fetched: number, total: number, phase?: CollectPhase) => void;
 
 export interface CollectOptions {
   maxVideos?: number;
@@ -35,12 +36,12 @@ export async function collectChannelDataset(
     throw new Error('This channel does not expose a public uploads playlist.');
   }
   const total = channel.videoCount || maxVideos;
-  onProgress?.(0, Math.min(total, maxVideos));
+  onProgress?.(0, Math.min(total, maxVideos), 'ids');
   const ids = await fetchAllVideoIds(
     fetchJson,
     apiKey,
     channel.uploadsPlaylistId,
-    (count) => onProgress?.(count, Math.min(total, maxVideos)),
+    (count) => onProgress?.(count, Math.min(total, maxVideos), 'ids'),
     maxVideos,
     signal,
   );
@@ -48,7 +49,7 @@ export async function collectChannelDataset(
     fetchJson,
     apiKey,
     ids,
-    (count) => onProgress?.(count, ids.length),
+    (count) => onProgress?.(count, ids.length, 'details'),
     signal,
   );
   const validVideos = videos.filter((video) => {
