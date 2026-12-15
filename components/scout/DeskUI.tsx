@@ -13,7 +13,7 @@ import {
 } from 'lucide-react-native';
 import { memo, useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ink } from '@/lib/scout/theme';
+import { ink, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { httpUrl, isPublicHttpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
@@ -81,20 +81,22 @@ export async function openYouTubeUrl(url: string) {
 }
 
 export function DeskHeader({ title, right }: { title: string; right?: ReactNode }) {
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   return (
     <View style={ui.header}>
       <View style={ui.topline}>
         <View style={ui.brand}>
-          <View style={ui.mark}>
-            <Orbit size={16} color={ink.accent} strokeWidth={1.85} />
+          <View style={[ui.mark, deskUi.mark]}>
+            <Orbit size={16} color={palette.accent} strokeWidth={1.85} />
           </View>
-          <Text style={ui.wordmark}>
-            MOHSEN <Text style={{ color: ink.accent }}>SCOUT</Text>
+          <Text style={[ui.wordmark, deskUi.wordmark]}>
+            MOHSEN <Text style={{ color: palette.accent }}>SCOUT</Text>
           </Text>
         </View>
         {!!right && <View style={ui.headerActions}>{right}</View>}
       </View>
-      <Text accessibilityRole="header" style={ui.title}>
+      <Text accessibilityRole="header" style={[ui.title, deskUi.title]}>
         {title}
       </Text>
     </View>
@@ -123,29 +125,21 @@ export function SearchBar({
   hasActiveFilters?: boolean;
 }) {
   const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   return (
     <View style={ui.searchRow}>
-      <View
-        style={[
-          ui.searchBox,
-          {
-            backgroundColor: palette.glass,
-            borderColor: palette.lineStrong,
-            borderTopColor: palette.specular,
-          },
-        ]}
-      >
-        <Search size={16} strokeWidth={1.85} color={ink.quiet} />
+      <View style={[ui.searchBox, deskUi.searchBox]}>
+        <Search size={16} strokeWidth={1.85} color={palette.quiet} />
         <Input
           aria-label={placeholder}
           value={value}
           onChangeText={onChange}
           placeholder={placeholder}
-          placeholderTextColor={ink.quiet}
+          placeholderTextColor={palette.quiet}
           returnKeyType="search"
           onSubmitEditing={submit}
           autoCorrect={false}
-          style={ui.input}
+          style={[ui.input, deskUi.input]}
         />
         {value.length > 0 && (
           <PressableFeedback
@@ -153,9 +147,9 @@ export function SearchBar({
             accessibilityRole="button"
             accessibilityLabel="Clear search"
             hitSlop={8}
-            style={[ui.clearBtn, { backgroundColor: palette.surfaceSoft }]}
+            style={[ui.clearBtn, deskUi.clearBtn]}
           >
-            <X size={14} strokeWidth={2} color={ink.secondary} />
+            <X size={14} strokeWidth={2} color={palette.secondary} />
           </PressableFeedback>
         )}
         {showSubmitButton && submit && (
@@ -164,12 +158,12 @@ export function SearchBar({
             isDisabled={submitBusy}
             accessibilityRole="button"
             accessibilityLabel="Run search"
-            style={ui.inlineSearchBtn}
+            style={[ui.inlineSearchBtn, deskUi.inlineSearchBtn]}
           >
             {submitBusy ? (
-              <Spinner size="sm" color={ink.black} />
+              <Spinner size="sm" color={palette.black} />
             ) : (
-              <Text style={ui.inlineSearchText}>Go</Text>
+              <Text style={[ui.inlineSearchText, deskUi.inlineSearchText]}>Go</Text>
             )}
           </PressableFeedback>
         )}
@@ -184,13 +178,13 @@ export function SearchBar({
             accessibilityState={{ expanded }}
             style={[
               ui.filterButton,
-              { backgroundColor: palette.glass, borderColor: palette.lineStrong },
-              expanded || hasActiveFilters ? ui.filterButtonActive : null,
+              deskUi.filterButton,
+              expanded || hasActiveFilters ? [ui.filterButtonActive, deskUi.filterButtonActive] : null,
             ]}
           >
-            <SlidersHorizontal size={17} color={ink.accent} strokeWidth={1.85} />
+            <SlidersHorizontal size={17} color={palette.accent} strokeWidth={1.85} />
           </Button>
-          {hasActiveFilters && <View pointerEvents="none" style={ui.filterDot} />}
+          {hasActiveFilters && <View pointerEvents="none" style={[ui.filterDot, deskUi.filterDot]} />}
         </View>
       )}
     </View>
@@ -212,7 +206,7 @@ export function Choices<T extends string | number>({
   onChange: (v: T) => void;
   scrollable?: boolean;
 }) {
-  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const chips = choices.map((option) => {
     const active = option.value === value;
     return (
@@ -226,13 +220,12 @@ export function Choices<T extends string | number>({
         accessibilityRole="button"
         accessibilityState={{ selected: active }}
         hitSlop={{ top: 6, bottom: 6 }}
-        style={[
-          ui.chip,
-          { backgroundColor: palette.glass, borderColor: palette.line },
-          active ? ui.chipActive : null,
-        ]}
+        style={[ui.chip, deskUi.chip, active ? [ui.chipActive, deskUi.chipActive] : null]}
       >
-        <Text numberOfLines={1} style={[ui.chipText, active ? ui.chipTextActive : null]}>
+        <Text
+          numberOfLines={1}
+          style={[ui.chipText, deskUi.chipText, active ? [ui.chipTextActive, deskUi.chipTextActive] : null]}
+        >
           {option.label}
         </Text>
       </PressableFeedback>
@@ -241,7 +234,7 @@ export function Choices<T extends string | number>({
 
   return (
     <View style={ui.choicesGroup}>
-      {label && <Text style={ui.label}>{label}</Text>}
+      {label && <Text style={[ui.label, deskUi.label]}>{label}</Text>}
       {scrollable ? (
         <ScrollView
           horizontal
@@ -271,19 +264,21 @@ export function Empty({
   error?: boolean;
 }) {
   const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const Icon = error ? AlertCircle : Telescope;
   return (
-    <View style={[ui.empty, { backgroundColor: palette.panel, borderColor: palette.line }]}>
-      <Icon size={24} strokeWidth={1.8} color={error ? ink.danger : ink.accent} />
-      <Text style={ui.emptyText}>{text}</Text>
+    <View style={[ui.empty, deskUi.empty]}>
+      <Icon size={24} strokeWidth={1.8} color={error ? palette.danger : palette.accent} />
+      <Text style={[ui.emptyText, deskUi.emptyText]}>{text}</Text>
       {action && <Action title={action} onPress={onPress} />}
     </View>
   );
 }
 
 export function ErrorText({ children }: { children: ReactNode }) {
+  const deskUi = useDeskUi();
   return (
-    <Text accessibilityRole="alert" style={ui.error}>
+    <Text accessibilityRole="alert" style={[ui.error, deskUi.error]}>
       {children}
     </Text>
   );
@@ -300,8 +295,9 @@ export function ErrorBanner({
   onAction?: () => void;
   tone?: 'danger' | 'amber';
 }) {
+  const palette = useScoutPalette();
   const isAmber = tone === 'amber';
-  const color = isAmber ? ink.amber : ink.danger;
+  const color = isAmber ? palette.amber : palette.danger;
   const Icon = isAmber ? AlertTriangle : AlertCircle;
   return (
     <View
@@ -309,8 +305,8 @@ export function ErrorBanner({
       style={[
         ui.errorBanner,
         isAmber
-          ? { backgroundColor: ink.amberSoft, borderColor: ink.amberBorder }
-          : { backgroundColor: ink.dangerSoft, borderColor: ink.dangerBorder },
+          ? { backgroundColor: palette.amberSoft, borderColor: palette.amberBorder }
+          : { backgroundColor: palette.dangerSoft, borderColor: palette.dangerBorder },
       ]}
     >
       <Icon size={15} color={color} strokeWidth={2} />
@@ -333,9 +329,11 @@ export function ApiKeyStatusPill({
   onPress: () => void;
   accessibilityLabel?: string;
 }) {
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const isInvalid = configured && status === 'Invalid';
   const isReady = configured && !isInvalid;
-  const color = isReady ? ink.live : isInvalid ? ink.danger : ink.amber;
+  const color = isReady ? palette.live : isInvalid ? palette.danger : palette.amber;
   const Icon = isReady ? CheckCircle2 : isInvalid ? AlertTriangle : KeyRound;
   const label = isReady ? 'API Ready' : isInvalid ? 'Key Invalid' : 'Set API Key';
   return (
@@ -346,7 +344,11 @@ export function ApiKeyStatusPill({
       onPress={onPress}
       style={[
         ui.keyPill,
-        isReady ? ui.keyPillReady : isInvalid ? ui.keyPillInvalid : ui.keyPillMissing,
+        isReady
+          ? [ui.keyPillReady, deskUi.keyPillReady]
+          : isInvalid
+            ? [ui.keyPillInvalid, deskUi.keyPillInvalid]
+            : [ui.keyPillMissing, deskUi.keyPillMissing],
       ]}
     >
       <Icon size={12.5} color={color} strokeWidth={2} />
@@ -368,17 +370,17 @@ export function displayFaText(text: string): string {
 
 export type ActionTone = 'default' | 'accent' | 'live' | 'nebula' | 'amber' | 'blue' | 'danger';
 
-const tonePalette: Record<
-  Exclude<ActionTone, 'default'>,
-  { bg: string; border: string; text: string }
-> = {
-  accent: { bg: ink.accentSoft, border: ink.accentBorder, text: ink.accent },
-  live: { bg: ink.liveSoft, border: ink.liveBorder, text: ink.live },
-  nebula: { bg: ink.nebulaSoft, border: ink.nebulaBorder, text: ink.nebula },
-  amber: { bg: ink.amberSoft, border: ink.amberBorder, text: ink.amber },
-  blue: { bg: ink.blueSoft, border: ink.blueBorder, text: ink.blue },
-  danger: { bg: ink.dangerSoft, border: ink.dangerBorder, text: ink.danger },
-};
+function resolveTonePalette(
+  tone: Exclude<ActionTone, 'default'>,
+  p: ScoutPalette,
+): { bg: string; border: string; text: string } {
+  if (tone === 'accent') return { bg: p.accentSoft, border: p.accentBorder, text: p.accent };
+  if (tone === 'live') return { bg: p.liveSoft, border: p.liveBorder, text: p.live };
+  if (tone === 'nebula') return { bg: p.nebulaSoft, border: p.nebulaBorder, text: p.nebula };
+  if (tone === 'amber') return { bg: p.amberSoft, border: p.amberBorder, text: p.amber };
+  if (tone === 'blue') return { bg: p.blueSoft, border: p.blueBorder, text: p.blue };
+  return { bg: p.dangerSoft, border: p.dangerBorder, text: p.danger };
+}
 
 export const Action = memo(function Action({
   title,
@@ -400,9 +402,16 @@ export const Action = memo(function Action({
   icon?: ReactNode;
 }) {
   const theme = useScoutPalette();
+  const deskUi = useDeskUi();
   const isDisabled = Boolean(busy || disabled);
-  const palette = tone !== 'default' ? tonePalette[tone] : undefined;
-  const labelColor = primary ? ink.black : palette ? palette.text : active ? ink.accent : ink.text;
+  const palette = tone !== 'default' ? resolveTonePalette(tone, theme) : undefined;
+  const labelColor = primary
+    ? theme.black
+    : palette
+      ? palette.text
+      : active
+        ? theme.accent
+        : theme.text;
   return (
     <Pressable
       accessibilityRole="button"
@@ -413,11 +422,11 @@ export const Action = memo(function Action({
       style={({ pressed }) => [
         ui.actionBase,
         primary
-          ? ui.primary
+          ? [ui.primary, deskUi.primary]
           : palette
             ? [ui.action, { backgroundColor: palette.bg, borderColor: palette.border }]
             : active
-              ? ui.actionActive
+              ? [ui.actionActive, deskUi.actionActive]
               : [
                   ui.action,
                   { backgroundColor: theme.surfaceSoft, borderColor: theme.lineStrong },
@@ -426,7 +435,7 @@ export const Action = memo(function Action({
         isDisabled ? ui.actionDisabled : null,
       ]}
     >
-      {busy ? <Spinner size="sm" color={primary ? ink.black : labelColor} /> : icon}
+      {busy ? <Spinner size="sm" color={primary ? theme.black : labelColor} /> : icon}
       <Text numberOfLines={1} style={[ui.actionLabel, { color: labelColor }]}>
         {title}
       </Text>
@@ -448,6 +457,7 @@ export function IconAction({
   icon: ReactNode;
 }) {
   const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   return (
     <PressableFeedback
       onPress={onPress}
@@ -458,7 +468,7 @@ export function IconAction({
       style={[
         ui.iconAction,
         { backgroundColor: palette.surfaceSoft, borderColor: palette.line },
-        active ? ui.iconActionActive : null,
+        active ? [ui.iconActionActive, deskUi.iconActionActive] : null,
       ]}
     >
       {icon}
@@ -553,8 +563,8 @@ export const ui = StyleSheet.create({
     minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: 13,
-    paddingRight: 7,
+    paddingStart: 13,
+    paddingEnd: 7,
     gap: 6,
     backgroundColor: ink.glass,
     borderRadius: 16,
@@ -608,7 +618,7 @@ export const ui = StyleSheet.create({
   filterDot: {
     position: 'absolute',
     top: 7,
-    right: 7,
+    end: 7,
     width: 7,
     height: 7,
     borderRadius: 999,
@@ -616,7 +626,7 @@ export const ui = StyleSheet.create({
   },
   choicesGroup: { gap: 8 },
   wrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 7, alignItems: 'center' },
-  horizontalRow: { flexDirection: 'row', gap: 7, alignItems: 'center', paddingRight: 6 },
+  horizontalRow: { flexDirection: 'row', gap: 7, alignItems: 'center', paddingEnd: 6 },
   chip: {
     paddingHorizontal: 13,
     paddingVertical: 7,
@@ -754,8 +764,24 @@ export const ui = StyleSheet.create({
   divider: { height: 1, backgroundColor: ink.line },
 });
 
-const getDeskUiStyles = createThemedStyles((p) => ({
+const getDeskUiStyles = createThemedStyles((p: ScoutPalette) => ({
   root: { backgroundColor: p.bg },
+  pageTitle: { color: p.text },
+  mark: { borderColor: p.accentBorder, backgroundColor: p.accentSoft },
+  wordmark: { color: p.text },
+  title: { color: p.text },
+  searchBox: {
+    backgroundColor: p.glass,
+    borderColor: p.lineStrong,
+    borderTopColor: p.specular,
+  },
+  clearBtn: { backgroundColor: p.surfaceSoft },
+  inlineSearchBtn: { backgroundColor: p.accent },
+  inlineSearchText: { color: p.black },
+  input: { color: p.text },
+  filterButton: { backgroundColor: p.glass, borderColor: p.lineStrong },
+  filterButtonActive: { borderColor: p.accentBorder, backgroundColor: p.accentSoft },
+  filterDot: { backgroundColor: p.accent },
   panel: {
     backgroundColor: p.panel,
     borderColor: p.line,
@@ -765,6 +791,25 @@ const getDeskUiStyles = createThemedStyles((p) => ({
     backgroundColor: p.glass,
     borderColor: p.line,
   },
+  chipActive: {
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
+  },
+  chipText: { color: p.secondary },
+  chipTextActive: { color: p.accent },
+  label: { color: p.text },
+  empty: { backgroundColor: p.panel, borderColor: p.line },
+  emptyText: { color: p.secondary },
+  actionActive: { backgroundColor: p.accentSoft, borderColor: p.accentBorder },
+  iconActionActive: { backgroundColor: p.accentSoft, borderColor: p.accentBorder },
+  primary: { backgroundColor: p.accent },
+  keyPillReady: { backgroundColor: p.liveSoft, borderColor: p.liveBorder },
+  keyPillInvalid: { backgroundColor: p.dangerSoft, borderColor: p.dangerBorder },
+  keyPillMissing: { backgroundColor: p.amberSoft, borderColor: p.amberBorder },
+  error: { color: p.danger },
+  small: { color: p.secondary },
+  text: { color: p.secondary },
+  heading: { color: p.text },
   divider: {
     backgroundColor: p.line,
   },

@@ -30,8 +30,7 @@ import {
   photoViewerSaveReducer,
 } from '@/lib/scout/photo-viewer-state';
 import { isPhotoSaved, savePhoto } from '@/lib/scout/save-photo';
-import { ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { Action } from './DeskUI';
 
 const maxZoom = 4;
@@ -183,6 +182,7 @@ function StoryPhotoViewerInner({
     ).catch(() => undefined);
   }, [activeIndex, gallery]);
 
+  const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   const activeUri = displayed?.uri ?? uri;
   const isSaved =
@@ -277,7 +277,7 @@ function StoryPhotoViewerInner({
                 busy={isSaving}
                 disabled={!displayed || isSaved}
                 onPress={() => void handleSave()}
-                icon={<Download size={15} color={ink.accent} strokeWidth={1.8} />}
+                icon={<Download size={15} color={palette.accent} strokeWidth={1.8} />}
               />
             )}
             <Action title="Close" onPress={onClose} />
@@ -354,6 +354,7 @@ function ZoomablePhoto({
   onClose: () => void;
   onLoad: (photo: LoadedPhoto | undefined) => void;
 }) {
+  const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   const candidateUris = useMemo(() => (candidates.length ? candidates : [uri]), [candidates, uri]);
   const [fallbackIndex, setFallbackIndex] = useState(0);
@@ -652,7 +653,7 @@ function ZoomablePhoto({
           </Animated.View>
           {state === 'loading' && (
             <View accessibilityLabel="Loading photo" style={styles.center}>
-              <Spinner color={ink.accent} />
+              <Spinner color={palette.accent} />
             </View>
           )}
           {state === 'error' && (
@@ -682,7 +683,7 @@ function ZoomablePhoto({
             onPress={onPrev}
             style={[styles.navBtn, !canPrev && { opacity: 0.35 }]}
           >
-            <ChevronLeft size={18} color={ink.text} strokeWidth={2} />
+            <ChevronLeft size={18} color={palette.text} strokeWidth={2} />
           </PressableFeedback>
         )}
         {state === 'ready' && (
@@ -690,12 +691,12 @@ function ZoomablePhoto({
             <Action
               title="Zoom out"
               onPress={() => handleStepZoom(-1)}
-              icon={<ZoomOut size={15} color={ink.accent} strokeWidth={1.8} />}
+              icon={<ZoomOut size={15} color={palette.accent} strokeWidth={1.8} />}
             />
             <Action
               title="Zoom in"
               onPress={() => handleStepZoom(1)}
-              icon={<ZoomIn size={15} color={ink.accent} strokeWidth={1.8} />}
+              icon={<ZoomIn size={15} color={palette.accent} strokeWidth={1.8} />}
             />
           </>
         )}
@@ -708,7 +709,7 @@ function ZoomablePhoto({
             onPress={onNext}
             style={[styles.navBtn, !canNext && { opacity: 0.35 }]}
           >
-            <ChevronRight size={18} color={ink.text} strokeWidth={2} />
+            <ChevronRight size={18} color={palette.text} strokeWidth={2} />
           </PressableFeedback>
         )}
       </View>

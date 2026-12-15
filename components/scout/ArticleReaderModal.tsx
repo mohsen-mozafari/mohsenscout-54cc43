@@ -30,14 +30,14 @@ import {
 } from 'react-native';
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
-import { ErrorBanner, openLink, prettyDate, ui } from '@/components/scout/DeskUI';
+import { ErrorBanner, openLink, prettyDate, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { NewsStoryImage } from '@/components/scout/NewsStoryImage';
 import { fetchFullArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
 import { useSaved } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 import { translateArticleText } from '@/lib/scout/translation';
 
 type ReadMode = 'en' | 'both' | 'fa';
@@ -75,7 +75,9 @@ function ArticleReaderModalInner({
   story: Story;
   onClose: () => void;
 }) {
-  const styles = getStyles(useThemeMode());
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
+  const styles = getStyles(palette.mode);
   const [paragraphs, setParagraphs] = useState<string[]>([]);
   const [loadedStoryId, setLoadedStoryId] = useState<string | null>(null);
   const [faParagraphs, setFaParagraphs] = useState<string[] | null>(null);
@@ -391,12 +393,12 @@ function ArticleReaderModalInner({
         {/* Sleek Top Header */}
         <View style={styles.topBar}>
           <View style={styles.topLeft}>
-            <BookOpen size={15} color={ink.accent} strokeWidth={2} />
+            <BookOpen size={15} color={palette.accent} strokeWidth={2} />
             <Text numberOfLines={1} style={styles.topTitle}>
               {story.source}
             </Text>
             <View style={styles.timeBadge}>
-              <Clock size={10.5} color={ink.quiet} strokeWidth={2} />
+              <Clock size={10.5} color={palette.quiet} strokeWidth={2} />
               <Text style={styles.timeText}>{readMinutes} min</Text>
             </View>
           </View>
@@ -412,9 +414,9 @@ function ArticleReaderModalInner({
               style={[styles.topIconBtn, loading && { opacity: 0.55 }]}
             >
               {loading ? (
-                <Spinner size="sm" color={ink.blue} />
+                <Spinner size="sm" color={palette.blue} />
               ) : (
-                <RefreshCw size={14.5} color={ink.blue} strokeWidth={2} />
+                <RefreshCw size={14.5} color={palette.blue} strokeWidth={2} />
               )}
             </PressableFeedback>
             <PressableFeedback
@@ -425,9 +427,9 @@ function ArticleReaderModalInner({
               style={[styles.topIconBtn, saved && styles.topIconBtnLive]}
             >
               {saved ? (
-                <BookmarkCheck size={15.5} color={ink.live} strokeWidth={2} />
+                <BookmarkCheck size={15.5} color={palette.live} strokeWidth={2} />
               ) : (
-                <Bookmark size={15.5} color={ink.live} strokeWidth={1.9} />
+                <Bookmark size={15.5} color={palette.live} strokeWidth={1.9} />
               )}
             </PressableFeedback>
             <PressableFeedback
@@ -443,11 +445,7 @@ function ArticleReaderModalInner({
               }}
               style={[styles.topIconBtn, (noteOpen || hasNoteOrQuotes) && styles.topIconBtnAmber]}
             >
-              <StickyNote
-                size={15.5}
-                color={noteOpen || hasNoteOrQuotes ? ink.amber : ink.amber}
-                strokeWidth={1.9}
-              />
+              <StickyNote size={15.5} color={palette.amber} strokeWidth={1.9} />
             </PressableFeedback>
             <Button
               isIconOnly
@@ -457,7 +455,7 @@ function ArticleReaderModalInner({
               accessibilityLabel="Close article reader"
               style={styles.closeBtn}
             >
-              <X size={16} color={ink.text} strokeWidth={2} />
+              <X size={16} color={palette.text} strokeWidth={2} />
             </Button>
           </View>
         </View>
@@ -476,7 +474,7 @@ function ArticleReaderModalInner({
             <View style={styles.noteDrawer}>
               <View style={styles.noteDrawerHeader}>
                 <View style={styles.noteDrawerTitleRow}>
-                  <StickyNote size={13} color={ink.amber} strokeWidth={2} />
+                  <StickyNote size={13} color={palette.amber} strokeWidth={2} />
                   <Text style={styles.noteDrawerTitle}>Story note</Text>
                   <Text style={styles.noteDrawerHint}>· Saved in Library → Notes</Text>
                 </View>
@@ -487,8 +485,10 @@ function ArticleReaderModalInner({
                   onPress={handleSaveNote}
                   style={styles.noteSaveBtn}
                 >
-                  {noteSavedToast ? <Check size={12.5} color={ink.live} strokeWidth={2.2} /> : null}
-                  <Text style={[styles.noteSaveText, noteSavedToast && { color: ink.live }]}>
+                  {noteSavedToast ? (
+                    <Check size={12.5} color={palette.live} strokeWidth={2.2} />
+                  ) : null}
+                  <Text style={[styles.noteSaveText, noteSavedToast && { color: palette.live }]}>
                     {noteSavedToast ? 'Saved' : 'Save'}
                   </Text>
                 </PressableFeedback>
@@ -498,7 +498,7 @@ function ArticleReaderModalInner({
                 onChangeText={setNoteDraft}
                 onEndEditing={handleSaveNote}
                 placeholder="Write a key takeaway, hypothesis, or follow-up…"
-                placeholderTextColor={ink.quiet}
+                placeholderTextColor={palette.quiet}
                 multiline
                 style={styles.noteInput}
               />
@@ -580,8 +580,8 @@ function ArticleReaderModalInner({
 
                 {isLoadingArticle && (
                   <View style={styles.loadingBox}>
-                    <Spinner size="md" color={ink.accent} />
-                    <Text style={ui.small}>Extracting clean article text…</Text>
+                    <Spinner size="md" color={palette.accent} />
+                    <Text style={[ui.small, deskUi.small]}>Extracting clean article text…</Text>
                   </View>
                 )}
               </View>
@@ -630,11 +630,11 @@ function ArticleReaderModalInner({
                     style={styles.quoteSaveRow}
                   >
                     {isSavedQuote ? (
-                      <Check size={12} color={ink.live} strokeWidth={2.2} />
+                      <Check size={12} color={palette.live} strokeWidth={2.2} />
                     ) : (
-                      <Highlighter size={12} color={ink.quiet} strokeWidth={1.9} />
+                      <Highlighter size={12} color={palette.quiet} strokeWidth={1.9} />
                     )}
-                    <Text style={[styles.quoteSaveText, isSavedQuote && { color: ink.live }]}>
+                    <Text style={[styles.quoteSaveText, isSavedQuote && { color: palette.live }]}>
                       {isSavedQuote ? 'Saved in Notes' : 'Highlight quote'}
                     </Text>
                   </PressableFeedback>
@@ -666,7 +666,7 @@ function ArticleReaderModalInner({
                       ]}
                     >
                       {translating && mode !== 'en' && !faParagraphs ? (
-                        <Spinner size="sm" color={active ? ink.black : ink.nebula} />
+                        <Spinner size="sm" color={active ? palette.black : palette.nebula} />
                       ) : (
                         <Text
                           numberOfLines={1}
@@ -691,7 +691,7 @@ function ArticleReaderModalInner({
                   }}
                   style={styles.dockIconBtn}
                 >
-                  <Minus size={14} color={ink.secondary} strokeWidth={2.1} />
+                  <Minus size={14} color={palette.secondary} strokeWidth={2.1} />
                 </PressableFeedback>
                 <PressableFeedback
                   accessibilityRole="button"
@@ -702,7 +702,7 @@ function ArticleReaderModalInner({
                   }}
                   style={styles.dockIconBtn}
                 >
-                  <Plus size={14} color={ink.secondary} strokeWidth={2.1} />
+                  <Plus size={14} color={palette.secondary} strokeWidth={2.1} />
                 </PressableFeedback>
                 <PressableFeedback
                   accessibilityRole="button"
@@ -712,9 +712,9 @@ function ArticleReaderModalInner({
                   style={[styles.dockIconBtn, copied && styles.dockIconBtnActive]}
                 >
                   {copied ? (
-                    <Check size={14} color={ink.live} strokeWidth={2.2} />
+                    <Check size={14} color={palette.live} strokeWidth={2.2} />
                   ) : (
-                    <Copy size={13.5} color={ink.secondary} strokeWidth={1.9} />
+                    <Copy size={13.5} color={palette.secondary} strokeWidth={1.9} />
                   )}
                 </PressableFeedback>
                 <PressableFeedback
@@ -730,7 +730,7 @@ function ArticleReaderModalInner({
                   }}
                   style={[styles.dockIconBtn, styles.dockIconBtnBlue]}
                 >
-                  <ArrowUpRight size={14.5} color={ink.blue} strokeWidth={2} />
+                  <ArrowUpRight size={14.5} color={palette.blue} strokeWidth={2} />
                 </PressableFeedback>
               </View>
             </View>
@@ -965,7 +965,7 @@ const getStyles = createThemedStyles((p) => ({
     gap: 9,
     padding: 12,
     borderRadius: 14,
-    backgroundColor: p.bg === '#000000' ? 'rgba(18, 18, 22, 0.72)' : 'rgba(13, 19, 30, 0.45)',
+    backgroundColor: p.isObsidian ? 'rgba(18, 18, 22, 0.72)' : 'rgba(13, 19, 30, 0.45)',
     borderWidth: 1,
     borderColor: p.line,
   },

@@ -18,12 +18,13 @@ import {
   ErrorBanner,
   hasPersianScript,
   ui,
+  useDeskUi,
 } from '@/components/scout/DeskUI';
 import type { Story } from '@/lib/scout/feed';
 import { useSaved } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
-import { faFont, ink, type ScoutPalette } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import type { Video } from '@/lib/scout/youtube';
 
 export function ProjectPickerModal({
@@ -44,6 +45,8 @@ export function ProjectPickerModal({
   onClose: () => void;
 }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const projects = useResearch((s) => s.projects);
   const createProject = useResearch((s) => s.createProject);
@@ -133,7 +136,10 @@ export function ProjectPickerModal({
           <View style={styles.header}>
             <View style={{ flex: 1, gap: 3 }}>
               <Text style={styles.title}>Research Projects</Text>
-              <Text numberOfLines={1} style={[ui.small, titleIsFa && styles.faRtlText]}>
+              <Text
+                numberOfLines={1}
+                style={[ui.small, deskUi.small, titleIsFa && styles.faRtlText]}
+              >
                 {titleIsFa ? displayFaText(itemTitle) : itemTitle}
               </Text>
             </View>
@@ -145,7 +151,7 @@ export function ProjectPickerModal({
               accessibilityLabel="Close projects picker"
               style={styles.closeBtn}
             >
-              <X size={16} color={ink.text} strokeWidth={2} />
+              <X size={16} color={palette.text} strokeWidth={2} />
             </Button>
           </View>
 
@@ -155,7 +161,7 @@ export function ProjectPickerModal({
               value={newName}
               onChangeText={setNewName}
               placeholder="New project (e.g. JWST Video)"
-              placeholderTextColor={ink.quiet}
+              placeholderTextColor={palette.quiet}
               onSubmitEditing={() => void handleCreate()}
               style={[styles.input, hasPersianScript(newName) && styles.faRtlInput]}
             />
@@ -165,7 +171,7 @@ export function ProjectPickerModal({
               busy={savingLink}
               onPress={() => void handleCreate()}
               disabled={!newName.trim() || savingLink}
-              icon={<Plus size={14} color={ink.black} strokeWidth={2.2} />}
+              icon={<Plus size={14} color={palette.black} strokeWidth={2.2} />}
             />
           </View>
 
@@ -178,8 +184,8 @@ export function ProjectPickerModal({
           >
             {projects.length === 0 ? (
               <View style={styles.emptyBox}>
-                <FolderPlus size={20} color={ink.quiet} strokeWidth={1.8} />
-                <Text style={ui.small}>
+                <FolderPlus size={20} color={palette.quiet} strokeWidth={1.8} />
+                <Text style={[ui.small, deskUi.small]}>
                   Create a project above to group stories and videos for a script or brief.
                 </Text>
               </View>
@@ -204,10 +210,12 @@ export function ProjectPickerModal({
                       >
                         {nameIsFa ? displayFaText(project.name) : project.name}
                       </Text>
-                      <Text style={ui.small}>{total === 1 ? '1 item' : `${total} items`}</Text>
+                      <Text style={[ui.small, deskUi.small]}>
+                        {total === 1 ? '1 item' : `${total} items`}
+                      </Text>
                     </View>
                     <View style={[styles.checkBox, included ? styles.checkBoxActive : null]}>
-                      {included && <Check size={14} color={ink.black} strokeWidth={2.4} />}
+                      {included && <Check size={14} color={palette.black} strokeWidth={2.4} />}
                     </View>
                   </PressableFeedback>
                 );
@@ -228,7 +236,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
   StyleSheet.create({
     backdrop: {
       flex: 1,
-      backgroundColor: palette.bg === '#000000' ? 'rgba(0, 0, 0, 0.82)' : 'rgba(2, 4, 10, 0.78)',
+      backgroundColor: palette.isObsidian ? 'rgba(0, 0, 0, 0.82)' : 'rgba(2, 4, 10, 0.78)',
       justifyContent: 'center',
       padding: 18,
     },

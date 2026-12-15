@@ -44,7 +44,6 @@ import {
   stopPerfMonitor,
 } from '@/lib/scout/perf-metrics';
 import { runStorageMaintenance } from '@/lib/scout/storage-manager';
-import { ink } from '@/lib/scout/theme';
 import { useScoutPalette } from '@/lib/scout/use-theme';
 
 void declareCategories(['Daily Briefing', 'Watchlist Alerts']).catch((err: unknown) => {
@@ -61,11 +60,6 @@ function hideSplashOnce() {
   splashHidden = true;
   void SplashScreen.hideAsync().catch(() => undefined);
 }
-
-const scoutTheme = {
-  ...DarkTheme,
-  colors: { ...DarkTheme.colors, background: ink.bg, card: ink.panel },
-};
 
 /**
  * Custom ErrorBoundary that reports React render errors to the parent window (Bilt preview iframe)
@@ -99,10 +93,17 @@ export default function RootLayout() {
   const palette = useScoutPalette();
   const navTheme = useMemo(
     () => ({
-      ...scoutTheme,
-      colors: { ...scoutTheme.colors, background: palette.bg, card: palette.panel },
+      ...DarkTheme,
+      colors: {
+        ...DarkTheme.colors,
+        background: palette.bg,
+        card: palette.panel,
+        text: palette.text,
+        border: palette.line,
+        primary: palette.accent,
+      },
     }),
-    [palette.bg, palette.panel],
+    [palette.accent, palette.bg, palette.line, palette.panel, palette.text],
   );
   const [fontsLoaded, fontError] = useFonts({
     Vazirmatn_400Regular,
@@ -198,13 +199,13 @@ export default function RootLayout() {
 
   return (
     <GestureHandlerRootView
-      style={{ flex: 1, backgroundColor: ink.bg }}
+      style={{ flex: 1, backgroundColor: palette.bg }}
       onTouchStart={recordFirstInteraction}
     >
       <KeyboardProvider>
         <HeroUINativeProvider>
           <ThemeProvider value={theme === 'dark' ? navTheme : DefaultTheme}>
-            <Stack>
+            <Stack screenOptions={{ contentStyle: { backgroundColor: palette.bg } }}>
               <Stack.Screen name="(tabs)" options={{ title: 'Home', headerShown: false }} />
               <Stack.Screen
                 name="channel-analyzer"

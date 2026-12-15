@@ -14,7 +14,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Action, ApiKeyStatusPill, ErrorBanner, ui } from '@/components/scout/DeskUI';
+import { Action, ApiKeyStatusPill, ErrorBanner, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';
@@ -32,8 +32,7 @@ import {
   useResearch,
 } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 import {
   apiProblem,
   defaultOptions,
@@ -52,7 +51,9 @@ const STARTER_QUERIES = [
 ];
 
 export default function YouTubeSearchScreen() {
-  const styles = getStyles(useThemeMode());
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
+  const styles = getStyles(palette.mode);
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { setupKey } = useLocalSearchParams<{ setupKey?: string }>();
@@ -531,7 +532,7 @@ export default function YouTubeSearchScreen() {
               value={keyInput}
               onChangeText={setKeyInput}
               placeholder={configured ? 'Enter new key to replace...' : 'AIza...'}
-              placeholderTextColor={ink.quiet}
+              placeholderTextColor={palette.quiet}
               autoCapitalize="none"
               autoCorrect={false}
               secureTextEntry
@@ -546,7 +547,7 @@ export default function YouTubeSearchScreen() {
       {/* Unified Search Bar + Filter Toggle */}
       <View style={styles.searchRow}>
         <View style={styles.searchBox}>
-          <Search size={16} color={ink.quiet} strokeWidth={1.9} />
+          <Search size={16} color={palette.quiet} strokeWidth={1.9} />
           <Input
             aria-label="Search YouTube videos"
             value={query}
@@ -555,7 +556,7 @@ export default function YouTubeSearchScreen() {
               setQuery(text);
             }}
             placeholder="Search or paste URL"
-            placeholderTextColor={ink.quiet}
+            placeholderTextColor={palette.quiet}
             returnKeyType="search"
             onSubmitEditing={() => void runSearch()}
             style={styles.searchInput}
@@ -570,7 +571,7 @@ export default function YouTubeSearchScreen() {
               }}
               hitSlop={10}
             >
-              <X size={15} color={ink.quiet} strokeWidth={2} />
+              <X size={15} color={palette.quiet} strokeWidth={2} />
             </PressableFeedback>
           )}
         </View>
@@ -587,13 +588,15 @@ export default function YouTubeSearchScreen() {
           >
             <SlidersHorizontal
               size={16}
-              color={showFilters || activeFilterCount > 0 ? ink.accent : ink.secondary}
+              color={showFilters || activeFilterCount > 0 ? palette.accent : palette.secondary}
               strokeWidth={1.9}
             />
           </PressableFeedback>
           {activeFilterCount > 0 && (
             <View pointerEvents="none" style={styles.filterBadge}>
-              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+              <Text maxFontSizeMultiplier={1.05} style={styles.filterBadgeText}>
+                {activeFilterCount}
+              </Text>
             </View>
           )}
         </View>
@@ -605,7 +608,7 @@ export default function YouTubeSearchScreen() {
             onPress={handleCancelSearch}
             style={[styles.goBtn, styles.cancelBtn]}
           >
-            <X size={16} color={ink.danger} strokeWidth={2.2} />
+            <X size={16} color={palette.danger} strokeWidth={2.2} />
           </PressableFeedback>
         ) : (
           <PressableFeedback
@@ -615,7 +618,7 @@ export default function YouTubeSearchScreen() {
             isDisabled={!query.trim()}
             style={[styles.goBtn, !query.trim() && { opacity: 0.5 }]}
           >
-            <Search size={16} color={ink.black} strokeWidth={2.2} />
+            <Search size={16} color={palette.black} strokeWidth={2.2} />
           </PressableFeedback>
         )}
       </View>
@@ -649,7 +652,7 @@ export default function YouTubeSearchScreen() {
                 onPress={() => handleQuickQuery(p.query, p.options)}
                 style={styles.pinnedChipMain}
               >
-                <Pin size={11} color={ink.accent} strokeWidth={2} />
+                <Pin size={11} color={palette.accent} strokeWidth={2} />
                 <Text numberOfLines={1} style={styles.pinnedChipText}>
                   {p.query}
                 </Text>
@@ -660,7 +663,7 @@ export default function YouTubeSearchScreen() {
                 onPress={() => removeSavedSearch(p.id)}
                 hitSlop={12}
               >
-                <X size={12} color={ink.quiet} strokeWidth={2} />
+                <X size={12} color={palette.quiet} strokeWidth={2} />
               </PressableFeedback>
             </View>
           ))}
@@ -673,7 +676,7 @@ export default function YouTubeSearchScreen() {
               onPress={() => handleQuickQuery(q)}
               style={styles.recentChip}
             >
-              <Clock size={11} color={ink.quiet} strokeWidth={1.9} />
+              <Clock size={11} color={palette.quiet} strokeWidth={1.9} />
               <Text numberOfLines={1} style={styles.recentChipText}>
                 {q}
               </Text>
@@ -723,7 +726,7 @@ export default function YouTubeSearchScreen() {
       {/* Results Summary Strip */}
       {items.length > 0 && (
         <View style={styles.resultsBar}>
-          <Text style={[ui.small, styles.tabularText]}>
+          <Text style={[ui.small, deskUi.small, styles.tabularText]}>
             {items.length} {items.length === 1 ? 'video' : 'videos'}
             {todaySearchCalls > 0 || uncertainSearchToday > 0
               ? ` · ${uncertainSearchToday > 0 ? `~${todaySearchCalls}+ (${uncertainSearchToday} uncertain)` : todaySearchCalls}/${DAILY_YOUTUBE_SEARCH_LIMIT} searches`
@@ -739,8 +742,12 @@ export default function YouTubeSearchScreen() {
               onPress={handleTogglePin}
               style={[styles.pinAction, matchedPinned && styles.pinActionActive]}
             >
-              <Pin size={12} color={matchedPinned ? ink.accent : ink.secondary} strokeWidth={2} />
-              <Text style={[styles.pinActionText, matchedPinned && { color: ink.accent }]}>
+              <Pin
+                size={12}
+                color={matchedPinned ? palette.accent : palette.secondary}
+                strokeWidth={2}
+              />
+              <Text style={[styles.pinActionText, matchedPinned && { color: palette.accent }]}>
                 {matchedPinned ? 'Pinned' : 'Pin query'}
               </Text>
             </PressableFeedback>
@@ -792,7 +799,7 @@ export default function YouTubeSearchScreen() {
               searchedOnce ? (
                 error ? undefined : (
                   <View style={styles.emptyBox}>
-                    <Search size={24} color={ink.quiet} strokeWidth={1.6} />
+                    <Search size={24} color={palette.quiet} strokeWidth={1.6} />
                     <Text style={styles.emptyText}>No videos matched that search.</Text>
                   </View>
                 )
@@ -815,7 +822,7 @@ export default function YouTubeSearchScreen() {
                     </View>
                   ) : (
                     <View style={styles.emptyBox}>
-                      <Search size={24} color={ink.accent} strokeWidth={1.6} />
+                      <Search size={24} color={palette.accent} strokeWidth={1.6} />
                       <Text style={styles.emptyTitle}>Space & science video search</Text>
                       <Text style={styles.emptyText}>
                         Tap a topic above or paste any YouTube URL to watch in Cinema mode.
@@ -895,7 +902,7 @@ const getStyles = createThemedStyles((p) => ({
   searchProgressTrack: {
     height: 2.5,
     width: '100%',
-    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    backgroundColor: p.surfaceSoft,
     overflow: 'hidden',
   },
   searchProgressFill: {
@@ -1003,22 +1010,22 @@ const getStyles = createThemedStyles((p) => ({
   filterBadge: {
     position: 'absolute',
     top: -5,
-    right: -5,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
+    end: -5,
+    minWidth: 20,
+    minHeight: 20,
+    borderRadius: 10,
     borderWidth: 1.5,
     borderColor: p.bg,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: p.accent,
-    paddingHorizontal: 4,
+    paddingHorizontal: 4.5,
+    paddingVertical: 1.5,
     zIndex: 2,
   },
   filterBadgeText: {
     color: p.black,
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 10.5,
     fontWeight: '800',
     textAlign: 'center',
     includeFontPadding: false,
@@ -1099,14 +1106,14 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingRight: 8,
+    paddingEnd: 8,
   },
   pinnedChip: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingLeft: 10,
-    paddingRight: 8,
+    paddingStart: 10,
+    paddingEnd: 8,
     height: 31,
     borderRadius: 999,
     backgroundColor: p.accentSoft,

@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { Button } from 'heroui-native';
 import { ExternalLink, X } from 'lucide-react-native';
 import { Linking, Modal, StyleSheet, Text, View } from 'react-native';
-import { ink, type ScoutPalette } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
-import { Action, ErrorText, ui } from './DeskUI';
+import { type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
+import { Action, ErrorText, ui, useDeskUi } from './DeskUI';
 
 export function YouTubeAuthModal({
   visible,
@@ -17,6 +17,8 @@ export function YouTubeAuthModal({
   onSignedOut?: () => void;
 }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const [error, setError] = useState('');
   const visibleRef = useRef(visible);
@@ -37,7 +39,7 @@ export function YouTubeAuthModal({
       <View style={styles.backdrop}>
         <View style={styles.card}>
           <View style={styles.header}>
-            <Text style={ui.heading}>YouTube Sign-In</Text>
+            <Text style={[ui.heading, deskUi.heading]}>YouTube Sign-In</Text>
             <Button
               isIconOnly
               variant="secondary"
@@ -45,10 +47,10 @@ export function YouTubeAuthModal({
               accessibilityLabel="Close"
               onPress={handleClose}
             >
-              <X size={16} color={ink.text} strokeWidth={2} />
+              <X size={16} color={palette.text} strokeWidth={2} />
             </Button>
           </View>
-          <Text style={ui.text}>
+          <Text style={[ui.text, deskUi.text]}>
             In the Android app, YouTube Sign-In runs inside the app WebView. On web, sign in on
             youtube.com in your browser.
           </Text>
@@ -57,7 +59,7 @@ export function YouTubeAuthModal({
             <Action
               title="Open YouTube"
               primary
-              icon={<ExternalLink size={14} color={ink.black} strokeWidth={1.85} />}
+              icon={<ExternalLink size={14} color={palette.black} strokeWidth={1.85} />}
               onPress={() => {
                 setError('');
                 void Linking.openURL('https://www.youtube.com/')
@@ -83,7 +85,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
   StyleSheet.create({
     backdrop: {
       flex: 1,
-      backgroundColor: palette.bg === '#000000' ? 'rgba(0, 0, 0, 0.82)' : 'rgba(0, 0, 0, 0.72)',
+      backgroundColor: palette.isObsidian ? 'rgba(0, 0, 0, 0.82)' : 'rgba(0, 0, 0, 0.72)',
       alignItems: 'center',
       justifyContent: 'center',
       padding: 20,

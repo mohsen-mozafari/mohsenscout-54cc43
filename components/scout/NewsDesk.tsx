@@ -57,7 +57,6 @@ import {
 } from '@/lib/scout/research-utils';
 import { sources, spaceTopics, topics, type Desk } from '@/lib/scout/sources';
 import { webbArchive } from '@/lib/scout/archive';
-import { ink } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { Action, Choices, Empty, ErrorBanner, openLink, SearchBar, ui, useDeskUi } from './DeskUI';
 import { NewsCard } from './NewsCard';
@@ -133,7 +132,8 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
   desk: Desk;
   onRefresh: () => void;
 }) {
-  const styles = getStyles(useThemeMode());
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
   const pending = useNews((s) => s[desk].pending);
   const spinDeg = useSharedValue(0);
 
@@ -165,7 +165,7 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
       style={[styles.iconPill, pending && styles.iconPillBusy]}
     >
       <Animated.View style={refreshSpinStyle}>
-        <RefreshCw size={13.5} color={pending ? ink.accent : ink.secondary} strokeWidth={2} />
+        <RefreshCw size={13.5} color={pending ? palette.accent : palette.secondary} strokeWidth={2} />
       </Animated.View>
     </PressableFeedback>
   );
@@ -509,7 +509,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
   }
   const hasDrawerFilters = Boolean(filters.days || filters.topic || filters.publisher);
 
-  const dotColor = deskPending ? ink.accent : active ? ink.live : errors ? ink.danger : ink.quiet;
+  const dotColor = deskPending
+    ? palette.accent
+    : active
+      ? palette.live
+      : errors
+        ? palette.danger
+        : palette.quiet;
 
   const togglePanel = (panel: 'briefing' | 'filters' | 'sources' | 'watchlist') => {
     setShowBriefingDrawer((v) => (panel === 'briefing' ? !v : false));
@@ -551,9 +557,16 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   set('kind', option.value);
                 }
               }}
-              style={[ui.chip, deskUi.chip, isActive && ui.chipActive]}
+              style={[ui.chip, deskUi.chip, isActive && [ui.chipActive, deskUi.chipActive]]}
             >
-              <Text numberOfLines={1} style={[ui.chipText, isActive && ui.chipTextActive]}>
+              <Text
+                numberOfLines={1}
+                style={[
+                  ui.chipText,
+                  deskUi.chipText,
+                  isActive && [ui.chipTextActive, deskUi.chipTextActive],
+                ]}
+              >
                 {option.label}
               </Text>
             </PressableFeedback>
@@ -575,10 +588,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           style={[ui.chip, deskUi.chip, trendingOnly && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
-            <Flame size={12} color={ink.amber} strokeWidth={1.9} />
+            <Flame size={12} color={palette.amber} strokeWidth={1.9} />
             <Text
               numberOfLines={1}
-              style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
+              style={[ui.chipText, deskUi.chipText, trendingOnly && styles.watchChipTextActive]}
             >
               Trending{trendingClusters.length > 0 ? ` · ${trendingClusters.length}` : ''}
             </Text>
@@ -593,10 +606,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           style={[ui.chip, deskUi.chip, (watchlistOnly || showWatchlist) && styles.watchChipActive]}
         >
           <View style={styles.chipInner}>
-            <Sparkles size={12} color={ink.amber} strokeWidth={1.85} />
+            <Sparkles size={12} color={palette.amber} strokeWidth={1.85} />
             <Text
               numberOfLines={1}
-              style={[ui.chipText, (watchlistOnly || showWatchlist) && styles.watchChipTextActive]}
+              style={[
+                ui.chipText,
+                deskUi.chipText,
+                (watchlistOnly || showWatchlist) && styles.watchChipTextActive,
+              ]}
             >
               Watchlist{watchlist.length ? ` · ${watchlistCount}` : ''}
             </Text>
@@ -612,8 +629,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             style={[ui.chip, deskUi.chip, styles.dangerChipActive]}
           >
             <View style={styles.chipInner}>
-              <X size={12} color={ink.danger} strokeWidth={2.2} />
-              <Text numberOfLines={1} style={[ui.chipText, styles.dangerChipTextActive]}>
+              <X size={12} color={palette.danger} strokeWidth={2.2} />
+              <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, styles.dangerChipTextActive]}>
                 Reset
               </Text>
             </View>
@@ -630,13 +647,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityLabel={`Clear publisher filter ${filters.publisher}`}
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('publisher', '')}
-              style={[ui.chip, deskUi.chip, ui.chipActive]}
+              style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
             >
               <View style={styles.chipInner}>
-                <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
                   {filters.publisher}
                 </Text>
-                <X size={11.5} color={ink.accent} strokeWidth={2.2} />
+                <X size={11.5} color={palette.accent} strokeWidth={2.2} />
               </View>
             </PressableFeedback>
           ) : null}
@@ -646,13 +663,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityLabel={`Clear topic filter ${filters.topic}`}
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('topic', '')}
-              style={[ui.chip, deskUi.chip, ui.chipActive]}
+              style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
             >
               <View style={styles.chipInner}>
-                <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
                   {filters.topic}
                 </Text>
-                <X size={11.5} color={ink.accent} strokeWidth={2.2} />
+                <X size={11.5} color={palette.accent} strokeWidth={2.2} />
               </View>
             </PressableFeedback>
           ) : null}
@@ -662,13 +679,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               accessibilityLabel="Clear date filter"
               hitSlop={{ top: 6, bottom: 6 }}
               onPress={() => set('days', 0)}
-              style={[ui.chip, deskUi.chip, ui.chipActive]}
+              style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
             >
               <View style={styles.chipInner}>
-                <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
                   {dateOptions.find((d) => d.value === filters.days)?.label ?? 'Filtered date'}
                 </Text>
-                <X size={11.5} color={ink.accent} strokeWidth={2.2} />
+                <X size={11.5} color={palette.accent} strokeWidth={2.2} />
               </View>
             </PressableFeedback>
           ) : null}
@@ -684,7 +701,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         >
           <View style={styles.drawerHead}>
             <View style={styles.statusStart}>
-              <Radio size={14} color={ink.accent} strokeWidth={2} />
+              <Radio size={14} color={palette.accent} strokeWidth={2} />
               <Text style={styles.drawerTitle}>Brief & Radar</Text>
             </View>
             <PressableFeedback
@@ -693,18 +710,18 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               onPress={() => setShowBriefingDrawer(false)}
               hitSlop={15}
             >
-              <X size={14} color={ink.quiet} strokeWidth={2} />
+              <X size={14} color={palette.quiet} strokeWidth={2} />
             </PressableFeedback>
           </View>
           <View style={styles.briefingMetrics}>
             <View style={styles.briefingStat}>
-              <Text style={[styles.briefingNum, { color: ink.accent }]}>
+              <Text style={[styles.briefingNum, { color: palette.accent }]}>
                 {briefing.recentCount}
               </Text>
               <Text style={styles.briefingLabel}>Last 24h</Text>
             </View>
             <View style={styles.briefingStat}>
-              <Text style={[styles.briefingNum, { color: ink.blue }]}>{baseList.length}</Text>
+              <Text style={[styles.briefingNum, { color: palette.blue }]}>{baseList.length}</Text>
               <Text style={styles.briefingLabel}>Stories</Text>
             </View>
             <PressableFeedback
@@ -720,7 +737,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               }}
               style={[styles.briefingStat, watchlistOnly && styles.briefingStatActive]}
             >
-              <Text style={[styles.briefingNum, { color: ink.amber }]}>
+              <Text style={[styles.briefingNum, { color: palette.amber }]}>
                 {briefing.watchlistHitCount}
               </Text>
               <Text style={styles.briefingLabel}>Watchlist</Text>
@@ -736,7 +753,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               }}
               style={[styles.briefingStat, trendingOnly && styles.briefingStatActive]}
             >
-              <Text style={[styles.briefingNum, { color: ink.nebula }]}>
+              <Text style={[styles.briefingNum, { color: palette.nebula }]}>
                 {briefing.trendingClusterCount}
               </Text>
               <Text style={styles.briefingLabel}>Trending</Text>
@@ -746,7 +763,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           <View style={styles.radarSection}>
             <View style={styles.drawerHead}>
               <View style={styles.statusStart}>
-                <Flame size={13} color={ink.amber} strokeWidth={2} />
+                <Flame size={13} color={palette.amber} strokeWidth={2} />
                 <Text style={styles.radarSectionTitle}>Trending Radar</Text>
               </View>
               {trendingClusters.length > 0 && (
@@ -761,7 +778,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 >
                   <Text
                     numberOfLines={1}
-                    style={[ui.chipText, trendingOnly && styles.watchChipTextActive]}
+                    style={[ui.chipText, deskUi.chipText, trendingOnly && styles.watchChipTextActive]}
                   >
                     {trendingOnly ? 'Showing trending' : 'Filter trending'}
                   </Text>
@@ -788,7 +805,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 </PressableFeedback>
               ))
             ) : (
-              <Text style={ui.small}>
+              <Text style={[ui.small, deskUi.small]}>
                 Multi-source trending stories will appear here as feeds sync.
               </Text>
             )}
@@ -805,7 +822,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
         >
           <View style={styles.drawerHead}>
             <View style={styles.statusStart}>
-              <Sparkles size={14} color={ink.amber} strokeWidth={2} />
+              <Sparkles size={14} color={palette.amber} strokeWidth={2} />
               <Text style={styles.drawerTitle}>Watchlist</Text>
             </View>
             <View style={styles.statusStart}>
@@ -818,7 +835,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 >
                   <Text
                     numberOfLines={1}
-                    style={[ui.chipText, watchlistOnly && styles.watchChipTextActive]}
+                    style={[ui.chipText, deskUi.chipText, watchlistOnly && styles.watchChipTextActive]}
                   >
                     {watchlistOnly
                       ? `Filtering · ${watchlistCount}`
@@ -832,7 +849,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 onPress={() => setShowWatchlist(false)}
                 hitSlop={15}
               >
-                <X size={14} color={ink.quiet} strokeWidth={2} />
+                <X size={14} color={palette.quiet} strokeWidth={2} />
               </PressableFeedback>
             </View>
           </View>
@@ -841,7 +858,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               value={keywordDraft}
               onChangeText={setKeywordDraft}
               placeholder="e.g. Starship, JWST, Shorts, Monetization"
-              placeholderTextColor={ink.quiet}
+              placeholderTextColor={palette.quiet}
               style={styles.textInput}
               returnKeyType="done"
               onSubmitEditing={handleAddKeyword}
@@ -850,7 +867,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               title="Add"
               primary
               onPress={handleAddKeyword}
-              icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+              icon={<Plus size={14} color={palette.black} strokeWidth={2} />}
             />
           </View>
           {watchlist.length > 0 ? (
@@ -863,19 +880,19 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   onPress={() => {
                     removeKeyword(word);
                   }}
-                  style={[ui.chip, deskUi.chip, ui.chipActive]}
+                  style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
                 >
                   <View style={styles.chipInner}>
-                    <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                    <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
                       {word}
                     </Text>
-                    <X size={12} color={ink.accent} strokeWidth={2} />
+                    <X size={12} color={palette.accent} strokeWidth={2} />
                   </View>
                 </PressableFeedback>
               ))}
             </View>
           ) : (
-            <Text style={ui.small}>
+            <Text style={[ui.small, deskUi.small]}>
               Add topics you track. Matching stories are highlighted automatically.
             </Text>
           )}
@@ -934,7 +951,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 {errors > 0 ? ` · ${errors} issues` : ''}
               </Text>
               {deskUpdated ? (
-                <Text style={ui.small}>Last sync {latestTime(deskUpdated)}</Text>
+                <Text style={[ui.small, deskUi.small]}>Last sync {latestTime(deskUpdated)}</Text>
               ) : null}
             </View>
             <View style={styles.statusStart}>
@@ -950,7 +967,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <RefreshCw
                   size={14}
                   strokeWidth={1.9}
-                  color={deskPending ? ink.quiet : ink.accent}
+                  color={deskPending ? palette.quiet : palette.accent}
                 />
               </Button>
               <PressableFeedback
@@ -959,7 +976,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 onPress={() => setShowSources(false)}
                 hitSlop={15}
               >
-                <X size={14} color={ink.quiet} strokeWidth={2} />
+                <X size={14} color={palette.quiet} strokeWidth={2} />
               </PressableFeedback>
             </View>
           </View>
@@ -970,12 +987,12 @@ export function NewsDesk({ desk }: { desk: Desk }) {
             const isRetrying = deskRetryingSources.includes(source.name);
             const sourceDot =
               !source.feed || !enabled
-                ? ink.quiet
+                ? palette.quiet
                 : snap?.problem
-                  ? ink.danger
+                  ? palette.danger
                   : snap?.updated
-                    ? ink.live
-                    : ink.quiet;
+                    ? palette.live
+                    : palette.quiet;
             const latencyText =
               typeof snap?.latencyMs === 'number'
                 ? snap.latencyMs >= 1000
@@ -1003,14 +1020,14 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={styles.statusStart}>
                     <View style={[styles.dot, { backgroundColor: sourceDot }]} />
-                    <Text numberOfLines={1} style={[ui.label, !enabled && styles.disabledLabel]}>
+                    <Text numberOfLines={1} style={[ui.label, deskUi.label, !enabled && styles.disabledLabel]}>
                       {source.name}
                       {isCustom ? ' · Custom' : ''}
                     </Text>
                   </View>
                   <Text
                     numberOfLines={2}
-                    style={[ui.small, snap?.problem && enabled ? { color: ink.danger } : null]}
+                    style={[ui.small, deskUi.small, snap?.problem && enabled ? { color: palette.danger } : null]}
                   >
                     {statusText}
                   </Text>
@@ -1028,7 +1045,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                     <RefreshCw
                       size={14}
                       strokeWidth={1.85}
-                      color={isRetrying ? ink.quiet : snap?.problem ? ink.amber : ink.secondary}
+                      color={isRetrying ? palette.quiet : snap?.problem ? palette.amber : palette.secondary}
                     />
                   </Button>
                 )}
@@ -1040,7 +1057,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                       void refresh(desk);
                     }}
                     trackColor={{ false: palette.lineStrong, true: palette.accentBorder }}
-                    thumbColor={enabled ? ink.accent : ink.quiet}
+                    thumbColor={enabled ? palette.accent : palette.quiet}
                   />
                 )}
                 {isCustom && (
@@ -1052,7 +1069,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                     style={styles.sourceOpen}
                     onPress={() => removeCustomSource(desk, source.name)}
                   >
-                    <Trash2 size={15} strokeWidth={1.8} color={ink.danger} />
+                    <Trash2 size={15} strokeWidth={1.8} color={palette.danger} />
                   </Button>
                 )}
                 <Button
@@ -1068,26 +1085,26 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                     });
                   }}
                 >
-                  <ArrowUpRight size={16} strokeWidth={1.8} color={ink.accent} />
+                  <ArrowUpRight size={16} strokeWidth={1.8} color={palette.accent} />
                 </Button>
               </View>
             );
           })}
 
           <View style={styles.addSourceBox}>
-            <Text style={ui.label}>Add RSS feed or YouTube channel</Text>
+            <Text style={[ui.label, deskUi.label]}>Add RSS feed or YouTube channel</Text>
             <TextInput
               value={newSourceName}
               onChangeText={setNewSourceName}
               placeholder="Source name (e.g. Everyday Astronaut)"
-              placeholderTextColor={ink.quiet}
+              placeholderTextColor={palette.quiet}
               style={styles.textInput}
             />
             <TextInput
               value={newSourceUrl}
               onChangeText={setNewSourceUrl}
               placeholder="RSS URL or YouTube channel URL / UC... ID"
-              placeholderTextColor={ink.quiet}
+              placeholderTextColor={palette.quiet}
               autoCapitalize="none"
               autoCorrect={false}
               style={styles.textInput}
@@ -1099,7 +1116,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 primary
                 busy={addingSource}
                 onPress={() => void handleAddSource()}
-                icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+                icon={<Plus size={14} color={palette.black} strokeWidth={2} />}
               />
             </View>
           </View>
@@ -1124,8 +1141,8 @@ export function NewsDesk({ desk }: { desk: Desk }) {
 
       {!deskPending && errors > 0 && (
         <View style={styles.notice}>
-          <AlertTriangle size={13} color={ink.amber} strokeWidth={1.9} />
-          <Text style={[ui.small, { flex: 1 }]}>
+          <AlertTriangle size={13} color={palette.amber} strokeWidth={1.9} />
+          <Text style={[ui.small, deskUi.small, { flex: 1 }]}>
             {errors === 1 ? '1 feed unavailable.' : `${errors} feeds unavailable.`}{' '}
             {active ? 'Other sources still shown.' : 'Tap Refresh to retry.'}
           </Text>
@@ -1180,9 +1197,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               style={[styles.iconPill, compactView && styles.headerPillActive]}
             >
               {compactView ? (
-                <Rows3 size={14} color={ink.accent} strokeWidth={2} />
+                <Rows3 size={14} color={palette.accent} strokeWidth={2} />
               ) : (
-                <LayoutList size={14} color={ink.secondary} strokeWidth={2} />
+                <LayoutList size={14} color={palette.secondary} strokeWidth={2} />
               )}
             </PressableFeedback>
             <PressableFeedback
@@ -1196,7 +1213,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               }}
               style={[styles.headerPill, showBriefingDrawer && styles.nebulaChipActive]}
             >
-              <Radio size={12} color={ink.nebula} strokeWidth={2} />
+              <Radio size={12} color={palette.nebula} strokeWidth={2} />
               <Text
                 numberOfLines={1}
                 style={[styles.headerPillText, showBriefingDrawer && styles.nebulaChipTextActive]}
@@ -1223,9 +1240,9 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 {active ? `${active}` : errors ? 'Off' : 'Feeds'}
               </Text>
               {showSources ? (
-                <ChevronUp size={12} color={ink.accent} strokeWidth={2.2} />
+                <ChevronUp size={12} color={palette.accent} strokeWidth={2.2} />
               ) : (
-                <ChevronDown size={12} color={ink.quiet} strokeWidth={2} />
+                <ChevronDown size={12} color={palette.quiet} strokeWidth={2} />
               )}
             </PressableFeedback>
           </View>
@@ -1253,7 +1270,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                         count: (prev.key === pageKey ? prev.count : PAGE_SIZE) + PAGE_SIZE,
                       }))
                     }
-                    icon={<ChevronDown size={15} color={ink.blue} strokeWidth={2} />}
+                    icon={<ChevronDown size={15} color={palette.blue} strokeWidth={2} />}
                   />
                 </View>
               ) : undefined
@@ -1398,7 +1415,7 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingRight: 8,
+    paddingEnd: 8,
   },
   chipDivider: {
     width: 1,

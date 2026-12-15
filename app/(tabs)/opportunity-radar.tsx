@@ -673,7 +673,9 @@ export default function OpportunityRadarScreen() {
           </PressableFeedback>
           {activeFilterCount > 0 && (
             <View pointerEvents="none" style={styles.filterBadge}>
-              <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+              <Text maxFontSizeMultiplier={1.05} style={styles.filterBadgeText}>
+                {activeFilterCount}
+              </Text>
             </View>
           )}
         </View>
@@ -1171,13 +1173,14 @@ const getStyles = createThemedStyles((p) => ({
   filterBadge: {
     position: 'absolute',
     top: -5,
-    right: -5,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
+    end: -5,
+    minWidth: 20,
+    minHeight: 20,
+    borderRadius: 10,
     borderWidth: 1.5,
     borderColor: p.bg,
-    paddingHorizontal: 4,
+    paddingHorizontal: 4.5,
+    paddingVertical: 1.5,
     backgroundColor: p.accent,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1185,8 +1188,7 @@ const getStyles = createThemedStyles((p) => ({
   },
   filterBadgeText: {
     color: p.black,
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 10.5,
     fontWeight: '800',
     textAlign: 'center',
     includeFontPadding: false,

@@ -2,7 +2,7 @@ import * as Clipboard from 'expo-clipboard';
 import { Activity, Copy, RefreshCw, Trash2 } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { Action, ui } from '@/components/scout/DeskUI';
+import { Action, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { AccordionCard } from '@/components/scout/library/AccordionCard';
 import {
   clearDiagnosticLogs,
@@ -16,8 +16,8 @@ import {
   getFullRuntimeDiagnostics,
   type FullRuntimeDiagnostics,
 } from '@/lib/scout/perf-metrics';
-import { ink, type ScoutPalette } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 
 type DiagnosticsCardProps = {
   expanded: boolean;
@@ -55,6 +55,8 @@ function MetricRow({ label, value }: { label: string; value: string }) {
 
 export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const [logs, setLogs] = useState<CrashLogEntry[]>([]);
   const [perfDiag, setPerfDiag] = useState<FullRuntimeDiagnostics | null>(null);
@@ -152,7 +154,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
   return (
     <AccordionCard
       heading="Diagnostics & Performance"
-      icon={<Activity size={17} color={ink.accent} strokeWidth={1.9} />}
+      icon={<Activity size={17} color={palette.accent} strokeWidth={1.9} />}
       badge={badge}
       tone={logs.length > 0 ? 'amber' : 'live'}
       expanded={expanded}
@@ -241,7 +243,7 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
         </View>
       )}
 
-      <Text style={ui.small}>
+      <Text style={[ui.small, deskUi.small]}>
         All telemetry, feeds, and logs stay on this device. No API keys or personal data are
         recorded.
       </Text>
@@ -251,19 +253,19 @@ export function DiagnosticsCard({ expanded, onToggle }: DiagnosticsCardProps) {
       <View style={ui.wrap}>
         <Action
           title="Refresh"
-          icon={<RefreshCw size={14} color={ink.secondary} strokeWidth={1.8} />}
+          icon={<RefreshCw size={14} color={palette.secondary} strokeWidth={1.8} />}
           onPress={() => void refresh()}
           busy={busy}
         />
         <Action
           title="Copy report"
-          icon={<Copy size={14} color={ink.secondary} strokeWidth={1.8} />}
+          icon={<Copy size={14} color={palette.secondary} strokeWidth={1.8} />}
           onPress={() => void handleCopy()}
         />
         {logs.length > 0 && (
           <Action
             title="Clear logs"
-            icon={<Trash2 size={14} color={ink.secondary} strokeWidth={1.8} />}
+            icon={<Trash2 size={14} color={palette.secondary} strokeWidth={1.8} />}
             onPress={() => void handleClear()}
             busy={busy}
           />

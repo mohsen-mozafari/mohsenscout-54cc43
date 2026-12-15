@@ -4,7 +4,7 @@ import { memo } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import { useResearch } from '@/lib/scout/research-store';
-import { ink } from '@/lib/scout/theme';
+import { getScoutPalette } from '@/lib/scout/theme';
 
 const COSMIC_SKY_ASSET = require('../../assets/images/cosmic-backdrop.png');
 
@@ -16,7 +16,7 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
       <View
         key="obsidian"
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { backgroundColor: ink.bgObsidian }]}
+        style={[StyleSheet.absoluteFill, { backgroundColor: getScoutPalette('obsidian').bg }]}
       />
     );
   }

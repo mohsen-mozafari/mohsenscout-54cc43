@@ -37,9 +37,8 @@ import {
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
 import { storagePool } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
-import { Action, ui } from './DeskUI';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
+import { Action, ui, useDeskUi } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
 
 const MAX_CARD_ATTEMPTS = 8;
@@ -190,6 +189,8 @@ function Photo({
   featured: boolean;
   compact: boolean;
 }) {
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(useThemeMode());
   const key = originals[0];
   const initialCached = useMemo(() => getResolvedPhoto(key), [key]);
@@ -464,14 +465,14 @@ function Photo({
           onPress={handleManualRetry}
           style={styles.compactPlaceholder}
         >
-          <RotateCw size={15} color={ink.quiet} strokeWidth={1.9} />
+          <RotateCw size={15} color={palette.quiet} strokeWidth={1.9} />
         </PressableFeedback>
       );
     }
     return (
       <View style={[styles.placeholder, { aspectRatio: featured ? 16 / 10 : 16 / 9 }]}>
-        <ImageOff size={22} color={ink.quiet} strokeWidth={1.8} />
-        <Text style={ui.small}>Image unavailable</Text>
+        <ImageOff size={22} color={palette.quiet} strokeWidth={1.8} />
+        <Text style={[ui.small, deskUi.small]}>Image unavailable</Text>
         <Action title="Retry image" onPress={handleManualRetry} />
       </View>
     );

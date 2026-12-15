@@ -93,8 +93,8 @@ import {
   type TranslationMode,
 } from '@/lib/scout/translation';
 import { apiProblem, clearVideoCache, invalidKey, testKey, type Video } from '@/lib/scout/youtube';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 
 type LibraryEntry =
   | { kind: 'story'; key: string; story: Story }
@@ -175,6 +175,7 @@ export default function Library() {
   const reminderHour = useResearch((s) => s.dailyReminderHour);
   const setDailyReminderHour = useResearch((s) => s.setDailyReminderHour);
   const themeMode = useResearch((s) => s.themeMode);
+  const palette = useScoutPalette();
   const styles = getStyles(themeMode);
   const deskUi = useDeskUi();
   const setThemeMode = useResearch((s) => s.setThemeMode);
@@ -653,7 +654,7 @@ export default function Library() {
             >
               <Icon
                 size={14}
-                color={active ? ink.accent : ink.quiet}
+                color={active ? palette.accent : palette.quiet}
                 strokeWidth={active ? 2.1 : 1.8}
               />
               <Text
@@ -720,9 +721,9 @@ export default function Library() {
                 }}
                 icon={
                   copiedVideoId === item.video.id ? (
-                    <Check size={13} color={ink.live} strokeWidth={2} />
+                    <Check size={13} color={palette.live} strokeWidth={2} />
                   ) : (
-                    <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
+                    <Copy size={13} color={palette.secondary} strokeWidth={1.85} />
                   )
                 }
               />
@@ -735,14 +736,22 @@ export default function Library() {
                     itemTitle: item.video.title,
                   })
                 }
-                icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+                icon={<FolderPlus size={13} color={palette.nebula} strokeWidth={1.85} />}
               />
             </View>
             <AnnotationEditor itemKey={item.key} />
           </View>
         </View>
       ),
-    [copiedVideoId, styles, timestampNotes, toggleSavedVideo],
+    [
+      copiedVideoId,
+      palette.live,
+      palette.nebula,
+      palette.secondary,
+      styles,
+      timestampNotes,
+      toggleSavedVideo,
+    ],
   );
 
   return (
@@ -809,11 +818,19 @@ export default function Library() {
                                   setLibTab(opt.value);
                                 }
                               }}
-                              style={[ui.chip, deskUi.chip, active && ui.chipActive]}
+                              style={[
+                                ui.chip,
+                                deskUi.chip,
+                                active && [ui.chipActive, deskUi.chipActive],
+                              ]}
                             >
                               <Text
                                 numberOfLines={1}
-                                style={[ui.chipText, active && ui.chipTextActive]}
+                                style={[
+                                  ui.chipText,
+                                  deskUi.chipText,
+                                  active && [ui.chipTextActive, deskUi.chipTextActive],
+                                ]}
                               >
                                 {opt.label}
                               </Text>
@@ -827,13 +844,15 @@ export default function Library() {
                             onPress={() => {
                               setProjectFilter('');
                             }}
-                            style={[ui.chip, deskUi.chip, ui.chipActive]}
+                            style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
                           >
                             <Text
                               numberOfLines={1}
                               style={[
                                 ui.chipText,
+                                deskUi.chipText,
                                 ui.chipTextActive,
+                                deskUi.chipTextActive,
                                 hasPersianScript(activeProject.name) && styles.faRtlInline,
                               ]}
                             >
@@ -851,9 +870,17 @@ export default function Library() {
                             onPress={() => {
                               setTagFilter('');
                             }}
-                            style={[ui.chip, deskUi.chip, ui.chipActive]}
+                            style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
                           >
-                            <Text numberOfLines={1} style={[ui.chipText, ui.chipTextActive]}>
+                            <Text
+                              numberOfLines={1}
+                              style={[
+                                ui.chipText,
+                                deskUi.chipText,
+                                ui.chipTextActive,
+                                deskUi.chipTextActive,
+                              ]}
+                            >
                               {tagFilter} ×
                             </Text>
                           </PressableFeedback>
@@ -964,7 +991,7 @@ export default function Library() {
                 <View style={styles.card}>
                   <View style={styles.cardHeader}>
                     <View style={styles.heading}>
-                      <FolderPlus color={ink.accent} size={17} strokeWidth={1.85} />
+                      <FolderPlus color={palette.accent} size={17} strokeWidth={1.85} />
                       <Text accessibilityRole="header" style={styles.cardTitle}>
                         Research Projects
                       </Text>
@@ -979,7 +1006,7 @@ export default function Library() {
                       value={newProjectTitle}
                       onChangeText={setNewProjectTitle}
                       placeholder="New project (e.g. JWST Deep Dive)"
-                      placeholderTextColor={ink.quiet}
+                      placeholderTextColor={palette.quiet}
                       style={styles.textInput}
                       returnKeyType="done"
                       onSubmitEditing={handleCreateProject}
@@ -988,7 +1015,7 @@ export default function Library() {
                       title="Create"
                       primary
                       onPress={handleCreateProject}
-                      icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+                      icon={<Plus size={14} color={palette.black} strokeWidth={2} />}
                     />
                   </View>
 
@@ -1017,7 +1044,7 @@ export default function Library() {
                                   ? displayFaText(project.name)
                                   : project.name}
                               </Text>
-                              <Text style={ui.small}>
+                              <Text style={[ui.small, deskUi.small]}>
                                 {count === 1 ? '1 linked item' : `${count} linked items`} · Tap to
                                 filter
                               </Text>
@@ -1028,9 +1055,9 @@ export default function Library() {
                                 onPress={() => void handleExportProject(project.id, false)}
                                 icon={
                                   copiedProjectId === project.id ? (
-                                    <Check size={13} color={ink.live} strokeWidth={2} />
+                                    <Check size={13} color={palette.live} strokeWidth={2} />
                                   ) : (
-                                    <Copy size={13} color={ink.secondary} strokeWidth={1.8} />
+                                    <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
                                   )
                                 }
                               />
@@ -1044,12 +1071,12 @@ export default function Library() {
                                     style={[
                                       styles.iconBtn,
                                       {
-                                        backgroundColor: ink.dangerSoft,
-                                        borderColor: ink.dangerBorder,
+                                        backgroundColor: palette.dangerSoft,
+                                        borderColor: palette.dangerBorder,
                                       },
                                     ]}
                                   >
-                                    <X size={14} color={ink.danger} strokeWidth={2} />
+                                    <X size={14} color={palette.danger} strokeWidth={2} />
                                   </PressableFeedback>
                                 ) : (
                                   <PressableFeedback
@@ -1062,7 +1089,7 @@ export default function Library() {
                                   >
                                     <HardDriveDownload
                                       size={14}
-                                      color={ink.accent}
+                                      color={palette.accent}
                                       strokeWidth={1.85}
                                     />
                                   </PressableFeedback>
@@ -1075,7 +1102,7 @@ export default function Library() {
                                   onPress={() => void handleExportProject(project.id, true)}
                                   style={styles.iconBtn}
                                 >
-                                  <Share2 size={14} color={ink.accent} strokeWidth={1.85} />
+                                  <Share2 size={14} color={palette.accent} strokeWidth={1.85} />
                                 </PressableFeedback>
                               )}
                               {confirmDeleteProjectId === project.id ? (
@@ -1096,14 +1123,14 @@ export default function Library() {
                                       {
                                         paddingHorizontal: 10,
                                         width: 'auto',
-                                        backgroundColor: ink.dangerSoft,
-                                        borderColor: ink.dangerBorder,
+                                        backgroundColor: palette.dangerSoft,
+                                        borderColor: palette.dangerBorder,
                                       },
                                     ]}
                                   >
                                     <Text
                                       style={{
-                                        color: ink.danger,
+                                        color: palette.danger,
                                         fontSize: 11.5,
                                         fontWeight: '700',
                                       }}
@@ -1123,7 +1150,7 @@ export default function Library() {
                                   >
                                     <Text
                                       style={{
-                                        color: ink.secondary,
+                                        color: palette.secondary,
                                         fontSize: 11.5,
                                         fontWeight: '600',
                                       }}
@@ -1140,7 +1167,7 @@ export default function Library() {
                                   onPress={() => setConfirmDeleteProjectId(project.id)}
                                   style={styles.iconBtn}
                                 >
-                                  <Trash2 size={14} color={ink.danger} strokeWidth={1.85} />
+                                  <Trash2 size={14} color={palette.danger} strokeWidth={1.85} />
                                 </PressableFeedback>
                               )}
                             </View>
@@ -1149,7 +1176,7 @@ export default function Library() {
                       })}
                     </View>
                   ) : (
-                    <Text style={ui.small}>
+                    <Text style={[ui.small, deskUi.small]}>
                       Group saved stories and YouTube videos into one project to export a Markdown
                       script brief or download an offline pack.
                     </Text>
@@ -1162,7 +1189,7 @@ export default function Library() {
                 <View style={styles.card}>
                   <View style={styles.cardHeader}>
                     <View style={styles.heading}>
-                      <BookOpenText color={ink.accent} size={17} strokeWidth={1.85} />
+                      <BookOpenText color={palette.accent} size={17} strokeWidth={1.85} />
                       <Text accessibilityRole="header" style={styles.cardTitle}>
                         Translation Glossary
                       </Text>
@@ -1179,14 +1206,14 @@ export default function Library() {
                       value={glossarySource}
                       onChangeText={setGlossarySource}
                       placeholder="English term (e.g. Exoplanet)"
-                      placeholderTextColor={ink.quiet}
+                      placeholderTextColor={palette.quiet}
                       style={styles.textInput}
                     />
                     <TextInput
                       value={glossaryTarget}
                       onChangeText={setGlossaryTarget}
                       placeholder="Persian or keep English (e.g. سیاره فراخورشیدی)"
-                      placeholderTextColor={ink.quiet}
+                      placeholderTextColor={palette.quiet}
                       style={styles.textInput}
                       returnKeyType="done"
                       onSubmitEditing={handleAddGlossary}
@@ -1196,7 +1223,7 @@ export default function Library() {
                         title="Add term"
                         primary
                         onPress={handleAddGlossary}
-                        icon={<Plus size={14} color={ink.black} strokeWidth={2} />}
+                        icon={<Plus size={14} color={palette.black} strokeWidth={2} />}
                       />
                     </View>
                   </View>
@@ -1225,7 +1252,7 @@ export default function Library() {
                                 justifyContent: 'center',
                               }}
                             >
-                              <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
+                              <Trash2 size={14} color={palette.quiet} strokeWidth={1.8} />
                             </PressableFeedback>
                           </View>
                         );
@@ -1251,7 +1278,7 @@ export default function Library() {
                   heading="Persian Translation"
                   badge={translationBadge}
                   tone={status === 'Ready' ? 'live' : status === 'Error' ? 'amber' : 'accent'}
-                  icon={<Languages color={ink.accent} size={17} strokeWidth={1.85} />}
+                  icon={<Languages color={palette.accent} size={17} strokeWidth={1.85} />}
                   expanded={openSetting === 'translation'}
                   onToggle={() => toggleSetting('translation')}
                 >
@@ -1261,7 +1288,7 @@ export default function Library() {
                     value={mode}
                     onChange={(nextMode) => void setMode(nextMode)}
                   />
-                  <Text style={ui.small}>
+                  <Text style={[ui.small, deskUi.small]}>
                     {mode === 'auto'
                       ? 'Uses the on-device offline pack when installed, and automatically falls back to online neural translation with local offline caching.'
                       : mode === 'online'
@@ -1276,12 +1303,14 @@ export default function Library() {
                           {problem || 'Could not verify the offline Persian pack.'}
                         </ErrorBanner>
                       ) : status !== 'Ready' ? (
-                        <Text style={ui.small}>
+                        <Text style={[ui.small, deskUi.small]}>
                           Offline pack status: {status}. Optional (~35 MB download via Google ML
                           Kit).
                         </Text>
                       ) : (
-                        <Text style={ui.small}>On-device offline Persian pack is installed.</Text>
+                        <Text style={[ui.small, deskUi.small]}>
+                          On-device offline Persian pack is installed.
+                        </Text>
                       )}
                       <View style={ui.wrap}>
                         {status !== 'Ready' && (
@@ -1318,24 +1347,24 @@ export default function Library() {
                         ? 'amber'
                         : 'neutral'
                   }
-                  icon={<KeyRound color={ink.accent} size={17} strokeWidth={1.85} />}
+                  icon={<KeyRound color={palette.accent} size={17} strokeWidth={1.85} />}
                   expanded={openSetting === 'api'}
                   onToggle={() => toggleSetting('api')}
                 >
-                  <Text style={ui.small}>
+                  <Text style={[ui.small, deskUi.small]}>
                     Search Queries (default daily cap):{' '}
                     {(quotaBucketsToday?.uncertainSearchCalls ?? 0) > 0
                       ? `~${searchCallsToday.toLocaleString()}+ (${quotaBucketsToday?.uncertainSearchCalls} uncertain) / 100 calls`
                       : `${searchCallsToday.toLocaleString()} / 100 calls`}
                   </Text>
-                  <Text style={ui.small}>
+                  <Text style={[ui.small, deskUi.small]}>
                     General API units (default daily cap):{' '}
                     {(quotaBucketsToday?.uncertainGeneralRequests ?? 0) > 0
                       ? `~${quotaToday.toLocaleString()}+ (${quotaBucketsToday?.uncertainGeneralRequests} uncertain) / 10,000 units`
                       : `${quotaToday.toLocaleString()} / 10,000 units`}
                   </Text>
                   {quotaBucketsToday && (
-                    <Text style={ui.small}>
+                    <Text style={[ui.small, deskUi.small]}>
                       Requests today: {quotaBucketsToday.searchRequests} search (
                       {quotaBucketsToday.paginationRequests} paged) ·{' '}
                       {quotaBucketsToday.detailRequests} details · {quotaBucketsToday.directLookups}{' '}
@@ -1347,13 +1376,13 @@ export default function Library() {
                   )}
                   <TextField>
                     <Label>
-                      <Text style={ui.label}>YouTube Data API Key</Text>
+                      <Text style={[ui.label, deskUi.label]}>YouTube Data API Key</Text>
                     </Label>
                     <Input
                       style={styles.keyInput}
                       value={key}
                       placeholder={configured ? 'Enter a replacement key' : 'Enter your API key'}
-                      placeholderTextColor={ink.quiet}
+                      placeholderTextColor={palette.quiet}
                       onChangeText={setKey}
                       secureTextEntry
                       autoCorrect={false}
@@ -1361,7 +1390,7 @@ export default function Library() {
                     />
                   </TextField>
                   {webSession && (
-                    <Text style={ui.small}>
+                    <Text style={[ui.small, deskUi.small]}>
                       The browser keeps your key only until you close or reload the app.
                     </Text>
                   )}
@@ -1397,12 +1426,14 @@ export default function Library() {
                     dailyReminderEnabled ? `${String(reminderHour).padStart(2, '0')}:00` : 'Off'
                   }
                   tone={dailyReminderEnabled ? 'live' : 'neutral'}
-                  icon={<Bell color={ink.accent} size={17} strokeWidth={1.85} />}
+                  icon={<Bell color={palette.accent} size={17} strokeWidth={1.85} />}
                   expanded={openSetting === 'reminder'}
                   onToggle={() => toggleSetting('reminder')}
                 >
                   <View style={styles.switchRow}>
-                    <Text style={[ui.text, { flex: 1 }]}>Local daily space news reminder</Text>
+                    <Text style={[ui.text, deskUi.text, { flex: 1 }]}>
+                      Local daily space news reminder
+                    </Text>
                     <Switch
                       isSelected={dailyReminderEnabled}
                       onSelectedChange={(next) => void syncDailyReminder(next, reminderHour)}
@@ -1440,11 +1471,13 @@ export default function Library() {
                       ? 'amber'
                       : 'live'
                   }
-                  icon={<Database color={ink.accent} size={17} strokeWidth={1.85} />}
+                  icon={<Database color={palette.accent} size={17} strokeWidth={1.85} />}
                   expanded={openSetting === 'storage'}
                   onToggle={() => toggleSetting('storage')}
                 >
-                  <Text style={ui.text}>Version {Constants.expoConfig?.version ?? '1.0.8'}</Text>
+                  <Text style={[ui.text, deskUi.text]}>
+                    Version {Constants.expoConfig?.version ?? '1.0.8'}
+                  </Text>
                   <Choices<ThemeMode>
                     label="Backdrop theme"
                     choices={[
@@ -1454,12 +1487,12 @@ export default function Library() {
                     value={themeMode}
                     onChange={(nextTheme) => setThemeMode(nextTheme)}
                   />
-                  <Text style={ui.small}>
+                  <Text style={[ui.small, deskUi.small]}>
                     Space News: {spaceAt ? prettyDate(spaceAt) : 'Not synced'}
                     {'\n'}YouTube News: {youtubeAt ? prettyDate(youtubeAt) : 'Not synced'}
                   </Text>
                   {storageReport?.health === 'unavailable' ? (
-                    <Text style={[ui.small, { color: ink.amber }]}>
+                    <Text style={[ui.small, deskUi.small, { color: palette.amber }]}>
                       Storage statistics unavailable:{' '}
                       {storageReport.statsError || 'Database read failed.'}
                     </Text>
@@ -1506,18 +1539,22 @@ export default function Library() {
                     </View>
                   ) : null}
                   {storageReport?.health === 'heavy' && (
-                    <Text style={[ui.small, { color: ink.amber }]}>
+                    <Text style={[ui.small, deskUi.small, { color: palette.amber }]}>
                       Storage is heavy — export finished project briefs, clear old Excel reports, or
                       run Optimize DB.
                     </Text>
                   )}
-                  <Text style={ui.small}>
+                  <Text style={[ui.small, deskUi.small]}>
                     Automatic daily maintenance prunes stale caches while protecting saved stories,
                     notes, and project offline packs.
                   </Text>
                   {!!cacheState && (
                     <Text
-                      style={cacheState.startsWith('Could not') ? ui.error : styles.successText}
+                      style={
+                        cacheState.startsWith('Could not')
+                          ? [ui.error, deskUi.error]
+                          : styles.successText
+                      }
                     >
                       {cacheState}
                     </Text>
@@ -1529,7 +1566,7 @@ export default function Library() {
                       primary
                       onPress={() => void handleOptimizeStorage()}
                       busy={optimizing}
-                      icon={<Sparkles size={14} color={ink.black} strokeWidth={1.9} />}
+                      icon={<Sparkles size={14} color={palette.black} strokeWidth={1.9} />}
                     />
                     <Action
                       title="Clear cache"
@@ -1545,7 +1582,7 @@ export default function Library() {
                     )}
                     <Action
                       title="Creator resources"
-                      icon={<ExternalLink size={14} color={ink.secondary} strokeWidth={1.8} />}
+                      icon={<ExternalLink size={14} color={palette.secondary} strokeWidth={1.8} />}
                       onPress={() => {
                         setResourcesError('');
                         void openLink('https://support.google.com/youtube/').catch(() => {
@@ -1687,7 +1724,7 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingRight: 8,
+    paddingEnd: 8,
   },
   filterDrawer: {
     borderRadius: 18,

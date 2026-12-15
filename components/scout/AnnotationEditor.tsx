@@ -3,9 +3,9 @@ import { Check, StickyNote, Tag } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
 import { I18nManager, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
 import { PRODUCTION_TAGS, useResearch, type ProductionTag } from '@/lib/scout/research-store';
-import { faFont, ink, type ScoutPalette } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
-import { displayFaText, hasPersianScript, ui } from './DeskUI';
+import { faFont, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
+import { displayFaText, hasPersianScript, ui, useDeskUi } from './DeskUI';
 
 export function AnnotationEditor({ itemKey }: { itemKey: string }) {
   return <AnnotationEditorInner key={itemKey} itemKey={itemKey} />;
@@ -13,6 +13,8 @@ export function AnnotationEditor({ itemKey }: { itemKey: string }) {
 
 function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const annotation = useResearch((s) => s.annotations[itemKey]);
   const setAnnotation = useResearch((s) => s.setAnnotation);
@@ -55,7 +57,7 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
   return (
     <View style={styles.wrap}>
       <View style={styles.tagRow}>
-        <Tag size={13} color={ink.quiet} strokeWidth={1.8} />
+        <Tag size={13} color={palette.quiet} strokeWidth={1.8} />
         {PRODUCTION_TAGS.map((tag) => {
           const active = annotation?.tag === tag;
           return (
@@ -80,7 +82,7 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
             value={draft}
             onChangeText={setDraft}
             placeholder="Add a short research note or video angle..."
-            placeholderTextColor={ink.quiet}
+            placeholderTextColor={palette.quiet}
             multiline
             style={[styles.noteInput, hasPersianScript(draft) && styles.faRtlInput]}
             onBlur={commitNote}
@@ -107,13 +109,13 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
         >
           <StickyNote
             size={13}
-            color={annotation?.note ? ink.amber : ink.quiet}
+            color={annotation?.note ? palette.amber : palette.quiet}
             strokeWidth={1.9}
           />
           <Text
             numberOfLines={2}
             style={[
-              annotation?.note ? styles.noteText : ui.small,
+              annotation?.note ? styles.noteText : [ui.small, deskUi.small],
               !!annotation?.note && hasPersianScript(annotation.note) && styles.faRtlText,
             ]}
           >
@@ -125,7 +127,7 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
           </Text>
           {justSaved && (
             <View style={styles.savedPill}>
-              <Check size={11} color={ink.live} strokeWidth={2.2} />
+              <Check size={11} color={palette.live} strokeWidth={2.2} />
               <Text style={styles.savedPillText}>Library → Notes</Text>
             </View>
           )}

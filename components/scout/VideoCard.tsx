@@ -15,7 +15,7 @@ import {
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Action, ErrorBanner, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorBanner, openYouTubeUrl, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
@@ -34,8 +34,8 @@ import {
 } from '@/lib/scout/photo-quality';
 import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { translateVideo, type TranslatedVideo } from '@/lib/scout/translation';
 import type { Video } from '@/lib/scout/youtube';
 import { launchYouTube, youtubeThumbnails } from '@/lib/scout/youtube-links';
@@ -83,6 +83,8 @@ function VideoCardInner({
   onToggleSave: (video: Video) => void;
 }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const [linkError, setLinkError] = useState('');
   const [bilingual, setBilingual] = useState(false);
@@ -365,10 +367,10 @@ function VideoCardInner({
             }}
             style={[styles.thumbImage, styles.thumbFallback]}
           >
-            <Play size={22} color={ink.accent} strokeWidth={1.8} />
+            <Play size={22} color={palette.accent} strokeWidth={1.8} />
             <View style={styles.thumbRetryRow}>
-              <RotateCw size={12} color={ink.quiet} strokeWidth={2} />
-              <Text style={ui.small}>Reload thumbnail</Text>
+              <RotateCw size={12} color={palette.quiet} strokeWidth={2} />
+              <Text style={[ui.small, deskUi.small]}>Reload thumbnail</Text>
             </View>
           </PressableFeedback>
         )}
@@ -381,7 +383,7 @@ function VideoCardInner({
             onPress={() => setThumbOpen(true)}
             style={styles.hdThumbBtn}
           >
-            <ImageIcon size={13} color={ink.text} strokeWidth={2} />
+            <ImageIcon size={13} color={palette.text} strokeWidth={2} />
           </PressableFeedback>
         )}
 
@@ -395,12 +397,15 @@ function VideoCardInner({
           >
             <TrendingUp
               size={10.5}
-              color={velocity.trending ? ink.amber : ink.accent}
+              color={velocity.trending ? palette.amber : palette.accent}
               strokeWidth={2.2}
             />
             <Text
               numberOfLines={1}
-              style={[styles.velocityText, { color: velocity.trending ? ink.amber : ink.accent }]}
+              style={[
+                styles.velocityText,
+                { color: velocity.trending ? palette.amber : palette.accent },
+              ]}
             >
               {velocity.label}
             </Text>
@@ -437,16 +442,16 @@ function VideoCardInner({
           <Text numberOfLines={1} style={styles.channel}>
             {video.channel}
           </Text>
-          {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
+          {!!video.date && <Text style={[ui.small, deskUi.small]}>· {video.date}</Text>}
           {video.stats.slice(0, 2).map((stat) => (
-            <Text key={stat.label} style={ui.small}>
+            <Text key={stat.label} style={[ui.small, deskUi.small]}>
               · {formatCount(stat.count)} {stat.label}
             </Text>
           ))}
         </View>
 
         {bilingual && !!translation?.description && (
-          <Text numberOfLines={2} style={[ui.small, styles.faText]}>
+          <Text numberOfLines={2} style={[ui.small, deskUi.small, styles.faText]}>
             {displayFa(translation.description)}
           </Text>
         )}
@@ -463,7 +468,7 @@ function VideoCardInner({
             active={bilingual}
             busy={translating}
             onPress={() => void handleToggleBilingual()}
-            icon={<Languages size={13} color={ink.accent} strokeWidth={1.85} />}
+            icon={<Languages size={13} color={palette.accent} strokeWidth={1.85} />}
           />
           <Action
             title={saved ? 'Saved' : 'Save'}
@@ -477,8 +482,8 @@ function VideoCardInner({
             icon={
               <Bookmark
                 size={13}
-                color={saved ? ink.black : ink.accent}
-                fill={saved ? ink.black : 'transparent'}
+                color={saved ? palette.black : palette.accent}
+                fill={saved ? palette.black : 'transparent'}
                 strokeWidth={1.85}
               />
             }
@@ -486,23 +491,23 @@ function VideoCardInner({
           <Action
             title="Project"
             onPress={() => setProjectOpen(true)}
-            icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+            icon={<FolderPlus size={13} color={palette.nebula} strokeWidth={1.85} />}
           />
           <Action
             title={copiedBrief ? 'Copied' : 'Brief'}
             onPress={() => void handleCopyBrief()}
             icon={
               copiedBrief ? (
-                <Check size={13} color={ink.live} strokeWidth={2.2} />
+                <Check size={13} color={palette.live} strokeWidth={2.2} />
               ) : (
-                <FileText size={13} color={ink.secondary} strokeWidth={1.8} />
+                <FileText size={13} color={palette.secondary} strokeWidth={1.8} />
               )
             }
           />
           <Action
             title="YouTube"
             onPress={handleOpenExternal}
-            icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.8} />}
+            icon={<ArrowUpRight size={13} color={palette.secondary} strokeWidth={1.8} />}
           />
         </ScrollView>
 
@@ -585,7 +590,7 @@ const getStyles = createThemedStyles((palette) =>
     borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(6, 9, 17, 0.72)',
+    backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.84)' : 'rgba(6, 9, 17, 0.72)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.14)',
   },
@@ -602,7 +607,7 @@ const getStyles = createThemedStyles((palette) =>
     borderWidth: 1,
   },
   velocityTrending: {
-    backgroundColor: 'rgba(28, 20, 8, 0.85)',
+    backgroundColor: palette.isObsidian ? 'rgba(20, 16, 10, 0.88)' : 'rgba(28, 20, 8, 0.85)',
     borderColor: palette.amberBorder,
   },
   velocityNormal: {
@@ -621,7 +626,7 @@ const getStyles = createThemedStyles((palette) =>
     paddingHorizontal: 7,
     paddingVertical: 3,
     borderRadius: 7,
-    backgroundColor: 'rgba(6, 9, 17, 0.86)',
+    backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.90)' : 'rgba(6, 9, 17, 0.86)',
   },
   durationText: {
     color: palette.text,
@@ -673,7 +678,7 @@ const getStyles = createThemedStyles((palette) =>
     alignItems: 'center',
     gap: 6,
     paddingTop: 2,
-    paddingRight: 6,
+    paddingEnd: 6,
   },
   }),
 );

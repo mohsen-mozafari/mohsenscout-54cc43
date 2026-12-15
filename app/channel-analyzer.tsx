@@ -41,6 +41,11 @@ import {
   hasPersianScript,
   ui,
 } from '@/components/scout/DeskUI';
+import {
+  ChannelTrendChart,
+  UploadHeatmapChart,
+  ViewDistributionChart,
+} from '@/components/scout/charts/ChannelCharts';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
@@ -49,6 +54,11 @@ import {
   type ChannelAnalysis,
   type RankedChannelVideo,
 } from '@/lib/scout/channel-analysis';
+import {
+  buildChannelTrendSeries,
+  buildDistributionChartBars,
+  buildUploadHeatmapMatrix,
+} from '@/lib/scout/channel-charts';
 import { useConnection } from '@/lib/scout/connection';
 import { useResearch } from '@/lib/scout/research-store';
 import { useScanCoordinator } from '@/lib/scout/scan-coordinator';
@@ -370,9 +380,9 @@ const DurationSplitCard = memo(function DurationSplitCard({
           <Text numberOfLines={1} style={styles.splitSub}>
             {durationSplit.shorts.count === 0
               ? 'No uploads'
-              : durationSplit.shorts.medianViews !== null
+              : durationSplit.shorts.measurableCount > 0
                 ? `${compactCount(durationSplit.shorts.medianViews)} median`
-                : 'No views'}
+                : 'Views hidden'}
           </Text>
         </View>
         <View style={styles.splitCard}>
@@ -385,9 +395,9 @@ const DurationSplitCard = memo(function DurationSplitCard({
           <Text numberOfLines={1} style={styles.splitSub}>
             {durationSplit.long.count === 0
               ? 'No uploads'
-              : durationSplit.long.medianViews !== null
+              : durationSplit.long.measurableCount > 0
                 ? `${compactCount(durationSplit.long.medianViews)} median`
-                : 'No views'}
+                : 'Views hidden'}
           </Text>
         </View>
       </View>
@@ -397,33 +407,39 @@ const DurationSplitCard = memo(function DurationSplitCard({
 
 interface BestUploadTimesPanelProps {
   bestTimes: ChannelAnalysis['bestTimes'];
+  videos: ChannelAnalysis['dataset']['videos'];
 }
 
 const BestUploadTimesPanel = memo(function BestUploadTimesPanel({
   bestTimes,
+  videos,
 }: BestUploadTimesPanelProps) {
   const palette = useScoutPalette();
   const styles = getStyles(palette.mode);
-  if (bestTimes.length === 0) return null;
+  const heatmapMatrix = useMemo(() => buildUploadHeatmapMatrix(videos), [videos]);
+  if (bestTimes.length === 0 && heatmapMatrix.totalMeasuredUploads === 0) return null;
   return (
     <View style={styles.panel}>
       <View style={styles.panelHead}>
         <Clock size={15} color={palette.accent} strokeWidth={1.9} />
         <Text style={styles.panelTitle}>Best upload windows (UTC)</Text>
       </View>
-      <View style={styles.listStack}>
-        {bestTimes.map((slot) => (
-          <View key={`${slot.day}-${slot.hourUtc}`} style={styles.slotRow}>
-            <Text style={styles.slotTime}>
-              {slot.day} {String(slot.hourUtc).padStart(2, '0')}:00
-            </Text>
-            <Text style={styles.slotMetric}>
-              {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
-              {slot.uploadCount === 1 ? 'upload · low sample' : 'uploads'}
-            </Text>
-          </View>
-        ))}
-      </View>
+      <UploadHeatmapChart matrix={heatmapMatrix} />
+      {bestTimes.length > 0 && (
+        <View style={styles.listStack}>
+          {bestTimes.map((slot) => (
+            <View key={`${slot.day}-${slot.hourUtc}`} style={styles.slotRow}>
+              <Text style={styles.slotTime}>
+                {slot.day} {String(slot.hourUtc).padStart(2, '0')}:00
+              </Text>
+              <Text style={styles.slotMetric}>
+                {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
+                {slot.uploadCount === 1 ? 'upload · low sample' : 'uploads'}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 });
@@ -540,36 +556,49 @@ const RelatedTitlePairsPanel = memo(function RelatedTitlePairsPanel({
 
 interface ViewDistributionPanelProps {
   distribution: ChannelAnalysis['distribution'];
-  maxBucket: number;
 }
 
 const ViewDistributionPanel = memo(function ViewDistributionPanel({
   distribution,
-  maxBucket,
 }: ViewDistributionPanelProps) {
   const palette = useScoutPalette();
   const styles = getStyles(palette.mode);
+  const bars = useMemo(() => buildDistributionChartBars(distribution), [distribution]);
+  if (bars.length === 0) return null;
   return (
     <View style={styles.panel}>
-      <Text style={styles.panelTitle}>View distribution</Text>
-      <View style={styles.listStack}>
-        {distribution.map((bucket) => (
-          <View key={bucket.label} style={styles.bucketRow}>
-            <Text numberOfLines={1} style={styles.bucketLabel}>
-              {bucket.label}
-            </Text>
-            <View style={styles.bucketTrack}>
-              <View
-                style={[
-                  styles.bucketFill,
-                  { width: `${Math.round((bucket.count / maxBucket) * 100)}%` },
-                ]}
-              />
-            </View>
-            <Text style={styles.bucketCount}>{bucket.count}</Text>
-          </View>
-        ))}
+      <View style={styles.panelHead}>
+        <BarChart3 size={15} color={palette.accent} strokeWidth={1.9} />
+        <Text style={styles.panelTitle}>View distribution</Text>
       </View>
+      <ViewDistributionChart bars={bars} />
+    </View>
+  );
+});
+
+interface ChannelTrendPanelProps {
+  analysis: ChannelAnalysis;
+}
+
+const ChannelTrendPanel = memo(function ChannelTrendPanel({ analysis }: ChannelTrendPanelProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const series = useMemo(() => {
+    const bandMap = new Map(analysis.candidates.map((c) => [c.row.videoId, c.band] as const));
+    return buildChannelTrendSeries(
+      analysis.dataset.videos,
+      analysis.dataset.summary.medianViews,
+      bandMap,
+    );
+  }, [analysis]);
+  if (!series) return null;
+  return (
+    <View style={styles.panel}>
+      <View style={styles.panelHead}>
+        <TrendingUp size={15} color={palette.accent} strokeWidth={1.9} />
+        <Text style={styles.panelTitle}>Upload performance trend</Text>
+      </View>
+      <ChannelTrendChart series={series} />
     </View>
   );
 });
@@ -581,7 +610,6 @@ interface ChannelDashboardProps {
     avgEngagement: number | null;
     medianDuration: number;
   };
-  maxBucket: number;
   showMetricGuide: boolean;
   onToggleMetricGuide: () => void;
   candidates: RankedChannelVideo[];
@@ -591,7 +619,6 @@ interface ChannelDashboardProps {
 const ChannelDashboard = memo(function ChannelDashboard({
   analysis,
   summaryStats,
-  maxBucket,
   showMetricGuide,
   onToggleMetricGuide,
   candidates,
@@ -620,6 +647,9 @@ const ChannelDashboard = memo(function ChannelDashboard({
         consistencyCV={analysis.consistencyCV}
         medianDuration={summaryStats.medianDuration}
       />
+
+      {/* Chronological Views & Outlier Trend */}
+      <ChannelTrendPanel analysis={analysis} />
 
       {/* Collapsible Metric Guide */}
       <PressableFeedback
@@ -650,8 +680,8 @@ const ChannelDashboard = memo(function ChannelDashboard({
       {/* Shorts vs Long-Form */}
       <DurationSplitCard durationSplit={analysis.durationSplit} />
 
-      {/* Best Upload Windows */}
-      <BestUploadTimesPanel bestTimes={analysis.bestTimes} />
+      {/* Best Upload Windows (Heatmap + Top Slots) */}
+      <BestUploadTimesPanel bestTimes={analysis.bestTimes} videos={analysis.dataset.videos} />
 
       {/* Winning Title Words & Top Tags */}
       <TitleWordsAndTagsPanel
@@ -664,7 +694,7 @@ const ChannelDashboard = memo(function ChannelDashboard({
       <RelatedTitlePairsPanel relatedTitlePairs={analysis.relatedTitlePairs} />
 
       {/* View Distribution */}
-      <ViewDistributionPanel distribution={analysis.distribution} maxBucket={maxBucket} />
+      <ViewDistributionPanel distribution={analysis.distribution} />
 
       {/* Breakout Candidates Header */}
       <View style={styles.candidatesHeader}>
@@ -906,11 +936,6 @@ export default function ChannelAnalyzerScreen() {
     }
   }, [candidateItems]);
 
-  const maxBucket = useMemo(
-    () => Math.max(1, ...(analysis?.distribution.map((bucket) => bucket.count) ?? [1])),
-    [analysis],
-  );
-
   const progressRatio = progress ? progress.ratio : 0;
 
   const summaryStats = useMemo(() => {
@@ -1057,7 +1082,9 @@ export default function ChannelAnalyzerScreen() {
             </PressableFeedback>
             {activeFilterCount > 0 && (
               <View pointerEvents="none" style={styles.filterBadge}>
-                <Text style={styles.filterBadgeText}>{activeFilterCount}</Text>
+                <Text maxFontSizeMultiplier={1.05} style={styles.filterBadgeText}>
+                  {activeFilterCount}
+                </Text>
               </View>
             )}
           </View>
@@ -1203,7 +1230,6 @@ export default function ChannelAnalyzerScreen() {
           <ChannelDashboard
             analysis={analysis}
             summaryStats={summaryStats}
-            maxBucket={maxBucket}
             showMetricGuide={showMetricGuide}
             onToggleMetricGuide={handleToggleMetricGuide}
             candidates={candidates}
@@ -1230,7 +1256,6 @@ export default function ChannelAnalyzerScreen() {
       keyReady,
       lengthFilter,
       loading,
-      maxBucket,
       palette.accent,
       palette.black,
       palette.danger,
@@ -1410,13 +1435,14 @@ const getStyles = createThemedStyles((p) => ({
   filterBadge: {
     position: 'absolute',
     top: -5,
-    right: -5,
-    minWidth: 18,
-    height: 18,
-    borderRadius: 9,
+    end: -5,
+    minWidth: 20,
+    minHeight: 20,
+    borderRadius: 10,
     borderWidth: 1.5,
     borderColor: p.bg,
-    paddingHorizontal: 4,
+    paddingHorizontal: 4.5,
+    paddingVertical: 1.5,
     backgroundColor: p.accent,
     alignItems: 'center',
     justifyContent: 'center',
@@ -1424,8 +1450,7 @@ const getStyles = createThemedStyles((p) => ({
   },
   filterBadgeText: {
     color: p.black,
-    fontSize: 10,
-    lineHeight: 12,
+    fontSize: 10.5,
     fontWeight: '800',
     textAlign: 'center',
     includeFontPadding: false,
@@ -1781,37 +1806,6 @@ const getStyles = createThemedStyles((p) => ({
     color: p.secondary,
     fontSize: 12.5,
     lineHeight: 18,
-  },
-  bucketRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  bucketLabel: {
-    width: 82,
-    color: p.secondary,
-    fontSize: 11.5,
-    fontVariant: ['tabular-nums'],
-  },
-  bucketTrack: {
-    flex: 1,
-    height: 8,
-    borderRadius: 999,
-    backgroundColor: p.raised,
-    overflow: 'hidden',
-  },
-  bucketFill: {
-    height: '100%',
-    borderRadius: 999,
-    backgroundColor: p.accent,
-  },
-  bucketCount: {
-    width: 28,
-    textAlign: 'right',
-    color: p.text,
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
   },
   candidatesHeader: {
     flexDirection: 'row',

@@ -10,7 +10,6 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { markUiBusy } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
 import { useScoutPalette } from '@/lib/scout/use-theme';
 
 interface TabRoute {
@@ -183,7 +182,7 @@ export function LiquidGlassTabBar({
                   : typeof options.title === 'string'
                     ? options.title
                     : route.name;
-              const color = isFocused ? ink.accent : palette.inactiveTabColor;
+              const color = isFocused ? palette.accent : palette.inactiveTabColor;
 
               const onPress = () => {
                 const event = emitter
@@ -293,8 +292,6 @@ const styles = StyleSheet.create({
     borderRadius: 26,
     overflow: 'hidden',
     borderWidth: 1,
-    borderColor: 'rgba(150, 214, 255, 0.18)',
-    borderTopColor: 'rgba(214, 236, 255, 0.28)',
   },
   row: {
     flexDirection: 'row',
@@ -309,9 +306,7 @@ const styles = StyleSheet.create({
     top: 5,
     bottom: 5,
     borderRadius: 21,
-    backgroundColor: 'rgba(114, 230, 255, 0.14)',
     borderWidth: 1,
-    borderColor: 'rgba(114, 230, 255, 0.28)',
   },
   tab: {
     flex: 1,

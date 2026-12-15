@@ -2,8 +2,7 @@ import { PressableFeedback } from 'heroui-native';
 import { RotateCcw } from 'lucide-react-native';
 import { Text, View } from 'react-native';
 import { Choices } from '@/components/scout/DeskUI';
-import { ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { type Options } from '@/lib/scout/youtube';
 
 export const ORDER_CHOICES: { label: string; value: Options['order'] }[] = [
@@ -66,6 +65,7 @@ export function SearchFiltersPanel({
   onSelectFilter: <K extends keyof Options>(key: K, value: Options[K]) => void;
   onReset: () => void;
 }) {
+  const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   return (
     <View style={styles.filterPanel}>
@@ -173,7 +173,7 @@ export function SearchFiltersPanel({
             onPress={onReset}
             style={styles.resetBtn}
           >
-            <RotateCcw size={12} color={ink.accent} strokeWidth={2} />
+            <RotateCcw size={12} color={palette.accent} strokeWidth={2} />
             <Text style={styles.resetBtnText}>Reset</Text>
           </PressableFeedback>
         )}

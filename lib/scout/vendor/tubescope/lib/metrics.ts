@@ -15,7 +15,8 @@ export function computeVideoRows(videos: RawVideo[], now: Date = new Date()): Vi
     .map((video) => video.viewCount);
   const sampleMedian = median(measurableViews);
   return videos.map((video) => {
-    const ageMs = now.getTime() - new Date(video.publishedAt).getTime();
+    const publishedMs = new Date(video.publishedAt).getTime();
+    const ageMs = Number.isFinite(publishedMs) ? now.getTime() - publishedMs : 0;
     const ageDays = Math.max(ageMs / 86_400_000, 1 / 24);
     const hasViews = video.viewsAvailable !== false;
     const hasEngagement =
@@ -59,6 +60,7 @@ export function computeChannelSummary(rows: VideoRow[]): ChannelSummary {
   const hourViews = Array.from({ length: 24 }, () => 0);
   for (const row of measuredRows) {
     const date = new Date(row.publishedAt);
+    if (!Number.isFinite(date.getTime())) continue;
     dayViews[date.getUTCDay()] += row.viewCount;
     hourViews[date.getUTCHours()] += row.viewCount;
   }

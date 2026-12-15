@@ -7,7 +7,7 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
 import { LiquidGlassTabBar } from '@/components/scout/LiquidGlassTabBar';
 import { isTabSwipeSuppressed, markUiBusy, setActiveDesk } from '@/lib/scout/scheduler';
-import { ink } from '@/lib/scout/theme';
+import { useScoutPalette } from '@/lib/scout/use-theme';
 
 const views = [
   { name: 'index', href: '/', title: 'Space', label: 'Space News' },
@@ -46,6 +46,7 @@ function createTabSwipeGesture(onDelta: (delta: number) => void) {
 export default function TabLayout() {
   const router = useRouter();
   const segments: readonly string[] = useSegments();
+  const palette = useScoutPalette();
 
   const tabSegment = segments[1] ?? 'index';
   const foundIndex = views.findIndex((view) => view.name === tabSegment);
@@ -76,7 +77,7 @@ export default function TabLayout() {
   const swipeGesture = useMemo(() => createTabSwipeGesture(switchTabByDelta), [switchTabByDelta]);
 
   return (
-    <View style={styles.root}>
+    <View style={[styles.root, { backgroundColor: palette.bg }]}>
       <StatusBar style="light" />
       <CosmicBackdrop />
       <GestureDetector gesture={swipeGesture}>
@@ -111,7 +112,6 @@ export default function TabLayout() {
 const styles = StyleSheet.create({
   root: {
     flex: 1,
-    backgroundColor: ink.bg,
   },
   tabsHost: {
     flex: 1,

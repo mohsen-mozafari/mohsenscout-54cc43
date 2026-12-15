@@ -63,8 +63,8 @@ export function uploadsPerMonth(rows: VideoRow[]): number | null {
 }
 
 export interface DurationSplit {
-  shorts: { count: number; medianViews: number };
-  long: { count: number; medianViews: number };
+  shorts: { count: number; medianViews: number; measurableCount: number };
+  long: { count: number; medianViews: number; measurableCount: number };
 }
 
 export function durationSplit(rows: VideoRow[], thresholdSeconds = 180): DurationSplit {
@@ -78,8 +78,13 @@ export function durationSplit(rows: VideoRow[], thresholdSeconds = 180): Duratio
     shorts: {
       count: shorts.length,
       medianViews: median(measurableShorts.map((row) => row.viewCount)),
+      measurableCount: measurableShorts.length,
     },
-    long: { count: long.length, medianViews: median(measurableLong.map((row) => row.viewCount)) },
+    long: {
+      count: long.length,
+      medianViews: median(measurableLong.map((row) => row.viewCount)),
+      measurableCount: measurableLong.length,
+    },
   };
 }
 

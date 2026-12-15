@@ -10,10 +10,11 @@ import {
 } from 'lucide-react-native';
 import { useState } from 'react';
 import { I18nManager, Text, View } from 'react-native';
+import Svg, { Rect } from 'react-native-svg';
 import { displayFaText, hasPersianScript } from '@/components/scout/DeskUI';
 import type { OpportunityAnalysis } from '@/lib/scout/opportunity';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import type { TitleFormat } from '@/lib/scout/vendor/openoutlier-scoring';
 
 function compactCount(value: number): string {
@@ -56,6 +57,7 @@ export function RadarInsightsPanel({
   onOpenChannelAnalyzer,
   scanning = false,
 }: Props) {
+  const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   const [expanded, setExpanded] = useState(false);
   const ChannelChevron = I18nManager.isRTL ? ChevronLeft : ChevronRight;
@@ -110,7 +112,7 @@ export function RadarInsightsPanel({
         style={styles.toggleRow}
       >
         <View style={styles.toggleLeft}>
-          <Sparkles size={13} color={ink.accent} strokeWidth={1.9} />
+          <Sparkles size={13} color={palette.accent} strokeWidth={1.9} />
           <Text style={styles.toggleTitle}>Signals, hooks & channels</Text>
           <Text numberOfLines={1} style={styles.toggleMeta}>
             {analysis.scoredVideos}/{analysis.analyzedVideos} vs sample
@@ -120,14 +122,71 @@ export function RadarInsightsPanel({
           </Text>
         </View>
         {expanded ? (
-          <ChevronUp size={15} color={ink.quiet} strokeWidth={2} />
+          <ChevronUp size={15} color={palette.quiet} strokeWidth={2} />
         ) : (
-          <ChevronDown size={15} color={ink.quiet} strokeWidth={2} />
+          <ChevronDown size={15} color={palette.quiet} strokeWidth={2} />
         )}
       </PressableFeedback>
 
       {expanded && (
         <View style={styles.details}>
+          {/* Compact SVG band proportion bar */}
+          {(() => {
+            const { fire, hot, warm, unscored } = analysis.bandCounts;
+            const totalBands = fire + hot + warm + unscored;
+            if (totalBands <= 0) return null;
+            const fireW = (fire / totalBands) * 100;
+            const hotW = (hot / totalBands) * 100;
+            const warmW = (warm / totalBands) * 100;
+            const unscoredW = Math.max(0, 100 - fireW - hotW - warmW);
+            return (
+              <View style={styles.section}>
+                <View style={styles.bandHeadRow}>
+                  <Text style={styles.sectionLabel}>Score bands</Text>
+                  <Text style={styles.bandLegendText}>
+                    <Text style={{ color: palette.live }}>●</Text> {fire} ·{' '}
+                    <Text style={{ color: palette.amber }}>●</Text> {hot} ·{' '}
+                    <Text style={{ color: palette.accent }}>●</Text> {warm}
+                    {unscored > 0 ? (
+                      <>
+                        {' · '}
+                        <Text style={{ color: palette.quiet }}>●</Text> {unscored}
+                      </>
+                    ) : null}
+                  </Text>
+                </View>
+                <View style={styles.bandTrack}>
+                  <Svg
+                    width="100%"
+                    height={7}
+                    viewBox="0 0 100 7"
+                    preserveAspectRatio="none"
+                    accessible={false}
+                  >
+                    {fireW > 0 && (
+                      <Rect x={0} y={0} width={fireW} height={7} fill={palette.live} />
+                    )}
+                    {hotW > 0 && (
+                      <Rect x={fireW} y={0} width={hotW} height={7} fill={palette.amber} />
+                    )}
+                    {warmW > 0 && (
+                      <Rect x={fireW + hotW} y={0} width={warmW} height={7} fill={palette.accent} />
+                    )}
+                    {unscoredW > 0 && (
+                      <Rect
+                        x={fireW + hotW + warmW}
+                        y={0}
+                        width={unscoredW}
+                        height={7}
+                        fill={palette.lineStrong}
+                      />
+                    )}
+                  </Svg>
+                </View>
+              </View>
+            );
+          })()}
+
           {/* Title format filter pills */}
           {formatEntries.length > 0 && (
             <View style={styles.section}>
@@ -223,7 +282,7 @@ export function RadarInsightsPanel({
             <View style={styles.section}>
               <View style={styles.sectionHead}>
                 <View style={styles.sectionHeadLeft}>
-                  <Users size={12} color={ink.accent} strokeWidth={2} />
+                  <Users size={12} color={palette.accent} strokeWidth={2} />
                   <Text style={styles.sectionLabel}>Active creators in sample</Text>
                 </View>
                 <PressableFeedback
@@ -252,7 +311,7 @@ export function RadarInsightsPanel({
                           : ''}
                       </Text>
                       {ch.channelId && (
-                        <ChannelChevron size={13} color={ink.accent} strokeWidth={2} />
+                        <ChannelChevron size={13} color={palette.accent} strokeWidth={2} />
                       )}
                     </>
                   );
@@ -284,7 +343,7 @@ export function RadarInsightsPanel({
           {analysis.similarPairs.length > 0 && (
             <View style={styles.section}>
               <View style={styles.sectionHeadLeft}>
-                <TrendingUp size={12} color={ink.amber} strokeWidth={2} />
+                <TrendingUp size={12} color={palette.amber} strokeWidth={2} />
                 <Text style={styles.sectionLabel}>Repeated angles</Text>
               </View>
               <View style={styles.pairList}>
@@ -318,7 +377,7 @@ export function RadarInsightsPanel({
 }
 
 const getStyles = createThemedStyles((p) => {
-  const softInset = p.bg === '#000000' ? p.surfaceSoft : 'rgba(186, 222, 255, 0.035)';
+  const softInset = p.isObsidian ? p.surfaceSoft : 'rgba(186, 222, 255, 0.035)';
   return {
     card: {
       borderRadius: 18,
@@ -515,13 +574,31 @@ const getStyles = createThemedStyles((p) => {
     pairList: {
       gap: 6,
     },
+    bandHeadRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    bandLegendText: {
+      color: p.quiet,
+      fontSize: 11,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    bandTrack: {
+      height: 7,
+      borderRadius: 999,
+      overflow: 'hidden',
+      backgroundColor: p.surfaceSoft,
+    },
     pairRow: {
       paddingVertical: 6,
       paddingHorizontal: 9,
       borderRadius: 10,
       borderWidth: 1,
-      borderColor: 'rgba(255, 203, 87, 0.18)',
-      backgroundColor: 'rgba(255, 203, 87, 0.05)',
+      borderColor: p.amberBorder,
+      backgroundColor: p.amberSoft,
       gap: 2,
     },
     pairText: {

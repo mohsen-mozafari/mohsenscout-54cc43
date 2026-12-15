@@ -21,8 +21,8 @@ import Animated, { FadeIn } from 'react-native-reanimated';
 import { PressableFeedback } from 'heroui-native';
 import { useRouter } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { useSaved } from '@/lib/scout/news-store';
 import { formatStoryBrief, matchingKeywords, useResearch } from '@/lib/scout/research-store';
 import {
@@ -33,7 +33,7 @@ import {
 } from '@/lib/scout/translation';
 import { AnnotationEditor } from './AnnotationEditor';
 import { ArticleReaderModal } from './ArticleReaderModal';
-import { Action, ErrorBanner, openLink, prettyDate, ui } from './DeskUI';
+import { Action, ErrorBanner, openLink, prettyDate, ui, useDeskUi } from './DeskUI';
 import { NewsStoryImage } from './NewsStoryImage';
 import { ProjectPickerModal } from './ProjectPickerModal';
 
@@ -76,6 +76,8 @@ function NewsCardInner({
   relatedStories?: Story[];
 }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const router = useRouter();
   const [expanded, setExpanded] = useState(false);
@@ -227,7 +229,7 @@ function NewsCardInner({
         title="Project"
         tone="nebula"
         onPress={() => setProjectOpen(true)}
-        icon={<FolderPlus size={13} color={ink.nebula} strokeWidth={1.85} />}
+        icon={<FolderPlus size={13} color={palette.nebula} strokeWidth={1.85} />}
       />
       <Action
         title={copiedBrief ? 'Copied' : 'Brief'}
@@ -235,9 +237,9 @@ function NewsCardInner({
         onPress={() => void copyBrief()}
         icon={
           copiedBrief ? (
-            <Check size={13} color={ink.live} strokeWidth={2} />
+            <Check size={13} color={palette.live} strokeWidth={2} />
           ) : (
-            <Copy size={13} color={ink.secondary} strokeWidth={1.85} />
+            <Copy size={13} color={palette.secondary} strokeWidth={1.85} />
           )
         }
       />
@@ -245,7 +247,7 @@ function NewsCardInner({
         title="Source"
         tone="blue"
         onPress={() => openSource(story.url)}
-        icon={<ArrowUpRight size={13} color={ink.blue} strokeWidth={1.85} />}
+        icon={<ArrowUpRight size={13} color={palette.blue} strokeWidth={1.85} />}
       />
     </Animated.View>
   );
@@ -265,9 +267,9 @@ function NewsCardInner({
                 <Text numberOfLines={1} style={styles.publisher}>
                   {story.source}
                 </Text>
-                {story.official && <ShieldCheck size={11} color={ink.accent} strokeWidth={2} />}
-                <Text style={ui.small}>· {prettyDate(story.date)}</Text>
-                {hasNote && <StickyNote size={11} color={ink.amber} strokeWidth={2} />}
+                {story.official && <ShieldCheck size={11} color={palette.accent} strokeWidth={2} />}
+                <Text style={[ui.small, deskUi.small]}>· {prettyDate(story.date)}</Text>
+                {hasNote && <StickyNote size={11} color={palette.amber} strokeWidth={2} />}
               </View>
               <TextWithLanguage
                 accessibilityRole="header"
@@ -318,7 +320,7 @@ function NewsCardInner({
               tone={showFa ? 'nebula' : 'default'}
               onPress={() => void translate()}
               busy={busy}
-              icon={<Languages size={12.5} color={ink.nebula} strokeWidth={1.85} />}
+              icon={<Languages size={12.5} color={palette.nebula} strokeWidth={1.85} />}
             />
             <Action
               title={saved ? 'Saved' : 'Save'}
@@ -327,9 +329,9 @@ function NewsCardInner({
               busy={saving}
               icon={
                 saved ? (
-                  <BookmarkCheck size={12.5} color={ink.live} strokeWidth={2} />
+                  <BookmarkCheck size={12.5} color={palette.live} strokeWidth={2} />
                 ) : (
-                  <Bookmark size={12.5} color={ink.live} strokeWidth={1.85} />
+                  <Bookmark size={12.5} color={palette.live} strokeWidth={1.85} />
                 )
               }
             />
@@ -345,7 +347,7 @@ function NewsCardInner({
             >
               <MoreHorizontal
                 size={15}
-                color={moreOpen ? ink.accent : ink.secondary}
+                color={moreOpen ? palette.accent : palette.secondary}
                 strokeWidth={2}
               />
             </PressableFeedback>
@@ -390,7 +392,7 @@ function NewsCardInner({
             />
             {trendingSources >= 2 && (
               <View pointerEvents="none" style={styles.trendingOverlay}>
-                <Flame size={10.5} color={ink.amber} strokeWidth={2.2} />
+                <Flame size={10.5} color={palette.amber} strokeWidth={2.2} />
                 <Text numberOfLines={1} style={styles.trendingOverlayText}>
                   {trendingSources} sources
                 </Text>
@@ -436,11 +438,11 @@ function NewsCardInner({
             >
               {story.source}
             </Text>
-            {story.official && <ShieldCheck size={12} color={ink.accent} strokeWidth={2} />}
-            <Text style={ui.small}>· {prettyDate(story.date)}</Text>
+            {story.official && <ShieldCheck size={12} color={palette.accent} strokeWidth={2} />}
+            <Text style={[ui.small, deskUi.small]}>· {prettyDate(story.date)}</Text>
             {hasNote && (
               <View style={styles.noteChip}>
-                <StickyNote size={10.5} color={ink.amber} strokeWidth={2} />
+                <StickyNote size={10.5} color={palette.amber} strokeWidth={2} />
                 <Text style={styles.noteChipText}>Note</Text>
               </View>
             )}
@@ -451,7 +453,7 @@ function NewsCardInner({
 
           {matchedWords.length > 0 && (
             <View style={styles.watchlistRow}>
-              <Sparkles size={11} color={ink.amber} strokeWidth={2} />
+              <Sparkles size={11} color={palette.amber} strokeWidth={2} />
               {matchedWords.slice(0, 4).map((word) => (
                 <View key={word} style={styles.watchBadge}>
                   <Text numberOfLines={1} style={styles.watchBadgeText}>
@@ -509,9 +511,15 @@ function NewsCardInner({
                   )}
                 </>
               ) : (
-                !story.body && <Text style={ui.small}>The publisher supplied a summary only.</Text>
+                !story.body && (
+                  <Text style={[ui.small, deskUi.small]}>
+                    The publisher supplied a summary only.
+                  </Text>
+                )
               )}
-              {!!story.credit && <Text style={ui.small}>Image: {story.credit}</Text>}
+              {!!story.credit && (
+                <Text style={[ui.small, deskUi.small]}>Image: {story.credit}</Text>
+              )}
             </Animated.View>
           )}
 
@@ -522,7 +530,7 @@ function NewsCardInner({
               tone={showFa ? 'nebula' : 'default'}
               onPress={() => void translate()}
               busy={busy}
-              icon={<Languages size={13} color={ink.nebula} strokeWidth={1.85} />}
+              icon={<Languages size={13} color={palette.nebula} strokeWidth={1.85} />}
             />
             <Action
               title={library ? 'Remove' : saved ? 'Saved' : 'Save'}
@@ -533,11 +541,11 @@ function NewsCardInner({
                 saved ? (
                   <BookmarkCheck
                     size={13}
-                    color={library ? ink.danger : ink.live}
+                    color={library ? palette.danger : palette.live}
                     strokeWidth={2}
                   />
                 ) : (
-                  <Bookmark size={13} color={ink.live} strokeWidth={1.85} />
+                  <Bookmark size={13} color={palette.live} strokeWidth={1.85} />
                 )
               }
             />
@@ -547,9 +555,9 @@ function NewsCardInner({
               onPress={toggleExpand}
               icon={
                 expanded ? (
-                  <ChevronUp size={13} color={ink.blue} strokeWidth={1.9} />
+                  <ChevronUp size={13} color={palette.blue} strokeWidth={1.9} />
                 ) : (
-                  <ChevronDown size={13} color={ink.blue} strokeWidth={1.9} />
+                  <ChevronDown size={13} color={palette.blue} strokeWidth={1.9} />
                 )
               }
             />
@@ -565,7 +573,7 @@ function NewsCardInner({
             >
               <MoreHorizontal
                 size={15}
-                color={moreOpen ? ink.accent : ink.secondary}
+                color={moreOpen ? palette.accent : palette.secondary}
                 strokeWidth={2}
               />
             </PressableFeedback>
@@ -588,9 +596,9 @@ function NewsCardInner({
                   {relatedStories.length === 1 ? 'other source' : 'other sources'}
                 </Text>
                 {clusterOpen ? (
-                  <ChevronUp size={13} color={ink.accent} strokeWidth={2} />
+                  <ChevronUp size={13} color={palette.accent} strokeWidth={2} />
                 ) : (
-                  <ChevronDown size={13} color={ink.accent} strokeWidth={2} />
+                  <ChevronDown size={13} color={palette.accent} strokeWidth={2} />
                 )}
               </PressableFeedback>
               {clusterOpen && (
@@ -608,7 +616,7 @@ function NewsCardInner({
                           {rel.title}
                         </Text>
                       </View>
-                      <ArrowUpRight size={13} color={ink.accent} strokeWidth={1.9} />
+                      <ArrowUpRight size={13} color={palette.accent} strokeWidth={1.9} />
                     </PressableFeedback>
                   ))}
                 </Animated.View>
@@ -686,14 +694,14 @@ const getStyles = createThemedStyles((palette) =>
     gap: 5,
   },
   compactTitle: {
-    color: ink.text,
+    color: palette.text,
     fontSize: 14.5,
     lineHeight: 20,
     fontWeight: '700',
     letterSpacing: -0.2,
   },
   compactFaTitle: {
-    color: ink.faTitle,
+    color: palette.faTitle,
     fontSize: 13.5,
     lineHeight: 21,
     fontFamily: faFont.bold,
@@ -719,7 +727,7 @@ const getStyles = createThemedStyles((palette) =>
   trendingOverlayText: {
     fontSize: 10.5,
     fontWeight: '700',
-    color: ink.amber,
+    color: palette.amber,
     fontVariant: ['tabular-nums'],
   },
   body: {
@@ -730,7 +738,7 @@ const getStyles = createThemedStyles((palette) =>
     gap: 4,
   },
   title: {
-    color: ink.text,
+    color: palette.text,
     fontSize: 16,
     lineHeight: 22,
     fontWeight: '700',
@@ -744,7 +752,7 @@ const getStyles = createThemedStyles((palette) =>
     fontSize: 15,
     lineHeight: 24,
     fontFamily: faFont.bold,
-    color: ink.faTitle,
+    color: palette.faTitle,
   },
   noteChip: {
     flexDirection: 'row',
@@ -753,12 +761,12 @@ const getStyles = createThemedStyles((palette) =>
     paddingHorizontal: 6,
     paddingVertical: 1.5,
     borderRadius: 999,
-    backgroundColor: ink.amberSoft,
+    backgroundColor: palette.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: palette.amberBorder,
   },
   noteChipText: {
-    color: ink.amber,
+    color: palette.amber,
     fontSize: 10,
     fontWeight: '700',
   },
@@ -769,13 +777,13 @@ const getStyles = createThemedStyles((palette) =>
     gap: 5,
   },
   publisher: {
-    color: ink.accent,
+    color: palette.accent,
     fontSize: 12,
     fontWeight: '700',
     flexShrink: 1,
   },
   trendingInline: {
-    color: ink.amber,
+    color: palette.amber,
     fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -787,20 +795,20 @@ const getStyles = createThemedStyles((palette) =>
     gap: 5,
   },
   watchBadge: {
-    backgroundColor: ink.amberSoft,
+    backgroundColor: palette.amberSoft,
     borderWidth: 1,
-    borderColor: ink.amberBorder,
+    borderColor: palette.amberBorder,
     borderRadius: 999,
     paddingHorizontal: 7,
     paddingVertical: 1.5,
   },
   watchBadgeText: {
-    color: ink.amber,
+    color: palette.amber,
     fontSize: 10.5,
     fontWeight: '700',
   },
   summary: {
-    color: ink.secondary,
+    color: palette.secondary,
     fontSize: 13.5,
     lineHeight: 19.5,
   },
@@ -814,7 +822,7 @@ const getStyles = createThemedStyles((palette) =>
     gap: 5,
   },
   bilingualSummary: {
-    color: ink.faText,
+    color: palette.faText,
     fontFamily: faFont.regular,
     fontSize: 13.5,
     lineHeight: 23,
@@ -824,7 +832,7 @@ const getStyles = createThemedStyles((palette) =>
     paddingTop: 2,
   },
   excerptLabel: {
-    color: ink.accent,
+    color: palette.accent,
     fontSize: 11.5,
     fontWeight: '700',
   },
@@ -854,7 +862,7 @@ const getStyles = createThemedStyles((palette) =>
     borderColor: palette.lineStrong,
     alignItems: 'center',
     justifyContent: 'center',
-    marginLeft: 'auto',
+    marginStart: 'auto',
   },
   moreButtonActive: {
     borderColor: palette.accentBorder,

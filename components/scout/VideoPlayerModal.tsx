@@ -54,7 +54,7 @@ import {
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
-import { Action, ErrorBanner, openYouTubeUrl, ui } from '@/components/scout/DeskUI';
+import { Action, ErrorBanner, openYouTubeUrl, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
@@ -72,8 +72,8 @@ import {
   parseTimestampInput,
   useResearch,
 } from '@/lib/scout/research-store';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import {
   cachedVideoTranslation,
   translateVideo,
@@ -293,7 +293,9 @@ function VideoPlayerSheet({
   fullscreenRef: React.MutableRefObject<boolean>;
   exitFullscreenRef: React.MutableRefObject<(() => void) | null>;
 }) {
-  const styles = getStyles(useThemeMode());
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
+  const styles = getStyles(palette.mode);
   const { width: winWidth, height: winHeight } = useWindowDimensions();
   const insets = useSafeAreaInsets();
 
@@ -651,7 +653,7 @@ function VideoPlayerSheet({
       setStageMounted(false);
     }
     setPlayerKey((k) => k + 1);
-  }, []);
+  }, [setSignInPrompt]);
 
   const mountedRef = useRef(true);
   const activeTranslateVideoIdRef = useRef(video.id);
@@ -871,7 +873,7 @@ function VideoPlayerSheet({
   const handleSignInRequired = useCallback(() => {
     setLoading(false);
     setSignInPrompt(true);
-  }, []);
+  }, [setSignInPrompt]);
   const handleTimeUpdate = useCallback(
     (sec: number) => {
       currentTimeRef.current = sec;
@@ -951,7 +953,7 @@ function VideoPlayerSheet({
             {video.channel}
           </Text>
           <View style={styles.timeBadge}>
-            <Clock size={11} color={ink.accent} strokeWidth={2} />
+            <Clock size={11} color={palette.accent} strokeWidth={2} />
             <Text style={styles.timeBadgeText}>
               {formatTimestamp(currentTime)}
               {durationSec > 0 ? ` / ${formatTimestamp(durationSec)}` : ''}
@@ -969,7 +971,7 @@ function VideoPlayerSheet({
           >
             <MoreHorizontal
               size={16}
-              color={showMoreMenu ? ink.accent : ink.secondary}
+              color={showMoreMenu ? palette.accent : palette.secondary}
               strokeWidth={1.9}
             />
           </PressableFeedback>
@@ -980,7 +982,7 @@ function VideoPlayerSheet({
             onPress={onClose}
             style={styles.closeBtn}
           >
-            <X size={17} color={ink.text} strokeWidth={2} />
+            <X size={17} color={palette.text} strokeWidth={2} />
           </PressableFeedback>
         </View>
       </View>
@@ -1020,7 +1022,7 @@ function VideoPlayerSheet({
 
         {(loading || !stageMounted) && (
           <View pointerEvents="none" style={styles.loadingOverlay}>
-            <Spinner size="md" color={ink.accent} />
+            <Spinner size="md" color={palette.accent} />
           </View>
         )}
 
@@ -1031,7 +1033,7 @@ function VideoPlayerSheet({
             pointerEvents="none"
             style={styles.captionsToast}
           >
-            <CaptionsOff size={13} color={ink.text} strokeWidth={2} />
+            <CaptionsOff size={13} color={palette.text} strokeWidth={2} />
             <Text style={styles.captionsToastText}>No captions available</Text>
           </Animated.View>
         )}
@@ -1062,9 +1064,9 @@ function VideoPlayerSheet({
                   style={[styles.fsPillBtn, captionsOn && styles.fsPillBtnActive]}
                 >
                   {captionsOn ? (
-                    <Captions size={14} color={ink.accent} strokeWidth={2} />
+                    <Captions size={14} color={palette.accent} strokeWidth={2} />
                   ) : (
-                    <CaptionsOff size={14} color={ink.text} strokeWidth={2} />
+                    <CaptionsOff size={14} color={palette.text} strokeWidth={2} />
                   )}
                 </PressableFeedback>
                 <PressableFeedback
@@ -1076,7 +1078,7 @@ function VideoPlayerSheet({
                   }}
                   style={[styles.fsPillBtn, speed !== 1 && styles.fsPillBtnActive]}
                 >
-                  <Text style={[styles.fsPillText, speed !== 1 && { color: ink.accent }]}>
+                  <Text style={[styles.fsPillText, speed !== 1 && { color: palette.accent }]}>
                     {speed}x
                   </Text>
                 </PressableFeedback>
@@ -1095,7 +1097,7 @@ function VideoPlayerSheet({
                   <Text
                     style={[
                       styles.fsPillText,
-                      (showQualityPicker || selectedQuality !== 'auto') && { color: ink.accent },
+                      (showQualityPicker || selectedQuality !== 'auto') && { color: palette.accent },
                     ]}
                   >
                     {qualityShortLabel}
@@ -1109,7 +1111,7 @@ function VideoPlayerSheet({
               onPress={handleToggleFit}
               style={styles.fsPillBtn}
             >
-              <Expand size={14} color={ink.text} strokeWidth={2} />
+              <Expand size={14} color={palette.text} strokeWidth={2} />
               <Text style={styles.fsPillText}>{fitMode === 'contain' ? 'Fill' : 'Fit'}</Text>
             </PressableFeedback>
             <PressableFeedback
@@ -1118,7 +1120,7 @@ function VideoPlayerSheet({
               onPress={exitFullscreen}
               style={styles.fsPillBtn}
             >
-              <Minimize2 size={14} color={ink.text} strokeWidth={2} />
+              <Minimize2 size={14} color={palette.text} strokeWidth={2} />
               <Text style={styles.fsPillText}>Exit</Text>
             </PressableFeedback>
           </Animated.View>
@@ -1148,7 +1150,7 @@ function VideoPlayerSheet({
                   style={[styles.qualityChip, active && styles.qualityChipActive]}
                 >
                   <Text
-                    style={[styles.qualityChipText, active && { color: ink.accent }]}
+                    style={[styles.qualityChipText, active && { color: palette.accent }]}
                     numberOfLines={1}
                   >
                     {formatQualityLabel(q)}
@@ -1174,7 +1176,7 @@ function VideoPlayerSheet({
                     onPress={() => sendCommand({ type: 'seekBy', seconds: -10 })}
                     style={styles.ctrlBtn}
                   >
-                    <RotateCcw size={14} color={ink.text} strokeWidth={1.9} />
+                    <RotateCcw size={14} color={palette.text} strokeWidth={1.9} />
                     <Text style={styles.ctrlLabel}>10</Text>
                   </PressableFeedback>
                   <PressableFeedback
@@ -1188,9 +1190,9 @@ function VideoPlayerSheet({
                     style={[styles.ctrlBtn, styles.ctrlBtnPrimary]}
                   >
                     {isPlaying ? (
-                      <Pause size={15} color={ink.black} fill={ink.black} strokeWidth={2} />
+                      <Pause size={15} color={palette.black} fill={palette.black} strokeWidth={2} />
                     ) : (
-                      <Play size={15} color={ink.black} fill={ink.black} strokeWidth={2} />
+                      <Play size={15} color={palette.black} fill={palette.black} strokeWidth={2} />
                     )}
                   </PressableFeedback>
                   <PressableFeedback
@@ -1200,7 +1202,7 @@ function VideoPlayerSheet({
                     onPress={() => sendCommand({ type: 'seekBy', seconds: 10 })}
                     style={styles.ctrlBtn}
                   >
-                    <RotateCw size={14} color={ink.text} strokeWidth={1.9} />
+                    <RotateCw size={14} color={palette.text} strokeWidth={1.9} />
                     <Text style={styles.ctrlLabel}>10</Text>
                   </PressableFeedback>
                 </>
@@ -1220,9 +1222,9 @@ function VideoPlayerSheet({
                     style={[styles.ctrlBtn, captionsOn && styles.ctrlBtnActive]}
                   >
                     {captionsOn ? (
-                      <Captions size={15} color={ink.accent} strokeWidth={1.9} />
+                      <Captions size={15} color={palette.accent} strokeWidth={1.9} />
                     ) : (
-                      <CaptionsOff size={15} color={ink.secondary} strokeWidth={1.9} />
+                      <CaptionsOff size={15} color={palette.secondary} strokeWidth={1.9} />
                     )}
                   </PressableFeedback>
                   <PressableFeedback
@@ -1235,7 +1237,7 @@ function VideoPlayerSheet({
                     <Text
                       style={[
                         styles.ctrlLabel,
-                        speed !== 1 ? { color: ink.accent } : { color: ink.secondary },
+                        speed !== 1 ? { color: palette.accent } : { color: palette.secondary },
                       ]}
                     >
                       {speed}x
@@ -1258,8 +1260,8 @@ function VideoPlayerSheet({
                       style={[
                         styles.ctrlLabel,
                         showQualityPicker || selectedQuality !== 'auto'
-                          ? { color: ink.accent }
-                          : { color: ink.secondary },
+                          ? { color: palette.accent }
+                          : { color: palette.secondary },
                       ]}
                       numberOfLines={1}
                     >
@@ -1279,7 +1281,7 @@ function VideoPlayerSheet({
                 }}
                 style={styles.ctrlBtn}
               >
-                <Maximize2 size={14} color={ink.text} strokeWidth={1.9} />
+                <Maximize2 size={14} color={palette.text} strokeWidth={1.9} />
               </PressableFeedback>
             </View>
           </View>
@@ -1300,7 +1302,7 @@ function VideoPlayerSheet({
                       style={[styles.qualityChip, active && styles.qualityChipActive]}
                     >
                       <Text
-                        style={[styles.qualityChipText, active && { color: ink.accent }]}
+                        style={[styles.qualityChipText, active && { color: palette.accent }]}
                         numberOfLines={1}
                       >
                         {formatQualityLabel(q)}
@@ -1322,7 +1324,7 @@ function VideoPlayerSheet({
                       setShowMoreMenu(false);
                       sendCommand({ type: 'openSettings' });
                     }}
-                    icon={<Settings2 size={13} color={ink.secondary} strokeWidth={1.85} />}
+                    icon={<Settings2 size={13} color={palette.secondary} strokeWidth={1.85} />}
                   />
                   <Action
                     title="Sign in"
@@ -1331,7 +1333,7 @@ function VideoPlayerSheet({
                       authSucceededRef.current = false;
                       setAuthVisible(true);
                     }}
-                    icon={<LogIn size={13} color={ink.accent} strokeWidth={1.85} />}
+                    icon={<LogIn size={13} color={palette.accent} strokeWidth={1.85} />}
                   />
                 </>
               )}
@@ -1341,12 +1343,12 @@ function VideoPlayerSheet({
                   setShowMoreMenu(false);
                   reloadPlayer();
                 }}
-                icon={<RefreshCw size={13} color={ink.secondary} strokeWidth={1.85} />}
+                icon={<RefreshCw size={13} color={palette.secondary} strokeWidth={1.85} />}
               />
               <Action
                 title="YouTube"
                 onPress={handleOpenExternal}
-                icon={<ArrowUpRight size={13} color={ink.secondary} strokeWidth={1.85} />}
+                icon={<ArrowUpRight size={13} color={palette.secondary} strokeWidth={1.85} />}
               />
             </View>
           )}
@@ -1363,7 +1365,7 @@ function VideoPlayerSheet({
             >
               {signInPrompt && Platform.OS !== 'web' && (
                 <View style={styles.noticeBox}>
-                  <Text style={[ui.small, { color: ink.text, flex: 1 }]}>
+                  <Text style={[ui.small, deskUi.small, { color: palette.text, flex: 1 }]}>
                     YouTube requested sign-in for in-app playback.
                   </Text>
                   <Action
@@ -1373,14 +1375,14 @@ function VideoPlayerSheet({
                       authSucceededRef.current = false;
                       setAuthVisible(true);
                     }}
-                    icon={<LogIn size={13} color={ink.black} strokeWidth={2} />}
+                    icon={<LogIn size={13} color={palette.black} strokeWidth={2} />}
                   />
                 </View>
               )}
 
               {playerError && (
                 <View style={styles.noticeBox}>
-                  <Text style={[ui.small, { color: ink.danger, flex: 1 }]}>
+                  <Text style={[ui.small, deskUi.small, { color: palette.danger, flex: 1 }]}>
                     Player failed to load.
                   </Text>
                   <Action title="Retry" onPress={reloadPlayer} />
@@ -1397,9 +1399,9 @@ function VideoPlayerSheet({
 
                 <View style={styles.metaRow}>
                   <Text style={styles.channel}>{video.channel}</Text>
-                  {!!video.date && <Text style={ui.small}>· {video.date}</Text>}
+                  {!!video.date && <Text style={[ui.small, deskUi.small]}>· {video.date}</Text>}
                   {video.stats.map((stat) => (
-                    <Text key={stat.label} style={ui.small}>
+                    <Text key={stat.label} style={[ui.small, deskUi.small]}>
                       · {formatCount(stat.count)} {stat.label}
                     </Text>
                   ))}
@@ -1412,13 +1414,13 @@ function VideoPlayerSheet({
                     >
                       <TrendingUp
                         size={11}
-                        color={velocity.trending ? ink.amber : ink.accent}
+                        color={velocity.trending ? palette.amber : palette.accent}
                         strokeWidth={2}
                       />
                       <Text
                         style={[
                           styles.velocityText,
-                          { color: velocity.trending ? ink.amber : ink.accent },
+                          { color: velocity.trending ? palette.amber : palette.accent },
                         ]}
                       >
                         {velocity.label}
@@ -1439,7 +1441,7 @@ function VideoPlayerSheet({
                   active={bilingual}
                   busy={translating}
                   onPress={() => void handleToggleBilingual()}
-                  icon={<Languages size={14} color={ink.accent} strokeWidth={1.85} />}
+                  icon={<Languages size={14} color={palette.accent} strokeWidth={1.85} />}
                 />
                 {onToggleSave && (
                   <Action
@@ -1454,8 +1456,8 @@ function VideoPlayerSheet({
                     icon={
                       <Bookmark
                         size={14}
-                        color={saved ? ink.black : ink.accent}
-                        fill={saved ? ink.black : 'transparent'}
+                        color={saved ? palette.black : palette.accent}
+                        fill={saved ? palette.black : 'transparent'}
                         strokeWidth={1.85}
                       />
                     }
@@ -1464,13 +1466,13 @@ function VideoPlayerSheet({
                 <Action
                   title="Project"
                   onPress={() => setProjectOpen(true)}
-                  icon={<FolderPlus size={14} color={ink.nebula} strokeWidth={1.85} />}
+                  icon={<FolderPlus size={14} color={palette.nebula} strokeWidth={1.85} />}
                 />
                 {!!hdThumbUri && (
                   <Action
                     title="HD Thumb"
                     onPress={() => setThumbOpen(true)}
-                    icon={<ImageIcon size={14} color={ink.secondary} strokeWidth={1.85} />}
+                    icon={<ImageIcon size={14} color={palette.secondary} strokeWidth={1.85} />}
                   />
                 )}
                 <Action
@@ -1478,9 +1480,9 @@ function VideoPlayerSheet({
                   onPress={() => void copyText(formatVideoBrief(video, notes), 'brief')}
                   icon={
                     copied === 'brief' ? (
-                      <Check size={14} color={ink.live} strokeWidth={2.2} />
+                      <Check size={14} color={palette.live} strokeWidth={2.2} />
                     ) : (
-                      <FileText size={14} color={ink.accent} strokeWidth={1.8} />
+                      <FileText size={14} color={palette.accent} strokeWidth={1.8} />
                     )
                   }
                 />
@@ -1490,9 +1492,9 @@ function VideoPlayerSheet({
                     onPress={() => void copyText(watchUrl, 'link')}
                     icon={
                       copied === 'link' ? (
-                        <Check size={14} color={ink.live} strokeWidth={2.2} />
+                        <Check size={14} color={palette.live} strokeWidth={2.2} />
                       ) : (
-                        <Copy size={14} color={ink.secondary} strokeWidth={1.8} />
+                        <Copy size={14} color={palette.secondary} strokeWidth={1.8} />
                       )
                     }
                   />
@@ -1500,7 +1502,7 @@ function VideoPlayerSheet({
                 <Action
                   title="YouTube"
                   onPress={handleOpenExternal}
-                  icon={<ArrowUpRight size={14} color={ink.secondary} strokeWidth={1.8} />}
+                  icon={<ArrowUpRight size={14} color={palette.secondary} strokeWidth={1.8} />}
                 />
               </ScrollView>
 
@@ -1596,9 +1598,9 @@ function VideoPlayerSheet({
                           style={styles.descToggle}
                         >
                           {expandedDesc ? (
-                            <ChevronUp size={15} color={ink.accent} strokeWidth={1.85} />
+                            <ChevronUp size={15} color={palette.accent} strokeWidth={1.85} />
                           ) : (
-                            <ChevronDown size={15} color={ink.accent} strokeWidth={1.85} />
+                            <ChevronDown size={15} color={palette.accent} strokeWidth={1.85} />
                           )}
                           <Text style={styles.descToggleText}>
                             {expandedDesc ? 'Show less' : 'Show full description'}
@@ -1607,7 +1609,9 @@ function VideoPlayerSheet({
                       )}
                     </View>
                   ) : (
-                    <Text style={ui.small}>No description provided for this video.</Text>
+                    <Text style={[ui.small, deskUi.small]}>
+                      No description provided for this video.
+                    </Text>
                   )}
 
                   {(prevVideo || nextVideo) && (
@@ -1618,7 +1622,7 @@ function VideoPlayerSheet({
                           onPress={() => onSelect(prevVideo)}
                           style={[styles.queueNavBtn, { flex: 1 }]}
                         >
-                          <SkipBack size={14} color={ink.secondary} strokeWidth={1.9} />
+                          <SkipBack size={14} color={palette.secondary} strokeWidth={1.9} />
                           <Text numberOfLines={1} style={styles.queueNavText}>
                             {prevVideo.title}
                           </Text>
@@ -1634,11 +1638,11 @@ function VideoPlayerSheet({
                         >
                           <Text
                             numberOfLines={1}
-                            style={[styles.queueNavText, { color: ink.text }]}
+                            style={[styles.queueNavText, { color: palette.text }]}
                           >
                             {nextVideo.title}
                           </Text>
-                          <SkipForward size={14} color={ink.accent} strokeWidth={1.9} />
+                          <SkipForward size={14} color={palette.accent} strokeWidth={1.9} />
                         </PressableFeedback>
                       )}
                     </View>
@@ -1665,7 +1669,7 @@ function VideoPlayerSheet({
                       value={noteText}
                       onChangeText={setNoteText}
                       placeholder="Add cue note at this moment..."
-                      placeholderTextColor={ink.quiet}
+                      placeholderTextColor={palette.quiet}
                       onSubmitEditing={handleAddTimestampNote}
                       style={styles.noteInput}
                     />
@@ -1676,7 +1680,7 @@ function VideoPlayerSheet({
                       isDisabled={!noteText.trim()}
                       style={[styles.addNoteBtn, !noteText.trim() && { opacity: 0.45 }]}
                     >
-                      <Plus size={16} color={ink.black} strokeWidth={2.2} />
+                      <Plus size={16} color={palette.black} strokeWidth={2.2} />
                     </PressableFeedback>
                   </View>
 
@@ -1694,14 +1698,16 @@ function VideoPlayerSheet({
                           >
                             <Text style={styles.tsBadgeText}>{formatTimestamp(note.seconds)}</Text>
                           </PressableFeedback>
-                          <Text style={[ui.small, { flex: 1, color: ink.text }]}>{note.text}</Text>
+                          <Text style={[ui.small, deskUi.small, { flex: 1, color: palette.text }]}>
+                            {note.text}
+                          </Text>
                           <PressableFeedback
                             accessibilityRole="button"
                             accessibilityLabel="Delete timestamp note"
                             onPress={() => removeTimestampNote(video.id, note.id)}
                             hitSlop={6}
                           >
-                            <Trash2 size={14} color={ink.quiet} strokeWidth={1.8} />
+                            <Trash2 size={14} color={palette.quiet} strokeWidth={1.8} />
                           </PressableFeedback>
                         </View>
                       ))}
@@ -1739,7 +1745,7 @@ function VideoPlayerSheet({
                           />
                         ) : (
                           <View style={[styles.thumb, styles.thumbFallback]}>
-                            <Play size={16} color={ink.accent} strokeWidth={1.8} />
+                            <Play size={16} color={palette.accent} strokeWidth={1.8} />
                           </View>
                         )}
                         {!!item.duration && (
@@ -1752,7 +1758,7 @@ function VideoPlayerSheet({
                         <Text numberOfLines={2} style={styles.upNextTitle}>
                           {item.title}
                         </Text>
-                        <Text numberOfLines={1} style={ui.small}>
+                        <Text numberOfLines={1} style={[ui.small, deskUi.small]}>
                           {item.channel}
                           {item.date ? ` · ${item.date}` : ''}
                         </Text>
@@ -1915,7 +1921,7 @@ const getStyles = createThemedStyles((p) => ({
     paddingHorizontal: 12,
     paddingVertical: 6,
     borderRadius: 999,
-    backgroundColor: 'rgba(6, 9, 17, 0.88)',
+    backgroundColor: p.isObsidian ? 'rgba(10, 10, 12, 0.90)' : 'rgba(6, 9, 17, 0.88)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
     zIndex: 25,
@@ -1926,7 +1932,7 @@ const getStyles = createThemedStyles((p) => ({
     fontWeight: '600',
   },
   fsPillBtnActive: {
-    backgroundColor: 'rgba(114, 230, 255, 0.18)',
+    backgroundColor: p.accentSoft,
     borderColor: p.accentBorder,
   },
   loadingOverlay: {
@@ -1953,7 +1959,7 @@ const getStyles = createThemedStyles((p) => ({
     paddingHorizontal: 12,
     paddingVertical: 7,
     borderRadius: 999,
-    backgroundColor: 'rgba(6, 9, 17, 0.72)',
+    backgroundColor: p.isObsidian ? 'rgba(10, 10, 12, 0.82)' : 'rgba(6, 9, 17, 0.72)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.18)',
   },
@@ -1971,7 +1977,7 @@ const getStyles = createThemedStyles((p) => ({
     maxWidth: 320,
     padding: 8,
     borderRadius: 14,
-    backgroundColor: 'rgba(6, 9, 17, 0.88)',
+    backgroundColor: p.isObsidian ? 'rgba(10, 10, 12, 0.90)' : 'rgba(6, 9, 17, 0.88)',
     borderWidth: 1,
     borderColor: 'rgba(255, 255, 255, 0.16)',
     zIndex: 31,
@@ -2143,7 +2149,7 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 7,
-    paddingRight: 8,
+    paddingEnd: 8,
   },
   segmentBar: {
     flexDirection: 'row',
@@ -2339,7 +2345,7 @@ const getStyles = createThemedStyles((p) => ({
     paddingHorizontal: 5,
     paddingVertical: 2,
     borderRadius: 5,
-    backgroundColor: 'rgba(6, 9, 17, 0.85)',
+    backgroundColor: p.isObsidian ? 'rgba(10, 10, 12, 0.90)' : 'rgba(6, 9, 17, 0.85)',
     color: p.text,
     fontSize: 10,
     fontWeight: '700',

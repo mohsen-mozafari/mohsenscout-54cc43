@@ -59,6 +59,7 @@ export interface ChannelAnalysis {
   uploadsPerMonth: number | null;
   durationSplit: ReturnType<typeof durationSplit>;
   distribution: ReturnType<typeof distributionBuckets>;
+  uploadHeatmap: number[][];
   bestTimes: BestTimeSlot[];
   topTags: ReturnType<typeof topTags>;
   winningTitleWords: ReturnType<typeof winningTitleWords>;
@@ -336,6 +337,7 @@ export function buildChannelAnalysis(
     uploadsPerMonth: uploadsPerMonth(dataset.videos),
     durationSplit: durationSplit(dataset.videos, 180),
     distribution: distributionBuckets(dataset.videos),
+    uploadHeatmap: heatmap,
     bestTimes: bestTimes.slice(0, 5),
     topTags: topTags(dataset.videos, 12),
     winningTitleWords:

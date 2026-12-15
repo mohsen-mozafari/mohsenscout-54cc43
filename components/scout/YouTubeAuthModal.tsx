@@ -4,15 +4,15 @@ import { CheckCircle2, LogOut, ShieldCheck, X } from 'lucide-react-native';
 import { Modal, Platform, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { WebView, type WebViewMessageEvent, type WebViewNavigation } from 'react-native-webview';
-import { ink, type ScoutPalette } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import {
   AUTH_STATE_PROBE_JS,
   isAllowedYouTubeAuthNavigationUrl,
   isAllowedYouTubeAuthUrl,
   parseYouTubeAuthMessage,
 } from '@/lib/scout/youtube-auth';
-import { Action, ui } from './DeskUI';
+import { Action, ui, useDeskUi } from './DeskUI';
 import { YOUTUBE_MOBILE_UA } from './YouTubeEmbed';
 
 const SIGN_IN_URL =
@@ -59,6 +59,8 @@ function YouTubeAuthModalInner({
   onSignedOut?: () => void;
 }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
   const styles = getStyles(themeMode);
   const [loading, setLoading] = useState(true);
   const [completed, setCompleted] = useState(false);
@@ -147,9 +149,9 @@ function YouTubeAuthModalInner({
         <View style={styles.header}>
           <View style={styles.titleRow}>
             {mode === 'signin' ? (
-              <ShieldCheck size={18} color={ink.accent} strokeWidth={1.85} />
+              <ShieldCheck size={18} color={palette.accent} strokeWidth={1.85} />
             ) : (
-              <LogOut size={18} color={ink.accent} strokeWidth={1.85} />
+              <LogOut size={18} color={palette.accent} strokeWidth={1.85} />
             )}
             <Text numberOfLines={1} style={styles.title}>
               {mode === 'signin' ? 'Sign in to YouTube' : 'Sign out of YouTube'}
@@ -163,15 +165,15 @@ function YouTubeAuthModalInner({
             onPress={onClose}
             style={styles.closeBtn}
           >
-            <X size={18} color={ink.text} strokeWidth={2} />
+            <X size={18} color={palette.text} strokeWidth={2} />
           </Button>
         </View>
 
         <View style={styles.banner}>
           {completed ? (
             <View style={styles.bannerRow}>
-              <CheckCircle2 size={16} color={ink.live} strokeWidth={2} />
-              <Text style={[ui.small, { color: ink.text, flex: 1 }]}>
+              <CheckCircle2 size={16} color={palette.live} strokeWidth={2} />
+              <Text style={[ui.small, deskUi.small, { color: palette.text, flex: 1 }]}>
                 {mode === 'signin'
                   ? 'YouTube session active. Return to the player to watch.'
                   : 'Signed out of YouTube.'}
@@ -179,7 +181,7 @@ function YouTubeAuthModalInner({
               <Action title="Done" primary onPress={onClose} />
             </View>
           ) : (
-            <Text style={ui.small}>
+            <Text style={[ui.small, deskUi.small]}>
               {mode === 'signin'
                 ? ambiguousRedirect
                   ? 'YouTube opened, but sign-in is not yet verified. Complete sign-in below to verify your session.'
@@ -233,12 +235,14 @@ function YouTubeAuthModalInner({
           />
           {loading && (
             <View pointerEvents="none" style={styles.loading}>
-              <Spinner size="md" color={ink.accent} />
+              <Spinner size="md" color={palette.accent} />
             </View>
           )}
           {!!loadError && !completed && (
             <View style={styles.errorBanner}>
-              <Text style={[ui.small, { color: ink.danger, flex: 1 }]}>{loadError}</Text>
+              <Text style={[ui.small, deskUi.small, { color: palette.danger, flex: 1 }]}>
+                {loadError}
+              </Text>
               <Action
                 title="Retry"
                 onPress={() => {
@@ -318,7 +322,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       left: 0,
       alignItems: 'center',
       justifyContent: 'center',
-      backgroundColor: palette.bg === '#000000' ? 'rgba(0, 0, 0, 0.45)' : 'rgba(6, 9, 17, 0.35)',
+      backgroundColor: palette.isObsidian ? 'rgba(0, 0, 0, 0.45)' : 'rgba(6, 9, 17, 0.35)',
     },
     errorBanner: {
       position: 'absolute',

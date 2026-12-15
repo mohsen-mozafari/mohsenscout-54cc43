@@ -893,8 +893,9 @@ void test('1.0.8 — ninth-pass release-readiness regressions: structured XML li
   assert.ok(
     notFound.includes("edges={['top', 'bottom', 'left', 'right']}") &&
       notFound.includes("router.replace('/')") &&
-      notFound.includes('ink.bg'),
-    '+not-found screen must render safe-area dark cosmic UI with return navigation',
+      notFound.includes('useScoutPalette') &&
+      notFound.includes('backgroundColor: p.bg'),
+    '+not-found screen must render safe-area themed dark UI with return navigation',
   );
   assert.ok(
     ytSearch.includes('queue={items.length > 0 ? items : savedVideos}'),

@@ -3,8 +3,8 @@ import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import { ink, type ScoutPalette } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 
 export function AccordionCard({
   heading,
@@ -24,6 +24,7 @@ export function AccordionCard({
   children: ReactNode;
 }) {
   const themeMode = useThemeMode();
+  const palette = useScoutPalette();
   const styles = getStyles(themeMode);
 
   const pillStyle =
@@ -66,9 +67,9 @@ export function AccordionCard({
             </View>
           )}
           {expanded ? (
-            <ChevronUp size={16} color={ink.accent} strokeWidth={2} />
+            <ChevronUp size={16} color={palette.accent} strokeWidth={2} />
           ) : (
-            <ChevronDown size={16} color={ink.quiet} strokeWidth={2} />
+            <ChevronDown size={16} color={palette.quiet} strokeWidth={2} />
           )}
         </View>
       </PressableFeedback>
@@ -144,9 +145,9 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 999,
-      backgroundColor: 'rgba(134, 239, 172, 0.14)',
+      backgroundColor: palette.liveSoft,
       borderWidth: 1,
-      borderColor: 'rgba(134, 239, 172, 0.35)',
+      borderColor: palette.liveBorder,
     },
     statusTextLive: {
       fontSize: 11,
@@ -157,9 +158,9 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       paddingHorizontal: 9,
       paddingVertical: 3,
       borderRadius: 999,
-      backgroundColor: 'rgba(251, 191, 36, 0.14)',
+      backgroundColor: palette.amberSoft,
       borderWidth: 1,
-      borderColor: 'rgba(251, 191, 36, 0.35)',
+      borderColor: palette.amberBorder,
     },
     statusTextAmber: {
       fontSize: 11,

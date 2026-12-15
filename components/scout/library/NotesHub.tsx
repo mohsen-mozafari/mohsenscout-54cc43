@@ -51,8 +51,8 @@ import {
   type TimestampNote,
 } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
-import { faFont, ink } from '@/lib/scout/theme';
-import { createThemedStyles, useThemeMode } from '@/lib/scout/use-theme';
+import { faFont } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import type { Video } from '@/lib/scout/youtube';
 
 type NoteFilter = 'all' | 'notes' | 'quotes' | 'timestamps';
@@ -85,6 +85,7 @@ export function NotesHub({
   contentContainerStyle?: StyleProp<ViewStyle>;
   listRef?: RefObject<FlatList<UnifiedNoteItem> | null>;
 }) {
+  const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   const deskUi = useDeskUi();
   const annotations = useResearch((s) => s.annotations);
@@ -307,9 +308,16 @@ export function NotesHub({
                   onPress={() => {
                     setFilter(chip.value);
                   }}
-                  style={[ui.chip, deskUi.chip, active && ui.chipActive]}
+                  style={[ui.chip, deskUi.chip, active && [ui.chipActive, deskUi.chipActive]]}
                 >
-                  <Text numberOfLines={1} style={[ui.chipText, active && ui.chipTextActive]}>
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      ui.chipText,
+                      deskUi.chipText,
+                      active && [ui.chipTextActive, deskUi.chipTextActive],
+                    ]}
+                  >
                     {chip.label}
                   </Text>
                 </PressableFeedback>
@@ -336,7 +344,7 @@ export function NotesHub({
           <View style={styles.cardHeader}>
             <View style={styles.cardHeaderLeft}>
               <View style={styles.sourceRow}>
-                <StickyNote size={12.5} color={ink.amber} strokeWidth={2} />
+                <StickyNote size={12.5} color={palette.amber} strokeWidth={2} />
                 <Text
                   numberOfLines={1}
                   style={[styles.sourceText, subtitleIsFa && styles.faRtlInline]}
@@ -364,7 +372,7 @@ export function NotesHub({
                 value={editDraft}
                 onChangeText={setEditDraft}
                 placeholder="Update your research note…"
-                placeholderTextColor={ink.quiet}
+                placeholderTextColor={palette.quiet}
                 multiline
                 style={[styles.editInput, draftIsFa && styles.faRtlInput]}
               />
@@ -375,7 +383,7 @@ export function NotesHub({
                   onPress={() => setEditingKey('')}
                   style={styles.smallBtn}
                 >
-                  <X size={13} color={ink.secondary} strokeWidth={2} />
+                  <X size={13} color={palette.secondary} strokeWidth={2} />
                   <Text style={styles.smallBtnText}>Cancel</Text>
                 </PressableFeedback>
                 <PressableFeedback
@@ -384,8 +392,8 @@ export function NotesHub({
                   onPress={() => handleSaveEdit(item)}
                   style={[styles.smallBtn, styles.smallBtnPrimary]}
                 >
-                  <Check size={13} color={ink.accent} strokeWidth={2.2} />
-                  <Text style={[styles.smallBtnText, { color: ink.accent }]}>Save</Text>
+                  <Check size={13} color={palette.accent} strokeWidth={2.2} />
+                  <Text style={[styles.smallBtnText, { color: palette.accent }]}>Save</Text>
                 </PressableFeedback>
               </View>
             </View>
@@ -409,7 +417,7 @@ export function NotesHub({
                   <View key={quote} style={styles.quoteRow}>
                     <Highlighter
                       size={12}
-                      color={ink.accent}
+                      color={palette.accent}
                       strokeWidth={2}
                       style={{ marginTop: 3 }}
                     />
@@ -424,7 +432,7 @@ export function NotesHub({
                       }}
                       style={styles.iconMini}
                     >
-                      <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
+                      <Trash2 size={14} color={palette.quiet} strokeWidth={1.9} />
                     </PressableFeedback>
                   </View>
                 );
@@ -440,7 +448,7 @@ export function NotesHub({
                 return (
                   <View key={ts.id} style={styles.tsRow}>
                     <View style={styles.tsBadge}>
-                      <Clock size={10.5} color={ink.accent} strokeWidth={2} />
+                      <Clock size={10.5} color={palette.accent} strokeWidth={2} />
                       <Text style={styles.tsBadgeText}>{formatTimestamp(ts.seconds)}</Text>
                     </View>
                     <Text selectable style={[styles.tsText, tsFa && styles.faRtlText]}>
@@ -454,7 +462,7 @@ export function NotesHub({
                       }}
                       style={styles.iconMini}
                     >
-                      <Trash2 size={14} color={ink.quiet} strokeWidth={1.9} />
+                      <Trash2 size={14} color={palette.quiet} strokeWidth={1.9} />
                     </PressableFeedback>
                   </View>
                 );
@@ -471,8 +479,8 @@ export function NotesHub({
                 onPress={() => setReaderStory(item.story ?? null)}
                 style={[styles.smallBtn, styles.smallBtnPrimary]}
               >
-                <BookOpen size={12.5} color={ink.accent} strokeWidth={2} />
-                <Text style={[styles.smallBtnText, { color: ink.accent }]}>Read</Text>
+                <BookOpen size={12.5} color={palette.accent} strokeWidth={2} />
+                <Text style={[styles.smallBtnText, { color: palette.accent }]}>Read</Text>
               </PressableFeedback>
             )}
             {item.video && (
@@ -484,8 +492,8 @@ export function NotesHub({
                 }}
                 style={[styles.smallBtn, styles.smallBtnPrimary]}
               >
-                <Play size={12.5} color={ink.accent} strokeWidth={2} />
-                <Text style={[styles.smallBtnText, { color: ink.accent }]}>Watch</Text>
+                <Play size={12.5} color={palette.accent} strokeWidth={2} />
+                <Text style={[styles.smallBtnText, { color: palette.accent }]}>Watch</Text>
               </PressableFeedback>
             )}
             <PressableFeedback
@@ -497,7 +505,7 @@ export function NotesHub({
               }}
               style={styles.smallBtn}
             >
-              <Edit3 size={12.5} color={ink.secondary} strokeWidth={1.9} />
+              <Edit3 size={12.5} color={palette.secondary} strokeWidth={1.9} />
               <Text style={styles.smallBtnText}>{noteText ? 'Edit' : 'Add note'}</Text>
             </PressableFeedback>
             <PressableFeedback
@@ -507,11 +515,11 @@ export function NotesHub({
               style={styles.smallBtn}
             >
               {isCopied ? (
-                <Check size={12.5} color={ink.live} strokeWidth={2.2} />
+                <Check size={12.5} color={palette.live} strokeWidth={2.2} />
               ) : (
-                <Copy size={12.5} color={ink.secondary} strokeWidth={1.9} />
+                <Copy size={12.5} color={palette.secondary} strokeWidth={1.9} />
               )}
-              <Text style={[styles.smallBtnText, isCopied && { color: ink.live }]}>
+              <Text style={[styles.smallBtnText, isCopied && { color: palette.live }]}>
                 {isCopied ? 'Copied' : 'Copy'}
               </Text>
             </PressableFeedback>
@@ -523,7 +531,7 @@ export function NotesHub({
                 onPress={() => handleClearNote(item)}
                 style={styles.smallBtn}
               >
-                <Trash2 size={14} color={ink.danger} strokeWidth={1.9} />
+                <Trash2 size={14} color={palette.danger} strokeWidth={1.9} />
               </PressableFeedback>
             ) : null}
           </View>
@@ -538,6 +546,12 @@ export function NotesHub({
       handleCopyItem,
       handleSaveEdit,
       onPlayVideo,
+      palette.accent,
+      palette.amber,
+      palette.danger,
+      palette.live,
+      palette.quiet,
+      palette.secondary,
       removeTimestampNote,
       styles,
       toggleStoryQuote,
