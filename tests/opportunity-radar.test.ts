@@ -168,7 +168,7 @@ void test('Opportunity Radar, Channel Analyzer, and Python Scout filter count an
 
   // Channel Analyzer header label only shows "of X" when filtered down
   assert.ok(
-    channelText.includes('activeFilterCount > 0 && candidates.length < analysis.candidates.length'),
+    channelText.includes('activeFilterCount > 0 && candidateCount < analysis.candidates.length'),
     'Channel Analyzer must only display "of total" when candidates are actually filtered',
   );
 

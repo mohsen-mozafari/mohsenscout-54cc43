@@ -241,3 +241,31 @@ void test('Cosmic and Obsidian palettes provide distinct surface hierarchies and
     );
   }
 });
+
+void test('Channel Analyzer and ChannelCharts keep scroll-critical rendering fast and paginated', async () => {
+  const [chartsSrc, analyzerSrc] = await Promise.all([
+    readFile(new URL('../components/scout/charts/ChannelCharts.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  const heatmapStart = chartsSrc.indexOf('export const UploadHeatmapChart');
+  assert.ok(heatmapStart > 0, 'UploadHeatmapChart export must exist');
+  const heatmapSection = chartsSrc.slice(heatmapStart);
+  assert.ok(
+    !heatmapSection.includes('<Svg') && heatmapSection.includes('heatmapCell'),
+    'UploadHeatmapChart should render native Flexbox View cells instead of 42 SVG nodes',
+  );
+  assert.ok(
+    chartsSrc.includes('renderToHardwareTextureAndroid'),
+    'Charts must enable Android hardware texture caching during scroll',
+  );
+
+  assert.ok(
+    analyzerSrc.includes('CANDIDATE_PAGE_SIZE') &&
+      analyzerSrc.includes('onEndReached={handleLoadMoreCandidates}') &&
+      analyzerSrc.includes('removeClippedSubviews={false}') &&
+      analyzerSrc.includes('ChannelSearchBar') &&
+      analyzerSrc.includes('candidateCount={candidateCount}'),
+    'ChannelAnalyzerScreen must paginate candidates, isolate search input, disable header clipping, and pass primitive candidateCount',
+  );
+});
