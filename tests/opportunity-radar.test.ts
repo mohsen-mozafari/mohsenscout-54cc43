@@ -190,17 +190,29 @@ void test('extractYouTubeVideoId avoids plain 11-char English search words while
   assert.equal(extractYouTubeVideoId('video000001'), 'video000001');
   assert.equal(extractYouTubeVideoId('_OBlgSz8sSM'), '_OBlgSz8sSM');
   assert.equal(extractYouTubeVideoId('https://youtu.be/Spaceflight'), 'Spaceflight');
-  assert.equal(
-    extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'),
-    'dQw4w9WgXcQ',
-  );
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
 });
 
 void test('analyzeOpportunityVideos deduplicates repeated video IDs before scoring', () => {
   const now = Date.parse('2026-12-13T00:00:00.000Z');
-  const dupA = makeVideo('dup00000001', '10 signals', '10000', new Date(now - 86400000).toISOString());
-  const dupB = makeVideo('dup00000001', '10 signals', '999999', new Date(now - 86400000).toISOString());
-  const other = makeVideo('vid00000002', 'How it works', '20000', new Date(now - 86400000).toISOString());
+  const dupA = makeVideo(
+    'dup00000001',
+    '10 signals',
+    '10000',
+    new Date(now - 86400000).toISOString(),
+  );
+  const dupB = makeVideo(
+    'dup00000001',
+    '10 signals',
+    '999999',
+    new Date(now - 86400000).toISOString(),
+  );
+  const other = makeVideo(
+    'vid00000002',
+    'How it works',
+    '20000',
+    new Date(now - 86400000).toISOString(),
+  );
 
   const result = analyzeOpportunityVideos([dupA, dupB, other], now);
   assert.equal(result.analyzedVideos, 2);
@@ -220,7 +232,10 @@ void test('Filter count badges sit outside PressableFeedback with unclipped wrap
   );
 
   for (const [rel, src] of sources) {
-    assert.ok(src.includes('styles.filterBtnWrap'), `${rel} must wrap filter button in filterBtnWrap`);
+    assert.ok(
+      src.includes('styles.filterBtnWrap'),
+      `${rel} must wrap filter button in filterBtnWrap`,
+    );
     const badgeIdx = src.indexOf('style={styles.filterBadge}');
     const closeBtnIdx = src.lastIndexOf('</PressableFeedback>', badgeIdx);
     const openBtnIdx = src.lastIndexOf('<PressableFeedback', badgeIdx);
@@ -234,12 +249,22 @@ void test('Filter count badges sit outside PressableFeedback with unclipped wrap
 void test('analyzeOpportunityVideos preserves channelId in topChannels and Radar wires creator handoff', async () => {
   const now = Date.parse('2026-12-13T00:00:00.000Z');
   const v1: Video = {
-    ...makeVideo('chvid000001', 'JWST deep field 2026', '80000', new Date(now - 86400000).toISOString()),
+    ...makeVideo(
+      'chvid000001',
+      'JWST deep field 2026',
+      '80000',
+      new Date(now - 86400000).toISOString(),
+    ),
     channel: 'Space Lab',
     channelId: 'UCspaceLab123456789012',
   };
   const v2: Video = {
-    ...makeVideo('chvid000002', 'Mars sample return update', '45000', new Date(now - 2 * 86400000).toISOString()),
+    ...makeVideo(
+      'chvid000002',
+      'Mars sample return update',
+      '45000',
+      new Date(now - 2 * 86400000).toISOString(),
+    ),
     channel: 'Space Lab',
     channelId: 'UCspaceLab123456789012',
   };

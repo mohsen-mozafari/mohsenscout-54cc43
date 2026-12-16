@@ -584,7 +584,7 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
       {
         id: url,
         title,
-        summary: summary || body.split(/\n+/)[0] || '',
+        summary: (summary || body.split(/\n+/)[0] || '').slice(0, 2_000),
         body,
         date,
         image,
@@ -942,7 +942,7 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
       {
         id: url,
         title: safeTitle,
-        summary: summary || body.split(/\n+/)[0] || '',
+        summary: (summary || body.split(/\n+/)[0] || '').slice(0, 2_000),
         body,
         date,
         image,

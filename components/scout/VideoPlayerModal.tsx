@@ -60,6 +60,7 @@ import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
 import { formatCount } from '@/lib/scout/format-count';
 import { recordPlayerError } from '@/lib/scout/perf-metrics';
+import { nativeImageHeadersFor } from '@/lib/scout/photo-quality';
 import {
   YouTubeEmbed,
   type PlayerCommand,
@@ -641,19 +642,22 @@ function VideoPlayerSheet({
     [queue, video.id],
   );
 
-  const reloadPlayer = useCallback((autoplay = true) => {
-    setPlayerError(false);
-    setSignInPrompt(false);
-    setLoading(true);
-    setSpeed(1);
-    setFitMode('contain');
-    setResumeConfig({ time: Math.max(0, Math.floor(currentTimeRef.current)), autoplay });
-    if (Platform.OS === 'android') {
-      lastWebViewTeardownAt = Date.now();
-      setStageMounted(false);
-    }
-    setPlayerKey((k) => k + 1);
-  }, [setSignInPrompt]);
+  const reloadPlayer = useCallback(
+    (autoplay = true) => {
+      setPlayerError(false);
+      setSignInPrompt(false);
+      setLoading(true);
+      setSpeed(1);
+      setFitMode('contain');
+      setResumeConfig({ time: Math.max(0, Math.floor(currentTimeRef.current)), autoplay });
+      if (Platform.OS === 'android') {
+        lastWebViewTeardownAt = Date.now();
+        setStageMounted(false);
+      }
+      setPlayerKey((k) => k + 1);
+    },
+    [setSignInPrompt],
+  );
 
   const mountedRef = useRef(true);
   const activeTranslateVideoIdRef = useRef(video.id);
@@ -990,7 +994,20 @@ function VideoPlayerSheet({
       {/* Full-bleed Video Stage — always relative with explicit numeric dimensions */}
       <View style={[styles.stageWrap, { width: stageWidth, height: stageHeight }]}>
         {!stageMounted && !!hdThumbUri && (
-          <Image source={{ uri: hdThumbUri }} contentFit="cover" style={StyleSheet.absoluteFill} />
+          <Image
+            source={
+              Platform.OS === 'web'
+                ? { uri: hdThumbUri }
+                : {
+                    uri: hdThumbUri,
+                    headers: nativeImageHeadersFor(hdThumbUri),
+                    cacheKey: hdThumbUri,
+                  }
+            }
+            cachePolicy="memory-disk"
+            contentFit="cover"
+            style={StyleSheet.absoluteFill}
+          />
         )}
 
         {stageMounted && (
@@ -1097,7 +1114,9 @@ function VideoPlayerSheet({
                   <Text
                     style={[
                       styles.fsPillText,
-                      (showQualityPicker || selectedQuality !== 'auto') && { color: palette.accent },
+                      (showQualityPicker || selectedQuality !== 'auto') && {
+                        color: palette.accent,
+                      },
                     ]}
                   >
                     {qualityShortLabel}
@@ -1734,7 +1753,16 @@ function VideoPlayerSheet({
                       <View style={styles.thumbWrap}>
                         {item.image && !failedUpNextThumbs[item.id] ? (
                           <Image
-                            source={{ uri: item.image }}
+                            source={
+                              Platform.OS === 'web'
+                                ? { uri: item.image }
+                                : {
+                                    uri: item.image,
+                                    headers: nativeImageHeadersFor(item.image),
+                                    cacheKey: item.image,
+                                  }
+                            }
+                            cachePolicy="memory-disk"
                             contentFit="cover"
                             style={styles.thumb}
                             onError={() =>

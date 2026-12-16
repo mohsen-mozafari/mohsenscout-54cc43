@@ -26,12 +26,19 @@ import {
   getResolvedPhoto,
   imageProxyFallback,
   isImageRecentlyFailed,
+  nativeImageHeadersFor,
   recordImageFailure,
   recordImageLoaded,
   recordImageRetry,
   rememberResolvedPhoto,
   validateLoadedPhoto,
 } from '@/lib/scout/photo-quality';
+import {
+  areResolvedPhotosReady,
+  ensureResolvedPhotosHydrated,
+  schedulePersistResolvedPhotos,
+  subscribeResolvedPhotos,
+} from '@/lib/scout/resolved-photos';
 import { computeViewVelocity, formatVideoBrief, useResearch } from '@/lib/scout/research-store';
 import { suppressTabSwipe } from '@/lib/scout/scheduler';
 import { faFont } from '@/lib/scout/theme';
@@ -101,6 +108,18 @@ function VideoCardInner({
   const [thumbAttempt, setThumbAttempt] = useState(0);
   const [thumbLoaded, setThumbLoaded] = useState(() => Boolean(initialCachedThumb));
   const [thumbDeadlineHit, setThumbDeadlineHit] = useState(false);
+
+  useEffect(() => {
+    if (areResolvedPhotosReady()) return undefined;
+    const unsubscribe = subscribeResolvedPhotos(() => {
+      const hydrated = getResolvedPhoto(thumbCacheKey);
+      if (!hydrated) return;
+      setPinnedThumbUri((prev) => prev ?? hydrated.uri);
+      setThumbLoaded(true);
+    });
+    ensureResolvedPhotosHydrated();
+    return unsubscribe;
+  }, [thumbCacheKey]);
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -155,10 +174,16 @@ function VideoCardInner({
       uri: activeThumbUri,
     };
   }, [activeThumbUri, thumbAttempt, thumbIndex, video.id]);
-  const thumbSource = useMemo(
-    () => (activeThumbUri ? { uri: activeThumbUri, cacheKey: activeThumbUri } : undefined),
-    [activeThumbUri],
-  );
+  const thumbSource = useMemo(() => {
+    if (!activeThumbUri) return undefined;
+    return Platform.OS === 'web'
+      ? { uri: activeThumbUri }
+      : {
+          uri: activeThumbUri,
+          headers: nativeImageHeadersFor(activeThumbUri),
+          cacheKey: activeThumbUri,
+        };
+  }, [activeThumbUri]);
   const hdThumbUri = thumbGallery[0] ?? '';
 
   // Per-candidate thumbnail timeout so a stalled CDN/ytimg socket never blocks the card.
@@ -311,6 +336,7 @@ function VideoCardInner({
                   // Always reject tiny pixels and 120x90 YouTube gray placeholders, even on the last candidate.
                   if (pinnedThumbUri) {
                     evictResolvedPhoto(thumbCacheKey);
+                    schedulePersistResolvedPhotos();
                     setPinnedThumbUri(undefined);
                     setThumbLoaded(false);
                   }
@@ -323,6 +349,7 @@ function VideoCardInner({
                   width: source.width || 480,
                   height: source.height || 360,
                 });
+                schedulePersistResolvedPhotos();
                 if (!pinnedThumbUri) {
                   recordImageLoaded();
                   setPinnedThumbUri(activeThumbUri);
@@ -341,6 +368,7 @@ function VideoCardInner({
                 }
                 if (pinnedThumbUri) {
                   evictResolvedPhoto(thumbCacheKey);
+                  schedulePersistResolvedPhotos();
                   setPinnedThumbUri(undefined);
                   setThumbLoaded(false);
                   setThumbIndex(0);
@@ -358,6 +386,7 @@ function VideoCardInner({
             onPress={() => {
               recordImageRetry();
               evictResolvedPhoto(thumbCacheKey);
+              schedulePersistResolvedPhotos();
               clearImageFailures(cardThumbCandidates);
               setPinnedThumbUri(undefined);
               setThumbDeadlineHit(false);
@@ -554,131 +583,131 @@ const getStyles = createThemedStyles((palette) =>
       borderTopColor: palette.specular,
       overflow: 'hidden',
     },
-  thumbWrap: {
-    width: '100%',
-    aspectRatio: 16 / 9,
-    backgroundColor: '#000000',
-    position: 'relative',
-  },
-  thumbPress: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#000000',
-  },
-  thumbImage: {
-    width: '100%',
-    height: '100%',
-    backgroundColor: '#000000',
-  },
-  thumbFallback: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: '#000000',
-    gap: 6,
-  },
-  thumbRetryRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-  },
-  hdThumbBtn: {
-    position: 'absolute',
-    top: 9,
-    left: 9,
-    width: 30,
-    height: 30,
-    borderRadius: 9,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.84)' : 'rgba(6, 9, 17, 0.72)',
-    borderWidth: 1,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
-  },
-  velocityOverlay: {
-    position: 'absolute',
-    top: 9,
-    right: 9,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingHorizontal: 8,
-    paddingVertical: 3.5,
-    borderRadius: 999,
-    borderWidth: 1,
-  },
-  velocityTrending: {
-    backgroundColor: palette.isObsidian ? 'rgba(20, 16, 10, 0.88)' : 'rgba(28, 20, 8, 0.85)',
-    borderColor: palette.amberBorder,
-  },
-  velocityNormal: {
-    backgroundColor: palette.isObsidian ? 'rgba(12, 12, 15, 0.88)' : 'rgba(7, 17, 29, 0.84)',
-    borderColor: palette.accentBorder,
-  },
-  velocityText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  durationBadge: {
-    position: 'absolute',
-    right: 9,
-    bottom: 9,
-    paddingHorizontal: 7,
-    paddingVertical: 3,
-    borderRadius: 7,
-    backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.90)' : 'rgba(6, 9, 17, 0.86)',
-  },
-  durationText: {
-    color: palette.text,
-    fontSize: 11,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  body: {
-    padding: 13,
-    gap: 8,
-  },
-  titleBlock: {
-    gap: 4,
-  },
-  title: {
-    color: palette.text,
-    fontSize: 15.5,
-    fontWeight: '700',
-    lineHeight: 21.5,
-  },
-  faTitle: {
-    writingDirection: 'rtl',
-    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
-    fontFamily: faFont.bold,
-    color: palette.faTitle,
-    letterSpacing: 0,
-  },
-  faText: {
-    writingDirection: 'rtl',
-    textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
-    fontFamily: faFont.regular,
-    color: palette.faText,
-    letterSpacing: 0,
-  },
-  metaRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 5,
-  },
-  channel: {
-    color: palette.accent,
-    fontSize: 12.5,
-    fontWeight: '700',
-    flexShrink: 1,
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingTop: 2,
-    paddingEnd: 6,
-  },
+    thumbWrap: {
+      width: '100%',
+      aspectRatio: 16 / 9,
+      backgroundColor: '#000000',
+      position: 'relative',
+    },
+    thumbPress: {
+      width: '100%',
+      height: '100%',
+      backgroundColor: '#000000',
+    },
+    thumbImage: {
+      width: '100%',
+      height: '100%',
+      backgroundColor: '#000000',
+    },
+    thumbFallback: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: '#000000',
+      gap: 6,
+    },
+    thumbRetryRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+    },
+    hdThumbBtn: {
+      position: 'absolute',
+      top: 9,
+      left: 9,
+      width: 30,
+      height: 30,
+      borderRadius: 9,
+      alignItems: 'center',
+      justifyContent: 'center',
+      backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.84)' : 'rgba(6, 9, 17, 0.72)',
+      borderWidth: 1,
+      borderColor: 'rgba(255, 255, 255, 0.14)',
+    },
+    velocityOverlay: {
+      position: 'absolute',
+      top: 9,
+      right: 9,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 3.5,
+      borderRadius: 999,
+      borderWidth: 1,
+    },
+    velocityTrending: {
+      backgroundColor: palette.isObsidian ? 'rgba(20, 16, 10, 0.88)' : 'rgba(28, 20, 8, 0.85)',
+      borderColor: palette.amberBorder,
+    },
+    velocityNormal: {
+      backgroundColor: palette.isObsidian ? 'rgba(12, 12, 15, 0.88)' : 'rgba(7, 17, 29, 0.84)',
+      borderColor: palette.accentBorder,
+    },
+    velocityText: {
+      fontSize: 10.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    durationBadge: {
+      position: 'absolute',
+      right: 9,
+      bottom: 9,
+      paddingHorizontal: 7,
+      paddingVertical: 3,
+      borderRadius: 7,
+      backgroundColor: palette.isObsidian ? 'rgba(10, 10, 12, 0.90)' : 'rgba(6, 9, 17, 0.86)',
+    },
+    durationText: {
+      color: palette.text,
+      fontSize: 11,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    body: {
+      padding: 13,
+      gap: 8,
+    },
+    titleBlock: {
+      gap: 4,
+    },
+    title: {
+      color: palette.text,
+      fontSize: 15.5,
+      fontWeight: '700',
+      lineHeight: 21.5,
+    },
+    faTitle: {
+      writingDirection: 'rtl',
+      textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+      fontFamily: faFont.bold,
+      color: palette.faTitle,
+      letterSpacing: 0,
+    },
+    faText: {
+      writingDirection: 'rtl',
+      textAlign: I18nManager.isRTL && Platform.OS === 'android' ? 'left' : 'right',
+      fontFamily: faFont.regular,
+      color: palette.faText,
+      letterSpacing: 0,
+    },
+    metaRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 5,
+    },
+    channel: {
+      color: palette.accent,
+      fontSize: 12.5,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    actions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      paddingTop: 2,
+      paddingEnd: 6,
+    },
   }),
 );

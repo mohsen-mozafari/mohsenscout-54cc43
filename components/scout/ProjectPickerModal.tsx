@@ -127,7 +127,16 @@ export function ProjectPickerModal({
   const titleIsFa = hasPersianScript(itemTitle);
 
   return (
-    <Modal visible={visible} animationType="fade" transparent onRequestClose={handleClose}>
+    <Modal
+      visible={visible}
+      animationType="fade"
+      transparent
+      onShow={() => {
+        setNewName('');
+        setLinkError('');
+      }}
+      onRequestClose={handleClose}
+    >
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.backdrop}

@@ -297,7 +297,8 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
         return;
       }
       if (invalidKey(err)) useConnection.getState().mark('Invalid');
-      const message = err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
+      const message =
+        err instanceof Error ? err.message : 'Could not analyze this YouTube channel.';
       set((state) => ({
         channel: {
           ...state.channel,
@@ -429,8 +430,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
       set((state) => ({
         python: {
           ...state.python,
-          error:
-            'Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
+          error: 'Today’s YouTube API unit budget is reached. Wait for the Pacific midnight reset.',
         },
       }));
       return;

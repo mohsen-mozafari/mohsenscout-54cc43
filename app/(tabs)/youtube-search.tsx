@@ -1,7 +1,7 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Input, PressableFeedback } from 'heroui-native';
 import { Clock, Pin, Search, SlidersHorizontal, X } from 'lucide-react-native';
-import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Platform, ScrollView, Text, View } from 'react-native';
 import Animated, {
   Easing,
@@ -50,6 +50,77 @@ const STARTER_QUERIES = [
   'Rocket Lab Neutron',
 ];
 
+const SearchVideoRow = memo(function SearchVideoRow({
+  item,
+  onPlay,
+  onToggleSave,
+}: {
+  item: Video;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}) {
+  const saved = useResearch((s) => s.savedVideos.some((v) => v.id === item.id));
+  return <VideoCard video={item} saved={saved} onPlay={onPlay} onToggleSave={onToggleSave} />;
+});
+
+const YouTubeApiKeyPanel = memo(function YouTubeApiKeyPanel({
+  configured,
+  onSave,
+  onClear,
+}: {
+  configured: boolean;
+  onSave: (key: string) => Promise<boolean>;
+  onClear: () => Promise<boolean>;
+}) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const [keyInput, setKeyInput] = useState('');
+
+  return (
+    <Animated.View
+      entering={FadeInDown.duration(170)}
+      exiting={FadeOutUp.duration(130)}
+      style={styles.keyCard}
+    >
+      <Text style={styles.keyHint}>
+        Paste your YouTube Data API v3 key (stored securely on this device).
+      </Text>
+      <View style={styles.keyRow}>
+        <Input
+          aria-label="YouTube API Key"
+          value={keyInput}
+          onChangeText={setKeyInput}
+          placeholder={configured ? 'Enter new key to replace...' : 'AIza...'}
+          placeholderTextColor={palette.quiet}
+          autoCapitalize="none"
+          autoCorrect={false}
+          secureTextEntry
+          style={styles.keyInput}
+        />
+        <Action
+          title="Save"
+          primary
+          onPress={() => {
+            void onSave(keyInput).then((ok) => {
+              if (ok) setKeyInput('');
+            });
+          }}
+        />
+        {configured && (
+          <Action
+            title="Clear"
+            onPress={() => {
+              void onClear().then((ok) => {
+                if (ok) setKeyInput('');
+              });
+            }}
+          />
+        )}
+      </View>
+    </Animated.View>
+  );
+});
+
 export default function YouTubeSearchScreen() {
   const palette = useScoutPalette();
   const deskUi = useDeskUi();
@@ -77,7 +148,6 @@ export default function YouTubeSearchScreen() {
   const quota = useResearch((s) => s.quota);
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
 
-  const [keyInput, setKeyInput] = useState('');
   const [showKeyEditor, setShowKeyEditor] = useState(() => setupKey === '1');
   const [showFilters, setShowFilters] = useState(false);
 
@@ -194,7 +264,9 @@ export default function YouTubeSearchScreen() {
     return count;
   }, [options]);
 
-  const savedSet = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
+  const playingSaved = useResearch((s) =>
+    playing ? s.savedVideos.some((v) => v.id === playing.id) : false,
+  );
 
   const matchedPinned = useMemo(
     () => savedSearches.find((p) => isSameSavedSearch(p, { query: query.trim(), options })),
@@ -378,25 +450,29 @@ export default function YouTubeSearchScreen() {
     [markConnection, options, pushSearchHistory, query, recordQuotaUsage, setLastSearch],
   );
 
-  const handleSaveKey = useCallback(async () => {
-    const clean = keyInput.trim();
-    if (!clean || /\s/.test(clean)) {
-      setError('Enter a valid API key without spaces.');
-      return;
-    }
-    try {
-      await replaceKey(clean);
-      const nextRev = useConnection.getState().revision;
-      setKeyInput('');
-      setShowKeyEditor(false);
-      setError('');
-      if (query.trim()) void runSearch(query, options, undefined, clean, nextRev);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not save the API key. Try again.');
-    }
-  }, [keyInput, options, query, replaceKey, runSearch]);
+  const handleSaveKey = useCallback(
+    async (rawKey: string): Promise<boolean> => {
+      const clean = rawKey.trim();
+      if (!clean || /\s/.test(clean)) {
+        setError('Enter a valid API key without spaces.');
+        return false;
+      }
+      try {
+        await replaceKey(clean);
+        const nextRev = useConnection.getState().revision;
+        setShowKeyEditor(false);
+        setError('');
+        if (query.trim()) void runSearch(query, options, undefined, clean, nextRev);
+        return true;
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not save the API key. Try again.');
+        return false;
+      }
+    },
+    [options, query, replaceKey, runSearch],
+  );
 
-  const handleClearKey = useCallback(async () => {
+  const handleClearKey = useCallback(async (): Promise<boolean> => {
     runSeqRef.current += 1;
     searchingRef.current = false;
     loadingMoreRef.current = false;
@@ -405,13 +481,14 @@ export default function YouTubeSearchScreen() {
     setLoadingMore(false);
     try {
       await removeKey();
-      if (!mountedRef.current) return;
-      setKeyInput('');
+      if (!mountedRef.current) return false;
       setShowKeyEditor(true);
       setError('');
+      return true;
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current) return false;
       setError(err instanceof Error ? err.message : 'Could not remove the API key. Try again.');
+      return false;
     }
   }, [removeKey]);
 
@@ -495,14 +572,9 @@ export default function YouTubeSearchScreen() {
 
   const renderVideo = useCallback(
     ({ item }: { item: Video }) => (
-      <VideoCard
-        video={item}
-        saved={savedSet.has(item.id)}
-        onPlay={handlePlay}
-        onToggleSave={toggleSavedVideo}
-      />
+      <SearchVideoRow item={item} onPlay={handlePlay} onToggleSave={toggleSavedVideo} />
     ),
-    [handlePlay, savedSet, toggleSavedVideo],
+    [handlePlay, toggleSavedVideo],
   );
 
   const handleCancelSearch = useCallback(() => {
@@ -518,30 +590,11 @@ export default function YouTubeSearchScreen() {
     <View style={styles.header}>
       {/* Collapsible API Key Editor */}
       {showKeyEditor && (
-        <Animated.View
-          entering={FadeInDown.duration(170)}
-          exiting={FadeOutUp.duration(130)}
-          style={styles.keyCard}
-        >
-          <Text style={styles.keyHint}>
-            Paste your YouTube Data API v3 key (stored securely on this device).
-          </Text>
-          <View style={styles.keyRow}>
-            <Input
-              aria-label="YouTube API Key"
-              value={keyInput}
-              onChangeText={setKeyInput}
-              placeholder={configured ? 'Enter new key to replace...' : 'AIza...'}
-              placeholderTextColor={palette.quiet}
-              autoCapitalize="none"
-              autoCorrect={false}
-              secureTextEntry
-              style={styles.keyInput}
-            />
-            <Action title="Save" primary onPress={() => void handleSaveKey()} />
-            {configured && <Action title="Clear" onPress={() => void handleClearKey()} />}
-          </View>
-        </Animated.View>
+        <YouTubeApiKeyPanel
+          configured={configured}
+          onSave={handleSaveKey}
+          onClear={handleClearKey}
+        />
       )}
 
       {/* Unified Search Bar + Filter Toggle */}
@@ -866,7 +919,7 @@ export default function YouTubeSearchScreen() {
           queue={items.length > 0 ? items : savedVideos}
           onSelect={setPlaying}
           onClose={handleClosePlayer}
-          saved={playing ? savedSet.has(playing.id) : false}
+          saved={playingSaved}
           onToggleSave={toggleSavedVideo}
         />
       </SafeAreaView>

@@ -30,8 +30,8 @@ export default function NotFoundScreen() {
             </View>
             <Text style={styles.title}>This route does not exist</Text>
             <Text style={styles.body}>
-              The link or destination could not be resolved inside MOHSEN SCOUT. Return to Space News
-              to continue reading.
+              The link or destination could not be resolved inside MOHSEN SCOUT. Return to Space
+              News to continue reading.
             </Text>
             <PressableFeedback
               accessibilityRole="button"

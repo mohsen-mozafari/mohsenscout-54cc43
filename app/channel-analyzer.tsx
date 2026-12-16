@@ -696,9 +696,9 @@ const ChannelDashboard = memo(function ChannelDashboard({
         <View style={styles.guideCard}>
           <Text style={styles.guideText}>
             Median views shows a typical upload without viral spikes. Views skew compares average to
-            median (above 1.5× means breakout hits drive the channel). Consistency CV measures upload
-            spacing stability (lower is steadier). Breakout scores weight channel-relative views
-            and engagement against subscriber scale.
+            median (above 1.5× means breakout hits drive the channel). Consistency CV measures
+            upload spacing stability (lower is steadier). Breakout scores weight channel-relative
+            views and engagement against subscriber scale.
           </Text>
         </View>
       )}
@@ -1372,9 +1372,7 @@ export default function ChannelAnalyzerScreen() {
 
         {!!error && (
           <ErrorBanner
-            actionLabel={
-              !keyReady ? 'Open API Key Settings' : hasInput ? 'Retry' : undefined
-            }
+            actionLabel={!keyReady ? 'Open API Key Settings' : hasInput ? 'Retry' : undefined}
             onAction={
               !keyReady
                 ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })

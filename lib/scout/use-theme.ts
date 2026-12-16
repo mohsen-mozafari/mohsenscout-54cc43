@@ -14,9 +14,9 @@ export function useScoutPalette(): ScoutPalette {
   return getScoutPalette(mode);
 }
 
-export function createThemedStyles<T extends NamedStyles<T> | NamedStyles<Record<string, StyleEntry>>>(
-  factory: (palette: ScoutPalette) => T,
-) {
+export function createThemedStyles<
+  T extends NamedStyles<T> | NamedStyles<Record<string, StyleEntry>>,
+>(factory: (palette: ScoutPalette) => T) {
   const cache = new Map<ScoutThemeMode, T>();
   return (mode: ScoutThemeMode): T => {
     let cached = cache.get(mode);

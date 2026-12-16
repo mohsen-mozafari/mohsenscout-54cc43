@@ -496,7 +496,7 @@ async function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     stories.push({
       id: url,
       title,
-      summary: summary || (body.split(/\\n+/)[0] || ''),
+      summary: (summary || (body.split(/\\n+/)[0] || '')).slice(0, 2000),
       body,
       date,
       image: ranked[0],
@@ -651,7 +651,7 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     stories.push({
       id: url,
       title,
-      summary: summary || (body.split(/\\n+/)[0] || ''),
+      summary: (summary || (body.split(/\\n+/)[0] || '')).slice(0, 2000),
       body,
       date,
       image: ranked[0],

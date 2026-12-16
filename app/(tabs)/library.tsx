@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
 import {
   Bell,
@@ -116,6 +116,88 @@ function ListGap() {
   return <View style={{ height: 14 }} />;
 }
 
+const SavedLibraryVideoCard = memo(function SavedLibraryVideoCard({
+  video,
+  itemKey,
+  onPlay,
+  onToggleSave,
+  onOpenProjectPicker,
+  onCopyError,
+}: {
+  video: Video;
+  itemKey: string;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+  onOpenProjectPicker: (item: { kind: 'video'; itemId: string; itemTitle: string }) => void;
+  onCopyError: (message: string) => void;
+}) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const notes = useResearch((s) => s.timestampNotes[video.id]);
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, []);
+
+  const handleCopyBrief = () => {
+    onCopyError('');
+    void Clipboard.setStringAsync(formatVideoBrief(video, notes))
+      .then(() => {
+        if (!mountedRef.current) return;
+        setCopied(true);
+        if (timerRef.current) clearTimeout(timerRef.current);
+        timerRef.current = setTimeout(() => {
+          if (mountedRef.current) setCopied(false);
+        }, 2000);
+      })
+      .catch(() => {
+        if (mountedRef.current) {
+          onCopyError('Could not copy brief to clipboard.');
+        }
+      });
+  };
+
+  return (
+    <View style={styles.videoWrap}>
+      <VideoCard video={video} onPlay={onPlay} saved onToggleSave={onToggleSave} />
+      <View style={styles.videoMetaBox}>
+        <View style={ui.wrap}>
+          <Action
+            title={copied ? 'Copied brief' : 'Copy brief'}
+            onPress={handleCopyBrief}
+            icon={
+              copied ? (
+                <Check size={13} color={palette.live} strokeWidth={2} />
+              ) : (
+                <Copy size={13} color={palette.secondary} strokeWidth={1.85} />
+              )
+            }
+          />
+          <Action
+            title="Project"
+            onPress={() =>
+              onOpenProjectPicker({
+                kind: 'video',
+                itemId: video.id,
+                itemTitle: video.title,
+              })
+            }
+            icon={<FolderPlus size={13} color={palette.nebula} strokeWidth={1.85} />}
+          />
+        </View>
+        <AnnotationEditor itemKey={itemKey} />
+      </View>
+    </View>
+  );
+});
+
 export default function Library() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -189,7 +271,6 @@ export default function Library() {
   const [projectFilter, setProjectFilter] = useState('');
   const [showSavedFilters, setShowSavedFilters] = useState(false);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
-  const [copiedVideoId, setCopiedVideoId] = useState('');
   const [savedActionError, setSavedActionError] = useState('');
   const [projectPickerItem, setProjectPickerItem] = useState<{
     kind: 'story' | 'video';
@@ -220,7 +301,6 @@ export default function Library() {
 
   const mountedRef = useRef(true);
   const copiedProjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const copiedVideoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -229,7 +309,6 @@ export default function Library() {
       packAbortRef.current?.abort();
       packAbortRef.current = null;
       if (copiedProjectTimerRef.current) clearTimeout(copiedProjectTimerRef.current);
-      if (copiedVideoTimerRef.current) clearTimeout(copiedVideoTimerRef.current);
     };
   }, []);
 
@@ -689,69 +768,16 @@ export default function Library() {
       item.kind === 'story' ? (
         <NewsCard story={item.story} library />
       ) : (
-        <View style={styles.videoWrap}>
-          <VideoCard
-            video={item.video}
-            onPlay={setPlayingVideo}
-            saved
-            onToggleSave={toggleSavedVideo}
-          />
-          <View style={styles.videoMetaBox}>
-            <View style={ui.wrap}>
-              <Action
-                title={copiedVideoId === item.video.id ? 'Copied brief' : 'Copy brief'}
-                onPress={() => {
-                  setSavedActionError('');
-                  void Clipboard.setStringAsync(
-                    formatVideoBrief(item.video, timestampNotes[item.video.id]),
-                  )
-                    .then(() => {
-                      if (!mountedRef.current) return;
-                      setCopiedVideoId(item.video.id);
-                      if (copiedVideoTimerRef.current) clearTimeout(copiedVideoTimerRef.current);
-                      copiedVideoTimerRef.current = setTimeout(() => {
-                        if (mountedRef.current) setCopiedVideoId('');
-                      }, 2000);
-                    })
-                    .catch(() => {
-                      if (mountedRef.current) {
-                        setSavedActionError('Could not copy brief to clipboard.');
-                      }
-                    });
-                }}
-                icon={
-                  copiedVideoId === item.video.id ? (
-                    <Check size={13} color={palette.live} strokeWidth={2} />
-                  ) : (
-                    <Copy size={13} color={palette.secondary} strokeWidth={1.85} />
-                  )
-                }
-              />
-              <Action
-                title="Project"
-                onPress={() =>
-                  setProjectPickerItem({
-                    kind: 'video',
-                    itemId: item.video.id,
-                    itemTitle: item.video.title,
-                  })
-                }
-                icon={<FolderPlus size={13} color={palette.nebula} strokeWidth={1.85} />}
-              />
-            </View>
-            <AnnotationEditor itemKey={item.key} />
-          </View>
-        </View>
+        <SavedLibraryVideoCard
+          video={item.video}
+          itemKey={item.key}
+          onPlay={setPlayingVideo}
+          onToggleSave={toggleSavedVideo}
+          onOpenProjectPicker={setProjectPickerItem}
+          onCopyError={setSavedActionError}
+        />
       ),
-    [
-      copiedVideoId,
-      palette.live,
-      palette.nebula,
-      palette.secondary,
-      styles,
-      timestampNotes,
-      toggleSavedVideo,
-    ],
+    [toggleSavedVideo],
   );
 
   return (

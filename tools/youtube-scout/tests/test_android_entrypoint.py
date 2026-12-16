@@ -255,6 +255,16 @@ class AndroidEntryPointTests(unittest.TestCase):
         self.assertNotIn("secret-test-key-999", str(ctx.exception))
         self.assertIn("[REDACTED]", str(ctx.exception))
 
+    def test_redact_secret_skips_short_strings(self) -> None:
+        self.assertEqual(
+            scout._redact_secret("YouTube rejected the API key.", "k"),
+            "YouTube rejected the API key.",
+        )
+        self.assertEqual(
+            scout._redact_secret("Failed for AIzaSyTestKey123", "AIzaSyTestKey123"),
+            "Failed for [REDACTED]",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

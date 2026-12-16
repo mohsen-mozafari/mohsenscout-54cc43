@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
 import {
@@ -162,6 +162,63 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
   };
 }
 
+type PythonResultEntry = {
+  video: Video;
+  breakout: number | null;
+  viewsPerDay: number | null;
+  engagementPct: number | null;
+  format: string;
+};
+
+const PythonVideoRow = memo(function PythonVideoRow({
+  item,
+  onPlay,
+  onToggleSave,
+}: {
+  item: PythonResultEntry;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const saved = useResearch((s) => s.savedVideos.some((v) => v.id === item.video.id));
+
+  return (
+    <View style={styles.resultItem}>
+      <View style={styles.resultTop}>
+        {item.breakout !== null && (
+          <View style={styles.breakoutPill}>
+            <Sparkles size={11.5} color={palette.live} strokeWidth={2} />
+            <Text style={styles.breakoutText}>Breakout {item.breakout.toFixed(1)}×</Text>
+          </View>
+        )}
+        {item.viewsPerDay !== null && (
+          <View style={styles.metricPill}>
+            <Text numberOfLines={1} style={styles.metricPillText}>
+              {compactCount(item.viewsPerDay)}/day
+            </Text>
+          </View>
+        )}
+        {item.engagementPct !== null && (
+          <View style={styles.metricPill}>
+            <Text numberOfLines={1} style={styles.metricPillText}>
+              {item.engagementPct.toFixed(1)}% eng
+            </Text>
+          </View>
+        )}
+        {!!item.format && (
+          <View style={styles.formatPill}>
+            <Text numberOfLines={1} style={styles.formatText}>
+              {item.format}
+            </Text>
+          </View>
+        )}
+      </View>
+      <VideoCard video={item.video} saved={saved} onPlay={onPlay} onToggleSave={onToggleSave} />
+    </View>
+  );
+});
+
 export default function PythonScoutScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -216,7 +273,9 @@ export default function PythonScoutScreen() {
   const mountedRef = useRef(true);
   const runningRef = useRef(loading);
   const wasActiveRef = useRef(loading);
-  const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
+  const playingSaved = useResearch((s) =>
+    playingVideo ? s.savedVideos.some((v) => v.id === playingVideo.id) : false,
+  );
   const isAndroid = Platform.OS === 'android';
 
   useEffect(() => {
@@ -317,7 +376,17 @@ export default function PythonScoutScreen() {
         maxResults,
       });
     },
-    [cancelling, clearPythonError, length, loading, maxResults, since, sort, startPythonScan, topic],
+    [
+      cancelling,
+      clearPythonError,
+      length,
+      loading,
+      maxResults,
+      since,
+      sort,
+      startPythonScan,
+      topic,
+    ],
   );
 
   const handleOpenWorkbook = useCallback(async () => {
@@ -388,61 +457,16 @@ export default function PythonScoutScreen() {
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
 
   const renderVideoItem = useCallback(
-    ({
-      item,
-    }: {
-      item: {
-        video: Video;
-        breakout: number | null;
-        viewsPerDay: number | null;
-        engagementPct: number | null;
-        format: string;
-      };
-    }) => (
-      <View style={styles.resultItem}>
-        <View style={styles.resultTop}>
-          {item.breakout !== null && (
-            <View style={styles.breakoutPill}>
-              <Sparkles size={11.5} color={palette.live} strokeWidth={2} />
-              <Text style={styles.breakoutText}>Breakout {item.breakout.toFixed(1)}×</Text>
-            </View>
-          )}
-          {item.viewsPerDay !== null && (
-            <View style={styles.metricPill}>
-              <Text numberOfLines={1} style={styles.metricPillText}>
-                {compactCount(item.viewsPerDay)}/day
-              </Text>
-            </View>
-          )}
-          {item.engagementPct !== null && (
-            <View style={styles.metricPill}>
-              <Text numberOfLines={1} style={styles.metricPillText}>
-                {item.engagementPct.toFixed(1)}% eng
-              </Text>
-            </View>
-          )}
-          {!!item.format && (
-            <View style={styles.formatPill}>
-              <Text numberOfLines={1} style={styles.formatText}>
-                {item.format}
-              </Text>
-            </View>
-          )}
-        </View>
-        <VideoCard
-          video={item.video}
-          saved={savedSet.has(item.video.id)}
-          onPlay={handlePlay}
-          onToggleSave={toggleSavedVideo}
-        />
-      </View>
+    ({ item }: { item: PythonResultEntry }) => (
+      <PythonVideoRow item={item} onPlay={handlePlay} onToggleSave={toggleSavedVideo} />
     ),
-    [handlePlay, palette.live, savedSet, styles, toggleSavedVideo],
+    [handlePlay, toggleSavedVideo],
   );
 
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
   const keyReady = configured && connectionStatus !== 'Invalid';
-  const needsKeySetup = !keyReady || Boolean(result && !result.ok && isPythonScoutInvalidKey(result));
+  const needsKeySetup =
+    !keyReady || Boolean(result && !result.ok && isPythonScoutInvalidKey(result));
   const displayedError = localError || error;
 
   const listHeader = (
@@ -825,10 +849,11 @@ export default function PythonScoutScreen() {
             ]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
-            initialNumToRender={3}
-            maxToRenderPerBatch={3}
+            removeClippedSubviews={Platform.OS === 'android'}
+            initialNumToRender={4}
+            maxToRenderPerBatch={6}
             updateCellsBatchingPeriod={50}
-            windowSize={5}
+            windowSize={7}
           />
         </KeyboardAvoidingView>
         <VideoPlayerModal
@@ -836,7 +861,7 @@ export default function PythonScoutScreen() {
           queue={videoQueue.length > 0 ? videoQueue : savedVideos}
           onClose={() => setPlayingVideo(null)}
           onSelect={setPlayingVideo}
-          saved={playingVideo ? savedSet.has(playingVideo.id) : false}
+          saved={playingSaved}
           onToggleSave={toggleSavedVideo}
         />
       </SafeAreaView>

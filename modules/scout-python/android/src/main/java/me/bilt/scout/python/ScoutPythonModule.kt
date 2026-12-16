@@ -99,7 +99,16 @@ class ScoutPythonModule : Module() {
 
       val task = ScanTask(promise = promise)
       if (requestId.isNotBlank()) {
-        activeScans[requestId] = task
+        val previous = activeScans.put(requestId, task)
+        if (previous != null) {
+          previous.cancelled.set(true)
+          if (!previous.started) {
+            previous.future?.cancel(false)
+            if (pendingPromises.remove(previous.promise)) {
+              previous.promise.reject("PYTHON_SCOUT_CANCELLED", "Python Scout scan cancelled.", null)
+            }
+          }
+        }
       }
       pendingPromises.add(promise)
       try {

@@ -1,5 +1,6 @@
 import { PressableFeedback } from 'heroui-native';
 import { RotateCcw } from 'lucide-react-native';
+import { memo } from 'react';
 import { Text, View } from 'react-native';
 import { Choices } from '@/components/scout/DeskUI';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
@@ -54,7 +55,7 @@ export const COUNT_CHOICES: { label: string; value: number }[] = [
   { label: '50', value: 50 },
 ];
 
-export function SearchFiltersPanel({
+export const SearchFiltersPanel = memo(function SearchFiltersPanel({
   options,
   activeFilterCount,
   onSelectFilter,
@@ -180,7 +181,7 @@ export function SearchFiltersPanel({
       </View>
     </View>
   );
-}
+});
 
 const getStyles = createThemedStyles((p) => ({
   filterPanel: {

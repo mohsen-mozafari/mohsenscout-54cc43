@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react-native';
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -74,6 +75,269 @@ function NoteGap() {
   return <View style={{ height: 12 }} />;
 }
 
+const NoteCardRow = memo(function NoteCardRow({
+  item,
+  onPlayVideo,
+  onOpenStory,
+  onSaveEdit,
+  onClearNote,
+  onCopyError,
+  onToggleQuote,
+  onRemoveTimestamp,
+}: {
+  item: UnifiedNoteItem;
+  onPlayVideo: (video: Video) => void;
+  onOpenStory: (story: Story) => void;
+  onSaveEdit: (key: string, note: string) => void;
+  onClearNote: (key: string) => void;
+  onCopyError: (msg: string) => void;
+  onToggleQuote: (itemId: string, quote: string) => void;
+  onRemoveTimestamp: (itemId: string, tsId: string) => void;
+}) {
+  const palette = useScoutPalette();
+  const styles = getStyles(useThemeMode());
+  const [isEditing, setIsEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState('');
+  const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
+
+  const quotes = item.annotation?.quotes ?? [];
+  const noteText = item.annotation?.note?.trim() ?? '';
+  const subtitleIsFa = hasPersianScript(item.subtitle);
+  const titleIsFa = hasPersianScript(item.title);
+  const draftIsFa = hasPersianScript(editDraft);
+
+  const handleCopy = async () => {
+    const parts = [
+      item.title,
+      item.subtitle,
+      noteText ? `Note: ${noteText}` : '',
+      ...quotes.map((q) => `> "${q}"`),
+      ...item.timestamps.map((t) => `[${formatTimestamp(t.seconds)}] ${t.text}`),
+    ].filter(Boolean);
+    onCopyError('');
+    try {
+      await Clipboard.setStringAsync(parts.join('\n\n'));
+      if (!mountedRef.current) return;
+      setCopied(true);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false);
+      }, 1800);
+    } catch {
+      if (mountedRef.current) {
+        onCopyError('Could not copy note to clipboard.');
+      }
+    }
+  };
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.cardHeader}>
+        <View style={styles.cardHeaderLeft}>
+          <View style={styles.sourceRow}>
+            <StickyNote size={12.5} color={palette.amber} strokeWidth={2} />
+            <Text numberOfLines={1} style={[styles.sourceText, subtitleIsFa && styles.faRtlInline]}>
+              {subtitleIsFa ? displayFaText(item.subtitle) : item.subtitle}
+            </Text>
+            {!!item.annotation?.tag && (
+              <View style={styles.tagBadge}>
+                <Text numberOfLines={1} style={styles.tagText}>
+                  {item.annotation.tag}
+                </Text>
+              </View>
+            )}
+          </View>
+          <Text numberOfLines={2} style={[styles.cardTitle, titleIsFa && styles.faRtlText]}>
+            {titleIsFa ? displayFaText(item.title) : item.title}
+          </Text>
+        </View>
+      </View>
+
+      {/* Note Content or Inline Editor */}
+      {isEditing ? (
+        <View style={styles.editBox}>
+          <TextInput
+            value={editDraft}
+            onChangeText={setEditDraft}
+            placeholder="Update your research note…"
+            placeholderTextColor={palette.quiet}
+            multiline
+            style={[styles.editInput, draftIsFa && styles.faRtlInput]}
+          />
+          <View style={styles.editActions}>
+            <PressableFeedback
+              accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6 }}
+              onPress={() => setIsEditing(false)}
+              style={styles.smallBtn}
+            >
+              <X size={13} color={palette.secondary} strokeWidth={2} />
+              <Text style={styles.smallBtnText}>Cancel</Text>
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="button"
+              hitSlop={{ top: 6, bottom: 6 }}
+              onPress={() => {
+                onSaveEdit(item.key, editDraft.trim());
+                setIsEditing(false);
+              }}
+              style={[styles.smallBtn, styles.smallBtnPrimary]}
+            >
+              <Check size={13} color={palette.accent} strokeWidth={2.2} />
+              <Text style={[styles.smallBtnText, { color: palette.accent }]}>Save</Text>
+            </PressableFeedback>
+          </View>
+        </View>
+      ) : noteText ? (
+        <View style={styles.noteBubble}>
+          <Text
+            selectable
+            style={[styles.noteBody, hasPersianScript(noteText) && styles.faRtlText]}
+          >
+            {hasPersianScript(noteText) ? displayFaText(noteText) : noteText}
+          </Text>
+        </View>
+      ) : null}
+
+      {/* Highlighted Quotes */}
+      {quotes.length > 0 && (
+        <View style={styles.quotesWrap}>
+          {quotes.map((quote) => {
+            const quoteFa = hasPersianScript(quote);
+            return (
+              <View key={quote} style={styles.quoteRow}>
+                <Highlighter
+                  size={12}
+                  color={palette.accent}
+                  strokeWidth={2}
+                  style={{ marginTop: 3 }}
+                />
+                <Text selectable style={[styles.quoteText, quoteFa && styles.faRtlText]}>
+                  “{quoteFa ? displayFaText(quote) : quote}”
+                </Text>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel={`Remove quote from ${item.title}`}
+                  onPress={() => onToggleQuote(item.itemId, quote)}
+                  style={styles.iconMini}
+                >
+                  <Trash2 size={14} color={palette.quiet} strokeWidth={1.9} />
+                </PressableFeedback>
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {/* Video Timestamp Notes */}
+      {item.timestamps.length > 0 && (
+        <View style={styles.quotesWrap}>
+          {item.timestamps.map((ts) => {
+            const tsFa = hasPersianScript(ts.text);
+            return (
+              <View key={ts.id} style={styles.tsRow}>
+                <View style={styles.tsBadge}>
+                  <Clock size={10.5} color={palette.accent} strokeWidth={2} />
+                  <Text style={styles.tsBadgeText}>{formatTimestamp(ts.seconds)}</Text>
+                </View>
+                <Text selectable style={[styles.tsText, tsFa && styles.faRtlText]}>
+                  {tsFa ? displayFaText(ts.text) : ts.text}
+                </Text>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityLabel={`Delete timestamp note at ${formatTimestamp(ts.seconds)}`}
+                  onPress={() => onRemoveTimestamp(item.itemId, ts.id)}
+                  style={styles.iconMini}
+                >
+                  <Trash2 size={14} color={palette.quiet} strokeWidth={1.9} />
+                </PressableFeedback>
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {/* Card Footer Actions */}
+      <View style={styles.cardFooter}>
+        {item.story && (
+          <PressableFeedback
+            accessibilityRole="button"
+            hitSlop={{ top: 6, bottom: 6 }}
+            onPress={() => {
+              if (item.story) onOpenStory(item.story);
+            }}
+            style={[styles.smallBtn, styles.smallBtnPrimary]}
+          >
+            <BookOpen size={12.5} color={palette.accent} strokeWidth={2} />
+            <Text style={[styles.smallBtnText, { color: palette.accent }]}>Read</Text>
+          </PressableFeedback>
+        )}
+        {item.video && (
+          <PressableFeedback
+            accessibilityRole="button"
+            hitSlop={{ top: 6, bottom: 6 }}
+            onPress={() => {
+              if (item.video) onPlayVideo(item.video);
+            }}
+            style={[styles.smallBtn, styles.smallBtnPrimary]}
+          >
+            <Play size={12.5} color={palette.accent} strokeWidth={2} />
+            <Text style={[styles.smallBtnText, { color: palette.accent }]}>Watch</Text>
+          </PressableFeedback>
+        )}
+        <PressableFeedback
+          accessibilityRole="button"
+          hitSlop={{ top: 6, bottom: 6 }}
+          onPress={() => {
+            setEditDraft(noteText);
+            setIsEditing(true);
+          }}
+          style={styles.smallBtn}
+        >
+          <Edit3 size={12.5} color={palette.secondary} strokeWidth={1.9} />
+          <Text style={styles.smallBtnText}>{noteText ? 'Edit' : 'Add note'}</Text>
+        </PressableFeedback>
+        <PressableFeedback
+          accessibilityRole="button"
+          hitSlop={{ top: 6, bottom: 6 }}
+          onPress={() => void handleCopy()}
+          style={styles.smallBtn}
+        >
+          {copied ? (
+            <Check size={12.5} color={palette.live} strokeWidth={2.2} />
+          ) : (
+            <Copy size={12.5} color={palette.secondary} strokeWidth={1.9} />
+          )}
+          <Text style={[styles.smallBtnText, copied && { color: palette.live }]}>
+            {copied ? 'Copied' : 'Copy'}
+          </Text>
+        </PressableFeedback>
+        {noteText ? (
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel={`Delete note for ${item.title}`}
+            hitSlop={{ top: 6, bottom: 6 }}
+            onPress={() => onClearNote(item.key)}
+            style={styles.smallBtn}
+          >
+            <Trash2 size={14} color={palette.danger} strokeWidth={1.9} />
+          </PressableFeedback>
+        ) : null}
+      </View>
+    </View>
+  );
+});
+
 export function NotesHub({
   onPlayVideo,
   header,
@@ -101,9 +365,6 @@ export function NotesHub({
 
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<NoteFilter>('all');
-  const [editingKey, setEditingKey] = useState('');
-  const [editDraft, setEditDraft] = useState('');
-  const [copiedKey, setCopiedKey] = useState('');
   const [copyError, setCopyError] = useState('');
   const [readerStory, setReaderStory] = useState<Story | null>(null);
 
@@ -223,51 +484,16 @@ export function NotesHub({
     });
   }, [allItems, filter, query]);
 
-  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-    };
-  }, []);
-
-  const handleCopyItem = useCallback(async (item: UnifiedNoteItem) => {
-    const parts = [
-      item.title,
-      item.subtitle,
-      item.annotation?.note?.trim() ? `Note: ${item.annotation.note.trim()}` : '',
-      ...(item.annotation?.quotes ?? []).map((q) => `> "${q}"`),
-      ...item.timestamps.map((t) => `[${formatTimestamp(t.seconds)}] ${t.text}`),
-    ].filter(Boolean);
-    setCopyError('');
-    try {
-      await Clipboard.setStringAsync(parts.join('\n\n'));
-      if (!mountedRef.current) return;
-      setCopiedKey(item.key);
-      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
-      copiedTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setCopiedKey('');
-      }, 1800);
-    } catch {
-      if (mountedRef.current) {
-        setCopyError('Could not copy note to clipboard.');
-      }
-    }
-  }, []);
-
   const handleSaveEdit = useCallback(
-    (item: UnifiedNoteItem) => {
-      setAnnotation(item.key, { note: editDraft.trim() });
-      setEditingKey('');
+    (key: string, note: string) => {
+      setAnnotation(key, { note });
     },
-    [editDraft, setAnnotation],
+    [setAnnotation],
   );
 
   const handleClearNote = useCallback(
-    (item: UnifiedNoteItem) => {
-      setAnnotation(item.key, { note: '' });
+    (key: string) => {
+      setAnnotation(key, { note: '' });
     },
     [setAnnotation],
   );
@@ -330,232 +556,19 @@ export function NotesHub({
   );
 
   const renderNoteCard = useCallback(
-    ({ item }: { item: UnifiedNoteItem }) => {
-      const isEditing = editingKey === item.key;
-      const isCopied = copiedKey === item.key;
-      const quotes = item.annotation?.quotes ?? [];
-      const noteText = item.annotation?.note?.trim() ?? '';
-      const subtitleIsFa = hasPersianScript(item.subtitle);
-      const titleIsFa = hasPersianScript(item.title);
-      const draftIsFa = hasPersianScript(editDraft);
-
-      return (
-        <View style={styles.card}>
-          <View style={styles.cardHeader}>
-            <View style={styles.cardHeaderLeft}>
-              <View style={styles.sourceRow}>
-                <StickyNote size={12.5} color={palette.amber} strokeWidth={2} />
-                <Text
-                  numberOfLines={1}
-                  style={[styles.sourceText, subtitleIsFa && styles.faRtlInline]}
-                >
-                  {subtitleIsFa ? displayFaText(item.subtitle) : item.subtitle}
-                </Text>
-                {!!item.annotation?.tag && (
-                  <View style={styles.tagBadge}>
-                    <Text numberOfLines={1} style={styles.tagText}>
-                      {item.annotation.tag}
-                    </Text>
-                  </View>
-                )}
-              </View>
-              <Text numberOfLines={2} style={[styles.cardTitle, titleIsFa && styles.faRtlText]}>
-                {titleIsFa ? displayFaText(item.title) : item.title}
-              </Text>
-            </View>
-          </View>
-
-          {/* Note Content or Inline Editor */}
-          {isEditing ? (
-            <View style={styles.editBox}>
-              <TextInput
-                value={editDraft}
-                onChangeText={setEditDraft}
-                placeholder="Update your research note…"
-                placeholderTextColor={palette.quiet}
-                multiline
-                style={[styles.editInput, draftIsFa && styles.faRtlInput]}
-              />
-              <View style={styles.editActions}>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  hitSlop={{ top: 6, bottom: 6 }}
-                  onPress={() => setEditingKey('')}
-                  style={styles.smallBtn}
-                >
-                  <X size={13} color={palette.secondary} strokeWidth={2} />
-                  <Text style={styles.smallBtnText}>Cancel</Text>
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  hitSlop={{ top: 6, bottom: 6 }}
-                  onPress={() => handleSaveEdit(item)}
-                  style={[styles.smallBtn, styles.smallBtnPrimary]}
-                >
-                  <Check size={13} color={palette.accent} strokeWidth={2.2} />
-                  <Text style={[styles.smallBtnText, { color: palette.accent }]}>Save</Text>
-                </PressableFeedback>
-              </View>
-            </View>
-          ) : noteText ? (
-            <View style={styles.noteBubble}>
-              <Text
-                selectable
-                style={[styles.noteBody, hasPersianScript(noteText) && styles.faRtlText]}
-              >
-                {hasPersianScript(noteText) ? displayFaText(noteText) : noteText}
-              </Text>
-            </View>
-          ) : null}
-
-          {/* Highlighted Quotes */}
-          {quotes.length > 0 && (
-            <View style={styles.quotesWrap}>
-              {quotes.map((quote) => {
-                const quoteFa = hasPersianScript(quote);
-                return (
-                  <View key={quote} style={styles.quoteRow}>
-                    <Highlighter
-                      size={12}
-                      color={palette.accent}
-                      strokeWidth={2}
-                      style={{ marginTop: 3 }}
-                    />
-                    <Text selectable style={[styles.quoteText, quoteFa && styles.faRtlText]}>
-                      “{quoteFa ? displayFaText(quote) : quote}”
-                    </Text>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      accessibilityLabel={`Remove quote from ${item.title}`}
-                      onPress={() => {
-                        toggleStoryQuote(item.itemId, quote);
-                      }}
-                      style={styles.iconMini}
-                    >
-                      <Trash2 size={14} color={palette.quiet} strokeWidth={1.9} />
-                    </PressableFeedback>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-
-          {/* Video Timestamp Notes */}
-          {item.timestamps.length > 0 && (
-            <View style={styles.quotesWrap}>
-              {item.timestamps.map((ts) => {
-                const tsFa = hasPersianScript(ts.text);
-                return (
-                  <View key={ts.id} style={styles.tsRow}>
-                    <View style={styles.tsBadge}>
-                      <Clock size={10.5} color={palette.accent} strokeWidth={2} />
-                      <Text style={styles.tsBadgeText}>{formatTimestamp(ts.seconds)}</Text>
-                    </View>
-                    <Text selectable style={[styles.tsText, tsFa && styles.faRtlText]}>
-                      {tsFa ? displayFaText(ts.text) : ts.text}
-                    </Text>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      accessibilityLabel={`Delete timestamp note at ${formatTimestamp(ts.seconds)}`}
-                      onPress={() => {
-                        removeTimestampNote(item.itemId, ts.id);
-                      }}
-                      style={styles.iconMini}
-                    >
-                      <Trash2 size={14} color={palette.quiet} strokeWidth={1.9} />
-                    </PressableFeedback>
-                  </View>
-                );
-              })}
-            </View>
-          )}
-
-          {/* Card Footer Actions */}
-          <View style={styles.cardFooter}>
-            {item.story && (
-              <PressableFeedback
-                accessibilityRole="button"
-                hitSlop={{ top: 6, bottom: 6 }}
-                onPress={() => setReaderStory(item.story ?? null)}
-                style={[styles.smallBtn, styles.smallBtnPrimary]}
-              >
-                <BookOpen size={12.5} color={palette.accent} strokeWidth={2} />
-                <Text style={[styles.smallBtnText, { color: palette.accent }]}>Read</Text>
-              </PressableFeedback>
-            )}
-            {item.video && (
-              <PressableFeedback
-                accessibilityRole="button"
-                hitSlop={{ top: 6, bottom: 6 }}
-                onPress={() => {
-                  if (item.video) onPlayVideo(item.video);
-                }}
-                style={[styles.smallBtn, styles.smallBtnPrimary]}
-              >
-                <Play size={12.5} color={palette.accent} strokeWidth={2} />
-                <Text style={[styles.smallBtnText, { color: palette.accent }]}>Watch</Text>
-              </PressableFeedback>
-            )}
-            <PressableFeedback
-              accessibilityRole="button"
-              hitSlop={{ top: 6, bottom: 6 }}
-              onPress={() => {
-                setEditDraft(noteText);
-                setEditingKey(item.key);
-              }}
-              style={styles.smallBtn}
-            >
-              <Edit3 size={12.5} color={palette.secondary} strokeWidth={1.9} />
-              <Text style={styles.smallBtnText}>{noteText ? 'Edit' : 'Add note'}</Text>
-            </PressableFeedback>
-            <PressableFeedback
-              accessibilityRole="button"
-              hitSlop={{ top: 6, bottom: 6 }}
-              onPress={() => void handleCopyItem(item)}
-              style={styles.smallBtn}
-            >
-              {isCopied ? (
-                <Check size={12.5} color={palette.live} strokeWidth={2.2} />
-              ) : (
-                <Copy size={12.5} color={palette.secondary} strokeWidth={1.9} />
-              )}
-              <Text style={[styles.smallBtnText, isCopied && { color: palette.live }]}>
-                {isCopied ? 'Copied' : 'Copy'}
-              </Text>
-            </PressableFeedback>
-            {noteText ? (
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel={`Delete note for ${item.title}`}
-                hitSlop={{ top: 6, bottom: 6 }}
-                onPress={() => handleClearNote(item)}
-                style={styles.smallBtn}
-              >
-                <Trash2 size={14} color={palette.danger} strokeWidth={1.9} />
-              </PressableFeedback>
-            ) : null}
-          </View>
-        </View>
-      );
-    },
-    [
-      copiedKey,
-      editDraft,
-      editingKey,
-      handleClearNote,
-      handleCopyItem,
-      handleSaveEdit,
-      onPlayVideo,
-      palette.accent,
-      palette.amber,
-      palette.danger,
-      palette.live,
-      palette.quiet,
-      palette.secondary,
-      removeTimestampNote,
-      styles,
-      toggleStoryQuote,
-    ],
+    ({ item }: { item: UnifiedNoteItem }) => (
+      <NoteCardRow
+        item={item}
+        onPlayVideo={onPlayVideo}
+        onOpenStory={setReaderStory}
+        onSaveEdit={handleSaveEdit}
+        onClearNote={handleClearNote}
+        onCopyError={setCopyError}
+        onToggleQuote={toggleStoryQuote}
+        onRemoveTimestamp={removeTimestampNote}
+      />
+    ),
+    [handleClearNote, handleSaveEdit, onPlayVideo, removeTimestampNote, toggleStoryQuote],
   );
 
   return (

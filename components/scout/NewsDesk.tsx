@@ -165,7 +165,11 @@ const DeskRefreshButton = memo(function DeskRefreshButton({
       style={[styles.iconPill, pending && styles.iconPillBusy]}
     >
       <Animated.View style={refreshSpinStyle}>
-        <RefreshCw size={13.5} color={pending ? palette.accent : palette.secondary} strokeWidth={2} />
+        <RefreshCw
+          size={13.5}
+          color={pending ? palette.accent : palette.secondary}
+          strokeWidth={2}
+        />
       </Animated.View>
     </PressableFeedback>
   );
@@ -630,7 +634,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
           >
             <View style={styles.chipInner}>
               <X size={12} color={palette.danger} strokeWidth={2.2} />
-              <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, styles.dangerChipTextActive]}>
+              <Text
+                numberOfLines={1}
+                style={[ui.chipText, deskUi.chipText, styles.dangerChipTextActive]}
+              >
                 Reset
               </Text>
             </View>
@@ -650,7 +657,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
             >
               <View style={styles.chipInner}>
-                <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
+                <Text
+                  numberOfLines={1}
+                  style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}
+                >
                   {filters.publisher}
                 </Text>
                 <X size={11.5} color={palette.accent} strokeWidth={2.2} />
@@ -666,7 +676,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
             >
               <View style={styles.chipInner}>
-                <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
+                <Text
+                  numberOfLines={1}
+                  style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}
+                >
                   {filters.topic}
                 </Text>
                 <X size={11.5} color={palette.accent} strokeWidth={2.2} />
@@ -682,7 +695,10 @@ export function NewsDesk({ desk }: { desk: Desk }) {
               style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
             >
               <View style={styles.chipInner}>
-                <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
+                <Text
+                  numberOfLines={1}
+                  style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}
+                >
                   {dateOptions.find((d) => d.value === filters.days)?.label ?? 'Filtered date'}
                 </Text>
                 <X size={11.5} color={palette.accent} strokeWidth={2.2} />
@@ -778,7 +794,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 >
                   <Text
                     numberOfLines={1}
-                    style={[ui.chipText, deskUi.chipText, trendingOnly && styles.watchChipTextActive]}
+                    style={[
+                      ui.chipText,
+                      deskUi.chipText,
+                      trendingOnly && styles.watchChipTextActive,
+                    ]}
                   >
                     {trendingOnly ? 'Showing trending' : 'Filter trending'}
                   </Text>
@@ -835,7 +855,11 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 >
                   <Text
                     numberOfLines={1}
-                    style={[ui.chipText, deskUi.chipText, watchlistOnly && styles.watchChipTextActive]}
+                    style={[
+                      ui.chipText,
+                      deskUi.chipText,
+                      watchlistOnly && styles.watchChipTextActive,
+                    ]}
                   >
                     {watchlistOnly
                       ? `Filtering · ${watchlistCount}`
@@ -883,7 +907,15 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                   style={[ui.chip, deskUi.chip, ui.chipActive, deskUi.chipActive]}
                 >
                   <View style={styles.chipInner}>
-                    <Text numberOfLines={1} style={[ui.chipText, deskUi.chipText, ui.chipTextActive, deskUi.chipTextActive]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        ui.chipText,
+                        deskUi.chipText,
+                        ui.chipTextActive,
+                        deskUi.chipTextActive,
+                      ]}
+                    >
                       {word}
                     </Text>
                     <X size={12} color={palette.accent} strokeWidth={2} />
@@ -1020,14 +1052,21 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={styles.statusStart}>
                     <View style={[styles.dot, { backgroundColor: sourceDot }]} />
-                    <Text numberOfLines={1} style={[ui.label, deskUi.label, !enabled && styles.disabledLabel]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[ui.label, deskUi.label, !enabled && styles.disabledLabel]}
+                    >
                       {source.name}
                       {isCustom ? ' · Custom' : ''}
                     </Text>
                   </View>
                   <Text
                     numberOfLines={2}
-                    style={[ui.small, deskUi.small, snap?.problem && enabled ? { color: palette.danger } : null]}
+                    style={[
+                      ui.small,
+                      deskUi.small,
+                      snap?.problem && enabled ? { color: palette.danger } : null,
+                    ]}
                   >
                     {statusText}
                   </Text>
@@ -1045,7 +1084,13 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                     <RefreshCw
                       size={14}
                       strokeWidth={1.85}
-                      color={isRetrying ? palette.quiet : snap?.problem ? palette.amber : palette.secondary}
+                      color={
+                        isRetrying
+                          ? palette.quiet
+                          : snap?.problem
+                            ? palette.amber
+                            : palette.secondary
+                      }
                     />
                   </Button>
                 )}

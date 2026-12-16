@@ -179,12 +179,16 @@ export function SearchBar({
             style={[
               ui.filterButton,
               deskUi.filterButton,
-              expanded || hasActiveFilters ? [ui.filterButtonActive, deskUi.filterButtonActive] : null,
+              expanded || hasActiveFilters
+                ? [ui.filterButtonActive, deskUi.filterButtonActive]
+                : null,
             ]}
           >
             <SlidersHorizontal size={17} color={palette.accent} strokeWidth={1.85} />
           </Button>
-          {hasActiveFilters && <View pointerEvents="none" style={[ui.filterDot, deskUi.filterDot]} />}
+          {hasActiveFilters && (
+            <View pointerEvents="none" style={[ui.filterDot, deskUi.filterDot]} />
+          )}
         </View>
       )}
     </View>
@@ -224,7 +228,11 @@ export function Choices<T extends string | number>({
       >
         <Text
           numberOfLines={1}
-          style={[ui.chipText, deskUi.chipText, active ? [ui.chipTextActive, deskUi.chipTextActive] : null]}
+          style={[
+            ui.chipText,
+            deskUi.chipText,
+            active ? [ui.chipTextActive, deskUi.chipTextActive] : null,
+          ]}
         >
           {option.label}
         </Text>
@@ -427,10 +435,7 @@ export const Action = memo(function Action({
             ? [ui.action, { backgroundColor: palette.bg, borderColor: palette.border }]
             : active
               ? [ui.actionActive, deskUi.actionActive]
-              : [
-                  ui.action,
-                  { backgroundColor: theme.surfaceSoft, borderColor: theme.lineStrong },
-                ],
+              : [ui.action, { backgroundColor: theme.surfaceSoft, borderColor: theme.lineStrong }],
         pressed && !isDisabled ? ui.actionPressed : null,
         isDisabled ? ui.actionDisabled : null,
       ]}

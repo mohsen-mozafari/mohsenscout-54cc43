@@ -8,7 +8,7 @@ import {
   TrendingUp,
   Users,
 } from 'lucide-react-native';
-import { useState } from 'react';
+import { memo, useState } from 'react';
 import { I18nManager, Text, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 import { displayFaText, hasPersianScript } from '@/components/scout/DeskUI';
@@ -49,7 +49,7 @@ const TITLE_FORMAT_ORDER: readonly TitleFormat[] = [
   'statement',
 ];
 
-export function RadarInsightsPanel({
+export const RadarInsightsPanel = memo(function RadarInsightsPanel({
   analysis,
   activeFormat,
   onSelectFormat,
@@ -163,9 +163,7 @@ export function RadarInsightsPanel({
                     preserveAspectRatio="none"
                     accessible={false}
                   >
-                    {fireW > 0 && (
-                      <Rect x={0} y={0} width={fireW} height={7} fill={palette.live} />
-                    )}
+                    {fireW > 0 && <Rect x={0} y={0} width={fireW} height={7} fill={palette.live} />}
                     {hotW > 0 && (
                       <Rect x={fireW} y={0} width={hotW} height={7} fill={palette.amber} />
                     )}
@@ -374,7 +372,7 @@ export function RadarInsightsPanel({
       )}
     </View>
   );
-}
+});
 
 const getStyles = createThemedStyles((p) => {
   const softInset = p.isObsidian ? p.surfaceSoft : 'rgba(186, 222, 255, 0.035)';

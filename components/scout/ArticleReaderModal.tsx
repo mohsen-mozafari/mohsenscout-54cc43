@@ -15,7 +15,7 @@ import {
   StickyNote,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
   I18nManager,
@@ -117,6 +117,10 @@ function ArticleReaderModalInner({
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const storyRef = useRef(story);
+  useLayoutEffect(() => {
+    storyRef.current = story;
+  }, [story]);
 
   const isLoadingArticle = loading || (visible && loadedStoryId !== story.id);
 
@@ -177,6 +181,7 @@ function ArticleReaderModalInner({
 
   const loadArticle = useCallback(
     async (force = false) => {
+      const targetStory = storyRef.current;
       articleAbortRef.current?.abort();
       const controller = new AbortController();
       articleAbortRef.current = controller;
@@ -191,18 +196,18 @@ function ArticleReaderModalInner({
         setFaTitle('');
       }
       try {
-        const result = await fetchFullArticle(story, {
+        const result = await fetchFullArticle(targetStory, {
           forceRefresh: force,
           signal: controller.signal,
         });
         if (requestIdRef.current !== reqId || controller.signal.aborted) return;
         setParagraphs(result.paragraphs);
-        setLoadedStoryId(story.id);
+        setLoadedStoryId(targetStory.id);
       } catch (err) {
         if (requestIdRef.current !== reqId || controller.signal.aborted) return;
-        const fallback = [story.body || story.summary].filter(Boolean);
+        const fallback = [targetStory.body || targetStory.summary].filter(Boolean);
         setParagraphs(fallback);
-        setLoadedStoryId(story.id);
+        setLoadedStoryId(targetStory.id);
         setError(
           err instanceof Error
             ? `${err.message} Showing feed text instead.`
@@ -214,7 +219,7 @@ function ArticleReaderModalInner({
         }
       }
     },
-    [story],
+    [story.id, story.url],
   );
 
   useEffect(() => {
@@ -223,6 +228,7 @@ function ArticleReaderModalInner({
       translateAbortRef.current?.abort();
       return undefined;
     }
+    const targetStory = storyRef.current;
     articleAbortRef.current?.abort();
     translateAbortRef.current?.abort();
     const controller = new AbortController();
@@ -231,7 +237,7 @@ function ArticleReaderModalInner({
     let active = true;
     void (async () => {
       try {
-        const result = await fetchFullArticle(story, {
+        const result = await fetchFullArticle(targetStory, {
           forceRefresh: false,
           signal: controller.signal,
         });
@@ -244,10 +250,10 @@ function ArticleReaderModalInner({
         setError('');
         scrollProgress.set(0);
         setParagraphs(result.paragraphs);
-        setLoadedStoryId(story.id);
+        setLoadedStoryId(targetStory.id);
       } catch (err) {
         if (!active || requestIdRef.current !== reqId || controller.signal.aborted) return;
-        const fallback = [story.body || story.summary].filter(Boolean);
+        const fallback = [targetStory.body || targetStory.summary].filter(Boolean);
         modeIntentRef.current = 'en';
         setReadMode('en');
         setFaTitle('');
@@ -255,7 +261,7 @@ function ArticleReaderModalInner({
         setTranslating(false);
         scrollProgress.set(0);
         setParagraphs(fallback);
-        setLoadedStoryId(story.id);
+        setLoadedStoryId(targetStory.id);
         setError(
           err instanceof Error
             ? `${err.message} Showing feed text instead.`
@@ -273,7 +279,7 @@ function ArticleReaderModalInner({
       translateAbortRef.current?.abort();
       requestIdRef.current += 1;
     };
-  }, [visible, story, scrollProgress]);
+  }, [visible, story.id, story.url, scrollProgress]);
 
   const handleSelectMode = async (mode: ReadMode) => {
     modeIntentRef.current = mode;

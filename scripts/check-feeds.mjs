@@ -8,6 +8,8 @@
 import { sources } from '../lib/scout/sources.ts';
 
 const READER_UA = 'MOHSEN-SCOUT/1.0 (+https://github.com; RSS/Atom Reader)';
+const BROWSER_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 
 function looksLikeNonEmptyFeed(text) {
   const trimmed = text.trim();
@@ -80,14 +82,18 @@ function isTransientStatus(status) {
   );
 }
 
-async function checkUrlOnce(url) {
+async function checkUrlOnce(url, profile = 'reader') {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 10_000);
   const started = Date.now();
   try {
     const headers = {
-      'User-Agent': READER_UA,
-      Accept: 'application/rss+xml, application/atom+xml, application/xml, application/json, */*',
+      'User-Agent': profile === 'browser' ? BROWSER_UA : READER_UA,
+      'Accept-Language': 'en-US,en;q=0.9',
+      Accept:
+        profile === 'browser'
+          ? 'text/html,application/xhtml+xml,application/xml;q=0.9,application/json;q=0.8,*/*;q=0.7'
+          : 'application/rss+xml, application/atom+xml, application/xml, application/json, */*',
     };
     if (isGoogleOrYouTubeUrl(url)) {
       headers.Cookie = 'SOCS=CAI';
@@ -115,10 +121,15 @@ async function checkUrlOnce(url) {
 }
 
 async function checkUrl(url) {
-  const first = await checkUrlOnce(url);
-  if (first.ok || !isTransientStatus(first.status)) return first;
+  let result = await checkUrlOnce(url, 'reader');
+  if (result.ok) return result;
+  if (result.status === 403 || result.status === 406) {
+    result = await checkUrlOnce(url, 'browser');
+    if (result.ok) return result;
+  }
+  if (!isTransientStatus(result.status)) return result;
   await new Promise((resolve) => setTimeout(resolve, 1500));
-  return checkUrlOnce(url);
+  return checkUrlOnce(url, result.status === 403 || result.status === 406 ? 'browser' : 'reader');
 }
 
 async function checkSource(desk, source) {

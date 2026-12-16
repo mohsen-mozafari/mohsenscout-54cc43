@@ -303,7 +303,8 @@ export const ViewDistributionChart = memo(function ViewDistributionChart({
               const barH = bar.count > 0 ? Math.max(6, bar.heightRatio * plotH) : 2;
               const x = cx - barW / 2;
               const y = padTop + plotH - barH;
-              const fill = bar.count === 0 ? palette.line : bar.isPeak ? palette.live : palette.accent;
+              const fill =
+                bar.count === 0 ? palette.line : bar.isPeak ? palette.live : palette.accent;
               const fillOpacity = bar.count === 0 ? 0.5 : bar.isPeak ? 0.92 : 0.72;
               return (
                 <Rect
@@ -373,18 +374,19 @@ export const UploadHeatmapChart = memo(function UploadHeatmapChart({
     const rows = matrix.dayLabels.map((dayLabel, dayIndex) => ({
       dayLabel,
       dayIndex,
-      cells: matrix.blockLabels.map((blockLabel, blockIndex) =>
-        matrix.cells.find((c) => c.dayIndex === dayIndex && c.blockIndex === blockIndex) ?? {
-          dayIndex,
-          blockIndex,
-          dayLabel,
-          blockLabel,
-          uploadCount: 0,
-          averageViews: 0,
-          intensity: 0,
-          isBest: false,
-          lowSample: false,
-        },
+      cells: matrix.blockLabels.map(
+        (blockLabel, blockIndex) =>
+          matrix.cells.find((c) => c.dayIndex === dayIndex && c.blockIndex === blockIndex) ?? {
+            dayIndex,
+            blockIndex,
+            dayLabel,
+            blockLabel,
+            uploadCount: 0,
+            averageViews: 0,
+            intensity: 0,
+            isBest: false,
+            lowSample: false,
+          },
       ),
     }));
     return rows;
@@ -412,7 +414,9 @@ export const UploadHeatmapChart = memo(function UploadHeatmapChart({
             {row.cells.map((cell) => {
               const active = cell.uploadCount > 0;
               const baseColor = cell.isBest ? palette.live : palette.accent;
-              const bg = active ? hexToRgba(baseColor, 0.16 + cell.intensity * 0.72) : palette.raised;
+              const bg = active
+                ? hexToRgba(baseColor, 0.16 + cell.intensity * 0.72)
+                : palette.raised;
               const border = cell.isBest
                 ? palette.live
                 : active
@@ -450,10 +454,24 @@ export const UploadHeatmapChart = memo(function UploadHeatmapChart({
 
       <View style={styles.heatmapFooter}>
         <View style={styles.legendItem}>
-          <View style={[styles.swatch, { backgroundColor: palette.raised, borderColor: palette.line }]} />
-          <View style={[styles.swatch, { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder }]} />
-          <View style={[styles.swatch, { backgroundColor: palette.accent, borderColor: palette.accent }]} />
-          <View style={[styles.swatch, { backgroundColor: palette.live, borderColor: palette.live }]} />
+          <View
+            style={[styles.swatch, { backgroundColor: palette.raised, borderColor: palette.line }]}
+          />
+          <View
+            style={[
+              styles.swatch,
+              { backgroundColor: palette.accentSoft, borderColor: palette.accentBorder },
+            ]}
+          />
+          <View
+            style={[
+              styles.swatch,
+              { backgroundColor: palette.accent, borderColor: palette.accent },
+            ]}
+          />
+          <View
+            style={[styles.swatch, { backgroundColor: palette.live, borderColor: palette.live }]}
+          />
           <Text style={styles.legendText}>Avg views intensity (count inside cell)</Text>
         </View>
       </View>

@@ -12,7 +12,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
-import { getMetaValueStrict, setMetaValue } from '@/lib/scout/db';
 import { httpUrl } from '@/lib/scout/feed';
 import { clearRecoveryCache, recoverArticleImages } from '@/lib/scout/image-recovery';
 import {
@@ -20,9 +19,7 @@ import {
   dedupeGalleryUris,
   evictResolvedPhoto,
   expandHighResCandidates,
-  exportResolvedPhotos,
   getResolvedPhoto,
-  hydrateResolvedPhotos,
   isImageRecentlyFailed,
   nativeImageHeadersFor,
   photoIdentityKey,
@@ -36,7 +33,12 @@ import {
   type ImageFailureReason,
   type LoadedPhoto,
 } from '@/lib/scout/photo-quality';
-import { storagePool } from '@/lib/scout/scheduler';
+import {
+  areResolvedPhotosReady,
+  ensureResolvedPhotosHydrated,
+  schedulePersistResolvedPhotos,
+  subscribeResolvedPhotos,
+} from '@/lib/scout/resolved-photos';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { Action, ui, useDeskUi } from './DeskUI';
 import { StoryPhotoViewer } from './StoryPhotoViewer';
@@ -63,50 +65,7 @@ const RETRY_OVERALL_CEILING_MS = 28_000;
 
 type ImageStage = 'direct' | 'proxy' | 'og_fetch' | 'og_load' | 'failed';
 
-const RESOLVED_PHOTOS_META_KEY = 'resolved_photos_v1';
 const preferredImages = new Map<string, string>();
-let resolvedPhotosHydrationInFlight = false;
-let resolvedPhotosHydratedOk = false;
-let resolvedPhotosReady = false;
-const resolvedPhotosListeners = new Set<() => void>();
-let persistTimer: ReturnType<typeof setTimeout> | null = null;
-
-function ensureResolvedPhotosHydrated(): void {
-  if (resolvedPhotosHydratedOk || resolvedPhotosHydrationInFlight) return;
-  resolvedPhotosHydrationInFlight = true;
-  void getMetaValueStrict(RESOLVED_PHOTOS_META_KEY)
-    .then((res) => {
-      if (res.ok) {
-        hydrateResolvedPhotos(res.data);
-        resolvedPhotosHydratedOk = true;
-      }
-    })
-    .catch(() => undefined)
-    .finally(() => {
-      resolvedPhotosHydrationInFlight = false;
-      resolvedPhotosReady = true;
-      for (const listener of resolvedPhotosListeners) {
-        listener();
-      }
-      resolvedPhotosListeners.clear();
-    });
-}
-
-function schedulePersistResolvedPhotos(): void {
-  if (!resolvedPhotosHydratedOk) return;
-  if (persistTimer) return;
-  persistTimer = setTimeout(() => {
-    persistTimer = null;
-    if (!resolvedPhotosHydratedOk) return;
-    const payload = exportResolvedPhotos(600);
-    void storagePool
-      .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
-        priority: 'background',
-        dedupeKey: 'storage:resolved-photos',
-      })
-      .catch(() => undefined);
-  }, 1500);
-}
 
 export const NewsStoryImage = memo(function NewsStoryImage({
   uri,
@@ -204,18 +163,15 @@ function Photo({
   const failureReasonsRef = useRef<ImageFailureReason[]>([]);
 
   useEffect(() => {
-    if (resolvedPhotosReady) return undefined;
-    const onHydrated = () => {
+    if (areResolvedPhotosReady()) return undefined;
+    const unsubscribe = subscribeResolvedPhotos(() => {
       const hydrated = getResolvedPhoto(key);
       if (!hydrated) return;
       setPinnedPhoto((prev) => prev ?? hydrated);
       setLoaded((prev) => prev ?? hydrated);
-    };
-    resolvedPhotosListeners.add(onHydrated);
+    });
     ensureResolvedPhotosHydrated();
-    return () => {
-      resolvedPhotosListeners.delete(onHydrated);
-    };
+    return unsubscribe;
   }, [key]);
 
   const stages = useMemo(() => {

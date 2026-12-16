@@ -280,7 +280,7 @@ def _sleep_interruptible(seconds: float, sleeper, cancel_check=None) -> None:
 
 
 def _redact_secret(text: str, secret: str) -> str:
-    if not text or not secret:
+    if not text or not secret or len(secret) < 6:
         return text
     return text.replace(secret, "[REDACTED]")
 

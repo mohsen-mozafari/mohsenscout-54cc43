@@ -12,7 +12,7 @@ import {
   SlidersHorizontal,
   X,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -150,6 +150,77 @@ function bandLabel(band: OpportunityCandidate['band']): string {
   return 'Unscored';
 }
 
+const RadarCandidateRow = memo(function RadarCandidateRow({
+  item,
+  onPlay,
+  onToggleSave,
+}: {
+  item: OpportunityCandidate;
+  onPlay: (video: Video) => void;
+  onToggleSave: (video: Video) => void;
+}) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const saved = useResearch((s) => s.savedVideos.some((v) => v.id === item.video.id));
+  const color = bandColor(item.band, palette);
+  const surface = bandSurface(item.band, palette);
+
+  return (
+    <View style={styles.candidate}>
+      <View style={styles.signalRow}>
+        <View style={styles.signalLeft}>
+          <View
+            style={[
+              styles.signalPill,
+              { backgroundColor: surface.bg, borderColor: surface.border },
+            ]}
+          >
+            <Text numberOfLines={1} style={[styles.signalText, { color }]}>
+              {bandLabel(item.band)}
+            </Text>
+            {item.momentumScore !== null && (
+              <Text style={[styles.signalScore, { color }]}>{item.momentumScore.toFixed(1)}</Text>
+            )}
+          </View>
+          {item.contentType === 'short' && (
+            <View style={styles.shortBadge}>
+              <Text numberOfLines={1} style={styles.shortBadgeText}>
+                Short
+              </Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.signalRight}>
+          {item.viewsPerDay !== null && (
+            <Text numberOfLines={1} style={styles.velocityText}>
+              {compactCount(item.viewsPerDay)}/day
+            </Text>
+          )}
+          {item.relativeToMedian !== null && (
+            <Text numberOfLines={1} style={styles.medianMultText}>
+              {item.relativeToMedian.toFixed(1)}× med
+            </Text>
+          )}
+        </View>
+      </View>
+
+      <VideoCard video={item.video} saved={saved} onPlay={onPlay} onToggleSave={onToggleSave} />
+
+      <View style={styles.detailRow}>
+        <Text numberOfLines={1} style={styles.detailText}>
+          {item.engagementRatePct !== null
+            ? `${item.engagementRatePct.toFixed(2)}% eng`
+            : 'No eng data'}
+        </Text>
+        <Text style={styles.detailDot}>·</Text>
+        <Text numberOfLines={1} style={styles.detailText}>
+          {formatTitleFormatLabel(item.titleFormat)}
+        </Text>
+      </View>
+    </View>
+  );
+});
+
 export default function OpportunityRadarScreen() {
   const insets = useSafeAreaInsets();
   const palette = useScoutPalette();
@@ -167,6 +238,9 @@ export default function OpportunityRadarScreen() {
   const pushSearchHistory = useResearch((state) => state.pushSearchHistory);
   const lastRadarSearch = useResearch((state) => state.lastRadarSearch);
   const setLastRadarSearch = useResearch((state) => state.setLastRadarSearch);
+  const playingSaved = useResearch((state) =>
+    playing ? state.savedVideos.some((v) => v.id === playing.id) : false,
+  );
 
   const [query, setQuery] = useState(() => lastRadarSearch?.query ?? '');
   const [days, setDays] = useState<number>(() => lastRadarSearch?.days ?? DEFAULT_RADAR_DAYS);
@@ -527,72 +601,10 @@ export default function OpportunityRadarScreen() {
   );
 
   const renderCandidate = useCallback(
-    ({ item }: { item: OpportunityCandidate }) => {
-      const color = bandColor(item.band, palette);
-      const surface = bandSurface(item.band, palette);
-      return (
-        <View style={styles.candidate}>
-          <View style={styles.signalRow}>
-            <View style={styles.signalLeft}>
-              <View
-                style={[
-                  styles.signalPill,
-                  { backgroundColor: surface.bg, borderColor: surface.border },
-                ]}
-              >
-                <Text numberOfLines={1} style={[styles.signalText, { color }]}>
-                  {bandLabel(item.band)}
-                </Text>
-                {item.momentumScore !== null && (
-                  <Text style={[styles.signalScore, { color }]}>
-                    {item.momentumScore.toFixed(1)}
-                  </Text>
-                )}
-              </View>
-              {item.contentType === 'short' && (
-                <View style={styles.shortBadge}>
-                  <Text numberOfLines={1} style={styles.shortBadgeText}>
-                    Short
-                  </Text>
-                </View>
-              )}
-            </View>
-            <View style={styles.signalRight}>
-              {item.viewsPerDay !== null && (
-                <Text numberOfLines={1} style={styles.velocityText}>
-                  {compactCount(item.viewsPerDay)}/day
-                </Text>
-              )}
-              {item.relativeToMedian !== null && (
-                <Text numberOfLines={1} style={styles.medianMultText}>
-                  {item.relativeToMedian.toFixed(1)}× med
-                </Text>
-              )}
-            </View>
-          </View>
-
-          <VideoCard
-            video={item.video}
-            saved={savedSet.has(item.video.id)}
-            onPlay={handlePlay}
-            onToggleSave={toggleSavedVideo}
-          />
-
-          <View style={styles.detailRow}>
-            <Text numberOfLines={1} style={styles.detailText}>
-              {item.engagementRatePct !== null
-                ? `${item.engagementRatePct.toFixed(2)}% eng`
-                : 'No eng data'}
-            </Text>
-            <Text style={styles.detailDot}>·</Text>
-            <Text numberOfLines={1} style={styles.detailText}>
-              {formatTitleFormatLabel(item.titleFormat)}
-            </Text>
-          </View>
-        </View>
-      );
-    },
-    [handlePlay, palette, savedSet, styles, toggleSavedVideo],
+    ({ item }: { item: OpportunityCandidate }) => (
+      <RadarCandidateRow item={item} onPlay={handlePlay} onToggleSave={toggleSavedVideo} />
+    ),
+    [handlePlay, toggleSavedVideo],
   );
 
   const keyReady = configured && connectionStatus !== 'Invalid';
@@ -663,7 +675,10 @@ export default function OpportunityRadarScreen() {
             onPress={() => {
               setShowControls((prev) => !prev);
             }}
-            style={[styles.iconBtn, (showControls || activeFilterCount > 0) && styles.iconBtnActive]}
+            style={[
+              styles.iconBtn,
+              (showControls || activeFilterCount > 0) && styles.iconBtnActive,
+            ]}
           >
             <SlidersHorizontal
               size={16}
@@ -945,7 +960,10 @@ export default function OpportunityRadarScreen() {
           <Text numberOfLines={1} style={styles.engineTitle}>
             Channel Analyzer
           </Text>
-          <Text numberOfLines={1} style={[styles.engineMeta, channelScanning && styles.engineMetaActive]}>
+          <Text
+            numberOfLines={1}
+            style={[styles.engineMeta, channelScanning && styles.engineMetaActive]}
+          >
             {channelScanning ? 'Scanning…' : 'Up to 200 uploads'}
           </Text>
         </PressableFeedback>
@@ -964,7 +982,10 @@ export default function OpportunityRadarScreen() {
             <Text numberOfLines={1} style={[styles.engineTitle, styles.engineTitlePython]}>
               Python Scout
             </Text>
-            <Text numberOfLines={1} style={[styles.engineMeta, pythonScanning && styles.engineMetaLive]}>
+            <Text
+              numberOfLines={1}
+              style={[styles.engineMeta, pythonScanning && styles.engineMetaLive]}
+            >
               {pythonScanning ? 'Scanning…' : 'Excel .xlsx report'}
             </Text>
           </PressableFeedback>
@@ -1089,7 +1110,7 @@ export default function OpportunityRadarScreen() {
           queue={playerQueue}
           onSelect={setPlaying}
           onClose={handleClosePlayer}
-          saved={playing ? savedSet.has(playing.id) : false}
+          saved={playingSaved}
           onToggleSave={toggleSavedVideo}
         />
       </SafeAreaView>

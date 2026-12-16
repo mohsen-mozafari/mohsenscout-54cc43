@@ -15,6 +15,7 @@ import {
   writeCachedTranslation,
   writeDeskSnapshots,
 } from '../lib/scout/db';
+import { parseFeedAsync } from '../lib/scout/feed';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   clearImageFailures,
@@ -568,5 +569,120 @@ void test('final audit — Cosmic/Obsidian dual-theme fidelity, background scan 
   assert.ok(
     librarySrc.includes('Excel Reports (') && librarySrc.includes('Clear Excel reports'),
     'Library storage panel must display Excel workbook metrics and cleanup control',
+  );
+});
+
+void test('final tenth-pass regressions: 2000-char summary cap, reader refresh stability, shared resolved photos, serialized meta writes, per-row list memoization, and CI lockfile', async () => {
+  const longBody = 'Spaceflight telemetry '.repeat(140); // > 2800 chars
+  const fakeSource = {
+    name: 'Test Space Desk',
+    desk: 'space' as const,
+    official: true,
+    site: 'https://example.org',
+    feed: 'https://example.org/feed.json',
+    fallbackFeeds: [],
+    note: '',
+  };
+
+  const jsonFeed = JSON.stringify({
+    version: 'https://jsonfeed.org/version/1.1',
+    title: 'Test Space',
+    items: [
+      {
+        id: '1',
+        url: 'https://example.org/story-json',
+        title: 'Mars Rover Deep Core Sample',
+        content_text: longBody,
+        date_published: '2026-12-10T10:00:00Z',
+      },
+    ],
+  });
+  const jsonStories = await parseFeedAsync(jsonFeed, fakeSource);
+  assert.equal(jsonStories.length, 1);
+  assert.equal(jsonStories[0]?.summary.length, 2000);
+
+  // Malformed XML (<unclosed> inside title/tag forcing loose XML fallback)
+  const looseXml = `<?xml version="1.0"?>
+<rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/">
+<channel>
+<item>
+<title>Rocket Launch <broken</title>
+<link>https://example.org/story-loose</link>
+<content:encoded>${longBody}</content:encoded>
+</item>
+</channel>
+</rss>`;
+  const looseStories = await parseFeedAsync(looseXml, fakeSource);
+  assert.equal(looseStories.length, 1);
+  assert.equal(looseStories[0]?.summary.length, 2000);
+
+  const [
+    feedWorkerSrc,
+    readerSrc,
+    newsImgSrc,
+    videoCardSrc,
+    playerSrc,
+    pickerSrc,
+    dbSrc,
+    newsStoreSrc,
+    radarSrc,
+    searchSrc,
+    pythonSrc,
+    librarySrc,
+    notesHubSrc,
+  ] = await Promise.all([
+    readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/NewsStoryImage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoCard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/ProjectPickerModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/db.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  assert.equal(
+    (feedWorkerSrc.match(/\.slice\(0, 2000\)/g) ?? []).length >= 2,
+    true,
+    'feed-worker.ts must clamp JSON and XML summary fallbacks to 2000 chars',
+  );
+  assert.ok(
+    readerSrc.includes('storyRef.current') &&
+      readerSrc.includes('[visible, story.id, story.url, scrollProgress]'),
+    'ArticleReaderModal must key loading on story.id/url so background refreshes do not wipe active reading state',
+  );
+  assert.ok(
+    newsImgSrc.includes('@/lib/scout/resolved-photos') &&
+      videoCardSrc.includes('@/lib/scout/resolved-photos') &&
+      videoCardSrc.includes('schedulePersistResolvedPhotos()') &&
+      videoCardSrc.includes('nativeImageHeadersFor') &&
+      playerSrc.includes('nativeImageHeadersFor'),
+    'NewsStoryImage, VideoCard, and VideoPlayerModal must share resolved-photos persistence and native headers',
+  );
+  assert.ok(
+    pickerSrc.includes('onShow={() => {'),
+    'ProjectPickerModal must reset stale draft/error state via Modal onShow',
+  );
+  assert.ok(
+    dbSrc.includes('enqueueWrite(() => AsyncStorage.setItem(META_KEY(key), value))'),
+    'setMetaValueStrict must serialize through enqueueWrite',
+  );
+  assert.ok(
+    newsStoreSrc.includes('fetchAndParseFeed(src, src.feed!, ctrl.signal, prev?.resolvedUrl'),
+    'refreshSource must pass prev?.resolvedUrl as preferredUrl',
+  );
+  assert.ok(
+    radarSrc.includes('const RadarCandidateRow = memo') &&
+      searchSrc.includes('const SearchVideoRow = memo') &&
+      searchSrc.includes('const YouTubeApiKeyPanel = memo') &&
+      pythonSrc.includes('const PythonVideoRow = memo') &&
+      librarySrc.includes('const SavedLibraryVideoCard = memo') &&
+      notesHubSrc.includes('const NoteCardRow = memo'),
+    'List screens and panels must isolate per-row state and text inputs with React.memo',
   );
 });

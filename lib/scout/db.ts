@@ -605,7 +605,7 @@ export async function getMetaValue(key: string): Promise<string | null> {
 }
 
 export async function setMetaValueStrict(key: string, value: string): Promise<void> {
-  await AsyncStorage.setItem(META_KEY(key), value);
+  await enqueueWrite(() => AsyncStorage.setItem(META_KEY(key), value));
 }
 
 export async function setMetaValue(key: string, value: string): Promise<void> {

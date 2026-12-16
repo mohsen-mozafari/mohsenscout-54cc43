@@ -99,11 +99,7 @@
   },
   "overrides": {
     "cross-spawn": "7.1.2",
-    "expo": {
-      "@expo/cli": {
-        "ws": "8.23.1"
-      }
-    }
+    "ws@^8.0.0": "8.23.1"
   },
   "engines": {
     "node": ">=20.19.4"

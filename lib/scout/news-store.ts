@@ -1052,7 +1052,10 @@ export const useNews = create<NewsStore>((set, get) => ({
       const result = await withHostThrottle(
         src.feed,
         () =>
-          fetchAndParseFeed(src, src.feed!, ctrl.signal, undefined, { priority: 'critical', desk }),
+          fetchAndParseFeed(src, src.feed!, ctrl.signal, prev?.resolvedUrl, {
+            priority: 'critical',
+            desk,
+          }),
         ctrl.signal,
       );
       if (isStale()) return;

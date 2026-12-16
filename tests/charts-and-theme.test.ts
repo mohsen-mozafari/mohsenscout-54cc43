@@ -9,7 +9,10 @@ import {
 import { getScoutPalette } from '../lib/scout/theme';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
-import { distributionBuckets, durationSplit } from '../lib/scout/vendor/tubescope/lib/report-metrics';
+import {
+  distributionBuckets,
+  durationSplit,
+} from '../lib/scout/vendor/tubescope/lib/report-metrics';
 import type { RawVideo, VideoRow } from '../lib/scout/vendor/tubescope/types';
 
 function makeRow(
