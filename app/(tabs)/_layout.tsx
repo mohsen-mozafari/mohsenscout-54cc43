@@ -1,7 +1,7 @@
 import { Tabs, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useCallback, useEffect, useMemo } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { scheduleOnRN } from 'react-native-worklets';
 import { CosmicBackdrop } from '@/components/scout/CosmicBackdrop';
@@ -85,12 +85,17 @@ export default function TabLayout() {
           <Tabs
             backBehavior="history"
             tabBar={(props) => <LiquidGlassTabBar {...props} />}
-            screenOptions={{
+            screenOptions={({ route }) => ({
               headerShown: false,
               lazy: false,
-              freezeOnBlur: true,
-              sceneStyle: { backgroundColor: 'transparent' },
-            }}
+              freezeOnBlur: Platform.OS !== 'web',
+              sceneStyle: {
+                backgroundColor: 'transparent',
+                ...(Platform.OS === 'web' && route.name !== tabSegment
+                  ? { display: 'none' }
+                  : null),
+              },
+            })}
           >
             {views.map(({ name, title, label }) => (
               <Tabs.Screen

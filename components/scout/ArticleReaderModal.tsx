@@ -179,48 +179,45 @@ function ArticleReaderModalInner({
     }
   };
 
-  const loadArticle = useCallback(
-    async (force = false) => {
-      const targetStory = storyRef.current;
-      articleAbortRef.current?.abort();
-      const controller = new AbortController();
-      articleAbortRef.current = controller;
-      const reqId = ++requestIdRef.current;
-      setLoading(true);
-      setTranslating(false);
-      setError('');
-      if (force) {
-        modeIntentRef.current = 'en';
-        setReadMode('en');
-        setFaParagraphs(null);
-        setFaTitle('');
+  const loadArticle = useCallback(async (force = false) => {
+    const targetStory = storyRef.current;
+    articleAbortRef.current?.abort();
+    const controller = new AbortController();
+    articleAbortRef.current = controller;
+    const reqId = ++requestIdRef.current;
+    setLoading(true);
+    setTranslating(false);
+    setError('');
+    if (force) {
+      modeIntentRef.current = 'en';
+      setReadMode('en');
+      setFaParagraphs(null);
+      setFaTitle('');
+    }
+    try {
+      const result = await fetchFullArticle(targetStory, {
+        forceRefresh: force,
+        signal: controller.signal,
+      });
+      if (requestIdRef.current !== reqId || controller.signal.aborted) return;
+      setParagraphs(result.paragraphs);
+      setLoadedStoryId(targetStory.id);
+    } catch (err) {
+      if (requestIdRef.current !== reqId || controller.signal.aborted) return;
+      const fallback = [targetStory.body || targetStory.summary].filter(Boolean);
+      setParagraphs(fallback);
+      setLoadedStoryId(targetStory.id);
+      setError(
+        err instanceof Error
+          ? `${err.message} Showing feed text instead.`
+          : 'Could not extract full article. Showing feed text instead.',
+      );
+    } finally {
+      if (requestIdRef.current === reqId) {
+        setLoading(false);
       }
-      try {
-        const result = await fetchFullArticle(targetStory, {
-          forceRefresh: force,
-          signal: controller.signal,
-        });
-        if (requestIdRef.current !== reqId || controller.signal.aborted) return;
-        setParagraphs(result.paragraphs);
-        setLoadedStoryId(targetStory.id);
-      } catch (err) {
-        if (requestIdRef.current !== reqId || controller.signal.aborted) return;
-        const fallback = [targetStory.body || targetStory.summary].filter(Boolean);
-        setParagraphs(fallback);
-        setLoadedStoryId(targetStory.id);
-        setError(
-          err instanceof Error
-            ? `${err.message} Showing feed text instead.`
-            : 'Could not extract full article. Showing feed text instead.',
-        );
-      } finally {
-        if (requestIdRef.current === reqId) {
-          setLoading(false);
-        }
-      }
-    },
-    [story.id, story.url],
-  );
+    }
+  }, []);
 
   useEffect(() => {
     if (!visible) {
@@ -228,7 +225,11 @@ function ArticleReaderModalInner({
       translateAbortRef.current?.abort();
       return undefined;
     }
-    const targetStory = storyRef.current;
+    const latestStory = storyRef.current;
+    const targetStory =
+      latestStory.id === story.id && latestStory.url === story.url
+        ? latestStory
+        : { ...latestStory, id: story.id, url: story.url };
     articleAbortRef.current?.abort();
     translateAbortRef.current?.abort();
     const controller = new AbortController();

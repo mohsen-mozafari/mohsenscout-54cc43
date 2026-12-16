@@ -95,8 +95,8 @@ export const CosmicBackdrop = memo(function CosmicBackdrop() {
 
       {/* Seamless dissolve into pure AMOLED black */}
       <LinearGradient
-        colors={['transparent', 'rgba(0, 0, 0, 0.48)', '#000000']}
-        locations={[0, 0.58, 1]}
+        colors={['transparent', 'rgba(0, 0, 0, 0.52)', '#000000', '#000000']}
+        locations={[0, 0.55, 0.96, 1]}
         start={{ x: 0.5, y: 0 }}
         end={{ x: 0.5, y: 1 }}
         style={styles.amoledDissolve}
@@ -114,9 +114,8 @@ const styles = StyleSheet.create({
     top: 0,
     left: 0,
     right: 0,
-    bottom: 0,
     width: '100%',
-    height: '100%',
+    height: 410,
   },
   orbitalSvg: {
     position: 'absolute',
@@ -128,9 +127,9 @@ const styles = StyleSheet.create({
   },
   amoledDissolve: {
     position: 'absolute',
-    top: 220,
+    top: 210,
     left: 0,
     right: 0,
-    height: 190,
+    height: 202,
   },
 });

@@ -238,9 +238,6 @@ export default function OpportunityRadarScreen() {
   const pushSearchHistory = useResearch((state) => state.pushSearchHistory);
   const lastRadarSearch = useResearch((state) => state.lastRadarSearch);
   const setLastRadarSearch = useResearch((state) => state.setLastRadarSearch);
-  const playingSaved = useResearch((state) =>
-    playing ? state.savedVideos.some((v) => v.id === playing.id) : false,
-  );
 
   const [query, setQuery] = useState(() => lastRadarSearch?.query ?? '');
   const [days, setDays] = useState<number>(() => lastRadarSearch?.days ?? DEFAULT_RADAR_DAYS);
@@ -272,6 +269,9 @@ export default function OpportunityRadarScreen() {
   const [error, setError] = useState('');
   const [warning, setWarning] = useState(() => lastRadarSearch?.warning ?? '');
   const [playing, setPlaying] = useState<Video | null>(null);
+  const playingSaved = useResearch((state) =>
+    playing ? state.savedVideos.some((v) => v.id === playing.id) : false,
+  );
   const [hydratedFrom, setHydratedFrom] = useState<number | null>(
     () => lastRadarSearch?.savedAt ?? null,
   );
@@ -367,7 +367,6 @@ export default function OpportunityRadarScreen() {
   }, [connectionRevision]);
 
   const analysis = useMemo(() => analyzeOpportunityVideos(videos), [videos]);
-  const savedSet = useMemo(() => new Set(savedVideos.map((video) => video.id)), [savedVideos]);
 
   const currentScanSig = useMemo(
     () =>
@@ -435,7 +434,7 @@ export default function OpportunityRadarScreen() {
     setLengthFilter('all');
     setFormatFilter('all');
     setSortMode('momentum');
-  }, []);
+  }, [setBandFilter, setFormatFilter, setLengthFilter, setSortMode]);
 
   const resetAllFilters = useCallback(() => {
     setUserEdited(true);
@@ -448,7 +447,18 @@ export default function OpportunityRadarScreen() {
     setLengthFilter('all');
     setFormatFilter('all');
     setSortMode('momentum');
-  }, []);
+  }, [
+    setBandFilter,
+    setDays,
+    setFormatFilter,
+    setLanguage,
+    setLengthFilter,
+    setRegionCode,
+    setSampleCount,
+    setSearchOrder,
+    setSortMode,
+    setUserEdited,
+  ]);
 
   const runSearch = useCallback(
     async (requestedQuery = query) => {
@@ -564,12 +574,23 @@ export default function OpportunityRadarScreen() {
       regionCode,
       sampleCount,
       searchOrder,
+      setBandFilter,
+      setError,
+      setFormatFilter,
+      setHydratedFrom,
       setLastRadarSearch,
+      setLengthFilter,
+      setLoading,
+      setScannedSig,
+      setSearched,
+      setUserEdited,
+      setVideos,
+      setWarning,
     ],
   );
 
-  const handlePlay = useCallback((video: Video) => setPlaying(video), []);
-  const handleClosePlayer = useCallback(() => setPlaying(null), []);
+  const handlePlay = useCallback((video: Video) => setPlaying(video), [setPlaying]);
+  const handleClosePlayer = useCallback(() => setPlaying(null), [setPlaying]);
   const handleOpenChannelAnalyzer = useCallback((channelTarget?: string) => {
     const trimmed = typeof channelTarget === 'string' ? channelTarget.trim() : '';
     if (trimmed) {
@@ -587,7 +608,7 @@ export default function OpportunityRadarScreen() {
       setQuery(pattern);
       void runSearch(pattern);
     },
-    [loading, runSearch],
+    [loading, runSearch, setQuery],
   );
 
   const playerQueue = useMemo(

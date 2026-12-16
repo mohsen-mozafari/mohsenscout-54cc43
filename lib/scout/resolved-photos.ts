@@ -35,7 +35,7 @@ export function ensureResolvedPhotosHydrated(): void {
     .finally(() => {
       hydrationInFlight = false;
       ready = true;
-      for (const listener of [...listeners]) {
+      for (const listener of Array.from(listeners)) {
         listener();
       }
       listeners.clear();

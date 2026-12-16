@@ -777,7 +777,7 @@ export default function Library() {
           onCopyError={setSavedActionError}
         />
       ),
-    [toggleSavedVideo],
+    [setPlayingVideo, setProjectPickerItem, setSavedActionError, toggleSavedVideo],
   );
 
   return (

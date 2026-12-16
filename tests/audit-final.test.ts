@@ -630,6 +630,8 @@ void test('final tenth-pass regressions: 2000-char summary cap, reader refresh s
     pythonSrc,
     librarySrc,
     notesHubSrc,
+    tabsLayoutSrc,
+    cosmicSrc,
   ] = await Promise.all([
     readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
@@ -644,6 +646,8 @@ void test('final tenth-pass regressions: 2000-char summary cap, reader refresh s
     readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/_layout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/CosmicBackdrop.tsx', import.meta.url), 'utf8'),
   ]);
 
   assert.equal(
@@ -669,7 +673,7 @@ void test('final tenth-pass regressions: 2000-char summary cap, reader refresh s
     'ProjectPickerModal must reset stale draft/error state via Modal onShow',
   );
   assert.ok(
-    dbSrc.includes('enqueueWrite(() => AsyncStorage.setItem(META_KEY(key), value))'),
+    dbSrc.includes('enqueueWrite(`meta:${key}`, () => AsyncStorage.setItem(META_KEY(key), value))'),
     'setMetaValueStrict must serialize through enqueueWrite',
   );
   assert.ok(
@@ -684,5 +688,19 @@ void test('final tenth-pass regressions: 2000-char summary cap, reader refresh s
       librarySrc.includes('const SavedLibraryVideoCard = memo') &&
       notesHubSrc.includes('const NoteCardRow = memo'),
     'List screens and panels must isolate per-row state and text inputs with React.memo',
+  );
+  assert.ok(
+    radarSrc.indexOf('const [playing, setPlaying]') >= 0 &&
+      radarSrc.indexOf('const [playing, setPlaying]') < radarSrc.indexOf('const playingSaved ='),
+    'OpportunityRadar playing state must be initialized before playingSaved selector reads it',
+  );
+  assert.ok(
+    tabsLayoutSrc.includes('route.name !== tabSegment') &&
+      tabsLayoutSrc.includes("display: 'none'"),
+    'Tabs layout must hide inactive scenes on Web so tabs never bleed through each other',
+  );
+  assert.ok(
+    cosmicSrc.includes('height: 410') && cosmicSrc.includes('height: 202'),
+    'CosmicBackdrop must constrain skyImage above the AMOLED dissolve cutoff so no horizon seam appears',
   );
 });

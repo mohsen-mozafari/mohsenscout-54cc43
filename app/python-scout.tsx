@@ -454,7 +454,7 @@ export default function PythonScoutScreen() {
     }
   }, [videos]);
 
-  const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
+  const handlePlay = useCallback((video: Video) => setPlayingVideo(video), [setPlayingVideo]);
 
   const renderVideoItem = useCallback(
     ({ item }: { item: PythonResultEntry }) => (

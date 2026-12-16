@@ -349,7 +349,6 @@ export function NotesHub({
   contentContainerStyle?: StyleProp<ViewStyle>;
   listRef?: RefObject<FlatList<UnifiedNoteItem> | null>;
 }) {
-  const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   const deskUi = useDeskUi();
   const annotations = useResearch((s) => s.annotations);
