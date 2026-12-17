@@ -14,7 +14,14 @@ import {
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { I18nManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { Action, ErrorBanner, openYouTubeUrl, ui, useDeskUi } from '@/components/scout/DeskUI';
+import {
+  Action,
+  ErrorBanner,
+  formatVideoDateLabel,
+  openYouTubeUrl,
+  ui,
+  useDeskUi,
+} from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { recordDiagnostic } from '@/lib/scout/crash-log';
@@ -527,7 +534,9 @@ function VideoCardInner({
           <Text numberOfLines={1} style={styles.channel}>
             {video.channel}
           </Text>
-          {!!video.date && <Text style={[ui.small, deskUi.small]}>· {video.date}</Text>}
+          {Boolean(formatVideoDateLabel(video.date)) && (
+            <Text style={[ui.small, deskUi.small]}>· {formatVideoDateLabel(video.date)}</Text>
+          )}
           {video.stats.slice(0, 2).map((stat) => (
             <Text key={stat.label} style={[ui.small, deskUi.small]}>
               · {formatCount(stat.count)} {stat.label}

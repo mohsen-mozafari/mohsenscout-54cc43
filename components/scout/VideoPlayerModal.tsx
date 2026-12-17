@@ -54,7 +54,14 @@ import {
 import Animated, { FadeIn, FadeOut } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { create } from 'zustand';
-import { Action, ErrorBanner, openYouTubeUrl, ui, useDeskUi } from '@/components/scout/DeskUI';
+import {
+  Action,
+  ErrorBanner,
+  formatVideoDateLabel,
+  openYouTubeUrl,
+  ui,
+  useDeskUi,
+} from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
 import { YouTubeAuthModal } from '@/components/scout/YouTubeAuthModal';
@@ -1422,7 +1429,11 @@ function VideoPlayerSheet({
 
                 <View style={styles.metaRow}>
                   <Text style={styles.channel}>{video.channel}</Text>
-                  {!!video.date && <Text style={[ui.small, deskUi.small]}>· {video.date}</Text>}
+                  {Boolean(formatVideoDateLabel(video.date)) && (
+                    <Text style={[ui.small, deskUi.small]}>
+                      · {formatVideoDateLabel(video.date)}
+                    </Text>
+                  )}
                   {video.stats.map((stat) => (
                     <Text key={stat.label} style={[ui.small, deskUi.small]}>
                       · {formatCount(stat.count)} {stat.label}

@@ -765,7 +765,16 @@ void test('Full-project audit fixes: scan start locks, pure Web embed, safe save
     'VideoPlayerModal must fall back across poster thumbnails and preserve playback preferences across reloads',
   );
   assert.ok(
-    channelAnalysisSrc.includes("abortErr.name = 'AbortError'"),
-    'channel-analysis.ts must throw an AbortError-named error when cancelled',
+    channelAnalysisSrc.includes("abortErr.name = 'AbortError'") &&
+      channelAnalysisSrc.includes('seenPairKeys'),
+    'channel-analysis.ts must throw an AbortError-named error when cancelled and deduplicate relatedTitlePairs',
+  );
+  const videoCardSrc = await readFile(
+    new URL('../components/scout/VideoCard.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.ok(
+    videoCardSrc.includes('formatVideoDateLabel') && playerSrc.includes('formatVideoDateLabel'),
+    'VideoCard and VideoPlayerModal must format ISO publication dates into human-readable dates',
   );
 });

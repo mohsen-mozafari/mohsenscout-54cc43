@@ -510,6 +510,16 @@ export function prettyDate(date: number | null | undefined) {
   return date && Number.isFinite(date) ? dateFormatter.format(date) : 'Date unavailable';
 }
 
+export function formatVideoDateLabel(raw: string | undefined): string {
+  const trimmed = raw?.trim();
+  if (!trimmed) return '';
+  if (/^\d{4}-\d{2}-\d{2}T/.test(trimmed)) {
+    const ms = Date.parse(trimmed);
+    if (Number.isFinite(ms)) return prettyDate(ms);
+  }
+  return trimmed;
+}
+
 export const ui = StyleSheet.create({
   root: { flex: 1, backgroundColor: ink.bg },
   frame: {

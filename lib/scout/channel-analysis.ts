@@ -308,6 +308,7 @@ export function buildChannelAnalysis(
     .filter((candidate) => candidate.momentumScore !== null)
     .slice(0, 20);
   const relatedTitlePairs: RelatedTitlePair[] = [];
+  const seenPairKeys = new Set<string>();
   for (let i = 0; i < similarityPool.length; i++) {
     for (let j = i + 1; j < similarityPool.length; j++) {
       const first = similarityPool[i];
@@ -316,8 +317,14 @@ export function buildChannelAnalysis(
       const firstNormalized = first.row.title.trim().toLowerCase();
       const secondNormalized = second.row.title.trim().toLowerCase();
       if (!firstNormalized || firstNormalized === secondNormalized) continue;
+      const pairKey =
+        firstNormalized < secondNormalized
+          ? `${firstNormalized}::${secondNormalized}`
+          : `${secondNormalized}::${firstNormalized}`;
+      if (seenPairKeys.has(pairKey)) continue;
       const similarity = similarityScore(first.row.title, second.row.title);
       if (similarity >= 0.25) {
+        seenPairKeys.add(pairKey);
         relatedTitlePairs.push({
           firstTitle: first.row.title,
           secondTitle: second.row.title,

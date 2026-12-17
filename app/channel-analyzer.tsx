@@ -567,11 +567,11 @@ const RelatedTitlePairsPanel = memo(function RelatedTitlePairsPanel({
         <Text style={styles.panelTitle}>Related title structures</Text>
       </View>
       <View style={styles.listStack}>
-        {relatedTitlePairs.map((pair) => {
+        {relatedTitlePairs.map((pair, idx) => {
           const firstFa = hasPersianScript(pair.firstTitle);
           const secondFa = hasPersianScript(pair.secondTitle);
           return (
-            <View key={`${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
+            <View key={`${idx}-${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
               <View style={styles.pairHeader}>
                 <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% overlap</Text>
               </View>
