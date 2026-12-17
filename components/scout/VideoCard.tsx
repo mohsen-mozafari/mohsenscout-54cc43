@@ -1,6 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
 import { Image } from 'expo-image';
-import { PressableFeedback } from 'heroui-native';
 import {
   ArrowUpRight,
   Bookmark,
@@ -14,7 +13,7 @@ import {
   TrendingUp,
 } from 'lucide-react-native';
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { I18nManager, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { I18nManager, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { Action, ErrorBanner, openYouTubeUrl, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
 import { StoryPhotoViewer } from '@/components/scout/StoryPhotoViewer';
@@ -108,12 +107,23 @@ function VideoCardInner({
   const [thumbAttempt, setThumbAttempt] = useState(0);
   const [thumbLoaded, setThumbLoaded] = useState(() => Boolean(initialCachedThumb));
   const [thumbDeadlineHit, setThumbDeadlineHit] = useState(false);
+  const thumbLoadedRef = useRef(Boolean(initialCachedThumb));
+  const pinnedThumbUriRef = useRef<string | undefined>(initialCachedThumb?.uri);
+  const attemptTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const deadlineTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mountedRef = useRef(true);
+  const activeVideoIdRef = useRef(video.id);
+  const translateAbortRef = useRef<AbortController | null>(null);
+  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastSaveTapRef = useRef(0);
 
   useEffect(() => {
     if (areResolvedPhotosReady()) return undefined;
     const unsubscribe = subscribeResolvedPhotos(() => {
       const hydrated = getResolvedPhoto(thumbCacheKey);
-      if (!hydrated) return;
+      if (!hydrated || thumbLoadedRef.current) return;
+      thumbLoadedRef.current = true;
+      pinnedThumbUriRef.current = hydrated.uri;
       setPinnedThumbUri((prev) => prev ?? hydrated.uri);
       setThumbLoaded(true);
     });
@@ -122,8 +132,6 @@ function VideoCardInner({
   }, [thumbCacheKey]);
   const [projectOpen, setProjectOpen] = useState(false);
   const [copiedBrief, setCopiedBrief] = useState(false);
-  const copiedTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastSaveTapRef = useRef(0);
 
   const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
   const velocity = useMemo(() => computeViewVelocity(video), [video]);
@@ -188,31 +196,39 @@ function VideoCardInner({
 
   // Per-candidate thumbnail timeout so a stalled CDN/ytimg socket never blocks the card.
   useEffect(() => {
-    if (thumbLoaded || !activeThumbUri) return undefined;
+    if (thumbLoaded || thumbLoadedRef.current || !activeThumbUri) return undefined;
     const timeoutMs = thumbAttempt > 0 ? THUMB_RETRY_TIMEOUT_MS : THUMB_ATTEMPT_TIMEOUT_MS;
     const timer = setTimeout(() => {
+      attemptTimerRef.current = null;
+      if (!mountedRef.current || thumbLoadedRef.current) return;
       recordImageFailure(activeThumbUri, 'timeout');
       setThumbIndex((i) => i + 1);
     }, timeoutMs);
-    return () => clearTimeout(timer);
+    attemptTimerRef.current = timer;
+    return () => {
+      if (attemptTimerRef.current === timer) attemptTimerRef.current = null;
+      clearTimeout(timer);
+    };
   }, [activeThumbUri, thumbAttempt, thumbLoaded]);
 
   // Hard overall deadline for video thumbnail loading.
   useEffect(() => {
-    if (thumbLoaded || thumbDeadlineHit) return undefined;
+    if (thumbLoaded || thumbLoadedRef.current || thumbDeadlineHit) return undefined;
     const deadlineMs = thumbAttempt > 0 ? THUMB_RETRY_DEADLINE_MS : THUMB_OVERALL_DEADLINE_MS;
     const timer = setTimeout(() => {
+      deadlineTimerRef.current = null;
+      if (!mountedRef.current || thumbLoadedRef.current) return;
       setThumbDeadlineHit(true);
       recordDiagnostic('image', `YouTube thumbnail deadline exceeded for ${video.id}`, {
         level: 'warn',
       });
     }, deadlineMs);
-    return () => clearTimeout(timer);
+    deadlineTimerRef.current = timer;
+    return () => {
+      if (deadlineTimerRef.current === timer) deadlineTimerRef.current = null;
+      clearTimeout(timer);
+    };
   }, [thumbAttempt, thumbDeadlineHit, thumbLoaded, video.id]);
-
-  const mountedRef = useRef(true);
-  const activeVideoIdRef = useRef(video.id);
-  const translateAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     activeVideoIdRef.current = video.id;
@@ -225,6 +241,8 @@ function VideoCardInner({
       mountedRef.current = false;
       translateAbortRef.current?.abort();
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
+      if (attemptTimerRef.current) clearTimeout(attemptTimerRef.current);
+      if (deadlineTimerRef.current) clearTimeout(deadlineTimerRef.current);
     };
   }, []);
 
@@ -297,16 +315,27 @@ function VideoCardInner({
     }
   }, [notes, video]);
 
+  const handlePlayPress = useCallback(() => {
+    onPlay(video);
+  }, [onPlay, video]);
+
+  const handleToggleSavePress = useCallback(() => {
+    const now = Date.now();
+    if (now - lastSaveTapRef.current < 260) return;
+    lastSaveTapRef.current = now;
+    onToggleSave(video);
+  }, [onToggleSave, video]);
+
   return (
     <View style={styles.card}>
       {/* Tapping anywhere on the thumbnail plays the video directly (no redundant Play button) */}
       <View style={styles.thumbWrap}>
         {activeThumbUri && thumbSource ? (
-          <PressableFeedback
-            onPress={() => onPlay(video)}
+          <Pressable
+            onPress={handlePlayPress}
             accessibilityRole="button"
             accessibilityLabel={`Play ${video.title}`}
-            style={styles.thumbPress}
+            style={({ pressed }) => [styles.thumbPress, pressed && styles.thumbPressed]}
           >
             <Image
               key={`${thumbAttempt}:${activeThumbUri}`}
@@ -315,7 +344,7 @@ function VideoCardInner({
               cachePolicy={thumbAttempt > 0 && !pinnedThumbUri ? 'none' : 'memory-disk'}
               contentFit="cover"
               priority="normal"
-              transition={initialCachedThumb && pinnedThumbUri ? 0 : 120}
+              transition={initialCachedThumb ? 0 : 60}
               style={styles.thumbImage}
               onLoad={({ source }) => {
                 const current = activeThumbCandidateRef.current;
@@ -327,6 +356,14 @@ function VideoCardInner({
                 ) {
                   return;
                 }
+                if (attemptTimerRef.current) {
+                  clearTimeout(attemptTimerRef.current);
+                  attemptTimerRef.current = null;
+                }
+                if (deadlineTimerRef.current) {
+                  clearTimeout(deadlineTimerRef.current);
+                  deadlineTimerRef.current = null;
+                }
                 const invalidReason = validateLoadedPhoto(
                   activeThumbUri,
                   source.width,
@@ -334,9 +371,11 @@ function VideoCardInner({
                 );
                 if (invalidReason) {
                   // Always reject tiny pixels and 120x90 YouTube gray placeholders, even on the last candidate.
-                  if (pinnedThumbUri) {
+                  thumbLoadedRef.current = false;
+                  if (pinnedThumbUri || pinnedThumbUriRef.current) {
                     evictResolvedPhoto(thumbCacheKey);
                     schedulePersistResolvedPhotos();
+                    pinnedThumbUriRef.current = undefined;
                     setPinnedThumbUri(undefined);
                     setThumbLoaded(false);
                   }
@@ -350,11 +389,16 @@ function VideoCardInner({
                   height: source.height || 360,
                 });
                 schedulePersistResolvedPhotos();
-                if (!pinnedThumbUri) {
+                if (!pinnedThumbUriRef.current) {
                   recordImageLoaded();
-                  setPinnedThumbUri(activeThumbUri);
                 }
-                setThumbLoaded(true);
+                thumbLoadedRef.current = true;
+                pinnedThumbUriRef.current = activeThumbUri;
+                // Avoid mid-scroll setState re-renders when the initial candidate loaded cleanly.
+                if (thumbIndex > 0 || thumbAttempt > 0) {
+                  setPinnedThumbUri(activeThumbUri);
+                  setThumbLoaded(true);
+                }
               }}
               onError={() => {
                 const current = activeThumbCandidateRef.current;
@@ -366,9 +410,15 @@ function VideoCardInner({
                 ) {
                   return;
                 }
-                if (pinnedThumbUri) {
+                if (attemptTimerRef.current) {
+                  clearTimeout(attemptTimerRef.current);
+                  attemptTimerRef.current = null;
+                }
+                thumbLoadedRef.current = false;
+                if (pinnedThumbUri || pinnedThumbUriRef.current) {
                   evictResolvedPhoto(thumbCacheKey);
                   schedulePersistResolvedPhotos();
+                  pinnedThumbUriRef.current = undefined;
                   setPinnedThumbUri(undefined);
                   setThumbLoaded(false);
                   setThumbIndex(0);
@@ -378,9 +428,9 @@ function VideoCardInner({
                 setThumbIndex((i) => i + 1);
               }}
             />
-          </PressableFeedback>
+          </Pressable>
         ) : (
-          <PressableFeedback
+          <Pressable
             accessibilityRole="button"
             accessibilityLabel="Reload video thumbnail"
             onPress={() => {
@@ -388,32 +438,38 @@ function VideoCardInner({
               evictResolvedPhoto(thumbCacheKey);
               schedulePersistResolvedPhotos();
               clearImageFailures(cardThumbCandidates);
+              thumbLoadedRef.current = false;
+              pinnedThumbUriRef.current = undefined;
               setPinnedThumbUri(undefined);
               setThumbDeadlineHit(false);
               setThumbLoaded(false);
               setThumbAttempt((a) => a + 1);
               setThumbIndex(0);
             }}
-            style={[styles.thumbImage, styles.thumbFallback]}
+            style={({ pressed }) => [
+              styles.thumbImage,
+              styles.thumbFallback,
+              pressed && styles.thumbPressed,
+            ]}
           >
             <Play size={22} color={palette.accent} strokeWidth={1.8} />
             <View style={styles.thumbRetryRow}>
               <RotateCw size={12} color={palette.quiet} strokeWidth={2} />
               <Text style={[ui.small, deskUi.small]}>Reload thumbnail</Text>
             </View>
-          </PressableFeedback>
+          </Pressable>
         )}
 
         {!!hdThumbUri && (
-          <PressableFeedback
+          <Pressable
             accessibilityRole="button"
             accessibilityLabel="Inspect HD thumbnail"
             hitSlop={8}
             onPress={() => setThumbOpen(true)}
-            style={styles.hdThumbBtn}
+            style={({ pressed }) => [styles.hdThumbBtn, pressed && styles.thumbPressed]}
           >
             <ImageIcon size={13} color={palette.text} strokeWidth={2} />
-          </PressableFeedback>
+          </Pressable>
         )}
 
         {velocity && (
@@ -451,11 +507,11 @@ function VideoCardInner({
       </View>
 
       <View style={styles.body}>
-        <PressableFeedback
-          onPress={() => onPlay(video)}
+        <Pressable
+          onPress={handlePlayPress}
           accessibilityRole="button"
           accessibilityLabel={`Play ${video.title}`}
-          style={styles.titleBlock}
+          style={({ pressed }) => [styles.titleBlock, pressed && styles.thumbPressed]}
         >
           <Text numberOfLines={2} style={styles.title}>
             {video.title}
@@ -465,7 +521,7 @@ function VideoCardInner({
               {displayFa(translation.title)}
             </Text>
           )}
-        </PressableFeedback>
+        </Pressable>
 
         <View style={styles.metaRow}>
           <Text numberOfLines={1} style={styles.channel}>
@@ -502,12 +558,7 @@ function VideoCardInner({
           <Action
             title={saved ? 'Saved' : 'Save'}
             primary={saved}
-            onPress={() => {
-              const now = Date.now();
-              if (now - lastSaveTapRef.current < 260) return;
-              lastSaveTapRef.current = now;
-              onToggleSave(video);
-            }}
+            onPress={handleToggleSavePress}
             icon={
               <Bookmark
                 size={13}
@@ -593,6 +644,9 @@ const getStyles = createThemedStyles((palette) =>
       width: '100%',
       height: '100%',
       backgroundColor: '#000000',
+    },
+    thumbPressed: {
+      opacity: 0.84,
     },
     thumbImage: {
       width: '100%',

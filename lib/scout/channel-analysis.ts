@@ -366,7 +366,11 @@ export async function loadChannelAnalysis(
     maxVideos: 200,
     signal,
   });
-  if (signal?.aborted) throw new Error('Aborted');
+  if (signal?.aborted) {
+    const abortErr = new Error('Aborted');
+    abortErr.name = 'AbortError';
+    throw abortErr;
+  }
   if (dataset.videos.length === 0) {
     throw new Error('No public uploads with usable video metadata were returned for this channel.');
   }

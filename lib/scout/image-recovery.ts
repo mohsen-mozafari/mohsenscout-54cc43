@@ -181,6 +181,9 @@ export async function recoverArticleImages(
             recordDiagnostic('image', `OG recovery rejected (${bounded.reason})`, {
               level: 'warn',
             });
+            if (bounded.reason !== 'aborted' && !jobSignal.aborted && isCurrentGeneration()) {
+              remember(normalized, []);
+            }
             return [];
           }
           const baseUrl = response.url || normalized;

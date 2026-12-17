@@ -10,10 +10,21 @@ export function YouTubeEmbed(props: YouTubeEmbedProps) {
   return <YouTubeEmbedInner key={props.videoId} {...props} />;
 }
 
+function computeCoverScale(fit: VideoFitMode, width: number, height: number): number {
+  if (fit !== 'cover') return 1;
+  if (width <= 0 || height <= 0) return 1.33;
+  const containerRatio = width / height;
+  const videoRatio = 16 / 9;
+  const ratio =
+    containerRatio > videoRatio ? containerRatio / videoRatio : videoRatio / containerRatio;
+  return Math.min(2.2, Math.max(1.01, ratio));
+}
+
 function YouTubeEmbedInner({
   videoId,
   initialTime = 0,
   initialAutoplay = true,
+  fitMode: propFitMode = 'contain',
   seekRequest,
   command,
   onLoadEnd,
@@ -33,15 +44,9 @@ function YouTubeEmbedInner({
   const erroredRef = useRef(false);
   const readyFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const listenRetryTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
-  const [fitState, setFitState] = useState<{ key: number; fit: VideoFitMode }>({
-    key: -1,
-    fit: 'contain',
-  });
-  if (command?.type === 'setFitMode' && command.key !== fitState.key) {
-    setFitState({ key: command.key, fit: command.fit });
-  }
-  const fitMode = fitState.fit;
   const [layoutSize, setLayoutSize] = useState({ width: 0, height: 0 });
+  const layoutSizeRef = useRef(layoutSize);
+  const activeFitModeRef = useRef<VideoFitMode>(propFitMode);
   const callbacksRef = useRef({
     onLoadEnd,
     onReady,
@@ -225,7 +230,28 @@ function YouTubeEmbedInner({
   }, [seekRequest, postYouTubeCommand]);
 
   useEffect(() => {
-    if (!command || command.type === 'setFitMode') return;
+    layoutSizeRef.current = layoutSize;
+  }, [layoutSize]);
+
+  useEffect(() => {
+    activeFitModeRef.current = propFitMode;
+  }, [propFitMode]);
+
+  useEffect(() => {
+    if (command?.type === 'setFitMode') {
+      activeFitModeRef.current = command.fit;
+      const frame = iframeRef.current;
+      if (frame) {
+        const nextScale = computeCoverScale(
+          command.fit,
+          layoutSizeRef.current.width,
+          layoutSizeRef.current.height,
+        );
+        frame.style.transform = nextScale > 1 ? `scale(${nextScale.toFixed(3)})` : '';
+      }
+      return;
+    }
+    if (!command) return;
     switch (command.type) {
       case 'togglePlay':
         postYouTubeCommand(isPlayingRef.current ? 'pauseVideo' : 'playVideo');
@@ -244,16 +270,7 @@ function YouTubeEmbedInner({
     }
   }, [command, postYouTubeCommand]);
 
-  const coverScale = (() => {
-    if (fitMode !== 'cover') return 1;
-    const { width, height } = layoutSize;
-    if (width <= 0 || height <= 0) return 1.33;
-    const containerRatio = width / height;
-    const videoRatio = 16 / 9;
-    const ratio =
-      containerRatio > videoRatio ? containerRatio / videoRatio : videoRatio / containerRatio;
-    return Math.min(2.2, Math.max(1.01, ratio));
-  })();
+  const coverScale = computeCoverScale(propFitMode, layoutSize.width, layoutSize.height);
 
   const startSec = Math.max(0, Math.floor(initialTime));
   const startParam = startSec > 0 ? `&start=${startSec}` : '';

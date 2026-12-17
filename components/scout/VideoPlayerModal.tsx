@@ -343,6 +343,7 @@ function VideoPlayerSheet({
   const [translateError, setTranslateError] = useState('');
   const [thumbOpen, setThumbOpen] = useState(false);
   const [projectOpen, setProjectOpen] = useState(false);
+  const [posterThumbIdx, setPosterThumbIdx] = useState(0);
 
   const notes = useResearch((s) => s.timestampNotes[video.id]) ?? EMPTY_NOTES;
   const addTimestampNote = useResearch((s) => s.addTimestampNote);
@@ -633,6 +634,8 @@ function VideoPlayerSheet({
   }, [video.id, video.image]);
   const hdThumbUri = thumbGallery[0] ?? '';
 
+  const posterThumbUri = thumbGallery[posterThumbIdx] ?? '';
+
   const currentIndex = queue.findIndex((item) => item.id === video.id);
   const prevVideo = currentIndex > 0 ? queue[currentIndex - 1] : undefined;
   const nextVideo =
@@ -647,8 +650,7 @@ function VideoPlayerSheet({
       setPlayerError(false);
       setSignInPrompt(false);
       setLoading(true);
-      setSpeed(1);
-      setFitMode('contain');
+      pendingRestorePrefsRef.current = true;
       setResumeConfig({ time: Math.max(0, Math.floor(currentTimeRef.current)), autoplay });
       if (Platform.OS === 'android') {
         lastWebViewTeardownAt = Date.now();
@@ -993,19 +995,20 @@ function VideoPlayerSheet({
 
       {/* Full-bleed Video Stage — always relative with explicit numeric dimensions */}
       <View style={[styles.stageWrap, { width: stageWidth, height: stageHeight }]}>
-        {!stageMounted && !!hdThumbUri && (
+        {!stageMounted && !!posterThumbUri && (
           <Image
             source={
               Platform.OS === 'web'
-                ? { uri: hdThumbUri }
+                ? { uri: posterThumbUri }
                 : {
-                    uri: hdThumbUri,
-                    headers: nativeImageHeadersFor(hdThumbUri),
-                    cacheKey: hdThumbUri,
+                    uri: posterThumbUri,
+                    headers: nativeImageHeadersFor(posterThumbUri),
+                    cacheKey: posterThumbUri,
                   }
             }
             cachePolicy="memory-disk"
             contentFit="cover"
+            onError={() => setPosterThumbIdx((i) => i + 1)}
             style={StyleSheet.absoluteFill}
           />
         )}
@@ -1016,6 +1019,7 @@ function VideoPlayerSheet({
             videoId={video.id}
             initialTime={resumeConfig.time}
             initialAutoplay={resumeConfig.autoplay}
+            fitMode={fitMode}
             seekRequest={seekRequest}
             command={playerCommand}
             onLoadStart={handleLoadStart}

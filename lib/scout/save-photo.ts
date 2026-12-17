@@ -5,6 +5,7 @@ import { Platform } from 'react-native';
 import { getMetaValueStrict, setMetaValueStrict } from './db';
 import type { LoadedPhoto } from './photo-quality';
 import { createPhotoSaver, type SavePhotoResult } from './save-photo-core';
+import { URL } from './urls';
 
 export type { SavePhotoResult };
 
@@ -89,12 +90,16 @@ async function saveOriginal(photo: LoadedPhoto, onProgress: (value: number | nul
       ([key]) => key.toLowerCase() === 'content-type',
     )?.[1];
     const mediaType = contentType?.split(';')[0].trim().toLowerCase();
+    let photoPathname = '';
+    try {
+      photoPathname = new URL(photo.uri).pathname;
+    } catch {
+      photoPathname = '';
+    }
     const extension =
       (mediaType ? formats[mediaType] : undefined) ??
       (photo.mimeType ? formats[photo.mimeType] : undefined) ??
-      /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i
-        .exec(new URL(photo.uri).pathname)?.[1]
-        .toLowerCase();
+      /\.(jpe?g|png|webp|gif|heic|heif|avif|bmp)$/i.exec(photoPathname)?.[1]?.toLowerCase();
     if (
       !extension ||
       (mediaType && !mediaType.startsWith('image/') && mediaType !== 'application/octet-stream')

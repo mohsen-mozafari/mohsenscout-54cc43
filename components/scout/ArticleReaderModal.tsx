@@ -53,6 +53,11 @@ const estimateMinutes = (paragraphs: string[], fallbackText: string): number => 
   return Math.max(1, Math.round(words / 210));
 };
 
+const paragraphGapStyle = { height: 14 } as const;
+function ParagraphGap() {
+  return <View style={paragraphGapStyle} />;
+}
+
 export function ArticleReaderModal({
   visible,
   story,
@@ -532,7 +537,7 @@ function ArticleReaderModalInner({
             maxToRenderPerBatch={8}
             windowSize={7}
             removeClippedSubviews={Platform.OS === 'android'}
-            ItemSeparatorComponent={() => <View style={{ height: 14 }} />}
+            ItemSeparatorComponent={ParagraphGap}
             ListHeaderComponent={
               <View style={styles.articleHeader}>
                 <View style={styles.metaStrip}>

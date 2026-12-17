@@ -16,9 +16,16 @@ import {
 } from 'lucide-react-native';
 import * as Clipboard from 'expo-clipboard';
 import { type ComponentType, memo, useEffect, useMemo, useRef, useState } from 'react';
-import { I18nManager, Platform, StyleSheet, Text, View, type TextProps } from 'react-native';
+import {
+  I18nManager,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type TextProps,
+} from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
-import { PressableFeedback } from 'heroui-native';
 import { useRouter } from 'expo-router';
 import { type Story } from '@/lib/scout/feed';
 import { faFont } from '@/lib/scout/theme';
@@ -257,11 +264,11 @@ function NewsCardInner({
       <>
         <View style={styles.compactCard}>
           <View style={styles.compactRow}>
-            <PressableFeedback
+            <Pressable
               onPress={openReader}
               accessibilityRole="button"
               accessibilityLabel={`Read ${story.title}`}
-              style={styles.compactTextCol}
+              style={({ pressed }) => [styles.compactTextCol, pressed && styles.pressed]}
             >
               <View style={styles.metaRow}>
                 <Text numberOfLines={1} style={styles.publisher}>
@@ -302,7 +309,7 @@ function NewsCardInner({
                   ))}
                 </View>
               )}
-            </PressableFeedback>
+            </Pressable>
             {hasImage && (
               <NewsStoryImage
                 uri={story.image}
@@ -335,7 +342,7 @@ function NewsCardInner({
                 )
               }
             />
-            <PressableFeedback
+            <Pressable
               accessibilityRole="button"
               accessibilityLabel="More story actions"
               accessibilityState={{ expanded: moreOpen }}
@@ -343,14 +350,18 @@ function NewsCardInner({
               onPress={() => {
                 setMoreOpen((v) => !v);
               }}
-              style={[styles.moreButton, moreOpen && styles.moreButtonActive]}
+              style={({ pressed }) => [
+                styles.moreButton,
+                moreOpen && styles.moreButtonActive,
+                pressed && styles.pressed,
+              ]}
             >
               <MoreHorizontal
                 size={15}
                 color={moreOpen ? palette.accent : palette.secondary}
                 strokeWidth={2}
               />
-            </PressableFeedback>
+            </Pressable>
           </View>
 
           {secondaryActions}
@@ -403,11 +414,11 @@ function NewsCardInner({
 
         <View style={styles.body}>
           {/* Tappable headline opens clean Reader directly, mirroring VideoCard */}
-          <PressableFeedback
+          <Pressable
             onPress={openReader}
             accessibilityRole="button"
             accessibilityLabel={`Read ${story.title}`}
-            style={styles.titleBlock}
+            style={({ pressed }) => [styles.titleBlock, pressed && styles.pressed]}
           >
             <TextWithLanguage
               accessibilityRole="header"
@@ -426,7 +437,7 @@ function NewsCardInner({
                 {displayFa(translated.title)}
               </TextWithLanguage>
             )}
-          </PressableFeedback>
+          </Pressable>
 
           {/* Compact single-line metadata row, mirroring VideoCard */}
           <View style={styles.metaRow}>
@@ -561,7 +572,7 @@ function NewsCardInner({
                 )
               }
             />
-            <PressableFeedback
+            <Pressable
               accessibilityRole="button"
               accessibilityLabel="More story actions"
               accessibilityState={{ expanded: moreOpen }}
@@ -569,27 +580,31 @@ function NewsCardInner({
               onPress={() => {
                 setMoreOpen((v) => !v);
               }}
-              style={[styles.moreButton, moreOpen && styles.moreButtonActive]}
+              style={({ pressed }) => [
+                styles.moreButton,
+                moreOpen && styles.moreButtonActive,
+                pressed && styles.pressed,
+              ]}
             >
               <MoreHorizontal
                 size={15}
                 color={moreOpen ? palette.accent : palette.secondary}
                 strokeWidth={2}
               />
-            </PressableFeedback>
+            </Pressable>
           </View>
 
           {secondaryActions}
 
           {relatedStories.length > 0 && (
             <View style={styles.clusterBox}>
-              <PressableFeedback
+              <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: clusterOpen }}
                 onPress={() => {
                   setClusterOpen((v) => !v);
                 }}
-                style={styles.clusterHeader}
+                style={({ pressed }) => [styles.clusterHeader, pressed && styles.pressed]}
               >
                 <Text style={styles.clusterLabel}>
                   Also covered by {relatedStories.length}{' '}
@@ -600,15 +615,15 @@ function NewsCardInner({
                 ) : (
                   <ChevronDown size={13} color={palette.accent} strokeWidth={2} />
                 )}
-              </PressableFeedback>
+              </Pressable>
               {clusterOpen && (
                 <Animated.View entering={FadeIn.duration(150)} style={styles.clusterList}>
                   {relatedStories.map((rel) => (
-                    <PressableFeedback
+                    <Pressable
                       key={rel.id}
                       accessibilityRole="link"
                       onPress={() => openSource(rel.url)}
-                      style={styles.clusterItem}
+                      style={({ pressed }) => [styles.clusterItem, pressed && styles.pressed]}
                     >
                       <View style={{ flex: 1, gap: 2 }}>
                         <Text style={styles.clusterSource}>{rel.source}</Text>
@@ -617,7 +632,7 @@ function NewsCardInner({
                         </Text>
                       </View>
                       <ArrowUpRight size={13} color={palette.accent} strokeWidth={1.9} />
-                    </PressableFeedback>
+                    </Pressable>
                   ))}
                 </Animated.View>
               )}
@@ -667,6 +682,9 @@ function NewsCardInner({
 
 const getStyles = createThemedStyles((palette) =>
   StyleSheet.create({
+    pressed: {
+      opacity: 0.72,
+    },
     card: {
       borderRadius: 20,
       backgroundColor: palette.panel,

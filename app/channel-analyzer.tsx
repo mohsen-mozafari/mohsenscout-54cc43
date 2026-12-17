@@ -26,6 +26,7 @@ import {
   I18nManager,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   Text,
   View,
 } from 'react-native';
@@ -62,6 +63,7 @@ import {
 import { useConnection } from '@/lib/scout/connection';
 import { useResearch } from '@/lib/scout/research-store';
 import { useScanCoordinator } from '@/lib/scout/scan-coordinator';
+import { markUiBusy } from '@/lib/scout/scheduler';
 import { faFont, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 import type { ScoreBand } from '@/lib/scout/vendor/openoutlier-scoring';
@@ -92,6 +94,13 @@ const WINDOW_CHOICES: Array<{ label: string; value: number }> = [
 ];
 
 const CANDIDATE_PAGE_SIZE = 20;
+const EMPTY_QUEUE: Video[] = [];
+
+interface CandidateEntry {
+  candidate: RankedChannelVideo;
+  video: Video;
+  publishedMs: number;
+}
 
 let cachedAnalysisEntry: {
   dataset: ChannelAnalysis['dataset'];
@@ -629,7 +638,7 @@ const ChannelTrendPanel = memo(function ChannelTrendPanel({ analysis }: ChannelT
   );
 });
 
-interface ChannelDashboardProps {
+interface ChannelAnalyticsPanelsProps {
   analysis: ChannelAnalysis;
   summaryStats: {
     hasViews: boolean;
@@ -638,18 +647,14 @@ interface ChannelDashboardProps {
   };
   showMetricGuide: boolean;
   onToggleMetricGuide: () => void;
-  candidateCount: number;
-  activeFilterCount: number;
 }
 
-const ChannelDashboard = memo(function ChannelDashboard({
+const ChannelAnalyticsPanels = memo(function ChannelAnalyticsPanels({
   analysis,
   summaryStats,
   showMetricGuide,
   onToggleMetricGuide,
-  candidateCount,
-  activeFilterCount,
-}: ChannelDashboardProps) {
+}: ChannelAnalyticsPanelsProps) {
   const palette = useScoutPalette();
   const styles = getStyles(palette.mode);
   return (
@@ -678,12 +683,12 @@ const ChannelDashboard = memo(function ChannelDashboard({
       <ChannelTrendPanel analysis={analysis} />
 
       {/* Collapsible Metric Guide */}
-      <PressableFeedback
+      <Pressable
         accessibilityRole="button"
         accessibilityState={{ expanded: showMetricGuide }}
         hitSlop={{ top: 4, bottom: 4 }}
         onPress={onToggleMetricGuide}
-        style={styles.guideToggle}
+        style={({ pressed }) => [styles.guideToggle, pressed && styles.pressedSoft]}
       >
         <Text style={styles.guideToggleText}>How to read these metrics</Text>
         {showMetricGuide ? (
@@ -691,7 +696,7 @@ const ChannelDashboard = memo(function ChannelDashboard({
         ) : (
           <ChevronDown size={15} color={palette.accent} strokeWidth={2} />
         )}
-      </PressableFeedback>
+      </Pressable>
       {showMetricGuide && (
         <View style={styles.guideCard}>
           <Text style={styles.guideText}>
@@ -721,6 +726,41 @@ const ChannelDashboard = memo(function ChannelDashboard({
 
       {/* View Distribution */}
       <ViewDistributionPanel distribution={analysis.distribution} />
+    </View>
+  );
+});
+
+interface ChannelDashboardProps {
+  analysis: ChannelAnalysis;
+  summaryStats: {
+    hasViews: boolean;
+    avgEngagement: number | null;
+    medianDuration: number;
+  };
+  showMetricGuide: boolean;
+  onToggleMetricGuide: () => void;
+  candidateCount: number;
+  activeFilterCount: number;
+}
+
+const ChannelDashboard = memo(function ChannelDashboard({
+  analysis,
+  summaryStats,
+  showMetricGuide,
+  onToggleMetricGuide,
+  candidateCount,
+  activeFilterCount,
+}: ChannelDashboardProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  return (
+    <View style={styles.resultsStack}>
+      <ChannelAnalyticsPanels
+        analysis={analysis}
+        summaryStats={summaryStats}
+        showMetricGuide={showMetricGuide}
+        onToggleMetricGuide={onToggleMetricGuide}
+      />
 
       {/* Breakout Candidates Header */}
       <View style={styles.candidatesHeader}>
@@ -734,6 +774,119 @@ const ChannelDashboard = memo(function ChannelDashboard({
         </Text>
       </View>
     </View>
+  );
+});
+
+const ChannelProgressCard = memo(function ChannelProgressCard() {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const progress = useScanCoordinator((s) => s.channel.progress);
+  const progressRatio = progress ? progress.ratio : 0;
+
+  return (
+    <View style={styles.progressCard}>
+      <View style={styles.progressTop}>
+        <ActivityIndicator size="small" color={palette.accent} />
+        <Text style={styles.progressLabel}>
+          {progress
+            ? progress.phase === 'details'
+              ? `Loading video metrics (${progress.fetched}/${progress.total})`
+              : `Indexing uploads (${progress.fetched}/${progress.total})`
+            : 'Resolving channel and recent uploads...'}
+        </Text>
+      </View>
+      <View style={styles.progressTrack}>
+        <View
+          style={[
+            styles.progressFill,
+            { width: `${Math.round((progress ? progressRatio : 0.18) * 100)}%` },
+          ]}
+        />
+      </View>
+    </View>
+  );
+});
+
+interface ChannelFilterDrawerProps {
+  bandChoices: Array<{ label: string; value: ChannelBandFilter }>;
+  bandFilter: ChannelBandFilter;
+  lengthFilter: ChannelLengthFilter;
+  windowDays: number;
+  sortMode: ChannelSortMode;
+  activeFilterCount: number;
+  onBandChange: (val: ChannelBandFilter) => void;
+  onLengthChange: (val: ChannelLengthFilter) => void;
+  onWindowChange: (val: number) => void;
+  onSortChange: (val: ChannelSortMode) => void;
+  onResetFilters: () => void;
+}
+
+const ChannelFilterDrawer = memo(function ChannelFilterDrawer({
+  bandChoices,
+  bandFilter,
+  lengthFilter,
+  windowDays,
+  sortMode,
+  activeFilterCount,
+  onBandChange,
+  onLengthChange,
+  onWindowChange,
+  onSortChange,
+  onResetFilters,
+}: ChannelFilterDrawerProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+
+  return (
+    <Animated.View
+      entering={FadeInDown.duration(170)}
+      exiting={FadeOutUp.duration(130)}
+      style={styles.filterPanel}
+    >
+      <View style={styles.drawerHeader}>
+        <Text style={styles.drawerTitle}>Filter & sort videos</Text>
+        {activeFilterCount > 0 && (
+          <PressableFeedback
+            accessibilityRole="button"
+            onPress={onResetFilters}
+            hitSlop={10}
+            style={styles.resetBtn}
+          >
+            <RotateCcw size={12} color={palette.accent} strokeWidth={2} />
+            <Text style={styles.resetText}>Reset</Text>
+          </PressableFeedback>
+        )}
+      </View>
+
+      <Choices
+        label="Momentum band"
+        choices={bandChoices}
+        value={bandFilter}
+        onChange={onBandChange}
+        scrollable
+      />
+      <Choices
+        label="Duration"
+        choices={LENGTH_CHOICES}
+        value={lengthFilter}
+        onChange={onLengthChange}
+        scrollable
+      />
+      <Choices
+        label="Uploaded"
+        choices={WINDOW_CHOICES}
+        value={windowDays}
+        onChange={onWindowChange}
+        scrollable
+      />
+      <Choices
+        label="Sort videos"
+        choices={SORT_CHOICES}
+        value={sortMode}
+        onChange={onSortChange}
+        scrollable
+      />
+    </Animated.View>
   );
 });
 
@@ -891,6 +1044,180 @@ const ChannelPlayerModalHost = memo(function ChannelPlayerModalHost({
   );
 });
 
+interface ChannelListHeaderProps {
+  configured: boolean;
+  connectionStatus: string;
+  keyReady: boolean;
+  hasInput: boolean;
+  syncedInput: { value: string; seq: number };
+  loading: boolean;
+  error: string;
+  showFilters: boolean;
+  activeFilterCount: number;
+  bandChoices: Array<{ label: string; value: ChannelBandFilter }>;
+  bandFilter: ChannelBandFilter;
+  lengthFilter: ChannelLengthFilter;
+  windowDays: number;
+  sortMode: ChannelSortMode;
+  analysis: ChannelAnalysis | null;
+  summaryStats: {
+    hasViews: boolean;
+    avgEngagement: number | null;
+    medianDuration: number;
+  };
+  showMetricGuide: boolean;
+  candidateCount: number;
+  onBack: () => void;
+  onOpenSettings: () => void;
+  onSyncText: (text: string) => void;
+  onToggleFilters: () => void;
+  onAnalyzeFromBar: (input: string) => void;
+  onRetryAnalyze: () => void;
+  onCancel: () => void;
+  onBandChange: (val: ChannelBandFilter) => void;
+  onLengthChange: (val: ChannelLengthFilter) => void;
+  onWindowChange: (val: number) => void;
+  onSortChange: (val: ChannelSortMode) => void;
+  onResetFilters: () => void;
+  onToggleMetricGuide: () => void;
+}
+
+const ChannelListHeader = memo(function ChannelListHeader({
+  configured,
+  connectionStatus,
+  keyReady,
+  hasInput,
+  syncedInput,
+  loading,
+  error,
+  showFilters,
+  activeFilterCount,
+  bandChoices,
+  bandFilter,
+  lengthFilter,
+  windowDays,
+  sortMode,
+  analysis,
+  summaryStats,
+  showMetricGuide,
+  candidateCount,
+  onBack,
+  onOpenSettings,
+  onSyncText,
+  onToggleFilters,
+  onAnalyzeFromBar,
+  onRetryAnalyze,
+  onCancel,
+  onBandChange,
+  onLengthChange,
+  onWindowChange,
+  onSortChange,
+  onResetFilters,
+  onToggleMetricGuide,
+}: ChannelListHeaderProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(palette.mode);
+  const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
+
+  return (
+    <View style={styles.headerStack}>
+      {/* Top Bar */}
+      <View style={styles.topBar}>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="Back to Opportunity Radar"
+          onPress={onBack}
+          style={styles.backPill}
+        >
+          <BackIcon size={15} color={palette.text} strokeWidth={2} />
+          <Text numberOfLines={1} style={styles.backPillText}>
+            Radar
+          </Text>
+        </PressableFeedback>
+
+        <ApiKeyStatusPill
+          configured={configured}
+          status={connectionStatus}
+          accessibilityLabel="Configure YouTube API key in YouTube Search"
+          onPress={onOpenSettings}
+        />
+      </View>
+
+      {/* Screen Title */}
+      <View style={styles.titleRow}>
+        <BarChart3 size={21} color={palette.accent} strokeWidth={1.9} />
+        <Text accessibilityRole="header" style={styles.pageTitle}>
+          Channel Analyzer
+        </Text>
+      </View>
+
+      {/* Glass Search Capsule + Filter + Scan */}
+      <ChannelSearchBar
+        syncedInput={syncedInput}
+        loading={loading}
+        showFilters={showFilters}
+        activeFilterCount={activeFilterCount}
+        onSyncText={onSyncText}
+        onToggleFilters={onToggleFilters}
+        onAnalyze={onAnalyzeFromBar}
+        onCancel={onCancel}
+      />
+
+      {/* Collapsible Video Filter & Sort Panel */}
+      {showFilters && (
+        <ChannelFilterDrawer
+          bandChoices={bandChoices}
+          bandFilter={bandFilter}
+          lengthFilter={lengthFilter}
+          windowDays={windowDays}
+          sortMode={sortMode}
+          activeFilterCount={activeFilterCount}
+          onBandChange={onBandChange}
+          onLengthChange={onLengthChange}
+          onWindowChange={onWindowChange}
+          onSortChange={onSortChange}
+          onResetFilters={onResetFilters}
+        />
+      )}
+
+      {/* Loading Progress Card (isolated subscription so Screen/Dashboard never re-render on progress ticks) */}
+      {loading && <ChannelProgressCard />}
+
+      {!!error && (
+        <ErrorBanner
+          actionLabel={!keyReady ? 'Open API Key Settings' : hasInput ? 'Retry' : undefined}
+          onAction={!keyReady ? onOpenSettings : hasInput ? onRetryAnalyze : undefined}
+        >
+          {error}
+        </ErrorBanner>
+      )}
+
+      {/* Empty State */}
+      {!analysis && !loading && (
+        <View style={styles.emptyCard}>
+          <BarChart3 size={28} color={palette.accent} strokeWidth={1.7} />
+          <Text style={styles.emptyTitle}>Analyze up to 200 uploads</Text>
+          <Text style={styles.emptyBody}>
+            Enter a @handle, UC channel ID, or YouTube channel link.
+          </Text>
+        </View>
+      )}
+
+      {/* Results Dashboard */}
+      {analysis && (
+        <ChannelDashboard
+          analysis={analysis}
+          summaryStats={summaryStats}
+          showMetricGuide={showMetricGuide}
+          onToggleMetricGuide={onToggleMetricGuide}
+          candidateCount={candidateCount}
+          activeFilterCount={activeFilterCount}
+        />
+      )}
+    </View>
+  );
+});
+
 export default function ChannelAnalyzerScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -906,7 +1233,6 @@ export default function ChannelAnalyzerScreen() {
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
 
   const loading = useScanCoordinator((s) => s.channel.active);
-  const progress = useScanCoordinator((s) => s.channel.progress);
   const error = useScanCoordinator((s) => s.channel.error);
   const activeTarget = useScanCoordinator((s) => s.channel.target);
   const startChannelScan = useScanCoordinator((s) => s.startChannelScan);
@@ -940,6 +1266,8 @@ export default function ChannelAnalyzerScreen() {
         )
       : null,
   );
+  // Stage mounting candidate VideoCards by 1 animation frame so the screen/dashboard renders instantaneously.
+  const [candidatesReady, setCandidatesReady] = useState(() => !lastChannelAnalysis);
   const [playingVideo, setPlayingVideo] = useState<Video | null>(null);
   const [showMetricGuide, setShowMetricGuide] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
@@ -958,6 +1286,14 @@ export default function ChannelAnalyzerScreen() {
   const lastParamRef = useRef<string | null>(
     typeof channelQuery === 'string' && channelQuery.trim() ? channelQuery.trim() : null,
   );
+
+  useEffect(() => {
+    if (candidatesReady) return undefined;
+    const frame = requestAnimationFrame(() => {
+      if (mountedRef.current) setCandidatesReady(true);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [candidatesReady]);
 
   // Apply Radar -> Channel Analyzer creator handoff without clobbering manual edits or auto-burning quota.
   useEffect(() => {
@@ -985,6 +1321,7 @@ export default function ChannelAnalyzerScreen() {
           lastChannelAnalysis.savedAt,
         ),
       );
+      setCandidatesReady(true);
       if (!isInitialHydration) {
         setBandFilter('all');
         setLengthFilter('all');
@@ -1014,6 +1351,26 @@ export default function ChannelAnalyzerScreen() {
     setVisibleCount(CANDIDATE_PAGE_SIZE);
   }, []);
 
+  const handleBandChange = useCallback((val: ChannelBandFilter) => {
+    setBandFilter(val);
+    setVisibleCount(CANDIDATE_PAGE_SIZE);
+  }, []);
+
+  const handleLengthChange = useCallback((val: ChannelLengthFilter) => {
+    setLengthFilter(val);
+    setVisibleCount(CANDIDATE_PAGE_SIZE);
+  }, []);
+
+  const handleWindowChange = useCallback((val: number) => {
+    setWindowDays(val);
+    setVisibleCount(CANDIDATE_PAGE_SIZE);
+  }, []);
+
+  const handleSortChange = useCallback((val: ChannelSortMode) => {
+    setSortMode(val);
+    setVisibleCount(CANDIDATE_PAGE_SIZE);
+  }, []);
+
   const handleToggleMetricGuide = useCallback(() => {
     setShowMetricGuide((prev) => !prev);
   }, []);
@@ -1027,6 +1384,14 @@ export default function ChannelAnalyzerScreen() {
     latestInputRef.current = text;
     setHasInput(text.trim().length > 0);
   }, []);
+
+  const handleBack = useCallback(() => {
+    goBackOrReplace('/opportunity-radar');
+  }, []);
+
+  const handleOpenSettings = useCallback(() => {
+    router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } });
+  }, [router]);
 
   useEffect(() => {
     if (keyRevision === lastKeyRevisionRef.current) return;
@@ -1063,6 +1428,10 @@ export default function ChannelAnalyzerScreen() {
     [startChannelScan],
   );
 
+  const handleRetryAnalyze = useCallback(() => {
+    void handleAnalyze();
+  }, [handleAnalyze]);
+
   const handleAnalyzeFromBar = useCallback(
     (input: string) => {
       latestInputRef.current = input;
@@ -1075,10 +1444,24 @@ export default function ChannelAnalyzerScreen() {
 
   const handlePlay = useCallback((video: Video) => setPlayingVideo(video), []);
   const handleClosePlayer = useCallback(() => setPlayingVideo(null), []);
+  const handleScrollActive = useCallback(() => {
+    markUiBusy(280);
+  }, []);
+
+  // Pre-build Video card payloads once per analysis so filter/sort toggles preserve VideoCard prop identity.
+  const allCandidateEntries = useMemo<CandidateEntry[]>(() => {
+    if (!analysis) return [];
+    const channelTitle = analysis.dataset.channel.title;
+    return analysis.candidates.map((candidate) => ({
+      candidate,
+      video: channelVideoToCardVideo(candidate, channelTitle),
+      publishedMs: Date.parse(candidate.row.publishedAt),
+    }));
+  }, [analysis]);
 
   const unscoredCount = useMemo(
-    () => (analysis ? analysis.candidates.filter((item) => item.band === null).length : 0),
-    [analysis],
+    () => allCandidateEntries.filter((entry) => entry.candidate.band === null).length,
+    [allCandidateEntries],
   );
 
   const bandChoices = useMemo(
@@ -1089,12 +1472,13 @@ export default function ChannelAnalyzerScreen() {
     [unscoredCount],
   );
 
-  const candidates = useMemo(() => {
+  const candidateItems = useMemo(() => {
     if (!analysis) return [];
     const baseMs = Date.parse(analysis.dataset.generatedAt);
     const cutoffMs =
       windowDays > 0 && Number.isFinite(baseMs) ? baseMs - windowDays * 86_400_000 : 0;
-    const filtered = analysis.candidates.filter((item) => {
+    const filtered = allCandidateEntries.filter((entry) => {
+      const item = entry.candidate;
       if (bandFilter === 'unscored') {
         if (item.band !== null) return false;
       } else if (bandFilter !== 'all' && item.band !== bandFilter) {
@@ -1102,66 +1486,61 @@ export default function ChannelAnalyzerScreen() {
       }
       if (lengthFilter !== 'all' && item.contentType !== lengthFilter) return false;
       if (cutoffMs > 0) {
-        const publishedMs = Date.parse(item.row.publishedAt);
-        if (!Number.isFinite(publishedMs) || publishedMs < cutoffMs) return false;
+        if (!Number.isFinite(entry.publishedMs) || entry.publishedMs < cutoffMs) return false;
       }
       return true;
     });
-    const sorted =
-      sortMode === 'momentum'
-        ? filtered
-        : [...filtered].sort((a, b) => {
-            if (sortMode === 'velocity') {
-              return (
-                (b.row.viewsAvailable === false ? -1 : b.row.viewsPerDay) -
-                (a.row.viewsAvailable === false ? -1 : a.row.viewsPerDay)
-              );
-            }
-            if (sortMode === 'outlier') {
-              return (
-                (b.row.viewsAvailable === false ? -1 : b.row.outlierScore) -
-                (a.row.viewsAvailable === false ? -1 : a.row.outlierScore)
-              );
-            }
-            if (sortMode === 'views') {
-              return (
-                (b.row.viewsAvailable === false ? -1 : b.row.viewCount) -
-                (a.row.viewsAvailable === false ? -1 : a.row.viewCount)
-              );
-            }
-            if (sortMode === 'engagement') {
-              return (
-                (b.row.viewsAvailable === false ? -1 : b.row.engagementRate) -
-                (a.row.viewsAvailable === false ? -1 : a.row.engagementRate)
-              );
-            }
-            return (Date.parse(b.row.publishedAt) || 0) - (Date.parse(a.row.publishedAt) || 0);
-          });
-    return sorted;
-  }, [analysis, bandFilter, lengthFilter, sortMode, windowDays]);
+    if (sortMode === 'momentum') return filtered;
+    return [...filtered].sort((a, b) => {
+      const rowA = a.candidate.row;
+      const rowB = b.candidate.row;
+      if (sortMode === 'velocity') {
+        return (
+          (rowB.viewsAvailable === false ? -1 : rowB.viewsPerDay) -
+          (rowA.viewsAvailable === false ? -1 : rowA.viewsPerDay)
+        );
+      }
+      if (sortMode === 'outlier') {
+        return (
+          (rowB.viewsAvailable === false ? -1 : rowB.outlierScore) -
+          (rowA.viewsAvailable === false ? -1 : rowA.outlierScore)
+        );
+      }
+      if (sortMode === 'views') {
+        return (
+          (rowB.viewsAvailable === false ? -1 : rowB.viewCount) -
+          (rowA.viewsAvailable === false ? -1 : rowA.viewCount)
+        );
+      }
+      if (sortMode === 'engagement') {
+        return (
+          (rowB.viewsAvailable === false ? -1 : rowB.engagementRate) -
+          (rowA.viewsAvailable === false ? -1 : rowA.engagementRate)
+        );
+      }
+      return (
+        (Number.isFinite(b.publishedMs) ? b.publishedMs : 0) -
+        (Number.isFinite(a.publishedMs) ? a.publishedMs : 0)
+      );
+    });
+  }, [allCandidateEntries, analysis, bandFilter, lengthFilter, sortMode, windowDays]);
 
-  const candidateCount = candidates.length;
-
-  const candidateItems = useMemo(() => {
-    if (!analysis) return [];
-    const channelTitle = analysis.dataset.channel.title;
-    return candidates.map((candidate) => ({
-      candidate,
-      video: channelVideoToCardVideo(candidate, channelTitle),
-    }));
-  }, [analysis, candidates]);
+  const candidateCount = candidateItems.length;
 
   const displayedCandidateItems = useMemo(
-    () => candidateItems.slice(0, visibleCount),
-    [candidateItems, visibleCount],
+    () => (candidatesReady ? candidateItems.slice(0, visibleCount) : []),
+    [candidateItems, candidatesReady, visibleCount],
   );
 
-  const candidateQueue = useMemo(() => candidateItems.map((item) => item.video), [candidateItems]);
+  const candidateQueue = useMemo(
+    () => (playingVideo ? candidateItems.map((item) => item.video) : EMPTY_QUEUE),
+    [candidateItems, playingVideo],
+  );
 
   useEffect(() => {
     if (!analysis || analysis.candidates.length === 0) return undefined;
     const urls = analysis.candidates
-      .slice(0, 4)
+      .slice(0, 8)
       .map((item) => item.row.thumbnail)
       .filter((uri): uri is string => Boolean(uri));
     if (urls.length === 0) return undefined;
@@ -1180,8 +1559,6 @@ export default function ChannelAnalyzerScreen() {
         : Math.min(candidateItems.length, prev + CANDIDATE_PAGE_SIZE),
     );
   }, [candidateItems.length]);
-
-  const progressRatio = progress ? progress.ratio : 0;
 
   const summaryStats = useMemo(() => {
     if (!analysis) {
@@ -1219,8 +1596,13 @@ export default function ChannelAnalyzerScreen() {
     };
   }, [analysis]);
 
+  const candidateKeyExtractor = useCallback(
+    (item: CandidateEntry) => item.candidate.row.videoId,
+    [],
+  );
+
   const renderCandidate = useCallback(
-    ({ item }: { item: { candidate: RankedChannelVideo; video: Video } }) => (
+    ({ item }: { item: CandidateEntry }) => (
       <CandidateCard
         candidate={item.candidate}
         video={item.video}
@@ -1231,186 +1613,45 @@ export default function ChannelAnalyzerScreen() {
     [handlePlay, toggleSavedVideo],
   );
 
-  const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
   const keyReady = configured && connectionStatus !== 'Invalid';
 
   const listHeader = useMemo(
     () => (
-      <View style={styles.headerStack}>
-        {/* Top Bar */}
-        <View style={styles.topBar}>
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityLabel="Back to Opportunity Radar"
-            onPress={() => goBackOrReplace('/opportunity-radar')}
-            style={styles.backPill}
-          >
-            <BackIcon size={15} color={palette.text} strokeWidth={2} />
-            <Text numberOfLines={1} style={styles.backPillText}>
-              Radar
-            </Text>
-          </PressableFeedback>
-
-          <ApiKeyStatusPill
-            configured={configured}
-            status={connectionStatus}
-            accessibilityLabel="Configure YouTube API key in YouTube Search"
-            onPress={() =>
-              router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-            }
-          />
-        </View>
-
-        {/* Screen Title */}
-        <View style={styles.titleRow}>
-          <BarChart3 size={21} color={palette.accent} strokeWidth={1.9} />
-          <Text accessibilityRole="header" style={styles.pageTitle}>
-            Channel Analyzer
-          </Text>
-        </View>
-
-        {/* Glass Search Capsule + Filter + Scan */}
-        <ChannelSearchBar
-          syncedInput={syncedInput}
-          loading={loading}
-          showFilters={showFilters}
-          activeFilterCount={activeFilterCount}
-          onSyncText={handleInputSync}
-          onToggleFilters={handleToggleFilters}
-          onAnalyze={handleAnalyzeFromBar}
-          onCancel={handleCancel}
-        />
-
-        {/* Collapsible Video Filter & Sort Panel (inspired by YouTube Search) */}
-        {showFilters && (
-          <Animated.View
-            entering={FadeInDown.duration(170)}
-            exiting={FadeOutUp.duration(130)}
-            style={styles.filterPanel}
-          >
-            <View style={styles.drawerHeader}>
-              <Text style={styles.drawerTitle}>Filter & sort videos</Text>
-              {activeFilterCount > 0 && (
-                <PressableFeedback
-                  accessibilityRole="button"
-                  onPress={handleResetFilters}
-                  hitSlop={10}
-                  style={styles.resetBtn}
-                >
-                  <RotateCcw size={12} color={palette.accent} strokeWidth={2} />
-                  <Text style={styles.resetText}>Reset</Text>
-                </PressableFeedback>
-              )}
-            </View>
-
-            <Choices
-              label="Momentum band"
-              choices={bandChoices}
-              value={bandFilter}
-              onChange={(val) => {
-                setBandFilter(val);
-                setVisibleCount(CANDIDATE_PAGE_SIZE);
-              }}
-              scrollable
-            />
-            <Choices
-              label="Duration"
-              choices={LENGTH_CHOICES}
-              value={lengthFilter}
-              onChange={(val) => {
-                setLengthFilter(val);
-                setVisibleCount(CANDIDATE_PAGE_SIZE);
-              }}
-              scrollable
-            />
-            <Choices
-              label="Uploaded"
-              choices={WINDOW_CHOICES}
-              value={windowDays}
-              onChange={(val) => {
-                setWindowDays(val);
-                setVisibleCount(CANDIDATE_PAGE_SIZE);
-              }}
-              scrollable
-            />
-            <Choices
-              label="Sort videos"
-              choices={SORT_CHOICES}
-              value={sortMode}
-              onChange={(val) => {
-                setSortMode(val);
-                setVisibleCount(CANDIDATE_PAGE_SIZE);
-              }}
-              scrollable
-            />
-          </Animated.View>
-        )}
-
-        {/* Loading Progress Card */}
-        {loading && (
-          <View style={styles.progressCard}>
-            <View style={styles.progressTop}>
-              <ActivityIndicator size="small" color={palette.accent} />
-              <Text style={styles.progressLabel}>
-                {progress
-                  ? progress.phase === 'details'
-                    ? `Loading video metrics (${progress.fetched}/${progress.total})`
-                    : `Indexing uploads (${progress.fetched}/${progress.total})`
-                  : 'Resolving channel and recent uploads...'}
-              </Text>
-            </View>
-            <View style={styles.progressTrack}>
-              <View
-                style={[
-                  styles.progressFill,
-                  { width: `${Math.round((progress ? progressRatio : 0.18) * 100)}%` },
-                ]}
-              />
-            </View>
-          </View>
-        )}
-
-        {!!error && (
-          <ErrorBanner
-            actionLabel={!keyReady ? 'Open API Key Settings' : hasInput ? 'Retry' : undefined}
-            onAction={
-              !keyReady
-                ? () => router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-                : hasInput
-                  ? () => void handleAnalyze()
-                  : undefined
-            }
-          >
-            {error}
-          </ErrorBanner>
-        )}
-
-        {/* Empty State */}
-        {!analysis && !loading && (
-          <View style={styles.emptyCard}>
-            <BarChart3 size={28} color={palette.accent} strokeWidth={1.7} />
-            <Text style={styles.emptyTitle}>Analyze up to 200 uploads</Text>
-            <Text style={styles.emptyBody}>
-              Enter a @handle, UC channel ID, or YouTube channel link.
-            </Text>
-          </View>
-        )}
-
-        {/* Results Dashboard */}
-        {analysis && (
-          <ChannelDashboard
-            analysis={analysis}
-            summaryStats={summaryStats}
-            showMetricGuide={showMetricGuide}
-            onToggleMetricGuide={handleToggleMetricGuide}
-            candidateCount={candidateCount}
-            activeFilterCount={activeFilterCount}
-          />
-        )}
-      </View>
+      <ChannelListHeader
+        configured={configured}
+        connectionStatus={connectionStatus}
+        keyReady={keyReady}
+        hasInput={hasInput}
+        syncedInput={syncedInput}
+        loading={loading}
+        error={error}
+        showFilters={showFilters}
+        activeFilterCount={activeFilterCount}
+        bandChoices={bandChoices}
+        bandFilter={bandFilter}
+        lengthFilter={lengthFilter}
+        windowDays={windowDays}
+        sortMode={sortMode}
+        analysis={analysis}
+        summaryStats={summaryStats}
+        showMetricGuide={showMetricGuide}
+        candidateCount={candidateCount}
+        onBack={handleBack}
+        onOpenSettings={handleOpenSettings}
+        onSyncText={handleInputSync}
+        onToggleFilters={handleToggleFilters}
+        onAnalyzeFromBar={handleAnalyzeFromBar}
+        onRetryAnalyze={handleRetryAnalyze}
+        onCancel={handleCancel}
+        onBandChange={handleBandChange}
+        onLengthChange={handleLengthChange}
+        onWindowChange={handleWindowChange}
+        onSortChange={handleSortChange}
+        onResetFilters={handleResetFilters}
+        onToggleMetricGuide={handleToggleMetricGuide}
+      />
     ),
     [
-      BackIcon,
       activeFilterCount,
       analysis,
       bandChoices,
@@ -1419,26 +1660,26 @@ export default function ChannelAnalyzerScreen() {
       configured,
       connectionStatus,
       error,
-      handleAnalyze,
       handleAnalyzeFromBar,
+      handleBack,
+      handleBandChange,
       handleCancel,
       handleInputSync,
+      handleLengthChange,
+      handleOpenSettings,
       handleResetFilters,
+      handleRetryAnalyze,
+      handleSortChange,
       handleToggleFilters,
       handleToggleMetricGuide,
+      handleWindowChange,
       hasInput,
       keyReady,
       lengthFilter,
       loading,
-      palette.accent,
-      palette.text,
-      progress,
-      progressRatio,
-      router,
       showFilters,
       showMetricGuide,
       sortMode,
-      styles,
       summaryStats,
       syncedInput,
       windowDays,
@@ -1446,7 +1687,7 @@ export default function ChannelAnalyzerScreen() {
   );
 
   const listEmpty = useMemo(() => {
-    if (analysis && activeFilterCount > 0) {
+    if (candidatesReady && analysis && activeFilterCount > 0) {
       return (
         <View style={styles.emptyCard}>
           <SlidersHorizontal size={24} color={palette.quiet} strokeWidth={1.7} />
@@ -1456,26 +1697,38 @@ export default function ChannelAnalyzerScreen() {
       );
     }
     return undefined;
-  }, [analysis, activeFilterCount, handleResetFilters, palette.quiet, styles]);
+  }, [activeFilterCount, analysis, candidatesReady, handleResetFilters, palette.quiet, styles]);
 
   const listFooter = useMemo(() => {
+    if (!candidatesReady) return undefined;
     const remaining = candidateItems.length - displayedCandidateItems.length;
     if (remaining <= 0) return undefined;
     const nextBatch = Math.min(CANDIDATE_PAGE_SIZE, remaining);
     return (
       <View style={styles.loadMoreWrap}>
-        <PressableFeedback
+        <Pressable
           accessibilityRole="button"
           onPress={handleLoadMoreCandidates}
-          style={styles.loadMoreBtn}
+          style={({ pressed }) => [styles.loadMoreBtn, pressed && styles.pressedSoft]}
         >
           <Text style={styles.loadMoreText}>
             Show {nextBatch} more ({remaining} left)
           </Text>
-        </PressableFeedback>
+        </Pressable>
       </View>
     );
-  }, [candidateItems.length, displayedCandidateItems.length, handleLoadMoreCandidates, styles]);
+  }, [
+    candidateItems.length,
+    candidatesReady,
+    displayedCandidateItems.length,
+    handleLoadMoreCandidates,
+    styles,
+  ]);
+
+  const contentContainerStyle = useMemo(
+    () => [styles.listContent, ui.screenFrame, { paddingBottom: Math.max(insets.bottom, 20) + 20 }],
+    [insets.bottom, styles.listContent],
+  );
 
   return (
     <View style={styles.screenRoot}>
@@ -1487,25 +1740,24 @@ export default function ChannelAnalyzerScreen() {
         >
           <FlatList
             data={displayedCandidateItems}
-            keyExtractor={(item) => item.candidate.row.videoId}
+            keyExtractor={candidateKeyExtractor}
             renderItem={renderCandidate}
             ListHeaderComponent={listHeader}
             ListEmptyComponent={listEmpty}
             ListFooterComponent={listFooter}
-            contentContainerStyle={[
-              styles.listContent,
-              ui.screenFrame,
-              { paddingBottom: Math.max(insets.bottom, 20) + 20 },
-            ]}
+            contentContainerStyle={contentContainerStyle}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
             removeClippedSubviews={false}
+            onScrollBeginDrag={handleScrollActive}
+            onMomentumScrollBegin={handleScrollActive}
+            scrollEventThrottle={16}
             onEndReached={handleLoadMoreCandidates}
-            onEndReachedThreshold={0.45}
-            initialNumToRender={3}
-            maxToRenderPerBatch={2}
-            updateCellsBatchingPeriod={80}
-            windowSize={5}
+            onEndReachedThreshold={0.65}
+            initialNumToRender={4}
+            maxToRenderPerBatch={4}
+            updateCellsBatchingPeriod={32}
+            windowSize={9}
           />
         </KeyboardAvoidingView>
         <ChannelPlayerModalHost
@@ -2089,6 +2341,9 @@ const getStyles = createThemedStyles((p) => ({
     fontSize: 13,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+  },
+  pressedSoft: {
+    opacity: 0.82,
   },
   faRtlText: {
     fontFamily: faFont.medium,

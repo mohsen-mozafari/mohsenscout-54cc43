@@ -20,6 +20,7 @@ export type YouTubeEmbedProps = {
   videoId: string;
   initialTime?: number;
   initialAutoplay?: boolean;
+  fitMode?: VideoFitMode;
   seekRequest?: { seconds: number; key: number } | null;
   command?: PlayerCommand | null;
   onLoadStart?: () => void;

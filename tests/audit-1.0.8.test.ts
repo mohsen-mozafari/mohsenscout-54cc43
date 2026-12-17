@@ -883,8 +883,8 @@ void test('1.0.8 — ninth-pass release-readiness regressions: structured XML li
   const thumbRetryStart = videoCard.indexOf('accessibilityLabel="Reload video thumbnail"');
   assert.ok(thumbPlayStart > 0 && thumbRetryStart > thumbPlayStart);
   assert.ok(
-    videoCard.slice(thumbPlayStart, thumbRetryStart).includes('</PressableFeedback>'),
-    'VideoCard must close playable thumbnail PressableFeedback before rendering Reload thumbnail PressableFeedback',
+    /<\/Pressable(?:Feedback)?>/.test(videoCard.slice(thumbPlayStart, thumbRetryStart)),
+    'VideoCard must close playable thumbnail Pressable before rendering Reload thumbnail Pressable',
   );
   assert.ok(
     storyImg.includes("if (stage !== 'failed' && !uri)"),

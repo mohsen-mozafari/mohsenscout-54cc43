@@ -1,14 +1,6 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Text, View, useWindowDimensions } from 'react-native';
-import Svg, {
-  Circle,
-  Defs,
-  LinearGradient,
-  Path,
-  Rect,
-  Stop,
-  Text as SvgText,
-} from 'react-native-svg';
+import Svg, { Defs, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 import type {
   ChannelTrendSeries,
   DistributionChartBar,
@@ -18,16 +10,20 @@ import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 
 function useChartWidth(): [number, (measured: number) => void] {
   const { width: windowWidth } = useWindowDimensions();
-  const fallbackWidth = Math.max(240, Math.floor(Math.min(windowWidth, 740) - 62));
+  // Matches Channel Analyzer frame: 16*2 list padding + 15*2 panel padding + 2 panel border = 64px.
+  const fallbackWidth = Math.max(240, Math.floor(Math.min(windowWidth, 740) - 64));
   const [measuredWidth, setMeasuredWidth] = useState(0);
   const width = measuredWidth > 0 ? measuredWidth : fallbackWidth;
 
-  const handleLayoutWidth = (next: number) => {
-    const rounded = Math.floor(next);
-    if (rounded > 0 && Math.abs(rounded - measuredWidth) > 2) {
-      setMeasuredWidth(rounded);
-    }
-  };
+  const handleLayoutWidth = useCallback(
+    (next: number) => {
+      const rounded = Math.floor(next);
+      if (rounded > 0 && Math.abs(rounded - width) > 2) {
+        setMeasuredWidth(rounded);
+      }
+    },
+    [width],
+  );
 
   return [width, handleLayoutWidth];
 }
@@ -50,13 +46,12 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha.toFixed(3)})`;
 }
 
-function bandColor(
-  band: 'fire' | 'hot' | 'warm' | null,
-  palette: ReturnType<typeof useScoutPalette>,
-): string {
-  if (band === 'fire') return palette.live;
-  if (band === 'hot') return palette.amber;
-  return palette.accent;
+function circleSubpath(cx: number, cy: number, r: number): string {
+  const x0 = (cx - r).toFixed(1);
+  const cyStr = cy.toFixed(1);
+  const rStr = r.toFixed(1);
+  const dStr = (r * 2).toFixed(1);
+  return `M ${x0} ${cyStr} a ${rStr},${rStr} 0 1,0 ${dStr},0 a ${rStr},${rStr} 0 1,0 -${dStr},0`;
 }
 
 export const ChannelTrendChart = memo(function ChannelTrendChart({
@@ -82,7 +77,7 @@ export const ChannelTrendChart = memo(function ChannelTrendChart({
     const coords = series.points.map((pt) => {
       const x = padLeft + pt.xRatio * plotW;
       const y = padTop + (1 - pt.yRatio) * plotH;
-      return { ...pt, x, y };
+      return { band: pt.band, x, y };
     });
     const linePath = coords
       .map((pt, idx) => `${idx === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`)
@@ -100,8 +95,36 @@ export const ChannelTrendChart = memo(function ChannelTrendChart({
         return `M ${padLeft} ${y} L ${rightX} ${y}`;
       })
       .join(' ');
-    const outlierHalos = coords.filter((pt) => pt.band === 'fire' || pt.band === 'hot');
-    return { coords, linePath, areaPath, medianY, gridPath, outlierHalos };
+
+    // Batch up to ~80 individual SVG circle views into at most 5 grouped Path primitives.
+    const fireHaloSubpaths: string[] = [];
+    const hotHaloSubpaths: string[] = [];
+    const fireDotSubpaths: string[] = [];
+    const hotDotSubpaths: string[] = [];
+    const baseDotSubpaths: string[] = [];
+    for (const pt of coords) {
+      if (pt.band === 'fire') {
+        fireHaloSubpaths.push(circleSubpath(pt.x, pt.y, 5.8));
+        fireDotSubpaths.push(circleSubpath(pt.x, pt.y, 3.8));
+      } else if (pt.band === 'hot') {
+        hotHaloSubpaths.push(circleSubpath(pt.x, pt.y, 5.8));
+        hotDotSubpaths.push(circleSubpath(pt.x, pt.y, 3.2));
+      } else {
+        baseDotSubpaths.push(circleSubpath(pt.x, pt.y, 2.3));
+      }
+    }
+
+    return {
+      linePath,
+      areaPath,
+      medianY,
+      gridPath,
+      fireHaloPath: fireHaloSubpaths.join(' '),
+      hotHaloPath: hotHaloSubpaths.join(' '),
+      fireDotPath: fireDotSubpaths.join(' '),
+      hotDotPath: hotDotSubpaths.join(' '),
+      baseDotPath: baseDotSubpaths.join(' '),
+    };
   }, [plotH, plotW, series.medianRatio, series.points, width]);
 
   return (
@@ -173,32 +196,30 @@ export const ChannelTrendChart = memo(function ChannelTrendChart({
               strokeLinecap="round"
             />
 
-            {geometry.outlierHalos.map((pt) => (
-              <Circle
-                key={`halo-${pt.videoId}`}
-                cx={pt.x}
-                cy={pt.y}
-                r={5.8}
-                fill={bandColor(pt.band, palette)}
-                fillOpacity={0.22}
-              />
-            ))}
+            {!!geometry.hotHaloPath && (
+              <Path d={geometry.hotHaloPath} fill={palette.amber} fillOpacity={0.22} />
+            )}
+            {!!geometry.fireHaloPath && (
+              <Path d={geometry.fireHaloPath} fill={palette.live} fillOpacity={0.22} />
+            )}
 
-            {geometry.coords.map((pt) => {
-              const fill = bandColor(pt.band, palette);
-              const isHot = pt.band === 'fire' || pt.band === 'hot';
-              return (
-                <Circle
-                  key={pt.videoId}
-                  cx={pt.x}
-                  cy={pt.y}
-                  r={pt.band === 'fire' ? 3.8 : pt.band === 'hot' ? 3.2 : 2.3}
-                  fill={fill}
-                  stroke={isHot ? palette.panel : undefined}
-                  strokeWidth={isHot ? 1 : 0}
-                />
-              );
-            })}
+            {!!geometry.baseDotPath && <Path d={geometry.baseDotPath} fill={palette.accent} />}
+            {!!geometry.hotDotPath && (
+              <Path
+                d={geometry.hotDotPath}
+                fill={palette.amber}
+                stroke={palette.panel}
+                strokeWidth={1}
+              />
+            )}
+            {!!geometry.fireDotPath && (
+              <Path
+                d={geometry.fireDotPath}
+                fill={palette.live}
+                stroke={palette.panel}
+                strokeWidth={1}
+              />
+            )}
 
             {Boolean(series.startLabel) && (
               <SvgText
@@ -371,26 +392,54 @@ export const UploadHeatmapChart = memo(function UploadHeatmapChart({
   const styles = getStyles(palette.mode);
 
   const cellsByRow = useMemo(() => {
-    const rows = matrix.dayLabels.map((dayLabel, dayIndex) => ({
+    const blockCount = matrix.blockLabels.length;
+    return matrix.dayLabels.map((dayLabel, dayIndex) => ({
       dayLabel,
       dayIndex,
-      cells: matrix.blockLabels.map(
-        (blockLabel, blockIndex) =>
-          matrix.cells.find((c) => c.dayIndex === dayIndex && c.blockIndex === blockIndex) ?? {
-            dayIndex,
-            blockIndex,
-            dayLabel,
-            blockLabel,
-            uploadCount: 0,
-            averageViews: 0,
-            intensity: 0,
-            isBest: false,
-            lowSample: false,
+      cells: matrix.blockLabels.map((blockLabel, blockIndex) => {
+        const indexed = matrix.cells[dayIndex * blockCount + blockIndex];
+        const cell =
+          indexed && indexed.dayIndex === dayIndex && indexed.blockIndex === blockIndex
+            ? indexed
+            : (matrix.cells.find((c) => c.dayIndex === dayIndex && c.blockIndex === blockIndex) ?? {
+                dayIndex,
+                blockIndex,
+                dayLabel,
+                blockLabel,
+                uploadCount: 0,
+                averageViews: 0,
+                intensity: 0,
+                isBest: false,
+                lowSample: false,
+              });
+        const active = cell.uploadCount > 0;
+        const baseColor = cell.isBest ? palette.live : palette.accent;
+        const bg = active ? hexToRgba(baseColor, 0.16 + cell.intensity * 0.72) : palette.raised;
+        const border = cell.isBest ? palette.live : active ? palette.accentBorder : palette.line;
+        return {
+          ...cell,
+          active,
+          cellStyle: {
+            backgroundColor: bg,
+            borderColor: border,
+            borderWidth: cell.isBest ? 1.4 : 0.8,
           },
-      ),
+          textColor: cell.intensity > 0.65 ? palette.black : palette.text,
+        };
+      }),
     }));
-    return rows;
-  }, [matrix.blockLabels, matrix.cells, matrix.dayLabels]);
+  }, [
+    matrix.blockLabels,
+    matrix.cells,
+    matrix.dayLabels,
+    palette.accent,
+    palette.accentBorder,
+    palette.black,
+    palette.line,
+    palette.live,
+    palette.raised,
+    palette.text,
+  ]);
 
   if (matrix.totalMeasuredUploads === 0) return null;
 
@@ -411,43 +460,21 @@ export const UploadHeatmapChart = memo(function UploadHeatmapChart({
             <Text numberOfLines={1} style={styles.heatmapDayLabel}>
               {row.dayLabel}
             </Text>
-            {row.cells.map((cell) => {
-              const active = cell.uploadCount > 0;
-              const baseColor = cell.isBest ? palette.live : palette.accent;
-              const bg = active
-                ? hexToRgba(baseColor, 0.16 + cell.intensity * 0.72)
-                : palette.raised;
-              const border = cell.isBest
-                ? palette.live
-                : active
-                  ? palette.accentBorder
-                  : palette.line;
-              return (
-                <View
-                  key={`${cell.dayIndex}-${cell.blockIndex}`}
-                  style={[
-                    styles.heatmapCell,
-                    {
-                      backgroundColor: bg,
-                      borderColor: border,
-                      borderWidth: cell.isBest ? 1.4 : 0.8,
-                    },
-                  ]}
-                >
-                  {active && (
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.heatmapCellText,
-                        { color: cell.intensity > 0.65 ? palette.black : palette.text },
-                      ]}
-                    >
-                      {cell.uploadCount}
-                    </Text>
-                  )}
-                </View>
-              );
-            })}
+            {row.cells.map((cell) => (
+              <View
+                key={`${cell.dayIndex}-${cell.blockIndex}`}
+                style={[styles.heatmapCell, cell.cellStyle]}
+              >
+                {cell.active && (
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.heatmapCellText, { color: cell.textColor }]}
+                  >
+                    {cell.uploadCount}
+                  </Text>
+                )}
+              </View>
+            ))}
           </View>
         ))}
       </View>

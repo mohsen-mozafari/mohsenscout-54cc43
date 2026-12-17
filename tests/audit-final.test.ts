@@ -704,3 +704,68 @@ void test('final tenth-pass regressions: 2000-char summary cap, reader refresh s
     'CosmicBackdrop must constrain skyImage above the AMOLED dissolve cutoff so no horizon seam appears',
   );
 });
+
+void test('Full-project audit fixes: scan start locks, pure Web embed, safe save-photo, negative recovery cache, Kotlin title cap, reader separator, and poster fallback', async () => {
+  const [
+    coordinatorSrc,
+    webEmbedSrc,
+    savePhotoSrc,
+    imageRecoverySrc,
+    kotlinParserSrc,
+    readerSrc,
+    playerSrc,
+    channelAnalysisSrc,
+  ] = await Promise.all([
+    readFile(new URL('../lib/scout/scan-coordinator.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/YouTubeEmbed.web.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/save-photo.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/image-recovery.ts', import.meta.url), 'utf8'),
+    readFile(
+      new URL(
+        '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserCore.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/channel-analysis.ts', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    coordinatorSrc.includes('channelStartingSeq') && coordinatorSrc.includes('pythonStartingSeq'),
+    'scan-coordinator must fence async start locks with per-attempt sequence tokens',
+  );
+  assert.ok(
+    !webEmbedSrc.includes('setFitState') && webEmbedSrc.includes('fitMode: propFitMode'),
+    'YouTubeEmbed.web.tsx must derive fitMode purely without calling setState during render',
+  );
+  assert.ok(
+    savePhotoSrc.includes("import { URL } from './urls';") &&
+      savePhotoSrc.includes('?.[1]?.toLowerCase()'),
+    'save-photo.ts must use URL polyfill and safe optional chaining on extension lookup',
+  );
+  assert.ok(
+    imageRecoverySrc.includes("bounded.reason !== 'aborted'") &&
+      imageRecoverySrc.includes('remember(normalized, [])'),
+    'image-recovery.ts must negative-cache non-aborted bounded HTML rejections',
+  );
+  assert.ok(
+    kotlinParserSrc.includes('MAX_STORY_TITLE_CHARS = 500') &&
+      kotlinParserSrc.includes('capTitle(title, MAX_STORY_TITLE_CHARS)'),
+    'ScoutFeedParserCore.kt must match JS 500-char title truncation parity',
+  );
+  assert.ok(
+    readerSrc.includes('ItemSeparatorComponent={ParagraphGap}'),
+    'ArticleReaderModal must use a module-level ItemSeparatorComponent',
+  );
+  assert.ok(
+    playerSrc.includes('posterThumbIdx') &&
+      playerSrc.includes('pendingRestorePrefsRef.current = true'),
+    'VideoPlayerModal must fall back across poster thumbnails and preserve playback preferences across reloads',
+  );
+  assert.ok(
+    channelAnalysisSrc.includes("abortErr.name = 'AbortError'"),
+    'channel-analysis.ts must throw an AbortError-named error when cancelled',
+  );
+});

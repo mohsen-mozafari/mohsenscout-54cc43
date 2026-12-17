@@ -1293,6 +1293,7 @@ const quality = (s: Story) =>
   (s.image ? 1 : 0) +
   (s.date ? 1 : 0) +
   Math.min(5, (s.body || s.summary).length / 500);
+const FUTURE_SKEW_MS = 60 * 60 * 1000;
 export function compareStories(a: Story, b: Story, now = Date.now()) {
   const maxAllowed = now + FUTURE_SKEW_MS;
   const rankBucket = (d: number | null) => {
@@ -1353,7 +1354,6 @@ export type Filters = {
   days: number;
   topic: string;
 };
-const FUTURE_SKEW_MS = 60 * 60 * 1000;
 export function matches(story: Story, filter: Filters, topic?: RegExp, now = Date.now()) {
   const text = `${story.title} ${story.summary} ${story.body}`;
   return (

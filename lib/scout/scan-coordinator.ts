@@ -89,10 +89,12 @@ const initialPythonState: PythonScanJobState = {
 let channelRunSeq = 0;
 let channelController: AbortController | null = null;
 let channelStarting = false;
+let channelStartingSeq = 0;
 
 let pythonScanToken = 0;
 let pythonController: AbortController | null = null;
 let pythonStarting = false;
+let pythonStartingSeq = 0;
 
 export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
   channel: initialChannelState,
@@ -109,6 +111,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     channelController?.abort();
     channelController = null;
     channelStarting = false;
+    channelStartingSeq = 0;
     set((state) => ({
       channel: {
         ...state.channel,
@@ -127,6 +130,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     channelController?.abort();
     channelController = null;
     channelStarting = false;
+    channelStartingSeq = 0;
     set((state) => ({
       channel: {
         ...state.channel,
@@ -151,15 +155,23 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     }
     if (channelStarting || get().channel.active) return;
 
-    channelStarting = true;
     const myRunSeq = ++channelRunSeq;
+    channelStarting = true;
+    channelStartingSeq = myRunSeq;
     const scanKeyRevision = useConnection.getState().revision;
+
+    const releaseStartLock = () => {
+      if (channelStartingSeq === myRunSeq) {
+        channelStarting = false;
+        channelStartingSeq = 0;
+      }
+    };
 
     let key = '';
     try {
       key = (await getKey()).trim();
     } catch (err) {
-      channelStarting = false;
+      releaseStartLock();
       if (myRunSeq !== channelRunSeq) return;
       set((state) => ({
         channel: {
@@ -174,12 +186,12 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     }
 
     if (myRunSeq !== channelRunSeq || useConnection.getState().revision !== scanKeyRevision) {
-      channelStarting = false;
+      releaseStartLock();
       return;
     }
 
     if (!key) {
-      channelStarting = false;
+      releaseStartLock();
       useConnection.getState().mark('Not configured');
       set((state) => ({
         channel: {
@@ -192,7 +204,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
 
     const usage = quotaUsageToday(useResearch.getState().quota);
     if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
-      channelStarting = false;
+      releaseStartLock();
       set((state) => ({
         channel: {
           ...state.channel,
@@ -206,7 +218,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     channelController?.abort();
     const controller = new AbortController();
     channelController = controller;
-    channelStarting = false;
+    releaseStartLock();
 
     set({
       channel: {
@@ -376,13 +388,23 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
       return;
     }
 
+    const startToken = ++pythonScanToken;
     pythonStarting = true;
+    pythonStartingSeq = startToken;
     const keyRevision = useConnection.getState().revision;
+    const releasePythonStartLock = () => {
+      if (pythonStartingSeq === startToken) {
+        pythonStarting = false;
+        pythonStartingSeq = 0;
+      }
+    };
+
     let key = '';
     try {
       key = (await getKey()).trim();
     } catch (err) {
-      pythonStarting = false;
+      releasePythonStartLock();
+      if (startToken !== pythonScanToken) return;
       set((state) => ({
         python: {
           ...state.python,
@@ -395,12 +417,12 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
       return;
     }
 
-    if (useConnection.getState().revision !== keyRevision) {
-      pythonStarting = false;
+    if (startToken !== pythonScanToken || useConnection.getState().revision !== keyRevision) {
+      releasePythonStartLock();
       return;
     }
     if (!key) {
-      pythonStarting = false;
+      releasePythonStartLock();
       useConnection.getState().mark('Not configured');
       set((state) => ({
         python: {
@@ -413,7 +435,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
 
     const quotaDay = currentQuotaDay();
     if (!tryReserveQuota('search')) {
-      pythonStarting = false;
+      releasePythonStartLock();
       set((state) => ({
         python: {
           ...state.python,
@@ -426,7 +448,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     const reservedGeneralUnits = 3;
     if (!tryReserveQuota('details', reservedGeneralUnits)) {
       releaseQuotaReservation('search', 1, quotaDay);
-      pythonStarting = false;
+      releasePythonStartLock();
       set((state) => ({
         python: {
           ...state.python,
@@ -440,7 +462,7 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
     const controller = new AbortController();
     pythonController = controller;
     const token = ++pythonScanToken;
-    pythonStarting = false;
+    releasePythonStartLock();
 
     set({
       python: {
