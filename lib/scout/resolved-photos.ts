@@ -9,6 +9,8 @@ let hydratedOk = false;
 let ready = false;
 const listeners = new Set<() => void>();
 let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let dirty = false;
+let persistInFlight: Promise<void> | null = null;
 
 export function areResolvedPhotosReady(): boolean {
   return ready;
@@ -35,6 +37,9 @@ export function ensureResolvedPhotosHydrated(): void {
     .finally(() => {
       hydrationInFlight = false;
       ready = true;
+      if (hydratedOk && dirty) {
+        schedulePersistResolvedPhotos();
+      }
       for (const listener of Array.from(listeners)) {
         listener();
       }
@@ -43,17 +48,38 @@ export function ensureResolvedPhotosHydrated(): void {
 }
 
 export function schedulePersistResolvedPhotos(): void {
+  dirty = true;
   if (!hydratedOk) return;
   if (persistTimer) return;
   persistTimer = setTimeout(() => {
     persistTimer = null;
-    if (!hydratedOk) return;
-    const payload = exportResolvedPhotos(600);
-    void storagePool
-      .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
-        priority: 'background',
-        dedupeKey: 'storage:resolved-photos',
-      })
-      .catch(() => undefined);
+    void flushResolvedPhotosNow().catch(() => undefined);
   }, 1500);
+}
+
+export async function flushResolvedPhotosNow(): Promise<void> {
+  if (persistTimer) {
+    clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  if (!hydratedOk || !dirty) {
+    if (persistInFlight) await persistInFlight.catch(() => undefined);
+    return;
+  }
+  dirty = false;
+  const payload = exportResolvedPhotos(600);
+  const run = storagePool
+    .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
+      priority: 'high',
+      dedupeKey: 'storage:resolved-photos',
+    })
+    .catch((err) => {
+      dirty = true;
+      throw err;
+    });
+  const tracked = run.finally(() => {
+    if (persistInFlight === tracked) persistInFlight = null;
+  });
+  persistInFlight = tracked;
+  await tracked;
 }

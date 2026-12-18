@@ -492,6 +492,28 @@ export default function OpportunityRadarScreen() {
           return;
         }
         if (keyRevision !== useConnection.getState().revision) return;
+        if (!useResearch.getState().ready) {
+          await useResearch
+            .getState()
+            .load()
+            .catch(() => undefined);
+          if (
+            !mountedRef.current ||
+            requestId !== sequenceRef.current ||
+            controller.signal.aborted ||
+            keyRevision !== useConnection.getState().revision
+          ) {
+            return;
+          }
+        }
+        const researchReadyState = useResearch.getState();
+        if (!researchReadyState.ready || researchReadyState.storageError) {
+          setError(
+            researchReadyState.storageError ||
+              'Could not load research storage before checking today’s API budget.',
+          );
+          return;
+        }
         const quotaDay = currentQuotaDay();
         const result = await searchVideos(
           cleanQuery,

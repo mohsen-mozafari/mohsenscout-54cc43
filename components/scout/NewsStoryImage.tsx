@@ -470,6 +470,7 @@ function Photo({
       // Cached bitmap/URL became unavailable (e.g. OS purged disk cache while offline);
       // evict and fall back cleanly through the normal recovery stages.
       evictResolvedPhoto(key);
+      schedulePersistResolvedPhotos();
       preferredImages.delete(key);
       setPinnedPhoto(undefined);
       setLoaded(undefined);
@@ -508,6 +509,7 @@ function Photo({
               // even on the final candidate, so OG recovery or Retry is shown cleanly.
               if (pinnedPhoto) {
                 evictResolvedPhoto(key);
+                schedulePersistResolvedPhotos();
                 setPinnedPhoto(undefined);
                 setLoaded(undefined);
               }

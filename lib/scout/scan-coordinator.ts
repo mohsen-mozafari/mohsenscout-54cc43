@@ -202,7 +202,31 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
       return;
     }
 
-    const usage = quotaUsageToday(useResearch.getState().quota);
+    if (!useResearch.getState().ready) {
+      await useResearch
+        .getState()
+        .load()
+        .catch(() => undefined);
+      if (myRunSeq !== channelRunSeq || useConnection.getState().revision !== scanKeyRevision) {
+        releaseStartLock();
+        return;
+      }
+    }
+    const researchAfterLoad = useResearch.getState();
+    if (!researchAfterLoad.ready || researchAfterLoad.storageError) {
+      releaseStartLock();
+      set((state) => ({
+        channel: {
+          ...state.channel,
+          error:
+            researchAfterLoad.storageError ||
+            'Could not load research storage before checking today’s API budget.',
+        },
+      }));
+      return;
+    }
+
+    const usage = quotaUsageToday(researchAfterLoad.quota);
     if (usage.generalUnits >= DAILY_YOUTUBE_QUOTA_LIMIT) {
       releaseStartLock();
       set((state) => ({
@@ -428,6 +452,30 @@ export const useScanCoordinator = create<ScanCoordinatorStore>((set, get) => ({
         python: {
           ...state.python,
           error: 'Add a YouTube Data API v3 key in YouTube Search first.',
+        },
+      }));
+      return;
+    }
+
+    if (!useResearch.getState().ready) {
+      await useResearch
+        .getState()
+        .load()
+        .catch(() => undefined);
+      if (startToken !== pythonScanToken || useConnection.getState().revision !== keyRevision) {
+        releasePythonStartLock();
+        return;
+      }
+    }
+    const researchAfterLoad = useResearch.getState();
+    if (!researchAfterLoad.ready || researchAfterLoad.storageError) {
+      releasePythonStartLock();
+      set((state) => ({
+        python: {
+          ...state.python,
+          error:
+            researchAfterLoad.storageError ||
+            'Could not load research storage before checking today’s API budget.',
         },
       }));
       return;

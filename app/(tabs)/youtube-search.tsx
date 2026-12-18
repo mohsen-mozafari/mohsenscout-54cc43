@@ -346,6 +346,34 @@ export default function YouTubeSearchScreen() {
         return;
       }
 
+      if (!useResearch.getState().ready) {
+        await useResearch
+          .getState()
+          .load()
+          .catch(() => undefined);
+        if (
+          !mountedRef.current ||
+          runSeqRef.current !== myRunSeq ||
+          useConnection.getState().revision !== requestKeyRev
+        ) {
+          searchingRef.current = false;
+          loadingMoreRef.current = false;
+          return;
+        }
+      }
+      const researchReadyState = useResearch.getState();
+      if (!researchReadyState.ready || researchReadyState.storageError) {
+        searchingRef.current = false;
+        loadingMoreRef.current = false;
+        setSearching(false);
+        setLoadingMore(false);
+        setError(
+          researchReadyState.storageError ||
+            'Could not load research storage before checking today’s API budget.',
+        );
+        return;
+      }
+
       const reqToken = requestCtrlRef.current.begin(requestKeyRev);
 
       setError('');

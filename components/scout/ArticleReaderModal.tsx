@@ -122,10 +122,22 @@ function ArticleReaderModalInner({
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const noteToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
+  const noteOpenRef = useRef(noteOpen);
+  const noteDraftRef = useRef(noteDraft);
+  const savedNoteRef = useRef(annotation?.note ?? '');
   const storyRef = useRef(story);
   useLayoutEffect(() => {
     storyRef.current = story;
   }, [story]);
+  useEffect(() => {
+    noteOpenRef.current = noteOpen;
+  }, [noteOpen]);
+  useEffect(() => {
+    noteDraftRef.current = noteDraft;
+  }, [noteDraft]);
+  useEffect(() => {
+    savedNoteRef.current = annotation?.note ?? '';
+  }, [annotation?.note]);
 
   const isLoadingArticle = loading || (visible && loadedStoryId !== story.id);
 
@@ -148,10 +160,25 @@ function ArticleReaderModalInner({
     });
   }, [paragraphs]);
 
+  const commitNoteDraftIfChanged = useCallback(() => {
+    if (!noteOpenRef.current) return;
+    const clean = noteDraftRef.current.trim();
+    if (clean !== savedNoteRef.current.trim()) {
+      savedNoteRef.current = clean;
+      setAnnotation(annotationKey, { note: clean });
+    }
+  }, [annotationKey, setAnnotation]);
+
+  const commitNoteRef = useRef(commitNoteDraftIfChanged);
+  useEffect(() => {
+    commitNoteRef.current = commitNoteDraftIfChanged;
+  }, [commitNoteDraftIfChanged]);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      commitNoteRef.current();
       articleAbortRef.current?.abort();
       translateAbortRef.current?.abort();
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
@@ -159,12 +186,21 @@ function ArticleReaderModalInner({
     };
   }, []);
 
+  const handleCloseModal = useCallback(() => {
+    commitNoteDraftIfChanged();
+    onClose();
+  }, [commitNoteDraftIfChanged, onClose]);
+
   const handleSaveQuote = (text: string) => {
     toggleStoryQuote(story.id, text);
   };
 
   const handleSaveNote = () => {
-    setAnnotation(annotationKey, { note: noteDraft.trim() });
+    const clean = noteDraftRef.current.trim();
+    if (clean !== savedNoteRef.current.trim()) {
+      savedNoteRef.current = clean;
+      setAnnotation(annotationKey, { note: clean });
+    }
     setNoteSavedToast(true);
     if (noteToastTimerRef.current) clearTimeout(noteToastTimerRef.current);
     noteToastTimerRef.current = setTimeout(() => {
@@ -399,7 +435,7 @@ function ArticleReaderModalInner({
       animationType="slide"
       presentationStyle="fullScreen"
       statusBarTranslucent={Platform.OS === 'android'}
-      onRequestClose={onClose}
+      onRequestClose={handleCloseModal}
     >
       <SafeAreaView style={styles.root} edges={['top', 'bottom', 'left', 'right']}>
         {/* Sleek Top Header */}
@@ -451,7 +487,13 @@ function ArticleReaderModalInner({
               hitSlop={6}
               onPress={() => {
                 if (!noteOpen) {
-                  setNoteDraft(annotation?.note ?? '');
+                  const currentSaved = annotation?.note ?? '';
+                  noteDraftRef.current = currentSaved;
+                  setNoteDraft(currentSaved);
+                  noteOpenRef.current = true;
+                } else {
+                  commitNoteDraftIfChanged();
+                  noteOpenRef.current = false;
                 }
                 setNoteOpen((v) => !v);
               }}
@@ -463,7 +505,7 @@ function ArticleReaderModalInner({
               isIconOnly
               variant="secondary"
               size="sm"
-              onPress={onClose}
+              onPress={handleCloseModal}
               accessibilityLabel="Close article reader"
               style={styles.closeBtn}
             >
@@ -507,8 +549,11 @@ function ArticleReaderModalInner({
               </View>
               <TextInput
                 value={noteDraft}
-                onChangeText={setNoteDraft}
-                onEndEditing={handleSaveNote}
+                onChangeText={(next) => {
+                  noteDraftRef.current = next;
+                  setNoteDraft(next);
+                }}
+                onEndEditing={commitNoteDraftIfChanged}
                 placeholder="Write a key takeaway, hypothesis, or follow-up…"
                 placeholderTextColor={palette.quiet}
                 multiline

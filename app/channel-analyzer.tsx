@@ -567,23 +567,33 @@ const RelatedTitlePairsPanel = memo(function RelatedTitlePairsPanel({
         <Text style={styles.panelTitle}>Related title structures</Text>
       </View>
       <View style={styles.listStack}>
-        {relatedTitlePairs.map((pair, idx) => {
-          const firstFa = hasPersianScript(pair.firstTitle);
-          const secondFa = hasPersianScript(pair.secondTitle);
-          return (
-            <View key={`${idx}-${pair.firstTitle}::${pair.secondTitle}`} style={styles.pairCard}>
-              <View style={styles.pairHeader}>
-                <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% overlap</Text>
+        {(() => {
+          const seenPairKeys = new Map<string, number>();
+          return relatedTitlePairs.map((pair) => {
+            const baseKey = `${pair.firstTitle}::${pair.secondTitle}`;
+            const occurrence = (seenPairKeys.get(baseKey) ?? 0) + 1;
+            seenPairKeys.set(baseKey, occurrence);
+            const pairKey = occurrence === 1 ? baseKey : `${baseKey}#${occurrence}`;
+            const firstFa = hasPersianScript(pair.firstTitle);
+            const secondFa = hasPersianScript(pair.secondTitle);
+            return (
+              <View key={pairKey} style={styles.pairCard}>
+                <View style={styles.pairHeader}>
+                  <Text style={styles.pairScore}>{Math.round(pair.similarity * 100)}% overlap</Text>
+                </View>
+                <Text numberOfLines={2} style={[styles.pairTitle, firstFa && styles.faRtlText]}>
+                  {firstFa ? displayFaText(pair.firstTitle) : pair.firstTitle}
+                </Text>
+                <Text
+                  numberOfLines={2}
+                  style={[styles.pairTitleMuted, secondFa && styles.faRtlText]}
+                >
+                  {secondFa ? displayFaText(pair.secondTitle) : pair.secondTitle}
+                </Text>
               </View>
-              <Text numberOfLines={2} style={[styles.pairTitle, firstFa && styles.faRtlText]}>
-                {firstFa ? displayFaText(pair.firstTitle) : pair.firstTitle}
-              </Text>
-              <Text numberOfLines={2} style={[styles.pairTitleMuted, secondFa && styles.faRtlText]}>
-                {secondFa ? displayFaText(pair.secondTitle) : pair.secondTitle}
-              </Text>
-            </View>
-          );
-        })}
+            );
+          });
+        })()}
       </View>
     </View>
   );

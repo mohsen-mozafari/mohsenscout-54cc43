@@ -36,6 +36,7 @@ import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
 import { recordDiagnostic, recordException } from '@/lib/scout/crash-log';
 import { useNews } from '@/lib/scout/news-store';
+import { flushResolvedPhotosNow } from '@/lib/scout/resolved-photos';
 import { flushResearchStoreNow, useResearch } from '@/lib/scout/research-store';
 import {
   markStartupPhase,
@@ -175,9 +176,13 @@ export default function RootLayout() {
     const timer = setTimeout(() => {
       void runStorageMaintenance().catch(() => undefined);
     }, 8000);
+    const flushStoresOnBackground = () => {
+      void flushResearchStoreNow().catch(() => undefined);
+      void flushResolvedPhotosNow().catch(() => undefined);
+    };
     const appStateSub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'inactive' || nextState === 'background') {
-        void flushResearchStoreNow().catch(() => undefined);
+        flushStoresOnBackground();
       } else if (nextState === 'active') {
         const research = useResearch.getState();
         if (
@@ -189,8 +194,27 @@ export default function RootLayout() {
         void runStorageMaintenance().catch(() => undefined);
       }
     });
+    let removeWebLifecycle: (() => void) | undefined;
+    if (Platform.OS === 'web' && typeof window !== 'undefined') {
+      const handleVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+          flushStoresOnBackground();
+        }
+      };
+      window.addEventListener('pagehide', flushStoresOnBackground);
+      if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+      }
+      removeWebLifecycle = () => {
+        window.removeEventListener('pagehide', flushStoresOnBackground);
+        if (typeof document !== 'undefined') {
+          document.removeEventListener('visibilitychange', handleVisibilityChange);
+        }
+      };
+    }
     return () => {
       appStateSub.remove();
+      removeWebLifecycle?.();
       stopPerfMonitor();
       clearTimeout(fallbackSplash);
       clearTimeout(timer);

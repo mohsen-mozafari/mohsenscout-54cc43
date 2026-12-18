@@ -24,12 +24,37 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mountedRef = useRef(true);
   const committingRef = useRef(false);
+  const editingNoteRef = useRef(editingNote);
+  const draftRef = useRef(draft);
+  const savedNoteRef = useRef(annotation?.note ?? '');
+  const itemKeyRef = useRef(itemKey);
+  const setAnnotationRef = useRef(setAnnotation);
+
+  useEffect(() => {
+    editingNoteRef.current = editingNote;
+  }, [editingNote]);
+  useEffect(() => {
+    draftRef.current = draft;
+  }, [draft]);
+  useEffect(() => {
+    savedNoteRef.current = annotation?.note ?? '';
+  }, [annotation?.note]);
+  useEffect(() => {
+    itemKeyRef.current = itemKey;
+    setAnnotationRef.current = setAnnotation;
+  }, [itemKey, setAnnotation]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       if (timerRef.current) clearTimeout(timerRef.current);
+      if (editingNoteRef.current && !committingRef.current) {
+        const clean = draftRef.current.trim();
+        if (clean !== savedNoteRef.current.trim()) {
+          setAnnotationRef.current(itemKeyRef.current, { note: clean });
+        }
+      }
     };
   }, []);
 
@@ -42,7 +67,9 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
   const commitNote = () => {
     if (!editingNote || committingRef.current) return;
     committingRef.current = true;
-    const clean = draft.trim();
+    editingNoteRef.current = false;
+    const clean = draftRef.current.trim();
+    savedNoteRef.current = clean;
     setAnnotation(itemKey, { note: clean });
     setEditingNote(false);
     if (clean) {
@@ -80,7 +107,10 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
         <View style={styles.noteEdit}>
           <TextInput
             value={draft}
-            onChangeText={setDraft}
+            onChangeText={(next) => {
+              draftRef.current = next;
+              setDraft(next);
+            }}
             placeholder="Add a short research note or video angle..."
             placeholderTextColor={palette.quiet}
             multiline
@@ -101,8 +131,11 @@ function AnnotationEditorInner({ itemKey }: { itemKey: string }) {
         <PressableFeedback
           accessibilityRole="button"
           onPress={() => {
+            const existing = annotation?.note ?? '';
             committingRef.current = false;
-            setDraft(annotation?.note ?? '');
+            draftRef.current = existing;
+            editingNoteRef.current = true;
+            setDraft(existing);
             setEditingNote(true);
           }}
           style={styles.noteRow}

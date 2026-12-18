@@ -499,6 +499,11 @@ function VideoPlayerSheet({
     if (!fullscreen) {
       clearFsHudTimer();
     }
+    return () => {
+      if (exitFullscreenRef.current === exitFullscreen) {
+        exitFullscreenRef.current = null;
+      }
+    };
   }, [fullscreen, fullscreenRef, exitFullscreenRef, clearFsHudTimer, exitFullscreen]);
 
   // Auto-Landscape Fullscreen for horizontal videos; keep Portrait for vertical Shorts.
@@ -563,6 +568,7 @@ function VideoPlayerSheet({
 
   useEffect(() => {
     return () => {
+      fullscreenRef.current = false;
       lastWebViewTeardownAt = Date.now();
       if (copiedTimer.current) clearTimeout(copiedTimer.current);
       if (captionsTimer.current) clearTimeout(captionsTimer.current);
@@ -576,7 +582,7 @@ function VideoPlayerSheet({
         );
       }
     };
-  }, [clearFsHudTimer]);
+  }, [clearFsHudTimer, fullscreenRef]);
 
   useEffect(() => {
     let active = true;

@@ -249,7 +249,7 @@ function hostConcurrencyLimit(host: string): number {
  * Bound concurrent requests to the same hostname so parallel workers never
  * hammer one origin while still avoiding single-file serialization stalls.
  */
-async function withHostThrottle<T>(
+export async function withHostThrottle<T>(
   url: string,
   task: () => Promise<T>,
   signal?: AbortSignal,
@@ -271,11 +271,12 @@ async function withHostThrottle<T>(
   const chained = slot.then(() => gate);
   lanes.push(chained);
   hostPendingCount.set(host, (hostPendingCount.get(host) ?? 0) + 1);
-  try {
-    await waitForPromiseOrAbort(slot, signal);
-    if (signal?.aborted) throw makeAbortError();
-    return await task();
-  } finally {
+  let slotSettled = false;
+  const markSlotSettled = () => {
+    slotSettled = true;
+  };
+  void slot.then(markSlotSettled, markSlotSettled);
+  const cleanupLane = () => {
     release();
     const remaining = (hostPendingCount.get(host) ?? 1) - 1;
     if (remaining <= 0) {
@@ -283,6 +284,19 @@ async function withHostThrottle<T>(
       hostQueues.delete(host);
     } else {
       hostPendingCount.set(host, remaining);
+    }
+  };
+  try {
+    await waitForPromiseOrAbort(slot, signal);
+    if (signal?.aborted) throw makeAbortError();
+    return await task();
+  } finally {
+    if (slotSettled) {
+      cleanupLane();
+    } else {
+      // Wait for the preceding task on this lane before opening the gate so
+      // aborting a queued waiter never lets a third caller run concurrently.
+      void slot.then(cleanupLane, cleanupLane);
     }
   }
 }
@@ -973,22 +987,29 @@ export const useNews = create<NewsStore>((set, get) => ({
     };
 
     const workerCount = Math.min(WORKER_COUNT, Math.max(1, active.length));
-    await Promise.all(Array.from({ length: workerCount }, worker));
-    if (isStale()) {
-      clearTimeout(flushTimer);
-      return;
+    try {
+      await Promise.all(Array.from({ length: workerCount }, worker));
+      if (isStale()) return;
+
+      await waitForUiIdle(ctrl.signal);
+      if (isStale()) return;
+
+      flush(true);
+      const retained = get()[desk].snapshots;
+      // Persist only changed sources in short, interruptible SQLite mini-batches
+      // so user actions (Save, Notes, Projects, Settings) never wait behind full desk rebuilds.
+      scheduleIncrementalDeskPersist(desk, retained, changedSources, generation, myRefreshGen);
+    } finally {
+      if (flushTimer) {
+        clearTimeout(flushTimer);
+        flushTimer = undefined;
+      }
+      if (working[desk] === snapshots) delete working[desk];
+      if (workingChanged[desk] === changedSources) delete workingChanged[desk];
+      if (controllers[desk] === ctrl) {
+        controllers[desk] = undefined;
+      }
     }
-
-    await waitForUiIdle(ctrl.signal);
-    if (isStale()) return;
-
-    flush(true);
-    delete working[desk];
-    delete workingChanged[desk];
-    const retained = get()[desk].snapshots;
-    // Persist only changed sources in short, interruptible SQLite mini-batches
-    // so user actions (Save, Notes, Projects, Settings) never wait behind full desk rebuilds.
-    scheduleIncrementalDeskPersist(desk, retained, changedSources, generation, myRefreshGen);
   },
 
   async refreshSource(desk, sourceName) {

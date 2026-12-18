@@ -16,13 +16,24 @@ import {
   writeDeskSnapshots,
 } from '../lib/scout/db';
 import { parseFeedAsync } from '../lib/scout/feed';
+import { withHostThrottle } from '../lib/scout/news-store';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   clearImageFailures,
+  clearResolvedPhotos,
+  evictResolvedPhoto,
   isImageRecentlyFailed,
   pruneExpiredImageFailures,
   recordImageFailure,
+  rememberResolvedPhoto,
 } from '../lib/scout/photo-quality';
+import {
+  areResolvedPhotosReady,
+  ensureResolvedPhotosHydrated,
+  flushResolvedPhotosNow,
+  schedulePersistResolvedPhotos,
+  subscribeResolvedPhotos,
+} from '../lib/scout/resolved-photos';
 import { getScoutPalette } from '../lib/scout/theme';
 import { tokenizeTitle } from '../lib/scout/vendor/openoutlier/ai';
 import { titleFormat } from '../lib/scout/vendor/openoutlier/similarity';
@@ -776,5 +787,184 @@ void test('Full-project audit fixes: scan start locks, pure Web embed, safe save
   assert.ok(
     videoCardSrc.includes('formatVideoDateLabel') && playerSrc.includes('formatVideoDateLabel'),
     'VideoCard and VideoPlayerModal must format ISO publication dates into human-readable dates',
+  );
+});
+
+function createDeferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+void test('concurrency audit — withHostThrottle preserves lane limit when a queued waiter aborts', async () => {
+  const hostUrl = 'https://lane-cap.example.test/feed.xml';
+  const gate1 = createDeferred();
+  const gate2 = createDeferred();
+  let active = 0;
+  let maxActive = 0;
+
+  const task1 = withHostThrottle(hostUrl, async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await gate1.promise;
+    active -= 1;
+    return 't1';
+  });
+  const task2 = withHostThrottle(hostUrl, async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    await gate2.promise;
+    active -= 1;
+    return 't2';
+  });
+
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(active, 2);
+
+  const ctrl3 = new AbortController();
+  const task3 = withHostThrottle(
+    hostUrl,
+    async () => {
+      active += 1;
+      maxActive = Math.max(maxActive, active);
+      active -= 1;
+      return 't3';
+    },
+    ctrl3.signal,
+  );
+
+  // Queue waiter 4 behind waiter 3, then abort waiter 3 while tasks 1 & 2 are still busy.
+  const task4 = withHostThrottle(hostUrl, async () => {
+    active += 1;
+    maxActive = Math.max(maxActive, active);
+    active -= 1;
+    return 't4';
+  });
+
+  await new Promise((r) => setTimeout(r, 10));
+  ctrl3.abort();
+  await assert.rejects(task3, { name: 'AbortError' });
+
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(active, 2);
+  assert.equal(maxActive, 2);
+
+  gate1.resolve();
+  gate2.resolve();
+  const [r1, r2, r4] = await Promise.all([task1, task2, task4]);
+  assert.deepEqual([r1, r2, r4], ['t1', 't2', 't4']);
+  assert.equal(maxActive, 2);
+  assert.equal(active, 0);
+});
+
+void test('persistence audit — resolved-photos dirty-tracked flush persists additions and evictions and skips clean flushes', async () => {
+  const mem = withInMemoryAsyncStorage();
+  clearResolvedPhotos();
+  try {
+    await new Promise<void>((resolve) => {
+      if (areResolvedPhotosReady()) {
+        resolve();
+        return;
+      }
+      const unsub = subscribeResolvedPhotos(() => {
+        unsub();
+        resolve();
+      });
+      ensureResolvedPhotosHydrated();
+    });
+
+    await flushResolvedPhotosNow();
+    assert.equal(mem.store.has('scout:db:meta:resolved_photos_v1'), false);
+
+    rememberResolvedPhoto('story:persist-1', {
+      uri: 'https://cdn.example.test/cover.jpg',
+      width: 1200,
+      height: 675,
+    });
+    schedulePersistResolvedPhotos();
+    await flushResolvedPhotosNow();
+
+    const storedAfterSave = mem.store.get('scout:db:meta:resolved_photos_v1');
+    assert.ok(storedAfterSave && storedAfterSave.includes('story:persist-1'));
+
+    evictResolvedPhoto('story:persist-1');
+    schedulePersistResolvedPhotos();
+    await flushResolvedPhotosNow();
+
+    const storedAfterEvict = mem.store.get('scout:db:meta:resolved_photos_v1');
+    assert.ok(storedAfterEvict !== undefined && !storedAfterEvict.includes('story:persist-1'));
+  } finally {
+    clearResolvedPhotos();
+    mem.restore();
+  }
+});
+
+void test('final hardening — refresh buffer cleanup, cold-start quota hydration, draft note flushes, and lifecycle persistence hooks', async () => {
+  const [
+    newsStoreSrc,
+    coordinatorSrc,
+    ytSearchSrc,
+    radarSrc,
+    layoutSrc,
+    newsImgSrc,
+    readerSrc,
+    annEditorSrc,
+    playerSrc,
+    channelSrc,
+  ] = await Promise.all([
+    readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/scan-coordinator.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/_layout.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/NewsStoryImage.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/ArticleReaderModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/AnnotationEditor.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  assert.ok(
+    newsStoreSrc.includes('if (working[desk] === snapshots) delete working[desk];') &&
+      newsStoreSrc.includes(
+        'if (workingChanged[desk] === changedSources) delete workingChanged[desk];',
+      ),
+    'news-store refresh must clean up working[desk] and workingChanged[desk] in finally on cancel/abort',
+  );
+  assert.ok(
+    coordinatorSrc.includes('!useResearch.getState().ready') &&
+      ytSearchSrc.includes('!useResearch.getState().ready') &&
+      radarSrc.includes('!useResearch.getState().ready'),
+    'All YouTube scan/search entry points must hydrate persisted Research quota before dispatching requests',
+  );
+  assert.ok(
+    layoutSrc.includes('flushResolvedPhotosNow') &&
+      layoutSrc.includes("window.addEventListener('pagehide'") &&
+      layoutSrc.includes("document.addEventListener('visibilitychange'"),
+    'RootLayout must flush Research and Resolved Photos on both native background and Web pagehide/visibilitychange',
+  );
+  assert.equal(
+    newsImgSrc.match(/evictResolvedPhoto\(key\);\s*\n\s*schedulePersistResolvedPhotos\(\);/g)
+      ?.length ?? 0,
+    3,
+    'NewsStoryImage must schedule persistence whenever evicting a failed or invalid pinned photo',
+  );
+  assert.ok(
+    readerSrc.includes('commitNoteDraftIfChanged') &&
+      readerSrc.includes('handleCloseModal') &&
+      annEditorSrc.includes('editingNoteRef.current && !committingRef.current'),
+    'ArticleReaderModal and AnnotationEditor must flush dirty note drafts on close or unmount',
+  );
+  assert.ok(
+    playerSrc.includes('if (exitFullscreenRef.current === exitFullscreen)') &&
+      playerSrc.includes('fullscreenRef.current = false;'),
+    'VideoPlayerModal must reset fullscreenRef on unmount and guard exitFullscreenRef cleanup',
+  );
+  assert.ok(
+    !channelSrc.includes('idx}-${pair.firstTitle}') &&
+      channelSrc.includes('seenPairKeys.get(baseKey)'),
+    'channel-analyzer.tsx RelatedTitlePairsPanel must use duplicate-safe keys without array index',
   );
 });
