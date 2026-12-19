@@ -16,7 +16,9 @@ import {
   writeDeskSnapshots,
 } from '../lib/scout/db';
 import { parseFeedAsync } from '../lib/scout/feed';
+import { feedText } from '../lib/scout/network';
 import { withHostThrottle } from '../lib/scout/news-store';
+import { translateSingleOnline } from '../lib/scout/online-translate';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   clearImageFailures,
@@ -967,4 +969,112 @@ void test('final hardening — refresh buffer cleanup, cold-start quota hydratio
       channelSrc.includes('seenPairKeys.get(baseKey)'),
     'channel-analyzer.tsx RelatedTitlePairsPanel must use duplicate-safe keys without array index',
   );
+});
+
+function requestInputToUrl(input: RequestInfo | URL): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+}
+
+void test('online-translate audit — POST for long Google GTX text and reject MyMemory HTTP-200 warning/error/quota payloads', async () => {
+  const originalFetch = globalThis.fetch;
+  try {
+    // 1. Short text uses GET; long text uses POST with form-urlencoded body.
+    const seenRequests: { url: string; method: string; body?: string; contentType?: string }[] = [];
+    globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seenRequests.push({
+        url: requestInputToUrl(input),
+        method: init?.method ?? 'GET',
+        body: typeof init?.body === 'string' ? init.body : undefined,
+        contentType: headers.get('content-type') ?? undefined,
+      });
+      return new Response(JSON.stringify([[['سلام فضا']]]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      });
+    };
+
+    const shortOut = await translateSingleOnline('Hello space');
+    assert.equal(shortOut, 'سلام فضا');
+    assert.equal(seenRequests[0]?.method, 'GET');
+    assert.ok(seenRequests[0]?.url.includes('q=Hello%20space'));
+
+    const longText = 'Spaceflight telemetry report '.repeat(85);
+    const longOut = await translateSingleOnline(longText);
+    assert.equal(longOut, 'سلام فضا');
+    assert.equal(seenRequests[1]?.method, 'POST');
+    assert.equal(seenRequests[1]?.contentType, 'application/x-www-form-urlencoded;charset=UTF-8');
+    assert.ok(seenRequests[1]?.body?.startsWith('q='));
+    assert.ok(!seenRequests[1]?.url.includes('q='));
+
+    // 2. When Google GTX fails, HTTP-200 MyMemory warning/error/quota payloads must throw (never cached as translation).
+    const badPayloads = [
+      {
+        responseStatus: 200,
+        responseData: {
+          translatedText: 'MYMEMORY WARNING: YOU USED ALL AVAILABLE FREE TRANSLATIONS FOR TODAY.',
+        },
+      },
+      {
+        responseStatus: 200,
+        quotaFinished: true,
+        responseData: { translatedText: 'سلام' },
+      },
+      {
+        responseStatus: '429',
+        responseData: { translatedText: 'سلام' },
+      },
+      {
+        responseStatus: 200,
+        responseData: { translatedText: 'QUERY LENGTH LIMIT EXCEEDED. MAX ALLOWED QUERY : 500' },
+      },
+      {
+        responseStatus: 200,
+        responseData: { translatedText: 'INVALID TARGET LANGUAGE' },
+      },
+    ];
+
+    for (const payload of badPayloads) {
+      globalThis.fetch = async (input: RequestInfo | URL) => {
+        const url = requestInputToUrl(input);
+        if (url.includes('translate.googleapis.com')) {
+          return new Response('bad gateway', { status: 400 });
+        }
+        return new Response(JSON.stringify(payload), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        });
+      };
+
+      await assert.rejects(() => translateSingleOnline('NASA launches new rover'));
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+void test('network audit — feedText retry-delay abort rejects with AbortError name', async () => {
+  const originalFetch = globalThis.fetch;
+  const ctrl = new AbortController();
+  let calls = 0;
+  try {
+    globalThis.fetch = async () => {
+      calls += 1;
+      setTimeout(() => ctrl.abort(), 15);
+      return new Response('temporarily unavailable', { status: 503 });
+    };
+
+    await assert.rejects(
+      () =>
+        feedText('https://retry-abort.example.test/rss.xml', ctrl.signal, {
+          retries: 1,
+          timeout: 2000,
+        }),
+      (err: unknown) =>
+        err instanceof Error && err.name === 'AbortError' && err.message === 'Aborted',
+    );
+    assert.equal(calls, 1);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });

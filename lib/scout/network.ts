@@ -49,6 +49,12 @@ export async function request<T>(
 }
 export const MAX_FEED_BYTES = 5_000_000;
 
+function makeAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 export async function readLimitedText(res: Response, signal?: AbortSignal): Promise<string> {
   const result = await readBoundedTextResponse(res, {
     maxBytes: MAX_FEED_BYTES,
@@ -59,9 +65,7 @@ export async function readLimitedText(res: Response, signal?: AbortSignal): Prom
   });
   if (!result.ok) {
     if (result.reason === 'aborted') {
-      const err = new Error('Aborted');
-      err.name = 'AbortError';
-      throw err;
+      throw makeAbortError();
     }
     if (result.reason === 'binary_payload') {
       throw new Error('Feed returned binary payload');
@@ -160,7 +164,7 @@ export async function feedText(
         const delayMs = retryDelays[attempt] ?? 250;
         const onAbort = () => {
           clearTimeout(timer);
-          reject(new Error('Aborted'));
+          reject(makeAbortError());
         };
         const timer = setTimeout(() => {
           signal?.removeEventListener('abort', onAbort);
@@ -169,7 +173,7 @@ export async function feedText(
         if (signal) {
           if (signal.aborted) {
             clearTimeout(timer);
-            reject(new Error('Aborted'));
+            reject(makeAbortError());
           } else {
             signal.addEventListener('abort', onAbort, { once: true });
           }

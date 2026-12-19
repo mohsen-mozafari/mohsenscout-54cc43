@@ -85,15 +85,38 @@ export function isMostlyPersian(text: string): boolean {
   return scriptMatches.length / (scriptMatches.length + latinCount) >= 0.65;
 }
 
+const GOOGLE_GTX_MAX_GET_URL_LEN = 1800;
+
+const MYMEMORY_ERROR_PAYLOAD_RE =
+  /^(?:MYMEMORY WARNING\b|QUERY LENGTH LIMIT EXCEEDED\b|INVALID (?:SOURCE|TARGET) LANGUAGE\b|PLEASE SELECT TWO DISTINCT LANGUAGES\b|NO QUERY SPECIFIED\b)/i;
+
 async function googleGtxTranslate(text: string, signal?: AbortSignal): Promise<string> {
-  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=fa&dt=t&q=${encodeURIComponent(text)}`;
+  const encodedText = encodeURIComponent(text);
+  const baseParams = 'client=gtx&sl=auto&tl=fa&dt=t';
+  const getUrl = `https://translate.googleapis.com/translate_a/single?${baseParams}&q=${encodedText}`;
+  const usePost = getUrl.length > GOOGLE_GTX_MAX_GET_URL_LEN;
+  const url = usePost
+    ? `https://translate.googleapis.com/translate_a/single?${baseParams}`
+    : getUrl;
+  const init: RequestInit = usePost
+    ? {
+        method: 'POST',
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
+        body: `q=${encodedText}`,
+        signal,
+      }
+    : { headers: { Accept: 'application/json' }, signal };
+
   const data = await request<unknown>(
     url,
     (res) => {
       if (!res.ok) throw new HttpError(res.status);
       return res.json();
     },
-    { headers: { Accept: 'application/json' }, signal },
+    init,
     10_000,
   );
   if (!Array.isArray(data) || !Array.isArray(data[0])) {
@@ -111,7 +134,9 @@ async function myMemoryTranslateChunk(chunk: string, signal?: AbortSignal): Prom
   const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=autodetect|fa`;
   const data = await request<{
     responseData?: { translatedText?: string };
-    responseStatus?: number;
+    responseStatus?: number | string;
+    responseDetails?: string;
+    quotaFinished?: boolean;
   }>(
     url,
     (res) => {
@@ -122,9 +147,17 @@ async function myMemoryTranslateChunk(chunk: string, signal?: AbortSignal): Prom
     10_000,
   );
   const translated = data?.responseData?.translatedText?.trim() ?? '';
-  if (!translated || data?.responseStatus === 403 || data?.responseStatus === 429) {
+  const statusCode =
+    data?.responseStatus !== undefined && data?.responseStatus !== null
+      ? Number(data.responseStatus)
+      : NaN;
+  const isErrorStatus = Number.isFinite(statusCode) && statusCode >= 400;
+  const isErrorPayload = MYMEMORY_ERROR_PAYLOAD_RE.test(translated);
+  if (!translated || data?.quotaFinished === true || isErrorStatus || isErrorPayload) {
+    const isRateLimit =
+      data?.quotaFinished === true || statusCode === 429 || /^MYMEMORY WARNING\b/i.test(translated);
     throw new Error(
-      data?.responseStatus === 429
+      isRateLimit
         ? 'MyMemory rate limit reached. Try again later or use offline mode.'
         : 'Fallback translation service (MyMemory) is unavailable.',
     );
