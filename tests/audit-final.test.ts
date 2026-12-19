@@ -1162,4 +1162,30 @@ void test('final audit pass — zero-view summary, multi-day ISO durations, Abor
       webFeedWorkerSrc.includes('req.reject(makeAbortError())'),
     'feed-worker.ts must use makeAbortError with AbortError name',
   );
+
+  // 5. Final deep-dive fixes: SQLite single-quoted literal, Kotlin XML attr escaping, and Python upcoming format.
+  const [dbNativeSrc, kotlinParserSrc, pythonScoutSrc] = await Promise.all([
+    readFile(new URL('../lib/scout/db.native.ts', import.meta.url), 'utf8'),
+    readFile(
+      new URL(
+        '../modules/scout-translation/android/src/main/java/me/bilt/scout/translation/ScoutFeedParserCore.kt',
+        import.meta.url,
+      ),
+      'utf8',
+    ),
+    readFile(new URL('../tools/youtube-scout/scripts/scout.py', import.meta.url), 'utf8'),
+  ]);
+  assert.ok(
+    dbNativeSrc.includes("COALESCE(detail, '')") && !dbNativeSrc.includes('COALESCE(detail, "")'),
+    "db.native.ts must use single-quoted empty string literal in COALESCE(detail, '')",
+  );
+  assert.ok(
+    kotlinParserSrc.includes('escapeAttr(attrVal)') &&
+      kotlinParserSrc.includes('private fun escapeAttr(value: String): String'),
+    'ScoutFeedParserCore.kt must escape reconstructed element attribute values',
+  );
+  assert.ok(
+    pythonScoutSrc.includes('was_live or live_flag in ("live", "upcoming")'),
+    'scout.py must classify upcoming livestreams as Live instead of Short',
+  );
 });

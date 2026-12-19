@@ -1487,7 +1487,7 @@ class ScoutFeedParserCore(
             val attrName = parser.getAttributeName(i)
             val attrVal = parser.getAttributeValue(i)
             if (attrName != null && attrVal != null) {
-              sb.append(' ').append(attrName).append("=\"").append(attrVal).append('"')
+              sb.append(' ').append(attrName).append("=\"").append(escapeAttr(attrVal)).append('"')
             }
           }
           sb.append('>')
@@ -1501,6 +1501,13 @@ class ScoutFeedParserCore(
     }
     return sb.toString().trim()
   }
+
+  private fun escapeAttr(value: String): String =
+    value
+      .replace("&", "&amp;")
+      .replace("\"", "&quot;")
+      .replace("<", "&lt;")
+      .replace(">", "&gt;")
 
   private fun skipCurrentElement(
     parser: XmlPullParser,

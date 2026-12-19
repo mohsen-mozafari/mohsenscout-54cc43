@@ -265,6 +265,25 @@ class AndroidEntryPointTests(unittest.TestCase):
             "Failed for [REDACTED]",
         )
 
+    def test_upcoming_livestream_is_classified_as_live_not_short(self) -> None:
+        upcoming = {
+            "id": "up00000001",
+            "snippet": {
+                "title": "Upcoming Launch Broadcast",
+                "description": "",
+                "channelId": "UC1234567890123456789012",
+                "channelTitle": "NASA",
+                "publishedAt": "2026-12-19T10:00:00Z",
+                "liveBroadcastContent": "upcoming",
+            },
+            "statistics": {},
+            "contentDetails": {"duration": "P0D"},
+        }
+        rows = scout.build_rows([upcoming], {})
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["Format"], "Live")
+        self.assertEqual(rows[0]["Live"], "upcoming")
+
 
 if __name__ == "__main__":
     unittest.main()
