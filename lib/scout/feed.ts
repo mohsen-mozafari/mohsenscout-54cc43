@@ -27,6 +27,12 @@ const isNode = (x: unknown): x is Node => !!x && typeof x === 'object' && !Array
 const node = (x: unknown): Node => (isNode(x) ? x : {});
 const array = (x: unknown): unknown[] => (Array.isArray(x) ? x : x == null ? [] : [x]);
 
+function makeAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 function extractText(x: unknown, depth = 0): string {
   if (typeof x === 'string') return x;
   if (typeof x === 'number' || typeof x === 'boolean') return String(x);
@@ -1171,7 +1177,7 @@ export async function parseFeedAsync(
   const maxEntries = options.maxEntries ?? 120;
   const signal = options.signal;
   const checkAborted = () => {
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
   };
 
   checkAborted();

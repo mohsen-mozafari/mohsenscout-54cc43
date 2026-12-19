@@ -8,6 +8,12 @@ export type OffThreadStoriesResult = {
   nativeParseMs?: number;
 };
 
+function makeAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 /**
  * Pure Web / Node-safe off-thread feed parser.
  * - On Web browsers: runs XML & JSON Feed parsing, sanitization, HTML stripping,
@@ -759,7 +765,7 @@ function getWebWorker(): Worker | null {
         if (!req) return;
         pendingRequests.delete(data.id);
         if (data.cancelled) {
-          req.reject(new Error('Aborted'));
+          req.reject(makeAbortError());
         } else if (data.invalid) {
           req.reject(new Error(data.error || 'Invalid feed'));
         } else if (data.ok && Array.isArray(data.stories)) {
@@ -801,7 +807,7 @@ export async function parseFeedOffThread(
   maxEntries: number,
   signal?: AbortSignal,
 ): Promise<OffThreadStoriesResult | null> {
-  if (signal?.aborted) throw new Error('Aborted');
+  if (signal?.aborted) throw makeAbortError();
   const worker = getWebWorker();
   if (!worker) return null;
 
@@ -815,7 +821,7 @@ export async function parseFeedOffThread(
         // ignore
       }
       if (pendingRequests.delete(id)) {
-        reject(new Error('Aborted'));
+        reject(makeAbortError());
       }
     };
     signal?.addEventListener('abort', onAbort, { once: true });

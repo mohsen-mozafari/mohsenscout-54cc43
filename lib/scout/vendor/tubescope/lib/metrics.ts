@@ -64,8 +64,10 @@ export function computeChannelSummary(rows: VideoRow[]): ChannelSummary {
     dayViews[date.getUTCDay()] += row.viewCount;
     hourViews[date.getUTCHours()] += row.viewCount;
   }
-  const bestDayIdx = measuredRows.length ? dayViews.indexOf(Math.max(...dayViews)) : -1;
-  const bestHourIdx = measuredRows.length ? hourViews.indexOf(Math.max(...hourViews)) : -1;
+  const maxDayViews = Math.max(...dayViews);
+  const maxHourViews = Math.max(...hourViews);
+  const bestDayIdx = maxDayViews > 0 ? dayViews.indexOf(maxDayViews) : -1;
+  const bestHourIdx = maxHourViews > 0 ? hourViews.indexOf(maxHourViews) : -1;
 
   return {
     videoCount: rows.length,

@@ -3,6 +3,12 @@ import type { ChannelMeta, RawVideo } from '../types';
 export type FetchJson = (url: string, signal?: AbortSignal) => Promise<any>;
 const BASE = 'https://www.googleapis.com/youtube/v3';
 
+function makeAbortError(): Error {
+  const err = new Error('Aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
 export function makeFetchJson(): FetchJson {
   return async (url: string, signal?: AbortSignal) => {
     const res = await fetch(url, { signal });
@@ -76,7 +82,7 @@ export async function fetchAllVideoIds(
   const seenTokens = new Set<string>();
   let pageToken = '';
   do {
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
     if (pageToken) {
       if (seenTokens.has(pageToken)) break;
       seenTokens.add(pageToken);
@@ -111,7 +117,7 @@ export async function fetchVideosByIds(
 ): Promise<RawVideo[]> {
   const out: RawVideo[] = [];
   for (let i = 0; i < ids.length; i += 50) {
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
     const batch = ids.slice(i, i + 50);
     const url = `${BASE}/videos?part=snippet,statistics,contentDetails&id=${batch.map(encodeURIComponent).join(',')}&key=${encodeURIComponent(apiKey)}`;
     const data = await fj(url, signal);

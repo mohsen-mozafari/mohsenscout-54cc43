@@ -262,12 +262,12 @@ async function runPrioritizedParse<T>(
 ): Promise<T> {
   return feedParsePool.enqueue(
     async (jobSignal) => {
-      if (jobSignal.aborted) throw new Error('Aborted');
+      if (jobSignal.aborted) throw makeAbortError();
       // Only wait for UI idle when falling back to JS-thread parsing; native Kotlin / Web Worker
       // parsing runs off the JS thread and should not stall behind UI animations.
       if (!hasOffThreadFeedParser() && ctx.priority !== 'critical') {
         await waitForUiIdle(jobSignal);
-        if (jobSignal.aborted) throw new Error('Aborted');
+        if (jobSignal.aborted) throw makeAbortError();
       }
       return task(jobSignal);
     },
@@ -306,7 +306,7 @@ async function trySingleFeedUrl(
       dedupeKey: `feed:get:${url}`,
     },
   );
-  if (signal?.aborted) throw new Error('Aborted');
+  if (signal?.aborted) throw makeAbortError();
   try {
     const stories = await runPrioritizedParse(
       (jobSignal) => parseFeedAsync(raw, source, { maxEntries, signal: jobSignal }),
@@ -397,7 +397,7 @@ export async function fetchAndParseFeed(
   let emptyCandidateUrl: string | undefined;
 
   for (let i = 0; i < candidates.length; i++) {
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
     const remaining = deadline - Date.now();
     if (i > 0 && remaining < 1_200) break;
 

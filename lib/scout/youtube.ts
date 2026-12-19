@@ -206,7 +206,7 @@ export async function testKey(
   onQuotaRelease?: (kind: 'direct') => void,
 ) {
   if (signal?.aborted) {
-    throw new Error('Aborted');
+    throw makeAbortError();
   }
   if (beforeApiRequest?.('direct') === false) {
     throw new YouTubeQuotaLimitError(

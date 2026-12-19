@@ -219,7 +219,13 @@ export async function runStorageMaintenance(
       force: (pendingEscalatedOptions?.force ?? false) || requested.force,
       aggressive: (pendingEscalatedOptions?.aggressive ?? false) || requested.aggressive,
     };
-    const firstResult = await activeMaintenanceJob;
+    let firstResult: MaintenanceResult;
+    try {
+      firstResult = await activeMaintenanceJob;
+    } catch (err) {
+      pendingEscalatedOptions = null;
+      throw err;
+    }
     if (pendingEscalatedOptions) {
       const nextOptions = pendingEscalatedOptions;
       pendingEscalatedOptions = null;

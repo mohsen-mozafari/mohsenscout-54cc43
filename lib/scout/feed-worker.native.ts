@@ -55,6 +55,12 @@ export function hasOffThreadFeedParser(): boolean {
   return getAndroidNativeParser() !== null;
 }
 
+function makeAbortError(cause?: unknown): Error {
+  const err = cause === undefined ? new Error('Aborted') : new Error('Aborted', { cause });
+  err.name = 'AbortError';
+  return err;
+}
+
 /**
  * End-to-end native Android background feed parser (RSS, Atom, RDF, JSON Feed,
  * and loose XML recovery) with real request-level cancellation and structured JSI return values.
@@ -66,7 +72,7 @@ export async function parseFeedOffThread(
   maxEntries: number,
   signal?: AbortSignal,
 ): Promise<OffThreadStoriesResult | null> {
-  if (signal?.aborted) throw new Error('Aborted');
+  if (signal?.aborted) throw makeAbortError();
   const nativeModule = getAndroidNativeParser();
   if (!nativeModule) return null;
 
@@ -92,7 +98,7 @@ export async function parseFeedOffThread(
       },
       maxEntries,
     );
-    if (signal?.aborted) throw new Error('Aborted');
+    if (signal?.aborted) throw makeAbortError();
     if (!result || !Array.isArray(result.stories)) return null;
     return {
       stories: result.stories,
@@ -101,13 +107,13 @@ export async function parseFeedOffThread(
       nativeParseMs: result.nativeParseMs,
     };
   } catch (err) {
-    if (signal?.aborted) throw new Error('Aborted', { cause: err });
+    if (signal?.aborted) throw makeAbortError(err);
     const code =
       err && typeof err === 'object' && 'code' in err
         ? String((err as { code?: unknown }).code)
         : '';
     if (code === 'PARSE_CANCELLED') {
-      throw new Error('Aborted', { cause: err });
+      throw makeAbortError(err);
     }
     if (code === 'INVALID_FEED') {
       throw new Error(err instanceof Error ? err.message : 'Invalid feed', { cause: err });

@@ -38,11 +38,14 @@ import {
 } from '../lib/scout/resolved-photos';
 import { getScoutPalette } from '../lib/scout/theme';
 import { tokenizeTitle } from '../lib/scout/vendor/openoutlier/ai';
+import { parseDurationToSeconds } from '../lib/scout/vendor/openoutlier/scoring';
 import { titleFormat } from '../lib/scout/vendor/openoutlier/similarity';
+import { computeChannelSummary } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
 import { uploadsPerMonth } from '../lib/scout/vendor/tubescope/lib/report-metrics';
+import { fetchAllVideoIds, fetchVideosByIds } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { VideoRow } from '../lib/scout/vendor/tubescope/types';
-import type { Video } from '../lib/scout/youtube';
+import { testKey, type Video } from '../lib/scout/youtube';
 
 function withInMemoryAsyncStorage() {
   const store = new Map<string, string>();
@@ -1077,4 +1080,86 @@ void test('network audit — feedText retry-delay abort rejects with AbortError 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+const dummyFetch = async () => ({ items: [] });
+
+void test('final audit pass — zero-view summary, multi-day ISO durations, AbortError naming, and maintenance escalation reset', async () => {
+  // 1. Zero-view / invalid-date channels must report null bestDayOfWeek / bestHourUTC (never Sunday / 0).
+  const zeroSummary = computeChannelSummary([
+    makeChannelVideoRow({ videoId: 'z1', viewCount: 0, publishedAt: '2026-06-01T12:00:00Z' }),
+    makeChannelVideoRow({ videoId: 'z2', viewCount: 0, publishedAt: 'invalid-date' }),
+  ]);
+  assert.equal(zeroSummary.bestDayOfWeek, null);
+  assert.equal(zeroSummary.bestHourUTC, null);
+
+  const invalidDateSummary = computeChannelSummary([
+    makeChannelVideoRow({ videoId: 'd1', viewCount: 5000, publishedAt: 'not-a-date' }),
+  ]);
+  assert.equal(invalidDateSummary.bestDayOfWeek, null);
+  assert.equal(invalidDateSummary.bestHourUTC, null);
+
+  // 2. parseDurationToSeconds supports multi-day ISO durations like P1DT2H3M4S.
+  assert.equal(parseDurationToSeconds('P1DT2H3M4S'), 93784);
+  assert.equal(parseDurationToSeconds('P2D'), 172800);
+  assert.equal(parseDurationToSeconds('P0D'), 0);
+  assert.equal(parseDurationToSeconds('PT15M30S'), 930);
+
+  // 3. Pre-aborted cancellation paths consistently reject with AbortError name.
+  const aborted = new AbortController();
+  aborted.abort();
+
+  await assert.rejects(() => testKey('AIzaSyFakeKeyForAbortTest', aborted.signal), {
+    name: 'AbortError',
+  });
+  await assert.rejects(
+    () => fetchAllVideoIds(dummyFetch, 'k', 'UU1', undefined, 50, aborted.signal),
+    {
+      name: 'AbortError',
+    },
+  );
+  await assert.rejects(
+    () => fetchVideosByIds(dummyFetch, 'k', ['abc'], undefined, aborted.signal),
+    {
+      name: 'AbortError',
+    },
+  );
+  await assert.rejects(
+    () =>
+      parseFeedAsync(
+        '<rss version="2.0"><channel></channel></rss>',
+        {
+          name: 'Abort Test',
+          official: true,
+          site: 'https://example.org',
+          feed: 'https://example.org/rss.xml',
+          fallbackFeeds: [],
+        },
+        { signal: aborted.signal },
+      ),
+    { name: 'AbortError' },
+  );
+
+  // 4. storage-manager clears pendingEscalatedOptions if activeMaintenanceJob rejects.
+  const [storageSrc, nativeFeedWorkerSrc, webFeedWorkerSrc] = await Promise.all([
+    readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/feed-worker.native.ts', import.meta.url), 'utf8'),
+    readFile(new URL('../lib/scout/feed-worker.ts', import.meta.url), 'utf8'),
+  ]);
+  assert.ok(
+    storageSrc.includes(
+      '} catch (err) {\n      pendingEscalatedOptions = null;\n      throw err;\n    }',
+    ),
+    'storage-manager.ts must clear pendingEscalatedOptions when activeMaintenanceJob fails',
+  );
+  assert.ok(
+    !nativeFeedWorkerSrc.includes("new Error('Aborted'") ||
+      nativeFeedWorkerSrc.includes('function makeAbortError('),
+    'feed-worker.native.ts must use makeAbortError with AbortError name',
+  );
+  assert.ok(
+    webFeedWorkerSrc.includes('function makeAbortError(') &&
+      webFeedWorkerSrc.includes('req.reject(makeAbortError())'),
+    'feed-worker.ts must use makeAbortError with AbortError name',
+  );
 });

@@ -5,16 +5,21 @@ export function parseDurationToSeconds(duration: string | null | undefined): num
     return 0;
   }
 
-  const match = duration.trim().match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/);
+  const match = duration.trim().match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
   if (!match) {
     return 0;
   }
 
-  const [, hours, minutes, seconds] = match;
-  if (!hours && !minutes && !seconds) {
+  const [, days, hours, minutes, seconds] = match;
+  if (!days && !hours && !minutes && !seconds) {
     return 0;
   }
-  return Number(hours ?? 0) * 3600 + Number(minutes ?? 0) * 60 + Number(seconds ?? 0);
+  return (
+    Number(days ?? 0) * 86400 +
+    Number(hours ?? 0) * 3600 +
+    Number(minutes ?? 0) * 60 +
+    Number(seconds ?? 0)
+  );
 }
 
 export function getContentType(durationSeconds: number): 'long' | 'short' {
