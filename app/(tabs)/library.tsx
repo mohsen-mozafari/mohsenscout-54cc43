@@ -82,6 +82,7 @@ import {
   clearSavedExcelReports,
   downloadProjectOfflinePack,
   formatBytes,
+  getProtectedIds,
   getStorageReport,
   runStorageMaintenance,
   type StorageReport,
@@ -609,12 +610,12 @@ export default function Library() {
     setCacheBusy(true);
     setCacheState('');
     try {
-      await load();
-      if (!useSaved.getState().ready) throw new Error();
-      const savedItems = useSaved.getState().items;
+      await Promise.all([load(), useResearch.getState().load()]);
+      if (!useSaved.getState().ready || !useResearch.getState().ready) throw new Error();
+      const { storyIds, videoIds } = getProtectedIds();
       await clearFeed();
-      await clearTranslationCache(savedItems);
-      await pruneCachedArticles(new Set(savedItems.map((s) => s.id)), {
+      await clearTranslationCache(storyIds, videoIds);
+      await pruneCachedArticles(storyIds, {
         maxUnprotected: 0,
         maxAgeMs: 0,
         aggressive: true,

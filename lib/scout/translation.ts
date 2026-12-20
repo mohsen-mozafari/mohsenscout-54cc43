@@ -738,17 +738,27 @@ export function translateArticleText(
   );
 }
 
-export function clearTranslationCache(saved: Story[]) {
+export function clearTranslationCache(
+  saved: Story[] | ReadonlySet<string>,
+  protectedVideoIds: ReadonlySet<string> = new Set(),
+) {
   cacheGeneration += 1;
   return queueNativeOperation(async () => {
     cacheGeneration += 1;
-    const keepIds = new Set(saved.map((s) => s.id));
+    const keepIds = Array.isArray(saved) ? new Set(saved.map((s) => s.id)) : new Set(saved);
     memoryCache.clear();
     memoryCacheBytes = 0;
-    await clearCachedTranslations(keepIds).catch(() => undefined);
+    await clearCachedTranslations(keepIds, protectedVideoIds).catch(() => undefined);
 
     // Also sweep any leftover legacy AsyncStorage translation keys
-    const keepLegacy = new Set(saved.map((s) => `${LEGACY_STORY_PREFIX}${s.id}`));
+    const keepLegacy = new Set<string>();
+    for (const id of keepIds) {
+      keepLegacy.add(`${LEGACY_STORY_PREFIX}${id}`);
+      keepLegacy.add(`${LEGACY_ARTICLE_PREFIX}${id}`);
+    }
+    for (const id of protectedVideoIds) {
+      keepLegacy.add(`${LEGACY_VIDEO_PREFIX}${id}`);
+    }
     const remove = (await AsyncStorage.getAllKeys()).filter(
       (key) =>
         (key.startsWith(LEGACY_STORY_PREFIX) ||

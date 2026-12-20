@@ -475,15 +475,25 @@ export function writeCachedTranslation(row: CachedTranslationRow): Promise<void>
   );
 }
 
-export function clearCachedTranslations(protectedStoryIds: ReadonlySet<string>): Promise<void> {
+export function clearCachedTranslations(
+  protectedStoryIds: ReadonlySet<string>,
+  protectedVideoIds: ReadonlySet<string> = new Set(),
+): Promise<void> {
   return enqueueWrite(TRANSLATION_ANY_PREFIX, async () => {
     const allKeys = await AsyncStorage.getAllKeys();
     const storyPrefix = TRANSLATION_KIND_PREFIX('story');
+    const articlePrefix = TRANSLATION_KIND_PREFIX('article');
+    const videoPrefix = TRANSLATION_KIND_PREFIX('video');
     const toRemove = allKeys.filter((key) => {
       if (!key.startsWith(TRANSLATION_ANY_PREFIX)) return false;
       if (key.startsWith(storyPrefix)) {
-        const id = key.slice(storyPrefix.length);
-        return !protectedStoryIds.has(id);
+        return !protectedStoryIds.has(key.slice(storyPrefix.length));
+      }
+      if (key.startsWith(articlePrefix)) {
+        return !protectedStoryIds.has(key.slice(articlePrefix.length));
+      }
+      if (key.startsWith(videoPrefix)) {
+        return !protectedVideoIds.has(key.slice(videoPrefix.length));
       }
       return true;
     });

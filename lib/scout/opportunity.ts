@@ -113,6 +113,7 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
   const map = new Map<
     string,
     {
+      channel: string;
       channelId?: string;
       count: number;
       velocitySum: number;
@@ -123,9 +124,17 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
   for (const candidate of candidates) {
     const name = candidate.video.channel.trim();
     if (!name) continue;
-    const entry = map.get(name) ?? { count: 0, velocitySum: 0, velocityCount: 0, bestScore: null };
-    if (!entry.channelId && candidate.video.channelId?.trim()) {
-      entry.channelId = candidate.video.channelId.trim();
+    const channelId = candidate.video.channelId?.trim();
+    const key = channelId ? `id:${channelId}` : `name:${name.toLowerCase()}`;
+    const entry = map.get(key) ?? {
+      channel: name,
+      count: 0,
+      velocitySum: 0,
+      velocityCount: 0,
+      bestScore: null,
+    };
+    if (!entry.channelId && channelId) {
+      entry.channelId = channelId;
     }
     entry.count += 1;
     if (candidate.viewsPerDay !== null) {
@@ -138,11 +147,11 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
     ) {
       entry.bestScore = candidate.momentumScore;
     }
-    map.set(name, entry);
+    map.set(key, entry);
   }
-  return [...map.entries()]
-    .map(([channel, entry]) => ({
-      channel,
+  return [...map.values()]
+    .map((entry) => ({
+      channel: entry.channel,
       ...(entry.channelId ? { channelId: entry.channelId } : {}),
       count: entry.count,
       avgViewsPerDay: entry.velocityCount > 0 ? entry.velocitySum / entry.velocityCount : null,

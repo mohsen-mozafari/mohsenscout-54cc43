@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { extractChannelHandle, extractChannelUsername } from '../lib/scout/channel-analysis';
 import {
+  clearCachedTranslations,
   optimizeDatabase,
   pruneCachedTranslations,
   pruneDeskSourcesNotIn,
@@ -15,7 +16,7 @@ import {
   writeCachedTranslation,
   writeDeskSnapshots,
 } from '../lib/scout/db';
-import { parseFeedAsync } from '../lib/scout/feed';
+import { isPublicHttpUrl, parseFeedAsync } from '../lib/scout/feed';
 import { feedText } from '../lib/scout/network';
 import { withHostThrottle } from '../lib/scout/news-store';
 import { translateSingleOnline } from '../lib/scout/online-translate';
@@ -24,6 +25,7 @@ import {
   clearImageFailures,
   clearResolvedPhotos,
   evictResolvedPhoto,
+  imageProxyFallback,
   isImageRecentlyFailed,
   pruneExpiredImageFailures,
   recordImageFailure,
@@ -42,7 +44,10 @@ import { parseDurationToSeconds } from '../lib/scout/vendor/openoutlier/scoring'
 import { titleFormat } from '../lib/scout/vendor/openoutlier/similarity';
 import { computeChannelSummary } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { winningTitleWords } from '../lib/scout/vendor/tubescope/lib/report-insights';
-import { uploadsPerMonth } from '../lib/scout/vendor/tubescope/lib/report-metrics';
+import {
+  distributionBuckets,
+  uploadsPerMonth,
+} from '../lib/scout/vendor/tubescope/lib/report-metrics';
 import { fetchAllVideoIds, fetchVideosByIds } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { VideoRow } from '../lib/scout/vendor/tubescope/types';
 import { testKey, type Video } from '../lib/scout/youtube';
@@ -1188,4 +1193,214 @@ void test('final audit pass — zero-view summary, multi-day ISO durations, Abor
     pythonScoutSrc.includes('was_live or live_flag in ("live", "upcoming")'),
     'scout.py must classify upcoming livestreams as Live instead of Short',
   );
+});
+
+const durationFetch = async () => ({
+  items: [
+    {
+      id: 'd-day',
+      snippet: { title: '24h Space Stream', publishedAt: '2026-12-01T00:00:00Z' },
+      statistics: { viewCount: '100', likeCount: '10', commentCount: '1' },
+      contentDetails: { duration: 'P1D' },
+    },
+    {
+      id: 'd-two-days',
+      snippet: { title: '48h Orbit Replay', publishedAt: '2026-12-02T00:00:00Z' },
+      statistics: { viewCount: '200', likeCount: '20', commentCount: '2' },
+      contentDetails: { duration: 'P2D' },
+    },
+    {
+      id: 'd-invalid',
+      snippet: { title: 'Bad Duration', publishedAt: '2026-12-03T00:00:00Z' },
+      statistics: { viewCount: '50', likeCount: '5', commentCount: '0' },
+      contentDetails: { duration: 'badP1D' },
+    },
+  ],
+});
+
+void test('radar & channel analyzer deep audit — day-only ISO duration, Persian ZWNJ tokenization, unique low-view buckets, and channelId-scoped topChannels', async () => {
+  // 1. TubeScope fetchVideosByIds parses day-only ISO 8601 durations and rejects unanchored junk.
+  const parsedVideos = await fetchVideosByIds(durationFetch, 'k', [
+    'd-day',
+    'd-two-days',
+    'd-invalid',
+  ]);
+  assert.equal(parsedVideos[0]?.durationSeconds, 86400);
+  assert.equal(parsedVideos[1]?.durationSeconds, 172800);
+  assert.equal(parsedVideos[2]?.durationSeconds, 0);
+
+  // 2. OpenOutlier & TubeScope preserve internal Persian ZWNJ (\u200c) and trim edge ZWNJs.
+  const tokens = tokenizeTitle('\u200cمی\u200cسازم\u200c تلسکوپ جیمز وب');
+  assert.equal(tokens.includes('می\u200cسازم'), true);
+  assert.equal(tokens.includes('سازم'), false);
+
+  const winningWords = winningTitleWords(
+    [
+      makeChannelVideoRow({
+        videoId: 'fa-1',
+        title: 'برنامه\u200cنویسی فضایی می\u200cشود می\u200cکند',
+        outlierScore: 3,
+      }),
+      makeChannelVideoRow({
+        videoId: 'fa-2',
+        title: 'آموزش برنامه\u200cنویسی وب',
+        outlierScore: 2,
+      }),
+    ],
+    2,
+  );
+  assert.equal(
+    winningWords.some((entry) => entry.word === 'برنامه\u200cنویسی'),
+    true,
+  );
+  assert.equal(
+    winningWords.some((entry) => entry.word === 'می\u200cشود' || entry.word === 'می\u200cکند'),
+    false,
+  );
+
+  // 3. distributionBuckets deduplicates rounded edges on low-view channels with no lost videos.
+  const lowBuckets = distributionBuckets(
+    [
+      makeChannelVideoRow({ videoId: 'lv-0', viewCount: 0 }),
+      makeChannelVideoRow({ videoId: 'lv-1', viewCount: 1 }),
+      makeChannelVideoRow({ videoId: 'lv-2', viewCount: 2 }),
+    ],
+    6,
+  );
+  const labels = lowBuckets.map((b) => b.label);
+  assert.equal(new Set(labels).size, labels.length);
+  assert.equal(
+    lowBuckets.reduce((sum, b) => sum + b.count, 0),
+    3,
+  );
+
+  // 4. Radar topChannels keeps distinct channelIds separate even if display names collide.
+  const now = Date.parse('2026-12-10T12:00:00Z');
+  const dupNameAnalysis = analyzeOpportunityVideos(
+    [
+      {
+        id: 'dup-a',
+        title: 'Artemis Launch Update',
+        description: '',
+        channel: 'Space Lab',
+        channelId: 'UCalphachannel00000001',
+        date: '2026-12-09T12:00:00Z',
+        duration: '10:00',
+        stats: [{ label: 'views', count: '1000' }],
+      },
+      {
+        id: 'dup-b',
+        title: 'Starship Test Flight',
+        description: '',
+        channel: 'Space Lab',
+        channelId: 'UCbetachannel000000002',
+        date: '2026-12-09T12:00:00Z',
+        duration: '12:00',
+        stats: [{ label: 'views', count: '2000' }],
+      },
+    ],
+    now,
+  );
+  assert.equal(dupNameAnalysis.topChannels.length, 2);
+  assert.deepEqual(
+    dupNameAnalysis.topChannels
+      .map((c) => c.channelId)
+      .sort((a, b) => (a ?? '').localeCompare(b ?? '')),
+    ['UCalphachannel00000001', 'UCbetachannel000000002'],
+  );
+});
+
+void test('final audit — clearCachedTranslations preserves protected articles/videos and fc/fd hostnames stay allowed', async () => {
+  const now = Date.now();
+  const mem = withInMemoryAsyncStorage();
+  try {
+    await writeCachedTranslation({
+      kind: 'story',
+      itemId: 'story-keep',
+      fingerprint: 'fp1',
+      payloadJson: '{"title":"t"}',
+      updatedAt: now,
+    });
+    await writeCachedTranslation({
+      kind: 'article',
+      itemId: 'story-keep',
+      fingerprint: 'fp2',
+      payloadJson: '{"title":"t","paragraphs":[]}',
+      updatedAt: now,
+    });
+    await writeCachedTranslation({
+      kind: 'video',
+      itemId: 'vid-keep',
+      fingerprint: 'fp3',
+      payloadJson: '{"title":"t"}',
+      updatedAt: now,
+    });
+    await writeCachedTranslation({
+      kind: 'story',
+      itemId: 'story-drop',
+      fingerprint: 'fp4',
+      payloadJson: '{"title":"t"}',
+      updatedAt: now,
+    });
+    await writeCachedTranslation({
+      kind: 'article',
+      itemId: 'story-drop',
+      fingerprint: 'fp5',
+      payloadJson: '{"title":"t","paragraphs":[]}',
+      updatedAt: now,
+    });
+    await writeCachedTranslation({
+      kind: 'video',
+      itemId: 'vid-drop',
+      fingerprint: 'fp6',
+      payloadJson: '{"title":"t"}',
+      updatedAt: now,
+    });
+
+    await clearCachedTranslations(new Set(['story-keep']), new Set(['vid-keep']));
+
+    assert.ok(await readCachedTranslation('story', 'story-keep'));
+    assert.ok(await readCachedTranslation('article', 'story-keep'));
+    assert.ok(await readCachedTranslation('video', 'vid-keep'));
+    assert.equal(await readCachedTranslation('story', 'story-drop'), null);
+    assert.equal(await readCachedTranslation('article', 'story-drop'), null);
+    assert.equal(await readCachedTranslation('video', 'vid-drop'), null);
+  } finally {
+    mem.restore();
+  }
+
+  // Public hostnames starting with fc/fd must NOT be falsely rejected as IPv6 ULA.
+  assert.equal(isPublicHttpUrl('https://fcdn.nasa.gov/feed.xml'), true);
+  assert.equal(isPublicHttpUrl('https://fdn.example.org/rss'), true);
+  assert.ok(imageProxyFallback('https://fcdn.nasa.gov/photo.jpg'));
+  assert.ok(imageProxyFallback('https://fdn.example.org/photo.jpg'));
+
+  // Actual IPv6 ULA literals MUST remain blocked.
+  assert.equal(isPublicHttpUrl('http://[fc00::1]/feed.xml'), false);
+  assert.equal(isPublicHttpUrl('http://[fd12:3456::1]/feed.xml'), false);
+  assert.equal(isPublicHttpUrl('http://[fc::1]/feed.xml'), false);
+  assert.equal(imageProxyFallback('http://[fc00::1]/photo.jpg'), null);
+  assert.equal(imageProxyFallback('http://[fd12:3456::1]/photo.jpg'), null);
+  assert.equal(imageProxyFallback('http://[fc::1]/photo.jpg'), null);
+
+  const [dbNativeSrc, translationSrc, feedWorkerSrc, librarySrc, videoPlayerSrc] =
+    await Promise.all([
+      readFile('lib/scout/db.native.ts', 'utf8'),
+      readFile('lib/scout/translation.ts', 'utf8'),
+      readFile('lib/scout/feed-worker.ts', 'utf8'),
+      readFile('app/(tabs)/library.tsx', 'utf8'),
+      readFile('components/scout/VideoPlayerModal.tsx', 'utf8'),
+    ]);
+
+  assert.ok(
+    dbNativeSrc.includes("(row.kind === 'story' || row.kind === 'article')") &&
+      dbNativeSrc.includes("row.kind === 'video' && protectedVideoIds.has(row.item_id)"),
+  );
+  assert.ok(
+    translationSrc.includes('LEGACY_ARTICLE_PREFIX}${id}') &&
+      translationSrc.includes('LEGACY_VIDEO_PREFIX}${id}'),
+  );
+  assert.ok(feedWorkerSrc.includes('/^f[cd][0-9a-f]{0,2}:/.test(host)'));
+  assert.ok(librarySrc.includes('clearTranslationCache(storyIds, videoIds)'));
+  assert.ok(videoPlayerSrc.includes('onPress={() => reloadPlayer()}'));
 });

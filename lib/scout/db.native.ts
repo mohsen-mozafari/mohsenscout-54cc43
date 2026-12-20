@@ -986,6 +986,7 @@ export function writeCachedTranslation(row: CachedTranslationRow): Promise<void>
 
 export async function clearCachedTranslations(
   protectedStoryIds: ReadonlySet<string>,
+  protectedVideoIds: ReadonlySet<string> = new Set(),
 ): Promise<void> {
   await enqueueLibraryWrite(async () => {
     const db = await getDb();
@@ -995,7 +996,15 @@ export async function clearCachedTranslations(
       );
       const byKind = new Map<string, string[]>();
       for (const row of rows) {
-        if (row.kind === 'story' && protectedStoryIds.has(row.item_id)) continue;
+        if (
+          (row.kind === 'story' || row.kind === 'article') &&
+          protectedStoryIds.has(row.item_id)
+        ) {
+          continue;
+        }
+        if (row.kind === 'video' && protectedVideoIds.has(row.item_id)) {
+          continue;
+        }
         const list = byKind.get(row.kind);
         if (list) list.push(row.item_id);
         else byKind.set(row.kind, [row.item_id]);

@@ -42,11 +42,12 @@ export function distributionBuckets(rows: VideoRow[], bucketCount = 6): Bucket[]
   for (let i = 0; i <= bucketCount; i++) {
     edges.push(Math.round(10 ** ((logMax * i) / bucketCount) - 1));
   }
+  const uniqueEdges = Array.from(new Set(edges));
   const buckets: Bucket[] = [];
-  for (let i = 0; i < bucketCount; i++) {
-    const min = edges[i];
-    const hi = edges[i + 1];
-    const last = i === bucketCount - 1;
+  for (let i = 0; i < uniqueEdges.length - 1; i++) {
+    const min = uniqueEdges[i];
+    const hi = uniqueEdges[i + 1];
+    const last = i === uniqueEdges.length - 2;
     const count = views.filter((v) => v >= min && (last ? v <= hi : v < hi)).length;
     buckets.push({ label: `${min.toLocaleString()}–${hi.toLocaleString()}`, min, max: hi, count });
   }

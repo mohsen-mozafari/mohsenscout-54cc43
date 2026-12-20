@@ -1421,7 +1421,7 @@ function VideoPlayerSheet({
                   <Text style={[ui.small, deskUi.small, { color: palette.danger, flex: 1 }]}>
                     Player failed to load.
                   </Text>
-                  <Action title="Retry" onPress={reloadPlayer} />
+                  <Action title="Retry" onPress={() => reloadPlayer()} />
                   <Action title="YouTube" onPress={handleOpenExternal} />
                 </View>
               )}

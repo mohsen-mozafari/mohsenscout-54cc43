@@ -40,8 +40,9 @@ const STOP_WORDS = new Set([
 export function tokenizeTitle(title: string): string[] {
   return title
     .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}\s]+/gu, ' ')
+    .replace(/[^\p{L}\p{M}\p{N}\u200c\s]+/gu, ' ')
     .split(/\s+/)
+    .map((token) => token.replace(/^\u200c+|\u200c+$/g, ''))
     .filter((token) => token.length >= 3)
     .filter((token) => !STOP_WORDS.has(token));
 }

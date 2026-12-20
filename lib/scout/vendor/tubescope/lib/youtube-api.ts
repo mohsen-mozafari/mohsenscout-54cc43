@@ -28,9 +28,10 @@ function readPublicCount(value: unknown): { count: number; available: boolean } 
 }
 
 function isoDurationToSeconds(iso: string): number {
-  const m = iso.match(/P(?:(\d+)D)?T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/);
+  const m = iso.trim().match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/);
   if (!m) return 0;
   const [, d, h, min, s] = m;
+  if (!d && !h && !min && !s) return 0;
   return (
     (Number(d) || 0) * 86400 + (Number(h) || 0) * 3600 + (Number(min) || 0) * 60 + (Number(s) || 0)
   );

@@ -313,11 +313,12 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
                       )}
                     </>
                   );
+                  const channelKey = ch.channelId ? `id:${ch.channelId}` : `name:${ch.channel}`;
                   if (ch.channelId) {
                     const targetId = ch.channelId;
                     return (
                       <PressableFeedback
-                        key={ch.channel}
+                        key={channelKey}
                         accessibilityRole="button"
                         accessibilityLabel={`Open ${ch.channel} in Channel Analyzer`}
                         onPress={() => onOpenChannelAnalyzer(targetId)}
@@ -328,7 +329,7 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
                     );
                   }
                   return (
-                    <View key={ch.channel} style={styles.channelRow}>
+                    <View key={channelKey} style={styles.channelRow}>
                       {rowContent}
                     </View>
                   );

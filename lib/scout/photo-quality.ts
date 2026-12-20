@@ -36,8 +36,7 @@ function isPrivateOrReservedHost(host: string): boolean {
     clean === '::1' ||
     clean === '::' ||
     clean.startsWith('fe80:') ||
-    clean.startsWith('fc') ||
-    clean.startsWith('fd') ||
+    /^f[cd][0-9a-f]{0,2}:/.test(clean) ||
     clean.startsWith('::ffff:')
   ) {
     return true;
