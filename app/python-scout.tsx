@@ -431,12 +431,14 @@ export default function PythonScoutScreen() {
     for (const row of result.rows) {
       const video = pythonRowToVideo(row);
       if (!video) continue;
+      const rawFormat = stringField(row, 'Format');
+      const liveState = stringField(row, 'Live').trim().toLowerCase();
       list.push({
         video,
         breakout: numberField(row, 'Views/Sub') ?? numberField(row, 'Breakout'),
         viewsPerDay: numberField(row, 'Views/day'),
         engagementPct: numberField(row, 'Engagement %'),
-        format: stringField(row, 'Format'),
+        format: liveState === 'upcoming' && rawFormat === 'Live' ? 'Upcoming' : rawFormat,
       });
     }
     return list;

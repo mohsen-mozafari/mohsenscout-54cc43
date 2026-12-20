@@ -291,6 +291,9 @@ export function mapVideos(hits: Hit[], details: Details[]): Video[] {
       data.thumbnails?.default?.url;
     const liveRaw = data.liveBroadcastContent;
     const liveStatus = liveRaw === 'live' || liveRaw === 'upcoming' ? liveRaw : undefined;
+    const formattedDuration = formatDuration(info?.contentDetails?.duration);
+    const duration =
+      liveStatus === 'upcoming' && formattedDuration === 'LIVE' ? 'UPCOMING' : formattedDuration;
     return [
       {
         id: value,
@@ -300,7 +303,7 @@ export function mapVideos(hits: Hit[], details: Details[]): Video[] {
         ...(data.channelId ? { channelId: data.channelId } : {}),
         date: data.publishedAt,
         image: raw ? httpUrl(raw) : undefined,
-        duration: formatDuration(info?.contentDetails?.duration),
+        duration,
         isHd: info?.contentDetails?.definition === 'hd' ? true : undefined,
         hasCaptions: info?.contentDetails?.caption === 'true' ? true : undefined,
         liveStatus,

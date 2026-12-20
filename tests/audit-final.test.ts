@@ -50,7 +50,7 @@ import {
 } from '../lib/scout/vendor/tubescope/lib/report-metrics';
 import { fetchAllVideoIds, fetchVideosByIds } from '../lib/scout/vendor/tubescope/lib/youtube-api';
 import type { VideoRow } from '../lib/scout/vendor/tubescope/types';
-import { testKey, type Video } from '../lib/scout/youtube';
+import { formatDuration, mapVideos, testKey, type Video } from '../lib/scout/youtube';
 
 function withInMemoryAsyncStorage() {
   const store = new Map<string, string>();
@@ -1403,4 +1403,101 @@ void test('final audit — clearCachedTranslations preserves protected articles/
   assert.ok(feedWorkerSrc.includes('/^f[cd][0-9a-f]{0,2}:/.test(host)'));
   assert.ok(librarySrc.includes('clearTranslationCache(storyIds, videoIds)'));
   assert.ok(videoPlayerSrc.includes('onPress={() => reloadPlayer()}'));
+});
+
+void test('final audit pass — upcoming P0D broadcasts display UPCOMING instead of LIVE', () => {
+  assert.equal(formatDuration('P0D'), 'LIVE');
+  const [upcoming, live] = mapVideos(
+    [
+      {
+        id: { videoId: 'upVid123456' },
+        snippet: {
+          title: 'Upcoming Launch',
+          liveBroadcastContent: 'upcoming',
+          publishedAt: '2026-12-20T12:00:00Z',
+        },
+      },
+      {
+        id: { videoId: 'lvVid123456' },
+        snippet: {
+          title: 'Live Launch',
+          liveBroadcastContent: 'live',
+          publishedAt: '2026-12-20T12:00:00Z',
+        },
+      },
+    ],
+    [
+      { id: 'upVid123456', contentDetails: { duration: 'P0D' }, statistics: {} },
+      { id: 'lvVid123456', contentDetails: { duration: 'P0D' }, statistics: {} },
+    ],
+  );
+  assert.equal(upcoming.liveStatus, 'upcoming');
+  assert.equal(upcoming.duration, 'UPCOMING');
+  assert.equal(live.liveStatus, 'live');
+  assert.equal(live.duration, 'LIVE');
+
+  const analysis = analyzeOpportunityVideos([upcoming, live]);
+  assert.equal(analysis.candidates.length, 2);
+  for (const candidate of analysis.candidates) {
+    assert.equal(candidate.durationSeconds, null);
+    assert.equal(candidate.contentType, null);
+  }
+  assert.equal(analysis.lengthSplit.shortCount, 0);
+  assert.equal(analysis.lengthSplit.longCount, 0);
+});
+
+void test('final audit pass — Radar similarPairs uses duplicate-safe keys and Python Scout labels upcoming streams', async () => {
+  const radarPanelSrc = await readFile('components/scout/radar/RadarInsightsPanel.tsx', 'utf8');
+  const pythonScoutSrc = await readFile('app/python-scout.tsx', 'utf8');
+
+  assert.ok(
+    radarPanelSrc.includes('seenPairKeys.get(baseKey)') &&
+      radarPanelSrc.includes('`${baseKey}#${occurrence}`') &&
+      radarPanelSrc.includes('key={pairKey}'),
+    'RadarInsightsPanel must suffix repeated leftTitle::rightTitle keys',
+  );
+  assert.ok(
+    pythonScoutSrc.includes("const liveState = stringField(row, 'Live').trim().toLowerCase();") &&
+      pythonScoutSrc.includes(
+        "liveState === 'upcoming' && rawFormat === 'Live' ? 'Upcoming' : rawFormat",
+      ),
+    'Python Scout must label upcoming scheduled broadcasts as Upcoming instead of Live',
+  );
+
+  // Confirm duplicate titles pairing against a third title really occur in analyzeOpportunityVideos output
+  const dupAnalysis = analyzeOpportunityVideos([
+    {
+      id: 'dupA1234567',
+      title: 'Mars Rover Discovery Today',
+      description: '',
+      channel: 'Space One',
+      channelId: 'UC1',
+      date: '2026-12-19T12:00:00Z',
+      duration: '10:00',
+      stats: [{ label: 'views', count: '1000' }],
+    },
+    {
+      id: 'dupB1234567',
+      title: 'Mars Rover Discovery Today',
+      description: '',
+      channel: 'Space Two',
+      channelId: 'UC2',
+      date: '2026-12-19T12:00:00Z',
+      duration: '10:00',
+      stats: [{ label: 'views', count: '900' }],
+    },
+    {
+      id: 'dupC1234567',
+      title: 'Mars Rover Discovery Update',
+      description: '',
+      channel: 'Space Three',
+      channelId: 'UC3',
+      date: '2026-12-19T12:00:00Z',
+      duration: '10:00',
+      stats: [{ label: 'views', count: '800' }],
+    },
+  ]);
+  assert.equal(dupAnalysis.similarPairs.length, 2);
+  assert.equal(dupAnalysis.similarPairs[0].leftTitle, dupAnalysis.similarPairs[1].leftTitle);
+  assert.equal(dupAnalysis.similarPairs[0].rightTitle, dupAnalysis.similarPairs[1].rightTitle);
 });

@@ -346,21 +346,28 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
                 <Text style={styles.sectionLabel}>Repeated angles</Text>
               </View>
               <View style={styles.pairList}>
-                {analysis.similarPairs.map((pair) => {
-                  const leftFa = hasPersianScript(pair.leftTitle);
-                  const rightFa = hasPersianScript(pair.rightTitle);
-                  return (
-                    <View key={`${pair.leftTitle}::${pair.rightTitle}`} style={styles.pairRow}>
-                      <Text numberOfLines={1} style={[styles.pairText, leftFa && styles.faRtl]}>
-                        {leftFa ? displayFaText(pair.leftTitle) : pair.leftTitle}
-                      </Text>
-                      <Text numberOfLines={1} style={[styles.pairSub, rightFa && styles.faRtl]}>
-                        ↔ {rightFa ? displayFaText(pair.rightTitle) : pair.rightTitle} (
-                        {Math.round(pair.similarity * 100)}%)
-                      </Text>
-                    </View>
-                  );
-                })}
+                {(() => {
+                  const seenPairKeys = new Map<string, number>();
+                  return analysis.similarPairs.map((pair) => {
+                    const baseKey = `${pair.leftTitle}::${pair.rightTitle}`;
+                    const occurrence = (seenPairKeys.get(baseKey) ?? 0) + 1;
+                    seenPairKeys.set(baseKey, occurrence);
+                    const pairKey = occurrence === 1 ? baseKey : `${baseKey}#${occurrence}`;
+                    const leftFa = hasPersianScript(pair.leftTitle);
+                    const rightFa = hasPersianScript(pair.rightTitle);
+                    return (
+                      <View key={pairKey} style={styles.pairRow}>
+                        <Text numberOfLines={1} style={[styles.pairText, leftFa && styles.faRtl]}>
+                          {leftFa ? displayFaText(pair.leftTitle) : pair.leftTitle}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.pairSub, rightFa && styles.faRtl]}>
+                          ↔ {rightFa ? displayFaText(pair.rightTitle) : pair.rightTitle} (
+                          {Math.round(pair.similarity * 100)}%)
+                        </Text>
+                      </View>
+                    );
+                  });
+                })()}
               </View>
             </View>
           )}

@@ -92,7 +92,8 @@ function median(values: number[]): number | null {
 function parseVideoDurationSeconds(duration?: string): number | null {
   if (!duration) return null;
   const trimmed = duration.trim();
-  if (!trimmed || trimmed.toUpperCase() === 'LIVE') return null;
+  const upper = trimmed.toUpperCase();
+  if (!upper || upper === 'LIVE' || upper === 'UPCOMING') return null;
   if (trimmed.startsWith('P')) {
     const parsed = parseDurationToSeconds(trimmed);
     return parsed > 0 ? parsed : null;
