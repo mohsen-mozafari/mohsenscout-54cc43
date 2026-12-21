@@ -94,7 +94,7 @@ const WINDOW_CHOICES: Array<{ label: string; value: number }> = [
   { label: '1 year', value: 365 },
 ];
 
-const CANDIDATE_PAGE_SIZE = 20;
+const CANDIDATE_PAGE_SIZE = 16;
 const EMPTY_QUEUE: Video[] = [];
 
 interface CandidateEntry {
@@ -210,6 +210,7 @@ function formatDurationSeconds(seconds: number): string {
 interface CandidateCardProps {
   candidate: RankedChannelVideo;
   video: Video;
+  saved: boolean;
   onPlay: (video: Video) => void;
   onToggleSave: (video: Video) => void;
 }
@@ -217,12 +218,12 @@ interface CandidateCardProps {
 const CandidateCard = memo(function CandidateCard({
   candidate,
   video,
+  saved,
   onPlay,
   onToggleSave,
 }: CandidateCardProps) {
   const palette = useScoutPalette();
   const styles = getStyles(palette.mode);
-  const saved = useResearch((s) => s.savedVideos.some((entry) => entry.id === video.id));
   const tone = bandTone(candidate.band, palette);
   return (
     <View style={styles.candidateCard}>
@@ -1317,6 +1318,8 @@ export default function ChannelAnalyzerScreen() {
   const keyRevision = useConnection((s) => s.revision);
   const initializeConnection = useConnection((s) => s.initialize);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
+  const savedVideos = useResearch((s) => s.savedVideos);
+  const savedIdSet = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
 
   const loading = useScanCoordinator((s) => s.channel.active);
@@ -1708,11 +1711,12 @@ export default function ChannelAnalyzerScreen() {
       <CandidateCard
         candidate={item.candidate}
         video={item.video}
+        saved={savedIdSet.has(item.video.id)}
         onPlay={handlePlay}
         onToggleSave={toggleSavedVideo}
       />
     ),
-    [handlePlay, toggleSavedVideo],
+    [handlePlay, savedIdSet, toggleSavedVideo],
   );
 
   const keyReady = configured && connectionStatus !== 'Invalid';
@@ -1855,11 +1859,11 @@ export default function ChannelAnalyzerScreen() {
             onMomentumScrollBegin={handleScrollActive}
             scrollEventThrottle={16}
             onEndReached={handleLoadMoreCandidates}
-            onEndReachedThreshold={0.65}
-            initialNumToRender={4}
-            maxToRenderPerBatch={4}
-            updateCellsBatchingPeriod={32}
-            windowSize={9}
+            onEndReachedThreshold={0.4}
+            initialNumToRender={3}
+            maxToRenderPerBatch={3}
+            updateCellsBatchingPeriod={50}
+            windowSize={5}
           />
         </KeyboardAvoidingView>
         <ChannelPlayerModalHost

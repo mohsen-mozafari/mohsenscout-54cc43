@@ -34,6 +34,7 @@ export type LastRadarSession = {
   query: string;
   days: number;
   order?: 'date' | 'relevance' | 'viewCount';
+  duration?: 'any' | 'short' | 'medium' | 'long';
   language?: '' | 'en' | 'fa';
   regionCode?: '' | 'US' | 'GB' | 'DE' | 'JP' | 'IR';
   count?: number;

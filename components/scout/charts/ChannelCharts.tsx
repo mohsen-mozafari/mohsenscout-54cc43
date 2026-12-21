@@ -18,7 +18,7 @@ function useChartWidth(): [number, (measured: number) => void] {
   const handleLayoutWidth = useCallback(
     (next: number) => {
       const rounded = Math.floor(next);
-      if (rounded > 0 && Math.abs(rounded - width) > 2) {
+      if (rounded > 0 && Math.abs(rounded - width) > 4) {
         setMeasuredWidth(rounded);
       }
     },
@@ -445,7 +445,7 @@ export const UploadHeatmapChart = memo(function UploadHeatmapChart({
 
   return (
     <View style={styles.wrap}>
-      <View renderToHardwareTextureAndroid shouldRasterizeIOS style={styles.heatmapGrid}>
+      <View style={styles.heatmapGrid}>
         <View style={styles.heatmapHeaderRow}>
           <View style={styles.heatmapDayCol} />
           {matrix.blockLabels.map((lbl) => (

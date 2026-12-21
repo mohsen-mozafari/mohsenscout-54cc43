@@ -171,6 +171,7 @@ const lastRadarSessionSchema = z.object({
   query: z.string(),
   days: z.number(),
   order: z.enum(['date', 'relevance', 'viewCount']).optional(),
+  duration: z.enum(['any', 'short', 'medium', 'long']).optional(),
   language: z.enum(['', 'en', 'fa']).optional(),
   regionCode: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
   count: z.number().optional(),

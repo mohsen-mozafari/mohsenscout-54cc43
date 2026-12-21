@@ -732,9 +732,14 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     assert.equal(built.isEmpty, false);
     assert.ok(built.prompt.includes('ZERO Persian mixed into Part 1'));
     assert.ok(built.prompt.includes('BANNED clichés & robotic tells'));
+    assert.ok(built.prompt.includes('FORENSIC HUMAN-EDITOR PASS'));
+    assert.ok(built.prompt.includes('Link Allowlist Rule'));
+    assert.ok(built.prompt.includes('Verified URL Allowlist'));
+    assert.ok(built.prompt.includes('Source Diversity'));
     assert.ok(built.prompt.includes('PART 2 — پیام جداگانه فارسی'));
     assert.ok(built.prompt.includes('WEB SEARCH & LIVE CHECK'));
     assert.ok(built.persianAuditPrompt.includes('ترجمه خط‌به‌خط'));
+    assert.ok(built.persianAuditPrompt.includes('هشدار قرمز لینک‌ها و منابع'));
     assert.ok(built.persianAuditPrompt.includes('تلسکوپ جیمز وب'));
     assert.ok(!built.persianAuditPrompt.includes('موشک نامرتبط'));
   }
@@ -753,6 +758,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.equal(longSci.timestampCount, 1);
   assert.equal(longSci.glossaryCount, 1);
   assert.equal(longSci.cachedArticleCount, 1);
+  assert.ok(longSci.audit.verifiedUrlCount >= 1);
   assert.ok(longSci.wordCount > 250);
   assert.ok(longSci.audit.readinessScore >= 65);
   assert.equal(longSci.audit.readinessLevel, 'strong');
@@ -763,6 +769,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.ok(longSci.prompt.includes('views/day'));
   assert.ok(longSci.prompt.includes('engagement'));
   assert.ok(longSci.prompt.includes('Official Agency/Institution'));
+  assert.ok(longSci.prompt.includes('Pattern-Interrupt Self-Audit'));
   assert.ok(longSci.prompt.includes('تلسکوپ جیمز وب'));
   assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
   assert.ok(!longSci.prompt.includes('WEB SEARCH & LIVE CHECK'));

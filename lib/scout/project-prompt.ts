@@ -160,6 +160,9 @@ export interface ProjectDataAudit {
   videosWithDescriptionCount: number;
   videosWithCaptionsFlagCount: number;
   needsCheckCount: number;
+  verifiedUrlCount: number;
+  uniqueStorySourceCount: number;
+  uniqueVideoChannelCount: number;
   capturedAtIso: string;
   gaps: ProjectDataGap[];
 }
@@ -479,6 +482,18 @@ function buildDataAudit(params: {
         ? 'آمادگی متوسط — نیازمند بررسی منابع اولیه'
         : 'داده ناقص — قبل از ضبط حتماً پژوهش و فکت‌چک کامل شود';
 
+  const verifiedUrls = new Set<string>();
+  const uniqueStorySources = new Set<string>();
+  const uniqueVideoChannels = new Set<string>();
+  for (const story of stories) {
+    if (story.url?.trim()) verifiedUrls.add(story.url.trim());
+    if (story.source?.trim()) uniqueStorySources.add(story.source.trim());
+  }
+  for (const video of videos) {
+    if (video.id?.trim()) verifiedUrls.add(`https://www.youtube.com/watch?v=${video.id.trim()}`);
+    if (video.channel?.trim()) uniqueVideoChannels.add(video.channel.trim());
+  }
+
   return {
     readinessScore,
     readinessLevel,
@@ -489,6 +504,9 @@ function buildDataAudit(params: {
     videosWithDescriptionCount,
     videosWithCaptionsFlagCount,
     needsCheckCount,
+    verifiedUrlCount: verifiedUrls.size,
+    uniqueStorySourceCount: uniqueStorySources.size,
+    uniqueVideoChannelCount: uniqueVideoChannels.size,
     capturedAtIso,
     gaps,
   };
@@ -517,13 +535,48 @@ function formatEnrichedDataPacket(params: {
     capturedAtIso,
   } = params;
 
+  const uniqueOutlets = [...new Set(stories.map((s) => s.source.trim()).filter(Boolean))];
+  const uniqueChannels = [...new Set(videos.map((v) => v.channel.trim()).filter(Boolean))];
+  const officialOutlets = [
+    ...new Set(
+      stories
+        .filter((s) => s.official)
+        .map((s) => s.source.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const allowlistedUrls: string[] = [];
+  const seenUrls = new Set<string>();
+  for (const story of stories) {
+    const u = story.url.trim();
+    if (u && !seenUrls.has(u)) {
+      seenUrls.add(u);
+      allowlistedUrls.push(`${u} — ${story.source} (${story.official ? 'Official' : 'News'})`);
+    }
+  }
+  for (const video of videos) {
+    if (!video.id.trim()) continue;
+    const u = `https://www.youtube.com/watch?v=${video.id.trim()}`;
+    if (!seenUrls.has(u)) {
+      seenUrls.add(u);
+      allowlistedUrls.push(`${u} — YouTube ref: ${video.channel}`);
+    }
+  }
+
   const lines: string[] = [
     `### Project: ${project.name}`,
     `- **Packet Snapshot Date:** ${capturedAtIso} (video stats recorded at/before this snapshot; always verify whether newer papers or measurements exist).`,
     `- **Contents:** ${stories.length} news/research article(s), ${videos.length} reference YouTube video(s).`,
+    `- **Source Diversity:** ${uniqueOutlets.length} article outlet(s) (${officialOutlets.length} official agency source(s)), ${uniqueChannels.length} reference YouTube channel(s), ${allowlistedUrls.length} verified packet URL(s).`,
   ];
   if (project.description?.trim()) {
     lines.push(`- **Creator Project Brief:** ${project.description.trim()}`);
+  }
+  if (allowlistedUrls.length > 0) {
+    lines.push('', '### Verified URL Allowlist (ONLY Links Provided in This Packet)');
+    for (const entry of allowlistedUrls.slice(0, 40)) {
+      lines.push(`- ${entry}`);
+    }
   }
 
   if (stories.length === 0 && videos.length === 0) {
@@ -718,11 +771,13 @@ function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
   const lines = [
     '# 2. HUMAN-WRITTEN ENGLISH & VIRAL RETENTION RULES (CRITICAL)',
     '- **Output Language for YouTube (Part 1):** Native, idiomatic, spoken **ENGLISH** built for global YouTube audiences. ZERO Persian mixed into Part 1.',
-    '- **Zero AI-Sounding Writing (STRICTLY ENFORCED):**',
-    '  - BANNED clichés & robotic tells: *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "it\'s not just X — it\'s Y" (overused), "furthermore", "moreover", "in conclusion", "fascinating"* (limit dramatic adjectives; prove awe with concrete scale and evidence instead).',
-    "  - Write for the **ear**, not the page: mix punchy 3–6 word lines with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's*). Cut throat-clearing filler.",
+    '- **Zero AI-Sounding Writing (FORENSIC HUMAN-EDITOR PASS):**',
+    '  - BANNED clichés & robotic tells: *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "furthermore", "moreover", "in conclusion", "fascinating"* (limit dramatic adjectives; prove awe with concrete scale and evidence instead).',
+    '  - Kill AI structural fingerprints: NO uniform paragraph lengths, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" transitions, NO neat bow-tie summary sentence at the end of every paragraph.',
+    "  - Write for the **ear**, not the page: mix punchy 3–6 word lines with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's*), concrete sensory verbs, and occasional conversational pivots. Cut throat-clearing filler.",
+    '  - **Mandatory Internal Rewrite:** Before outputting Part 1, re-read every line as a ruthless human YouTube script editor. Replace ANY sentence that sounds generated by an LLM with tighter, more specific human phrasing.',
     '  - Strictly adapt diction, sentence rhythm, and emotional temperature to the selected tone above — changing the tone must noticeably transform how the English sounds.',
-    '- **Zero Reused Content / Originality:** NEVER copy or closely paraphrase any attached reference YouTube video. Craft a fresh, transformative angle and original analogies.',
+    '- **Zero Reused Content / Originality:** NEVER copy or closely paraphrase any attached reference YouTube video. Craft a fresh, transformative angle, original structure, and original analogies.',
   ];
 
   if (mode === 'long' || mode === 'short') {
@@ -734,6 +789,7 @@ function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
       mode === 'short'
         ? '  - **Loop Ending:** Connect the final spoken clause cleanly back into the first line so viewers re-watch seamlessly.'
         : '  - **Re-Hooks Every 60–90s:** Introduce fresh tension, perspective shifts, scale comparisons, or "wait — that part breaks down when..." pivots to prevent mid-video drop-off.',
+      '  - **Pattern-Interrupt Self-Audit:** Score your own opening 5s hook, 30s stakes, and midpoint re-hook (1–10 internally) and rewrite the weakest beat before delivering the final answer.',
       '  - **Editing Cue Separation:** Keep spoken voiceover 100% clean. Put editor directions in separate bracketed tags: `[B-ROLL: ...]`, `[ON-SCREEN TEXT: ...]`, `[SFX: ...]`, `[MUSIC SHIFT: ...]`, `[PATTERN INTERRUPT: ...]`, `[PAUSE]`.',
     );
   }
@@ -759,13 +815,15 @@ function buildFactCheckAndSafetyRules(
     '- **[ESTIMATE / DEBATED]** = Measurements with large error bars, model-dependent estimates (e.g., ultra-massive black hole masses like TON 618), or active research debates — ALWAYS frame carefully with qualifiers (*"estimates suggest"*, *"roughly"*, *"one widely cited calculation"*).',
     '- **[NEEDS VERIFICATION]** = Any claim, number, date, transcript line, or quote NOT yet confirmed. NEVER hide uncertainty — flag it explicitly!',
     '',
-    '**Hard Anti-Hallucination Rules:**',
-    '- NEVER invent paper titles, author names, DOIs, NASA quotes, telescope dates, exact statistics, or quotes from reference videos whose transcripts are not attached.',
-    '- NEVER present viral pop-science myths or sci-fi speculation as proven fact (e.g., clearly separate theoretical physics/simulations from direct observations).',
+    '**Hard Anti-Hallucination & ZERO Fake Links Rules:**',
+    "- **NEVER fabricate or guess URLs, DOIs, arXiv IDs, journal volume/page numbers, paper titles, author names, or quotes.** A single broken/hallucinated link or wrong study citation puts the creator's monetized channel at serious risk.",
+    '- **Link Allowlist Rule:** You may ONLY output a `https://...` URL if **(a)** it appears verbatim in the **Verified URL Allowlist** in Section 5 below, OR **(b)** you actually retrieved and verified it live using web search right now. Otherwise, write `[SEARCH QUERY: exact NASA / ESA / STScI / arXiv search terms]` instead of guessing any URL.',
+    '- NEVER pretend to quote what was said inside reference YouTube videos whose transcripts are not attached.',
+    '- NEVER present viral pop-science myths or sci-fi speculation as proven fact (clearly separate direct observations, mathematical models, simulations, and open hypotheses).',
     '- Run **3 internal verification passes** before finalizing your answer:',
-    '  1. *Numbers & Physics Pass:* Re-check every mass, distance, diameter, temperature, light-year figure, unit (solar masses, parsecs, AU), date, and acronym — ensure internal consistency across the whole script.',
-    '  2. *YouTube Monetization & Policy Pass:* Confirm transformative originality, zero misleading/false claims, zero exaggerated absolutes (*"Scientists PROVED..."* when preliminary), and clear disclosure of speculation.',
-    '  3. *Source Traceability Pass:* Record exact primary sources (institution + paper/press-release + year) for every major claim so the creator can double-check before recording.',
+    '  1. *Numbers, Dates & Physics Pass:* Re-check every mass, distance, diameter, temperature, light-year figure, unit (solar masses, parsecs, AU), date, and acronym — ensure internal consistency across the whole script.',
+    '  2. *YouTube Monetization & Policy Pass:* Confirm transformative originality (zero reused/template feel), zero misleading/false claims, zero exaggerated absolutes (*"Scientists PROVED..."* when preliminary), and clear disclosure of uncertainty/speculation.',
+    '  3. *Source & Link Traceability Pass:* Verify every cited URL exists in the Allowlist or live search output, and build a concrete `Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording` verification table before finishing.',
   ];
 
   if (requireWebVerification) {
@@ -885,11 +943,12 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - تمام تیترها، متن تامنیل، قلاب‌ها، تک‌تک بندهای سناریو، توضیحات یوتیوب و کامنت پین‌شده را کامل، دقیق و بدون حذف هیچ عدد یا قید احتیاطی (مثل «احتمالاً»، «تخمین زده می‌شود»، «بحث‌برانگیز است») به فارسی روان ترجمه کن.',
     '   - اگر بخشی بیش از حد طولانی است، به چند پیام پشت‌سرهم تقسیم کن تا هیچ جمله‌ای حذف یا خلاصه نشود.',
     '',
-    '۲. **گزارش دقیق خطا، ابهام و ریسک دی‌مانیتایز:**',
-    '   - هر عدد، تاریخ، نام مقاله/مؤسسه یا ادعای علمی را جداگانه بررسی کن و بگو: **[قطعی و تأییدشده]** / **[تخمینی یا نظری]** / **[نیاز به بررسی دوباره]**.',
+    '۲. **گزارش دقیق خطا، لینک‌ها، ابهام و ریسک دی‌مانیتایز:**',
+    '   - هر عدد، تاریخ، نام مقاله/نویسنده/مؤسسه، DOI، لینک (`https://...`) و ادعای علمی را جداگانه بررسی کن و وضعیت آن را بنویس: **[قطعی و تأییدشده]** / **[تخمینی یا نظری]** / **[نیاز به بررسی دوباره]**.',
+    '   - **هشدار قرمز لینک‌ها و منابع:** دقیقاً مشخص کن کدام لینک‌ها در داده‌های اولیه پروژه بوده‌اند و کدام‌ها ممکن است ناقص، حدس‌زده‌شده یا نیازمند باز کردن و بررسی دستی در مرورگر باشند. هیچ لینک حدس‌زده‌شده‌ای را معتبر اعلام نکن.',
     '   - اگر تیتر یا تامنیلی زیادی بزرگ‌نمایی یا کلیک‌بیت گمراه‌کننده است، صریح هشدار بده و جایگزین امن‌تر پیشنهاد بده.',
     '   - بررسی کن که هیچ بخشی شبیه کپی یا بازنویسی نزدیک از ویدئوهای مرجع نباشد (خطر Reused Content).',
-    '   - بررسی کن که لحن انگلیسی مصنوعی و شبیه هوش مصنوعی نشده باشد و دقیقاً با لحن انتخابی هماهنگ باشد.',
+    '   - اگر جمله‌ای در متن انگلیسی حتی کمی بوی هوش مصنوعی، کلیشه یا رباتیک بودن می‌دهد، صریح علامت بزن و نسخهٔ انسانی‌ترش را پیشنهاد بده و مطمئن شو دقیقاً با لحن انتخابی هماهنگ است.',
     '',
     '۳. **چک‌لیست نهایی قبل از ضبط (به زبان ساده و عملی):**',
     '   - دقیقاً بگو قبل از فشردن دکمهٔ ضبط، کدام موارد را هنوز باید حتماً چک کنم (`[ ]`) و کدام موارد تأیید شده‌اند (`[x]`).',

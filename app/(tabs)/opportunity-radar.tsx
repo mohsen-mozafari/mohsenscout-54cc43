@@ -71,6 +71,7 @@ import {
 } from '@/lib/scout/youtube';
 
 type RadarSearchOrder = 'date' | 'relevance' | 'viewCount';
+type RadarDuration = Options['duration'];
 type RadarLanguage = NonNullable<Options['language']>;
 type RadarRegion = NonNullable<Options['regionCode']>;
 
@@ -108,8 +109,16 @@ const COUNT_CHOICES: Array<{ label: string; value: number }> = [
   { label: '50', value: 50 },
 ];
 
+const SCAN_LENGTH_CHOICES: Array<{ label: string; value: RadarDuration }> = [
+  { label: 'Any', value: 'any' },
+  { label: 'Short (<4m)', value: 'short' },
+  { label: 'Medium (4–20m)', value: 'medium' },
+  { label: 'Long (>20m)', value: 'long' },
+];
+
 const DEFAULT_RADAR_DAYS = 30;
 const DEFAULT_RADAR_ORDER: RadarSearchOrder = 'date';
+const DEFAULT_RADAR_DURATION: RadarDuration = 'any';
 const DEFAULT_RADAR_COUNT = 50;
 
 type BandFilter = 'all' | ScoreBand | 'unscored';
@@ -284,6 +293,9 @@ export default function OpportunityRadarScreen() {
   const [searchOrder, setSearchOrder] = useState<RadarSearchOrder>(
     () => lastRadarSearch?.order ?? DEFAULT_RADAR_ORDER,
   );
+  const [scanDuration, setScanDuration] = useState<RadarDuration>(
+    () => lastRadarSearch?.duration ?? DEFAULT_RADAR_DURATION,
+  );
   const [language, setLanguage] = useState<RadarLanguage>(() => lastRadarSearch?.language ?? '');
   const [regionCode, setRegionCode] = useState<RadarRegion>(
     () => lastRadarSearch?.regionCode ?? '',
@@ -297,6 +309,7 @@ export default function OpportunityRadarScreen() {
           lastRadarSearch.query.trim().toLowerCase(),
           lastRadarSearch.days,
           lastRadarSearch.order ?? DEFAULT_RADAR_ORDER,
+          lastRadarSearch.duration ?? DEFAULT_RADAR_DURATION,
           lastRadarSearch.language ?? '',
           lastRadarSearch.regionCode ?? '',
           lastRadarSearch.count ?? DEFAULT_RADAR_COUNT,
@@ -343,6 +356,7 @@ export default function OpportunityRadarScreen() {
     const frame = requestAnimationFrame(() => {
       if (!mountedRef.current) return;
       const restoredOrder = lastRadarSearch.order ?? DEFAULT_RADAR_ORDER;
+      const restoredDuration = lastRadarSearch.duration ?? DEFAULT_RADAR_DURATION;
       const restoredLang = lastRadarSearch.language ?? '';
       const restoredRegion = lastRadarSearch.regionCode ?? '';
       const restoredCount = lastRadarSearch.count ?? DEFAULT_RADAR_COUNT;
@@ -350,6 +364,7 @@ export default function OpportunityRadarScreen() {
       setQuery(lastRadarSearch.query);
       setDays(lastRadarSearch.days);
       setSearchOrder(restoredOrder);
+      setScanDuration(restoredDuration);
       setLanguage(restoredLang);
       setRegionCode(restoredRegion);
       setSampleCount(restoredCount);
@@ -358,6 +373,7 @@ export default function OpportunityRadarScreen() {
           lastRadarSearch.query.trim().toLowerCase(),
           lastRadarSearch.days,
           restoredOrder,
+          restoredDuration,
           restoredLang,
           restoredRegion,
           restoredCount,
@@ -447,16 +463,20 @@ export default function OpportunityRadarScreen() {
         query.trim().toLowerCase(),
         days,
         searchOrder,
+        scanDuration,
         language,
         regionCode,
         sampleCount,
       ]),
-    [days, language, query, regionCode, sampleCount, searchOrder],
+    [days, language, query, regionCode, sampleCount, scanDuration, searchOrder],
   );
 
   // Only count active filtering criteria (exclude fetch sorting and sample size).
   const scanFilterCount =
-    (days !== DEFAULT_RADAR_DAYS ? 1 : 0) + (language !== '' ? 1 : 0) + (regionCode !== '' ? 1 : 0);
+    (days !== DEFAULT_RADAR_DAYS ? 1 : 0) +
+    (scanDuration !== DEFAULT_RADAR_DURATION ? 1 : 0) +
+    (language !== '' ? 1 : 0) +
+    (regionCode !== '' ? 1 : 0);
 
   const resultFilterCount =
     (bandFilter !== 'all' ? 1 : 0) +
@@ -513,6 +533,7 @@ export default function OpportunityRadarScreen() {
     setUserEdited(true);
     setDays(DEFAULT_RADAR_DAYS);
     setSearchOrder(DEFAULT_RADAR_ORDER);
+    setScanDuration(DEFAULT_RADAR_DURATION);
     setLanguage('');
     setRegionCode('');
     setSampleCount(DEFAULT_RADAR_COUNT);
@@ -528,6 +549,7 @@ export default function OpportunityRadarScreen() {
     setLengthFilter,
     setRegionCode,
     setSampleCount,
+    setScanDuration,
     setSearchOrder,
     setSortMode,
     setUserEdited,
@@ -547,6 +569,7 @@ export default function OpportunityRadarScreen() {
         cleanQuery.toLowerCase(),
         days,
         searchOrder,
+        scanDuration,
         language,
         regionCode,
         sampleCount,
@@ -593,6 +616,7 @@ export default function OpportunityRadarScreen() {
           {
             ...defaultOptions,
             order: searchOrder,
+            duration: scanDuration,
             days,
             count: sampleCount,
             language,
@@ -663,6 +687,7 @@ export default function OpportunityRadarScreen() {
           query: cleanQuery,
           days,
           order: searchOrder,
+          duration: scanDuration,
           language,
           regionCode,
           count: sampleCount,
@@ -701,6 +726,7 @@ export default function OpportunityRadarScreen() {
       recordQuotaUsage,
       regionCode,
       sampleCount,
+      scanDuration,
       searchOrder,
       setBandFilter,
       setError,
@@ -931,6 +957,16 @@ export default function OpportunityRadarScreen() {
                 scrollable
               />
               <Choices
+                label="Length (scan)"
+                choices={SCAN_LENGTH_CHOICES}
+                value={scanDuration}
+                onChange={(val) => {
+                  setUserEdited(true);
+                  setScanDuration(val);
+                }}
+                scrollable
+              />
+              <Choices
                 label="Fetch order"
                 choices={FETCH_ORDER_CHOICES}
                 value={searchOrder}
@@ -1025,13 +1061,27 @@ export default function OpportunityRadarScreen() {
           </View>
 
           <View style={styles.controlGroup}>
-            <Text style={styles.controlLabel}>Duration</Text>
-            <View style={styles.chipRow}>
+            <Text style={styles.controlLabel}>Format in results</Text>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chipRow}
+              onScrollBeginDrag={() => suppressTabSwipe(650)}
+              onScrollEndDrag={() => suppressTabSwipe(400)}
+            >
               {(
                 [
-                  { id: 'all', label: 'All' },
-                  { id: 'long', label: 'Long-form' },
-                  { id: 'short', label: 'Shorts ≤3m' },
+                  { id: 'all', label: 'All', count: analysis.analyzedVideos },
+                  {
+                    id: 'long',
+                    label: 'Long-form >3m',
+                    count: analysis.lengthSplit.longCount,
+                  },
+                  {
+                    id: 'short',
+                    label: 'Shorts ≤3m',
+                    count: analysis.lengthSplit.shortCount,
+                  },
                 ] as const
               ).map((opt) => {
                 const active = lengthFilter === opt.id;
@@ -1051,11 +1101,22 @@ export default function OpportunityRadarScreen() {
                       style={[styles.filterChipText, active && styles.filterChipTextActive]}
                     >
                       {opt.label}
+                      {hasResults ? ` · ${opt.count}` : ''}
                     </Text>
                   </PressableFeedback>
                 );
               })}
-            </View>
+            </ScrollView>
+            {hasResults &&
+              analysis.lengthSplit.longCount + analysis.lengthSplit.shortCount <
+                analysis.analyzedVideos && (
+                <Text style={styles.staleHint}>
+                  {analysis.analyzedVideos -
+                    analysis.lengthSplit.longCount -
+                    analysis.lengthSplit.shortCount}{' '}
+                  video(s) have no duration metadata (LIVE or missing stats).
+                </Text>
+              )}
           </View>
 
           <View style={styles.controlGroup}>

@@ -242,6 +242,9 @@ export function ProjectPromptModal({
   if (built.quoteCount > 0) summaryBits.push(`${built.quoteCount} نقل‌قول`);
   if (built.timestampCount > 0) summaryBits.push(`${built.timestampCount} تایم‌استمپ`);
   if (built.glossaryCount > 0) summaryBits.push(`${built.glossaryCount} واژه تخصصی`);
+  if (built.audit.verifiedUrlCount > 0) {
+    summaryBits.push(`${built.audit.verifiedUrlCount} لینک تأییدشده`);
+  }
 
   const titleIsFa = hasPersianScript(project.name);
   const auditToneColor =
