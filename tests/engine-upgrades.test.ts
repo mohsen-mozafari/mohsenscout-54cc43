@@ -5,7 +5,12 @@ import { buildChannelAnalysis } from '../lib/scout/channel-analysis';
 import { classifyNewsContentGaps, computeNewsContentGaps } from '../lib/scout/content-gap';
 import type { Story } from '../lib/scout/feed';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
-import { buildProjectPrompt, LARGE_PROMPT_CHAR_LIMIT } from '../lib/scout/project-prompt';
+import {
+  buildProjectPrompt,
+  LARGE_PROMPT_CHAR_LIMIT,
+  PROMPT_MODES,
+  PROMPT_TONES,
+} from '../lib/scout/project-prompt';
 import { formatProjectMarkdown } from '../lib/scout/research-utils';
 import {
   ensureResolvedPhotosHydrated,
@@ -667,8 +672,79 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     ],
   };
 
-  const longSci = buildProjectPrompt({ ...baseInput, mode: 'long', tone: 'scientific' });
-  assert.equal(longSci.isEmpty, false);
+  const enrichedBase = {
+    ...baseInput,
+    videos: [
+      {
+        id: 'vid-p1',
+        title: 'Spectroscopy explained',
+        description:
+          'Full breakdown of transmission spectra and JWST filters. Chapters: 00:00 Intro.',
+        channel: 'Space Lab',
+        date: '2026-12-10T00:00:00Z',
+        duration: '10:00',
+        hasCaptions: true,
+        stats: [
+          { label: 'views', count: '32000' },
+          { label: 'likes', count: '1600' },
+          { label: 'comments', count: '120' },
+        ],
+      },
+    ],
+    cachedArticles: {
+      'st-prompt-1': {
+        title: 'Webb detects methane',
+        paragraphs: [
+          'Astronomers using the James Webb Space Telescope observed a strong methane feature in the exoplanet atmosphere.',
+          'Further follow-up observations are scheduled to refine abundance estimates.',
+        ],
+        fetchedAt: Date.parse('2026-12-20T00:00:00Z'),
+      },
+    },
+    capturedAt: Date.parse('2026-12-21T00:00:00Z'),
+  };
+
+  // All 8 tones produce distinct voice instructions inside English YouTube output.
+  const toneSamples = new Set<string>();
+  for (const toneEntry of PROMPT_TONES) {
+    const built = buildProjectPrompt({
+      ...enrichedBase,
+      mode: 'long',
+      tone: toneEntry.id,
+      targetLength: '18-25m',
+      customFocus: 'Focus on uncertainty ranges',
+    });
+    assert.ok(built.prompt.includes(toneEntry.voiceProfile));
+    assert.ok(built.prompt.includes('Focus on uncertainty ranges'));
+    assert.ok(built.prompt.includes('2,700–3,800 spoken words'));
+    toneSamples.add(built.prompt);
+  }
+  assert.equal(toneSamples.size, PROMPT_TONES.length);
+
+  // All 4 modes succeed and enforce English YouTube output + anti-AI voice + separate Persian verification.
+  for (const modeEntry of PROMPT_MODES) {
+    const built = buildProjectPrompt({
+      ...enrichedBase,
+      mode: modeEntry.id,
+      tone: 'scientific',
+      requireWebVerification: true,
+    });
+    assert.equal(built.isEmpty, false);
+    assert.ok(built.prompt.includes('ZERO Persian mixed into Part 1'));
+    assert.ok(built.prompt.includes('BANNED clichés & robotic tells'));
+    assert.ok(built.prompt.includes('PART 2 — پیام جداگانه فارسی'));
+    assert.ok(built.prompt.includes('WEB SEARCH & LIVE CHECK'));
+    assert.ok(built.persianAuditPrompt.includes('ترجمه خط‌به‌خط'));
+    assert.ok(built.persianAuditPrompt.includes('تلسکوپ جیمز وب'));
+    assert.ok(!built.persianAuditPrompt.includes('موشک نامرتبط'));
+  }
+
+  const longSci = buildProjectPrompt({
+    ...enrichedBase,
+    mode: 'long',
+    tone: 'scientific',
+    requireWebVerification: false,
+  });
   assert.equal(longSci.isLarge, false);
   assert.equal(longSci.storyCount, 1);
   assert.equal(longSci.videoCount, 1);
@@ -676,30 +752,80 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.equal(longSci.quoteCount, 1);
   assert.equal(longSci.timestampCount, 1);
   assert.equal(longSci.glossaryCount, 1);
-  assert.ok(longSci.wordCount > 50);
-  assert.ok(longSci.prompt.includes('فقط از داده‌های واقعی پایین استفاده کن'));
-  assert.ok(longSci.prompt.includes('مستند، دقیق، علمی'));
-  assert.ok(longSci.prompt.includes('[B-Roll:'));
+  assert.equal(longSci.cachedArticleCount, 1);
+  assert.ok(longSci.wordCount > 250);
+  assert.ok(longSci.audit.readinessScore >= 65);
+  assert.equal(longSci.audit.readinessLevel, 'strong');
+  assert.ok(longSci.prompt.includes('2026-12-10'));
+  assert.ok(longSci.prompt.includes('2026-12-21'));
+  assert.ok(longSci.prompt.includes('transmission spectra'));
+  assert.ok(longSci.prompt.includes('cached offline full text'));
+  assert.ok(longSci.prompt.includes('views/day'));
+  assert.ok(longSci.prompt.includes('engagement'));
+  assert.ok(longSci.prompt.includes('Official Agency/Institution'));
   assert.ok(longSci.prompt.includes('تلسکوپ جیمز وب'));
   assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
-  assert.ok(longSci.prompt.includes('A distinct methane band was observed.'));
-  assert.ok(longSci.prompt.includes('Show chart'));
+  assert.ok(!longSci.prompt.includes('WEB SEARCH & LIVE CHECK'));
 
-  const shortCasual = buildProjectPrompt({ ...baseInput, mode: 'short', tone: 'casual' });
-  assert.ok(shortCasual.prompt.includes('۴۵ تا ۶۰ ثانیه‌ای'));
-  assert.ok(shortCasual.prompt.includes('قلاب ۳ ثانیه اول'));
-  assert.ok(shortCasual.prompt.includes('محاوره‌ای، روان، صمیمی'));
-
-  const titlesStory = buildProjectPrompt({ ...baseInput, mode: 'titles', tone: 'storytelling' });
-  assert.ok(titlesStory.prompt.includes('۱۰ عنوان فارسی متنوع'));
-  assert.ok(titlesStory.prompt.includes('۵ قلاب ۱۵ ثانیه اول'));
-  assert.ok(titlesStory.prompt.includes('داستانی و سینمایی'));
-
-  const titlesNews = buildProjectPrompt({ ...baseInput, mode: 'titles', tone: 'news' });
-  assert.ok(titlesNews.prompt.includes('خبری، فوری، مستقیم'));
+  const shortCasual = buildProjectPrompt({
+    ...enrichedBase,
+    mode: 'short',
+    tone: 'casual',
+    targetLength: '30-45s',
+  });
+  assert.ok(shortCasual.prompt.includes('75–115 spoken words'));
+  assert.ok(shortCasual.prompt.includes('0–3s Hook'));
+  assert.ok(shortCasual.prompt.includes('Loop Ending'));
+  assert.ok(shortCasual.prompt.includes('Warm, smart, conversational YouTube creator'));
 });
 
-void test('Prompt Builder — handles empty projects cleanly and flags large prompts accurately', () => {
+void test('Prompt Builder — flags Blackhole-style missing data gaps, empty projects, and large prompts accurately', () => {
+  // Real-world scenario: 0 news articles + 4 reference videos missing descriptions, dates, timestamps & quotes.
+  const blackhole = buildProjectPrompt({
+    project: {
+      id: 'proj-bh',
+      name: 'Blackhole',
+      storyIds: [],
+      videoIds: ['v1', 'v2', 'v3', 'v4'],
+      createdAt: 1000,
+      updatedAt: 2000,
+    },
+    stories: [],
+    videos: [
+      { id: 'v1', title: 'TON 618 Explained', description: '', channel: 'Astro', stats: [] },
+      { id: 'v2', title: 'Event Horizon Deep Dive', description: '', channel: 'Cosmo', stats: [] },
+      {
+        id: 'v3',
+        title: 'Falling Into a Black Hole',
+        description: '',
+        channel: 'Space',
+        stats: [],
+      },
+      { id: 'v4', title: 'Unsolved Paradoxes', description: '', channel: 'Physics', stats: [] },
+    ],
+    annotations: { 'video:v1': { tag: 'Needs Check' } },
+    timestampNotes: {},
+    glossary: [],
+    mode: 'audit',
+    tone: 'mindblowing',
+    capturedAt: Date.parse('2026-12-21T00:00:00Z'),
+  });
+  assert.equal(blackhole.isEmpty, false);
+  assert.equal(blackhole.audit.readinessLevel, 'weak');
+  const gapIds = new Set(blackhole.audit.gaps.map((g) => g.id));
+  assert.ok(gapIds.has('no-stories'));
+  assert.ok(gapIds.has('no-official-source'));
+  assert.ok(gapIds.has('no-video-transcripts'));
+  assert.ok(gapIds.has('missing-video-dates'));
+  assert.ok(gapIds.has('missing-video-descriptions'));
+  assert.ok(gapIds.has('no-timestamps'));
+  assert.ok(gapIds.has('no-quotes'));
+  assert.ok(gapIds.has('needs-check-tags'));
+  assert.ok(gapIds.has('stats-snapshot-date'));
+  assert.ok(blackhole.prompt.includes('NO research articles/news stories are attached'));
+  assert.ok(blackhole.prompt.includes('4 reference YouTube video(s) are NOT attached'));
+  assert.ok(blackhole.prompt.includes('2026-12-21'));
+
   const empty = buildProjectPrompt({
     project: {
       id: 'proj-empty',
@@ -715,14 +841,16 @@ void test('Prompt Builder — handles empty projects cleanly and flags large pro
     timestampNotes: {},
     glossary: [],
     mode: 'long',
-    tone: 'scientific',
+    tone: 'cinematic',
   });
   assert.equal(empty.isEmpty, true);
   assert.equal(empty.isLarge, false);
   assert.equal(empty.glossaryCount, 0);
-  assert.ok(empty.prompt.includes('هنوز هیچ خبر یا ویدئویی به این پروژه متصل نشده است'));
+  assert.ok(empty.prompt.includes('NO articles or reference videos are currently linked'));
 
-  const hugeSummary = 'داده علمی '.repeat(Math.ceil(LARGE_PROMPT_CHAR_LIMIT / 8));
+  const hugeSummary = 'verified scientific observation '.repeat(
+    Math.ceil(LARGE_PROMPT_CHAR_LIMIT / 16),
+  );
   const large = buildProjectPrompt({
     project: {
       id: 'proj-large',
