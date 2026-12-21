@@ -12,6 +12,7 @@ import { memo, useState } from 'react';
 import { I18nManager, Text, View } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 import { displayFaText, hasPersianScript } from '@/components/scout/DeskUI';
+import type { ContentGapItem } from '@/lib/scout/content-gap';
 import type { OpportunityAnalysis } from '@/lib/scout/opportunity';
 import { faFont } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
@@ -34,6 +35,7 @@ export function formatTitleFormatLabel(value: string): string {
 
 type Props = {
   analysis: OpportunityAnalysis;
+  contentGaps?: ContentGapItem[];
   activeFormat: TitleFormat | 'all';
   onSelectFormat: (format: TitleFormat | 'all') => void;
   onSelectPattern: (pattern: string) => void;
@@ -51,6 +53,7 @@ const TITLE_FORMAT_ORDER: readonly TitleFormat[] = [
 
 export const RadarInsightsPanel = memo(function RadarInsightsPanel({
   analysis,
+  contentGaps = [],
   activeFormat,
   onSelectFormat,
   onSelectPattern,
@@ -216,12 +219,12 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
             </View>
           )}
 
-          {/* Recurring title hooks from OpenOutlier */}
-          {analysis.topPatterns.length > 0 && (
+          {/* Recurring title hooks (multi-word phrases + keywords) from OpenOutlier */}
+          {(analysis.topPhrases.length > 0 || analysis.topPatterns.length > 0) && (
             <View style={styles.section}>
               <Text style={styles.sectionLabel}>Recurring title hooks</Text>
               <View style={styles.chipWrap}>
-                {analysis.topPatterns.map((word) => {
+                {[...analysis.topPhrases, ...analysis.topPatterns].map((word) => {
                   const isFa = hasPersianScript(word);
                   return (
                     <PressableFeedback
@@ -238,6 +241,40 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
                     >
                       <Text numberOfLines={1} style={[styles.patternText, isFa && styles.faRtl]}>
                         {isFa ? displayFaText(word) : word}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+
+          {/* News-to-YouTube Content Gaps */}
+          {contentGaps.length > 0 && (
+            <View style={styles.section}>
+              <Text style={styles.sectionLabel}>Space news vs YouTube gaps</Text>
+              <View style={styles.pairList}>
+                {contentGaps.map((gap) => {
+                  const gapFa = hasPersianScript(gap.label);
+                  return (
+                    <PressableFeedback
+                      key={gap.id}
+                      isDisabled={scanning}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Scan news gap ${gap.query}`}
+                      onPress={() => {
+                        if (!scanning) onSelectPattern(gap.query);
+                      }}
+                      style={[styles.gapRow, scanning && { opacity: 0.45 }]}
+                    >
+                      <Text numberOfLines={1} style={[styles.pairText, gapFa && styles.faRtl]}>
+                        {gapFa ? displayFaText(gap.label) : gap.label}
+                      </Text>
+                      <Text numberOfLines={1} style={styles.pairSub}>
+                        {gap.coverageStatus === 'untracked'
+                          ? 'No matching videos'
+                          : `${gap.matchingVideos} weak/few ${gap.matchingVideos === 1 ? 'match' : 'matches'}`}{' '}
+                        · {gap.storyCount} {gap.storyCount === 1 ? 'source' : 'sources'}
                       </Text>
                     </PressableFeedback>
                   );
@@ -304,6 +341,7 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
                       </Text>
                       <Text numberOfLines={1} style={styles.channelStat}>
                         {ch.count} {ch.count === 1 ? 'vid' : 'vids'}
+                        {ch.subscribers !== null ? ` · ${compactCount(ch.subscribers)} subs` : ''}
                         {ch.avgViewsPerDay !== null
                           ? ` · ${compactCount(ch.avgViewsPerDay)}/d`
                           : ''}
@@ -373,8 +411,11 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
           )}
 
           <Text style={styles.methodNote}>
-            Sample-relative only (not a growth forecast or channel baseline): Breakout ≥ 10,
-            Momentum ≥ 5, Baseline &lt; 5 against this topic sample median.
+            {analysis.sampleNote}.{' '}
+            {analysis.subscribersLoaded
+              ? 'Subscriber-adjusted peer scores active'
+              : 'Sample-relative peer scores'}
+            : Breakout ≥ 10, Momentum ≥ 5, Baseline &lt; 5. Duration ≤3m is an estimate for Shorts.
           </Text>
         </View>
       )}
@@ -605,6 +646,15 @@ const getStyles = createThemedStyles((p) => {
       borderWidth: 1,
       borderColor: p.amberBorder,
       backgroundColor: p.amberSoft,
+      gap: 2,
+    },
+    gapRow: {
+      paddingVertical: 6,
+      paddingHorizontal: 9,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: p.liveBorder,
+      backgroundColor: p.liveSoft,
       gap: 2,
     },
     pairText: {

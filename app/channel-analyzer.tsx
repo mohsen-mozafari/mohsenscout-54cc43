@@ -468,8 +468,8 @@ const BestUploadTimesPanel = memo(function BestUploadTimesPanel({
                 {slot.day} {String(slot.hourUtc).padStart(2, '0')}:00
               </Text>
               <Text style={styles.slotMetric}>
-                {compactCount(Math.round(slot.averageViews))} avg · {slot.uploadCount}{' '}
-                {slot.uploadCount === 1 ? 'upload · low sample' : 'uploads'}
+                {compactCount(Math.round(slot.medianViews))} med · {slot.uploadCount}{' '}
+                {slot.lowSample ? 'upload · low sample' : 'uploads'}
               </Text>
             </View>
           ))}
@@ -483,16 +483,19 @@ interface TitleWordsAndTagsPanelProps {
   winningTitleWords: ChannelAnalysis['winningTitleWords'];
   topTags: ChannelAnalysis['topTags'];
   titlePatterns: ChannelAnalysis['titlePatterns'];
+  titlePhrases: ChannelAnalysis['titlePhrases'];
 }
 
 const TitleWordsAndTagsPanel = memo(function TitleWordsAndTagsPanel({
   winningTitleWords,
   topTags,
   titlePatterns,
+  titlePhrases,
 }: TitleWordsAndTagsPanelProps) {
   const palette = useScoutPalette();
   const styles = getStyles(palette.mode);
   if (winningTitleWords.length === 0 && topTags.length === 0) return null;
+  const hooks = [...titlePhrases, ...titlePatterns];
   return (
     <View style={styles.panel}>
       <View style={styles.panelHead}>
@@ -536,14 +539,11 @@ const TitleWordsAndTagsPanel = memo(function TitleWordsAndTagsPanel({
           </View>
         </View>
       )}
-      {titlePatterns.length > 0 && (
+      {hooks.length > 0 && (
         <Text
-          style={[
-            styles.patternNote,
-            titlePatterns.some((p) => hasPersianScript(p)) && styles.faRtlText,
-          ]}
+          style={[styles.patternNote, hooks.some((p) => hasPersianScript(p)) && styles.faRtlText]}
         >
-          Recurring hooks: {titlePatterns.join(' · ')}
+          Recurring hooks: {hooks.join(' · ')}
         </Text>
       )}
     </View>
@@ -729,6 +729,7 @@ const ChannelAnalyticsPanels = memo(function ChannelAnalyticsPanels({
         winningTitleWords={analysis.winningTitleWords}
         topTags={analysis.topTags}
         titlePatterns={analysis.titlePatterns}
+        titlePhrases={analysis.titlePhrases}
       />
 
       {/* Related Title Structures */}

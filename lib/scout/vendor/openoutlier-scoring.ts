@@ -11,6 +11,13 @@ export {
   computeMomentumScore,
 } from './openoutlier/scoring';
 export { similarityScore, titleFormat } from './openoutlier/similarity';
-export { tokenizeTitle, summarizePatterns } from './openoutlier/ai';
+export {
+  tokenizeTitle,
+  summarizePatterns,
+  summarizePhrases,
+  normalizeResearchText,
+  RESEARCH_STOPWORDS,
+  type PatternOptions,
+} from './openoutlier/ai';
 export type { ScoreBand, DiscoverVideo, SavedOutlierInput } from './openoutlier/types';
 export type { TitleFormat } from './openoutlier/similarity';

@@ -38,6 +38,7 @@ export type LastRadarSession = {
   regionCode?: '' | 'US' | 'GB' | 'DE' | 'JP' | 'IR';
   count?: number;
   items: Video[];
+  subscriberCounts?: Record<string, number>;
   warning?: string;
   savedAt: number;
 };

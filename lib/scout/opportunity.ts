@@ -6,6 +6,7 @@ import {
   parseDurationToSeconds,
   similarityScore,
   summarizePatterns,
+  summarizePhrases,
   titleFormat,
   type ScoreBand,
   type TitleFormat,
@@ -13,6 +14,15 @@ import {
 import type { Video } from './youtube';
 
 export type OpportunityContentType = 'short' | 'long';
+export type SampleConfidence = 'high' | 'medium' | 'low';
+export type OpportunityBaselineKind = 'short' | 'long' | 'sample';
+
+export type OpportunityAnalyzeOptions = {
+  /** Search query used to generate this sample (excluded from recurring hook chips). */
+  query?: string;
+  /** Optional map of YouTube channelId -> public subscriber count from channels.list. */
+  subscriberCounts?: Record<string, number>;
+};
 
 export type OpportunityCandidate = {
   video: Video;
@@ -22,8 +32,12 @@ export type OpportunityCandidate = {
   viewsPerDay: number | null;
   engagementRatePct: number | null;
   relativeToMedian: number | null;
+  baselineKind: OpportunityBaselineKind;
+  channelSubscribers: number | null;
   momentumScore: number | null;
   band: ScoreBand | null;
+  scoreReasons: string[];
+  confidence: SampleConfidence;
   titleFormat: TitleFormat;
   durationSeconds: number | null;
   contentType: OpportunityContentType | null;
@@ -35,12 +49,14 @@ export type OpportunityChannelSummary = {
   count: number;
   avgViewsPerDay: number | null;
   bestScore: number | null;
+  subscribers: number | null;
 };
 
 export type OpportunitySimilarPair = {
   leftTitle: string;
   rightTitle: string;
   similarity: number;
+  crossChannel: boolean;
 };
 
 export type OpportunityLengthSplit = {
@@ -66,11 +82,19 @@ export type OpportunityAnalysis = {
   bandCounts: OpportunityBandCounts;
   lengthSplit: OpportunityLengthSplit;
   topPatterns: string[];
+  topPhrases: string[];
   topChannels: OpportunityChannelSummary[];
   similarPairs: OpportunitySimilarPair[];
   analyzedVideos: number;
   scoredVideos: number;
+  sampleConfidence: SampleConfidence;
+  sampleNote: string;
+  subscribersLoaded: boolean;
+  /** YouTube Data API v3 does not expose vertical aspect ratio, so ≤3m is duration-based only. */
+  shortDurationIsEstimate: true;
 };
+
+const PEER_BASELINE_MIN_VIDEOS = 4;
 
 function readCount(video: Video, label: string): number | null {
   const raw = video.stats.find((item) => item.label === label)?.count;
@@ -110,6 +134,42 @@ function parseVideoDurationSeconds(duration?: string): number | null {
   return total > 0 ? total : null;
 }
 
+function computeEngagementMultiplier(views: number | null, engagementPct: number | null): number {
+  if (views === null || views < 200 || engagementPct === null || !Number.isFinite(engagementPct)) {
+    return 1;
+  }
+  // Smooth, bounded multiplier around ~2.4% engagement so clicks without substance don't dominate.
+  return Math.max(0.9, Math.min(1.2, 0.94 + Math.min(Math.max(engagementPct, 0), 10) * 0.025));
+}
+
+/**
+ * Topic-relative audience reach multiplier for Opportunity Radar:
+ * rewards smaller channels whose video outperforms their subscriber base and dampens
+ * large channels whose video reaches only a small fraction of their subscribers.
+ */
+function computeTopicAudienceFactor(videoViews: number | null, subscribers: number): number {
+  if (subscribers <= 0 || videoViews === null || videoViews <= 0) return 1;
+  const viewsPerSub = videoViews / subscribers;
+  const factor = 1 + 0.35 * Math.log10(viewsPerSub / 0.1);
+  return Number(Math.max(0.65, Math.min(1.75, factor)).toFixed(4));
+}
+
+function sampleConfidenceFor(scoredVideos: number): SampleConfidence {
+  if (scoredVideos >= 20) return 'high';
+  if (scoredVideos >= 8) return 'medium';
+  return 'low';
+}
+
+function sampleNoteFor(scoredVideos: number, confidence: SampleConfidence): string {
+  if (confidence === 'high') {
+    return `High confidence (${scoredVideos} scored videos in sample)`;
+  }
+  if (confidence === 'medium') {
+    return `Medium confidence (${scoredVideos} scored videos — scan 50 for stronger baseline)`;
+  }
+  return `Low sample (${scoredVideos} scored ${scoredVideos === 1 ? 'video' : 'videos'} — treat bands cautiously)`;
+}
+
 function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChannelSummary[] {
   const map = new Map<
     string,
@@ -120,6 +180,7 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
       velocitySum: number;
       velocityCount: number;
       bestScore: number | null;
+      subscribers: number | null;
     }
   >();
   for (const candidate of candidates) {
@@ -133,9 +194,13 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
       velocitySum: 0,
       velocityCount: 0,
       bestScore: null,
+      subscribers: null,
     };
     if (!entry.channelId && channelId) {
       entry.channelId = channelId;
+    }
+    if (entry.subscribers === null && candidate.channelSubscribers !== null) {
+      entry.subscribers = candidate.channelSubscribers;
     }
     entry.count += 1;
     if (candidate.viewsPerDay !== null) {
@@ -157,6 +222,7 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
       count: entry.count,
       avgViewsPerDay: entry.velocityCount > 0 ? entry.velocitySum / entry.velocityCount : null,
       bestScore: entry.bestScore,
+      subscribers: entry.subscribers,
     }))
     .sort((a, b) => {
       if (b.count !== a.count) return b.count - a.count;
@@ -165,8 +231,17 @@ function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChanne
     .slice(0, 4);
 }
 
+function isSameChannel(a: Video, b: Video): boolean {
+  const idA = a.channelId?.trim();
+  const idB = b.channelId?.trim();
+  if (idA && idB) return idA === idB;
+  const nameA = a.channel.trim().toLowerCase();
+  const nameB = b.channel.trim().toLowerCase();
+  return Boolean(nameA && nameB && nameA === nameB);
+}
+
 function buildSimilarPairs(candidates: OpportunityCandidate[]): OpportunitySimilarPair[] {
-  const sample = candidates.slice(0, 20);
+  const sample = candidates.slice(0, 30);
   const pairs: OpportunitySimilarPair[] = [];
   for (let i = 0; i < sample.length; i += 1) {
     const left = sample[i];
@@ -176,20 +251,28 @@ function buildSimilarPairs(candidates: OpportunityCandidate[]): OpportunitySimil
       if (!right) continue;
       if (left.video.title.trim().toLowerCase() === right.video.title.trim().toLowerCase())
         continue;
+      // Only surface cross-channel repeated angles so one creator's series doesn't look like a market trend.
+      if (isSameChannel(left.video, right.video)) continue;
       const score = similarityScore(left.video.title, right.video.title);
       if (score >= 0.35) {
         pairs.push({
           leftTitle: left.video.title,
           rightTitle: right.video.title,
           similarity: score,
+          crossChannel: true,
         });
       }
     }
   }
-  return pairs.sort((a, b) => b.similarity - a.similarity).slice(0, 3);
+  return pairs.sort((a, b) => b.similarity - a.similarity).slice(0, 4);
 }
 
-export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): OpportunityAnalysis {
+export function analyzeOpportunityVideos(
+  videos: Video[],
+  now = Date.now(),
+  options?: OpportunityAnalyzeOptions,
+): OpportunityAnalysis {
+  const subscriberMap = options?.subscriberCounts ?? {};
   const seenIds = new Set<string>();
   const uniqueVideos: Video[] = [];
   for (const video of videos) {
@@ -213,6 +296,13 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     const durationSeconds = parseVideoDurationSeconds(video.duration);
     const contentType: OpportunityContentType | null =
       durationSeconds !== null ? getContentType(durationSeconds) : null;
+    const ageDays =
+      Number.isFinite(publishedAt) && !isFutureDated
+        ? Math.max((now - publishedAt) / 86_400_000, 1 / 24)
+        : null;
+    const rawSubs = video.channelId ? subscriberMap[video.channelId] : undefined;
+    const channelSubscribers =
+      typeof rawSubs === 'number' && Number.isFinite(rawSubs) && rawSubs >= 0 ? rawSubs : null;
     return {
       video,
       views,
@@ -220,17 +310,34 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
       comments,
       viewsPerDay: velocity?.perDay ?? null,
       engagementRatePct,
+      ageDays,
+      channelSubscribers,
       titleFormat: titleFormat(video.title),
       durationSeconds,
       contentType,
     };
   });
 
-  // This is the current topic-search sample median, not a channel baseline.
+  // Overall sample median (retained for summary display and small-cohort fallback).
   const medianViews = median(rows.flatMap((row) => (row.views === null ? [] : [row.views])));
   const medianViewsPerDay = median(
     rows.flatMap((row) => (row.viewsPerDay === null ? [] : [row.viewsPerDay])),
   );
+
+  // Separate peer medians for Short (<=3m estimate) vs Long-form when each cohort has enough videos.
+  const shortViewValues = rows.flatMap((row) =>
+    row.contentType === 'short' && row.views !== null ? [row.views] : [],
+  );
+  const longViewValues = rows.flatMap((row) =>
+    row.contentType === 'long' && row.views !== null ? [row.views] : [],
+  );
+  const shortMedianViews = median(shortViewValues);
+  const longMedianViews = median(longViewValues);
+  const useShortPeer =
+    shortViewValues.length >= PEER_BASELINE_MIN_VIDEOS && (shortMedianViews ?? 0) > 0;
+  const useLongPeer =
+    longViewValues.length >= PEER_BASELINE_MIN_VIDEOS && (longMedianViews ?? 0) > 0;
+
   const engagementValues = rows.flatMap((row) =>
     row.engagementRatePct === null ? [] : [row.engagementRatePct],
   );
@@ -240,19 +347,78 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
       : null;
 
   const candidates: OpportunityCandidate[] = rows.map((row) => {
+    let baselineMedian = medianViews;
+    let baselineKind: OpportunityBaselineKind = 'sample';
+    if (row.contentType === 'short' && useShortPeer) {
+      baselineMedian = shortMedianViews;
+      baselineKind = 'short';
+    } else if (row.contentType === 'long' && useLongPeer) {
+      baselineMedian = longMedianViews;
+      baselineKind = 'long';
+    }
+
     const relativeToMedian =
-      row.views !== null && medianViews !== null && medianViews > 0
-        ? row.views / medianViews
+      row.views !== null && baselineMedian !== null && baselineMedian > 0
+        ? row.views / baselineMedian
+        : null;
+    const subs = row.channelSubscribers ?? 0;
+    const engFactor = computeEngagementMultiplier(row.views, row.engagementRatePct);
+    const audienceFactor = computeTopicAudienceFactor(row.views, subs);
+    const rawMomentum =
+      relativeToMedian !== null && row.viewsPerDay !== null && baselineMedian !== null
+        ? computeMomentumScore(relativeToMedian, row.viewsPerDay, 0, baselineMedian)
         : null;
     const momentumScore =
-      relativeToMedian !== null && row.viewsPerDay !== null
-        ? computeMomentumScore(relativeToMedian, row.viewsPerDay, 0, medianViews ?? 0)
-        : null;
+      rawMomentum !== null ? Number((rawMomentum * audienceFactor * engFactor).toFixed(4)) : null;
+
+    const scoreReasons: string[] = [];
+    if (relativeToMedian !== null && relativeToMedian >= 1.5) {
+      const peerSuffix =
+        baselineKind === 'short' ? 'short' : baselineKind === 'long' ? 'long' : 'med';
+      scoreReasons.push(`${relativeToMedian.toFixed(1)}× ${peerSuffix}`);
+    }
+    if (subs > 0 && row.views !== null && row.views > 0) {
+      if (audienceFactor >= 1.15) scoreReasons.push('small-ch boost');
+      else if (audienceFactor <= 0.85) scoreReasons.push('large-ch adj');
+    }
+    if (
+      row.ageDays !== null &&
+      row.ageDays <= 3 &&
+      row.viewsPerDay !== null &&
+      (medianViewsPerDay ?? 0) > 0
+    ) {
+      if (row.viewsPerDay >= (medianViewsPerDay ?? 0) * 1.5) scoreReasons.push('fresh spike');
+    }
+    if (engFactor >= 1.07) {
+      scoreReasons.push('high eng');
+    }
+
+    const confidence: SampleConfidence =
+      row.views === null || row.viewsPerDay === null
+        ? 'low'
+        : baselineKind !== 'sample' && row.channelSubscribers !== null
+          ? 'high'
+          : baselineKind !== 'sample' || row.channelSubscribers !== null
+            ? 'medium'
+            : 'low';
+
     return {
-      ...row,
+      video: row.video,
+      views: row.views,
+      likes: row.likes,
+      comments: row.comments,
+      viewsPerDay: row.viewsPerDay,
+      engagementRatePct: row.engagementRatePct,
       relativeToMedian,
+      baselineKind,
+      channelSubscribers: row.channelSubscribers,
       momentumScore,
       band: momentumScore === null ? null : getScoreBand(momentumScore),
+      scoreReasons: scoreReasons.slice(0, 3),
+      confidence,
+      titleFormat: row.titleFormat,
+      durationSeconds: row.durationSeconds,
+      contentType: row.contentType,
     };
   });
 
@@ -272,13 +438,13 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     statement: 0,
   };
   const bandCounts: OpportunityBandCounts = { fire: 0, hot: 0, warm: 0, unscored: 0 };
-  const shortViews: number[] = [];
-  const longViews: number[] = [];
   let shortCount = 0;
   let longCount = 0;
+  let subscribersLoaded = false;
 
   for (const candidate of candidates) {
     titleFormats[candidate.titleFormat] += 1;
+    if (candidate.channelSubscribers !== null) subscribersLoaded = true;
     if (candidate.band === 'fire') bandCounts.fire += 1;
     else if (candidate.band === 'hot') bandCounts.hot += 1;
     else if (candidate.band === 'warm') bandCounts.warm += 1;
@@ -286,12 +452,15 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
 
     if (candidate.contentType === 'short') {
       shortCount += 1;
-      if (candidate.views !== null) shortViews.push(candidate.views);
     } else if (candidate.contentType === 'long') {
       longCount += 1;
-      if (candidate.views !== null) longViews.push(candidate.views);
     }
   }
+
+  const scoredVideos = candidates.filter((candidate) => candidate.momentumScore !== null).length;
+  const sampleConfidence = sampleConfidenceFor(scoredVideos);
+  const titleInputs = candidates.map((c) => ({ title: c.video.title }));
+  const patternOptions = options?.query ? { excludeQuery: options.query } : undefined;
 
   return {
     candidates,
@@ -303,13 +472,18 @@ export function analyzeOpportunityVideos(videos: Video[], now = Date.now()): Opp
     lengthSplit: {
       shortCount,
       longCount,
-      shortMedianViews: median(shortViews),
-      longMedianViews: median(longViews),
+      shortMedianViews,
+      longMedianViews,
     },
-    topPatterns: summarizePatterns(candidates.map((c) => ({ title: c.video.title }))),
+    topPatterns: summarizePatterns(titleInputs, patternOptions),
+    topPhrases: summarizePhrases(titleInputs, patternOptions),
     topChannels: buildTopChannels(candidates),
     similarPairs: buildSimilarPairs(candidates),
     analyzedVideos: uniqueVideos.length,
-    scoredVideos: candidates.filter((candidate) => candidate.momentumScore !== null).length,
+    scoredVideos,
+    sampleConfidence,
+    sampleNote: sampleNoteFor(scoredVideos, sampleConfidence),
+    subscribersLoaded,
+    shortDurationIsEstimate: true,
   };
 }

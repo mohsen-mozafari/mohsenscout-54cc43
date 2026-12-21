@@ -42,6 +42,8 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
+import { computeNewsContentGaps } from '@/lib/scout/content-gap';
+import { useNews } from '@/lib/scout/news-store';
 import {
   analyzeOpportunityVideos,
   type OpportunityCandidate,
@@ -61,6 +63,7 @@ import type { ScoreBand, TitleFormat } from '@/lib/scout/vendor/openoutlier-scor
 import {
   apiProblem,
   defaultOptions,
+  fetchChannelSubscribers,
   invalidKey,
   searchVideos,
   type Options,
@@ -198,7 +201,12 @@ const RadarCandidateRow = memo(function RadarCandidateRow({
           )}
           {item.relativeToMedian !== null && (
             <Text numberOfLines={1} style={styles.medianMultText}>
-              {item.relativeToMedian.toFixed(1)}× med
+              {item.relativeToMedian.toFixed(1)}×{' '}
+              {item.baselineKind === 'short'
+                ? 'short'
+                : item.baselineKind === 'long'
+                  ? 'long'
+                  : 'med'}
             </Text>
           )}
         </View>
@@ -216,6 +224,22 @@ const RadarCandidateRow = memo(function RadarCandidateRow({
         <Text numberOfLines={1} style={styles.detailText}>
           {formatTitleFormatLabel(item.titleFormat)}
         </Text>
+        {item.channelSubscribers !== null && (
+          <>
+            <Text style={styles.detailDot}>·</Text>
+            <Text numberOfLines={1} style={styles.detailText}>
+              {compactCount(item.channelSubscribers)} subs
+            </Text>
+          </>
+        )}
+        {item.scoreReasons.length > 0 && (
+          <>
+            <Text style={styles.detailDot}>·</Text>
+            <Text numberOfLines={1} style={[styles.detailText, { flexShrink: 1 }]}>
+              {item.scoreReasons.join(' · ')}
+            </Text>
+          </>
+        )}
       </View>
     </View>
   );
@@ -263,7 +287,12 @@ export default function OpportunityRadarScreen() {
         ])
       : null,
   );
+  const spaceStories = useNews((state) => state.space.items);
   const [videos, setVideos] = useState<Video[]>(() => lastRadarSearch?.items ?? []);
+  const [subscriberCounts, setSubscriberCounts] = useState<Record<string, number>>(
+    () => lastRadarSearch?.subscriberCounts ?? {},
+  );
+  const [scannedQuery, setScannedQuery] = useState(() => lastRadarSearch?.query ?? '');
   const [searched, setSearched] = useState(() => Boolean(lastRadarSearch));
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -315,6 +344,8 @@ export default function OpportunityRadarScreen() {
         ]),
       );
       setVideos(lastRadarSearch.items);
+      setSubscriberCounts(lastRadarSearch.subscriberCounts ?? {});
+      setScannedQuery(lastRadarSearch.query);
       setWarning(lastRadarSearch.warning ?? '');
       setSearched(true);
     });
@@ -366,7 +397,18 @@ export default function OpportunityRadarScreen() {
     setLoading(false);
   }, [connectionRevision]);
 
-  const analysis = useMemo(() => analyzeOpportunityVideos(videos), [videos]);
+  const analysis = useMemo(
+    () =>
+      analyzeOpportunityVideos(videos, undefined, {
+        query: scannedQuery,
+        subscriberCounts,
+      }),
+    [videos, scannedQuery, subscriberCounts],
+  );
+  const contentGaps = useMemo(
+    () => computeNewsContentGaps(spaceStories, videos),
+    [spaceStories, videos],
+  );
 
   const currentScanSig = useMemo(
     () =>
@@ -545,8 +587,35 @@ export default function OpportunityRadarScreen() {
           return;
         }
         const nextWarning = result.partiallyEnriched ? (result.enrichmentWarning ?? '') : '';
+        const channelIds = result.items
+          .map((item) => item.channelId)
+          .filter((id): id is string => Boolean(id));
+        const nextSubscriberCounts =
+          channelIds.length > 0
+            ? await fetchChannelSubscribers(
+                channelIds,
+                key,
+                controller.signal,
+                (units, buckets) => {
+                  const hasBucket = Object.values(buckets).some((value) => (value ?? 0) > 0);
+                  if (units > 0 || hasBucket) recordQuotaUsage(units, buckets);
+                },
+                (kind) => tryReserveQuota(kind),
+                (kind) => releaseQuotaReservation(kind, 1, quotaDay),
+              )
+            : {};
+        if (
+          !mountedRef.current ||
+          requestId !== sequenceRef.current ||
+          controller.signal.aborted ||
+          keyRevision !== useConnection.getState().revision
+        ) {
+          return;
+        }
         const savedAt = Date.now();
         setVideos(result.items);
+        setSubscriberCounts(nextSubscriberCounts);
+        setScannedQuery(cleanQuery);
         setSearched(true);
         setScannedSig(nextScanSig);
         setBandFilter('all');
@@ -564,6 +633,9 @@ export default function OpportunityRadarScreen() {
           regionCode,
           count: sampleCount,
           items: result.items.slice(0, 50),
+          ...(Object.keys(nextSubscriberCounts).length > 0
+            ? { subscriberCounts: nextSubscriberCounts }
+            : {}),
           warning: nextWarning || undefined,
           savedAt,
         });
@@ -1052,10 +1124,11 @@ export default function OpportunityRadarScreen() {
 
       {!!warning && <ErrorBanner tone="amber">{warning}</ErrorBanner>}
 
-      {/* Topic Intelligence Card (OpenOutlier + sample analytics) */}
+      {/* Topic Intelligence Card (OpenOutlier + sample analytics + news gaps) */}
       {hasResults && (
         <RadarInsightsPanel
           analysis={analysis}
+          contentGaps={contentGaps}
           activeFormat={formatFilter}
           onSelectFormat={setFormatFilter}
           onSelectPattern={handleSelectPattern}

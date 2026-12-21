@@ -156,10 +156,23 @@ export function extractYouTubeVideoId(input: string): string | undefined {
   return undefined;
 }
 const cache = new Map<string, { value: VideoPage; until: number }>();
+const channelSubscriberSchema = z.object({
+  id: z.string(),
+  statistics: z
+    .object({
+      subscriberCount: text,
+      hiddenSubscriberCount: z.boolean().optional(),
+    })
+    .optional(),
+});
+const channelSubsCache = new Map<string, { value: number | null; until: number }>();
+const CHANNEL_SUBS_TTL_MS = 30 * 60_000;
+const CHANNEL_SUBS_MAX_ENTRIES = 500;
 let cacheEpoch = 0;
 export const clearVideoCache = () => {
   cacheEpoch += 1;
   cache.clear();
+  channelSubsCache.clear();
 };
 function setCacheEntry(key: string, value: VideoPage, epoch: number) {
   if (epoch !== cacheEpoch) return;
@@ -169,9 +182,18 @@ function setCacheEntry(key: string, value: VideoPage, epoch: number) {
   }
   cache.set(key, { value, until: Date.now() + 8 * 60_000 });
 }
+function setChannelSubCache(channelId: string, value: number | null, epoch: number) {
+  if (epoch !== cacheEpoch) return;
+  channelSubsCache.delete(channelId);
+  channelSubsCache.set(channelId, { value, until: Date.now() + CHANNEL_SUBS_TTL_MS });
+  if (channelSubsCache.size > CHANNEL_SUBS_MAX_ENTRIES) {
+    const oldest = channelSubsCache.keys().next().value;
+    if (oldest) channelSubsCache.delete(oldest);
+  }
+}
 async function api<T>(
   schema: z.ZodType<T>,
-  endpoint: 'search' | 'videos',
+  endpoint: 'search' | 'videos' | 'channels',
   params: Record<string, string>,
   key: string,
   signal?: AbortSignal,
@@ -197,6 +219,90 @@ async function api<T>(
     { headers, signal },
     15000,
   );
+}
+
+/**
+ * Fetches public subscriber counts for up to 50 unique channel IDs in a single
+ * `channels.list` call (1 general API unit, 0 search calls) with a 30-min in-memory cache.
+ * Hidden or unavailable subscriber counts are omitted from the returned map.
+ */
+export async function fetchChannelSubscribers(
+  channelIds: string[],
+  key: string,
+  signal?: AbortSignal,
+  onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void,
+  beforeApiRequest?: (kind: 'details') => boolean,
+  onQuotaRelease?: (kind: 'details') => void,
+): Promise<Record<string, number>> {
+  const result: Record<string, number> = {};
+  const uniqueIds = [
+    ...new Set(channelIds.map((id) => id.trim()).filter((id) => /^UC[\w-]{20,}$/i.test(id))),
+  ].slice(0, 50);
+  if (uniqueIds.length === 0 || signal?.aborted) return result;
+
+  const now = Date.now();
+  const missing: string[] = [];
+  for (const id of uniqueIds) {
+    const cached = channelSubsCache.get(id);
+    if (cached && cached.until > now) {
+      if (cached.value !== null) result[id] = cached.value;
+    } else {
+      missing.push(id);
+    }
+  }
+  if (missing.length === 0) return result;
+  if (beforeApiRequest?.('details') === false) return result;
+
+  const startEpoch = cacheEpoch;
+  let charged = false;
+  const chargeOnce = (units: number, buckets: QuotaBucketDelta) => {
+    if (charged) return;
+    charged = true;
+    onQuotaCharge?.(units, buckets);
+  };
+  try {
+    const response = await api(
+      channelSubscriberSchema,
+      'channels',
+      {
+        part: 'statistics',
+        id: missing.join(','),
+        fields: 'items(id,statistics(subscriberCount,hiddenSubscriberCount))',
+      },
+      key,
+      signal,
+    );
+    chargeOnce(1, { detailRequests: 1 });
+    const returned = new Set<string>();
+    for (const item of response.items ?? []) {
+      returned.add(item.id);
+      const rawCount = item.statistics?.subscriberCount;
+      const hidden = item.statistics?.hiddenSubscriberCount === true;
+      if (!hidden && rawCount && /^\d+$/.test(rawCount)) {
+        const parsed = Number(rawCount);
+        if (Number.isSafeInteger(parsed) && parsed >= 0) {
+          setChannelSubCache(item.id, parsed, startEpoch);
+          result[item.id] = parsed;
+          continue;
+        }
+      }
+      setChannelSubCache(item.id, null, startEpoch);
+    }
+    for (const id of missing) {
+      if (!returned.has(id)) setChannelSubCache(id, null, startEpoch);
+    }
+  } catch (err) {
+    if (!signal?.aborted) {
+      if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
+        chargeOnce(1, { detailRequests: 1 });
+      } else if (!(err instanceof Error && err.name === 'AbortError')) {
+        chargeOnce(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
+      }
+    }
+  } finally {
+    onQuotaRelease?.('details');
+  }
+  return result;
 }
 export async function testKey(
   key: string,

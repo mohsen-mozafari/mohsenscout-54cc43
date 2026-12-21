@@ -56,18 +56,34 @@ export function computeChannelSummary(rows: VideoRow[]): ChannelSummary {
     avgUploadGapDays = sum / (times.length - 1) / 86_400_000;
   }
 
-  const dayViews = Array.from({ length: 7 }, () => 0);
-  const hourViews = Array.from({ length: 24 }, () => 0);
+  const dayBuckets: number[][] = Array.from({ length: 7 }, () => []);
+  const hourBuckets: number[][] = Array.from({ length: 24 }, () => []);
   for (const row of measuredRows) {
     const date = new Date(row.publishedAt);
     if (!Number.isFinite(date.getTime())) continue;
-    dayViews[date.getUTCDay()] += row.viewCount;
-    hourViews[date.getUTCHours()] += row.viewCount;
+    dayBuckets[date.getUTCDay()]?.push(row.viewCount);
+    hourBuckets[date.getUTCHours()]?.push(row.viewCount);
   }
-  const maxDayViews = Math.max(...dayViews);
-  const maxHourViews = Math.max(...hourViews);
-  const bestDayIdx = maxDayViews > 0 ? dayViews.indexOf(maxDayViews) : -1;
-  const bestHourIdx = maxHourViews > 0 ? hourViews.indexOf(maxHourViews) : -1;
+  const pickBestBucket = (buckets: number[][]): number => {
+    const hasReliable = buckets.some((vals) => vals.length >= 2 && median(vals) > 0);
+    let bestIdx = -1;
+    let bestMed = 0;
+    let bestCount = 0;
+    for (let i = 0; i < buckets.length; i += 1) {
+      const vals = buckets[i];
+      if (!vals || vals.length === 0) continue;
+      if (hasReliable && vals.length < 2) continue;
+      const med = median(vals);
+      if (med > bestMed || (med === bestMed && med > 0 && vals.length > bestCount)) {
+        bestMed = med;
+        bestCount = vals.length;
+        bestIdx = i;
+      }
+    }
+    return bestIdx;
+  };
+  const bestDayIdx = pickBestBucket(dayBuckets);
+  const bestHourIdx = pickBestBucket(hourBuckets);
 
   return {
     videoCount: rows.length,

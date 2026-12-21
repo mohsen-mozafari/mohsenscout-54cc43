@@ -175,6 +175,7 @@ const lastRadarSessionSchema = z.object({
   regionCode: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
   count: z.number().optional(),
   items: z.array(videoSchema),
+  subscriberCounts: z.record(z.string(), z.number().int().nonnegative()).optional(),
   warning: z.string().optional(),
   savedAt: z.number(),
 });

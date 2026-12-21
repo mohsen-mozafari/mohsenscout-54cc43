@@ -14,6 +14,7 @@ import {
 } from './vendor/tubescope/lib/report-metrics';
 import {
   bestTimeHeatmap,
+  bestTimeMedianHeatmap,
   topTags,
   velocityLeaders,
   winningTitleWords,
@@ -24,6 +25,7 @@ import {
   getScoreBand,
   similarityScore,
   summarizePatterns,
+  summarizePhrases,
   titleFormat,
   type ScoreBand,
   type TitleFormat,
@@ -33,7 +35,9 @@ export interface BestTimeSlot {
   day: string;
   hourUtc: number;
   averageViews: number;
+  medianViews: number;
   uploadCount: number;
+  lowSample: boolean;
 }
 
 export interface RelatedTitlePair {
@@ -64,8 +68,10 @@ export interface ChannelAnalysis {
   topTags: ReturnType<typeof topTags>;
   winningTitleWords: ReturnType<typeof winningTitleWords>;
   titlePatterns: string[];
+  titlePhrases: string[];
   velocityLeaders: VideoRow[];
   relatedTitlePairs: RelatedTitlePair[];
+  sampleConfidence: 'high' | 'medium' | 'low';
 }
 
 export interface ChannelQuotaDelta {
@@ -278,9 +284,12 @@ export function buildChannelAnalysis(
   );
 
   const heatmap = bestTimeHeatmap(dataset.videos);
+  const medianHeatmap = bestTimeMedianHeatmap(dataset.videos);
   const slotCounts = Array.from({ length: 7 }, () => Array.from({ length: 24 }, () => 0));
+  let measuredUploads = 0;
   for (const row of dataset.videos) {
     if (row.viewsAvailable === false) continue;
+    measuredUploads += 1;
     const date = new Date(row.publishedAt);
     const day = date.getUTCDay();
     const hour = date.getUTCHours();
@@ -293,16 +302,24 @@ export function buildChannelAnalysis(
   for (let day = 0; day < heatmap.length; day++) {
     for (let hour = 0; hour < (heatmap[day]?.length ?? 0); hour++) {
       const averageViews = heatmap[day]?.[hour] ?? 0;
-      if (averageViews > 0)
+      const medianViews = medianHeatmap[day]?.[hour] ?? 0;
+      const uploadCount = slotCounts[day]?.[hour] ?? 0;
+      if (averageViews > 0 || medianViews > 0)
         bestTimes.push({
           day: DAY_NAMES[day] ?? String(day),
           hourUtc: hour,
           averageViews,
-          uploadCount: slotCounts[day]?.[hour] ?? 0,
+          medianViews,
+          uploadCount,
+          lowSample: uploadCount < 2,
         });
     }
   }
-  bestTimes.sort((a, b) => b.averageViews - a.averageViews);
+  bestTimes.sort((a, b) => {
+    if (a.lowSample !== b.lowSample) return a.lowSample ? 1 : -1;
+    if (b.medianViews !== a.medianViews) return b.medianViews - a.medianViews;
+    return b.averageViews - a.averageViews;
+  });
 
   const similarityPool = candidates
     .filter((candidate) => candidate.momentumScore !== null)
@@ -335,6 +352,10 @@ export function buildChannelAnalysis(
   }
   relatedTitlePairs.sort((a, b) => b.similarity - a.similarity);
 
+  const titleInputs = dataset.videos.map((video) => ({ title: video.title }));
+  const sampleConfidence: 'high' | 'medium' | 'low' =
+    measuredUploads >= 30 ? 'high' : measuredUploads >= 10 ? 'medium' : 'low';
+
   return {
     channelId,
     dataset,
@@ -355,9 +376,11 @@ export function buildChannelAnalysis(
             15,
           )
         : [],
-    titlePatterns: summarizePatterns(dataset.videos.map((video) => ({ title: video.title }))),
+    titlePatterns: summarizePatterns(titleInputs),
+    titlePhrases: summarizePhrases(titleInputs),
     velocityLeaders: velocityLeaders(dataset.videos, 10),
     relatedTitlePairs: relatedTitlePairs.slice(0, 8),
+    sampleConfidence,
   };
 }
 

@@ -22,7 +22,11 @@ export type TitleFormat = 'number-led' | 'question' | 'how-to' | 'personal-story
 
 export function titleFormat(title: string): TitleFormat {
   const trimmed = title.trimStart();
-  if (/^[\d۰-۹٠-٩]+/.test(trimmed)) {
+  if (
+    /^[\d۰-۹٠-٩]+/.test(trimmed) ||
+    /\b(?:top|best)\s+\d+\b/i.test(trimmed) ||
+    /(?:^|\s)[\d۰-۹٠-٩]+\s+(?:راز|نکته|کشف|واقعیت|چیز|دلیل|روش|راه)(?:\s|$)/u.test(trimmed)
+  ) {
     return 'number-led';
   }
   if (trimmed.includes('?') || trimmed.includes('؟')) {
@@ -31,7 +35,11 @@ export function titleFormat(title: string): TitleFormat {
   if (/(?:\bhow(?:\s+to)?\b|(?:^|\s)(?:چگونه|چطور|آموزش|راهنمای)(?:\s|$))/iu.test(trimmed)) {
     return 'how-to';
   }
-  if (/\bI(?:\s|['’]m\b)/i.test(trimmed)) {
+  if (
+    /\bI(?:\s|['’](?:m|ve|d|ll)\b)/i.test(trimmed) ||
+    /\b(?:my\s+\w+|we\s+tried)\b/i.test(trimmed) ||
+    /(?:^|\s)(?:من|تجربه\s+من|سفر\s+من|داستان\s+من)(?:\s|$)/u.test(trimmed)
+  ) {
     return 'personal-story';
   }
   return 'statement';
