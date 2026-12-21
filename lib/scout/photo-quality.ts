@@ -27,16 +27,21 @@ export function nativeImageHeadersFor(uri: string, articleUrl?: string): Record<
 const PROXY_HOST = 'wsrv.nl';
 
 function isPrivateOrReservedHost(host: string): boolean {
-  const clean = host.toLowerCase().replace(/^\[|\]$/g, '');
+  const clean = host
+    .toLowerCase()
+    .replace(/^\[|\]$/g, '')
+    .replace(/\.+$/, '');
   if (
     !clean ||
     clean === 'localhost' ||
+    clean.endsWith('.localhost') ||
     clean.endsWith('.local') ||
     clean.endsWith('.internal') ||
     clean === '::1' ||
     clean === '::' ||
-    clean.startsWith('fe80:') ||
+    /^fe[89a-f][0-9a-f]:/.test(clean) ||
     /^f[cd][0-9a-f]{0,2}:/.test(clean) ||
+    /^ff[0-9a-f]{2}:/.test(clean) ||
     clean.startsWith('::ffff:')
   ) {
     return true;

@@ -1501,3 +1501,84 @@ void test('final audit pass — Radar similarPairs uses duplicate-safe keys and 
   assert.equal(dupAnalysis.similarPairs[0].leftTitle, dupAnalysis.similarPairs[1].leftTitle);
   assert.equal(dupAnalysis.similarPairs[0].rightTitle, dupAnalysis.similarPairs[1].rightTitle);
 });
+
+void test('final audit pass — flushResolvedPhotosNow persists concurrent dirty updates and imageProxyFallback blocks reserved hosts', async () => {
+  const mem = withInMemoryAsyncStorage();
+  const baseSetItem = AsyncStorage.setItem;
+  const writes: string[] = [];
+  const gate = {
+    started: () => undefined as void,
+    release: () => undefined as void,
+  };
+  const firstWriteStarted = new Promise<void>((resolve) => {
+    gate.started = resolve;
+  });
+
+  clearResolvedPhotos();
+  try {
+    await new Promise<void>((resolve) => {
+      if (areResolvedPhotosReady()) {
+        resolve();
+        return;
+      }
+      const unsub = subscribeResolvedPhotos(() => {
+        unsub();
+        resolve();
+      });
+      ensureResolvedPhotosHydrated();
+    });
+
+    AsyncStorage.setItem = async (key: string, val: string) => {
+      if (key === 'scout:db:meta:resolved_photos_v1') {
+        writes.push(val);
+        if (writes.length === 1) {
+          gate.started();
+          await new Promise<void>((resolve) => {
+            gate.release = resolve;
+          });
+        }
+      }
+      await baseSetItem(key, val);
+    };
+
+    rememberResolvedPhoto('story:race-1', {
+      uri: 'https://cdn.example.test/one.jpg',
+      width: 1200,
+      height: 675,
+    });
+    schedulePersistResolvedPhotos();
+    const flush1 = flushResolvedPhotosNow();
+
+    await firstWriteStarted;
+    assert.equal(writes.length, 1);
+    assert.ok(writes[0]?.includes('story:race-1'));
+    assert.ok(!writes[0]?.includes('story:race-2'));
+
+    rememberResolvedPhoto('story:race-2', {
+      uri: 'https://cdn.example.test/two.jpg',
+      width: 1200,
+      height: 675,
+    });
+    schedulePersistResolvedPhotos();
+    const flush2 = flushResolvedPhotosNow();
+
+    gate.release();
+    await Promise.all([flush1, flush2]);
+
+    assert.equal(writes.length, 2);
+    const persisted = mem.store.get('scout:db:meta:resolved_photos_v1') ?? '';
+    assert.ok(persisted.includes('story:race-1'));
+    assert.ok(persisted.includes('story:race-2'));
+  } finally {
+    AsyncStorage.setItem = baseSetItem;
+    clearResolvedPhotos();
+    mem.restore();
+  }
+
+  // imageProxyFallback must reject IPv6 link-local siblings, multicast, .localhost subdomains, and trailing dots.
+  assert.equal(imageProxyFallback('http://[fe81::1]/a.jpg'), null);
+  assert.equal(imageProxyFallback('http://[ff02::1]/a.jpg'), null);
+  assert.equal(imageProxyFallback('http://sub.localhost/a.jpg'), null);
+  assert.equal(imageProxyFallback('http://localhost./a.jpg'), null);
+  assert.ok(imageProxyFallback('https://images.nasa.gov/photo.jpg'));
+});

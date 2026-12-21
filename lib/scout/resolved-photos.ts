@@ -62,24 +62,26 @@ export async function flushResolvedPhotosNow(): Promise<void> {
     clearTimeout(persistTimer);
     persistTimer = null;
   }
-  if (!hydratedOk || !dirty) {
-    if (persistInFlight) await persistInFlight.catch(() => undefined);
-    return;
-  }
-  dirty = false;
-  const payload = exportResolvedPhotos(600);
-  const run = storagePool
-    .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
-      priority: 'high',
-      dedupeKey: 'storage:resolved-photos',
-    })
-    .catch((err) => {
-      dirty = true;
-      throw err;
+  while (persistInFlight || dirty) {
+    if (persistInFlight) {
+      await persistInFlight.catch(() => undefined);
+      continue;
+    }
+    if (!hydratedOk || !dirty) return;
+    dirty = false;
+    const payload = exportResolvedPhotos(600);
+    const run = storagePool
+      .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
+        priority: 'high',
+      })
+      .catch((err) => {
+        dirty = true;
+        throw err;
+      });
+    const tracked = run.finally(() => {
+      if (persistInFlight === tracked) persistInFlight = null;
     });
-  const tracked = run.finally(() => {
-    if (persistInFlight === tracked) persistInFlight = null;
-  });
-  persistInFlight = tracked;
-  await tracked;
+    persistInFlight = tracked;
+    await tracked;
+  }
 }
