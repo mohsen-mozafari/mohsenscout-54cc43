@@ -1,3 +1,4 @@
+import type { LiveResearchSummary } from './live-research-types';
 import type { OfflineProjectIntel } from './offline-prompt-intel';
 import type { Story } from './feed';
 import {
@@ -8,6 +9,7 @@ import {
   type TimestampNote,
 } from './research-utils';
 import type { Video } from './youtube';
+import type { VideoTranscriptBundle } from './youtube-transcripts';
 
 export type ProjectPromptMode = 'long' | 'short' | 'titles' | 'audit';
 export type ProjectPromptTone =
@@ -22,6 +24,32 @@ export type ProjectPromptTone =
 export type LongPromptLength = '8-10m' | '12-15m' | '18-25m';
 export type ShortPromptLength = '30-45s' | '45-60s';
 export type PromptTargetLength = LongPromptLength | ShortPromptLength;
+export type PromptAudienceDepth = 'broad' | 'deep' | 'story';
+
+export const AUDIENCE_DEPTH_OPTIONS: ReadonlyArray<{
+  id: PromptAudienceDepth;
+  label: string;
+  enDirective: string;
+}> = [
+  {
+    id: 'broad',
+    label: 'وایرال عمومی',
+    enDirective:
+      'Broad Curiosity Mass-Appeal (accessible to any curious viewer without sacrificing accuracy; clear human-scale analogies, zero unnecessary math jargon, high shareability).',
+  },
+  {
+    id: 'deep',
+    label: 'علمی عمیق',
+    enDirective:
+      'Rigorous Science Enthusiast (keep equations intuitive in speech, but cite exact observational methods, error bars, competing astrophysical models, and primary mission instruments).',
+  },
+  {
+    id: 'story',
+    label: 'معمایی و داستانی',
+    enDirective:
+      'Mystery-First Narrative Arc (organize around detective-style unanswered puzzles, historical discovery pivots, scientist dilemmas, and escalating reveals).',
+  },
+];
 
 export const PROMPT_MODES: ReadonlyArray<{
   id: ProjectPromptMode;
@@ -169,6 +197,8 @@ export interface ProjectDataAudit {
   videosWithDateCount: number;
   videosWithDescriptionCount: number;
   videosWithCaptionsFlagCount: number;
+  videosWithTranscriptsCount: number;
+  videosWithChaptersCount: number;
   needsCheckCount: number;
   verifiedUrlCount: number;
   uniqueStorySourceCount: number;
@@ -185,12 +215,15 @@ export interface BuildProjectPromptInput {
   timestampNotes: Record<string, TimestampNote[]>;
   glossary?: GlossaryEntry[];
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
+  videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
+  liveResearchSummary?: LiveResearchSummary | null;
   offlineIntel?: OfflineProjectIntel | null;
   includeOfflineNewsIntel?: boolean;
   includeRadarIntel?: boolean;
   includeChannelIntel?: boolean;
   mode: ProjectPromptMode;
   tone: ProjectPromptTone;
+  audienceDepth?: PromptAudienceDepth;
   targetLength?: PromptTargetLength;
   requireWebVerification?: boolean;
   customFocus?: string;
@@ -209,13 +242,16 @@ export interface BuiltProjectPrompt {
   timestampCount: number;
   glossaryCount: number;
   cachedArticleCount: number;
+  transcriptVideoCount: number;
   offlineIntelSummary: {
     matchedSpaceCount: number;
+    liveMatchCount: number;
     gapCount: number;
     youtubeUpdateCount: number;
     radarVideoCount: number;
     pythonRowCount: number;
     channelVideoCount: number;
+    searchVideoCount: number;
   };
   isEmpty: boolean;
   isLarge: boolean;
@@ -315,6 +351,7 @@ function buildDataAudit(params: {
   annotations: Record<string, ItemAnnotation>;
   timestampNotes: Record<string, TimestampNote[]>;
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
+  videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
   offlineIntel?: OfflineProjectIntel | null;
   includeOfflineNewsIntel?: boolean;
   includeRadarIntel?: boolean;
@@ -329,6 +366,7 @@ function buildDataAudit(params: {
     annotations,
     timestampNotes,
     cachedArticles,
+    videoTranscripts,
     offlineIntel,
     includeOfflineNewsIntel = true,
     includeRadarIntel = true,
@@ -356,12 +394,18 @@ function buildDataAudit(params: {
   let videosWithDescriptionCount = 0;
   let videosWithCaptionsFlagCount = 0;
   let videosWithTimestampsCount = 0;
+  let videosWithTranscriptsCount = 0;
+  let videosWithChaptersCount = 0;
 
   for (const video of videos) {
     if (video.date && Number.isFinite(Date.parse(video.date))) videosWithDateCount += 1;
     if (video.description.trim().length >= 40) videosWithDescriptionCount += 1;
     if (video.hasCaptions) videosWithCaptionsFlagCount += 1;
-    if ((timestampNotes[video.id]?.length ?? 0) > 0) videosWithTimestampsCount += 1;
+    const hasManualTimestamps = (timestampNotes[video.id]?.length ?? 0) > 0;
+    if (hasManualTimestamps) videosWithTimestampsCount += 1;
+    const t = videoTranscripts?.[video.id];
+    if (t?.excerpt?.trim()) videosWithTranscriptsCount += 1;
+    if (hasManualTimestamps || (t?.chapters?.length ?? 0) > 0) videosWithChaptersCount += 1;
     if (annotations[`video:${video.id}`]?.tag === 'Needs Check') needsCheckCount += 1;
   }
 
@@ -394,6 +438,15 @@ function buildDataAudit(params: {
     });
   }
 
+  if (
+    officialStoryCount === 0 &&
+    includeOfflineNewsIntel &&
+    offlineIntel &&
+    offlineIntel.matchedSpaceStories.some((m) => m.story.official)
+  ) {
+    score += 12;
+  }
+
   if (stories.length > 0 && articlesWithFullTextCount === stories.length) {
     score += 15;
   } else if (articlesWithFullTextCount > 0) {
@@ -418,14 +471,33 @@ function buildDataAudit(params: {
 
   if (videos.length > 0) {
     score += 10;
-    // Transcripts are never stored locally inside YouTube Data API metadata.
-    gaps.push({
-      id: 'no-video-transcripts',
-      severity: 'critical',
-      resolved: false,
-      labelFa: `متن کامل یا زیرنویس ${videos.length} ویدئوی مرجع در بسته موجود نیست.`,
-      promptNoteEn: `Full transcripts/subtitles of the ${videos.length} reference YouTube video(s) are NOT attached (only metadata${videosWithDescriptionCount > 0 ? ', descriptions' : ''}${videosWithTimestampsCount > 0 ? ', and manual timestamp notes' : ''}). Do NOT pretend to quote what was said inside those videos.`,
-    });
+    if (videosWithTranscriptsCount === videos.length) {
+      score += 10;
+      gaps.push({
+        id: 'no-video-transcripts',
+        severity: 'info',
+        resolved: true,
+        labelFa: `زیرنویس گفتاری همه ${videos.length} ویدئوی مرجع استخراج و در پرامپت درج شد.`,
+        promptNoteEn: `Spoken transcripts/subtitles are extracted and attached for all ${videos.length} reference video(s).`,
+      });
+    } else if (videosWithTranscriptsCount > 0) {
+      score += Math.round((videosWithTranscriptsCount / videos.length) * 10);
+      gaps.push({
+        id: 'no-video-transcripts',
+        severity: 'warning',
+        resolved: false,
+        labelFa: `زیرنویس گفتاری ${videosWithTranscriptsCount} از ${videos.length} ویدئوی مرجع استخراج شد.`,
+        promptNoteEn: `Spoken transcripts/subtitles are attached for ${videosWithTranscriptsCount}/${videos.length} reference video(s); do NOT pretend to quote missing video transcripts.`,
+      });
+    } else {
+      gaps.push({
+        id: 'no-video-transcripts',
+        severity: 'critical',
+        resolved: false,
+        labelFa: `متن کامل یا زیرنویس ${videos.length} ویدئوی مرجع در بسته موجود نیست.`,
+        promptNoteEn: `Full transcripts/subtitles of the ${videos.length} reference YouTube video(s) are NOT attached (only metadata${videosWithDescriptionCount > 0 ? ', descriptions' : ''}${videosWithTimestampsCount > 0 ? ', and manual timestamp notes' : ''}). Do NOT pretend to quote what was said inside those videos.`,
+      });
+    }
 
     if (videosWithDateCount < videos.length) {
       gaps.push({
@@ -453,6 +525,15 @@ function buildDataAudit(params: {
 
     if (timestampCount > 0) {
       score += 10;
+    } else if (videosWithChaptersCount > 0) {
+      score += 8;
+      gaps.push({
+        id: 'no-timestamps',
+        severity: 'info',
+        resolved: true,
+        labelFa: `فصل‌ها و تایم‌استمپ‌های ${videosWithChaptersCount} ویدئو خودکار استخراج شد.`,
+        promptNoteEn: `Video chapter timestamps were extracted automatically from description for ${videosWithChaptersCount} reference video(s).`,
+      });
     } else {
       gaps.push({
         id: 'no-timestamps',
@@ -550,6 +631,12 @@ function buildDataAudit(params: {
       uniqueVideoChannels.add(offlineIntel.channelIntel.channelTitle);
     }
   }
+  if (offlineIntel && includeRadarIntel && offlineIntel.searchIntel) {
+    for (const sv of offlineIntel.searchIntel.topVideos) {
+      if (sv.url) verifiedUrls.add(sv.url);
+      if (sv.channel) uniqueVideoChannels.add(sv.channel);
+    }
+  }
 
   return {
     readinessScore,
@@ -560,6 +647,8 @@ function buildDataAudit(params: {
     videosWithDateCount,
     videosWithDescriptionCount,
     videosWithCaptionsFlagCount,
+    videosWithTranscriptsCount,
+    videosWithChaptersCount,
     needsCheckCount,
     verifiedUrlCount: verifiedUrls.size,
     uniqueStorySourceCount: uniqueStorySources.size,
@@ -576,6 +665,8 @@ function formatEnrichedDataPacket(params: {
   annotations: Record<string, ItemAnnotation>;
   timestampNotes: Record<string, TimestampNote[]>;
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
+  videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
+  liveResearchSummary?: LiveResearchSummary | null;
   matchedGlossary: GlossaryEntry[];
   offlineIntel?: OfflineProjectIntel | null;
   includeOfflineNewsIntel: boolean;
@@ -591,6 +682,8 @@ function formatEnrichedDataPacket(params: {
     annotations,
     timestampNotes,
     cachedArticles,
+    videoTranscripts,
+    liveResearchSummary,
     matchedGlossary,
     offlineIntel,
     includeOfflineNewsIntel,
@@ -653,6 +746,11 @@ function formatEnrichedDataPacket(params: {
       pushAllowUrl(o.url, `Channel Analyzer: ${offlineIntel.channelIntel.channelTitle}`);
     }
   }
+  if (offlineIntel && includeRadarIntel && offlineIntel.searchIntel) {
+    for (const sv of offlineIntel.searchIntel.topVideos) {
+      pushAllowUrl(sv.url, `YouTube Search: ${sv.channel}`);
+    }
+  }
 
   const lines: string[] = [
     `### Project: ${project.name}`,
@@ -662,6 +760,126 @@ function formatEnrichedDataPacket(params: {
   ];
   if (project.description?.trim()) {
     lines.push(`- **Creator Project Brief:** ${project.description.trim()}`);
+  }
+  if (liveResearchSummary) {
+    lines.push(
+      `- **Live In-App Research Sweep:** Topic query "${liveResearchSummary.topicQuery}" · ${liveResearchSummary.liveNewsCount} live science feed hit(s) · ${liveResearchSummary.fullArticlesCount} full article(s) downloaded · ${liveResearchSummary.transcriptCount} video transcript(s) · ${liveResearchSummary.chapterVideoCount} chapter map(s) · ${liveResearchSummary.commentVideoCount} audience comment thread(s).`,
+    );
+  }
+  const hasEnabledNewsForBrain =
+    stories.length > 0 ||
+    (includeOfflineNewsIntel &&
+      Boolean(
+        offlineIntel &&
+        (offlineIntel.matchedSpaceStories.length > 0 ||
+          offlineIntel.contentGaps.length > 0 ||
+          offlineIntel.youtubePolicyUpdates.length > 0),
+      ));
+  const hasEnabledRadarOrSearchForBrain =
+    includeRadarIntel &&
+    Boolean(
+      offlineIntel &&
+      (offlineIntel.radarIntel || offlineIntel.pythonScoutIntel || offlineIntel.searchIntel),
+    );
+  const hasEnabledChannelForBrain =
+    includeChannelIntel && Boolean(offlineIntel && offlineIntel.channelIntel);
+  const hasEnabledDirectVideoForBrain = videos.length > 0;
+
+  if (
+    offlineIntel?.brainSynthesis &&
+    (hasEnabledNewsForBrain ||
+      hasEnabledRadarOrSearchForBrain ||
+      hasEnabledChannelForBrain ||
+      hasEnabledDirectVideoForBrain)
+  ) {
+    const syn = offlineIntel.brainSynthesis;
+    const filteredEngines = syn.activeEngines.filter((engine) => {
+      if (
+        engine === 'Space & Science News' ||
+        engine === 'YouTube Creator Desk' ||
+        engine === 'Content Gap Detector'
+      ) {
+        return includeOfflineNewsIntel || stories.length > 0;
+      }
+      if (
+        engine === 'Opportunity Radar' ||
+        engine === 'Python Scout' ||
+        engine === 'YouTube Search'
+      ) {
+        return includeRadarIntel;
+      }
+      if (engine === 'Channel Analyzer') {
+        return includeChannelIntel;
+      }
+      return true;
+    });
+    const filteredSignals = syn.convergenceSignals.filter((sig) => {
+      if (sig.startsWith('[OFFICIAL NEWS') && !includeOfflineNewsIntel && stories.length === 0) {
+        return false;
+      }
+      if (
+        (sig.startsWith('[DOUBLE BREAKOUT') || sig.startsWith('[TOPIC DEMAND')) &&
+        !includeRadarIntel
+      ) {
+        return false;
+      }
+      if (sig.startsWith('[TITLE DNA MATCH]') && (!includeChannelIntel || !includeRadarIntel)) {
+        return false;
+      }
+      return true;
+    });
+    const showFormatVerdict = hasEnabledRadarOrSearchForBrain || hasEnabledChannelForBrain;
+    const showHookWords =
+      syn.provenHookWords.length > 0 &&
+      (hasEnabledRadarOrSearchForBrain || hasEnabledChannelForBrain);
+
+    lines.push('', '### App Brain Cross-Engine Synthesis (Read First — Multi-Engine Verdict)');
+    if (filteredEngines.length > 0) {
+      lines.push(`- **Connected App Engines Feeding This Brief:** ${filteredEngines.join(' + ')}`);
+    }
+    if (showFormatVerdict) {
+      lines.push(
+        `- **Format Strategy Verdict (${syn.formatVerdict.toUpperCase()}):** ${syn.formatRationale}`,
+      );
+    }
+    if (showHookWords) {
+      lines.push(
+        `- **Proven Breakout Hook Words (Radar + Channel DNA):** ${syn.provenHookWords.join(', ')}`,
+      );
+    }
+    if (filteredSignals.length > 0) {
+      lines.push('- **Cross-Engine Convergence Signals:**');
+      for (const sig of filteredSignals) lines.push(`  - ${sig}`);
+    }
+    if (
+      syn.competitorHooks.length > 0 &&
+      (hasEnabledDirectVideoForBrain || hasEnabledRadarOrSearchForBrain)
+    ) {
+      lines.push('- **Competitor 0–20s Spoken Hooks to Outperform (NEVER Copy):**');
+      for (const ch of syn.competitorHooks) {
+        lines.push(
+          `  - "${ch.videoTitle}" (${ch.channel}${ch.chapterCount > 0 ? ` · ${ch.chapterCount} chapters` : ''}): "${ch.openingHook}"`,
+        );
+      }
+    }
+    if (
+      syn.audienceQuestions.length > 0 &&
+      (hasEnabledDirectVideoForBrain || hasEnabledRadarOrSearchForBrain)
+    ) {
+      lines.push('- **Real Viewer Questions & Objections from Comments (Address Directly):**');
+      for (const q of syn.audienceQuestions) lines.push(`  - "${q}"`);
+    }
+    if (syn.creatorTagSignals.length > 0) {
+      lines.push('- **Creator Editorial Tags & Priority Notes:**');
+      for (const ts of syn.creatorTagSignals) {
+        lines.push(
+          `  - **[${ts.tag.toUpperCase()}]** ${ts.title}${ts.note ? ` — "${ts.note}"` : ''}`,
+        );
+      }
+    }
+    if (syn.recommendedUploadWindow && hasEnabledChannelForBrain) {
+      lines.push(`- **Channel Analyzer Best Upload Window:** ${syn.recommendedUploadWindow}`);
+    }
   }
   if (allowlistedUrls.length > 0) {
     lines.push('', '### Verified URL Allowlist (ONLY Links Provided in This Packet)');
@@ -748,14 +966,20 @@ function formatEnrichedDataPacket(params: {
     for (const video of videos) {
       const ann = annotations[`video:${video.id}`];
       const notes = timestampNotes[video.id] ?? [];
+      const transcript = videoTranscripts?.[video.id];
       const cleanQuotes = (ann?.quotes ?? []).map((q) => q.trim()).filter(Boolean);
       const metrics = computeVideoMetrics(video, capturedAtMs);
       const videoUrl = `https://www.youtube.com/watch?v=${video.id}`;
+      const captionLabel = transcript?.excerpt
+        ? `Extracted (${transcript.language ?? 'en'}${transcript.isAutoGenerated ? ', auto-captions' : ', manual'}, ~${transcript.wordCount} words)`
+        : video.hasCaptions
+          ? 'Yes (transcript text NOT attached)'
+          : 'Unknown/No';
       const metaParts = [
         `**Channel:** ${video.channel}`,
         `**Published:** ${metrics.isoDate || 'Unknown'}`,
         ...(video.duration ? [`**Duration:** ${video.duration}`] : []),
-        `**CC Metadata:** ${video.hasCaptions ? 'Yes (transcript text NOT attached)' : 'Unknown/No'}`,
+        `**CC Metadata:** ${captionLabel}`,
         ...(video.liveStatus ? [`**Status:** ${video.liveStatus}`] : []),
         ...(ann?.tag ? [`**Creator Tag:** ${ann.tag}`] : []),
       ];
@@ -785,6 +1009,28 @@ function formatEnrichedDataPacket(params: {
       } else {
         lines.push('- **YouTube Description:** Not available in packet.');
       }
+      if (transcript?.openingHook) {
+        lines.push(
+          `- **Extracted Opening Hook (0–20s Spoken Transcript):** "${transcript.openingHook}"`,
+        );
+      }
+      if (transcript?.excerpt) {
+        lines.push(
+          `- **Extracted Spoken Transcript Excerpt (~${transcript.wordCount} words total):**\n${transcript.excerpt}`,
+        );
+      }
+      if (transcript && transcript.chapters.length > 0) {
+        lines.push(`- **Extracted Video Chapters (${transcript.chapters.length}):**`);
+        for (const ch of transcript.chapters.slice(0, 14)) {
+          lines.push(`  - \`${ch.timestamp}\` ${ch.title}`);
+        }
+      }
+      if (transcript && transcript.topComments.length > 0) {
+        lines.push('- **Top Viewer Comments (Audience Questions & Objections):**');
+        for (const cm of transcript.topComments) {
+          lines.push(`  - "${cm}"`);
+        }
+      }
       if (ann?.note?.trim()) {
         lines.push(`- **Creator Note:** ${ann.note.trim()}`);
       }
@@ -803,9 +1049,12 @@ function formatEnrichedDataPacket(params: {
 
   if (offlineIntel && includeOfflineNewsIntel) {
     if (offlineIntel.matchedSpaceStories.length > 0) {
+      const hasLiveSpace = offlineIntel.matchedSpaceStories.some((m) => m.matchedFromLive);
       lines.push(
         '',
-        '### Auto-Matched Offline Space News (Zero-Quota App Cache — Supplementary Research)',
+        hasLiveSpace
+          ? '### Auto-Matched Space & Official Science News (Live Search + App Cache — Supplementary Research)'
+          : '### Auto-Matched Offline Space News (Zero-Quota App Cache — Supplementary Research)',
       );
       for (const match of offlineIntel.matchedSpaceStories) {
         const s = match.story;
@@ -815,7 +1064,7 @@ function formatEnrichedDataPacket(params: {
             : 'Unknown';
         lines.push('', `#### ${s.title}`);
         lines.push(
-          `- **Source:** ${s.source} (${s.official ? 'Official Agency/Institution' : 'Space News Outlet'}) · **Published:** ${pub} · **Matched keywords:** ${match.matchedTerms.join(', ')}`,
+          `- **Source:** ${s.source} (${s.official ? 'Official Agency/Institution' : 'Space News Outlet'}) · **Published:** ${pub} · **Matched keywords:** ${match.matchedTerms.join(', ')}${match.matchedFromLive ? ' · **[LIVE SEARCH HIT]**' : ''}`,
         );
         lines.push(`- **URL:** ${s.url}`);
         if (s.summary.trim()) {
@@ -826,14 +1075,14 @@ function formatEnrichedDataPacket(params: {
           cached && cached.paragraphs.length > 0 ? cached.paragraphs.join('\n\n').trim() : '';
         const bodyText = s.body.trim();
         if (cachedText && cachedText !== s.summary.trim()) {
-          const trimmed = trimCleanly(cachedText, 1_100);
+          const trimmed = trimCleanly(cachedText, 1_500);
           lines.push(
-            `- **Offline Excerpt (cached full article${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
+            `- **Article Full-Text Excerpt (${match.matchedFromLive ? 'downloaded live article' : 'cached full article'}${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
           );
         } else if (bodyText.length > s.summary.trim().length + 60) {
-          const trimmed = trimCleanly(bodyText, 1_100);
+          const trimmed = trimCleanly(bodyText, 1_500);
           lines.push(
-            `- **Offline Excerpt (feed body${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
+            `- **Article Excerpt (feed body${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
           );
         }
       }
@@ -922,6 +1171,31 @@ function formatEnrichedDataPacket(params: {
           lines.push(
             `  - "${c.title}" (${c.channel}${c.contentType ? ` · ${c.contentType}` : ''}) — ${metricsBits.join(' · ')} — ${c.url}`,
           );
+          const rt = videoTranscripts?.[c.id];
+          if (rt) {
+            if (rt.openingHook) {
+              lines.push(`    - *Extracted Opening Hook (0–20s):* "${rt.openingHook}"`);
+            }
+            if (rt.excerpt) {
+              lines.push(`    - *Transcript Excerpt:* ${trimCleanly(rt.excerpt, 650).text}`);
+            }
+            if (rt.chapters.length > 0) {
+              lines.push(
+                `    - *Chapters:* ${rt.chapters
+                  .slice(0, 6)
+                  .map((ch) => `${ch.timestamp} ${ch.title}`)
+                  .join(' · ')}`,
+              );
+            }
+            if (rt.topComments.length > 0) {
+              lines.push(
+                `    - *Audience Comments:* ${rt.topComments
+                  .slice(0, 2)
+                  .map((cm) => `"${cm}"`)
+                  .join(' | ')}`,
+              );
+            }
+          }
         }
       }
     }
@@ -947,6 +1221,31 @@ function formatEnrichedDataPacket(params: {
         );
         if (row.topComment) {
           lines.push(`  - *Top Viewer Comment Signal:* "${row.topComment}"`);
+        }
+        const pt = row.videoId ? videoTranscripts?.[row.videoId] : undefined;
+        if (pt) {
+          if (pt.openingHook) {
+            lines.push(`  - *Extracted Opening Hook (0–20s):* "${pt.openingHook}"`);
+          }
+          if (pt.excerpt) {
+            lines.push(`  - *Transcript Excerpt:* ${trimCleanly(pt.excerpt, 650).text}`);
+          }
+          if (pt.chapters.length > 0) {
+            lines.push(
+              `  - *Chapters:* ${pt.chapters
+                .slice(0, 6)
+                .map((ch) => `${ch.timestamp} ${ch.title}`)
+                .join(' · ')}`,
+            );
+          }
+          if (!row.topComment && pt.topComments.length > 0) {
+            lines.push(
+              `  - *Audience Comments:* ${pt.topComments
+                .slice(0, 2)
+                .map((cm) => `"${cm}"`)
+                .join(' | ')}`,
+            );
+          }
         }
       }
     }
@@ -1007,6 +1306,25 @@ function formatEnrichedDataPacket(params: {
     }
   }
 
+  if (offlineIntel && includeRadarIntel && offlineIntel.searchIntel) {
+    const si = offlineIntel.searchIntel;
+    const scopeTag = si.topicMatchesProject ? 'Direct Topic Match' : 'Adjacent Search Sample';
+    lines.push(
+      '',
+      `### YouTube Search Session Benchmark (${scopeTag} · Query: "${si.query}" · ${si.totalItems} results · ${si.savedAtIso})`,
+    );
+    for (const sv of si.topVideos) {
+      const bits: string[] = [];
+      if (sv.duration) bits.push(sv.duration);
+      if (sv.views !== null) bits.push(`${formatCompactNumber(sv.views)} views`);
+      if (sv.viewsPerDay !== null) bits.push(`${formatCompactNumber(sv.viewsPerDay)}/day`);
+      if (sv.engagementRatePct !== null) bits.push(`${sv.engagementRatePct.toFixed(2)}% eng`);
+      lines.push(
+        `- "${sv.title}" (${sv.channel})${bits.length > 0 ? ` — ${bits.join(' · ')}` : ''} — ${sv.url}`,
+      );
+    }
+  }
+
   if (matchedGlossary.length > 0) {
     lines.push('', '### Preferred English Terminology (Keep Consistent)');
     for (const entry of matchedGlossary.slice(0, 25)) {
@@ -1020,11 +1338,14 @@ function formatEnrichedDataPacket(params: {
 function buildRoleSection(
   mode: ProjectPromptMode,
   tone: ProjectPromptTone,
+  audienceDepth: PromptAudienceDepth,
   projectName: string,
   targetMeta: { label: string; targetWords: string },
   customFocus?: string,
 ): string {
   const toneCfg = getToneConfig(tone);
+  const depthCfg =
+    AUDIENCE_DEPTH_OPTIONS.find((item) => item.id === audienceDepth) ?? AUDIENCE_DEPTH_OPTIONS[0];
   const roleHeadline =
     mode === 'short'
       ? `You are an elite English YouTube Shorts showrunner, retention architect, and space-science fact-checker.`
@@ -1050,6 +1371,7 @@ function buildRoleSection(
     '',
     `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (${toneCfg.enLabel}):**`,
     toneCfg.voiceProfile,
+    `**Audience & Scientific Depth Target:** ${depthCfg.enDirective}`,
     `**Tone Guardrail:** ${toneCfg.avoid}`,
     'Push yourself to deliver top-1% YouTube craft — do NOT give a lazy generic outline, shallow summary, or safe cliché script. Every beat, comparison, visual cue, title, and transition must earn the viewer’s attention while staying strictly truthful.',
   ];
@@ -1073,7 +1395,8 @@ function buildIndependentResearchSection(
     requireWebVerification
       ? '**4 Mandatory Independent Research Tracks (USE LIVE WEB SEARCH FIRST):**'
       : '**4 Mandatory Strategic Differentiation Tracks (Use Deep Domain Synthesis + Flag Live Checks):**',
-    '1. **Go Deeper on Primary Science (Beyond the Packet):**',
+    '1. **Exploit the App Brain Synthesis + Go Deeper on Primary Science:**',
+    '   - Start with the **App Brain Cross-Engine Synthesis** in Section 6 (Format Verdict, Convergence Signals, Proven Hook Words, Competitor Opening Hooks, and Viewer Questions from comments). Exploit every uncovered News-vs-YouTube gap and answer real comment objections directly in the narrative.',
     '   - Independently investigate peer-reviewed papers, NASA/ESA/STScI/EHT/CERN/arXiv releases, updated measurements, dissenting hypotheses, physical paradoxes, and surprising lesser-known facts that surface-level YouTube explainers gloss over.',
     '   - Look specifically for the *second-order insight* — the "wait, almost nobody realizes *this* part" fact that makes viewers pause and share the video.',
     '2. **Research CURRENT Viral Packaging Trends (Do NOT Reuse Stale Patterns):**',
@@ -1081,10 +1404,10 @@ function buildIndependentResearchSection(
     '   - Attached reference videos may be older or use tired formulas — do NOT blindly imitate their titles or opening hooks. Upgrade the packaging for today’s viewer psychology while keeping clickbait 100% honest.',
     '3. **Competitor White-Space & Outperform Audit:**',
     hasVideos
-      ? '   - Compare the attached reference videos (titles, dates, metrics, visible framing) against what curious viewers still crave. Explicitly pinpoint: *(a) what is outdated or oversimplified*, *(b) what angle competitors likely rushed or missed*, and *(c) the single sharpest **Unfair Advantage Angle** that beats them without copying a single beat*.'
+      ? '   - Compare the attached reference videos (titles, dates, metrics, extracted 0–20s hooks, and chapters) against what curious viewers still crave. Explicitly pinpoint: *(a) what is outdated or oversimplified*, *(b) what angle competitors rushed or missed*, and *(c) the single sharpest **Unfair Advantage Angle** that beats them without copying a single beat*.'
       : '   - Map out the standard predictable video most creators make on this topic, explicitly reject that generic outline, and build a sharper **Unfair Advantage Angle** driven by a concrete paradox, fresh evidence, or surprising scale shift.',
     '4. **Retention & Shareability Engineering:**',
-    '   - Engineer deliberate cognitive tension: open with an unignorable curiosity gap, escalate stakes every 60–90s, alternate concrete human-scale analogies with cosmic extremes, include at least one genuine midpoint perspective flip, and land an ending payoff worthy of the title promise.',
+    '   - Engineer deliberate cognitive tension: open with an unignorable curiosity gap, escalate stakes every 60–90s, vary visual/storytelling rhythm every 25–40s, alternate concrete human-scale analogies with cosmic extremes, include at least one genuine midpoint perspective flip, and land an ending payoff worthy of the title promise.',
   ];
 
   if (requireWebVerification) {
@@ -1187,43 +1510,44 @@ function buildEnglishOutputContract(
       return [
         '1. **Research & Outperform Snapshot** — live web findings beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + exact `[SEARCH QUERY: ...]`) and how this Short beats generic/manual takes in 1–2 crisp bullets.',
         '2. **3 Viral Short Title Options** (max 55 chars each, scored 1–10 for Curiosity, Clarity, Trend Fit, Fact-Safety).',
-        '3. **0–3s Opening Hook** (spoken line + exact opening visual pattern interrupt).',
-        `4. **Complete Spoken English Short Script** (${targetMeta.targetWords}), split into fast visual beats with separate \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\` cues and a **seamless loop ending**.`,
-        '5. **Pinned Comment Prompt + Short Caption** (spark genuine debate without spam).',
+        '3. **0–3s Opening Frame + First 6 Spoken Words** (exact visual pattern interrupt + immediate spoken hook).',
+        `4. **Complete Spoken English Short Script** (${targetMeta.targetWords}), split into 2–4s visual beats with separate \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\` cues and a **verified seamless loop ending** (final clause flows directly back into line 1).`,
+        '5. **Pinned Comment Debate Trigger + Short Caption + 4 Hashtags** (spark genuine viewer comments without spam).',
         '6. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`).',
         "7. **Pre-Recording Checklist (`[ ]` / `[x]`)** tailored to this project's actual data gaps.",
       ].join('\n');
     }
     if (mode === 'titles') {
       return [
-        '1. **Current Trend & Competitor Outperform Brief** — live trend findings for high-CTR space/science packaging right now (vs. stale reference patterns), plus our #1 Unfair Advantage Angle.',
-        '2. **15 High-CTR English Titles** across 5 proven viral archetypes (3 each): Curiosity Paradox, Scale/Extreme Contrast, Myth-Busting, Breaking/Discovery Angle, Human/Consequence Angle. Give each title a score (1–10) for **Curiosity Gap**, **Clarity**, **Trend Potential**, and **Fact-Safety** + 1-line why it outperforms a standard manual title.',
-        '3. **5 Thumbnail Concepts + Short Text Pairings** (max 2–4 punchy words on thumbnail; describe exact visual focal point & contrast; NEVER repeat title words).',
-        '4. **6 Spoken Opening Hooks (First 10–15s)** in natural human English matching the selected tone (each 2–4 spoken sentences + opening visual cue).',
-        '5. **Top 3 Complete Viral Packages (Title + Thumbnail + Hook)** ranked #1, #2, #3 for A/B testing, with honest payoff check.',
-        '6. **Monetization / Clickbait Risk Check** on the top picks + **Source & Link Verification Table** + **Pre-Recording Checklist (`[ ]` / `[x]`)**.',
+        '1. **Current Trend & Competitor Outperform Brief** — live trend findings for high-CTR space/science packaging right now + Cross-Engine Brain hook patterns adapted cleanly (vs. stale reference titles), plus our #1 Unfair Advantage Angle.',
+        '2. **15 High-CTR English Titles** across 5 proven viral archetypes (3 each): Curiosity Paradox, Scale/Extreme Contrast, Myth-Busting, Breaking/Discovery Angle, Human/Consequence Angle. Score each title (1–10) for **Curiosity Gap**, **Clarity**, **Trend Potential**, and **Fact-Safety** + 1-line why it outperforms a standard manual title.',
+        '3. **5 Distinct Thumbnail Blueprints** (Foreground Subject / Background Contrast / Visual Tension / 2–4 Punchy Overlay Words that NEVER repeat the title verbatim).',
+        '4. **6 Spoken Cold-Open Hooks (First 10–15s)** in natural human English matching the selected tone & depth (each 2–4 spoken sentences + opening `[B-ROLL]`/`[SFX]` cue).',
+        '5. **Top 3 Complete A/B Test Packaging Combos (Title + Thumbnail + 0–5s Hook)** ranked #1, #2, #3 with honest payoff alignment check.',
+        '6. **Monetization / Clickbait Risk Check** + **Source & Link Verification Table** + **Pre-Recording Checklist (`[ ]` / `[x]`)**.',
       ].join('\n');
     }
     if (mode === 'audit') {
       return [
-        '1. **Executive Data-Gap Verdict** — exact strengths & missing evidence in this project packet.',
-        '2. **Deep Primary-Source Research Dossier (Beyond Packet)** — specific NASA/ESA/STScI/EHT/arXiv/Nature/ApJ missions, measurements, controversies, and exact `[SEARCH QUERY: ...]` lookups to gather before recording (NEVER fabricate URLs or unverified paper titles).',
-        '3. **Competitor Outperform Matrix** — table comparing `Attached Ref Angle / Generic Take | What Is Stale, Missing, or Oversimplified | Our Unfair Advantage Angle`.',
-        '4. **Key Facts vs. Estimates vs. Unresolved Physics Table** — major claims, uncertainty ranges, and pop-sci myths to avoid (protecting against misinformation/demonetization).',
-        '5. **Recommended Viral Video Architecture** — chapter-by-chapter retention blueprint + current title/thumbnail direction.',
+        '1. **Executive Data-Gap & Cross-Engine Verdict** — exact strengths, App Brain signals, and missing evidence in this project packet.',
+        '2. **Deep Primary-Source Research Dossier (Beyond Packet)** — specific NASA/ESA/STScI/EHT/arXiv/Nature/ApJ missions, measurements, error bars, dissenting hypotheses, and exact `[SEARCH QUERY: ...]` lookups to verify before recording (NEVER fabricate URLs or unverified paper titles).',
+        '3. **Competitor Outperform Matrix** — table comparing `Attached Ref / Competitor Hook | What Is Stale, Missing, or Oversimplified | Our Unfair Advantage Angle`.',
+        '4. **3-Tier Claim Triage & Safe Wording Swaps** — table categorizing `Claim | Confirmed Primary vs. Model Estimate vs. Open Controversy | Pop-Sci Myth to Avoid | Script-Ready Safe Wording`.',
+        '5. **Recommended Viral Video Architecture** — chapter-by-chapter retention blueprint, visual asset plan, and top title/thumbnail direction.',
         '6. **Complete Pre-Recording Checklist (`[ ]` / `[x]`)** covering transcripts/subtitles, timestamps, primary papers, updated numbers, publish/stats dates, and policy review.',
       ].join('\n');
     }
     return [
-      '1. **Independent Research & Outperform Brief** — *(a)* key science insights found beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`), *(b)* current English YouTube packaging trends right now, and *(c)* **Outperform Matrix** (`Attached Ref / Generic Manual Take | Weak Spot or Gap | Our Unfair Advantage Angle`).',
-      '2. **Top 3 Viral Packaging Options** (Title + Thumbnail Text [2–4 words] + Visual Concept) — scored 1–10 for Curiosity Gap, Trend Fit, Clarity, and Fact-Safety + honest payoff verification.',
-      '3. **Retention Architecture Map** — 1 concise bullet plan covering 0–5s pattern interrupt, 15–30s stakes lock, 60–90s re-hooks, midpoint perspective flip, and final payoff.',
-      '4. **First 25–35 Seconds (Cold Open Hook + Stakes + Open Loop)** — ZERO slow intro.',
-      `5. **Full Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — Pass-B human-polished, ready to read directly into a mic, with authentic spoken burstiness, 60–90s re-hooks, and cleanly separated \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[MUSIC SHIFT]\`, \`[PATTERN INTERRUPT]\`, \`[PAUSE]\` cues.`,
-      '6. **Satisfying Payoff Ending + Natural Bridge** (subtle curiosity bridge to next video + natural comment question — zero robotic begging).',
-      '7. **YouTube SEO Package** — short human description (with honest disclaimer if needed), chapter timestamps placeholder list, 5–8 focused tags, and 1 pinned comment.',
-      '8. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`) covering every major number, date, object, and claim.',
-      "9. **Pre-Recording Verification Checklist (`[ ]` / `[x]`)** tailored directly to this project's actual data gaps.",
+      '1. **Independent Research & Outperform Brief** — *(a)* key primary-science insights found beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`), *(b)* how we address real viewer comment questions from Section 6, *(c)* current English YouTube packaging trends right now, and *(d)* **Outperform Matrix** (`Attached Ref / Generic Manual Take | Weak Spot or Gap | Our Unfair Advantage Angle`).',
+      '2. **Top 3 Viral Packaging Options (A/B Test Ready)** — Title + Thumbnail Text (2–4 words, zero title repetition) + Thumbnail Visual Composition (Foreground/Background/Contrast) — scored 1–10 for Curiosity Gap, Trend Fit, Clarity, and Fact-Safety + honest payoff verification.',
+      '3. **Retention Architecture Map** — beat-by-beat map covering 0–5s pattern interrupt, 15–35s stakes lock, 60–90s re-hooks, 25–40s visual pacing shifts, midpoint perspective flip, and climax payoff.',
+      '4. **First 30–40 Seconds (Cold Open Hook + Stakes + Open Loop)** — ZERO slow intro, ready for microphone.',
+      `5. **Full Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — Pass-B human-polished, written strictly for the ear with natural contractions, spoken burstiness, 60–90s re-hooks, concrete human-scale analogies, and cleanly separated \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[MUSIC SHIFT]\`, \`[PATTERN INTERRUPT]\`, \`[PAUSE]\` cues.`,
+      '6. **Visual & Editing Shot Summary** — concise chapter-by-chapter visual asset & animation checklist (NASA/ESA visuals, scale graphics, NASA Eyes / SpaceEngine cues) so the editor can assemble quickly.',
+      '7. **Satisfying Payoff Ending + Natural Bridge** (pay off the opening promise cleanly, plant one subtle curiosity bridge to the next video + one natural debate-sparking comment question — zero robotic begging).',
+      '8. **YouTube SEO & Community Package** — human description (with honest source/uncertainty disclaimer if needed), chapter timestamps list, 6–8 focused tags, 1 pinned comment, and 1 Community Poll idea.',
+      '9. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`) covering every major number, date, object, and claim.',
+      "10. **Pre-Recording Verification Checklist (`[ ]` / `[x]`)** tailored directly to this project's actual data gaps.",
     ].join('\n');
   })();
 
@@ -1245,7 +1569,10 @@ function buildEnglishOutputContract(
 
 export function buildPersianAuditFollowUpPrompt(params: {
   projectName: string;
+  mode: ProjectPromptMode;
   matchedGlossary: GlossaryEntry[];
+  audit?: ProjectDataAudit;
+  liveResearchSummary?: LiveResearchSummary | null;
 }): string {
   const glossaryLines =
     params.matchedGlossary.length > 0
@@ -1258,25 +1585,53 @@ export function buildPersianAuditFollowUpPrompt(params: {
         ].join('\n')
       : '';
 
+  const modeTaskNote =
+    params.mode === 'short'
+      ? 'تمرکز ویژه روی ریتم ثانیه‌به‌ثانیه Shorts، هماهنگی جمله آخر با جمله اول (Loop) و وضوح زیرنویس روی صفحه.'
+      : params.mode === 'titles'
+        ? 'تمرکز ویژه روی مقایسه دقیق ۱۵ تیتر، توضیح روان‌شناسی کلیک هر تامنیل و علت برتری قلاب‌های ۱ تا ۶ نسبت به رقبا.'
+        : params.mode === 'audit'
+          ? 'تمرکز ویژه روی جدا کردن فکت قطعی از تخمین‌های نظری، ریسک دی‌مانیتایز و مشخص کردن دقیق کوئری‌های نیازمند بررسی.'
+          : 'تمرکز ویژه روی ترجمه کامل و روان تمام فصل‌های سناریوی بلند، دستورهای تصویری تدوین و تست کشش مخاطب در هر فصل.';
+
+  const dynamicGapLines =
+    params.audit && params.audit.gaps.length > 0
+      ? [
+          '',
+          `وضعیت واقعی داده‌های این پروژه در برنامه (امتیاز آمادگی: ${params.audit.readinessScore}/100):`,
+          ...params.audit.gaps.map((g) => `- ${g.resolved ? '[x]' : '[ ]'} ${g.labelFa}`),
+        ].join('\n')
+      : '';
+
+  const liveSweepLine = params.liveResearchSummary
+    ? `\nخلاصه تحقیق زنده داخلی انجام‌شده در برنامه روی «${params.liveResearchSummary.topicQuery}»: ${params.liveResearchSummary.liveNewsCount} خبر زنده، ${params.liveResearchSummary.fullArticlesCount} مقاله کامل، ${params.liveResearchSummary.transcriptCount} زیرنویس، ${params.liveResearchSummary.chapterVideoCount} نقشه فصل، ${params.liveResearchSummary.commentVideoCount} رشته کامنت.`
+    : '';
+
   return [
-    `لطفاً کل خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه و فقط به **فارسی دقیق و کامل** بررسی و ترجمه کن (من انگلیسی را کامل متوجه نمی‌شوم و سلامت و درآمدزایی کانالم به دقت این ترجمه و ممیزی وابسته است):`,
+    `لطفاً کل خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه و **۱۰۰٪ به فارسی روان، دقیق و کامل** ممیزی و ترجمه کن (من انگلیسی را کامل متوجه نمی‌شوم و هم کیفیت وایرال شدن ویدئو و هم سلامت و درآمدزایی کانالم به دقت این ممیزی وابسته است):`,
+    modeTaskNote,
+    liveSweepLine,
     '',
-    '۱. **ترجمه خط‌به‌خط / بخش‌به‌بخش و وفادار (خلاصه‌سازی ممنوع!):**',
-    '   - تمام تیترها، متن تامنیل، قلاب‌ها، تک‌تک بندهای سناریو، توضیحات یوتیوب و کامنت پین‌شده را کامل، دقیق و بدون حذف هیچ عدد یا قید احتیاطی (مثل «احتمالاً»، «تخمین زده می‌شود»، «بحث‌برانگیز است») به فارسی روان ترجمه کن.',
-    '   - اگر خروجی طولانی است، به چند پیام پشت‌سرهم تقسیم کن تا هیچ جمله‌ای حذف یا خلاصه نشود.',
+    '۱. **ترجمه خط‌به‌خط، کامل و بدون سانسور/خلاصه‌سازی:**',
+    '   - تمام تیترها، متن روی تامنیل، قلاب ۵ ثانیه اول، تک‌تک بندهای سناریو، دستورهای `[B-ROLL]` و `[ON-SCREEN TEXT]` و `[SFX]`، دیسکریپشن، تگ‌ها و کامنت پین‌شده را کامل و وفادار به فارسی ترجمه کن.',
+    '   - هیچ عدد، تاریخ، نام تلسکوپ، قید احتیاط («حدوداً»، «تخمین زده می‌شود»، «بحث‌برانگیز است») یا جزئیات علمی را حذف یا کوتاه نکن. اگر متن طولانی بود، در چند بخش پشت‌سرهم کامل تحویل بده.',
     '',
-    '۲. **گزارش دقیق خطا، لینک‌ها، ابهام و ریسک دی‌مانیتایز:**',
-    '   - هر عدد، تاریخ، نام مقاله/نویسنده/مؤسسه، DOI، لینک (`https://...`) و ادعای علمی را جداگانه بررسی کن و وضعیت آن را بنویس: **[قطعی و تأییدشده]** / **[تخمینی یا نظری]** / **[نیاز به بررسی دوباره]**.',
-    '   - **هشدار قرمز لینک‌ها و منابع:** دقیقاً مشخص کن کدام لینک‌ها در داده‌های اولیه پروژه بوده‌اند، کدام‌ها واقعاً با جست‌وجوی وب باز و تأیید شده‌اند و کدام‌ها ممکن است ناقص، حدس‌زده‌شده یا نیازمند بررسی دستی باشند. هیچ لینک حدس‌زده‌شده‌ای را معتبر اعلام نکن.',
-    '   - صادقانه بگو آیا در پیام قبلی **جست‌وجوی زندهٔ وب انجام شد یا نه**.',
-    '   - اگر تیتر یا تامنیلی زیادی بزرگ‌نمایی یا کلیک‌بیت گمراه‌کننده است، صریح هشدار بده و جایگزین امن‌تر پیشنهاد بده.',
+    '۲. **ممیزی ۳مرحله‌ای علم، لینک‌ها و امنیت درآمدزایی (YouTube Monetization Safety):**',
+    '   - تک‌تک اعداد، جرم‌ها، فاصله‌ها، تاریخ‌ها، نام مقاله‌ها/مؤسسه‌ها و ادعاهای علمی را فهرست کن و وضعیت هرکدام را صریح بزن: **[قطعی و تأییدشده]** / **[تخمینی یا نظری]** / **[نیاز به بررسی دوباره]**.',
+    '   - **هشدار قرمز لینک‌ها و منابع:** مشخص کن کدام لینک‌ها دقیقاً در Allowlist بسته پروژه بودند، کدام‌ها واقعاً با جست‌وجوی وب باز و چک شدند، و کدام بخش‌ها هنوز فقط با `[SEARCH QUERY]` مشخص شده‌اند. هیچ لینک حدسی یا ساختگی را معتبر ننویس.',
+    '   - صادقانه اعلام کن آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
+    '   - هر ادعای اغراق‌آمیز، کلیک‌بیت گمراه‌کننده یا شباهت پرخطر به ویدئوهای رقیب (ریسک Reused Content) را صریح گوشزد کن و جایگزین امن و جذاب بده.',
     '',
-    '۳. **ممیزی «ضد هوش مصنوعی» و «برتری نسبت به کار دستی و رقبا»:**',
-    '   - **آیا بوی هوش مصنوعی می‌دهد؟** هر جملهٔ انگلیسی که حتی کمی رباتیک، کلیشه‌ای، قالبی یا شبیه متن هوش مصنوعی است را صریح نشان بده و نسخهٔ کاملاً انسانی و طبیعی‌اش را جایگزین کن.',
-    '   - **آیا از کار دستی و رقبا جلوتر است؟** صریح و بی‌تعارف بگو آیا این خروجی واقعاً از دیدن دو ویدیوی رقیب در ۲۰ دقیقه عمیق‌تر، تازه‌تر و غیرکپی (بدون خطر Reused Content) هست یا هنوز ساده و تکراری مانده.',
+    '۳. **ممیزی «ضد هوش مصنوعی» و قدرت وایرال شدن:**',
+    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده و دلیلش را فارسی بنویس: **(۱) تیتر و تامنیل، (۲) قلاب ۵ ثانیه اول، (۳) کشش میانه ویدئو، (۴) عمق علمی و برتری نسبت به کاری که خود کاربر با دیدن دو ویدیوی رقیب در ۲۰ دقیقه انجام می‌داد، (۵) طبیعی و انسانی بودن لحن**.',
+    '   - هر جمله انگلیسی که بوی هوش مصنوعی، کلیشه تکراری یا ترجمه ماشینی می‌دهد را صریح علامت بزن و نسخه جایگزین کاملاً انسانی و محاوره‌ای/مستندش را بنویس.',
     '',
-    '۴. **چک‌لیست نهایی قبل از ضبط (به زبان ساده و عملی):**',
-    '   - دقیقاً بگو قبل از فشردن دکمهٔ ضبط، کدام موارد را هنوز باید حتماً چک کنم (`[ ]`) و کدام موارد تأیید شده‌اند (`[x]`).',
+    '۴. **راهنمای عملی ضبط (پشت میکروفن) و تدوین به فارسی:**',
+    '   - دقیق راهنمایی کن کجاها سرعت بیان تندتر یا آرام‌تر شود، کجا مکث لازم است، و برای هر فصل چه نوع تصویر، نمودار، انیمیشن یا شبیه‌سازی (مثل داده‌های NASA/ESA/SpaceEngine) روی تصویر بیاید تا ریتم بیننده نیفتد.',
+    '',
+    '۵. **چک‌لیست نهایی قبل از ضبط (تطبیق‌داده‌شده با شکاف‌های واقعی همین پروژه):**',
+    '   - بر اساس وضعیت داده‌های پایین و پاسخ انگلیسی بالا، لیست دقیق کارهای انجام‌شده (`[x]`) و کارهای باقی‌مانده (`[ ]`) را قبل از ضبط مشخص کن:',
+    dynamicGapLines,
     glossaryLines,
   ]
     .filter(Boolean)
@@ -1301,12 +1656,15 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     timestampNotes,
     glossary,
     cachedArticles,
+    videoTranscripts,
+    liveResearchSummary = null,
     offlineIntel = null,
     includeOfflineNewsIntel = true,
     includeRadarIntel = true,
     includeChannelIntel = true,
     mode,
     tone,
+    audienceDepth = 'broad',
     targetLength,
     requireWebVerification = true,
     customFocus,
@@ -1355,6 +1713,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     const notes = timestampNotes[video.id] ?? [];
     corpusParts.push(video.title, video.channel);
     if (video.description.trim()) corpusParts.push(video.description.slice(0, 800));
+    const vt = videoTranscripts?.[video.id];
+    if (vt?.excerpt) corpusParts.push(vt.excerpt.slice(0, 800));
     if (ann?.note?.trim()) {
       noteCount += 1;
       corpusParts.push(ann.note.trim());
@@ -1368,6 +1728,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       timestampCount += notes.length;
       for (const n of notes) corpusParts.push(n.text);
     }
+  }
+
+  let transcriptVideoCount = 0;
+  for (const vt of Object.values(videoTranscripts ?? {})) {
+    if (vt?.excerpt?.trim()) transcriptVideoCount += 1;
   }
 
   const corpusLower = corpusParts.join(' ').toLowerCase();
@@ -1384,6 +1749,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     annotations,
     timestampNotes,
     cachedArticles,
+    videoTranscripts,
     offlineIntel,
     includeOfflineNewsIntel,
     includeRadarIntel,
@@ -1396,6 +1762,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const offlineIntelSummary = {
     matchedSpaceCount:
       offlineIntel && includeOfflineNewsIntel ? offlineIntel.counts.matchedSpaceCount : 0,
+    liveMatchCount:
+      offlineIntel && includeOfflineNewsIntel ? (offlineIntel.counts.liveMatchCount ?? 0) : 0,
     gapCount: offlineIntel && includeOfflineNewsIntel ? offlineIntel.counts.gapCount : 0,
     youtubeUpdateCount:
       offlineIntel && includeOfflineNewsIntel ? offlineIntel.counts.youtubeUpdateCount : 0,
@@ -1403,6 +1771,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     pythonRowCount: offlineIntel && includeRadarIntel ? offlineIntel.counts.pythonRowCount : 0,
     channelVideoCount:
       offlineIntel && includeChannelIntel ? offlineIntel.counts.channelVideoCount : 0,
+    searchVideoCount: offlineIntel && includeRadarIntel ? offlineIntel.counts.searchVideoCount : 0,
   };
 
   const hasAnyOfflineIntel =
@@ -1411,7 +1780,9 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     offlineIntelSummary.youtubeUpdateCount > 0 ||
     offlineIntelSummary.radarVideoCount > 0 ||
     offlineIntelSummary.pythonRowCount > 0 ||
-    offlineIntelSummary.channelVideoCount > 0;
+    offlineIntelSummary.channelVideoCount > 0 ||
+    offlineIntelSummary.searchVideoCount > 0 ||
+    transcriptVideoCount > 0;
 
   const isEmpty = stories.length === 0 && videos.length === 0 && !hasAnyOfflineIntel;
   const targetMeta = resolveTargetLengthMeta(mode, targetLength);
@@ -1423,6 +1794,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     annotations,
     timestampNotes,
     cachedArticles,
+    videoTranscripts,
+    liveResearchSummary,
     matchedGlossary,
     offlineIntel,
     includeOfflineNewsIntel,
@@ -1436,10 +1809,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     videos.length > 0 ||
     offlineIntelSummary.radarVideoCount > 0 ||
     offlineIntelSummary.pythonRowCount > 0 ||
-    offlineIntelSummary.channelVideoCount > 0;
+    offlineIntelSummary.channelVideoCount > 0 ||
+    offlineIntelSummary.searchVideoCount > 0;
 
   const sections = [
-    buildRoleSection(mode, tone, project.name, targetMeta, customFocus),
+    buildRoleSection(mode, tone, audienceDepth, project.name, targetMeta, customFocus),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos),
     buildHumanEnglishAndViralRules(mode),
     buildFactCheckAndSafetyRules(audit, requireWebVerification),
@@ -1450,7 +1824,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const prompt = sections.join('\n\n');
   const persianAuditPrompt = buildPersianAuditFollowUpPrompt({
     projectName: project.name,
+    mode,
     matchedGlossary,
+    audit,
+    liveResearchSummary,
   });
   const charCount = prompt.length;
 
@@ -1466,6 +1843,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     timestampCount,
     glossaryCount: matchedGlossary.length,
     cachedArticleCount,
+    transcriptVideoCount,
     offlineIntelSummary,
     isEmpty,
     isLarge: charCount >= LARGE_PROMPT_CHAR_LIMIT,

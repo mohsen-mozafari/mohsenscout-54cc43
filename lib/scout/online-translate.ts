@@ -90,9 +90,13 @@ const GOOGLE_GTX_MAX_GET_URL_LEN = 1800;
 const MYMEMORY_ERROR_PAYLOAD_RE =
   /^(?:MYMEMORY WARNING\b|QUERY LENGTH LIMIT EXCEEDED\b|INVALID (?:SOURCE|TARGET) LANGUAGE\b|PLEASE SELECT TWO DISTINCT LANGUAGES\b|NO QUERY SPECIFIED\b)/i;
 
-async function googleGtxTranslate(text: string, signal?: AbortSignal): Promise<string> {
+async function googleGtxTranslate(
+  text: string,
+  targetLang: 'fa' | 'en',
+  signal?: AbortSignal,
+): Promise<string> {
   const encodedText = encodeURIComponent(text);
-  const baseParams = 'client=gtx&sl=auto&tl=fa&dt=t';
+  const baseParams = `client=gtx&sl=auto&tl=${targetLang}&dt=t`;
   const getUrl = `https://translate.googleapis.com/translate_a/single?${baseParams}&q=${encodedText}`;
   const usePost = getUrl.length > GOOGLE_GTX_MAX_GET_URL_LEN;
   const url = usePost
@@ -130,8 +134,13 @@ async function googleGtxTranslate(text: string, signal?: AbortSignal): Promise<s
   return translated;
 }
 
-async function myMemoryTranslateChunk(chunk: string, signal?: AbortSignal): Promise<string> {
-  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=autodetect|fa`;
+async function myMemoryTranslateChunk(
+  chunk: string,
+  targetLang: 'fa' | 'en',
+  signal?: AbortSignal,
+): Promise<string> {
+  const langPair = targetLang === 'en' ? 'fa|en' : 'autodetect|fa';
+  const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk)}&langpair=${encodeURIComponent(langPair)}`;
   const data = await request<{
     responseData?: { translatedText?: string };
     responseStatus?: number | string;
@@ -214,19 +223,23 @@ function splitUtf8ByBytesWithSeparators(
   return { chunks, separators };
 }
 
-async function myMemoryTranslate(text: string, signal?: AbortSignal): Promise<string> {
+async function myMemoryTranslate(
+  text: string,
+  targetLang: 'fa' | 'en',
+  signal?: AbortSignal,
+): Promise<string> {
   // MyMemory enforces ~500 UTF-8 bytes per query; split safely on UTF-8 byte boundaries
   // while preserving intervening whitespace and paragraph breaks.
   const { chunks, separators } = splitUtf8ByBytesWithSeparators(text, 440);
   if (chunks.length === 0) return '';
   if (chunks.length === 1) {
-    return myMemoryTranslateChunk(chunks[0], signal);
+    return myMemoryTranslateChunk(chunks[0], targetLang, signal);
   }
   const out: string[] = [];
   for (let i = 0; i < chunks.length; i += 1) {
     if (signal?.aborted) throw makeTranslateAbortError();
     if (i > 0) out.push(separators[i - 1] ?? '');
-    out.push(await myMemoryTranslateChunk(chunks[i], signal));
+    out.push(await myMemoryTranslateChunk(chunks[i], targetLang, signal));
   }
   return out.join('');
 }
@@ -274,12 +287,34 @@ export async function translateSingleOnline(text: string, signal?: AbortSignal):
   if (!trimmed) return '';
   if (isMostlyPersian(trimmed)) return trimmed;
   try {
-    return await withBoundedRetry(() => googleGtxTranslate(trimmed, signal), 1, signal);
+    return await withBoundedRetry(() => googleGtxTranslate(trimmed, 'fa', signal), 1, signal);
   } catch (err) {
     if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
       throw makeTranslateAbortError();
     }
-    return await withBoundedRetry(() => myMemoryTranslate(trimmed, signal), 1, signal);
+    return await withBoundedRetry(() => myMemoryTranslate(trimmed, 'fa', signal), 1, signal);
+  }
+}
+
+/**
+ * Translates non-English (e.g. Persian) project titles or custom topics into English
+ * search keywords using the same zero-API-key translation endpoints as the news desk.
+ */
+export async function translateToEnglishOnline(
+  text: string,
+  signal?: AbortSignal,
+): Promise<string> {
+  if (signal?.aborted) throw makeTranslateAbortError();
+  const trimmed = text.trim();
+  if (!trimmed) return '';
+  if (!/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(trimmed)) return trimmed;
+  try {
+    return await withBoundedRetry(() => googleGtxTranslate(trimmed, 'en', signal), 1, signal);
+  } catch (err) {
+    if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+      throw makeTranslateAbortError();
+    }
+    return await withBoundedRetry(() => myMemoryTranslate(trimmed, 'en', signal), 1, signal);
   }
 }
 

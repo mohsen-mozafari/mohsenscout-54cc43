@@ -18,8 +18,8 @@ const views = [
     title: 'Radar',
     label: 'Opportunity Radar',
   },
+  { name: 'library', href: '/library', title: 'Projects', label: 'Projects & Prompt Brain' },
   { name: 'youtube-search', href: '/youtube-search', title: 'YouTube', label: 'YouTube Search' },
-  { name: 'library', href: '/library', title: 'Library', label: 'Research Library' },
 ] as const;
 
 let currentTabIndex = 0;

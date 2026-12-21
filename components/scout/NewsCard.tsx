@@ -644,7 +644,7 @@ function NewsCardInner({
           {!!error && (
             <ErrorBanner
               actionLabel={
-                translationAvailable && /pack/i.test(error) ? 'Go to Library' : undefined
+                translationAvailable && /pack/i.test(error) ? 'Go to Projects' : undefined
               }
               onAction={
                 translationAvailable && /pack/i.test(error)

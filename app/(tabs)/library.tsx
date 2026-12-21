@@ -102,9 +102,10 @@ type LibraryEntry =
   | { kind: 'story'; key: string; story: Story }
   | { kind: 'video'; key: string; video: Video };
 
-type SectionView = 'saved' | 'notes' | 'projects' | 'settings';
+type SectionView = 'projects' | 'settings';
+type SecondaryToolView = 'settings' | 'saved' | 'notes';
 type FilterTab = 'all' | 'stories' | 'videos';
-type SettingsPanelKey = 'translation' | 'api' | 'reminder' | 'storage' | 'diagnostics';
+type SettingsPanelKey = 'glossary' | 'translation' | 'api' | 'reminder' | 'storage' | 'diagnostics';
 
 const translationModes: { label: string; value: TranslationMode }[] = [
   { label: 'Auto (Offline + Online)', value: 'auto' },
@@ -208,8 +209,9 @@ export default function Library() {
   const notesListRef = useRef<FlatList<UnifiedNoteItem> | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const [section, setSection] = useState<SectionView>('saved');
-  const [openSetting, setOpenSetting] = useState<SettingsPanelKey | null>('translation');
+  const [section, setSection] = useState<SectionView>('projects');
+  const [secondaryView, setSecondaryView] = useState<SecondaryToolView>('settings');
+  const [openSetting, setOpenSetting] = useState<SettingsPanelKey | null>('api');
 
   useEffect(() => {
     return subscribeActiveTabPress(navigation, () => {
@@ -241,6 +243,8 @@ export default function Library() {
   const youtubeAt = useNews((s) => s.youtube.updated);
   const clearFeed = useNews((s) => s.clear);
 
+  const spaceItems = useNews((s) => s.space.items);
+  const youtubeItems = useNews((s) => s.youtube.items);
   const loadResearch = useResearch((s) => s.load);
   const savedVideos = useResearch((s) => s.savedVideos);
   const annotations = useResearch((s) => s.annotations);
@@ -251,6 +255,10 @@ export default function Library() {
   const glossary = useResearch((s) => s.glossary);
   const addGlossaryEntry = useResearch((s) => s.addGlossaryEntry);
   const removeGlossaryEntry = useResearch((s) => s.removeGlossaryEntry);
+  const lastSearchSession = useResearch((s) => s.lastSearch);
+  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
+  const lastPythonScout = useResearch((s) => s.lastPythonScout);
+  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
   const timestampNotes = useResearch((s) => s.timestampNotes);
   const quota = useResearch((s) => s.quota);
   const recordQuotaUsage = useResearch((s) => s.recordQuotaUsage);
@@ -281,6 +289,7 @@ export default function Library() {
   } | null>(null);
 
   const [newProjectTitle, setNewProjectTitle] = useState('');
+  const [newProjectBrief, setNewProjectBrief] = useState('');
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
   const [promptProjectId, setPromptProjectId] = useState<string | null>(null);
@@ -345,10 +354,10 @@ export default function Library() {
 
   // Load storage stats lazily only when the user actually opens the Storage settings accordion.
   useEffect(() => {
-    if (section === 'settings' && openSetting === 'storage') {
+    if (section === 'settings' && secondaryView === 'settings' && openSetting === 'storage') {
       refreshStorageReport();
     }
-  }, [section, openSetting, refreshStorageReport]);
+  }, [section, secondaryView, openSetting, refreshStorageReport]);
 
   const activeProject = useMemo(
     () => projects.find((p) => p.id === projectFilter) ?? null,
@@ -396,11 +405,15 @@ export default function Library() {
     void download(repair).catch(() => undefined);
   };
 
-  const handleCreateProject = () => {
+  const handleCreateProject = (openPromptAfter = false) => {
     const clean = newProjectTitle.trim();
     if (!clean) return;
-    createProject(clean);
+    const created = createProject(clean, newProjectBrief.trim() || undefined);
     setNewProjectTitle('');
+    setNewProjectBrief('');
+    if (openPromptAfter) {
+      setPromptProjectId(created.id);
+    }
   };
 
   const handleExportProject = async (projectId: string, share = false) => {
@@ -693,6 +706,11 @@ export default function Library() {
           : status;
 
   const bottomPad = Math.max(insets.bottom, 16) + 92;
+  const secondaryCount = totalSaved + totalNotes;
+  const radarCount = lastRadarSearch?.items.length ?? 0;
+  const pythonCount = lastPythonScout?.response.ok ? lastPythonScout.response.rows.length : 0;
+  const channelCount = lastChannelAnalysis?.dataset.videos.length ?? 0;
+  const searchCount = lastSearchSession?.items.length ?? 0;
 
   const switchSection = (next: SectionView) => {
     if (next === section) return;
@@ -703,27 +721,80 @@ export default function Library() {
     setOpenSetting((current) => (current === panel ? null : panel));
   };
 
+  const secondarySwitcher =
+    section === 'settings' ? (
+      <View style={styles.secondaryBar}>
+        {(
+          [
+            { key: 'settings', label: 'Settings', count: null, Icon: SlidersHorizontal },
+            { key: 'saved', label: 'Saved', count: totalSaved, Icon: Bookmark },
+            { key: 'notes', label: 'Notes', count: totalNotes, Icon: StickyNote },
+          ] as const
+        ).map(({ key: subKey, label, count, Icon }) => {
+          const active = secondaryView === subKey;
+          return (
+            <PressableFeedback
+              key={subKey}
+              accessibilityRole="tab"
+              accessibilityState={{ selected: active }}
+              onPress={() => setSecondaryView(subKey)}
+              style={[styles.secondaryBtn, active && styles.secondaryBtnActive]}
+            >
+              <Icon
+                size={13}
+                color={active ? palette.accent : palette.quiet}
+                strokeWidth={active ? 2.1 : 1.8}
+              />
+              <Text
+                numberOfLines={1}
+                style={[styles.secondaryLabel, active && styles.secondaryLabelActive]}
+              >
+                {label}
+              </Text>
+              {count !== null && count > 0 && (
+                <Text
+                  numberOfLines={1}
+                  style={[styles.segmentCount, active && styles.segmentCountActive]}
+                >
+                  {count}
+                </Text>
+              )}
+            </PressableFeedback>
+          );
+        })}
+      </View>
+    ) : null;
+
   const topChrome = (
     <View style={styles.topChrome}>
       <View style={styles.titleRow}>
         <Text accessibilityRole="header" style={styles.title}>
-          Library
+          Projects
         </Text>
         <View style={styles.summaryPill}>
           <Text numberOfLines={1} style={styles.summaryPillText}>
-            {totalSaved === 1 ? '1 saved' : `${totalSaved} saved`}
+            {projects.length === 1 ? '1 project' : `${projects.length} projects`} · {totalSaved}{' '}
+            saved
           </Text>
         </View>
       </View>
 
-      {/* Clean 4-way Segmented Switcher */}
+      {/* Focused 2-Way Switcher: Projects vs Tools & Settings */}
       <View style={styles.segmentBar}>
         {(
           [
-            { key: 'saved', label: 'Saved', count: totalSaved, Icon: Bookmark },
-            { key: 'notes', label: 'Notes', count: totalNotes, Icon: StickyNote },
-            { key: 'projects', label: 'Projects', count: projects.length, Icon: FolderKanban },
-            { key: 'settings', label: 'Settings', count: null, Icon: SlidersHorizontal },
+            {
+              key: 'projects',
+              label: 'Projects & Brain',
+              count: projects.length,
+              Icon: FolderKanban,
+            },
+            {
+              key: 'settings',
+              label: 'Tools & Settings',
+              count: secondaryCount > 0 ? secondaryCount : null,
+              Icon: SlidersHorizontal,
+            },
           ] as const
         ).map(({ key: segKey, label, count, Icon }) => {
           const active = section === segKey;
@@ -758,6 +829,7 @@ export default function Library() {
           );
         })}
       </View>
+      {secondarySwitcher}
       {!!storageError && (
         <View style={styles.storageAlert}>
           <Text style={styles.storageAlertText}>{storageError}</Text>
@@ -791,7 +863,7 @@ export default function Library() {
           style={styles.safeArea}
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
-          {section === 'saved' && (
+          {section === 'settings' && secondaryView === 'saved' && (
             <FlatList
               ref={listRef}
               data={entries}
@@ -998,7 +1070,7 @@ export default function Library() {
             />
           )}
 
-          {section === 'notes' && (
+          {section === 'settings' && secondaryView === 'notes' && (
             <NotesHub
               onPlayVideo={setPlayingVideo}
               header={topChrome}
@@ -1017,6 +1089,81 @@ export default function Library() {
               {topChrome}
 
               <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+                {/* App Prompt Brain Live Signal Strip */}
+                <View style={styles.brainCard}>
+                  <View style={styles.cardHeader}>
+                    <View style={styles.heading}>
+                      <Sparkles color={palette.nebula} size={16} strokeWidth={2} />
+                      <Text accessibilityRole="header" style={styles.cardTitle}>
+                        Prompt Engine Brain
+                      </Text>
+                    </View>
+                    <View style={styles.statusPill}>
+                      <Text style={styles.statusText}>0 AI API</Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.brainSub, styles.glossaryTargetFa]}>
+                    {displayFaText(
+                      'همه موتورهای برنامه به موتور پرامپت‌نویسی وصل هستند؛ هر پروژه مستقیماً از اخبار، رادار، پایتون اسکواد، تحلیل کانال و سرچ یوتیوب تغذیه می‌شود.',
+                    )}
+                  </Text>
+                  <View style={styles.brainGrid}>
+                    {(
+                      [
+                        { key: 'space', label: 'Space', count: spaceItems.length, href: '/' },
+                        {
+                          key: 'yt-news',
+                          label: 'YT News',
+                          count: youtubeItems.length,
+                          href: '/youtube-news',
+                        },
+                        {
+                          key: 'radar',
+                          label: 'Radar',
+                          count: radarCount,
+                          href: '/opportunity-radar',
+                        },
+                        {
+                          key: 'python',
+                          label: 'Python',
+                          count: pythonCount,
+                          href: '/opportunity-radar',
+                        },
+                        {
+                          key: 'channel',
+                          label: 'Channel',
+                          count: channelCount,
+                          href: '/opportunity-radar',
+                        },
+                        {
+                          key: 'search',
+                          label: 'Search',
+                          count: searchCount,
+                          href: '/youtube-search',
+                        },
+                      ] as const
+                    ).map((eng) => {
+                      const loaded = eng.count > 0;
+                      return (
+                        <PressableFeedback
+                          key={eng.label}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open ${eng.label} (${eng.count} items)`}
+                          onPress={() => router.navigate(eng.href)}
+                          style={[styles.brainChip, loaded && styles.brainChipActive]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.brainChipText, loaded && styles.brainChipTextActive]}
+                          >
+                            {eng.label}: {eng.count}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
+                  </View>
+                </View>
+
                 {/* Research Projects */}
                 <View style={styles.card}>
                   <View style={styles.cardHeader}>
@@ -1031,28 +1178,53 @@ export default function Library() {
                     </View>
                   </View>
 
-                  <View style={styles.inlineRow}>
+                  <View style={styles.glossaryForm}>
                     <TextInput
                       value={newProjectTitle}
                       onChangeText={setNewProjectTitle}
                       placeholder="New project (e.g. JWST Deep Dive)"
                       placeholderTextColor={palette.quiet}
-                      style={styles.textInput}
+                      style={[
+                        styles.fullTextInput,
+                        hasPersianScript(newProjectTitle) && styles.glossaryTargetFa,
+                      ]}
+                      returnKeyType="next"
+                      onSubmitEditing={() => handleCreateProject(false)}
+                    />
+                    <TextInput
+                      value={newProjectBrief}
+                      onChangeText={setNewProjectBrief}
+                      placeholder="Optional brief or angle (e.g. compare mass & unanswered mystery)"
+                      placeholderTextColor={palette.quiet}
+                      style={[
+                        styles.fullTextInput,
+                        hasPersianScript(newProjectBrief) && styles.glossaryTargetFa,
+                      ]}
                       returnKeyType="done"
-                      onSubmitEditing={handleCreateProject}
+                      onSubmitEditing={() => handleCreateProject(true)}
                     />
-                    <Action
-                      title="Create"
-                      primary
-                      onPress={handleCreateProject}
-                      icon={<Plus size={14} color={palette.black} strokeWidth={2} />}
-                    />
+                    <View style={styles.createActionsRow}>
+                      <Action
+                        title="Create"
+                        onPress={() => handleCreateProject(false)}
+                        icon={<Plus size={14} color={palette.secondary} strokeWidth={2} />}
+                      />
+                      <Action
+                        title="Create + Prompt"
+                        primary
+                        onPress={() => handleCreateProject(true)}
+                        icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                      />
+                    </View>
                   </View>
 
                   {projects.length > 0 ? (
                     <View style={styles.listStack}>
                       {projects.map((project) => {
                         const count = project.storyIds.length + project.videoIds.length;
+                        const briefFa = project.description
+                          ? hasPersianScript(project.description)
+                          : false;
                         return (
                           <View key={project.id} style={styles.projectRow}>
                             <PressableFeedback
@@ -1060,9 +1232,10 @@ export default function Library() {
                               accessibilityLabel={`View ${project.name} saved items`}
                               onPress={() => {
                                 setProjectFilter(project.id);
-                                setSection('saved');
+                                setSecondaryView('saved');
+                                setSection('settings');
                               }}
-                              style={{ flex: 1, minWidth: 150, gap: 2 }}
+                              style={{ flex: 1, minWidth: 160, gap: 2 }}
                             >
                               <Text
                                 style={[
@@ -1074,16 +1247,31 @@ export default function Library() {
                                   ? displayFaText(project.name)
                                   : project.name}
                               </Text>
+                              {!!project.description?.trim() && (
+                                <Text
+                                  numberOfLines={2}
+                                  style={[
+                                    ui.small,
+                                    deskUi.small,
+                                    briefFa && styles.glossaryTargetFa,
+                                  ]}
+                                >
+                                  {briefFa
+                                    ? displayFaText(project.description.trim())
+                                    : project.description.trim()}
+                                </Text>
+                              )}
                               <Text style={[ui.small, deskUi.small]}>
                                 {count === 1 ? '1 linked item' : `${count} linked items`} · Tap to
-                                filter
+                                view saved
                               </Text>
                             </PressableFeedback>
                             <View style={styles.rowActions}>
                               <Action
                                 title="Prompt"
+                                primary
                                 onPress={() => setPromptProjectId(project.id)}
-                                icon={<Sparkles size={13} color={palette.nebula} strokeWidth={2} />}
+                                icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
                               />
                               <Action
                                 title={copiedProjectId === project.id ? 'Copied' : 'MD'}
@@ -1212,30 +1400,35 @@ export default function Library() {
                     </View>
                   ) : (
                     <Text style={[ui.small, deskUi.small]}>
-                      Group saved stories and YouTube videos into one project to export a Markdown
-                      script brief or download an offline pack.
+                      Group saved stories and YouTube videos into one project — or just enter a
+                      topic above and tap Prompt to let the Brain run live cross-engine research.
                     </Text>
                   )}
                   {!!packError && <ErrorBanner>{packError}</ErrorBanner>}
                   {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
                 </View>
+              </Animated.View>
+            </ScrollView>
+          )}
 
-                {/* Translation Glossary */}
-                <View style={styles.card}>
-                  <View style={styles.cardHeader}>
-                    <View style={styles.heading}>
-                      <BookOpenText color={palette.accent} size={17} strokeWidth={1.85} />
-                      <Text accessibilityRole="header" style={styles.cardTitle}>
-                        Translation Glossary
-                      </Text>
-                    </View>
-                    <View style={styles.statusPillNeutral}>
-                      <Text style={styles.statusTextNeutral}>
-                        {glossary.length === 1 ? '1 term' : `${glossary.length} terms`}
-                      </Text>
-                    </View>
-                  </View>
+          {section === 'settings' && secondaryView === 'settings' && (
+            <ScrollView
+              ref={scrollRef}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
+            >
+              {topChrome}
 
+              <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+                <AccordionCard
+                  heading="Translation Glossary"
+                  badge={glossary.length === 1 ? '1 term' : `${glossary.length} terms`}
+                  tone="accent"
+                  icon={<BookOpenText color={palette.accent} size={17} strokeWidth={1.85} />}
+                  expanded={openSetting === 'glossary'}
+                  onToggle={() => toggleSetting('glossary')}
+                >
                   <View style={styles.glossaryForm}>
                     <TextInput
                       value={glossarySource}
@@ -1294,21 +1487,7 @@ export default function Library() {
                       })}
                     </View>
                   )}
-                </View>
-              </Animated.View>
-            </ScrollView>
-          )}
-
-          {section === 'settings' && (
-            <ScrollView
-              ref={scrollRef}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
-            >
-              {topChrome}
-
-              <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+                </AccordionCard>
                 <AccordionCard
                   heading="Persian Translation"
                   badge={translationBadge}
@@ -1744,9 +1923,9 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 3.5,
-    paddingVertical: 9,
-    paddingHorizontal: 4,
+    gap: 5,
+    paddingVertical: 10,
+    paddingHorizontal: 8,
     borderRadius: 11,
   },
   segmentBtnActive: {
@@ -1756,7 +1935,7 @@ const getStyles = createThemedStyles((p) => ({
   },
   segmentLabel: {
     color: p.quiet,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   segmentLabelActive: {
@@ -1771,6 +1950,79 @@ const getStyles = createThemedStyles((p) => ({
   },
   segmentCountActive: {
     color: p.accent,
+  },
+  secondaryBar: {
+    flexDirection: 'row',
+    backgroundColor: p.surfaceSoft,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: p.line,
+    padding: 3,
+    gap: 4,
+  },
+  secondaryBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    paddingVertical: 7,
+    paddingHorizontal: 6,
+    borderRadius: 9,
+  },
+  secondaryBtnActive: {
+    backgroundColor: p.panel,
+    borderWidth: 1,
+    borderColor: p.lineStrong,
+  },
+  secondaryLabel: {
+    color: p.quiet,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  secondaryLabelActive: {
+    color: p.text,
+    fontWeight: '700',
+  },
+  brainCard: {
+    backgroundColor: p.nebulaSoft,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: p.nebulaBorder,
+    padding: 14,
+    gap: 9,
+  },
+  brainSub: {
+    color: p.secondary,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  brainGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  brainChip: {
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: p.line,
+    backgroundColor: p.panel,
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+  },
+  brainChipActive: {
+    borderColor: p.liveBorder,
+    backgroundColor: p.liveSoft,
+  },
+  brainChipText: {
+    color: p.quiet,
+    fontSize: 11.5,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  brainChipTextActive: {
+    color: p.live,
+    fontWeight: '700',
   },
   savedHeader: {
     marginBottom: 12,
@@ -1883,8 +2135,30 @@ const getStyles = createThemedStyles((p) => ({
   glossaryForm: {
     gap: 8,
   },
+  createActionsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: 8,
+    paddingTop: 2,
+  },
+  fullTextInput: {
+    minHeight: 40,
+    width: '100%',
+    backgroundColor: p.raised,
+    borderColor: p.lineStrong,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    color: p.text,
+    fontSize: 13,
+  },
   textInput: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
     minHeight: 40,
     backgroundColor: p.raised,
     borderColor: p.lineStrong,

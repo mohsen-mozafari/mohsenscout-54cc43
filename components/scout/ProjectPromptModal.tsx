@@ -13,6 +13,8 @@ import {
   Globe,
   Languages,
   Newspaper,
+  Radar,
+  RefreshCw,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -20,6 +22,7 @@ import {
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   Platform,
   ScrollView,
@@ -33,9 +36,15 @@ import {
 import { Action, displayFaText, ErrorBanner, hasPersianScript } from '@/components/scout/DeskUI';
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
+import {
+  runAutonomousProjectResearch,
+  type LiveResearchProgress,
+  type LiveResearchSummary,
+} from '@/lib/scout/live-project-research';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { collectOfflineProjectIntel } from '@/lib/scout/offline-prompt-intel';
 import {
+  AUDIENCE_DEPTH_OPTIONS,
   buildProjectPrompt,
   LONG_LENGTH_OPTIONS,
   PROMPT_MODES,
@@ -45,6 +54,7 @@ import {
   type LongPromptLength,
   type ProjectPromptMode,
   type ProjectPromptTone,
+  type PromptAudienceDepth,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
 import { useResearch } from '@/lib/scout/research-store';
@@ -57,6 +67,10 @@ import type {
 import { faFont, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import type { Video } from '@/lib/scout/youtube';
+import {
+  getCachedVideoTranscript,
+  type VideoTranscriptBundle,
+} from '@/lib/scout/youtube-transcripts';
 
 type PreviewTab = 'main' | 'persian';
 type CopyTarget = 'main' | 'persian' | null;
@@ -90,6 +104,7 @@ export function ProjectPromptModal({
 
   const [mode, setMode] = useState<ProjectPromptMode>('long');
   const [tone, setTone] = useState<ProjectPromptTone>('scientific');
+  const [audienceDepth, setAudienceDepth] = useState<PromptAudienceDepth>('broad');
   const [longLength, setLongLength] = useState<LongPromptLength>('12-15m');
   const [shortLength, setShortLength] = useState<ShortPromptLength>('45-60s');
   const [requireWebVerification, setRequireWebVerification] = useState(true);
@@ -100,10 +115,19 @@ export function ProjectPromptModal({
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
+  const [liveByProject, setLiveByProject] = useState<
+    Record<string, { stories: Story[]; summary: LiveResearchSummary | null; error: string }>
+  >({});
+  const [videoTranscripts, setVideoTranscripts] = useState<Record<string, VideoTranscriptBundle>>(
+    {},
+  );
+  const [liveRunningProjectId, setLiveRunningProjectId] = useState<string | null>(null);
+  const [liveProgress, setLiveProgress] = useState<LiveResearchProgress | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<CopyTarget>(null);
   const [copyError, setCopyError] = useState('');
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveAbortRef = useRef<AbortController | null>(null);
 
   const spaceDeskStories = useNews((s) => s.space.items);
   const youtubeDeskStories = useNews((s) => s.youtube.items);
@@ -120,8 +144,20 @@ export function ProjectPromptModal({
     return () => {
       mountedRef.current = false;
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      liveAbortRef.current?.abort();
     };
   }, []);
+
+  const currentLiveState = liveByProject[project.id];
+  const liveStories = useMemo(() => currentLiveState?.stories ?? [], [currentLiveState?.stories]);
+  const liveSummary = currentLiveState?.summary ?? null;
+  const liveError = currentLiveState?.error ?? '';
+  const liveRunning = liveRunningProjectId === project.id;
+
+  const activeVideoTranscripts = useMemo(
+    () => (visible ? videoTranscripts : {}),
+    [videoTranscripts, visible],
+  );
 
   const offlineIntel = useMemo(() => {
     if (!visible) return null;
@@ -132,9 +168,12 @@ export function ProjectPromptModal({
       projectVideos: videos,
       annotations,
       glossary,
+      customFocus,
       spaceDeskStories: mergedSpace,
+      liveStories,
       youtubeDeskStories,
       savedVideos: savedVideosAll,
+      videoTranscripts: activeVideoTranscripts,
       lastRadarSearch,
       radarHistory,
       lastPythonScout,
@@ -142,12 +181,15 @@ export function ProjectPromptModal({
       lastSearch,
     });
   }, [
+    activeVideoTranscripts,
     annotations,
+    customFocus,
     glossary,
     lastChannelAnalysis,
     lastPythonScout,
     lastRadarSearch,
     lastSearch,
+    liveStories,
     project,
     radarHistory,
     savedStoriesAll,
@@ -178,6 +220,37 @@ export function ProjectPromptModal({
     return out;
   }, [offlineIntel, stories, visible]);
 
+  const videoIdsKey = useMemo(() => {
+    if (!visible) return '';
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const v of videos) {
+      if (v.id && !seen.has(v.id)) {
+        seen.add(v.id);
+        ids.push(v.id);
+      }
+    }
+    for (const c of offlineIntel?.radarIntel?.topCandidates ?? []) {
+      if (c.id && !seen.has(c.id)) {
+        seen.add(c.id);
+        ids.push(c.id);
+      }
+    }
+    for (const r of offlineIntel?.pythonScoutIntel?.topRows ?? []) {
+      if (r.videoId && !seen.has(r.videoId)) {
+        seen.add(r.videoId);
+        ids.push(r.videoId);
+      }
+    }
+    for (const sv of offlineIntel?.searchIntel?.topVideos ?? []) {
+      if (sv.id && !seen.has(sv.id)) {
+        seen.add(sv.id);
+        ids.push(sv.id);
+      }
+    }
+    return ids.join(',');
+  }, [offlineIntel, videos, visible]);
+
   // Load any already-cached offline full article texts from SQLite (zero network calls).
   useEffect(() => {
     if (!visible || storiesToHydrate.length === 0) {
@@ -202,14 +275,45 @@ export function ProjectPromptModal({
           }
         }),
       );
-      if (!cancelled && mountedRef.current) {
-        setCachedArticles(next);
+      if (!cancelled && mountedRef.current && Object.keys(next).length > 0) {
+        setCachedArticles((prev) => ({ ...prev, ...next }));
       }
     })();
     return () => {
       cancelled = true;
     };
   }, [storiesToHydrate, visible]);
+
+  // Load any already-cached YouTube transcripts & chapters from AsyncStorage (zero network calls).
+  useEffect(() => {
+    if (!visible || !videoIdsKey) {
+      return undefined;
+    }
+    const ids = videoIdsKey.split(',').filter(Boolean);
+    if (ids.length === 0) return undefined;
+    let cancelled = false;
+    void (async () => {
+      const next: Record<string, VideoTranscriptBundle> = {};
+      await Promise.all(
+        ids.map(async (videoId) => {
+          try {
+            const cached = await getCachedVideoTranscript(videoId);
+            if (cached) {
+              next[videoId] = cached;
+            }
+          } catch {
+            // Ignore cache read misses.
+          }
+        }),
+      );
+      if (!cancelled && mountedRef.current && Object.keys(next).length > 0) {
+        setVideoTranscripts((prev) => ({ ...prev, ...next }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [videoIdsKey, visible]);
 
   const activeCachedArticles = useMemo(
     () => (visible && storiesToHydrate.length > 0 ? cachedArticles : {}),
@@ -228,12 +332,15 @@ export function ProjectPromptModal({
         timestampNotes,
         glossary,
         cachedArticles: activeCachedArticles,
+        videoTranscripts: activeVideoTranscripts,
+        liveResearchSummary: liveSummary,
         offlineIntel,
         includeOfflineNewsIntel,
         includeRadarIntel,
         includeChannelIntel,
         mode,
         tone,
+        audienceDepth,
         targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
         requireWebVerification,
         customFocus,
@@ -241,12 +348,15 @@ export function ProjectPromptModal({
     [
       activeCachedArticles,
       activeTargetLength,
+      activeVideoTranscripts,
       annotations,
+      audienceDepth,
       customFocus,
       glossary,
       includeChannelIntel,
       includeOfflineNewsIntel,
       includeRadarIntel,
+      liveSummary,
       mode,
       offlineIntel,
       project,
@@ -311,17 +421,120 @@ export function ProjectPromptModal({
     }
   };
 
+  const handleStartLiveResearch = async () => {
+    if (liveRunningProjectId) {
+      liveAbortRef.current?.abort();
+      liveAbortRef.current = null;
+    }
+    const targetProjectId = project.id;
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    resetFeedback();
+    setLiveByProject((prev) => ({
+      ...prev,
+      [targetProjectId]: {
+        stories: prev[targetProjectId]?.stories ?? [],
+        summary: prev[targetProjectId]?.summary ?? null,
+        error: '',
+      },
+    }));
+    setLiveRunningProjectId(targetProjectId);
+    setLiveProgress({
+      stage: 'query',
+      messageFa: 'شروع تحقیق خودکار داخلی…',
+      progressPct: 5,
+    });
+
+    try {
+      const res = await runAutonomousProjectResearch(
+        {
+          project,
+          stories,
+          videos,
+          annotations,
+          glossary,
+          customFocus,
+        },
+        {
+          signal: controller.signal,
+          onProgress: (prog) => {
+            if (mountedRef.current && !controller.signal.aborted) {
+              setLiveProgress(prog);
+            }
+          },
+        },
+      );
+      if (!mountedRef.current || controller.signal.aborted) return;
+      if (Object.keys(res.cachedArticlesPatch).length > 0) {
+        setCachedArticles((prev) => ({ ...prev, ...res.cachedArticlesPatch }));
+      }
+      if (Object.keys(res.transcripts).length > 0) {
+        setVideoTranscripts((prev) => ({ ...prev, ...res.transcripts }));
+      }
+      setLiveByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          stories: res.liveStories,
+          summary: res.summary,
+          error: '',
+        },
+      }));
+      setIncludeOfflineNewsIntel(true);
+      setIncludeRadarIntel(true);
+      setIncludeChannelIntel(true);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        if (mountedRef.current) setLiveProgress(null);
+        return;
+      }
+      if (mountedRef.current) {
+        setLiveByProject((prev) => ({
+          ...prev,
+          [targetProjectId]: {
+            stories: prev[targetProjectId]?.stories ?? [],
+            summary: prev[targetProjectId]?.summary ?? null,
+            error: 'تحقیق زنده کامل نشد. اتصال اینترنت را بررسی کن و دوباره امتحان کن.',
+          },
+        }));
+      }
+    } finally {
+      if (liveAbortRef.current === controller) {
+        liveAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setLiveRunningProjectId((prev) => (prev === targetProjectId ? null : prev));
+      }
+    }
+  };
+
+  const handleCancelLiveResearch = () => {
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveRunningProjectId(null);
+    setLiveProgress(null);
+  };
+
   const handleClose = () => {
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveRunningProjectId(null);
+    setLiveProgress(null);
     resetFeedback();
     onClose();
   };
 
   const summaryBits: string[] = [`${built.storyCount} خبر`, `${built.videoCount} ویدئو`];
   if (built.cachedArticleCount > 0) {
-    summaryBits.push(`${built.cachedArticleCount} متن کامل آفلاین`);
+    summaryBits.push(`${built.cachedArticleCount} متن کامل مقاله`);
+  }
+  if (built.transcriptVideoCount > 0) {
+    summaryBits.push(`${built.transcriptVideoCount} زیرنویس ویدئو`);
+  }
+  if (built.offlineIntelSummary.liveMatchCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.liveMatchCount} خبر زنده علمی`);
   }
   if (built.offlineIntelSummary.matchedSpaceCount > 0) {
-    summaryBits.push(`${built.offlineIntelSummary.matchedSpaceCount} خبر خودکار فضایی`);
+    summaryBits.push(`${built.offlineIntelSummary.matchedSpaceCount} خبر هم‌موضوع`);
   }
   if (built.offlineIntelSummary.gapCount > 0) {
     summaryBits.push(`${built.offlineIntelSummary.gapCount} شکاف محتوا`);
@@ -334,6 +547,9 @@ export function ProjectPromptModal({
   }
   if (built.offlineIntelSummary.channelVideoCount > 0) {
     summaryBits.push(`${built.offlineIntelSummary.channelVideoCount} ویدئوی تحلیل کانال`);
+  }
+  if (built.offlineIntelSummary.searchVideoCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.searchVideoCount} ویدئوی سرچ یوتیوب`);
   }
   if (built.noteCount > 0) summaryBits.push(`${built.noteCount} یادداشت`);
   if (built.quoteCount > 0) summaryBits.push(`${built.quoteCount} نقل‌قول`);
@@ -348,9 +564,18 @@ export function ProjectPromptModal({
     (offlineIntel?.counts.gapCount ?? 0) +
     (offlineIntel?.counts.youtubeUpdateCount ?? 0);
   const radarIntelCount =
-    (offlineIntel?.counts.radarVideoCount ?? 0) + (offlineIntel?.counts.pythonRowCount ?? 0);
+    (offlineIntel?.counts.radarVideoCount ?? 0) +
+    (offlineIntel?.counts.pythonRowCount ?? 0) +
+    (offlineIntel?.counts.searchVideoCount ?? 0);
   const channelIntelCount = offlineIntel?.counts.channelVideoCount ?? 0;
   const hasAnyLocalSource = newsIntelCount > 0 || radarIntelCount > 0 || channelIntelCount > 0;
+  const brainSynthesis = offlineIntel?.brainSynthesis ?? null;
+  const brainVerdictFa =
+    brainSynthesis?.formatVerdict === 'long'
+      ? 'اولویت سناریوی بلند'
+      : brainSynthesis?.formatVerdict === 'short'
+        ? 'اولویت Shorts'
+        : 'ترکیب بلند + Shorts';
 
   const titleIsFa = hasPersianScript(project.name);
   const auditToneColor =
@@ -469,6 +694,99 @@ export function ProjectPromptModal({
               )}
             </PressableFeedback>
 
+            <View style={styles.liveBox}>
+              <View style={styles.liveHeaderRow}>
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text style={[styles.liveTitle, styles.faRtl]}>
+                    تحقیق زنده و تکمیل پرامپت (بدون API هوش مصنوعی)
+                  </Text>
+                  <Text style={[styles.liveSubtitle, styles.faRtl]}>
+                    خودکار اخبار NASA/arXiv، متن کامل مقالات، اسکن رادار/پایتون، تحلیل کانال و
+                    زیرنویس ویدئوها را می‌گیرد.
+                  </Text>
+                </View>
+                {liveRunning ? (
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityLabel="توقف تحقیق زنده"
+                    onPress={handleCancelLiveResearch}
+                    style={[styles.liveBtn, styles.liveBtnStop]}
+                  >
+                    <X size={13} color={palette.danger} strokeWidth={2.2} />
+                    <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.danger }]}>
+                      توقف
+                    </Text>
+                  </PressableFeedback>
+                ) : (
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityLabel="شروع تحقیق زنده و تکمیل پرامپت"
+                    onPress={() => void handleStartLiveResearch()}
+                    style={[styles.liveBtn, styles.liveBtnStart]}
+                  >
+                    {liveSummary ? (
+                      <RefreshCw size={13} color={palette.nebula} strokeWidth={2.1} />
+                    ) : (
+                      <Radar size={13} color={palette.nebula} strokeWidth={2.1} />
+                    )}
+                    <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.nebula }]}>
+                      {liveSummary ? 'به‌روزرسانی تحقیق' : 'تحقیق خودکار'}
+                    </Text>
+                  </PressableFeedback>
+                )}
+              </View>
+
+              {liveRunning && liveProgress && (
+                <View style={styles.liveProgressWrap}>
+                  <View style={styles.liveProgressTop}>
+                    <ActivityIndicator size="small" color={palette.nebula} />
+                    <Text style={[styles.liveProgressText, styles.faRtl]}>
+                      {liveProgress.messageFa}
+                    </Text>
+                    <Text style={styles.liveProgressPct}>{liveProgress.progressPct}%</Text>
+                  </View>
+                  <View style={styles.liveTrack}>
+                    <View
+                      style={[
+                        styles.liveFill,
+                        { width: `${Math.max(6, Math.min(100, liveProgress.progressPct))}%` },
+                      ]}
+                    />
+                  </View>
+                </View>
+              )}
+
+              {!liveRunning && liveSummary && (
+                <View style={styles.liveSummaryWrap}>
+                  <View style={styles.liveSummaryRow}>
+                    <CheckCircle2 size={13} color={palette.live} strokeWidth={2} />
+                    <View style={{ flex: 1, gap: 2 }}>
+                      <Text numberOfLines={1} style={[styles.liveQueryText, styles.enLtr]}>
+                        Query: {liveSummary.topicQuery}
+                      </Text>
+                      <Text style={[styles.liveSummaryText, styles.faRtl]}>
+                        {displayFaText(
+                          `${liveSummary.liveNewsCount} خبر زنده · ${liveSummary.fullArticlesCount} مقاله کامل · ${liveSummary.transcriptCount} زیرنویس · ${liveSummary.chapterVideoCount} فصل · ${liveSummary.commentVideoCount} کامنت` +
+                            (liveSummary.channelAnalyzedTitle
+                              ? ` · کانال ${liveSummary.channelAnalyzedTitle}`
+                              : ''),
+                        )}
+                      </Text>
+                    </View>
+                  </View>
+                  {liveSummary.warnings.map((w) => (
+                    <Text key={w} style={[styles.liveWarnText, styles.faRtl]}>
+                      {displayFaText(`• ${w}`)}
+                    </Text>
+                  ))}
+                </View>
+              )}
+
+              {!liveRunning && !!liveError && (
+                <Text style={[styles.liveErrorText, styles.faRtl]}>{liveError}</Text>
+              )}
+            </View>
+
             <View style={styles.group}>
               <View style={styles.groupHead}>
                 <Text style={[styles.groupLabel, styles.faRtl]}>نوع خروجی</Text>
@@ -527,6 +845,34 @@ export function ProjectPromptModal({
                 })}
               </View>
               <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
+            </View>
+
+            <View style={styles.group}>
+              <Text style={[styles.groupLabel, styles.faRtl]}>سطح مخاطب و عمق علمی</Text>
+              <View style={styles.chipRow}>
+                {AUDIENCE_DEPTH_OPTIONS.map((opt) => {
+                  const selected = audienceDepth === opt.id;
+                  return (
+                    <PressableFeedback
+                      key={opt.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        setAudienceDepth(opt.id);
+                        resetFeedback();
+                      }}
+                      style={[styles.lenChip, selected && styles.lenChipActive]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.lenText, styles.faRtl, selected && styles.lenTextActive]}
+                      >
+                        {opt.label}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
             </View>
 
             {(mode === 'long' || mode === 'short') && (
@@ -649,7 +995,7 @@ export function ProjectPromptModal({
                           includeRadarIntel && styles.toggleTextActive,
                         ]}
                       >
-                        رادار + پایتون اسکواد ({radarIntelCount})
+                        رادار + پایتون + سرچ ({radarIntelCount})
                       </Text>
                     </PressableFeedback>
                   )}
@@ -682,8 +1028,18 @@ export function ProjectPromptModal({
                 </View>
               ) : (
                 <Text style={[styles.toneHint, styles.faRtl]}>
-                  هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ یک بار تب‌های خبر یا رادار
-                  را باز کنی خودکار به پرامپت اضافه می‌شوند.
+                  هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ یک بار تب‌های خبر، سرچ یا
+                  رادار را باز کنی خودکار به مغز پرامپت اضافه می‌شوند.
+                </Text>
+              )}
+              {brainSynthesis && brainSynthesis.activeEngines.length > 0 && (
+                <Text style={[styles.toneHint, styles.faRtl]}>
+                  {displayFaText(
+                    `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور فعال): ${brainVerdictFa}` +
+                      (brainSynthesis.provenHookWords.length > 0
+                        ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
+                        : ''),
+                  )}
                 </Text>
               )}
             </View>
@@ -968,6 +1324,113 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     auditRowText: {
       flex: 1,
       color: palette.faText,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    liveBox: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.nebulaBorder,
+      backgroundColor: palette.nebulaSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 9,
+      gap: 7,
+    },
+    liveHeaderRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    liveTitle: {
+      color: palette.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    liveSubtitle: {
+      color: palette.secondary,
+      fontSize: 10.5,
+      lineHeight: 15,
+    },
+    liveBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      borderRadius: 10,
+      borderWidth: 1,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    liveBtnStart: {
+      borderColor: palette.nebulaBorder,
+      backgroundColor: palette.panel,
+    },
+    liveBtnStop: {
+      borderColor: palette.dangerBorder,
+      backgroundColor: palette.dangerSoft,
+    },
+    liveBtnText: {
+      fontSize: 11.5,
+      fontWeight: '700',
+    },
+    liveProgressWrap: {
+      gap: 5,
+    },
+    liveProgressTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+    },
+    liveProgressText: {
+      flex: 1,
+      color: palette.faText,
+      fontSize: 11,
+    },
+    liveProgressPct: {
+      color: palette.nebula,
+      fontSize: 11,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    liveTrack: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: palette.raised,
+      overflow: 'hidden',
+    },
+    liveFill: {
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: palette.nebula,
+    },
+    liveSummaryWrap: {
+      gap: 4,
+      paddingTop: 4,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+    },
+    liveSummaryRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 6,
+    },
+    liveQueryText: {
+      color: palette.secondary,
+      fontSize: 10.5,
+      fontWeight: '600',
+    },
+    liveSummaryText: {
+      color: palette.live,
+      fontSize: 11,
+      lineHeight: 16,
+      fontWeight: '600',
+    },
+    liveWarnText: {
+      color: palette.amber,
+      fontSize: 10.5,
+      lineHeight: 15,
+    },
+    liveErrorText: {
+      color: palette.danger,
       fontSize: 11,
       lineHeight: 16,
     },

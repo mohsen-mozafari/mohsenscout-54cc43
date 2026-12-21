@@ -1,6 +1,6 @@
 import { buildChannelAnalysis } from './channel-analysis';
 import { computeNewsContentGaps, type ContentGapItem } from './content-gap';
-import type { Story } from './feed';
+import { canonicalStoryUrl, type Story } from './feed';
 import { analyzeOpportunityVideos, type RadarVideoSnapshot } from './opportunity';
 import type {
   GlossaryEntry,
@@ -13,11 +13,13 @@ import type {
 } from './research-utils';
 import { normalizeResearchText, tokenizeTitle } from './vendor/openoutlier/ai';
 import type { Video } from './youtube';
+import type { VideoTranscriptBundle } from './youtube-transcripts';
 
 export interface MatchedSpaceStory {
   story: Story;
   relevanceScore: number;
   matchedTerms: string[];
+  matchedFromLive?: boolean;
 }
 
 export interface OfflineRadarCandidateSummary {
@@ -116,13 +118,51 @@ export interface OfflineChannelIntel {
   topOutliers: OfflineChannelOutlierSummary[];
 }
 
+export interface OfflineSearchVideoSummary {
+  id: string;
+  url: string;
+  title: string;
+  channel: string;
+  duration: string;
+  views: number | null;
+  viewsPerDay: number | null;
+  engagementRatePct: number | null;
+}
+
+export interface OfflineSearchIntel {
+  query: string;
+  savedAtIso: string;
+  totalItems: number;
+  topicMatchesProject: boolean;
+  topVideos: OfflineSearchVideoSummary[];
+}
+
+export interface BrainSynthesis {
+  activeEngines: string[];
+  formatVerdict: 'long' | 'short' | 'hybrid';
+  formatRationale: string;
+  provenHookWords: string[];
+  convergenceSignals: string[];
+  competitorHooks: Array<{
+    videoTitle: string;
+    channel: string;
+    openingHook: string;
+    chapterCount: number;
+  }>;
+  audienceQuestions: string[];
+  creatorTagSignals: Array<{ tag: string; title: string; note: string }>;
+  recommendedUploadWindow: string;
+}
+
 export interface OfflineIntelCounts {
   matchedSpaceCount: number;
+  liveMatchCount: number;
   gapCount: number;
   youtubeUpdateCount: number;
   radarVideoCount: number;
   pythonRowCount: number;
   channelVideoCount: number;
+  searchVideoCount: number;
 }
 
 export interface OfflineProjectIntel {
@@ -133,6 +173,8 @@ export interface OfflineProjectIntel {
   radarIntel: OfflineRadarIntel | null;
   pythonScoutIntel: OfflinePythonScoutIntel | null;
   channelIntel: OfflineChannelIntel | null;
+  searchIntel: OfflineSearchIntel | null;
+  brainSynthesis: BrainSynthesis;
   counts: OfflineIntelCounts;
 }
 
@@ -142,9 +184,12 @@ export interface CollectOfflineProjectIntelInput {
   projectVideos: Video[];
   annotations?: Record<string, ItemAnnotation>;
   glossary?: GlossaryEntry[];
+  customFocus?: string;
   spaceDeskStories?: Story[];
+  liveStories?: Story[];
   youtubeDeskStories?: Story[];
   savedVideos?: Video[];
+  videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
   lastRadarSearch?: LastRadarSession | null;
   radarHistory?: Record<string, RadarVideoSnapshot>;
   lastPythonScout?: LastPythonScoutSession | null;
@@ -161,9 +206,10 @@ function buildProjectKeywordSet(params: {
   projectVideos: Video[];
   annotations?: Record<string, ItemAnnotation>;
   glossary?: GlossaryEntry[];
+  customFocus?: string;
 }): { tokens: Set<string>; phrases: string[] } {
-  const { project, projectStories, projectVideos, annotations, glossary } = params;
-  const parts: string[] = [project.name, project.description ?? ''];
+  const { project, projectStories, projectVideos, annotations, glossary, customFocus } = params;
+  const parts: string[] = [project.name, project.description ?? '', customFocus ?? ''];
 
   for (const s of projectStories) {
     parts.push(s.title);
@@ -248,6 +294,18 @@ function readStr(val: unknown): string {
   return typeof val === 'string' ? val.trim() : '';
 }
 
+function parseVideoStatNum(video: Video, label: string): number | null {
+  const entry = video.stats.find((s) => s.label.toLowerCase() === label.toLowerCase());
+  if (!entry) return null;
+  return readNum(entry.count);
+}
+
+function formatCompactStat(val: number): string {
+  if (val >= 1_000_000) return `${(val / 1_000_000).toFixed(1)}M`;
+  if (val >= 1_000) return `${(val / 1_000).toFixed(1)}K`;
+  return String(Math.round(val));
+}
+
 function extractVideoIdFromRow(row: Record<string, unknown>): string {
   const direct = readStr(row['Video ID']);
   if (direct) return direct;
@@ -283,9 +341,12 @@ export function collectOfflineProjectIntel(
     projectVideos,
     annotations,
     glossary,
+    customFocus,
     spaceDeskStories = [],
+    liveStories = [],
     youtubeDeskStories = [],
     savedVideos = [],
+    videoTranscripts = {},
     lastRadarSearch = null,
     radarHistory = {},
     lastPythonScout = null,
@@ -299,34 +360,60 @@ export function collectOfflineProjectIntel(
     projectVideos,
     annotations,
     glossary,
+    customFocus,
   });
 
   const existingStoryIds = new Set(projectStories.map((s) => s.id));
+  const existingStoryUrls = new Set(
+    projectStories.map((s) => (s.url ? canonicalStoryUrl(s.url) : '')).filter(Boolean),
+  );
+  const liveStoryIds = new Set<string>();
   const seenSpaceIds = new Set<string>();
+  const seenSpaceUrls = new Set<string>();
   const uniqueSpaceStories: Story[] = [];
+
+  for (const story of liveStories) {
+    if (!story.id || seenSpaceIds.has(story.id)) continue;
+    const canon = story.url ? canonicalStoryUrl(story.url) : '';
+    if (canon && seenSpaceUrls.has(canon)) continue;
+    seenSpaceIds.add(story.id);
+    if (canon) seenSpaceUrls.add(canon);
+    liveStoryIds.add(story.id);
+    uniqueSpaceStories.push(story);
+  }
   for (const story of spaceDeskStories) {
     if (!story.id || seenSpaceIds.has(story.id)) continue;
+    const canon = story.url ? canonicalStoryUrl(story.url) : '';
+    if (canon && seenSpaceUrls.has(canon)) continue;
     seenSpaceIds.add(story.id);
+    if (canon) seenSpaceUrls.add(canon);
     uniqueSpaceStories.push(story);
   }
 
-  // 1. Auto-match relevant cached Space Desk stories not already linked in this project.
+  // 1. Auto-match relevant Space Desk + Live Research stories not already linked in this project.
   const matchedSpaceStories: MatchedSpaceStory[] = [];
   for (const story of uniqueSpaceStories) {
-    if (existingStoryIds.has(story.id)) continue;
+    const canon = story.url ? canonicalStoryUrl(story.url) : '';
+    if (existingStoryIds.has(story.id) || (canon && existingStoryUrls.has(canon))) continue;
+    const isLive = liveStoryIds.has(story.id);
     const rel = scoreTextRelevance(`${story.title} ${story.summary}`, keywords);
-    if (rel.score <= 0) continue;
+    if (!isLive && rel.score <= 0) continue;
     const officialBoost = story.official ? 1.5 : 0;
+    const relevanceScore = isLive
+      ? Math.max(2.5, rel.score + 3) + officialBoost
+      : rel.score + officialBoost;
     matchedSpaceStories.push({
       story,
-      relevanceScore: rel.score + officialBoost,
-      matchedTerms: rel.matched,
+      relevanceScore,
+      matchedTerms: rel.matched.length > 0 ? rel.matched : ['live-search'],
+      matchedFromLive: isLive,
     });
   }
   matchedSpaceStories.sort(
     (a, b) => b.relevanceScore - a.relevanceScore || (b.story.date ?? 0) - (a.story.date ?? 0),
   );
-  const topMatchedSpace = matchedSpaceStories.slice(0, 6);
+  const topMatchedSpace = matchedSpaceStories.slice(0, 8);
+  const liveMatchCount = topMatchedSpace.filter((m) => m.matchedFromLive).length;
 
   // 2. Compute offline Content Gaps across local Space stories & all cached/saved videos.
   const allKnownVideos = dedupeVideos([
@@ -517,6 +604,207 @@ export function collectOfflineProjectIntel(
     };
   }
 
+  // 7. YouTube Search session offline intelligence.
+  let searchIntel: OfflineSearchIntel | null = null;
+  if (lastSearch && lastSearch.items.length > 0) {
+    const searchRel = scoreTextRelevance(
+      `${lastSearch.query} ${lastSearch.items
+        .slice(0, 5)
+        .map((v) => v.title)
+        .join(' ')}`,
+      keywords,
+    );
+    const nowMs = Date.now();
+    const topVideos: OfflineSearchVideoSummary[] = lastSearch.items.slice(0, 6).map((v) => {
+      const views = parseVideoStatNum(v, 'views');
+      const likes = parseVideoStatNum(v, 'likes');
+      const comments = parseVideoStatNum(v, 'comments');
+      const publishedMs = v.date ? Date.parse(v.date) : NaN;
+      const viewsPerDay =
+        views !== null && Number.isFinite(publishedMs) && publishedMs <= nowMs + 60_000
+          ? views / Math.max(1 / 24, (nowMs - publishedMs) / (24 * 60 * 60 * 1000))
+          : null;
+      const engagementRatePct =
+        views !== null && views > 0 && (likes !== null || comments !== null)
+          ? (((likes ?? 0) + (comments ?? 0)) / views) * 100
+          : null;
+      return {
+        id: v.id,
+        url: `https://www.youtube.com/watch?v=${v.id}`,
+        title: v.title,
+        channel: v.channel,
+        duration: v.duration ?? '',
+        views,
+        viewsPerDay,
+        engagementRatePct,
+      };
+    });
+    if (topVideos.length > 0) {
+      searchIntel = {
+        query: lastSearch.query,
+        savedAtIso: new Date(lastSearch.savedAt).toISOString().slice(0, 10),
+        totalItems: lastSearch.items.length,
+        topicMatchesProject: searchRel.score >= 2,
+        topVideos,
+      };
+    }
+  }
+
+  // 8. Cross-Engine Brain Synthesis
+  const activeEngines: string[] = [];
+  if (topMatchedSpace.length > 0 || projectStories.length > 0)
+    activeEngines.push('Space & Science News');
+  if (youtubePolicyUpdates.length > 0) activeEngines.push('YouTube Creator Desk');
+  if (contentGaps.length > 0) activeEngines.push('Content Gap Detector');
+  if (radarIntel) activeEngines.push('Opportunity Radar');
+  if (pythonScoutIntel) activeEngines.push('Python Scout');
+  if (channelIntel) activeEngines.push('Channel Analyzer');
+  if (searchIntel) activeEngines.push('YouTube Search');
+
+  let formatVerdict: BrainSynthesis['formatVerdict'] = 'hybrid';
+  let formatRationale =
+    'Insufficient Shorts vs. Long-form median comparison yet; pair one anchor Long-form documentary with 1-2 curiosity Shorts feeding viewers into the main video.';
+  const longMed = channelIntel?.longMedianViews ?? radarIntel?.longMedianViews ?? null;
+  const shortMed = channelIntel?.shortMedianViews ?? radarIntel?.shortMedianViews ?? null;
+  if (longMed !== null && shortMed !== null && (longMed > 0 || shortMed > 0)) {
+    if (longMed >= shortMed * 1.15) {
+      formatVerdict = 'long';
+      formatRationale = `Long-form median (${formatCompactStat(longMed)} views) outperforms Shorts median (${formatCompactStat(shortMed)} views) in the active benchmark — prioritize deep retention storytelling and monetizable 10–18m watch time.`;
+    } else if (shortMed > longMed * 1.35) {
+      formatVerdict = 'short';
+      formatRationale = `Shorts median (${formatCompactStat(shortMed)} views) leads Long-form (${formatCompactStat(longMed)} views) for discovery speed — launch a high-loop Short hook to funnel viewers into the full documentary.`;
+    } else {
+      formatVerdict = 'hybrid';
+      formatRationale = `Long-form (${formatCompactStat(longMed)} med) and Shorts (${formatCompactStat(shortMed)} med) are balanced — publish the flagship documentary and cut 2 teaser Shorts from its sharpest paradox.`;
+    }
+  } else if (radarIntel && radarIntel.longCount > radarIntel.shortCount * 2) {
+    formatVerdict = 'long';
+    formatRationale = `Breakout leaders in Radar skew heavily toward Long-form (${radarIntel.longCount} long vs ${radarIntel.shortCount} shorts).`;
+  }
+
+  const hookWordSet = new Set<string>();
+  const provenHookWords: string[] = [];
+  const pushHookWord = (w: string) => {
+    const clean = w.trim();
+    if (!clean) return;
+    const key = clean.toLowerCase();
+    if (hookWordSet.has(key)) return;
+    hookWordSet.add(key);
+    provenHookWords.push(clean);
+  };
+  for (const w of channelIntel?.winningTitleWordsLong ?? []) pushHookWord(w.word);
+  for (const p of radarIntel?.topPatterns ?? []) pushHookWord(p);
+  for (const ph of radarIntel?.topPhrases ?? []) pushHookWord(ph);
+  for (const ph of channelIntel?.titlePhrases ?? []) pushHookWord(ph);
+
+  const convergenceSignals: string[] = [];
+  const officialHits = [
+    ...projectStories.filter((s) => s.official),
+    ...topMatchedSpace.filter((m) => m.story.official).map((m) => m.story),
+  ];
+  const onTopicGaps = contentGaps.filter((g) => g.onTopic || g.coverageStatus === 'untracked');
+  if (officialHits.length > 0 && onTopicGaps.length > 0) {
+    convergenceSignals.push(
+      `[OFFICIAL NEWS + UNCOVERED GAP] ${officialHits.length} official science source(s) intersect with ${onTopicGaps.length} low-competition YouTube news gap(s) (top gap score: ${onTopicGaps[0]?.gapScore ?? 0}).`,
+    );
+  }
+  if (radarIntel?.topicMatchesProject && pythonScoutIntel?.topicMatchesProject) {
+    convergenceSignals.push(
+      `[DOUBLE BREAKOUT VALIDATION] Both Opportunity Radar (${radarIntel.analyzedVideos} videos) and Python Scout (${pythonScoutIntel.rowCount} rows) confirm active audience demand on this topic.`,
+    );
+  } else if (radarIntel?.topicMatchesProject || pythonScoutIntel?.topicMatchesProject) {
+    convergenceSignals.push(
+      `[TOPIC DEMAND CONFIRMED] Live outlier engine signals confirm viewer momentum on this exact topic.`,
+    );
+  }
+  if (channelIntel && provenHookWords.length > 0) {
+    convergenceSignals.push(
+      `[TITLE DNA MATCH] Channel Analyzer & Radar share high-performing hook patterns: ${provenHookWords.slice(0, 6).join(', ')}.`,
+    );
+  }
+
+  const videoCatalog = new Map<string, { title: string; channel: string }>();
+  for (const v of projectVideos) videoCatalog.set(v.id, { title: v.title, channel: v.channel });
+  for (const c of radarIntel?.topCandidates ?? []) {
+    if (!videoCatalog.has(c.id)) videoCatalog.set(c.id, { title: c.title, channel: c.channel });
+  }
+  for (const r of pythonScoutIntel?.topRows ?? []) {
+    if (r.videoId && !videoCatalog.has(r.videoId)) {
+      videoCatalog.set(r.videoId, { title: r.title, channel: r.channel || 'YouTube' });
+    }
+  }
+  for (const s of searchIntel?.topVideos ?? []) {
+    if (!videoCatalog.has(s.id)) videoCatalog.set(s.id, { title: s.title, channel: s.channel });
+  }
+
+  const competitorHooks: BrainSynthesis['competitorHooks'] = [];
+  const commentSet = new Set<string>();
+  const audienceQuestions: string[] = [];
+  const pushComment = (raw: string) => {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    if (!clean || commentSet.has(clean)) return;
+    commentSet.add(clean);
+    audienceQuestions.push(clean);
+  };
+
+  for (const [vidId, vt] of Object.entries(videoTranscripts)) {
+    if (!vt) continue;
+    const meta = videoCatalog.get(vidId);
+    if (vt.openingHook?.trim()) {
+      competitorHooks.push({
+        videoTitle: meta?.title || vidId,
+        channel: meta?.channel || 'YouTube',
+        openingHook: vt.openingHook.trim(),
+        chapterCount: vt.chapters.length,
+      });
+    }
+    for (const cm of vt.topComments) pushComment(cm);
+  }
+  for (const row of pythonScoutIntel?.topRows ?? []) {
+    if (row.topComment) pushComment(row.topComment);
+  }
+
+  const creatorTagSignals: BrainSynthesis['creatorTagSignals'] = [];
+  if (annotations) {
+    for (const s of projectStories) {
+      const ann = annotations[`story:${s.id}`];
+      if (ann?.tag || ann?.note?.trim()) {
+        creatorTagSignals.push({
+          tag: ann.tag || 'Note',
+          title: s.title,
+          note: ann.note?.trim() ?? '',
+        });
+      }
+    }
+    for (const v of projectVideos) {
+      const ann = annotations[`video:${v.id}`];
+      if (ann?.tag || ann?.note?.trim()) {
+        creatorTagSignals.push({
+          tag: ann.tag || 'Note',
+          title: v.title,
+          note: ann.note?.trim() ?? '',
+        });
+      }
+    }
+  }
+
+  const bestTime = channelIntel?.bestTimes[0];
+  const recommendedUploadWindow = bestTime
+    ? `${bestTime.day} ${String(bestTime.hourUtc).padStart(2, '0')}:00 UTC (~${formatCompactStat(bestTime.medianViews)} median views)`
+    : '';
+
+  const brainSynthesis: BrainSynthesis = {
+    activeEngines,
+    formatVerdict,
+    formatRationale,
+    provenHookWords: provenHookWords.slice(0, 10),
+    convergenceSignals,
+    competitorHooks: competitorHooks.slice(0, 5),
+    audienceQuestions: audienceQuestions.slice(0, 8),
+    creatorTagSignals: creatorTagSignals.slice(0, 10),
+    recommendedUploadWindow,
+  };
+
   return {
     topicKeywords: [...keywords.tokens].slice(0, 12),
     matchedSpaceStories: topMatchedSpace,
@@ -525,13 +813,17 @@ export function collectOfflineProjectIntel(
     radarIntel,
     pythonScoutIntel,
     channelIntel,
+    searchIntel,
+    brainSynthesis,
     counts: {
       matchedSpaceCount: topMatchedSpace.length,
+      liveMatchCount,
       gapCount: contentGaps.length,
       youtubeUpdateCount: youtubePolicyUpdates.length,
       radarVideoCount: radarIntel?.analyzedVideos ?? 0,
       pythonRowCount: pythonScoutIntel?.rowCount ?? 0,
       channelVideoCount: channelIntel?.videoCount ?? 0,
+      searchVideoCount: searchIntel?.topVideos.length ?? 0,
     },
   };
 }

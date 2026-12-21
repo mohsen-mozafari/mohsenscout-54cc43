@@ -1,5 +1,5 @@
 import { BlurView } from 'expo-blur';
-import { Bookmark, MonitorPlay, Orbit, Radar, Search } from 'lucide-react-native';
+import { FolderKanban, MonitorPlay, Orbit, Radar, Search } from 'lucide-react-native';
 import { memo, useEffect, useState } from 'react';
 import { I18nManager, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, {
@@ -73,7 +73,7 @@ const TabIcon = memo(function TabIcon({
     return <Search size={size} color={color} strokeWidth={strokeWidth} />;
   }
   if (name === 'library') {
-    return <Bookmark size={size} color={color} strokeWidth={strokeWidth} />;
+    return <FolderKanban size={size} color={color} strokeWidth={strokeWidth} />;
   }
   return <Orbit size={size} color={color} strokeWidth={strokeWidth} />;
 });
