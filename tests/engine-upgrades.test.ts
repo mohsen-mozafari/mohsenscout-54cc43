@@ -5,6 +5,7 @@ import { buildChannelAnalysis } from '../lib/scout/channel-analysis';
 import { classifyNewsContentGaps, computeNewsContentGaps } from '../lib/scout/content-gap';
 import type { Story } from '../lib/scout/feed';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
+import { buildProjectPrompt, LARGE_PROMPT_CHAR_LIMIT } from '../lib/scout/project-prompt';
 import { formatProjectMarkdown } from '../lib/scout/research-utils';
 import {
   ensureResolvedPhotosHydrated,
@@ -615,4 +616,142 @@ void test('Upgrade — formatProjectMarkdown exports summary stats, production t
   assert.ok(md.includes('## Key Glossary Terms'));
   assert.ok(md.includes('**James Webb** → جیمز وب'));
   assert.ok(!md.includes('Unrelated Term'));
+});
+
+void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination rules, and matching glossary only', () => {
+  const story: Story = {
+    id: 'st-prompt-1',
+    title: 'James Webb detects methane on exoplanet',
+    url: 'https://example.org/jwst-methane',
+    source: 'NASA',
+    publisher: 'NASA',
+    official: true,
+    summary: 'Methane signature reported in atmospheric spectrum.',
+    body: '',
+    date: Date.parse('2026-12-19T00:00:00Z'),
+  };
+  const baseInput = {
+    project: {
+      id: 'proj-p1',
+      name: 'بررسی متان در سیاره فراخورشیدی',
+      description: 'قسمت جدید کانال',
+      storyIds: ['st-prompt-1'],
+      videoIds: ['vid-p1'],
+      createdAt: 1000,
+      updatedAt: 2000,
+    },
+    stories: [story],
+    videos: [
+      {
+        id: 'vid-p1',
+        title: 'Spectroscopy explained',
+        description: '',
+        channel: 'Space Lab',
+        duration: '10:00',
+        stats: [{ label: 'views', count: '32000' }],
+      },
+    ],
+    annotations: {
+      'story:st-prompt-1': {
+        tag: 'Script' as const,
+        note: 'شروع با مقایسه زمین',
+        quotes: ['A distinct methane band was observed.'],
+      },
+    },
+    timestampNotes: {
+      'vid-p1': [{ id: 't1', seconds: 42, text: 'Show chart', createdAt: 1200 }],
+    },
+    glossary: [
+      { id: 'g1', source: 'James Webb', target: 'تلسکوپ جیمز وب' },
+      { id: 'g2', source: 'Unrelated Rocket', target: 'موشک نامرتبط' },
+    ],
+  };
+
+  const longSci = buildProjectPrompt({ ...baseInput, mode: 'long', tone: 'scientific' });
+  assert.equal(longSci.isEmpty, false);
+  assert.equal(longSci.isLarge, false);
+  assert.equal(longSci.storyCount, 1);
+  assert.equal(longSci.videoCount, 1);
+  assert.equal(longSci.noteCount, 1);
+  assert.equal(longSci.quoteCount, 1);
+  assert.equal(longSci.timestampCount, 1);
+  assert.equal(longSci.glossaryCount, 1);
+  assert.ok(longSci.wordCount > 50);
+  assert.ok(longSci.prompt.includes('فقط از داده‌های واقعی پایین استفاده کن'));
+  assert.ok(longSci.prompt.includes('مستند، دقیق، علمی'));
+  assert.ok(longSci.prompt.includes('[B-Roll:'));
+  assert.ok(longSci.prompt.includes('تلسکوپ جیمز وب'));
+  assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
+  assert.ok(longSci.prompt.includes('A distinct methane band was observed.'));
+  assert.ok(longSci.prompt.includes('Show chart'));
+
+  const shortCasual = buildProjectPrompt({ ...baseInput, mode: 'short', tone: 'casual' });
+  assert.ok(shortCasual.prompt.includes('۴۵ تا ۶۰ ثانیه‌ای'));
+  assert.ok(shortCasual.prompt.includes('قلاب ۳ ثانیه اول'));
+  assert.ok(shortCasual.prompt.includes('محاوره‌ای، روان، صمیمی'));
+
+  const titlesStory = buildProjectPrompt({ ...baseInput, mode: 'titles', tone: 'storytelling' });
+  assert.ok(titlesStory.prompt.includes('۱۰ عنوان فارسی متنوع'));
+  assert.ok(titlesStory.prompt.includes('۵ قلاب ۱۵ ثانیه اول'));
+  assert.ok(titlesStory.prompt.includes('داستانی و سینمایی'));
+
+  const titlesNews = buildProjectPrompt({ ...baseInput, mode: 'titles', tone: 'news' });
+  assert.ok(titlesNews.prompt.includes('خبری، فوری، مستقیم'));
+});
+
+void test('Prompt Builder — handles empty projects cleanly and flags large prompts accurately', () => {
+  const empty = buildProjectPrompt({
+    project: {
+      id: 'proj-empty',
+      name: 'آرتمیس ۳',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary: [],
+    mode: 'long',
+    tone: 'scientific',
+  });
+  assert.equal(empty.isEmpty, true);
+  assert.equal(empty.isLarge, false);
+  assert.equal(empty.glossaryCount, 0);
+  assert.ok(empty.prompt.includes('هنوز هیچ خبر یا ویدئویی به این پروژه متصل نشده است'));
+
+  const hugeSummary = 'داده علمی '.repeat(Math.ceil(LARGE_PROMPT_CHAR_LIMIT / 8));
+  const large = buildProjectPrompt({
+    project: {
+      id: 'proj-large',
+      name: 'پروژه بزرگ',
+      storyIds: ['s-big'],
+      videoIds: [],
+      createdAt: 1000,
+      updatedAt: 1000,
+    },
+    stories: [
+      {
+        id: 's-big',
+        title: 'Big story',
+        url: 'https://example.org/big',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        summary: hugeSummary,
+        body: '',
+        date: Date.parse('2026-12-19T00:00:00Z'),
+      },
+    ],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'scientific',
+  });
+  assert.equal(large.isEmpty, false);
+  assert.equal(large.isLarge, true);
+  assert.ok(large.charCount >= LARGE_PROMPT_CHAR_LIMIT);
 });

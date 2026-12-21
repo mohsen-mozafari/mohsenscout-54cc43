@@ -60,6 +60,7 @@ import { DiagnosticsCard } from '@/components/scout/library/DiagnosticsCard';
 import { NotesHub, type UnifiedNoteItem } from '@/components/scout/library/NotesHub';
 import { NewsCard } from '@/components/scout/NewsCard';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
+import { ProjectPromptModal } from '@/components/scout/ProjectPromptModal';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { clearMemoryArticleCache } from '@/lib/scout/article-reader';
@@ -282,6 +283,7 @@ export default function Library() {
   const [newProjectTitle, setNewProjectTitle] = useState('');
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
+  const [promptProjectId, setPromptProjectId] = useState<string | null>(null);
   const [packingProjectId, setPackingProjectId] = useState('');
   const [packProgress, setPackProgress] = useState('');
   const [packError, setPackError] = useState('');
@@ -1060,7 +1062,7 @@ export default function Library() {
                                 setProjectFilter(project.id);
                                 setSection('saved');
                               }}
-                              style={{ flex: 1, gap: 2 }}
+                              style={{ flex: 1, minWidth: 150, gap: 2 }}
                             >
                               <Text
                                 style={[
@@ -1078,6 +1080,11 @@ export default function Library() {
                               </Text>
                             </PressableFeedback>
                             <View style={styles.rowActions}>
+                              <Action
+                                title="Prompt"
+                                onPress={() => setPromptProjectId(project.id)}
+                                icon={<Sparkles size={13} color={palette.nebula} strokeWidth={2} />}
+                              />
                               <Action
                                 title={copiedProjectId === project.id ? 'Copied' : 'MD'}
                                 onPress={() => void handleExportProject(project.id, false)}
@@ -1652,6 +1659,29 @@ export default function Library() {
             onClose={() => setProjectPickerItem(null)}
           />
         )}
+
+        {(() => {
+          const activePromptProject = promptProjectId
+            ? projects.find((p) => p.id === promptProjectId)
+            : undefined;
+          if (!activePromptProject) return null;
+          const promptStories = items.filter((s) => activePromptProject.storyIds.includes(s.id));
+          const promptVideos = savedVideos.filter((v) =>
+            activePromptProject.videoIds.includes(v.id),
+          );
+          return (
+            <ProjectPromptModal
+              visible
+              project={activePromptProject}
+              stories={promptStories}
+              videos={promptVideos}
+              annotations={annotations}
+              timestampNotes={timestampNotes}
+              glossary={glossary}
+              onClose={() => setPromptProjectId(null)}
+            />
+          );
+        })()}
       </SafeAreaView>
     </View>
   );
@@ -1870,6 +1900,7 @@ const getStyles = createThemedStyles((p) => ({
   },
   projectRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
     padding: 11,
@@ -1885,7 +1916,10 @@ const getStyles = createThemedStyles((p) => ({
   },
   rowActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
+    justifyContent: 'flex-end',
+    marginLeft: 'auto',
     gap: 6,
   },
   iconBtn: {
