@@ -39,6 +39,8 @@ export interface VideoMetrics {
   engagementRate: number;
   likeRatio: number;
   outlierScore: number;
+  peerOutlierScore?: number;
+  peerBaselineKind?: 'short' | 'long' | 'sample';
 }
 
 export type VideoRow = RawVideo & VideoMetrics;

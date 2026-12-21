@@ -1,4 +1,4 @@
-import { getMetaValueStrict, setMetaValue } from './db';
+import { getMetaValueStrict, setMetaValueStrict } from './db';
 import { exportResolvedPhotos, hydrateResolvedPhotos } from './photo-quality';
 import { storagePool } from './scheduler';
 
@@ -71,7 +71,7 @@ export async function flushResolvedPhotosNow(): Promise<void> {
     dirty = false;
     const payload = exportResolvedPhotos(600);
     const run = storagePool
-      .enqueue(() => setMetaValue(RESOLVED_PHOTOS_META_KEY, payload), {
+      .enqueue(() => setMetaValueStrict(RESOLVED_PHOTOS_META_KEY, payload), {
         priority: 'high',
       })
       .catch((err) => {

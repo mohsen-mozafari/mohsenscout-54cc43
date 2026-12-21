@@ -42,7 +42,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
-import { computeNewsContentGaps } from '@/lib/scout/content-gap';
+import { classifyNewsContentGaps } from '@/lib/scout/content-gap';
 import { useNews } from '@/lib/scout/news-store';
 import {
   analyzeOpportunityVideos,
@@ -232,6 +232,20 @@ const RadarCandidateRow = memo(function RadarCandidateRow({
             </Text>
           </>
         )}
+        {item.viewsDelta !== null && item.viewsDelta > 0 && (
+          <>
+            <Text style={styles.detailDot}>·</Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.detailText, { color: palette.live, fontWeight: '700' }]}
+            >
+              +{compactCount(item.viewsDelta)}
+              {item.velocityDeltaPerDay !== null
+                ? ` (${compactCount(item.velocityDeltaPerDay)}/d)`
+                : ' since last scan'}
+            </Text>
+          </>
+        )}
         {item.scoreReasons.length > 0 && (
           <>
             <Text style={styles.detailDot}>·</Text>
@@ -257,6 +271,8 @@ export default function OpportunityRadarScreen() {
   const initializeConnection = useConnection((state) => state.initialize);
   const markConnection = useConnection((state) => state.mark);
   const savedVideos = useResearch((state) => state.savedVideos);
+  const glossary = useResearch((state) => state.glossary);
+  const lastSearchItems = useResearch((state) => state.lastSearch?.items);
   const toggleSavedVideo = useResearch((state) => state.toggleSavedVideo);
   const recordQuotaUsage = useResearch((state) => state.recordQuotaUsage);
   const pushSearchHistory = useResearch((state) => state.pushSearchHistory);
@@ -292,6 +308,10 @@ export default function OpportunityRadarScreen() {
   const [subscriberCounts, setSubscriberCounts] = useState<Record<string, number>>(
     () => lastRadarSearch?.subscriberCounts ?? {},
   );
+  const [baselineSnapshots, setBaselineSnapshots] = useState<
+    Record<string, { views: number; capturedAt: number }>
+  >(() => useResearch.getState().radarHistory);
+  const [scannedAt, setScannedAt] = useState<number | undefined>(() => lastRadarSearch?.savedAt);
   const [scannedQuery, setScannedQuery] = useState(() => lastRadarSearch?.query ?? '');
   const [searched, setSearched] = useState(() => Boolean(lastRadarSearch));
   const [loading, setLoading] = useState(false);
@@ -399,15 +419,26 @@ export default function OpportunityRadarScreen() {
 
   const analysis = useMemo(
     () =>
-      analyzeOpportunityVideos(videos, undefined, {
+      analyzeOpportunityVideos(videos, scannedAt, {
         query: scannedQuery,
         subscriberCounts,
+        previousSnapshots: baselineSnapshots,
       }),
-    [videos, scannedQuery, subscriberCounts],
+    [videos, scannedAt, scannedQuery, subscriberCounts, baselineSnapshots],
   );
-  const contentGaps = useMemo(
-    () => computeNewsContentGaps(spaceStories, videos),
-    [spaceStories, videos],
+  const extraCoverageVideos = useMemo(
+    () => (lastSearchItems ? [...savedVideos, ...lastSearchItems] : savedVideos),
+    [savedVideos, lastSearchItems],
+  );
+  const classifiedGaps = useMemo(
+    () =>
+      classifyNewsContentGaps(spaceStories, videos, {
+        query: scannedQuery,
+        glossary,
+        extraVideos: extraCoverageVideos,
+        maxItems: 4,
+      }),
+    [spaceStories, videos, scannedQuery, glossary, extraCoverageVideos],
   );
 
   const currentScanSig = useMemo(
@@ -613,6 +644,9 @@ export default function OpportunityRadarScreen() {
           return;
         }
         const savedAt = Date.now();
+        // Capture pre-scan history so returning videos show real growth since the previous scan.
+        setBaselineSnapshots({ ...useResearch.getState().radarHistory });
+        setScannedAt(savedAt);
         setVideos(result.items);
         setSubscriberCounts(nextSubscriberCounts);
         setScannedQuery(cleanQuery);
@@ -1128,7 +1162,9 @@ export default function OpportunityRadarScreen() {
       {hasResults && (
         <RadarInsightsPanel
           analysis={analysis}
-          contentGaps={contentGaps}
+          contentGaps={classifiedGaps.allGaps}
+          onTopicGaps={classifiedGaps.onTopicGaps}
+          freshHeadlines={classifiedGaps.freshHeadlines}
           activeFormat={formatFilter}
           onSelectFormat={setFormatFilter}
           onSelectPattern={handleSelectPattern}

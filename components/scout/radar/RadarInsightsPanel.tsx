@@ -36,6 +36,8 @@ export function formatTitleFormatLabel(value: string): string {
 type Props = {
   analysis: OpportunityAnalysis;
   contentGaps?: ContentGapItem[];
+  onTopicGaps?: ContentGapItem[];
+  freshHeadlines?: ContentGapItem[];
   activeFormat: TitleFormat | 'all';
   onSelectFormat: (format: TitleFormat | 'all') => void;
   onSelectPattern: (pattern: string) => void;
@@ -54,6 +56,8 @@ const TITLE_FORMAT_ORDER: readonly TitleFormat[] = [
 export const RadarInsightsPanel = memo(function RadarInsightsPanel({
   analysis,
   contentGaps = [],
+  onTopicGaps,
+  freshHeadlines,
   activeFormat,
   onSelectFormat,
   onSelectPattern,
@@ -249,12 +253,14 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
             </View>
           )}
 
-          {/* News-to-YouTube Content Gaps */}
-          {contentGaps.length > 0 && (
-            <View style={styles.section}>
-              <Text style={styles.sectionLabel}>Space news vs YouTube gaps</Text>
+          {/* News-to-YouTube Content Gaps (on-topic vs fresh headlines outside query) */}
+          {(() => {
+            const hasSplit = onTopicGaps !== undefined || freshHeadlines !== undefined;
+            const topicList = hasSplit ? (onTopicGaps ?? []) : contentGaps;
+            const freshList = hasSplit ? (freshHeadlines ?? []) : [];
+            const renderGapRows = (list: ContentGapItem[]) => (
               <View style={styles.pairList}>
-                {contentGaps.map((gap) => {
+                {list.map((gap) => {
                   const gapFa = hasPersianScript(gap.label);
                   return (
                     <PressableFeedback
@@ -280,8 +286,26 @@ export const RadarInsightsPanel = memo(function RadarInsightsPanel({
                   );
                 })}
               </View>
-            </View>
-          )}
+            );
+            return (
+              <>
+                {topicList.length > 0 && (
+                  <View style={styles.section}>
+                    <Text style={styles.sectionLabel}>
+                      {hasSplit ? 'On-topic news gaps' : 'Space news vs YouTube gaps'}
+                    </Text>
+                    {renderGapRows(topicList)}
+                  </View>
+                )}
+                {freshList.length > 0 && (
+                  <View style={styles.section}>
+                    <Text style={styles.sectionLabel}>Fresh headlines to scan</Text>
+                    {renderGapRows(freshList)}
+                  </View>
+                )}
+              </>
+            );
+          })()}
 
           {/* Length split (Long vs Short <=3m) */}
           {hasLengthSplit && (

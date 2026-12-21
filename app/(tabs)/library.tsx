@@ -412,6 +412,7 @@ export default function Library() {
       videos: projectVideos,
       annotations,
       timestampNotes,
+      glossary,
     });
     setPackError('');
     try {

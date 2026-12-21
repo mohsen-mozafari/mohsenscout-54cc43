@@ -17,11 +17,18 @@ export type OpportunityContentType = 'short' | 'long';
 export type SampleConfidence = 'high' | 'medium' | 'low';
 export type OpportunityBaselineKind = 'short' | 'long' | 'sample';
 
+export type RadarVideoSnapshot = {
+  views: number;
+  capturedAt: number;
+};
+
 export type OpportunityAnalyzeOptions = {
   /** Search query used to generate this sample (excluded from recurring hook chips). */
   query?: string;
   /** Optional map of YouTube channelId -> public subscriber count from channels.list. */
   subscriberCounts?: Record<string, number>;
+  /** Optional earlier Radar view snapshots keyed by videoId for cross-scan Velocity Delta. */
+  previousSnapshots?: Record<string, RadarVideoSnapshot>;
 };
 
 export type OpportunityCandidate = {
@@ -30,6 +37,9 @@ export type OpportunityCandidate = {
   likes: number | null;
   comments: number | null;
   viewsPerDay: number | null;
+  viewsDelta: number | null;
+  deltaHours: number | null;
+  velocityDeltaPerDay: number | null;
   engagementRatePct: number | null;
   relativeToMedian: number | null;
   baselineKind: OpportunityBaselineKind;
@@ -95,6 +105,7 @@ export type OpportunityAnalysis = {
 };
 
 const PEER_BASELINE_MIN_VIDEOS = 4;
+const MIN_SNAPSHOT_DELTA_MS = 15 * 60_000;
 
 function readCount(video: Video, label: string): number | null {
   const raw = video.stats.find((item) => item.label === label)?.count;
@@ -273,6 +284,7 @@ export function analyzeOpportunityVideos(
   options?: OpportunityAnalyzeOptions,
 ): OpportunityAnalysis {
   const subscriberMap = options?.subscriberCounts ?? {};
+  const previousSnapshots = options?.previousSnapshots ?? {};
   const seenIds = new Set<string>();
   const uniqueVideos: Video[] = [];
   for (const video of videos) {
@@ -303,12 +315,31 @@ export function analyzeOpportunityVideos(
     const rawSubs = video.channelId ? subscriberMap[video.channelId] : undefined;
     const channelSubscribers =
       typeof rawSubs === 'number' && Number.isFinite(rawSubs) && rawSubs >= 0 ? rawSubs : null;
+    const prev = video.id ? previousSnapshots[video.id] : undefined;
+    let viewsDelta: number | null = null;
+    let deltaHours: number | null = null;
+    let velocityDeltaPerDay: number | null = null;
+    if (
+      prev &&
+      views !== null &&
+      Number.isFinite(prev.views) &&
+      Number.isFinite(prev.capturedAt) &&
+      now - prev.capturedAt >= MIN_SNAPSHOT_DELTA_MS &&
+      views >= prev.views
+    ) {
+      viewsDelta = views - prev.views;
+      deltaHours = (now - prev.capturedAt) / 3_600_000;
+      velocityDeltaPerDay = deltaHours > 0 ? (viewsDelta / deltaHours) * 24 : null;
+    }
     return {
       video,
       views,
       likes,
       comments,
       viewsPerDay: velocity?.perDay ?? null,
+      viewsDelta,
+      deltaHours,
+      velocityDeltaPerDay,
       engagementRatePct,
       ageDays,
       channelSubscribers,
@@ -392,6 +423,15 @@ export function analyzeOpportunityVideos(
     if (engFactor >= 1.07) {
       scoreReasons.push('high eng');
     }
+    if (
+      row.velocityDeltaPerDay !== null &&
+      row.viewsDelta !== null &&
+      row.viewsDelta > 0 &&
+      row.viewsPerDay !== null &&
+      row.velocityDeltaPerDay >= Math.max(row.viewsPerDay * 1.25, 1000)
+    ) {
+      scoreReasons.push('accelerating');
+    }
 
     const confidence: SampleConfidence =
       row.views === null || row.viewsPerDay === null
@@ -408,6 +448,9 @@ export function analyzeOpportunityVideos(
       likes: row.likes,
       comments: row.comments,
       viewsPerDay: row.viewsPerDay,
+      viewsDelta: row.viewsDelta,
+      deltaHours: row.deltaHours,
+      velocityDeltaPerDay: row.velocityDeltaPerDay,
       engagementRatePct: row.engagementRatePct,
       relativeToMedian,
       baselineKind,

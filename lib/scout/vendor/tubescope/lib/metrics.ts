@@ -9,11 +9,20 @@ export function median(nums: number[]): number {
     : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
 }
 
+const PEER_COHORT_MIN = 4;
+
 export function computeVideoRows(videos: RawVideo[], now: Date = new Date()): VideoRow[] {
-  const measurableViews = videos
-    .filter((video) => video.viewsAvailable !== false)
-    .map((video) => video.viewCount);
+  const measurable = videos.filter((video) => video.viewsAvailable !== false);
+  const measurableViews = measurable.map((video) => video.viewCount);
   const sampleMedian = median(measurableViews);
+  const shortViews = measurable
+    .filter((video) => video.durationSeconds > 0 && video.durationSeconds <= 180)
+    .map((video) => video.viewCount);
+  const longViews = measurable
+    .filter((video) => video.durationSeconds > 180)
+    .map((video) => video.viewCount);
+  const shortMedian = shortViews.length >= PEER_COHORT_MIN ? median(shortViews) : 0;
+  const longMedian = longViews.length >= PEER_COHORT_MIN ? median(longViews) : 0;
   return videos.map((video) => {
     const publishedMs = new Date(video.publishedAt).getTime();
     const ageMs = Number.isFinite(publishedMs) ? now.getTime() - publishedMs : 0;
@@ -24,6 +33,17 @@ export function computeVideoRows(videos: RawVideo[], now: Date = new Date()): Vi
       video.viewCount > 0 &&
       video.likesAvailable !== false &&
       video.commentsAvailable !== false;
+    const isShort = video.durationSeconds > 0 && video.durationSeconds <= 180;
+    const isLong = video.durationSeconds > 180;
+    let peerMedian = sampleMedian;
+    let peerBaselineKind: 'short' | 'long' | 'sample' = 'sample';
+    if (isShort && shortMedian > 0) {
+      peerMedian = shortMedian;
+      peerBaselineKind = 'short';
+    } else if (isLong && longMedian > 0) {
+      peerMedian = longMedian;
+      peerBaselineKind = 'long';
+    }
     return {
       ...video,
       ageDays,
@@ -34,6 +54,8 @@ export function computeVideoRows(videos: RawVideo[], now: Date = new Date()): Vi
           ? video.likeCount / video.viewCount
           : 0,
       outlierScore: hasViews && sampleMedian > 0 ? video.viewCount / sampleMedian : 0,
+      peerOutlierScore: hasViews && peerMedian > 0 ? video.viewCount / peerMedian : 0,
+      peerBaselineKind,
     };
   });
 }

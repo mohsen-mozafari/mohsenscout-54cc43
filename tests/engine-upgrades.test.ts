@@ -1,9 +1,17 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { buildChannelAnalysis } from '../lib/scout/channel-analysis';
-import { computeNewsContentGaps } from '../lib/scout/content-gap';
+import { classifyNewsContentGaps, computeNewsContentGaps } from '../lib/scout/content-gap';
 import type { Story } from '../lib/scout/feed';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
+import { formatProjectMarkdown } from '../lib/scout/research-utils';
+import {
+  ensureResolvedPhotosHydrated,
+  flushResolvedPhotosNow,
+  schedulePersistResolvedPhotos,
+} from '../lib/scout/resolved-photos';
+import { isPrivateOrLocalHostname, isPublicHttpUrl } from '../lib/scout/url-safety';
 import {
   normalizeResearchText,
   summarizePatterns,
@@ -347,4 +355,264 @@ void test('Stage 3 — computeNewsContentGaps surfaces multi-source untracked sp
   assert.equal(gaps[0]?.storyCount, 2);
   assert.ok(gaps[0]?.query.includes('europa'));
   assert.ok(!gaps.some((gap) => gap.query.includes('starship')));
+});
+
+void test('Upgrade — shared URL safety blocks reserved hosts and keeps public HTTPS URLs allowed', () => {
+  for (const host of [
+    'localhost',
+    'api.localhost.',
+    'printer.local',
+    'metadata.internal',
+    '127.0.0.1',
+    '10.0.0.5',
+    '172.16.4.1',
+    '192.168.1.9',
+    '169.254.169.254',
+    '100.64.0.1',
+    '::1',
+    '::',
+    'fe80::1',
+    'fc00::1',
+    'ff02::1',
+    '::ffff:127.0.0.1',
+    '::ffff:7f00:1',
+  ]) {
+    assert.equal(isPrivateOrLocalHostname(host), true, `Expected blocked host: ${host}`);
+  }
+  assert.equal(isPrivateOrLocalHostname('www.nasa.gov'), false);
+  assert.equal(isPublicHttpUrl('https://www.nasa.gov/image.jpg'), true);
+  assert.equal(isPublicHttpUrl('http://127.0.0.1:8080/feed.xml'), false);
+  assert.equal(isPublicHttpUrl('ftp://www.nasa.gov/feed.xml'), false);
+});
+
+void test('Upgrade — resolved-photos keeps dirty=true when setItem rejects and succeeds on retry', async () => {
+  const originalGetItem = AsyncStorage.getItem.bind(AsyncStorage);
+  const originalSetItem = AsyncStorage.setItem.bind(AsyncStorage);
+  let attempts = 0;
+  let shouldFail = true;
+  try {
+    AsyncStorage.getItem = async () => null;
+    AsyncStorage.setItem = async () => {
+      attempts += 1;
+      if (shouldFail) throw new Error('disk write failed');
+    };
+    ensureResolvedPhotosHydrated();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+
+    schedulePersistResolvedPhotos();
+    await assert.rejects(() => flushResolvedPhotosNow(), /disk write failed/);
+    assert.equal(attempts, 1);
+
+    shouldFail = false;
+    await flushResolvedPhotosNow();
+    assert.equal(attempts, 2);
+  } finally {
+    AsyncStorage.getItem = originalGetItem;
+    AsyncStorage.setItem = originalSetItem;
+  }
+});
+
+void test('Upgrade — Channel Analyzer computes peer Short/Long outliers and re-baselines recent windowDays', () => {
+  const now = new Date('2026-12-20T00:00:00Z');
+  const makeTyped = (
+    id: string,
+    title: string,
+    daysAgo: number,
+    views: number,
+    duration: number,
+  ): RawVideo => ({
+    ...makeRawVideo(id, title, new Date(now.getTime() - daysAgo * 86_400_000).toISOString(), views),
+    durationSeconds: duration,
+  });
+  const raw: RawVideo[] = [
+    // 4 Shorts (<=180s) around 200k median
+    makeTyped('sh1', 'Quick rocket launch', 10, 200000, 45),
+    makeTyped('sh2', 'Quick rocket catch', 20, 200000, 50),
+    makeTyped('sh3', 'Booster burn clip', 30, 180000, 55),
+    makeTyped('sh4', 'Orbital short winner', 40, 220000, 40),
+    // 4 Long-form (>180s) inside 180d around 20k median, plus 1 old viral video (400d ago)
+    makeTyped('lg1', 'Mars colony deep analysis', 15, 20000, 900),
+    makeTyped('lg2', 'Mars colony engine guide', 25, 20000, 920),
+    makeTyped('lg3', 'Mars colony power system', 35, 18000, 880),
+    makeTyped('lg4', 'Mars colony breakout study', 45, 44000, 960),
+    makeTyped('old1', 'Legacy viral documentary', 400, 2_000_000, 1200),
+  ];
+  const rows = computeVideoRows(raw, now);
+  const dataset: ChannelDataset = {
+    channel: {
+      id: 'UCpeerWindow000000001',
+      title: 'Peer Test',
+      description: '',
+      publishedAt: '2020-01-01T00:00:00Z',
+      subscriberCount: 80000,
+      totalViewCount: 3_000_000,
+      videoCount: raw.length,
+      uploadsPlaylistId: 'UUpeer',
+      thumbnail: '',
+    },
+    summary: computeChannelSummary(rows),
+    videos: rows,
+    generatedAt: now.toISOString(),
+  };
+
+  const full = buildChannelAnalysis(dataset);
+  const sh1 = full.candidates.find((c) => c.row.videoId === 'sh1');
+  const lg4 = full.candidates.find((c) => c.row.videoId === 'lg4');
+  assert.equal(sh1?.baselineKind, 'short');
+  assert.equal(lg4?.baselineKind, 'long');
+  assert.ok((lg4?.row.peerOutlierScore ?? 0) > 2);
+  assert.ok(full.winningTitleWordsLong.length > 0);
+  assert.ok(full.winningTitleWordsShort.length > 0);
+
+  const recent = buildChannelAnalysis(dataset, dataset.channel.id, { windowDays: 180 });
+  assert.equal(recent.windowDays, 180);
+  assert.ok(!recent.candidates.some((c) => c.row.videoId === 'old1'));
+  assert.equal(recent.dataset.videos.length, 8);
+  // Original cached dataset must stay unmutated.
+  assert.equal(dataset.videos.length, 9);
+});
+
+void test('Upgrade — Content Gaps match bilingual glossary entries, deduplicate extraVideos, and split on-topic vs fresh', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const stories: Story[] = [
+    {
+      id: 'jwst-fa',
+      title: 'James Webb telescope discovers water vapor',
+      url: 'https://example.org/jwst-water',
+      source: 'NASA',
+      publisher: 'NASA',
+      official: true,
+      summary: '',
+      body: '',
+      date: now - 2 * 3_600_000,
+    },
+    {
+      id: 'jwst-mirror',
+      title: 'James Webb mirror calibration milestone announced',
+      url: 'https://example.org/jwst-mirror',
+      source: 'ESA',
+      publisher: 'ESA',
+      official: true,
+      summary: '',
+      body: '',
+      date: now - 3 * 3_600_000,
+    },
+    {
+      id: 'titan-fresh',
+      title: 'Dragonfly rotorcraft tests Titan dune sensors',
+      url: 'https://example.org/dragonfly-titan',
+      source: 'SpaceNews',
+      publisher: 'SpaceNews',
+      official: false,
+      summary: '',
+      body: '',
+      date: now - 1 * 3_600_000,
+    },
+  ];
+  const videos: Video[] = [
+    makeVideo('fa1', 'کشف بخار آب توسط تلسکوپ جیمز وب', 90000, '10:00', 1, now),
+    makeVideo('fa2', 'گزارش بخار آب در رصد جیمز وب', 110000, '11:00', 1, now),
+  ];
+  const extraVideos: Video[] = [
+    makeVideo('fa3', 'تحلیل بخار آب تلسکوپ جیمز وب', 130000, '12:00', 1, now),
+  ];
+
+  const classified = classifyNewsContentGaps(stories, videos, {
+    now,
+    query: 'James Webb',
+    glossary: [
+      { id: 'g1', source: 'James Webb', target: 'جیمز وب' },
+      { id: 'g2', source: 'water vapor', target: 'بخار آب' },
+    ],
+    extraVideos,
+    maxItems: 4,
+  });
+
+  // Water vapor story is covered across Persian videos + extraVideos via glossary!
+  assert.ok(!classified.allGaps.some((gap) => gap.id === 'jwst-fa'));
+  assert.ok(classified.onTopicGaps.some((gap) => gap.id === 'jwst-mirror'));
+  assert.ok(classified.freshHeadlines.some((gap) => gap.id === 'titan-fresh'));
+});
+
+void test('Upgrade — Opportunity Radar computes real cross-scan Velocity Delta and flags accelerating videos', () => {
+  const now = Date.parse('2026-12-20T12:00:00Z');
+  const videos: Video[] = [
+    makeVideo('v-accel', 'Starship heat shield test', 120000, '10:00', 10, now),
+    makeVideo('v-too-soon', 'Starship booster landing', 50000, '10:00', 10, now),
+  ];
+  const analysis = analyzeOpportunityVideos(videos, now, {
+    previousSnapshots: {
+      // 6 hours ago, gained +20,000 views => 80,000/day vs 12,000/day lifetime pace => accelerating!
+      'v-accel': { views: 100000, capturedAt: now - 6 * 3_600_000 },
+      // Only 5 minutes ago => ignored so immediate refreshes don't produce noisy deltas.
+      'v-too-soon': { views: 49900, capturedAt: now - 5 * 60_000 },
+    },
+  });
+
+  const accel = analysis.candidates.find((c) => c.video.id === 'v-accel');
+  const tooSoon = analysis.candidates.find((c) => c.video.id === 'v-too-soon');
+  assert.equal(accel?.viewsDelta, 20000);
+  assert.equal(accel?.velocityDeltaPerDay, 80000);
+  assert.ok(accel?.scoreReasons.includes('accelerating'));
+  assert.equal(tooSoon?.viewsDelta, null);
+  assert.equal(tooSoon?.velocityDeltaPerDay, null);
+});
+
+void test('Upgrade — formatProjectMarkdown exports summary stats, production tags, quotes, and matching glossary terms', () => {
+  const story: Story = {
+    id: 'st-1',
+    title: 'James Webb captures exoplanet atmosphere',
+    url: 'https://example.org/jwst-exo',
+    source: 'NASA',
+    publisher: 'NASA',
+    official: true,
+    summary: 'Spectroscopy details released.',
+    body: '',
+    date: Date.parse('2026-12-18T00:00:00Z'),
+  };
+  const md = formatProjectMarkdown({
+    project: {
+      id: 'p1',
+      name: 'JWST Deep Dive',
+      description: 'Episode outline',
+      storyIds: ['st-1'],
+      videoIds: ['vid-1'],
+      createdAt: 1000,
+      updatedAt: 2000,
+    },
+    stories: [story],
+    videos: [
+      {
+        id: 'vid-1',
+        title: 'Exoplanet data breakdown',
+        description: '',
+        channel: 'Space Lab',
+        duration: '12:30',
+        stats: [{ label: 'views', count: '45000' }],
+      },
+    ],
+    annotations: {
+      'story:st-1': {
+        tag: 'Script',
+        note: 'Open with spectrum graphic',
+        quotes: ['A clear atmospheric signature was confirmed.'],
+      },
+    },
+    timestampNotes: {
+      'vid-1': [{ id: 'tn1', seconds: 95, text: 'Show light curve comparison', createdAt: 1500 }],
+    },
+    glossary: [
+      { id: 'g1', source: 'James Webb', target: 'جیمز وب' },
+      { id: 'g2', source: 'Unrelated Term', target: 'اصطلاح نامرتبط' },
+    ],
+  });
+
+  assert.ok(md.includes('## Research Summary'));
+  assert.ok(md.includes('1 note · 1 quote · 1 timestamp'));
+  assert.ok(md.includes('Script: 1'));
+  assert.ok(md.includes('2026-12-18'));
+  assert.ok(md.includes('> "A clear atmospheric signature was confirmed."'));
+  assert.ok(md.includes('## Key Glossary Terms'));
+  assert.ok(md.includes('**James Webb** → جیمز وب'));
+  assert.ok(!md.includes('Unrelated Term'));
 });

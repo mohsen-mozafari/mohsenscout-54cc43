@@ -90,6 +90,7 @@ const WINDOW_CHOICES: Array<{ label: string; value: number }> = [
   { label: 'All time', value: 0 },
   { label: '30 days', value: 30 },
   { label: '90 days', value: 90 },
+  { label: '6 months', value: 180 },
   { label: '1 year', value: 365 },
 ];
 
@@ -105,6 +106,7 @@ interface CandidateEntry {
 let cachedAnalysisEntry: {
   dataset: ChannelAnalysis['dataset'];
   channelId: string;
+  windowDays: number;
   savedAt?: number;
   analysis: ChannelAnalysis;
 } | null = null;
@@ -113,17 +115,21 @@ function getCachedChannelAnalysis(
   dataset: ChannelAnalysis['dataset'],
   channelId: string,
   savedAt?: number,
+  windowDays = 0,
 ): ChannelAnalysis {
   if (
     cachedAnalysisEntry &&
     cachedAnalysisEntry.channelId === channelId &&
     cachedAnalysisEntry.dataset === dataset &&
+    cachedAnalysisEntry.windowDays === windowDays &&
     (savedAt === undefined || cachedAnalysisEntry.savedAt === savedAt)
   ) {
     return cachedAnalysisEntry.analysis;
   }
-  const analysis = buildChannelAnalysis(dataset, channelId);
-  cachedAnalysisEntry = { dataset, channelId, savedAt, analysis };
+  const analysis = buildChannelAnalysis(dataset, channelId, {
+    windowDays: windowDays > 0 ? windowDays : null,
+  });
+  cachedAnalysisEntry = { dataset, channelId, windowDays, savedAt, analysis };
   return analysis;
 }
 
@@ -246,11 +252,17 @@ const CandidateCard = memo(function CandidateCard({
               {compactCount(Math.round(candidate.row.viewsPerDay))}/day
             </Text>
           )}
-          {candidate.row.viewsAvailable !== false && candidate.row.outlierScore > 0 && (
-            <Text numberOfLines={1} style={styles.candidateMultiplier}>
-              {candidate.row.outlierScore.toFixed(1)}× med
-            </Text>
-          )}
+          {candidate.row.viewsAvailable !== false &&
+            (candidate.row.peerOutlierScore ?? candidate.row.outlierScore) > 0 && (
+              <Text numberOfLines={1} style={styles.candidateMultiplier}>
+                {(candidate.row.peerOutlierScore ?? candidate.row.outlierScore).toFixed(1)}×{' '}
+                {candidate.baselineKind === 'short'
+                  ? 'short'
+                  : candidate.baselineKind === 'long'
+                    ? 'long'
+                    : 'med'}
+              </Text>
+            )}
         </View>
       </View>
       <VideoCard video={video} saved={saved} onPlay={onPlay} onToggleSave={onToggleSave} />
@@ -481,6 +493,8 @@ const BestUploadTimesPanel = memo(function BestUploadTimesPanel({
 
 interface TitleWordsAndTagsPanelProps {
   winningTitleWords: ChannelAnalysis['winningTitleWords'];
+  winningTitleWordsLong: ChannelAnalysis['winningTitleWordsLong'];
+  winningTitleWordsShort: ChannelAnalysis['winningTitleWordsShort'];
   topTags: ChannelAnalysis['topTags'];
   titlePatterns: ChannelAnalysis['titlePatterns'];
   titlePhrases: ChannelAnalysis['titlePhrases'];
@@ -488,39 +502,99 @@ interface TitleWordsAndTagsPanelProps {
 
 const TitleWordsAndTagsPanel = memo(function TitleWordsAndTagsPanel({
   winningTitleWords,
+  winningTitleWordsLong,
+  winningTitleWordsShort,
   topTags,
   titlePatterns,
   titlePhrases,
 }: TitleWordsAndTagsPanelProps) {
   const palette = useScoutPalette();
   const styles = getStyles(palette.mode);
-  if (winningTitleWords.length === 0 && topTags.length === 0) return null;
+  if (
+    winningTitleWords.length === 0 &&
+    winningTitleWordsLong.length === 0 &&
+    winningTitleWordsShort.length === 0 &&
+    topTags.length === 0
+  ) {
+    return null;
+  }
   const hooks = [...titlePhrases, ...titlePatterns];
+  const hasSeparatePeers = winningTitleWordsLong.length > 0 && winningTitleWordsShort.length > 0;
   return (
     <View style={styles.panel}>
       <View style={styles.panelHead}>
         <Hash size={15} color={palette.accent} strokeWidth={1.9} />
         <Text style={styles.panelTitle}>Title words & tags</Text>
       </View>
-      {winningTitleWords.length > 0 && (
-        <View style={styles.chipSection}>
-          <Text style={styles.chipSectionLabel}>High-performing title words</Text>
-          <View style={styles.tagWrap}>
-            {winningTitleWords.slice(0, 10).map((item) => {
-              const wordFa = hasPersianScript(item.word);
-              return (
-                <View key={item.word} style={styles.wordPill}>
-                  <Text numberOfLines={1} style={[styles.wordPillText, wordFa && styles.faRtlText]}>
-                    {wordFa ? displayFaText(item.word) : item.word}
-                  </Text>
-                  <Text numberOfLines={1} style={styles.wordPillMeta}>
-                    ×{item.count}
-                  </Text>
-                </View>
-              );
-            })}
+      {hasSeparatePeers ? (
+        <>
+          <View style={styles.chipSection}>
+            <Text style={styles.chipSectionLabel}>Long-form winners</Text>
+            <View style={styles.tagWrap}>
+              {winningTitleWordsLong.slice(0, 8).map((item) => {
+                const wordFa = hasPersianScript(item.word);
+                return (
+                  <View key={`long-${item.word}`} style={styles.wordPill}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.wordPillText, wordFa && styles.faRtlText]}
+                    >
+                      {wordFa ? displayFaText(item.word) : item.word}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.wordPillMeta}>
+                      ×{item.count}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
           </View>
-        </View>
+          <View style={styles.chipSection}>
+            <Text style={styles.chipSectionLabel}>Shorts winners (≤3m)</Text>
+            <View style={styles.tagWrap}>
+              {winningTitleWordsShort.slice(0, 8).map((item) => {
+                const wordFa = hasPersianScript(item.word);
+                return (
+                  <View key={`short-${item.word}`} style={styles.wordPill}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.wordPillText, wordFa && styles.faRtlText]}
+                    >
+                      {wordFa ? displayFaText(item.word) : item.word}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.wordPillMeta}>
+                      ×{item.count}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        </>
+      ) : (
+        winningTitleWords.length > 0 && (
+          <View style={styles.chipSection}>
+            <Text style={styles.chipSectionLabel}>High-performing title words</Text>
+            <View style={styles.tagWrap}>
+              {winningTitleWords.slice(0, 10).map((item) => {
+                const wordFa = hasPersianScript(item.word);
+                return (
+                  <View key={item.word} style={styles.wordPill}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.wordPillText, wordFa && styles.faRtlText]}
+                    >
+                      {wordFa ? displayFaText(item.word) : item.word}
+                    </Text>
+                    <Text numberOfLines={1} style={styles.wordPillMeta}>
+                      ×{item.count}
+                    </Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        )
       )}
       {topTags.length > 0 && (
         <View style={styles.chipSection}>
@@ -727,6 +801,8 @@ const ChannelAnalyticsPanels = memo(function ChannelAnalyticsPanels({
       {/* Winning Title Words & Top Tags */}
       <TitleWordsAndTagsPanel
         winningTitleWords={analysis.winningTitleWords}
+        winningTitleWordsLong={analysis.winningTitleWordsLong}
+        winningTitleWordsShort={analysis.winningTitleWordsShort}
         topTags={analysis.topTags}
         titlePatterns={analysis.titlePatterns}
         titlePhrases={analysis.titlePhrases}
@@ -1268,13 +1344,17 @@ export default function ChannelAnalyzerScreen() {
   const latestInputRef = useRef(initialInput);
   const userEditedRef = useRef(false);
 
-  const [analysis, setAnalysis] = useState<ChannelAnalysis | null>(() =>
+  const [baseSnapshot, setBaseSnapshot] = useState<{
+    dataset: ChannelAnalysis['dataset'];
+    channelId: string;
+    savedAt: number;
+  } | null>(() =>
     lastChannelAnalysis
-      ? getCachedChannelAnalysis(
-          lastChannelAnalysis.dataset,
-          lastChannelAnalysis.channelId,
-          lastChannelAnalysis.savedAt,
-        )
+      ? {
+          dataset: lastChannelAnalysis.dataset,
+          channelId: lastChannelAnalysis.channelId,
+          savedAt: lastChannelAnalysis.savedAt,
+        }
       : null,
   );
   // Stage mounting candidate VideoCards by 1 animation frame so the screen/dashboard renders instantaneously.
@@ -1289,6 +1369,18 @@ export default function ChannelAnalyzerScreen() {
   const [visibleCount, setVisibleCount] = useState(CANDIDATE_PAGE_SIZE);
   const [hydratedFrom, setHydratedFrom] = useState<number | null>(
     () => lastChannelAnalysis?.savedAt ?? null,
+  );
+  const analysis = useMemo<ChannelAnalysis | null>(
+    () =>
+      baseSnapshot
+        ? getCachedChannelAnalysis(
+            baseSnapshot.dataset,
+            baseSnapshot.channelId,
+            baseSnapshot.savedAt,
+            windowDays,
+          )
+        : null,
+    [baseSnapshot, windowDays],
   );
 
   const runSeqRef = useRef(0);
@@ -1325,13 +1417,11 @@ export default function ChannelAnalyzerScreen() {
     const frame = requestAnimationFrame(() => {
       if (!mountedRef.current) return;
       setHydratedFrom(lastChannelAnalysis.savedAt);
-      setAnalysis(
-        getCachedChannelAnalysis(
-          lastChannelAnalysis.dataset,
-          lastChannelAnalysis.channelId,
-          lastChannelAnalysis.savedAt,
-        ),
-      );
+      setBaseSnapshot({
+        dataset: lastChannelAnalysis.dataset,
+        channelId: lastChannelAnalysis.channelId,
+        savedAt: lastChannelAnalysis.savedAt,
+      });
       setCandidatesReady(true);
       if (!isInitialHydration) {
         setBandFilter('all');
@@ -1512,10 +1602,11 @@ export default function ChannelAnalyzerScreen() {
         );
       }
       if (sortMode === 'outlier') {
-        return (
-          (rowB.viewsAvailable === false ? -1 : rowB.outlierScore) -
-          (rowA.viewsAvailable === false ? -1 : rowA.outlierScore)
-        );
+        const scoreA =
+          rowA.viewsAvailable === false ? -1 : (rowA.peerOutlierScore ?? rowA.outlierScore);
+        const scoreB =
+          rowB.viewsAvailable === false ? -1 : (rowB.peerOutlierScore ?? rowB.outlierScore);
+        return scoreB - scoreA;
       }
       if (sortMode === 'views') {
         return (

@@ -226,6 +226,41 @@ const lastChannelAnalysisSessionSchema = z.object({
   savedAt: z.number(),
 });
 
+const RADAR_HISTORY_MAX = 600;
+const RADAR_HISTORY_MIN_GAP_MS = 15 * 60_000;
+
+function readVideoViews(video: Video): number | null {
+  const raw = video.stats.find((item) => item.label === 'views')?.count;
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null;
+}
+
+function mergeRadarHistory(
+  prev: Record<string, { views: number; capturedAt: number }>,
+  session: LastRadarSession,
+): Record<string, { views: number; capturedAt: number }> {
+  const capturedAt = Number.isFinite(session.savedAt)
+    ? Math.max(0, Math.round(session.savedAt))
+    : Date.now();
+  const next: Record<string, { views: number; capturedAt: number }> = { ...prev };
+  for (const video of session.items) {
+    if (!video.id) continue;
+    const views = readVideoViews(video);
+    if (views === null) continue;
+    const existing = next[video.id];
+    // Preserve the earlier baseline if re-scanned within 15 minutes so immediate refreshes keep delta context.
+    if (existing && Math.abs(capturedAt - existing.capturedAt) < RADAR_HISTORY_MIN_GAP_MS) {
+      continue;
+    }
+    next[video.id] = { views, capturedAt };
+  }
+  const entries = Object.entries(next);
+  if (entries.length <= RADAR_HISTORY_MAX) return next;
+  entries.sort((a, b) => b[1].capturedAt - a[1].capturedAt);
+  return Object.fromEntries(entries.slice(0, RADAR_HISTORY_MAX));
+}
+
 const persistedSchema = z.object({
   disabledSources: z
     .object({
@@ -261,6 +296,15 @@ const persistedSchema = z.object({
     .nullable()
     .default(null),
   lastRadarSearch: lastRadarSessionSchema.optional().nullable().default(null),
+  radarHistory: z
+    .record(
+      z.string(),
+      z.object({
+        views: z.number().int().nonnegative(),
+        capturedAt: z.number().int().nonnegative(),
+      }),
+    )
+    .default({}),
   lastPythonScout: lastPythonScoutSessionSchema.optional().nullable().default(null),
   lastChannelAnalysis: lastChannelAnalysisSessionSchema.optional().nullable().default(null),
   savedVideos: z.array(videoSchema).default([]),
@@ -285,6 +329,7 @@ const emptyPersisted: Persisted = {
   savedSearches: [],
   lastSearch: null,
   lastRadarSearch: null,
+  radarHistory: {},
   lastPythonScout: null,
   lastChannelAnalysis: null,
   savedVideos: [],
@@ -457,6 +502,7 @@ const searchSectionSchema = z.object({
   savedSearches: persistedSchema.shape.savedSearches,
   lastSearch: persistedSchema.shape.lastSearch,
   lastRadarSearch: persistedSchema.shape.lastRadarSearch,
+  radarHistory: persistedSchema.shape.radarHistory,
   lastPythonScout: persistedSchema.shape.lastPythonScout,
   lastChannelAnalysis: persistedSchema.shape.lastChannelAnalysis,
 });
@@ -527,6 +573,7 @@ export function hydrateResearchSections(
       next.savedSearches = parsed.data.savedSearches;
       next.lastSearch = parsed.data.lastSearch;
       next.lastRadarSearch = parsed.data.lastRadarSearch ?? null;
+      next.radarHistory = parsed.data.radarHistory ?? {};
       next.lastPythonScout = parsed.data.lastPythonScout ?? null;
       next.lastChannelAnalysis = parsed.data.lastChannelAnalysis ?? null;
     } else {
@@ -601,6 +648,7 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
         savedSearches: state.savedSearches,
         lastSearch: state.lastSearch,
         lastRadarSearch: state.lastRadarSearch,
+        radarHistory: state.radarHistory,
         lastPythonScout: state.lastPythonScout,
         lastChannelAnalysis: state.lastChannelAnalysis,
       });
@@ -652,6 +700,7 @@ export function replayPreReadyMutations(
     annotations: { ...persisted.annotations },
     projects: [...persisted.projects],
     glossary: [...persisted.glossary],
+    radarHistory: { ...persisted.radarHistory },
     timestampNotes: { ...persisted.timestampNotes },
     quota: baseQuota,
   };
@@ -748,7 +797,13 @@ export function replayPreReadyMutations(
         break;
       }
       case 'setLastRadarSearch': {
-        state = { ...state, lastRadarSearch: m.session };
+        state = {
+          ...state,
+          lastRadarSearch: m.session,
+          radarHistory: m.session
+            ? mergeRadarHistory(state.radarHistory, m.session)
+            : state.radarHistory,
+        };
         break;
       }
       case 'setLastPythonScout': {
@@ -1419,7 +1474,10 @@ export const useResearch = create<ResearchStore>((set, get) => ({
 
   setLastRadarSearch(session) {
     recordPreReadyMutation(get().ready, { section: 'search', op: 'setLastRadarSearch', session });
-    set({ lastRadarSearch: session });
+    set((state) => ({
+      lastRadarSearch: session,
+      radarHistory: session ? mergeRadarHistory(state.radarHistory, session) : state.radarHistory,
+    }));
     persist(get(), 'search');
   },
 

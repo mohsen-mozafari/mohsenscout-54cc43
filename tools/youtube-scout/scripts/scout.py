@@ -20,6 +20,7 @@ import argparse
 import datetime as dt
 import http.client
 import json
+import math
 import os
 import re
 import statistics
@@ -87,6 +88,7 @@ OWT_COLUMNS = [
 EXTRA_COLUMNS = [
     # identity and performance
     "Title", "Published", "Relevance #", "Format", "Age d", "Views/day", "Views/Sub",
+    "Peer Baseline", "Views/Peer", "Momentum Score", "Score Reasons",
     "Like %", "Comment %",
     # channel context
     "Channel URL", "Subscribers", "Channel Videos", "Channel Views", "Avg Views/Video",
@@ -136,7 +138,8 @@ COLUMN_WIDTHS = {
     "Engagement %": 14.2, "Duration s": 10.9, "Spark Code": 11.9, "Local File": 10.4,
     "Sheet Views": 12.5, "Ad Status": 10.6,
     "Title": 40.0, "Published": 12.0, "Relevance #": 11.0, "Format": 8.0, "Age d": 8.0,
-    "Views/day": 11.0, "Views/Sub": 10.0, "Like %": 8.0, "Comment %": 10.0,
+    "Views/day": 11.0, "Views/Sub": 10.0, "Peer Baseline": 13.0, "Views/Peer": 11.0,
+    "Momentum Score": 15.0, "Score Reasons": 34.0, "Like %": 8.0, "Comment %": 10.0,
     "Channel URL": 28.0, "Subscribers": 12.0, "Channel Videos": 13.0, "Channel Views": 14.0,
     "Avg Views/Video": 15.0, "Channel Country": 14.0, "Channel Created": 14.0,
     "Channel Keywords": 30.0, "Channel Topics": 24.0,
@@ -158,7 +161,8 @@ NUMBER_FORMATS = {
     "Avg Views/Video": "#,##0", "Views/day": "#,##0", "Top Comment Likes": "#,##0",
     "Sample Views": "#,##0", "Best Video Views": "#,##0", "Transcript Words": "#,##0",
     "Engagement %": '0.00"%"', "Like %": '0.00"%"', "Comment %": '0.00"%"',
-    "Sample Avg Eng %": '0.00"%"', "Views/Sub": "0.00", "Age d": "0.00",
+    "Sample Avg Eng %": '0.00"%"', "Views/Sub": "0.00", "Views/Peer": "0.00",
+    "Momentum Score": "0.00", "Age d": "0.00",
 }
 HEADER_FILL = "FF233328"
 HYPERLINK_KEY = "_hyperlinks"
@@ -995,6 +999,10 @@ def build_rows(videos: list[dict], channels: dict[str, dict],
             "Age d": age,
             "Views/day": int(round(views / age)) if views is not None and age else None,
             "Views/Sub": round(views / subs, 2) if views is not None and subs else None,
+            "Peer Baseline": None,
+            "Views/Peer": None,
+            "Momentum Score": None,
+            "Score Reasons": None,
             "Like %": pct(likes, views),
             "Comment %": pct(comments, views),
             "Channel URL": channel_url,
@@ -1039,7 +1047,145 @@ def build_rows(videos: list[dict], channels: dict[str, dict],
             "Transcript Source": None,
             "Thumbnail File": None,
         })
+    apply_peer_scores(rows)
     return rows
+
+
+PEER_BASELINE_MIN_VIDEOS = 4
+_RESEARCH_STOPWORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "your", "into", "about", "what",
+    "when", "where", "which", "will", "how", "why", "who", "are", "was", "were", "have",
+    "has", "had", "not", "but", "can", "you", "all", "new", "just", "more", "out", "over",
+    "after", "before", "their", "they", "our", "its", "his", "her", "one", "two", "now",
+    "از", "به", "در", "با", "برای", "این", "آن", "که", "است", "های", "را", "یک", "شد",
+    "می", "شود", "بود", "بر", "تا", "هم", "یا", "اگر", "چرا", "چطور", "چگونه", "نیز",
+}
+
+
+def normalize_research_text(text: str) -> str:
+    if not text:
+        return ""
+    out = (
+        text.lower()
+        .replace("\u200c", " ")
+        .replace("\u064a", "\u06cc")
+        .replace("\u0643", "\u06a9")
+    )
+    return re.sub(r"\s+", " ", out).strip()
+
+
+def tokenize_title(title: str) -> list[str]:
+    norm = normalize_research_text(title)
+    parts = re.findall(r"[^\s\.,;:!\?\(\)\[\]\{\}\"'«»|/\\\-_–—…#@]+", norm)
+    return [p for p in parts if len(p) >= 2 and not p.isdigit() and p not in _RESEARCH_STOPWORDS]
+
+
+def extract_title_phrases(rows: list[dict], exclude_query: str = "", limit: int = 8) -> list[str]:
+    query_tokens = set(tokenize_title(exclude_query)) if exclude_query else set()
+    counts: Counter = Counter()
+    for r in rows:
+        tokens = tokenize_title(str(r.get("Title") or ""))
+        seen: set[str] = set()
+        for i in range(len(tokens) - 1):
+            a, b = tokens[i], tokens[i + 1]
+            if query_tokens and a in query_tokens and b in query_tokens:
+                continue
+            phrase = f"{a} {b}"
+            if phrase not in seen:
+                seen.add(phrase)
+                counts[phrase] += 1
+    repeated = [(p, c) for p, c in counts.most_common() if c >= 2]
+    return [f"{p} ({c})" for p, c in repeated[:limit]]
+
+
+def topic_audience_factor(views: float | int | None, subs: float | int | None) -> float:
+    if not views or views <= 0 or not subs or subs <= 0:
+        return 1.0
+    views_per_sub = float(views) / float(subs)
+    factor = 1.0 + 0.35 * math.log10(views_per_sub / 0.1)
+    return round(max(0.65, min(1.75, factor)), 4)
+
+
+def engagement_multiplier(views: float | int | None, eng_pct: float | int | None) -> float:
+    if views is None or views < 200 or eng_pct is None:
+        return 1.0
+    clamped_eng = max(0.0, min(float(eng_pct), 10.0))
+    return max(0.9, min(1.2, 0.94 + clamped_eng * 0.025))
+
+
+def compute_momentum_score(ratio: float, views_per_day: float) -> float:
+    velocity_factor = math.log10(max(views_per_day, 1.0))
+    return round(ratio * max(1.0, velocity_factor), 4)
+
+
+def apply_peer_scores(rows: list[dict]) -> None:
+    all_views = [float(r["Views"]) for r in rows if r.get("Views") is not None]
+    sample_med = statistics.median(all_views) if all_views else 0.0
+    short_views = [
+        float(r["Views"]) for r in rows
+        if r.get("Views") is not None and r.get("Format") == "Short"
+    ]
+    long_views = [
+        float(r["Views"]) for r in rows
+        if r.get("Views") is not None and r.get("Format") != "Short" and r.get("Format") != "Live"
+    ]
+    short_med = statistics.median(short_views) if len(short_views) >= PEER_BASELINE_MIN_VIDEOS else 0.0
+    long_med = statistics.median(long_views) if len(long_views) >= PEER_BASELINE_MIN_VIDEOS else 0.0
+    vpds = [float(r["Views/day"]) for r in rows if r.get("Views/day") is not None]
+    median_vpd = statistics.median(vpds) if vpds else 0.0
+
+    for r in rows:
+        views = r.get("Views")
+        vpd = r.get("Views/day")
+        subs = r.get("Subscribers")
+        eng = r.get("Engagement %")
+        age = r.get("Age d")
+        fmt = r.get("Format")
+
+        if fmt == "Short" and short_med > 0:
+            baseline_med = short_med
+            baseline_kind = "short"
+        elif fmt not in ("Short", "Live") and long_med > 0:
+            baseline_med = long_med
+            baseline_kind = "long"
+        else:
+            baseline_med = sample_med
+            baseline_kind = "sample"
+
+        r["Peer Baseline"] = baseline_kind
+        if views is None or baseline_med <= 0:
+            r["Views/Peer"] = None
+            r["Momentum Score"] = None
+            r["Score Reasons"] = ""
+            continue
+
+        ratio = float(views) / baseline_med
+        r["Views/Peer"] = round(ratio, 2)
+        if vpd is None:
+            r["Momentum Score"] = None
+            r["Score Reasons"] = ""
+            continue
+
+        raw_momentum = compute_momentum_score(ratio, float(vpd))
+        aud_factor = topic_audience_factor(views, subs)
+        eng_factor = engagement_multiplier(views, eng)
+        score = round(raw_momentum * aud_factor * eng_factor, 2)
+        r["Momentum Score"] = score
+
+        reasons: list[str] = []
+        if ratio >= 1.5:
+            suffix = "short" if baseline_kind == "short" else "long" if baseline_kind == "long" else "med"
+            reasons.append(f"{ratio:.1f}x {suffix}")
+        if subs and subs > 0 and views > 0:
+            if aud_factor >= 1.15:
+                reasons.append("small-ch boost")
+            elif aud_factor <= 0.85:
+                reasons.append("large-ch adj")
+        if age is not None and float(age) <= 3.0 and median_vpd > 0 and float(vpd) >= median_vpd * 1.5:
+            reasons.append("fresh spike")
+        if eng_factor >= 1.07:
+            reasons.append("high eng")
+        r["Score Reasons"] = " · ".join(reasons[:3])
 
 
 def sort_key(sort: str):
@@ -1050,9 +1196,9 @@ def sort_key(sort: str):
     if sort == "recent":
         return lambda r: (_num(r.get("Posted")), _num(r.get("Views")))
     if sort == "momentum":
-        return lambda r: (_num(r.get("Views/day")), _num(r.get("Views")))
+        return lambda r: (_num(r.get("Momentum Score")), _num(r.get("Views/day")), _num(r.get("Views")))
     if sort == "breakout":
-        return lambda r: (_num(r.get("Views/Sub")), _num(r.get("Views")))
+        return lambda r: (_num(r.get("Views/Sub")), _num(r.get("Momentum Score")), _num(r.get("Views")))
     return lambda r: (_num(r.get("Views")), _num(r.get("Likes")))
 
 
@@ -1536,6 +1682,13 @@ def build_summary(topic: str, args, rows: list[dict], quota_used: str,
     if getattr(args, "transcribe", None):
         filters += f", transcribe {args.transcribe}"
     top = rows[0] if rows else {}
+    short_views = [int(_num(r.get("Views"))) for r in rows if r.get("Views") is not None and r.get("Format") == "Short"]
+    long_views = [
+        int(_num(r.get("Views"))) for r in rows
+        if r.get("Views") is not None and r.get("Format") not in ("Short", "Live")
+    ]
+    top_momentum = max(rows, key=lambda r: _num(r.get("Momentum Score")), default=None)
+    phrases = extract_title_phrases(rows, exclude_query=topic, limit=10)
     return [
         ("Topic", topic),
         ("Run date", now.strftime("%Y-%m-%d %H:%M")),
@@ -1544,6 +1697,8 @@ def build_summary(topic: str, args, rows: list[dict], quota_used: str,
         ("Quota used", quota_used),
         ("Total views", sum(views)),
         ("Median views", int(statistics.median(views)) if views else 0),
+        ("Short peer median views", int(statistics.median(short_views)) if short_views else 0),
+        ("Long peer median views", int(statistics.median(long_views)) if long_views else 0),
         ("Mean views", int(statistics.mean(views)) if views else 0),
         ("Avg engagement %", round(sum(eng) / len(eng), 2) if eng else 0.0),
         ("Median duration s", int(statistics.median(durations)) if durations else 0),
@@ -1552,6 +1707,10 @@ def build_summary(topic: str, args, rows: list[dict], quota_used: str,
         ("Captions share", _share(rows, "Captions")),
         ("Published range", f"{dates[0]} to {dates[-1]}" if dates else ""),
         ("Top video", f"{top.get('Title', '')} ({int(_num(top.get('Views'))):,} views)" if top else ""),
+        ("Top momentum video",
+         f"{top_momentum.get('Title', '')} (score {_num(top_momentum.get('Momentum Score')):.2f})"
+         if top_momentum and top_momentum.get("Momentum Score") is not None else ""),
+        ("Top recurring phrases", ", ".join(phrases)),
         ("Top channels (videos in sample)",
          ", ".join(f"{k} ({v})" for k, v in channel_counter.most_common(10))),
         ("Top tags", ", ".join(f"{k} ({v})" for k, v in tag_counter.most_common(15))),
@@ -2131,6 +2290,7 @@ def run(argv: list[str] | None = None) -> int:
             transcript_rows, w = enrich_hooks(rows, args.hooks, progress, cache_dir=CACHE_DIR,
                                               transcribe_after=bool(args.transcribe))
             warnings.extend(w)
+            apply_peer_scores(rows)
             rows = sort_rows(rows, args.sort)
         if args.download is not None and not args.dry_run:
             n_videos = args.download if args.download > 0 else len(rows)
