@@ -4,6 +4,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { buildChannelAnalysis } from '../lib/scout/channel-analysis';
 import { classifyNewsContentGaps, computeNewsContentGaps } from '../lib/scout/content-gap';
 import type { Story } from '../lib/scout/feed';
+import { collectOfflineProjectIntel } from '../lib/scout/offline-prompt-intel';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   buildProjectPrompt,
@@ -921,4 +922,305 @@ void test('Prompt Builder — flags Blackhole-style missing data gaps, empty pro
   assert.equal(large.isEmpty, false);
   assert.equal(large.isLarge, true);
   assert.ok(large.charCount >= LARGE_PROMPT_CHAR_LIMIT);
+});
+
+void test('Prompt Builder — enriches offline from Space News, Content Gaps, YouTube Policy, Radar, Python Scout, and Channel Analyzer with zero API calls', () => {
+  const now = Date.parse('2026-12-21T00:00:00Z');
+  const glossary = [
+    { id: 'jwst', source: 'JWST', target: 'تلسکوپ جیمز وب' },
+    { id: 'bh', source: 'Black Hole', target: 'سیاهچاله' },
+  ];
+
+  // 1) Bilingual Persian project with 0 linked stories/videos should still match English Space news offline via glossary.
+  const spaceDeskStories: Story[] = [
+    {
+      id: 'space-jwst-1',
+      title: 'JWST Spots Ancient Black Hole Growing at Record Speed',
+      url: 'https://science.nasa.gov/missions/webb/jwst-black-hole-2026',
+      source: 'NASA Webb',
+      publisher: 'NASA',
+      official: true,
+      summary:
+        'New JWST spectra reveal supermassive black hole growth only 500 million years after the Big Bang.',
+      body: '',
+      date: now - 2 * 86_400_000,
+    },
+    {
+      id: 'space-gap-1',
+      title: 'Europa Clipper Magma Ocean Signal Surprises Mission Team',
+      url: 'https://www.jpl.nasa.gov/news/europa-clipper-signal',
+      source: 'NASA JPL',
+      publisher: 'NASA JPL',
+      official: true,
+      summary: 'Uncovered science update on subsurface tidal heating around Jupiter moon Europa.',
+      body: '',
+      date: now - 86_400_000,
+    },
+  ];
+
+  const youtubeDeskStories: Story[] = [
+    {
+      id: 'yt-policy-1',
+      title: 'YouTube Updates Reused Content & AI Disclosure Policy for Documentary Creators',
+      url: 'https://blog.youtube/news-and-events/reused-content-ai-2026',
+      source: 'YouTube Official Blog',
+      publisher: 'YouTube',
+      official: true,
+      summary: 'New monetization guidance requires original commentary and verified attribution.',
+      body: '',
+      date: now - 3 * 86_400_000,
+    },
+  ];
+
+  const radarItems: Video[] = [
+    makeVideo(
+      'rad1',
+      'How JWST Broke Black Hole Physics in 2026',
+      620_000,
+      'PT14M20S',
+      4,
+      now,
+      'ch1',
+      'Cosmic Frontier',
+    ),
+    makeVideo(
+      'rad2',
+      'Why JWST Black Hole Data Shocked Physicists',
+      180_000,
+      'PT11M10S',
+      6,
+      now,
+      'ch2',
+      'Deep Space Lab',
+    ),
+    makeVideo(
+      'rad3',
+      'Black Hole Horizon in 60 Seconds',
+      450_000,
+      'PT48S',
+      3,
+      now,
+      'ch3',
+      'Astro Shorts',
+    ),
+  ];
+
+  const rawRows = [
+    makeRawVideo(
+      'ca1',
+      'Why Dark Matter Might Be Primordial Black Holes',
+      new Date(now - 5 * 86_400_000).toISOString(),
+      940_000,
+    ),
+    makeRawVideo(
+      'ca2',
+      'How Gravity Works Near Event Horizons',
+      new Date(now - 15 * 86_400_000).toISOString(),
+      220_000,
+    ),
+    makeRawVideo(
+      'ca3',
+      'Why Time Slows Inside A Black Hole',
+      new Date(now - 25 * 86_400_000).toISOString(),
+      180_000,
+    ),
+    makeRawVideo(
+      'ca4',
+      'Inside Neutron Stars',
+      new Date(now - 35 * 86_400_000).toISOString(),
+      90_000,
+    ),
+  ];
+  const caRows = computeVideoRows(rawRows, new Date(now));
+  const caSummary = computeChannelSummary(caRows);
+
+  const faProjectIntel = collectOfflineProjectIntel({
+    project: {
+      id: 'proj-fa-bh',
+      name: 'سیاهچاله و تلسکوپ جیمز وب',
+      storyIds: [],
+      videoIds: [],
+      createdAt: now - 100_000,
+      updatedAt: now,
+    },
+    projectStories: [],
+    projectVideos: [],
+    glossary,
+    spaceDeskStories,
+    youtubeDeskStories,
+    lastRadarSearch: {
+      query: 'JWST Black Hole',
+      days: 14,
+      items: radarItems,
+      subscriberCounts: { ch1: 45_000, ch2: 120_000, ch3: 80_000 },
+      savedAt: now,
+    },
+    radarHistory: {
+      rad1: { views: 410_000, capturedAt: now - 86_400_000 },
+    },
+    lastPythonScout: {
+      topic: 'JWST Black Hole',
+      since: 'week',
+      length: 'long',
+      sort: 'breakout',
+      maxResults: 20,
+      savedAt: now - 1_800_000,
+      response: {
+        ok: true,
+        topic: 'JWST Black Hole',
+        workbookFileName: null,
+        quota: { searchCalls: 1, generalUnits: 25 },
+        warnings: [],
+        error: null,
+        rows: [
+          {
+            'Video ID': 'py111222333',
+            'Video Link': 'https://www.youtube.com/watch?v=py111222333',
+            Creator: 'Orbit Nerd',
+            Title: 'What JWST Just Found Inside The Oldest Black Hole',
+            Views: 390000,
+            'Views/day': 97500,
+            'Views/Sub': 14.4,
+            'Views/Peer': 4.8,
+            'Engagement %': 6.1,
+            'Momentum Score': 94,
+            'Score Reasons': 'Tiny-channel breakout + accelerating views',
+            Format: 'Long',
+            Published: '2026-12-17',
+            Subscribers: 27000,
+            'Top Comment': 'The way you explained the spectrum redshift finally made sense!',
+          },
+        ],
+      },
+    },
+    lastChannelAnalysis: {
+      input: '@AstroBenchmark',
+      channelId: 'UCBench123',
+      savedAt: now - 7_200_000,
+      dataset: {
+        channel: {
+          id: 'UCBench123',
+          title: 'Astro Benchmark',
+          description: 'Space deep dives',
+          publishedAt: '2019-01-01T00:00:00Z',
+          subscriberCount: 410_000,
+          totalViewCount: 55_000_000,
+          videoCount: 4,
+          uploadsPlaylistId: 'UUBench123',
+          thumbnail: '',
+        },
+        summary: caSummary,
+        videos: caRows,
+        generatedAt: new Date(now).toISOString(),
+      },
+    },
+  });
+
+  assert.equal(faProjectIntel.counts.matchedSpaceCount, 1);
+  assert.equal(faProjectIntel.matchedSpaceStories[0]?.story.id, 'space-jwst-1');
+  assert.ok(faProjectIntel.counts.gapCount >= 1);
+  assert.equal(faProjectIntel.counts.youtubeUpdateCount, 1);
+  assert.equal(faProjectIntel.counts.radarVideoCount, 3);
+  assert.equal(faProjectIntel.counts.pythonRowCount, 1);
+  assert.equal(faProjectIntel.counts.channelVideoCount, 4);
+  assert.equal(faProjectIntel.radarIntel?.topicMatchesProject, true);
+  assert.equal(faProjectIntel.pythonScoutIntel?.topicMatchesProject, true);
+  assert.equal(faProjectIntel.channelIntel?.topicMatchesProject, true);
+
+  // Even with 0 direct project stories/videos, offline intelligence makes project usable and non-empty.
+  const faBuilt = buildProjectPrompt({
+    project: {
+      id: 'proj-fa-bh',
+      name: 'سیاهچاله و تلسکوپ جیمز وب',
+      storyIds: [],
+      videoIds: [],
+      createdAt: now - 100_000,
+      updatedAt: now,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary,
+    cachedArticles: {
+      'space-jwst-1': {
+        title: 'JWST Spots Ancient Black Hole Growing at Record Speed',
+        paragraphs: [
+          'Detailed infrared spectroscopy from MIRI and NIRSpec confirmed active accretion.',
+        ],
+        fetchedAt: now - 10_000,
+      },
+    },
+    offlineIntel: faProjectIntel,
+    mode: 'long',
+    tone: 'cinematic',
+    capturedAt: now,
+  });
+
+  assert.equal(faBuilt.isEmpty, false);
+  assert.equal(faBuilt.offlineIntelSummary.matchedSpaceCount, 1);
+  assert.equal(faBuilt.offlineIntelSummary.radarVideoCount, 3);
+  assert.equal(faBuilt.offlineIntelSummary.pythonRowCount, 1);
+  assert.equal(faBuilt.offlineIntelSummary.channelVideoCount, 4);
+  assert.ok(faBuilt.audit.verifiedUrlCount >= 7);
+  assert.ok(faBuilt.prompt.includes('https://science.nasa.gov/missions/webb/jwst-black-hole-2026'));
+  assert.ok(faBuilt.prompt.includes('MIRI and NIRSpec confirmed active accretion'));
+  assert.ok(faBuilt.prompt.includes('Untracked & Low-Coverage Content Gaps'));
+  assert.ok(faBuilt.prompt.includes('YouTube Platform & Monetization Radar'));
+  assert.ok(faBuilt.prompt.includes('Opportunity Radar Market & Breakout Signals'));
+  assert.ok(faBuilt.prompt.includes('Python Scout Breakout Leaderboard'));
+  assert.ok(faBuilt.prompt.includes('spectrum redshift finally made sense'));
+  assert.ok(faBuilt.prompt.includes('Channel Analyzer Benchmark & Title DNA'));
+
+  // Disabling all 3 offline toggles reverts cleanly to empty & omits offline sections.
+  const disabledBuilt = buildProjectPrompt({
+    project: {
+      id: 'proj-fa-bh',
+      name: 'سیاهچاله و تلسکوپ جیمز وب',
+      storyIds: [],
+      videoIds: [],
+      createdAt: now - 100_000,
+      updatedAt: now,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary,
+    offlineIntel: faProjectIntel,
+    includeOfflineNewsIntel: false,
+    includeRadarIntel: false,
+    includeChannelIntel: false,
+    mode: 'long',
+    tone: 'cinematic',
+    capturedAt: now,
+  });
+  assert.equal(disabledBuilt.isEmpty, true);
+  assert.equal(disabledBuilt.offlineIntelSummary.matchedSpaceCount, 0);
+  assert.equal(disabledBuilt.offlineIntelSummary.radarVideoCount, 0);
+  assert.equal(disabledBuilt.offlineIntelSummary.channelVideoCount, 0);
+  assert.ok(!disabledBuilt.prompt.includes('Python Scout Breakout Leaderboard'));
+
+  // 2) Pure-English project + offline intelligence produces 0 Persian script characters in main prompt.
+  const enProject = {
+    id: 'proj-en-jwst',
+    name: 'JWST Black Hole Breakthrough',
+    storyIds: [],
+    videoIds: [],
+    createdAt: now - 100_000,
+    updatedAt: now,
+  };
+  const enBuilt = buildProjectPrompt({
+    project: enProject,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary,
+    offlineIntel: faProjectIntel,
+    mode: 'titles',
+    tone: 'scientific',
+    capturedAt: now,
+  });
+  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(enBuilt.prompt), false);
 });

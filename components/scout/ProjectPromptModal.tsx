@@ -1,8 +1,10 @@
 import * as Clipboard from 'expo-clipboard';
 import { Button, PressableFeedback } from 'heroui-native';
 import {
+  Activity,
   AlertCircle,
   AlertTriangle,
+  BarChart3,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -10,6 +12,7 @@ import {
   Copy,
   Globe,
   Languages,
+  Newspaper,
   Share2,
   ShieldCheck,
   Sparkles,
@@ -30,6 +33,8 @@ import {
 import { Action, displayFaText, ErrorBanner, hasPersianScript } from '@/components/scout/DeskUI';
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
+import { useNews, useSaved } from '@/lib/scout/news-store';
+import { collectOfflineProjectIntel } from '@/lib/scout/offline-prompt-intel';
 import {
   buildProjectPrompt,
   LONG_LENGTH_OPTIONS,
@@ -42,6 +47,7 @@ import {
   type ProjectPromptTone,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
+import { useResearch } from '@/lib/scout/research-store';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -87,6 +93,9 @@ export function ProjectPromptModal({
   const [longLength, setLongLength] = useState<LongPromptLength>('12-15m');
   const [shortLength, setShortLength] = useState<ShortPromptLength>('45-60s');
   const [requireWebVerification, setRequireWebVerification] = useState(true);
+  const [includeOfflineNewsIntel, setIncludeOfflineNewsIntel] = useState(true);
+  const [includeRadarIntel, setIncludeRadarIntel] = useState(true);
+  const [includeChannelIntel, setIncludeChannelIntel] = useState(true);
   const [customFocus, setCustomFocus] = useState('');
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
@@ -96,6 +105,16 @@ export function ProjectPromptModal({
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const spaceDeskStories = useNews((s) => s.space.items);
+  const youtubeDeskStories = useNews((s) => s.youtube.items);
+  const savedStoriesAll = useSaved((s) => s.items);
+  const savedVideosAll = useResearch((s) => s.savedVideos);
+  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
+  const radarHistory = useResearch((s) => s.radarHistory);
+  const lastPythonScout = useResearch((s) => s.lastPythonScout);
+  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
+  const lastSearch = useResearch((s) => s.lastSearch);
+
   useEffect(() => {
     mountedRef.current = true;
     return () => {
@@ -104,16 +123,71 @@ export function ProjectPromptModal({
     };
   }, []);
 
+  const offlineIntel = useMemo(() => {
+    if (!visible) return null;
+    const mergedSpace = [...spaceDeskStories, ...savedStoriesAll];
+    return collectOfflineProjectIntel({
+      project,
+      projectStories: stories,
+      projectVideos: videos,
+      annotations,
+      glossary,
+      spaceDeskStories: mergedSpace,
+      youtubeDeskStories,
+      savedVideos: savedVideosAll,
+      lastRadarSearch,
+      radarHistory,
+      lastPythonScout,
+      lastChannelAnalysis,
+      lastSearch,
+    });
+  }, [
+    annotations,
+    glossary,
+    lastChannelAnalysis,
+    lastPythonScout,
+    lastRadarSearch,
+    lastSearch,
+    project,
+    radarHistory,
+    savedStoriesAll,
+    savedVideosAll,
+    spaceDeskStories,
+    stories,
+    videos,
+    visible,
+    youtubeDeskStories,
+  ]);
+
+  const storiesToHydrate = useMemo(() => {
+    if (!visible) return [];
+    const seen = new Set<string>();
+    const out: Story[] = [];
+    for (const s of stories) {
+      if (s.id && !seen.has(s.id)) {
+        seen.add(s.id);
+        out.push(s);
+      }
+    }
+    for (const m of offlineIntel?.matchedSpaceStories ?? []) {
+      if (m.story.id && !seen.has(m.story.id)) {
+        seen.add(m.story.id);
+        out.push(m.story);
+      }
+    }
+    return out;
+  }, [offlineIntel, stories, visible]);
+
   // Load any already-cached offline full article texts from SQLite (zero network calls).
   useEffect(() => {
-    if (!visible || stories.length === 0) {
+    if (!visible || storiesToHydrate.length === 0) {
       return undefined;
     }
     let cancelled = false;
     void (async () => {
       const next: Record<string, CachedArticleSnippet> = {};
       await Promise.all(
-        stories.map(async (story) => {
+        storiesToHydrate.map(async (story) => {
           try {
             const cached = await getCachedArticle(story.id);
             if (cached && cached.paragraphs.length > 0) {
@@ -135,11 +209,11 @@ export function ProjectPromptModal({
     return () => {
       cancelled = true;
     };
-  }, [stories, visible]);
+  }, [storiesToHydrate, visible]);
 
   const activeCachedArticles = useMemo(
-    () => (visible && stories.length > 0 ? cachedArticles : {}),
-    [cachedArticles, stories.length, visible],
+    () => (visible && storiesToHydrate.length > 0 ? cachedArticles : {}),
+    [cachedArticles, storiesToHydrate.length, visible],
   );
 
   const activeTargetLength = mode === 'short' ? shortLength : longLength;
@@ -154,6 +228,10 @@ export function ProjectPromptModal({
         timestampNotes,
         glossary,
         cachedArticles: activeCachedArticles,
+        offlineIntel,
+        includeOfflineNewsIntel,
+        includeRadarIntel,
+        includeChannelIntel,
         mode,
         tone,
         targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
@@ -166,7 +244,11 @@ export function ProjectPromptModal({
       annotations,
       customFocus,
       glossary,
+      includeChannelIntel,
+      includeOfflineNewsIntel,
+      includeRadarIntel,
       mode,
+      offlineIntel,
       project,
       requireWebVerification,
       stories,
@@ -238,6 +320,21 @@ export function ProjectPromptModal({
   if (built.cachedArticleCount > 0) {
     summaryBits.push(`${built.cachedArticleCount} متن کامل آفلاین`);
   }
+  if (built.offlineIntelSummary.matchedSpaceCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.matchedSpaceCount} خبر خودکار فضایی`);
+  }
+  if (built.offlineIntelSummary.gapCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.gapCount} شکاف محتوا`);
+  }
+  if (built.offlineIntelSummary.radarVideoCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.radarVideoCount} ویدئوی رادار`);
+  }
+  if (built.offlineIntelSummary.pythonRowCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.pythonRowCount} ردیف پایتون`);
+  }
+  if (built.offlineIntelSummary.channelVideoCount > 0) {
+    summaryBits.push(`${built.offlineIntelSummary.channelVideoCount} ویدئوی تحلیل کانال`);
+  }
   if (built.noteCount > 0) summaryBits.push(`${built.noteCount} یادداشت`);
   if (built.quoteCount > 0) summaryBits.push(`${built.quoteCount} نقل‌قول`);
   if (built.timestampCount > 0) summaryBits.push(`${built.timestampCount} تایم‌استمپ`);
@@ -245,6 +342,15 @@ export function ProjectPromptModal({
   if (built.audit.verifiedUrlCount > 0) {
     summaryBits.push(`${built.audit.verifiedUrlCount} لینک تأییدشده`);
   }
+
+  const newsIntelCount =
+    (offlineIntel?.counts.matchedSpaceCount ?? 0) +
+    (offlineIntel?.counts.gapCount ?? 0) +
+    (offlineIntel?.counts.youtubeUpdateCount ?? 0);
+  const radarIntelCount =
+    (offlineIntel?.counts.radarVideoCount ?? 0) + (offlineIntel?.counts.pythonRowCount ?? 0);
+  const channelIntelCount = offlineIntel?.counts.channelVideoCount ?? 0;
+  const hasAnyLocalSource = newsIntelCount > 0 || radarIntelCount > 0 || channelIntelCount > 0;
 
   const titleIsFa = hasPersianScript(project.name);
   const auditToneColor =
@@ -483,6 +589,104 @@ export function ProjectPromptModal({
                 </View>
               </View>
             )}
+
+            <View style={styles.group}>
+              <View style={styles.groupHead}>
+                <Text style={[styles.groupLabel, styles.faRtl]}>
+                  داده‌های آفلاین برنامه (۰ مصرف سهمیه API)
+                </Text>
+              </View>
+              {hasAnyLocalSource ? (
+                <View style={styles.optionsRow}>
+                  {newsIntelCount > 0 && (
+                    <PressableFeedback
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: includeOfflineNewsIntel }}
+                      onPress={() => {
+                        setIncludeOfflineNewsIntel((prev) => !prev);
+                        resetFeedback();
+                      }}
+                      style={[
+                        styles.toggleChip,
+                        includeOfflineNewsIntel && styles.toggleChipActive,
+                      ]}
+                    >
+                      <Newspaper
+                        size={13}
+                        color={includeOfflineNewsIntel ? palette.live : palette.quiet}
+                        strokeWidth={2}
+                      />
+                      <Text
+                        style={[
+                          styles.toggleText,
+                          styles.faRtl,
+                          includeOfflineNewsIntel && styles.toggleTextActive,
+                        ]}
+                      >
+                        اخبار + شکاف محتوا ({newsIntelCount})
+                      </Text>
+                    </PressableFeedback>
+                  )}
+                  {radarIntelCount > 0 && (
+                    <PressableFeedback
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: includeRadarIntel }}
+                      onPress={() => {
+                        setIncludeRadarIntel((prev) => !prev);
+                        resetFeedback();
+                      }}
+                      style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
+                    >
+                      <Activity
+                        size={13}
+                        color={includeRadarIntel ? palette.live : palette.quiet}
+                        strokeWidth={2}
+                      />
+                      <Text
+                        style={[
+                          styles.toggleText,
+                          styles.faRtl,
+                          includeRadarIntel && styles.toggleTextActive,
+                        ]}
+                      >
+                        رادار + پایتون اسکواد ({radarIntelCount})
+                      </Text>
+                    </PressableFeedback>
+                  )}
+                  {channelIntelCount > 0 && (
+                    <PressableFeedback
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: includeChannelIntel }}
+                      onPress={() => {
+                        setIncludeChannelIntel((prev) => !prev);
+                        resetFeedback();
+                      }}
+                      style={[styles.toggleChip, includeChannelIntel && styles.toggleChipActive]}
+                    >
+                      <BarChart3
+                        size={13}
+                        color={includeChannelIntel ? palette.live : palette.quiet}
+                        strokeWidth={2}
+                      />
+                      <Text
+                        style={[
+                          styles.toggleText,
+                          styles.faRtl,
+                          includeChannelIntel && styles.toggleTextActive,
+                        ]}
+                      >
+                        تحلیل کانال ({channelIntelCount})
+                      </Text>
+                    </PressableFeedback>
+                  )}
+                </View>
+              ) : (
+                <Text style={[styles.toneHint, styles.faRtl]}>
+                  هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ یک بار تب‌های خبر یا رادار
+                  را باز کنی خودکار به پرامپت اضافه می‌شوند.
+                </Text>
+              )}
+            </View>
 
             <View style={styles.optionsRow}>
               <PressableFeedback

@@ -1,0 +1,537 @@
+import { buildChannelAnalysis } from './channel-analysis';
+import { computeNewsContentGaps, type ContentGapItem } from './content-gap';
+import type { Story } from './feed';
+import { analyzeOpportunityVideos, type RadarVideoSnapshot } from './opportunity';
+import type {
+  GlossaryEntry,
+  ItemAnnotation,
+  LastChannelAnalysisSession,
+  LastPythonScoutSession,
+  LastRadarSession,
+  LastSearchSession,
+  ResearchProject,
+} from './research-utils';
+import { normalizeResearchText, tokenizeTitle } from './vendor/openoutlier/ai';
+import type { Video } from './youtube';
+
+export interface MatchedSpaceStory {
+  story: Story;
+  relevanceScore: number;
+  matchedTerms: string[];
+}
+
+export interface OfflineRadarCandidateSummary {
+  id: string;
+  url: string;
+  title: string;
+  channel: string;
+  subscribers: number | null;
+  views: number | null;
+  viewsPerDay: number | null;
+  engagementRatePct: number | null;
+  relativeToMedian: number | null;
+  velocityDeltaPerDay: number | null;
+  momentumScore: number | null;
+  band: string | null;
+  contentType: 'short' | 'long' | null;
+}
+
+export interface OfflineRadarIntel {
+  query: string;
+  savedAtIso: string;
+  analyzedVideos: number;
+  sampleConfidence: 'high' | 'medium' | 'low';
+  topicMatchesProject: boolean;
+  shortCount: number;
+  longCount: number;
+  shortMedianViews: number | null;
+  longMedianViews: number | null;
+  titleFormats: Record<string, number>;
+  topPatterns: string[];
+  topPhrases: string[];
+  crossChannelPairs: Array<{ leftTitle: string; rightTitle: string; similarity: number }>;
+  topCandidates: OfflineRadarCandidateSummary[];
+}
+
+export interface OfflinePythonRowSummary {
+  videoId: string;
+  url: string;
+  title: string;
+  channel: string;
+  subscribers: number | null;
+  views: number | null;
+  viewsPerDay: number | null;
+  viewsPerSub: number | null;
+  viewsPerPeer: number | null;
+  engagementPct: number | null;
+  momentumScore: number | null;
+  scoreReasons: string;
+  format: string;
+  published: string;
+  topComment: string;
+}
+
+export interface OfflinePythonScoutIntel {
+  topic: string;
+  since: string;
+  length: string;
+  sort: string;
+  savedAtIso: string;
+  rowCount: number;
+  topicMatchesProject: boolean;
+  topRows: OfflinePythonRowSummary[];
+}
+
+export interface OfflineChannelOutlierSummary {
+  videoId: string;
+  url: string;
+  title: string;
+  views: number;
+  viewsPerDay: number;
+  outlierRatio: number;
+  momentumScore: number | null;
+  band: string | null;
+  contentType: 'long' | 'short' | 'unknown';
+}
+
+export interface OfflineChannelIntel {
+  channelId: string;
+  channelTitle: string;
+  subscriberCount: number | null;
+  videoCount: number;
+  medianViews: number;
+  uploadsPerMonth: number | null;
+  sampleConfidence: 'high' | 'medium' | 'low';
+  topicMatchesProject: boolean;
+  shortCount: number;
+  longCount: number;
+  shortMedianViews: number;
+  longMedianViews: number;
+  winningTitleWordsLong: Array<{ word: string; count: number }>;
+  winningTitleWordsShort: Array<{ word: string; count: number }>;
+  titlePatterns: string[];
+  titlePhrases: string[];
+  topTags: Array<{ tag: string; count: number }>;
+  bestTimes: Array<{ day: string; hourUtc: number; medianViews: number; uploadCount: number }>;
+  topOutliers: OfflineChannelOutlierSummary[];
+}
+
+export interface OfflineIntelCounts {
+  matchedSpaceCount: number;
+  gapCount: number;
+  youtubeUpdateCount: number;
+  radarVideoCount: number;
+  pythonRowCount: number;
+  channelVideoCount: number;
+}
+
+export interface OfflineProjectIntel {
+  topicKeywords: string[];
+  matchedSpaceStories: MatchedSpaceStory[];
+  contentGaps: ContentGapItem[];
+  youtubePolicyUpdates: Story[];
+  radarIntel: OfflineRadarIntel | null;
+  pythonScoutIntel: OfflinePythonScoutIntel | null;
+  channelIntel: OfflineChannelIntel | null;
+  counts: OfflineIntelCounts;
+}
+
+export interface CollectOfflineProjectIntelInput {
+  project: ResearchProject;
+  projectStories: Story[];
+  projectVideos: Video[];
+  annotations?: Record<string, ItemAnnotation>;
+  glossary?: GlossaryEntry[];
+  spaceDeskStories?: Story[];
+  youtubeDeskStories?: Story[];
+  savedVideos?: Video[];
+  lastRadarSearch?: LastRadarSession | null;
+  radarHistory?: Record<string, RadarVideoSnapshot>;
+  lastPythonScout?: LastPythonScoutSession | null;
+  lastChannelAnalysis?: LastChannelAnalysisSession | null;
+  lastSearch?: LastSearchSession | null;
+}
+
+const YOUTUBE_SIGNAL_RE =
+  /\b(?:policy|policies|monetiz\w*|partner program|reused|repetitive|inauthentic|synthetic|ai|shorts|algorithm|recommendation|discovery|thumbnail|title|ctr|copyright)\b/i;
+
+function buildProjectKeywordSet(params: {
+  project: ResearchProject;
+  projectStories: Story[];
+  projectVideos: Video[];
+  annotations?: Record<string, ItemAnnotation>;
+  glossary?: GlossaryEntry[];
+}): { tokens: Set<string>; phrases: string[] } {
+  const { project, projectStories, projectVideos, annotations, glossary } = params;
+  const parts: string[] = [project.name, project.description ?? ''];
+
+  for (const s of projectStories) {
+    parts.push(s.title);
+    const note = annotations?.[`story:${s.id}`]?.note;
+    if (note) parts.push(note);
+  }
+  for (const v of projectVideos) {
+    parts.push(v.title);
+    const note = annotations?.[`video:${v.id}`]?.note;
+    if (note) parts.push(note);
+  }
+
+  const combined = parts.join(' ').trim();
+  const baseTokens = tokenizeTitle(combined);
+  const tokenSet = new Set<string>(baseTokens);
+  const phrases: string[] = [];
+
+  const normCombined = normalizeResearchText(combined);
+  if (glossary && glossary.length > 0 && normCombined) {
+    for (const entry of glossary) {
+      const srcNorm = normalizeResearchText(entry.source);
+      const tgtNorm = normalizeResearchText(entry.target);
+      if (!srcNorm || !tgtNorm) continue;
+      const srcTokens = tokenizeTitle(entry.source);
+      const tgtTokens = tokenizeTitle(entry.target);
+      const firstSrc = srcTokens[0];
+      const firstTgt = tgtTokens[0];
+      const hitSrc =
+        (srcTokens.length === 1 && firstSrc !== undefined && tokenSet.has(firstSrc)) ||
+        (srcTokens.length > 1 && normCombined.includes(srcNorm));
+      const hitTgt =
+        (tgtTokens.length === 1 && firstTgt !== undefined && tokenSet.has(firstTgt)) ||
+        (tgtTokens.length > 1 && normCombined.includes(tgtNorm));
+
+      if (hitSrc || hitTgt) {
+        for (const t of [...srcTokens, ...tgtTokens]) tokenSet.add(t);
+        if (srcNorm.length >= 3) phrases.push(srcNorm);
+        if (tgtNorm.length >= 3) phrases.push(tgtNorm);
+      }
+    }
+  }
+
+  return { tokens: tokenSet, phrases };
+}
+
+function scoreTextRelevance(
+  text: string,
+  keywords: { tokens: Set<string>; phrases: string[] },
+): { score: number; matched: string[] } {
+  if (!text.trim() || keywords.tokens.size === 0) return { score: 0, matched: [] };
+  const norm = normalizeResearchText(text);
+  const textTokens = new Set(tokenizeTitle(text));
+  const matched: string[] = [];
+  let score = 0;
+
+  for (const phrase of keywords.phrases) {
+    if (norm.includes(phrase)) {
+      score += 4;
+      matched.push(phrase);
+    }
+  }
+  for (const tok of keywords.tokens) {
+    if (textTokens.has(tok)) {
+      score += 2;
+      matched.push(tok);
+    }
+  }
+  return { score, matched: [...new Set(matched)].slice(0, 5) };
+}
+
+function readNum(val: unknown): number | null {
+  if (typeof val === 'number' && Number.isFinite(val)) return val;
+  if (typeof val === 'string' && val.trim()) {
+    const cleaned = val.replace(/,/g, '').trim();
+    const parsed = Number(cleaned);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function readStr(val: unknown): string {
+  return typeof val === 'string' ? val.trim() : '';
+}
+
+function extractVideoIdFromRow(row: Record<string, unknown>): string {
+  const direct = readStr(row['Video ID']);
+  if (direct) return direct;
+  const link = readStr(row['Video Link']);
+  const match = link.match(/(?:v=|youtu\.be\/)([\w-]{11})/);
+  return match?.[1] ?? '';
+}
+
+function dedupeVideos(lists: Video[][]): Video[] {
+  const seen = new Set<string>();
+  const out: Video[] = [];
+  for (const list of lists) {
+    for (const v of list) {
+      if (!v.id || seen.has(v.id)) continue;
+      seen.add(v.id);
+      out.push(v);
+    }
+  }
+  return out;
+}
+
+/**
+ * Pure, 100%-offline intelligence aggregator that gathers cached Space & YouTube news,
+ * Content Gaps, Opportunity Radar analysis, Python Scout breakout rows, and Channel Analyzer DNA
+ * already stored on the device — consuming zero network requests and zero YouTube API quota.
+ */
+export function collectOfflineProjectIntel(
+  input: CollectOfflineProjectIntelInput,
+): OfflineProjectIntel {
+  const {
+    project,
+    projectStories,
+    projectVideos,
+    annotations,
+    glossary,
+    spaceDeskStories = [],
+    youtubeDeskStories = [],
+    savedVideos = [],
+    lastRadarSearch = null,
+    radarHistory = {},
+    lastPythonScout = null,
+    lastChannelAnalysis = null,
+    lastSearch = null,
+  } = input;
+
+  const keywords = buildProjectKeywordSet({
+    project,
+    projectStories,
+    projectVideos,
+    annotations,
+    glossary,
+  });
+
+  const existingStoryIds = new Set(projectStories.map((s) => s.id));
+  const seenSpaceIds = new Set<string>();
+  const uniqueSpaceStories: Story[] = [];
+  for (const story of spaceDeskStories) {
+    if (!story.id || seenSpaceIds.has(story.id)) continue;
+    seenSpaceIds.add(story.id);
+    uniqueSpaceStories.push(story);
+  }
+
+  // 1. Auto-match relevant cached Space Desk stories not already linked in this project.
+  const matchedSpaceStories: MatchedSpaceStory[] = [];
+  for (const story of uniqueSpaceStories) {
+    if (existingStoryIds.has(story.id)) continue;
+    const rel = scoreTextRelevance(`${story.title} ${story.summary}`, keywords);
+    if (rel.score <= 0) continue;
+    const officialBoost = story.official ? 1.5 : 0;
+    matchedSpaceStories.push({
+      story,
+      relevanceScore: rel.score + officialBoost,
+      matchedTerms: rel.matched,
+    });
+  }
+  matchedSpaceStories.sort(
+    (a, b) => b.relevanceScore - a.relevanceScore || (b.story.date ?? 0) - (a.story.date ?? 0),
+  );
+  const topMatchedSpace = matchedSpaceStories.slice(0, 6);
+
+  // 2. Compute offline Content Gaps across local Space stories & all cached/saved videos.
+  const allKnownVideos = dedupeVideos([
+    projectVideos,
+    savedVideos,
+    lastRadarSearch?.items ?? [],
+    lastSearch?.items ?? [],
+  ]);
+  const gapQuery = [project.name, ...keywords.phrases].join(' ').trim();
+  const contentGaps =
+    uniqueSpaceStories.length > 0
+      ? computeNewsContentGaps(uniqueSpaceStories, allKnownVideos, {
+          query: gapQuery,
+          glossary,
+          maxItems: 6,
+        })
+      : [];
+
+  // 3. Extract offline YouTube Creator/Policy/Algorithm headlines from YouTube Desk.
+  const seenYtIds = new Set<string>();
+  const youtubePolicyUpdates = youtubeDeskStories
+    .filter((story) => {
+      if (!story.id || seenYtIds.has(story.id)) return false;
+      seenYtIds.add(story.id);
+      return story.official || YOUTUBE_SIGNAL_RE.test(`${story.title} ${story.summary}`);
+    })
+    .sort((a, b) => {
+      const aOfficial = a.official ? 1 : 0;
+      const bOfficial = b.official ? 1 : 0;
+      if (aOfficial !== bOfficial) return bOfficial - aOfficial;
+      return (b.date ?? 0) - (a.date ?? 0);
+    })
+    .slice(0, 4);
+
+  // 4. Opportunity Radar offline analysis (Velocity Delta + subscriber outliers + formats).
+  let radarIntel: OfflineRadarIntel | null = null;
+  if (lastRadarSearch && lastRadarSearch.items.length > 0) {
+    const analysis = analyzeOpportunityVideos(lastRadarSearch.items, lastRadarSearch.savedAt, {
+      query: lastRadarSearch.query,
+      subscriberCounts: lastRadarSearch.subscriberCounts,
+      previousSnapshots: radarHistory,
+    });
+    const radarRel = scoreTextRelevance(
+      `${lastRadarSearch.query} ${analysis.candidates
+        .slice(0, 5)
+        .map((c) => c.video.title)
+        .join(' ')}`,
+      keywords,
+    );
+    radarIntel = {
+      query: lastRadarSearch.query,
+      savedAtIso: new Date(lastRadarSearch.savedAt).toISOString().slice(0, 10),
+      analyzedVideos: analysis.analyzedVideos,
+      sampleConfidence: analysis.sampleConfidence,
+      topicMatchesProject: radarRel.score >= 2,
+      shortCount: analysis.lengthSplit.shortCount,
+      longCount: analysis.lengthSplit.longCount,
+      shortMedianViews: analysis.lengthSplit.shortMedianViews,
+      longMedianViews: analysis.lengthSplit.longMedianViews,
+      titleFormats: analysis.titleFormats,
+      topPatterns: analysis.topPatterns.slice(0, 6),
+      topPhrases: analysis.topPhrases.slice(0, 5),
+      crossChannelPairs: analysis.similarPairs
+        .filter((p) => p.crossChannel)
+        .slice(0, 3)
+        .map((p) => ({
+          leftTitle: p.leftTitle,
+          rightTitle: p.rightTitle,
+          similarity: p.similarity,
+        })),
+      topCandidates: analysis.candidates.slice(0, 6).map((c) => ({
+        id: c.video.id,
+        url: `https://www.youtube.com/watch?v=${c.video.id}`,
+        title: c.video.title,
+        channel: c.video.channel,
+        subscribers: c.channelSubscribers,
+        views: c.views,
+        viewsPerDay: c.viewsPerDay,
+        engagementRatePct: c.engagementRatePct,
+        relativeToMedian: c.relativeToMedian,
+        velocityDeltaPerDay: c.velocityDeltaPerDay,
+        momentumScore: c.momentumScore,
+        band: c.band,
+        contentType: c.contentType,
+      })),
+    };
+  }
+
+  // 5. Python Scout offline breakout rows (if available from Android Chaquopy run).
+  let pythonScoutIntel: OfflinePythonScoutIntel | null = null;
+  if (lastPythonScout?.response.ok && lastPythonScout.response.rows.length > 0) {
+    const rows = lastPythonScout.response.rows;
+    const pyRel = scoreTextRelevance(
+      `${lastPythonScout.topic} ${rows
+        .slice(0, 5)
+        .map((r) => readStr(r['Title']))
+        .join(' ')}`,
+      keywords,
+    );
+    const topRows: OfflinePythonRowSummary[] = [];
+    for (const row of rows.slice(0, 6)) {
+      const vid = extractVideoIdFromRow(row);
+      const title = readStr(row['Title']);
+      if (!title) continue;
+      const link =
+        readStr(row['Video Link']) || (vid ? `https://www.youtube.com/watch?v=${vid}` : '');
+      topRows.push({
+        videoId: vid,
+        url: link,
+        title,
+        channel: readStr(row['Creator']),
+        subscribers: readNum(row['Subscribers']),
+        views: readNum(row['Views']),
+        viewsPerDay: readNum(row['Views/day']),
+        viewsPerSub: readNum(row['Views/Sub']),
+        viewsPerPeer: readNum(row['Views/Peer']),
+        engagementPct: readNum(row['Engagement %']),
+        momentumScore: readNum(row['Momentum Score']),
+        scoreReasons: readStr(row['Score Reasons']),
+        format: readStr(row['Format']),
+        published: readStr(row['Published']),
+        topComment: readStr(row['Top Comment']).slice(0, 220),
+      });
+    }
+    if (topRows.length > 0) {
+      pythonScoutIntel = {
+        topic: lastPythonScout.topic,
+        since: lastPythonScout.since,
+        length: lastPythonScout.length,
+        sort: lastPythonScout.sort,
+        savedAtIso: new Date(lastPythonScout.savedAt).toISOString().slice(0, 10),
+        rowCount: rows.length,
+        topicMatchesProject: pyRel.score >= 2,
+        topRows,
+      };
+    }
+  }
+
+  // 6. Channel Analyzer offline intelligence (TubeScope + OpenOutlier).
+  let channelIntel: OfflineChannelIntel | null = null;
+  if (lastChannelAnalysis && lastChannelAnalysis.dataset.videos.length > 0) {
+    const ca = buildChannelAnalysis(lastChannelAnalysis.dataset);
+    const chRel = scoreTextRelevance(
+      `${ca.dataset.channel.title} ${ca.candidates
+        .slice(0, 8)
+        .map((c) => c.row.title)
+        .join(' ')}`,
+      keywords,
+    );
+    channelIntel = {
+      channelId: ca.dataset.channel.id,
+      channelTitle: ca.dataset.channel.title,
+      subscriberCount:
+        ca.dataset.channel.subscriberCountAvailable === false
+          ? null
+          : ca.dataset.channel.subscriberCount,
+      videoCount: ca.dataset.videos.length,
+      medianViews: ca.dataset.summary.medianViews,
+      uploadsPerMonth: ca.uploadsPerMonth,
+      sampleConfidence: ca.sampleConfidence,
+      topicMatchesProject: chRel.score >= 2,
+      shortCount: ca.durationSplit.shorts.count,
+      longCount: ca.durationSplit.long.count,
+      shortMedianViews: ca.durationSplit.shorts.medianViews,
+      longMedianViews: ca.durationSplit.long.medianViews,
+      winningTitleWordsLong: ca.winningTitleWordsLong.slice(0, 8),
+      winningTitleWordsShort: ca.winningTitleWordsShort.slice(0, 6),
+      titlePatterns: ca.titlePatterns.slice(0, 6),
+      titlePhrases: ca.titlePhrases.slice(0, 5),
+      topTags: ca.topTags.slice(0, 8),
+      bestTimes: ca.bestTimes.slice(0, 3).map((slot) => ({
+        day: slot.day,
+        hourUtc: slot.hourUtc,
+        medianViews: slot.medianViews,
+        uploadCount: slot.uploadCount,
+      })),
+      topOutliers: ca.candidates.slice(0, 5).map((c) => ({
+        videoId: c.row.videoId,
+        url: `https://www.youtube.com/watch?v=${c.row.videoId}`,
+        title: c.row.title,
+        views: c.row.viewCount,
+        viewsPerDay: c.row.viewsPerDay,
+        outlierRatio: c.row.peerOutlierScore ?? c.row.outlierScore,
+        momentumScore: c.momentumScore,
+        band: c.band,
+        contentType: c.contentType,
+      })),
+    };
+  }
+
+  return {
+    topicKeywords: [...keywords.tokens].slice(0, 12),
+    matchedSpaceStories: topMatchedSpace,
+    contentGaps,
+    youtubePolicyUpdates,
+    radarIntel,
+    pythonScoutIntel,
+    channelIntel,
+    counts: {
+      matchedSpaceCount: topMatchedSpace.length,
+      gapCount: contentGaps.length,
+      youtubeUpdateCount: youtubePolicyUpdates.length,
+      radarVideoCount: radarIntel?.analyzedVideos ?? 0,
+      pythonRowCount: pythonScoutIntel?.rowCount ?? 0,
+      channelVideoCount: channelIntel?.videoCount ?? 0,
+    },
+  };
+}
