@@ -36,6 +36,7 @@ export const PROMPT_MODES: ReadonlyArray<{
 export const PROMPT_TONES: ReadonlyArray<{
   id: ProjectPromptTone;
   label: string;
+  enLabel: string;
   shortHint: string;
   voiceProfile: string;
   avoid: string;
@@ -43,6 +44,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'cinematic',
     label: 'سینمایی و حماسه‌ای',
+    enLabel: 'Cinematic & Epic Documentary',
     shortHint: 'تصویری، باشکوه و عمیق (سبک Lemmino / Astrum)',
     voiceProfile:
       'Cinematic, awe-inspiring documentary narration (in the craft spirit of Astrum / Lemmino / Melodysheep). Use evocative yet concrete physical imagery, measured pacing, deliberate [PAUSE] beats before huge scale reveals, and dignified emotional gravity.',
@@ -52,6 +54,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'scientific',
     label: 'مستند و علمی',
+    enLabel: 'Evidence-First Science Documentary',
     shortHint: 'دقیق، مستدل و قابل‌استناد (سبک Veritasium / PBS Space Time)',
     voiceProfile:
       'Sharp, evidence-first science communicator (in the craft spirit of Veritasium / PBS Space Time). Lead with intriguing questions, build reasoning step-by-step, clearly state uncertainty ranges and what scientists actually know vs. infer, and speak with calm intellectual authority.',
@@ -61,6 +64,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'storytelling',
     label: 'داستانی و معمایی',
+    enLabel: 'Investigative Mystery Storytelling',
     shortHint: 'روایت‌محور با تعلیق و گره‌گشایی (سبک Kurzgesagt / Johnny Harris)',
     voiceProfile:
       'Investigative, story-driven narrator. Open inside a concrete moment or paradox, plant open loops that demand resolution, frame discoveries around real scientists/missions/mysteries, and escalate tension organically toward a satisfying payoff.',
@@ -69,6 +73,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'casual',
     label: 'صمیمی و محاوره‌ای',
+    enLabel: 'Warm Conversational Creator',
     shortHint: 'روان، گفتاری و نزدیک به مخاطب (سبک Cleo Abram / Scott Manley)',
     voiceProfile:
       'Warm, smart, conversational YouTube creator talking directly to one curious friend ("you", "we", natural contractions like "it\'s", "don\'t", "here\'s the wild part"). Friendly energy, crystal-clear everyday analogies, crisp short spoken sentences, zero stiffness.',
@@ -77,6 +82,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'news',
     label: 'خبری و فوری',
+    enLabel: 'Breaking Science News Desk',
     shortHint: 'مستقیم، دقیق و زمان‌مند (سبک گزارش علمی روز)',
     voiceProfile:
       'Fast, authoritative science news anchor (in the craft spirit of breaking astronomy desks). Put the core finding, exact date, telescope/agency, and why it matters right up front. Crisp broadcast rhythm, zero padding, crystal separation of confirmed news vs. preliminary preprints.',
@@ -86,6 +92,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'mindblowing',
     label: 'شوکه‌کننده و کنجکاوی',
+    enLabel: 'High-Retention Scale & Curiosity',
     shortHint: 'مقایسه‌های عظیم مقیاس و حفظ مخاطب بالا (بدون کلیک‌بیت دروغ)',
     voiceProfile:
       'High-retention, curiosity-charged explainer built around real jaw-dropping scale comparisons, counterintuitive physics, and rapid perspective shifts. Grab attention relentlessly using TRUE, mind-stretching numbers and concrete visual analogies that make viewers want to share the video immediately.',
@@ -95,6 +102,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'calm',
     label: 'آرام و خواب‌آور',
+    enLabel: 'Calm Late-Night Cosmic Deep Dive',
     shortHint: 'ریتم نرم، آرامش‌بخش و عمیق برای ویدیوهای طولانی شبانه',
     voiceProfile:
       'Soothing, meditative, late-night cosmic deep-dive voice (in the craft spirit of calm science sleepers). Flowing, gentle cadence, smooth transitions, warm wonder, zero shouting, zero abrupt hype spikes, subtle soundscape and slow visual cues.',
@@ -104,6 +112,7 @@ export const PROMPT_TONES: ReadonlyArray<{
   {
     id: 'debunk',
     label: 'تحلیلی و رد باور غلط',
+    enLabel: 'Skeptical Myth-Buster Analysis',
     shortHint: 'مقابله با شایعات و افسانه‌های رایج علمی با مدرک',
     voiceProfile:
       'Skeptical, sharp myth-buster. Directly contrast viral pop-science misconceptions against peer-reviewed physics and actual observational data. Respect the audience, expose common oversights clearly, and reward viewers with the cooler true explanation.',
@@ -712,11 +721,9 @@ function formatEnrichedDataPacket(params: {
   }
 
   if (matchedGlossary.length > 0) {
-    lines.push('', '### Bilingual Terminology Lock (Use Exact Terms)');
+    lines.push('', '### Preferred English Terminology (Keep Consistent)');
     for (const entry of matchedGlossary.slice(0, 25)) {
-      lines.push(
-        `- English: **${entry.source.trim()}** ↔ Persian (Part 2): **${entry.target.trim()}**`,
-      );
+      lines.push(`- **${entry.source.trim()}**`);
     }
   }
 
@@ -754,7 +761,7 @@ function buildRoleSection(
     roleHeadline,
     missionLine,
     '',
-    `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (${toneCfg.label}):**`,
+    `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (${toneCfg.enLabel}):**`,
     toneCfg.voiceProfile,
     `**Tone Guardrail:** ${toneCfg.avoid}`,
     'Push yourself to deliver top-1% YouTube craft — do NOT give a lazy generic outline, shallow summary, or safe cliché script. Every beat, comparison, visual cue, title, and transition must earn the viewer’s attention while staying strictly truthful.',
@@ -767,17 +774,55 @@ function buildRoleSection(
   return lines.join('\n');
 }
 
+function buildIndependentResearchSection(
+  requireWebVerification: boolean,
+  hasVideos: boolean,
+): string {
+  const lines = [
+    '# 2. INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL (BEYOND MANUAL WORK)',
+    '**THE NON-NEGOTIABLE STANDARD:** If a human creator could reach this same title, angle, hook, and script in 20 minutes by watching the attached reference videos and skimming their subtitles, **you have failed.**',
+    'Treat the attached Project Data Packet as a **starting seed ONLY** — never as the ceiling of your research or creativity.',
+    '',
+    requireWebVerification
+      ? '**4 Mandatory Independent Research Tracks (USE LIVE WEB SEARCH FIRST):**'
+      : '**4 Mandatory Strategic Differentiation Tracks (Use Deep Domain Synthesis + Flag Live Checks):**',
+    '1. **Go Deeper on Primary Science (Beyond the Packet):**',
+    '   - Independently investigate peer-reviewed papers, NASA/ESA/STScI/EHT/CERN/arXiv releases, updated measurements, dissenting hypotheses, physical paradoxes, and surprising lesser-known facts that surface-level YouTube explainers gloss over.',
+    '   - Look specifically for the *second-order insight* — the "wait, almost nobody realizes *this* part" fact that makes viewers pause and share the video.',
+    '2. **Research CURRENT Viral Packaging Trends (Do NOT Reuse Stale Patterns):**',
+    '   - Actively examine what title structures, thumbnail visual tensions, hook shapes, and pacing norms are winning high CTR and watch time in English space/science YouTube **right now**.',
+    '   - Attached reference videos may be older or use tired formulas — do NOT blindly imitate their titles or opening hooks. Upgrade the packaging for today’s viewer psychology while keeping clickbait 100% honest.',
+    '3. **Competitor White-Space & Outperform Audit:**',
+    hasVideos
+      ? '   - Compare the attached reference videos (titles, dates, metrics, visible framing) against what curious viewers still crave. Explicitly pinpoint: *(a) what is outdated or oversimplified*, *(b) what angle competitors likely rushed or missed*, and *(c) the single sharpest **Unfair Advantage Angle** that beats them without copying a single beat*.'
+      : '   - Map out the standard predictable video most creators make on this topic, explicitly reject that generic outline, and build a sharper **Unfair Advantage Angle** driven by a concrete paradox, fresh evidence, or surprising scale shift.',
+    '4. **Retention & Shareability Engineering:**',
+    '   - Engineer deliberate cognitive tension: open with an unignorable curiosity gap, escalate stakes every 60–90s, alternate concrete human-scale analogies with cosmic extremes, include at least one genuine midpoint perspective flip, and land an ending payoff worthy of the title promise.',
+  ];
+
+  if (requireWebVerification) {
+    lines.push(
+      '',
+      '**Live Search Honesty Rule:** Run actual web searches when browsing/search is enabled in your tool and cite what you confirmed. If your current environment has NO live web search, declare `[WEB SEARCH UNAVAILABLE]` right at the top of your Research Snapshot and provide exact `[SEARCH QUERY: ...]` strings for every trend and primary-science lookup the creator should verify.',
+    );
+  }
+  return lines.join('\n');
+}
+
 function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
   const lines = [
-    '# 2. HUMAN-WRITTEN ENGLISH & VIRAL RETENTION RULES (CRITICAL)',
-    '- **Output Language for YouTube (Part 1):** Native, idiomatic, spoken **ENGLISH** built for global YouTube audiences. ZERO Persian mixed into Part 1.',
-    '- **Zero AI-Sounding Writing (FORENSIC HUMAN-EDITOR PASS):**',
-    '  - BANNED clichés & robotic tells: *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "furthermore", "moreover", "in conclusion", "fascinating"* (limit dramatic adjectives; prove awe with concrete scale and evidence instead).',
-    '  - Kill AI structural fingerprints: NO uniform paragraph lengths, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" transitions, NO neat bow-tie summary sentence at the end of every paragraph.',
-    "  - Write for the **ear**, not the page: mix punchy 3–6 word lines with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's*), concrete sensory verbs, and occasional conversational pivots. Cut throat-clearing filler.",
-    '  - **Mandatory Internal Rewrite:** Before outputting Part 1, re-read every line as a ruthless human YouTube script editor. Replace ANY sentence that sounds generated by an LLM with tighter, more specific human phrasing.',
+    '# 3. UNDETECTABLE HUMAN-VOICE & VIRAL RETENTION RULES (ZERO AI FINGERPRINT)',
+    '- **100% Native English Output:** Write exclusively in natural, idiomatic, spoken **ENGLISH** built for global YouTube audiences. ZERO Persian or non-English commentary anywhere in this response.',
+    '- **Zero AI-Sounding Writing (FORENSIC ANTI-DETECTION & HUMAN-EDITOR STANDARD):**',
+    '  - This script must feel unmistakably written and spoken by a thoughtful human creator — NEVER like mass-produced, templated, or AI-generated content (critical for audience trust AND YouTube Partner Program inauthentic/low-effort content safety).',
+    '  - **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "breathtaking", "jaw-dropping", "extraordinary", "groundbreaking", "paradigm shift", "unravel", "unveil", "illuminate", "marvel", "enigmatic", "elusive", "relentless", "seamlessly", "intricately", "crucially", "ultimately", "essentially", "notably", "remarkably", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "fascinating", "stunning", "awe-inspiring", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "the truth is", "the reality is", "what if I told you", "brace yourself"*.',
+    '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO neat bow-tie summary line at the end of every paragraph, NO synthetic hype.',
+    "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). Include genuine editorial restraint, concrete sensory verbs, occasional natural pivots (*\"Wait — pause there.\"*, *\"Well, sort of.\"*, *\"Here's where it stops behaving.\"*), and sharp specificity instead of vague adjectives.",
+    '  - **Mandatory 2-Pass Internal Rewrite:**',
+    '    - *Pass A (Internal Draft):* Build maximum scientific depth, curiosity tension, and viral pacing.',
+    '    - *Pass B (Ruthless Human Script-Doctor Rewrite):* Re-read every single sentence aloud mentally. Strip any phrase that smells like an LLM, generic YouTube guru, or Wikipedia summary. Replace vague intensity with concrete, verifiable scale or evidence. Output ONLY the polished Pass B version.',
     '  - Strictly adapt diction, sentence rhythm, and emotional temperature to the selected tone above — changing the tone must noticeably transform how the English sounds.',
-    '- **Zero Reused Content / Originality:** NEVER copy or closely paraphrase any attached reference YouTube video. Craft a fresh, transformative angle, original structure, and original analogies.',
+    '- **Zero Reused Content / Copyright Safety:** NEVER copy, mirror beat-for-beat, or closely paraphrase any attached reference YouTube video. Craft a transformative, wholly original angle, structure, and analogies.',
   ];
 
   if (mode === 'long' || mode === 'short') {
@@ -806,7 +851,7 @@ function buildFactCheckAndSafetyRules(
   requireWebVerification: boolean,
 ): string {
   const lines = [
-    '# 3. TRIPLE-PASS FACT-CHECK & ANTI-DEMONETIZATION PROTOCOL (ZERO ERRORS ALLOWED)',
+    '# 4. TRIPLE-PASS FACT-CHECK, ZERO FAKE LINKS & MONETIZATION SAFETY',
     "The creator's channel monetization and reputation depend on scientific accuracy. One wrong number, invented citation, sensational falsehood, or copied script risks viewer backlash, misinformation claims, or demonetization.",
     '',
     '**Evidence Classification (REQUIRED):**',
@@ -817,22 +862,22 @@ function buildFactCheckAndSafetyRules(
     '',
     '**Hard Anti-Hallucination & ZERO Fake Links Rules:**',
     "- **NEVER fabricate or guess URLs, DOIs, arXiv IDs, journal volume/page numbers, paper titles, author names, or quotes.** A single broken/hallucinated link or wrong study citation puts the creator's monetized channel at serious risk.",
-    '- **Link Allowlist Rule:** You may ONLY output a `https://...` URL if **(a)** it appears verbatim in the **Verified URL Allowlist** in Section 5 below, OR **(b)** you actually retrieved and verified it live using web search right now. Otherwise, write `[SEARCH QUERY: exact NASA / ESA / STScI / arXiv search terms]` instead of guessing any URL.',
+    '- **Link Allowlist Rule:** You may ONLY output a `https://...` URL if **(a)** it appears verbatim in the **Verified URL Allowlist** in Section 6 below, OR **(b)** you actually retrieved and verified it live using web search right now. Otherwise, write `[SEARCH QUERY: exact NASA / ESA / STScI / arXiv search terms]` instead of guessing any URL.',
     '- NEVER pretend to quote what was said inside reference YouTube videos whose transcripts are not attached.',
     '- NEVER present viral pop-science myths or sci-fi speculation as proven fact (clearly separate direct observations, mathematical models, simulations, and open hypotheses).',
     '- Run **3 internal verification passes** before finalizing your answer:',
     '  1. *Numbers, Dates & Physics Pass:* Re-check every mass, distance, diameter, temperature, light-year figure, unit (solar masses, parsecs, AU), date, and acronym — ensure internal consistency across the whole script.',
-    '  2. *YouTube Monetization & Policy Pass:* Confirm transformative originality (zero reused/template feel), zero misleading/false claims, zero exaggerated absolutes (*"Scientists PROVED..."* when preliminary), and clear disclosure of uncertainty/speculation.',
+    '  2. *YouTube Monetization & Policy Pass:* Confirm transformative originality (zero reused/template/mass-produced feel), zero misleading/false claims, zero exaggerated absolutes (*"Scientists PROVED..."* when preliminary), and clear disclosure of uncertainty/speculation.',
     '  3. *Source & Link Traceability Pass:* Verify every cited URL exists in the Allowlist or live search output, and build a concrete `Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording` verification table before finishing.',
   ];
 
   if (requireWebVerification) {
     lines.push(
       '',
-      '**WEB SEARCH & LIVE CHECK (MANDATORY IF ENABLED IN YOUR TOOL):**',
-      '- If you have web search / browsing enabled, **actively search and cross-check** primary sources (NASA, ESA, STScI, Event Horizon Telescope, arXiv, Nature, ApJ, NASA ADS, peer-reviewed observatories) and latest updates BEFORE writing the final script.',
+      '**WEB SEARCH & LIVE CHECK (MANDATORY WHEN ENABLED IN YOUR TOOL):**',
+      '- Actively search and cross-check primary sources (NASA, ESA, STScI, Event Horizon Telescope, arXiv, Nature, ApJ, NASA ADS, peer-reviewed observatories) AND current YouTube packaging/trend benchmarks BEFORE writing the final deliverable.',
       '- Check exact dates, latest revised measurements, and unresolved controversies.',
-      '- If web search is **NOT** available in your current environment, state that clearly at the top of Part 2 (Persian), avoid asserting unverified post-cutoff numbers as settled fact, and mark every item requiring live lookup as `[NEEDS VERIFICATION]`.',
+      '- If web search is **NOT** available in your current environment, state `[WEB SEARCH UNAVAILABLE]` clearly at the top of your Research Snapshot, avoid asserting unverified post-cutoff numbers as settled fact, and mark every item requiring live lookup as `[NEEDS VERIFICATION]`.',
     );
   }
 
@@ -845,77 +890,67 @@ function buildFactCheckAndSafetyRules(
   return lines.join('\n');
 }
 
-function buildDualMessageOutputContract(
+function buildEnglishOutputContract(
   mode: ProjectPromptMode,
   targetMeta: { label: string; targetWords: string },
   matchedGlossary: GlossaryEntry[],
 ): string {
-  const part1Deliverables = (() => {
+  const deliverables = (() => {
     if (mode === 'short') {
       return [
-        '1. **3 Viral Short Title Options** (max 55 chars each, scored 1–10 for Curiosity, Clarity, Fact-Safety)',
-        '2. **0–3s Opening Hook** (spoken line + exact opening visual)',
-        `3. **Complete Spoken English Short Script** (${targetMeta.targetWords}), split into fast visual beats with separate \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\` cues and a **seamless loop ending**`,
-        '4. **Pinned Comment Prompt + Short Caption** (spark real debate without spam)',
-        '5. **Fact-Check Ledger & Source List** (every key number/claim labeled `[VERIFIED]` / `[ESTIMATE]` / `[NEEDS VERIFICATION]` + primary institution/paper to verify)',
-        "6. **Pre-Recording Checklist (`[ ]` / `[x]`)** tailored to this project's actual data gaps",
+        '1. **Research & Outperform Snapshot** — live web findings beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + exact `[SEARCH QUERY: ...]`) and how this Short beats generic/manual takes in 1–2 crisp bullets.',
+        '2. **3 Viral Short Title Options** (max 55 chars each, scored 1–10 for Curiosity, Clarity, Trend Fit, Fact-Safety).',
+        '3. **0–3s Opening Hook** (spoken line + exact opening visual pattern interrupt).',
+        `4. **Complete Spoken English Short Script** (${targetMeta.targetWords}), split into fast visual beats with separate \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\` cues and a **seamless loop ending**.`,
+        '5. **Pinned Comment Prompt + Short Caption** (spark genuine debate without spam).',
+        '6. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`).',
+        "7. **Pre-Recording Checklist (`[ ]` / `[x]`)** tailored to this project's actual data gaps.",
       ].join('\n');
     }
     if (mode === 'titles') {
       return [
-        '1. **15 High-CTR English Titles** across 5 proven viral archetypes (3 each): Curiosity Paradox, Scale/Extreme Contrast, Myth-Busting, Breaking/Discovery Angle, Human/Consequence Angle. Give each title a score (1–10) for **Curiosity Gap**, **Clarity**, **Trend Potential**, and **Fact-Safety** + 1-line why it works.',
-        '2. **5 Thumbnail Concepts + Short Text Pairings** (max 2–4 punchy words on thumbnail; describe exact visual focal point & contrast; NEVER repeat title words).',
-        '3. **6 Spoken Opening Hooks (First 10–15s)** in natural English matching the selected tone (each 2–4 spoken sentences + opening visual cue).',
-        "4. **Top 3 Complete Viral Packages (Title + Thumbnail + Hook)** ranked #1, #2, #3 for A/B testing, explaining which beats the attached reference videos' angle and why.",
-        '5. **Monetization / Clickbait Risk Check** on the top picks + **Pre-Recording Source Checklist (`[ ]` / `[x]`)**.',
+        '1. **Current Trend & Competitor Outperform Brief** — live trend findings for high-CTR space/science packaging right now (vs. stale reference patterns), plus our #1 Unfair Advantage Angle.',
+        '2. **15 High-CTR English Titles** across 5 proven viral archetypes (3 each): Curiosity Paradox, Scale/Extreme Contrast, Myth-Busting, Breaking/Discovery Angle, Human/Consequence Angle. Give each title a score (1–10) for **Curiosity Gap**, **Clarity**, **Trend Potential**, and **Fact-Safety** + 1-line why it outperforms a standard manual title.',
+        '3. **5 Thumbnail Concepts + Short Text Pairings** (max 2–4 punchy words on thumbnail; describe exact visual focal point & contrast; NEVER repeat title words).',
+        '4. **6 Spoken Opening Hooks (First 10–15s)** in natural human English matching the selected tone (each 2–4 spoken sentences + opening visual cue).',
+        '5. **Top 3 Complete Viral Packages (Title + Thumbnail + Hook)** ranked #1, #2, #3 for A/B testing, with honest payoff check.',
+        '6. **Monetization / Clickbait Risk Check** on the top picks + **Source & Link Verification Table** + **Pre-Recording Checklist (`[ ]` / `[x]`)**.',
       ].join('\n');
     }
     if (mode === 'audit') {
       return [
         '1. **Executive Data-Gap Verdict** — exact strengths & missing evidence in this project packet.',
-        '2. **Primary-Source Research Targets** — specific NASA/ESA/STScI/EHT/arXiv/Nature/ApJ papers, missions, researchers, and search queries to gather before recording (do NOT fabricate non-existent paper titles — mark suggested search topics clearly if no web tool).',
-        '3. **Key Facts vs. Estimates vs. Unresolved Physics Table** — major claims, exact uncertainty ranges, and common pop-sci myths to avoid (protecting against misinformation/demonetization).',
-        '4. **Recommended Viral Video Angle & Chapter Architecture** — how to beat the attached reference videos with a genuinely original, higher-retention structure (no copying).',
-        '5. **Complete Pre-Recording Checklist (`[ ]` / `[x]`)** covering transcripts/subtitles, timestamps, primary papers, updated numbers, publish/stats dates, and policy review.',
+        '2. **Deep Primary-Source Research Dossier (Beyond Packet)** — specific NASA/ESA/STScI/EHT/arXiv/Nature/ApJ missions, measurements, controversies, and exact `[SEARCH QUERY: ...]` lookups to gather before recording (NEVER fabricate URLs or unverified paper titles).',
+        '3. **Competitor Outperform Matrix** — table comparing `Attached Ref Angle / Generic Take | What Is Stale, Missing, or Oversimplified | Our Unfair Advantage Angle`.',
+        '4. **Key Facts vs. Estimates vs. Unresolved Physics Table** — major claims, uncertainty ranges, and pop-sci myths to avoid (protecting against misinformation/demonetization).',
+        '5. **Recommended Viral Video Architecture** — chapter-by-chapter retention blueprint + current title/thumbnail direction.',
+        '6. **Complete Pre-Recording Checklist (`[ ]` / `[x]`)** covering transcripts/subtitles, timestamps, primary papers, updated numbers, publish/stats dates, and policy review.',
       ].join('\n');
     }
     return [
-      '1. **Top 3 Viral Packaging Options** (Title + Thumbnail Text [2–4 words] + Visual Concept) — scored for CTR & Fact-Safety, explaining how this angle outperforms the reference videos.',
-      '2. **First 25–35 Seconds (Cold Open Hook + Stakes + Open Loop)** — ZERO slow intro.',
-      `3. **Full Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — ready to read directly into a mic, with natural human cadence, 60–90s re-hooks, and cleanly separated \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[MUSIC SHIFT]\`, \`[PATTERN INTERRUPT]\`, \`[PAUSE]\` cues.`,
-      '4. **Satisfying Payoff Ending + Natural Bridge** (subtle curiosity bridge to next video + natural comment question — zero robotic begging).',
-      '5. **YouTube SEO Package** — short human description (with honest disclaimer if needed), chapter timestamps placeholder list, 5–8 focused tags, and 1 pinned comment.',
-      '6. **Complete Fact-Check Ledger** — table of every major number, date, object, and claim labeled `[VERIFIED]` / `[ESTIMATE]` / `[NEEDS VERIFICATION]` with source institution/year.',
-      "7. **Pre-Recording Verification Checklist (`[ ]` / `[x]`)** tailored directly to this project's actual data gaps.",
+      '1. **Independent Research & Outperform Brief** — *(a)* key science insights found beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`), *(b)* current English YouTube packaging trends right now, and *(c)* **Outperform Matrix** (`Attached Ref / Generic Manual Take | Weak Spot or Gap | Our Unfair Advantage Angle`).',
+      '2. **Top 3 Viral Packaging Options** (Title + Thumbnail Text [2–4 words] + Visual Concept) — scored 1–10 for Curiosity Gap, Trend Fit, Clarity, and Fact-Safety + honest payoff verification.',
+      '3. **Retention Architecture Map** — 1 concise bullet plan covering 0–5s pattern interrupt, 15–30s stakes lock, 60–90s re-hooks, midpoint perspective flip, and final payoff.',
+      '4. **First 25–35 Seconds (Cold Open Hook + Stakes + Open Loop)** — ZERO slow intro.',
+      `5. **Full Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — Pass-B human-polished, ready to read directly into a mic, with authentic spoken burstiness, 60–90s re-hooks, and cleanly separated \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[MUSIC SHIFT]\`, \`[PATTERN INTERRUPT]\`, \`[PAUSE]\` cues.`,
+      '6. **Satisfying Payoff Ending + Natural Bridge** (subtle curiosity bridge to next video + natural comment question — zero robotic begging).',
+      '7. **YouTube SEO Package** — short human description (with honest disclaimer if needed), chapter timestamps placeholder list, 5–8 focused tags, and 1 pinned comment.',
+      '8. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`) covering every major number, date, object, and claim.',
+      "9. **Pre-Recording Verification Checklist (`[ ]` / `[x]`)** tailored directly to this project's actual data gaps.",
     ].join('\n');
   })();
 
   const glossaryRule =
     matchedGlossary.length > 0
-      ? `\n- Use the exact bilingual terms from the **Terminology Lock** in the data packet (English source in Part 1, Persian target in Part 2).`
+      ? '\n- Keep the exact English terminology listed under **Preferred English Terminology** in Section 6.'
       : '';
 
   return [
-    '# 4. MANDATORY TWO-PART DELIVERY (ENGLISH OUTPUT + SEPARATE PERSIAN VERIFICATION)',
-    'The channel creator publishes in **ENGLISH**, but does **NOT** read English fluently. A single translation mistake or missed scientific exaggeration could destroy the channel or trigger demonetization.',
-    'Therefore, you MUST deliver **BOTH** parts cleanly separated:',
+    '# 5. COPY-PASTE READY ENGLISH OUTPUT CONTRACT',
+    '**Language Rule:** Deliver the ENTIRE response strictly in **ENGLISH** (no Persian translation inside this message; the creator runs a separate Persian translation & safety audit prompt immediately after reviewing your English output).',
     '',
-    '## PART 1 — COPY-PASTE READY ENGLISH YOUTUBE OUTPUT',
-    part1Deliverables,
-    '',
-    '## PART 2 — پیام جداگانه فارسی (ترجمه دقیق و بازبینی ایمنی کانال)',
-    'Deliver Part 2 as a **clearly separated Persian section (or the very next separate message if Part 1 is long)** so the creator understands 100% of what they are publishing:',
-    '- **ترجمه دقیق و کامل فارسی (NOT a short summary!):** Faithfully translate EVERY title, hook, chapter, spoken paragraph, thumbnail text, description, and key claim from Part 1 into clear, natural, accurate Persian — preserving numbers, units, qualifiers ("roughly", "possibly", "debated"), and tone nuances.',
-    '- **گزارش ایمنی و دی‌مانیتایز (Risk & Accuracy Audit):** Explicitly list in simple Persian:',
-    '  1. کدام جملات/اعداد **۱۰۰٪ مطمئن** هستند و منبعشان چیست.',
-    '  2. کدام بخش‌ها **تخمینی، نظری یا هنوز حل‌نشده** هستند و آیا لحن انگلیسی درست هشدار داده است.',
-    '  3. آیا هیچ تیتر، تامنیل یا جمله‌ای ریسک **کلیک‌بیت گمراه‌کننده، اطلاعات غلط یا شباهت کپی‌رایتی/محتوای تکراری (Reused Content)** دارد یا نه.',
-    '  4. آیا جست‌وجوی وب انجام شد یا نه (صادقانه بنویس).',
-    '- **چک‌لیست نهایی پیش از ضبط به فارسی** (واضح و عملی).',
+    deliverables,
     glossaryRule.trim(),
-    '- **CRITICAL LENGTH SAFEGUARD:** NEVER truncate, skip, or summarize Part 2 to squeeze both parts into one response. If the full English output + full faithful Persian translation cannot both fit cleanly in one message, output **ALL of Part 1 (English)** first and end with the exact line:',
-    '  `برای دریافت ترجمه دقیق و کامل فارسی و گزارش ایمنی کانال (بخش ۲)، بنویس: فارسی`',
-    '  Wait for the user to reply `فارسی`, then deliver the COMPLETE, uncompressed Part 2.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -937,20 +972,23 @@ export function buildPersianAuditFollowUpPrompt(params: {
       : '';
 
   return [
-    `لطفاً کل خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه و فقط به **فارسی دقیق و کامل** بررسی و ترجمه کن (من انگلیسی را کامل متوجه نمی‌شوم و سلامت و مانیتایز شدن کانالم به دقت این ترجمه وابسته است):`,
+    `لطفاً کل خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه و فقط به **فارسی دقیق و کامل** بررسی و ترجمه کن (من انگلیسی را کامل متوجه نمی‌شوم و سلامت و درآمدزایی کانالم به دقت این ترجمه و ممیزی وابسته است):`,
     '',
     '۱. **ترجمه خط‌به‌خط / بخش‌به‌بخش و وفادار (خلاصه‌سازی ممنوع!):**',
     '   - تمام تیترها، متن تامنیل، قلاب‌ها، تک‌تک بندهای سناریو، توضیحات یوتیوب و کامنت پین‌شده را کامل، دقیق و بدون حذف هیچ عدد یا قید احتیاطی (مثل «احتمالاً»، «تخمین زده می‌شود»، «بحث‌برانگیز است») به فارسی روان ترجمه کن.',
-    '   - اگر بخشی بیش از حد طولانی است، به چند پیام پشت‌سرهم تقسیم کن تا هیچ جمله‌ای حذف یا خلاصه نشود.',
+    '   - اگر خروجی طولانی است، به چند پیام پشت‌سرهم تقسیم کن تا هیچ جمله‌ای حذف یا خلاصه نشود.',
     '',
     '۲. **گزارش دقیق خطا، لینک‌ها، ابهام و ریسک دی‌مانیتایز:**',
     '   - هر عدد، تاریخ، نام مقاله/نویسنده/مؤسسه، DOI، لینک (`https://...`) و ادعای علمی را جداگانه بررسی کن و وضعیت آن را بنویس: **[قطعی و تأییدشده]** / **[تخمینی یا نظری]** / **[نیاز به بررسی دوباره]**.',
-    '   - **هشدار قرمز لینک‌ها و منابع:** دقیقاً مشخص کن کدام لینک‌ها در داده‌های اولیه پروژه بوده‌اند و کدام‌ها ممکن است ناقص، حدس‌زده‌شده یا نیازمند باز کردن و بررسی دستی در مرورگر باشند. هیچ لینک حدس‌زده‌شده‌ای را معتبر اعلام نکن.',
+    '   - **هشدار قرمز لینک‌ها و منابع:** دقیقاً مشخص کن کدام لینک‌ها در داده‌های اولیه پروژه بوده‌اند، کدام‌ها واقعاً با جست‌وجوی وب باز و تأیید شده‌اند و کدام‌ها ممکن است ناقص، حدس‌زده‌شده یا نیازمند بررسی دستی باشند. هیچ لینک حدس‌زده‌شده‌ای را معتبر اعلام نکن.',
+    '   - صادقانه بگو آیا در پیام قبلی **جست‌وجوی زندهٔ وب انجام شد یا نه**.',
     '   - اگر تیتر یا تامنیلی زیادی بزرگ‌نمایی یا کلیک‌بیت گمراه‌کننده است، صریح هشدار بده و جایگزین امن‌تر پیشنهاد بده.',
-    '   - بررسی کن که هیچ بخشی شبیه کپی یا بازنویسی نزدیک از ویدئوهای مرجع نباشد (خطر Reused Content).',
-    '   - اگر جمله‌ای در متن انگلیسی حتی کمی بوی هوش مصنوعی، کلیشه یا رباتیک بودن می‌دهد، صریح علامت بزن و نسخهٔ انسانی‌ترش را پیشنهاد بده و مطمئن شو دقیقاً با لحن انتخابی هماهنگ است.',
     '',
-    '۳. **چک‌لیست نهایی قبل از ضبط (به زبان ساده و عملی):**',
+    '۳. **ممیزی «ضد هوش مصنوعی» و «برتری نسبت به کار دستی و رقبا»:**',
+    '   - **آیا بوی هوش مصنوعی می‌دهد؟** هر جملهٔ انگلیسی که حتی کمی رباتیک، کلیشه‌ای، قالبی یا شبیه متن هوش مصنوعی است را صریح نشان بده و نسخهٔ کاملاً انسانی و طبیعی‌اش را جایگزین کن.',
+    '   - **آیا از کار دستی و رقبا جلوتر است؟** صریح و بی‌تعارف بگو آیا این خروجی واقعاً از دیدن دو ویدیوی رقیب در ۲۰ دقیقه عمیق‌تر، تازه‌تر و غیرکپی (بدون خطر Reused Content) هست یا هنوز ساده و تکراری مانده.',
+    '',
+    '۴. **چک‌لیست نهایی قبل از ضبط (به زبان ساده و عملی):**',
     '   - دقیقاً بگو قبل از فشردن دکمهٔ ضبط، کدام موارد را هنوز باید حتماً چک کنم (`[ ]`) و کدام موارد تأیید شده‌اند (`[x]`).',
     glossaryLines,
   ]
@@ -959,12 +997,13 @@ export function buildPersianAuditFollowUpPrompt(params: {
 }
 
 /**
- * Deterministically builds a production-grade, English-output YouTube prompt with:
- * - Real project data enrichment (publish dates, descriptions, captions metadata, cached article text, real velocity benchmarks)
- * - Automatic data-gap readiness audit (so the AI addresses missing transcripts, official sources, timestamps, quotes, etc.)
- * - 8 distinct human-sounding creator tones & anti-AI cliché rules
- * - 3-pass scientific accuracy & YouTube anti-demonetization protocol
- * - Mandatory two-part output (English YouTube deliverable + separate faithful Persian verification message)
+ * Deterministically builds a pure-English, production-grade YouTube prompt paired with a
+ * separate pure-Persian audit & translation follow-up prompt:
+ * - Real project data enrichment (publish dates, descriptions, captions metadata, cached article text, real velocity benchmarks, Verified URL Allowlist)
+ * - Automatic data-gap readiness audit (flags missing transcripts, official sources, timestamps, quotes, etc.)
+ * - Independent 4-track deep-research, current trend packaging & competitor outperform protocol (beyond manual 20-minute work)
+ * - 8 distinct human-sounding creator tones & forensic anti-AI-detection 2-pass rewrite rules
+ * - 3-pass scientific accuracy, ZERO fake links & YouTube monetization safety protocol
  */
 export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProjectPrompt {
   const {
@@ -1070,10 +1109,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
 
   const sections = [
     buildRoleSection(mode, tone, project.name, targetMeta, customFocus),
+    buildIndependentResearchSection(requireWebVerification, videos.length > 0),
     buildHumanEnglishAndViralRules(mode),
     buildFactCheckAndSafetyRules(audit, requireWebVerification),
-    buildDualMessageOutputContract(mode, targetMeta, matchedGlossary),
-    `# 5. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`,
+    buildEnglishOutputContract(mode, targetMeta, matchedGlossary),
+    `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`,
   ];
 
   const prompt = sections.join('\n\n');

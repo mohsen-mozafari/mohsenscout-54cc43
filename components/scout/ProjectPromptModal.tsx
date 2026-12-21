@@ -506,13 +506,13 @@ export function ProjectPromptModal({
                     requireWebVerification && styles.toggleTextActive,
                   ]}
                 >
-                  جست‌وجوی وب + فکت‌چک ۳ مرحله‌ای
+                  جست‌وجوی وب + تحقیق مستقل و فکت‌چک
                 </Text>
               </PressableFeedback>
               <View style={styles.langBadge}>
                 <Languages size={13} color={palette.accent} strokeWidth={2} />
                 <Text style={[styles.langBadgeText, styles.faRtl]}>
-                  خروجی انگلیسی + ترجمه دقیق فارسی
+                  پیام ۱ انگلیسی · پیام ۲ فارسی
                 </Text>
               </View>
             </View>
@@ -570,7 +570,7 @@ export function ProjectPromptModal({
                         previewTab === 'main' && styles.previewTabTextActive,
                       ]}
                     >
-                      پرامپت اصلی
+                      پرامپت اصلی (۱۰۰٪ انگلیسی)
                     </Text>
                   </PressableFeedback>
                   <PressableFeedback
@@ -586,7 +586,7 @@ export function ProjectPromptModal({
                         previewTab === 'persian' && styles.previewTabTextActive,
                       ]}
                     >
-                      پیام ۲: فارسی
+                      پیام ۲: ممیزی فارسی
                     </Text>
                   </PressableFeedback>
                 </View>

@@ -721,8 +721,33 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   }
   assert.equal(toneSamples.size, PROMPT_TONES.length);
 
-  // All 4 modes succeed and enforce English YouTube output + anti-AI voice + separate Persian verification.
+  // All 4 modes succeed and enforce 100% pure-English main prompt + independent research + anti-AI voice + separate Persian audit.
+  const persianScriptRe = /[\u0600-\u06FF]/;
   for (const modeEntry of PROMPT_MODES) {
+    const pureEnglish = buildProjectPrompt({
+      ...enrichedBase,
+      project: {
+        ...enrichedBase.project,
+        name: 'JWST Methane Exoplanet Deep Dive',
+        description: 'Flagship channel episode',
+      },
+      annotations: {
+        'story:st-prompt-1': {
+          tag: 'Script' as const,
+          note: 'Open with Earth atmospheric comparison',
+          quotes: ['A distinct methane band was observed.'],
+        },
+      },
+      mode: modeEntry.id,
+      tone: 'scientific',
+      requireWebVerification: true,
+    });
+    assert.equal(
+      persianScriptRe.test(pureEnglish.prompt),
+      false,
+      `Main English prompt (${modeEntry.id}) must contain zero Persian script characters`,
+    );
+
     const built = buildProjectPrompt({
       ...enrichedBase,
       mode: modeEntry.id,
@@ -730,16 +755,21 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
       requireWebVerification: true,
     });
     assert.equal(built.isEmpty, false);
-    assert.ok(built.prompt.includes('ZERO Persian mixed into Part 1'));
-    assert.ok(built.prompt.includes('BANNED clichés & robotic tells'));
-    assert.ok(built.prompt.includes('FORENSIC HUMAN-EDITOR PASS'));
+    assert.ok(built.prompt.includes('INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL'));
+    assert.ok(built.prompt.includes('20 minutes by watching the attached reference videos'));
+    assert.ok(built.prompt.includes('UNDETECTABLE HUMAN-VOICE & VIRAL RETENTION RULES'));
+    assert.ok(built.prompt.includes('BANNED AI vocabulary & clichés'));
+    assert.ok(built.prompt.includes('Mandatory 2-Pass Internal Rewrite'));
     assert.ok(built.prompt.includes('Link Allowlist Rule'));
     assert.ok(built.prompt.includes('Verified URL Allowlist'));
     assert.ok(built.prompt.includes('Source Diversity'));
-    assert.ok(built.prompt.includes('PART 2 — پیام جداگانه فارسی'));
     assert.ok(built.prompt.includes('WEB SEARCH & LIVE CHECK'));
+    assert.ok(built.prompt.includes('Preferred English Terminology'));
+    assert.ok(!built.prompt.includes('تلسکوپ جیمز وب'));
     assert.ok(built.persianAuditPrompt.includes('ترجمه خط‌به‌خط'));
     assert.ok(built.persianAuditPrompt.includes('هشدار قرمز لینک‌ها و منابع'));
+    assert.ok(built.persianAuditPrompt.includes('ممیزی «ضد هوش مصنوعی»'));
+    assert.ok(built.persianAuditPrompt.includes('دیدن دو ویدیوی رقیب در ۲۰ دقیقه'));
     assert.ok(built.persianAuditPrompt.includes('تلسکوپ جیمز وب'));
     assert.ok(!built.persianAuditPrompt.includes('موشک نامرتبط'));
   }
@@ -770,7 +800,9 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.ok(longSci.prompt.includes('engagement'));
   assert.ok(longSci.prompt.includes('Official Agency/Institution'));
   assert.ok(longSci.prompt.includes('Pattern-Interrupt Self-Audit'));
-  assert.ok(longSci.prompt.includes('تلسکوپ جیمز وب'));
+  assert.ok(longSci.prompt.includes('Outperform Matrix'));
+  assert.ok(longSci.prompt.includes('James Webb Space Telescope'));
+  assert.ok(!longSci.prompt.includes('تلسکوپ جیمز وب'));
   assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
   assert.ok(!longSci.prompt.includes('WEB SEARCH & LIVE CHECK'));
 

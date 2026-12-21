@@ -143,7 +143,10 @@ export const sources: Record<Desk, Source[]> = {
       name: 'NASASpaceFlight',
       site: 'https://www.nasaspaceflight.com/',
       feed: 'https://www.nasaspaceflight.com/feed/',
-      fallbackFeeds: ['https://www.nasaspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
+      fallbackFeeds: [
+        'https://www.nasaspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+        'https://news.google.com/rss/search?q=site:nasaspaceflight.com&hl=en-US&gl=US&ceid=US:en',
+      ],
       official: false,
     },
     {
@@ -171,14 +174,20 @@ export const sources: Record<Desk, Source[]> = {
       name: 'SpacePolicyOnline',
       site: 'https://spacepolicyonline.com/',
       feed: 'https://spacepolicyonline.com/feed/',
-      fallbackFeeds: ['https://spacepolicyonline.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
+      fallbackFeeds: [
+        'https://spacepolicyonline.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+        'https://news.google.com/rss/search?q=site:spacepolicyonline.com&hl=en-US&gl=US&ceid=US:en',
+      ],
       official: false,
     },
     {
       name: 'European Spaceflight',
       site: 'https://europeanspaceflight.com/',
       feed: 'https://europeanspaceflight.com/feed/',
-      fallbackFeeds: ['https://europeanspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1'],
+      fallbackFeeds: [
+        'https://europeanspaceflight.com/wp-json/wp/v2/posts?per_page=15&_embed=1',
+        'https://news.google.com/rss/search?q=site:europeanspaceflight.com&hl=en-US&gl=US&ceid=US:en',
+      ],
       official: false,
     },
     {
