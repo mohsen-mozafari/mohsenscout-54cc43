@@ -150,11 +150,14 @@ function pythonRowToVideo(row: Record<string, unknown>): Video | null {
   if (likes !== null) stats.push({ label: 'likes', count: String(Math.round(likes)) });
   if (comments !== null) stats.push({ label: 'comments', count: String(Math.round(comments)) });
   const duration = formatPythonDuration(numberField(row, 'Duration s'));
+  const rawChannelUrl = stringField(row, 'Channel URL').trim();
+  const chIdMatch = rawChannelUrl.match(/\/channel\/(UC[\w-]{20,})/i);
   return {
     id,
     title: stringField(row, 'Title') || id,
     description: stringField(row, 'Description'),
     channel: stringField(row, 'Creator') || stringField(row, 'Channel'),
+    ...(chIdMatch?.[1] ? { channelId: chIdMatch[1] } : {}),
     date: stringField(row, 'Published') || stringField(row, 'Published (UTC)'),
     ...(duration ? { duration } : {}),
     image: stringField(row, 'Thumbnail') || stringField(row, 'Thumbnail URL') || undefined,

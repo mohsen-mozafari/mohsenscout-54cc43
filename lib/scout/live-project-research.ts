@@ -26,17 +26,27 @@ import { tokenizeTitle } from './vendor/openoutlier/ai';
 import { apiProblem, fetchChannelSubscribers, searchVideos, type Video } from './youtube';
 import {
   fetchYouTubeTranscriptAndChapters,
+  getCachedVideoTranscript,
   type VideoTranscriptBundle,
 } from './youtube-transcripts';
 import {
   deriveEnglishSeedTerms,
   finalizeSearchQuery,
+  isArxivUrl,
+  isGoogleNewsWrapperUrl,
+  sameTopicRecent,
   type LiveResearchProgress,
   type LiveResearchStage,
   type LiveResearchSummary,
 } from './live-research-types';
 
-export { deriveEnglishSeedTerms, finalizeSearchQuery };
+export {
+  deriveEnglishSeedTerms,
+  finalizeSearchQuery,
+  isArxivUrl,
+  isGoogleNewsWrapperUrl,
+  sameTopicRecent,
+};
 export type { LiveResearchProgress, LiveResearchStage, LiveResearchSummary };
 
 export interface LiveProjectResearchResult {
@@ -64,15 +74,15 @@ function isOfficialDomain(url: string): boolean {
   );
 }
 
-function sameTopicRecent(a: string, b: string): boolean {
-  const tokA = new Set(tokenizeTitle(a));
-  const tokB = new Set(tokenizeTitle(b));
-  if (tokA.size === 0 || tokB.size === 0) return false;
-  let shared = 0;
-  for (const t of tokA) {
-    if (tokB.has(t)) shared += 1;
+function storyMatchesTopicTokens(story: Story, topicTokens: Set<string>): boolean {
+  if (topicTokens.size === 0) return true;
+  const hay = new Set(tokenizeTitle(`${story.title} ${story.summary}`));
+  let hits = 0;
+  for (const tok of topicTokens) {
+    if (hay.has(tok)) hits += 1;
   }
-  return shared >= Math.min(2, Math.min(tokA.size, tokB.size));
+  if (topicTokens.size === 1) return hits === 1;
+  return hits >= Math.min(2, topicTokens.size);
 }
 
 function scalarToText(val: unknown): string {
@@ -133,20 +143,11 @@ function mapPythonRowsToVideos(rows: Record<string, unknown>[]): Video[] {
 async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): Promise<Story[]> {
   if (!topicQuery.trim()) return [];
   const encodedTopic = encodeURIComponent(topicQuery);
+  const topicTokens = new Set(tokenizeTitle(topicQuery));
   const scienceQuery = encodeURIComponent(
     `${topicQuery} (site:nasa.gov OR site:esa.int OR site:jpl.nasa.gov OR site:science.org OR site:nature.com OR site:space.com OR site:phys.org)`,
   );
-  const feedConfigs: Array<{ source: Source; url: string }> = [
-    {
-      source: {
-        name: 'NASA / Official Science Live Search',
-        site: 'https://news.google.com/',
-        feed: `https://news.google.com/rss/search?q=${scienceQuery}&hl=en-US&gl=US&ceid=US:en`,
-        official: true,
-        relevance: false,
-      },
-      url: `https://news.google.com/rss/search?q=${scienceQuery}&hl=en-US&gl=US&ceid=US:en`,
-    },
+  const feedConfigs: Array<{ source: Source; url: string; filterByTopic: boolean }> = [
     {
       source: {
         name: 'arXiv Live Preprints',
@@ -156,6 +157,62 @@ async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): 
         relevance: false,
       },
       url: `https://export.arxiv.org/api/query?search_query=all:${encodedTopic}&start=0&max_results=6&sortBy=submittedDate&sortOrder=descending`,
+      filterByTopic: false,
+    },
+    {
+      source: {
+        name: 'NASA Official Feed',
+        site: 'https://www.nasa.gov/',
+        feed: 'https://www.nasa.gov/feed/',
+        official: true,
+        relevance: false,
+      },
+      url: 'https://www.nasa.gov/feed/',
+      filterByTopic: true,
+    },
+    {
+      source: {
+        name: 'NASA JPL News',
+        site: 'https://www.jpl.nasa.gov/',
+        feed: 'https://www.jpl.nasa.gov/feeds/news/',
+        official: true,
+        relevance: false,
+      },
+      url: 'https://www.jpl.nasa.gov/feeds/news/',
+      filterByTopic: true,
+    },
+    {
+      source: {
+        name: 'Chandra X-ray Observatory',
+        site: 'https://chandra.harvard.edu/',
+        feed: 'https://chandra.harvard.edu/press/chandra_rss.xml',
+        official: true,
+        relevance: false,
+      },
+      url: 'https://chandra.harvard.edu/press/chandra_rss.xml',
+      filterByTopic: true,
+    },
+    {
+      source: {
+        name: 'ESA Space Science',
+        site: 'https://www.esa.int/',
+        feed: 'https://www.esa.int/rssfeed/Our_Activities/Space_Science',
+        official: true,
+        relevance: false,
+      },
+      url: 'https://www.esa.int/rssfeed/Our_Activities/Space_Science',
+      filterByTopic: true,
+    },
+    {
+      source: {
+        name: 'NASA / Official Science Live Search',
+        site: 'https://news.google.com/',
+        feed: `https://news.google.com/rss/search?q=${scienceQuery}&hl=en-US&gl=US&ceid=US:en`,
+        official: true,
+        relevance: false,
+      },
+      url: `https://news.google.com/rss/search?q=${scienceQuery}&hl=en-US&gl=US&ceid=US:en`,
+      filterByTopic: false,
     },
   ];
 
@@ -163,15 +220,18 @@ async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): 
     feedConfigs.map(async (cfg) => {
       const xml = await feedText(cfg.url, signal, { timeout: 9_000, retries: 1 });
       const parsed = await parseFeedAsync(xml, cfg.source);
-      return parsed.map((story) => ({
-        ...story,
-        official: story.official || isOfficialDomain(story.url),
-      }));
+      return parsed
+        .filter((story) => !cfg.filterByTopic || storyMatchesTopicTokens(story, topicTokens))
+        .map((story) => ({
+          ...story,
+          official: story.official || isOfficialDomain(story.url),
+        }));
     }),
   );
 
   const seenUrls = new Set<string>();
-  const combined: Story[] = [];
+  const directStories: Story[] = [];
+  const wrapperStories: Story[] = [];
   for (const res of settled) {
     if (res.status !== 'fulfilled') continue;
     for (const story of res.value) {
@@ -179,10 +239,14 @@ async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): 
       const canon = canonicalStoryUrl(story.url);
       if (seenUrls.has(canon)) continue;
       seenUrls.add(canon);
-      combined.push(story);
+      if (isGoogleNewsWrapperUrl(story.url)) {
+        wrapperStories.push(story);
+      } else {
+        directStories.push(story);
+      }
     }
   }
-  return combined.slice(0, 12);
+  return [...directStories, ...wrapperStories].slice(0, 14);
 }
 
 /**
@@ -285,15 +349,47 @@ export async function runAutonomousProjectResearch(
 
   if (signal?.aborted) throw makeAbortError();
 
-  // STAGE 3: Download full article texts for top project & live science stories
+  // STAGE 3: Download full article texts for top project & direct live science stories
   emit('articles', 'دریافت متن کامل مقالات علمی و منابع رسمی…', 42);
   const cachedArticlesPatch: LiveProjectResearchResult['cachedArticlesPatch'] = {};
   const articleCandidates: Story[] = [];
   const seenArticleIds = new Set<string>();
+  let skippedWrapperCount = 0;
+
   for (const s of [...stories, ...liveStories]) {
     if (!s.id || seenArticleIds.has(s.id) || !isPublicHttpUrl(s.url)) continue;
-    // Skip arXiv abstract atom URLs or Google News redirect wrappers only if already has summary? Wait: arXiv & publisher URLs fetch cleanly.
     seenArticleIds.add(s.id);
+
+    // arXiv Atom feeds already ship the complete paper abstract in `summary`.
+    if (isArxivUrl(s.url) && s.summary.trim().length >= 160) {
+      const paragraphs = s.summary
+        .replace(/\s+/g, ' ')
+        .trim()
+        .split(/(?<=[.!?])\s+(?=[A-Z])/)
+        .reduce<string[]>((acc, sent) => {
+          const last = acc[acc.length - 1];
+          if (last && last.length + sent.length < 480) {
+            acc[acc.length - 1] = `${last} ${sent}`;
+          } else {
+            acc.push(sent);
+          }
+          return acc;
+        }, []);
+      cachedArticlesPatch[s.id] = {
+        title: s.title,
+        paragraphs: paragraphs.length > 0 ? paragraphs : [s.summary.trim()],
+        fetchedAt: Date.now(),
+      };
+      if (Object.keys(cachedArticlesPatch).length >= MAX_FULL_ARTICLES_TO_FETCH + 2) break;
+      continue;
+    }
+
+    // Google News RSS article URLs are JS redirect shells, not readable publisher HTML.
+    if (isGoogleNewsWrapperUrl(s.url)) {
+      skippedWrapperCount += 1;
+      continue;
+    }
+
     articleCandidates.push(s);
     if (articleCandidates.length >= MAX_FULL_ARTICLES_TO_FETCH) break;
   }
@@ -322,6 +418,18 @@ export async function runAutonomousProjectResearch(
     }
   };
   await Promise.all([articleWorker(), articleWorker()]);
+  if (
+    Object.keys(cachedArticlesPatch).length === 0 &&
+    (articleCandidates.length > 0 || skippedWrapperCount > 0)
+  ) {
+    warnings.push(
+      Platform.OS === 'web'
+        ? 'دریافت متن کامل مقالات روی وب به‌دلیل محدودیت CORS مرورگر مسدود شد؛ روی اندروید متن کامل دریافت می‌شود.'
+        : skippedWrapperCount > 0 && articleCandidates.length === 0
+          ? 'لینک‌های یافت‌شده ریدایرکت Google News بودند؛ برای متن کامل از منابع مستقیم NASA/ESA/arXiv استفاده کنید.'
+          : 'متن کامل مقالات به‌دلیل محدودیت سایت‌های ناشر یا خطای شبکه استخراج نشد.',
+    );
+  }
   if (signal?.aborted) throw makeAbortError();
 
   // STAGE 4: Live YouTube Breakout Search (Python Scout on Android / Opportunity Radar cross-platform)
@@ -335,11 +443,13 @@ export async function runAutonomousProjectResearch(
 
   const existingRadarFresh =
     researchSnapshot.lastRadarSearch &&
+    researchSnapshot.lastRadarSearch.items.length > 0 &&
     now - researchSnapshot.lastRadarSearch.savedAt < FRESH_YT_SCAN_MS &&
     sameTopicRecent(researchSnapshot.lastRadarSearch.query, topicQuery);
 
   const existingPythonFresh =
     researchSnapshot.lastPythonScout?.response.ok &&
+    researchSnapshot.lastPythonScout.response.rows.length > 0 &&
     now - researchSnapshot.lastPythonScout.savedAt < FRESH_YT_SCAN_MS &&
     sameTopicRecent(researchSnapshot.lastPythonScout.topic, topicQuery);
 
@@ -401,12 +511,15 @@ export async function runAutonomousProjectResearch(
             if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
               throw makeAbortError();
             }
+            const msg = err instanceof Error ? err.message : 'خطای ناشناخته';
+            warnings.push(`پایتون اسکواد: ${msg}`);
           } finally {
             releaseQuotaReservation('details', 3, pyDay);
             releaseQuotaReservation('search', 1, pyDay);
           }
         } else {
           releaseQuotaReservation('search', 1, pyDay);
+          warnings.push('سهمیه واحدهای جزئیات یوتیوب برای اجرای پایتون اسکواد کافی نبود.');
         }
       } else {
         warnings.push('سهمیه روزانه جست‌وجوی یوتیوب (۱۰۰ بار در روز) پر شده است.');
@@ -516,8 +629,14 @@ export async function runAutonomousProjectResearch(
       const idx = nextVidIdx++;
       const video = videoTargets[idx];
       if (!video) continue;
-      const allowComments = Boolean(cleanKey) && commentFetchesDone < MAX_COMMENT_VIDEOS;
-      if (allowComments) commentFetchesDone += 1;
+      let allowComments = false;
+      if (cleanKey && commentFetchesDone < MAX_COMMENT_VIDEOS) {
+        const cached = await getCachedVideoTranscript(video.id);
+        if (!cached || cached.topComments.length === 0) {
+          allowComments = true;
+          commentFetchesDone += 1;
+        }
+      }
 
       try {
         const bundle = await fetchYouTubeTranscriptAndChapters(video, {
@@ -547,8 +666,11 @@ export async function runAutonomousProjectResearch(
   const latestResearch = useResearch.getState();
   const bestChannelCandidate =
     breakoutVideos.find((v) => v.channelId) ?? videos.find((v) => v.channelId);
-  const pyFirstRow = latestResearch.lastPythonScout?.response.ok
-    ? latestResearch.lastPythonScout.response.rows[0]
+  const pySessionFreshMatchesTopic =
+    latestResearch.lastPythonScout?.response.ok &&
+    sameTopicRecent(latestResearch.lastPythonScout.topic, topicQuery);
+  const pyFirstRow = pySessionFreshMatchesTopic
+    ? latestResearch.lastPythonScout?.response.rows[0]
     : undefined;
   const pyChannelUrl =
     pyFirstRow && typeof pyFirstRow['Channel URL'] === 'string'
@@ -599,19 +721,40 @@ export async function runAutonomousProjectResearch(
       if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
         throw makeAbortError();
       }
-      // Channel DNA is supplementary; keep everything else intact.
+      warnings.push(`تحلیل کانال: ${apiProblem(err)}`);
     }
-  } else if (latestResearch.lastChannelAnalysis?.dataset.channel.title) {
-    channelAnalyzedTitle = latestResearch.lastChannelAnalysis.dataset.channel.title;
+  } else {
+    if (cleanKey && targetChannelInput && !alreadyAnalyzedSame && generalRemaining < 15) {
+      warnings.push('سهمیه عمومی یوتیوب برای اجرای تحلیل کانال کافی نبود (نیاز به حداقل ۱۵ واحد).');
+    }
+    if (latestResearch.lastChannelAnalysis?.dataset.channel.title) {
+      channelAnalyzedTitle = latestResearch.lastChannelAnalysis.dataset.channel.title;
+    }
   }
 
   let transcriptCount = 0;
   let chapterVideoCount = 0;
   let commentVideoCount = 0;
+  let sawCorsCaptionsError = false;
+  let sawNoCaptions = false;
   for (const t of Object.values(transcripts)) {
     if (t.excerpt) transcriptCount += 1;
     if (t.chapters.length > 0) chapterVideoCount += 1;
     if (t.topComments.length > 0) commentVideoCount += 1;
+    if (t.captionsError === 'cors') sawCorsCaptionsError = true;
+    if (t.captionsError === 'no-captions') sawNoCaptions = true;
+  }
+
+  if (videoTargets.length > 0 && transcriptCount === 0) {
+    if (Platform.OS === 'web' || sawCorsCaptionsError) {
+      warnings.push(
+        'استخراج زیرنویس یوتیوب در مرورگر وب به‌دلیل محدودیت CORS مسدود می‌شود؛ روی اپلیکیشن اندروید به‌صورت خودکار انجام می‌شود.',
+      );
+    } else if (sawNoCaptions) {
+      warnings.push('زیرنویس عمومی برای ویدئوهای بررسی‌شده فعال نبود یا در دسترس نیست.');
+    } else {
+      warnings.push('استخراج زیرنویس گفتاری ویدئوها با محدودیت شبکه/یوتیوب مواجه شد.');
+    }
   }
 
   if (liveStories.length === 0) {

@@ -156,3 +156,28 @@ export function finalizeSearchQuery(raw: string): string {
   const chosen = contentWords.length >= 2 ? contentWords : deduped;
   return chosen.slice(0, 7).join(' ');
 }
+
+/**
+ * Checks whether two topic queries refer to closely overlapping research subjects
+ * (prevents loose single-word collisions across unrelated Radar/Python scans).
+ */
+export function sameTopicRecent(a: string, b: string): boolean {
+  const tokA = new Set(tokenizeTitle(a));
+  const tokB = new Set(tokenizeTitle(b));
+  if (tokA.size === 0 || tokB.size === 0) return false;
+  let shared = 0;
+  for (const t of tokA) {
+    if (tokB.has(t)) shared += 1;
+  }
+  const smaller = Math.min(tokA.size, tokB.size);
+  if (smaller === 1) return shared === 1;
+  return shared >= 2 && shared / smaller >= 0.6;
+}
+
+export function isGoogleNewsWrapperUrl(url: string): boolean {
+  return /^https?:\/\/news\.google\.com\/rss\/articles\//i.test(url.trim());
+}
+
+export function isArxivUrl(url: string): boolean {
+  return /^https?:\/\/(?:export\.)?arxiv\.org\//i.test(url.trim());
+}

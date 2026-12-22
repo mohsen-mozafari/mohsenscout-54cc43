@@ -412,8 +412,32 @@ function buildDataAudit(params: {
   const gaps: ProjectDataGap[] = [];
   let score = 0;
 
+  const autoMatchedSpaceStories =
+    includeOfflineNewsIntel && offlineIntel ? offlineIntel.matchedSpaceStories : [];
+  const autoMatchedSpaceCount = autoMatchedSpaceStories.length;
+  const autoMatchedOfficialCount = autoMatchedSpaceStories.filter((m) => m.story.official).length;
+  const autoMatchedFullTextCount = autoMatchedSpaceStories.filter((m) => {
+    const cached = cachedArticles?.[m.story.id];
+    return Boolean(cached && cached.paragraphs.length > 0) || m.story.body.trim().length >= 160;
+  }).length;
+  const autoMatchedBenchmarkVideoCount = offlineIntel
+    ? (includeRadarIntel ? (offlineIntel.radarIntel?.topCandidates.length ?? 0) : 0) +
+      (includeRadarIntel ? (offlineIntel.pythonScoutIntel?.topRows.length ?? 0) : 0) +
+      (includeRadarIntel ? (offlineIntel.searchIntel?.topVideos.length ?? 0) : 0) +
+      (includeChannelIntel ? (offlineIntel.channelIntel?.topOutliers.length ?? 0) : 0)
+    : 0;
+
   if (stories.length > 0) {
     score += 20;
+  } else if (autoMatchedSpaceCount > 0) {
+    score += Math.min(14, 6 + autoMatchedSpaceCount * 2);
+    gaps.push({
+      id: 'no-stories',
+      severity: 'info',
+      resolved: true,
+      labelFa: `خبر مستقیمی به پروژه وصل نیست، اما ${autoMatchedSpaceCount} خبر هم‌موضوع از موتورهای داخلی برنامه (${autoMatchedFullTextCount} با متن کامل) اضافه شد.`,
+      promptNoteEn: `0 directly linked stories, BUT ${autoMatchedSpaceCount} auto-matched Space/Science signal(s) (${autoMatchedFullTextCount} with full text) are included in Section 6 — do NOT claim the packet has zero sources.`,
+    });
   } else {
     gaps.push({
       id: 'no-stories',
@@ -427,6 +451,15 @@ function buildDataAudit(params: {
 
   if (officialStoryCount > 0) {
     score += 20;
+  } else if (autoMatchedOfficialCount > 0) {
+    score += 12;
+    gaps.push({
+      id: 'no-official-source',
+      severity: 'info',
+      resolved: true,
+      labelFa: `${autoMatchedOfficialCount} منبع رسمی خودکار (مثل NASA/ESA/arXiv) از موتور اخبار اضافه شد؛ برای دقت بالاتر یک منبع مستقیم هم لینک کنید.`,
+      promptNoteEn: `0 directly linked official stories, BUT ${autoMatchedOfficialCount} official auto-matched source(s) are included in Section 6. Verify key claims against primary papers.`,
+    });
   } else {
     gaps.push({
       id: 'no-official-source',
@@ -436,15 +469,6 @@ function buildDataAudit(params: {
       promptNoteEn:
         'NO official institutional sources (NASA, ESA, JPL, STScI, EHT, CERN, peer-reviewed journals) are attached in the packet.',
     });
-  }
-
-  if (
-    officialStoryCount === 0 &&
-    includeOfflineNewsIntel &&
-    offlineIntel &&
-    offlineIntel.matchedSpaceStories.some((m) => m.story.official)
-  ) {
-    score += 12;
   }
 
   if (stories.length > 0 && articlesWithFullTextCount === stories.length) {
@@ -543,6 +567,15 @@ function buildDataAudit(params: {
         promptNoteEn: 'No manual timestamp notes are attached for reference video chapters.',
       });
     }
+  } else if (autoMatchedBenchmarkVideoCount > 0) {
+    score += 8;
+    gaps.push({
+      id: 'no-videos',
+      severity: 'info',
+      resolved: true,
+      labelFa: `ویدئوی مستقیمی لینک نشده، اما ${autoMatchedBenchmarkVideoCount} ویدئوی بنچمارک از موتورهای رادار/پایتون/سرچ/کانال اضافه شد.`,
+      promptNoteEn: `0 directly linked reference videos, BUT ${autoMatchedBenchmarkVideoCount} auto-matched benchmark video(s) from Radar/Python/Channel/Search are included in Section 6.`,
+    });
   } else {
     gaps.push({
       id: 'no-videos',
@@ -1422,11 +1455,11 @@ function buildIndependentResearchSection(
 function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
   const lines = [
     '# 3. UNDETECTABLE HUMAN-VOICE & VIRAL RETENTION RULES (ZERO AI FINGERPRINT)',
-    '- **100% Native English Output:** Write exclusively in natural, idiomatic, spoken **ENGLISH** built for global YouTube audiences. ZERO Persian or non-English commentary anywhere in this response.',
+    '- **100% Native English Output & ZERO Image Embeds:** Write exclusively in natural, idiomatic, spoken **ENGLISH** built for global YouTube audiences. ZERO Persian/non-English commentary anywhere. **NEVER insert markdown image embeds (`![...](...)`), stock/scraped image URLs, or AI image links** (describe visual concepts in plain text only).',
     '- **Zero AI-Sounding Writing (FORENSIC ANTI-DETECTION & HUMAN-EDITOR STANDARD):**',
     '  - This script must feel unmistakably written and spoken by a thoughtful human creator — NEVER like mass-produced, templated, or AI-generated content (critical for audience trust AND YouTube Partner Program inauthentic/low-effort content safety).',
-    '  - **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "breathtaking", "jaw-dropping", "extraordinary", "groundbreaking", "paradigm shift", "unravel", "unveil", "illuminate", "marvel", "enigmatic", "elusive", "relentless", "seamlessly", "intricately", "crucially", "ultimately", "essentially", "notably", "remarkably", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "fascinating", "stunning", "awe-inspiring", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "the truth is", "the reality is", "what if I told you", "brace yourself"*.',
-    '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO neat bow-tie summary line at the end of every paragraph, NO synthetic hype.',
+    '  - **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "breathtaking", "jaw-dropping", "extraordinary", "groundbreaking", "paradigm shift", "unravel", "unveil", "illuminate", "marvel", "enigmatic", "elusive", "relentless", "seamlessly", "intricately", "crucially", "ultimately", "essentially", "notably", "remarkably", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "fascinating", "stunning", "awe-inspiring", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "the truth is", "the reality is", "what if I told you", "brace yourself", "that number needs one important footnote", "that is where the next mystery begins", "now take the idea", "the first surprise is hidden in", "and the same story is unfolding", "that\'s the distinction", "and perhaps the strangest part is", "and here is where it gets even", "so what does this actually mean"*.',
+    '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO neat bow-tie summary line at the end of every paragraph, NO synthetic hype, NO padded meta-tables stealing space from the script.',
     "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). Include genuine editorial restraint, concrete sensory verbs, occasional natural pivots (*\"Wait — pause there.\"*, *\"Well, sort of.\"*, *\"Here's where it stops behaving.\"*), and sharp specificity instead of vague adjectives.",
     '  - **Mandatory 2-Pass Internal Rewrite:**',
     '    - *Pass A (Internal Draft):* Build maximum scientific depth, curiosity tension, and viral pacing.',
@@ -1476,9 +1509,9 @@ function buildFactCheckAndSafetyRules(
     '- NEVER pretend to quote what was said inside reference YouTube videos whose transcripts are not attached.',
     '- NEVER present viral pop-science myths or sci-fi speculation as proven fact (clearly separate direct observations, mathematical models, simulations, and open hypotheses).',
     '- Run **3 internal verification passes** before finalizing your answer:',
-    '  1. *Numbers, Dates & Physics Pass:* Re-check every mass, distance, diameter, temperature, light-year figure, unit (solar masses, parsecs, AU), date, and acronym — ensure internal consistency across the whole script.',
+    '  1. *Numbers, Dates & Physics Precision Pass:* Re-check every mass, distance, **diameter vs. radius** (Schwarzschild arithmetic: $r_s = 2GM/c^2$, diameter $= 2r_s$), temperature, light-year figure, unit (solar masses, parsecs, AU), date, and acronym. Explicitly distinguish **projected separation** vs. **gravitationally bound**, **candidates** vs. **confirmed**, and **model estimates** vs. **direct orbital measurements**.',
     '  2. *YouTube Monetization & Policy Pass:* Confirm transformative originality (zero reused/template/mass-produced feel), zero misleading/false claims, zero exaggerated absolutes (*"Scientists PROVED..."* when preliminary), and clear disclosure of uncertainty/speculation.',
-    '  3. *Source & Link Traceability Pass:* Verify every cited URL exists in the Allowlist or live search output, and build a concrete `Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording` verification table before finishing.',
+    '  3. *Source & Link Traceability Pass:* Verify every cited URL exists in the Allowlist or live search output, and build a tight `Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording` table covering key factual claims ONLY (no filler rows).',
   ];
 
   if (requireWebVerification) {
@@ -1538,16 +1571,13 @@ function buildEnglishOutputContract(
       ].join('\n');
     }
     return [
-      '1. **Independent Research & Outperform Brief** — *(a)* key primary-science insights found beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`), *(b)* how we address real viewer comment questions from Section 6, *(c)* current English YouTube packaging trends right now, and *(d)* **Outperform Matrix** (`Attached Ref / Generic Manual Take | Weak Spot or Gap | Our Unfair Advantage Angle`).',
-      '2. **Top 3 Viral Packaging Options (A/B Test Ready)** — Title + Thumbnail Text (2–4 words, zero title repetition) + Thumbnail Visual Composition (Foreground/Background/Contrast) — scored 1–10 for Curiosity Gap, Trend Fit, Clarity, and Fact-Safety + honest payoff verification.',
-      '3. **Retention Architecture Map** — beat-by-beat map covering 0–5s pattern interrupt, 15–35s stakes lock, 60–90s re-hooks, 25–40s visual pacing shifts, midpoint perspective flip, and climax payoff.',
-      '4. **First 30–40 Seconds (Cold Open Hook + Stakes + Open Loop)** — ZERO slow intro, ready for microphone.',
-      `5. **Full Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — Pass-B human-polished, written strictly for the ear with natural contractions, spoken burstiness, 60–90s re-hooks, concrete human-scale analogies, and cleanly separated \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[MUSIC SHIFT]\`, \`[PATTERN INTERRUPT]\`, \`[PAUSE]\` cues.`,
-      '6. **Visual & Editing Shot Summary** — concise chapter-by-chapter visual asset & animation checklist (NASA/ESA visuals, scale graphics, NASA Eyes / SpaceEngine cues) so the editor can assemble quickly.',
-      '7. **Satisfying Payoff Ending + Natural Bridge** (pay off the opening promise cleanly, plant one subtle curiosity bridge to the next video + one natural debate-sparking comment question — zero robotic begging).',
-      '8. **YouTube SEO & Community Package** — human description (with honest source/uncertainty disclaimer if needed), chapter timestamps list, 6–8 focused tags, 1 pinned comment, and 1 Community Poll idea.',
-      '9. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`) covering every major number, date, object, and claim.',
-      "10. **Pre-Recording Verification Checklist (`[ ]` / `[x]`)** tailored directly to this project's actual data gaps.",
+      '**TOKEN-BUDGET RULE (SCRIPT-FIRST):** Spend **~75%+ of your entire response on item 3 (the finished, filmable English script)**. Keep items 1, 2, 4, and 5 crisp, scannable, and zero-fluff. **NO markdown image embeds (`![...](...)`) anywhere.**',
+      '',
+      '1. **Research Delta & Outperform Matrix (MAX 3 bullets + 3-row compact table)** — *(a)* new primary-science findings beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`), *(b)* real viewer comment question(s) we answer, *(c)* compact **Outperform Matrix** (`Ref/Generic Take | Gap | Our Unfair Advantage Angle`).',
+      '2. **Winning Packaging + 2 A/B Alternates (compact)** — 1 winning **Title + Thumbnail Text (2–4 words, never repeating title) + plain-text Thumbnail Concept** + 2 concise alternates, each scored 1–10 on Curiosity / Clarity / Fact-Safety.',
+      `3. **Finished Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — **THE CENTERPIECE.** Starts immediately with a zero-intro 0–5s pattern-interrupt cold open + stakes lock. Pass-B human-polished for the ear: contractions, varied sentence burstiness, 60–90s re-hooks, one genuine midpoint flip, concrete analogies, crisp payoff ending + 1 natural comment question. Weave editor cues inline in brackets (\`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\`, \`[PATTERN INTERRUPT]\`) so no separate redundant shot-list section is needed.`,
+      '4. **Tight Source & Link Verification Table** — factual claims, numbers, and dates ONLY (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`).',
+      '5. **Compact YouTube SEO Package** — human description, chapter timestamps, 6 focused tags, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
     ].join('\n');
   })();
 
@@ -1558,7 +1588,7 @@ function buildEnglishOutputContract(
 
   return [
     '# 5. COPY-PASTE READY ENGLISH OUTPUT CONTRACT',
-    '**Language Rule:** Deliver the ENTIRE response strictly in **ENGLISH** (no Persian translation inside this message; the creator runs a separate Persian translation & safety audit prompt immediately after reviewing your English output).',
+    '**Language Rule:** Deliver the ENTIRE response strictly in **ENGLISH** (no Persian translation inside this message; the creator runs a separate Persian translation & safety audit prompt immediately after). **NO markdown images (`![...](...)`).**',
     '',
     deliverables,
     glossaryRule.trim(),
@@ -1608,29 +1638,24 @@ export function buildPersianAuditFollowUpPrompt(params: {
     : '';
 
   return [
-    `لطفاً کل خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه و **۱۰۰٪ به فارسی روان، دقیق و کامل** ممیزی و ترجمه کن (من انگلیسی را کامل متوجه نمی‌شوم و هم کیفیت وایرال شدن ویدئو و هم سلامت و درآمدزایی کانالم به دقت این ممیزی وابسته است):`,
+    `خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه **فشرده، دقیق و ۱۰۰٪ به فارسی روان** ممیزی و ترجمه کن (بدون پرگویی و بدون هیچ تصویر Markdown مثل \`![...](...)\` یا لینک عکس):`,
     modeTaskNote,
     liveSweepLine,
     '',
-    '۱. **ترجمه خط‌به‌خط، کامل و بدون سانسور/خلاصه‌سازی:**',
-    '   - تمام تیترها، متن روی تامنیل، قلاب ۵ ثانیه اول، تک‌تک بندهای سناریو، دستورهای `[B-ROLL]` و `[ON-SCREEN TEXT]` و `[SFX]`، دیسکریپشن، تگ‌ها و کامنت پین‌شده را کامل و وفادار به فارسی ترجمه کن.',
-    '   - هیچ عدد، تاریخ، نام تلسکوپ، قید احتیاط («حدوداً»، «تخمین زده می‌شود»، «بحث‌برانگیز است») یا جزئیات علمی را حذف یا کوتاه نکن. اگر متن طولانی بود، در چند بخش پشت‌سرهم کامل تحویل بده.',
+    '۱. **وضعیت جست‌وجوی وب + هشدار قرمز لینک‌ها و منابع (ابتدای پاسخ):**',
+    '   - اول صادقانه بگو آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
+    '   - **هشدار قرمز لینک‌ها و منابع:** فقط ادعاها، اعداد، تاریخ‌ها و لینک‌های مهم را در یک جدول کوتاه بررسی کن: `ادعا/عدد | وضعیت ([قطعی] / [تخمینی] / [نیاز به بررسی]) | منبع در Allowlist یا [SEARCH QUERY] | اصلاح پیشنهادی`. لینک ساختگی را معتبر ننویس.',
     '',
-    '۲. **ممیزی ۳مرحله‌ای علم، لینک‌ها و امنیت درآمدزایی (YouTube Monetization Safety):**',
-    '   - تک‌تک اعداد، جرم‌ها، فاصله‌ها، تاریخ‌ها، نام مقاله‌ها/مؤسسه‌ها و ادعاهای علمی را فهرست کن و وضعیت هرکدام را صریح بزن: **[قطعی و تأییدشده]** / **[تخمینی یا نظری]** / **[نیاز به بررسی دوباره]**.',
-    '   - **هشدار قرمز لینک‌ها و منابع:** مشخص کن کدام لینک‌ها دقیقاً در Allowlist بسته پروژه بودند، کدام‌ها واقعاً با جست‌وجوی وب باز و چک شدند، و کدام بخش‌ها هنوز فقط با `[SEARCH QUERY]` مشخص شده‌اند. هیچ لینک حدسی یا ساختگی را معتبر ننویس.',
-    '   - صادقانه اعلام کن آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
-    '   - هر ادعای اغراق‌آمیز، کلیک‌بیت گمراه‌کننده یا شباهت پرخطر به ویدئوهای رقیب (ریسک Reused Content) را صریح گوشزد کن و جایگزین امن و جذاب بده.',
+    '۲. **ممیزی «ضد هوش مصنوعی» و نمره‌دهی فشرده (از ۱۰):**',
+    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده با یک خط دلیل: **(۱) تیتر و تامنیل، (۲) قلاب ۵ ثانیه اول، (۳) کشش میانه، (۴) عمق علمی و برتری نسبت به دیدن دو ویدیوی رقیب در ۲۰ دقیقه، (۵) انسانی بودن لحن**.',
+    '   - حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی یا کلیشه می‌دهد را لیست کن و نسخهٔ جایگزین کوتاه و انسانی‌اش را بنویس.',
     '',
-    '۳. **ممیزی «ضد هوش مصنوعی» و قدرت وایرال شدن:**',
-    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده و دلیلش را فارسی بنویس: **(۱) تیتر و تامنیل، (۲) قلاب ۵ ثانیه اول، (۳) کشش میانه ویدئو، (۴) عمق علمی و برتری نسبت به کاری که خود کاربر با دیدن دو ویدیوی رقیب در ۲۰ دقیقه انجام می‌داد، (۵) طبیعی و انسانی بودن لحن**.',
-    '   - هر جمله انگلیسی که بوی هوش مصنوعی، کلیشه تکراری یا ترجمه ماشینی می‌دهد را صریح علامت بزن و نسخه جایگزین کاملاً انسانی و محاوره‌ای/مستندش را بنویس.',
+    '۳. **ترجمه خط‌به‌خط فقط بخش‌های اصلی (تیتر/تامنیل برنده + سناریوی کامل):**',
+    '   - تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** و دستورهای داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[PAUSE]`) را وفادار و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن.',
+    '   - **جداول متای تکراری، گزینه‌های جایگزین و دیسکریپشن بلند را دوباره ترجمه نکن** تا پاسخ متمرکز و قابل خواندن بماند.',
     '',
-    '۴. **راهنمای عملی ضبط (پشت میکروفن) و تدوین به فارسی:**',
-    '   - دقیق راهنمایی کن کجاها سرعت بیان تندتر یا آرام‌تر شود، کجا مکث لازم است، و برای هر فصل چه نوع تصویر، نمودار، انیمیشن یا شبیه‌سازی (مثل داده‌های NASA/ESA/SpaceEngine) روی تصویر بیاید تا ریتم بیننده نیفتد.',
-    '',
-    '۵. **چک‌لیست نهایی قبل از ضبط (تطبیق‌داده‌شده با شکاف‌های واقعی همین پروژه):**',
-    '   - بر اساس وضعیت داده‌های پایین و پاسخ انگلیسی بالا، لیست دقیق کارهای انجام‌شده (`[x]`) و کارهای باقی‌مانده (`[ ]`) را قبل از ضبط مشخص کن:',
+    '۴. **چک‌لیست نهایی قبل از ضبط (اولویت‌بندی‌شده و فشرده):**',
+    '   - بر اساس داده‌های پایین و خروجی انگلیسی بالا، فقط کارهای انجام‌شده (`[x]`) و کارهای باقی‌مانده (`[ ]`) را قبل از ضبط لیست کن:',
     dynamicGapLines,
     glossaryLines,
   ]
