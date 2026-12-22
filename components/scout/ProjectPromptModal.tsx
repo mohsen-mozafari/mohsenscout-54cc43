@@ -60,11 +60,13 @@ import {
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
+import { auditEnglishScriptForHumanAndTts } from '@/lib/scout/humanizer-audit';
 import {
   EMPTY_VOICE_CARD,
   hasVoiceCardContent,
   loadCreatorVoiceCard,
   saveCreatorVoiceCard,
+  VOICE_CARD_PRESETS,
   type CreatorVoiceCard,
 } from '@/lib/scout/voice-card';
 import { useResearch } from '@/lib/scout/research-store';
@@ -82,8 +84,8 @@ import {
   type VideoTranscriptBundle,
 } from '@/lib/scout/youtube-transcripts';
 
-type PreviewTab = 'main' | 'persian';
-type CopyTarget = 'main' | 'persian' | null;
+type PreviewTab = 'main' | 'persian' | 'check';
+type CopyTarget = 'main' | 'persian' | 'fix' | null;
 
 interface ProjectPromptModalProps {
   visible: boolean;
@@ -142,6 +144,7 @@ export function ProjectPromptModal({
   const [liveProgress, setLiveProgress] = useState<LiveResearchProgress | null>(null);
   const [copiedTarget, setCopiedTarget] = useState<CopyTarget>(null);
   const [copyError, setCopyError] = useState('');
+  const [scriptCheckInput, setScriptCheckInput] = useState('');
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -156,6 +159,8 @@ export function ProjectPromptModal({
   const lastPythonScout = useResearch((s) => s.lastPythonScout);
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
   const lastSearch = useResearch((s) => s.lastSearch);
+  const projectLiveCache = useResearch((s) => s.projectLiveCache);
+  const setProjectLiveCache = useResearch((s) => s.setProjectLiveCache);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -179,8 +184,12 @@ export function ProjectPromptModal({
   }, [visible]);
 
   const currentLiveState = liveByProject[project.id];
-  const liveStories = useMemo(() => currentLiveState?.stories ?? [], [currentLiveState?.stories]);
-  const liveSummary = currentLiveState?.summary ?? null;
+  const persistedLiveState = projectLiveCache[project.id];
+  const liveStories = useMemo(
+    () => currentLiveState?.stories ?? persistedLiveState?.stories ?? [],
+    [currentLiveState?.stories, persistedLiveState?.stories],
+  );
+  const liveSummary = currentLiveState?.summary ?? persistedLiveState?.summary ?? null;
   const liveError = currentLiveState?.error ?? '';
   const liveRunning = liveRunningProjectId === project.id;
 
@@ -415,6 +424,14 @@ export function ProjectPromptModal({
     ? activePreviewText.trim().split(/\s+/).length
     : 0;
 
+  const scriptAudit = useMemo(
+    () =>
+      previewTab === 'check' && scriptCheckInput.trim()
+        ? auditEnglishScriptForHumanAndTts(scriptCheckInput)
+        : null,
+    [previewTab, scriptCheckInput],
+  );
+
   const resetFeedback = () => {
     setCopiedTarget(null);
     setCopyError('');
@@ -424,9 +441,15 @@ export function ProjectPromptModal({
     }
   };
 
-  const handleCopyText = async (target: 'main' | 'persian') => {
+  const handleCopyText = async (target: 'main' | 'persian' | 'fix') => {
     setCopyError('');
-    const text = target === 'main' ? built.prompt : built.persianAuditPrompt;
+    const text =
+      target === 'main'
+        ? built.prompt
+        : target === 'persian'
+          ? built.persianAuditPrompt
+          : (scriptAudit?.targetedFixPrompt ?? '');
+    if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
       if (!mountedRef.current) return;
@@ -438,6 +461,23 @@ export function ProjectPromptModal({
     } catch {
       if (mountedRef.current) {
         setCopyError('کپی متن انجام نشد. دوباره تلاش کنید.');
+      }
+    }
+  };
+
+  const handlePasteScriptFromClipboard = async () => {
+    setCopyError('');
+    try {
+      const clip = await Clipboard.getStringAsync();
+      if (!mountedRef.current) return;
+      if (!clip.trim()) {
+        setCopyError('کلیپ‌بورد خالی است — اول خروجی انگلیسی AI را کپی کن.');
+        return;
+      }
+      setScriptCheckInput(clip);
+    } catch {
+      if (mountedRef.current) {
+        setCopyError('خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر زیر Paste کن.');
       }
     }
   };
@@ -517,6 +557,11 @@ export function ProjectPromptModal({
           error: '',
         },
       }));
+      setProjectLiveCache(targetProjectId, {
+        stories: res.liveStories,
+        summary: res.summary,
+        savedAt: Date.now(),
+      });
       setIncludeOfflineNewsIntel(true);
       setIncludeRadarIntel(true);
       setIncludeChannelIntel(true);
@@ -830,18 +875,18 @@ export function ProjectPromptModal({
                 <Text style={[styles.groupLabel, styles.faRtl]}>روش گرفتن خروجی</Text>
                 <Text style={[styles.groupHint, styles.faRtl]}>
                   {workflow === 'single'
-                    ? 'یک پرامپت → تیتر + تامنیل + سناریو'
+                    ? 'همه چیز یک‌جا: تیتر + تامنیل + سناریو'
                     : workflow === 'phase1'
-                      ? 'گام ۱: فقط ۳ گزینه تیتر و زاویه (سریع)'
-                      : 'گام ۲: فقط سناریوی خالص و انسانی'}
+                      ? 'اول ۳ تیتر و قلاب بگیر تا یکی را انتخاب کنی'
+                      : 'تیتر برنده مرحله ۱ را بده تا فقط سناریوی کامل بنویسد'}
                 </Text>
               </View>
               <View style={styles.chipRow}>
                 {(
                   [
-                    { id: 'single', label: 'یک‌پرامپت کامل' },
-                    { id: 'phase1', label: 'دو مرحله‌ای: گام ۱' },
-                    { id: 'phase2', label: 'دو مرحله‌ای: گام ۲' },
+                    { id: 'single', label: '۱ پرامپت (یک‌جا)' },
+                    { id: 'phase1', label: 'مرحله ۱: اول تیتر/ایده' },
+                    { id: 'phase2', label: 'مرحله ۲: نوشتن سناریو' },
                   ] as const
                 ).map((entry) => {
                   const selected = workflow === entry.id;
@@ -873,7 +918,7 @@ export function ProjectPromptModal({
                     setSelectedAngle(val);
                     resetFeedback();
                   }}
-                  placeholder="تیتر یا زاویه برنده را از پاسخ گام ۱ اینجا بچسبان (اختیاری)..."
+                  placeholder="تیتر برنده مرحله ۱ را اینجا بچسبان تا سناریو روی همان قفل شود..."
                   placeholderTextColor={palette.quiet}
                   style={[styles.focusInput, styles.faRtl]}
                   maxLength={320}
@@ -1240,7 +1285,7 @@ export function ProjectPromptModal({
                     style={styles.voiceHeader}
                   >
                     <Text style={[styles.voiceTitle, styles.faRtl]}>
-                      کارت صدای کانال (اختیاری — برای لحن انسانی‌تر)
+                      کارت صدای کانال (اختیاری — لحن متنی و آماده TTS)
                       {hasVoiceCardContent(voiceCard) ? ' · فعال' : ''}
                     </Text>
                     {voiceExpanded ? (
@@ -1251,16 +1296,49 @@ export function ProjectPromptModal({
                   </PressableFeedback>
                   {voiceExpanded && (
                     <View style={styles.voiceFields}>
+                      <Text style={[styles.toneHint, styles.faRtl]}>
+                        این بخش فقط متنی است (نیازی به ضبط صدا نیست) — کمک می‌کند متن انگلیسی شبیه
+                        سبک بیان تو و آماده صداگذاری هوش مصنوعی شود، یا یکی از سبک‌های آماده را بزن:
+                      </Text>
+                      <View style={styles.chipRow}>
+                        {VOICE_CARD_PRESETS.map((preset) => {
+                          const isActive =
+                            voiceCard.sampleHook.trim() === preset.card.sampleHook.trim();
+                          return (
+                            <PressableFeedback
+                              key={preset.id}
+                              accessibilityRole="button"
+                              accessibilityState={{ selected: isActive }}
+                              onPress={() => {
+                                setVoiceCard({ ...preset.card, updatedAt: Date.now() });
+                                resetFeedback();
+                              }}
+                              style={[styles.toneChip, isActive && styles.toneChipActive]}
+                            >
+                              <Text
+                                style={[
+                                  styles.toneText,
+                                  styles.faRtl,
+                                  isActive && styles.toneTextActive,
+                                ]}
+                              >
+                                {preset.labelFa}
+                              </Text>
+                            </PressableFeedback>
+                          );
+                        })}
+                      </View>
                       <TextInput
                         value={voiceCard.sampleHook}
                         onChangeText={(val) => {
                           setVoiceCard((prev) => ({ ...prev, sampleHook: val }));
                           resetFeedback();
                         }}
-                        placeholder="۱ یا ۲ خط قلاب انگلیسی که سبک خودت را نشان می‌دهد..."
+                        placeholder="۱ یا ۲ خط قلاب انگلیسی که سبک خودت را نشان می‌دهد (متنی)..."
                         placeholderTextColor={palette.quiet}
-                        style={[styles.focusInput, styles.enLtr]}
+                        style={[styles.focusInput, styles.multilineFocusInput, styles.enLtr]}
                         multiline
+                        textAlignVertical="top"
                         maxLength={600}
                       />
                       <TextInput
@@ -1269,10 +1347,11 @@ export function ProjectPromptModal({
                           setVoiceCard((prev) => ({ ...prev, sampleVoice: val }));
                           resetFeedback();
                         }}
-                        placeholder="یک پاراگراف کوتاه نمونه لحن دلخواه (برای الگوبرداری سبک)..."
+                        placeholder="یک پاراگراف کوتاه نمونه لحن انگلیسی دلخواه برای گویندگی AI..."
                         placeholderTextColor={palette.quiet}
-                        style={[styles.focusInput, styles.enLtr]}
+                        style={[styles.focusInput, styles.multilineFocusInputLarge, styles.enLtr]}
                         multiline
+                        textAlignVertical="top"
                         maxLength={1200}
                       />
                       <TextInput
@@ -1283,13 +1362,29 @@ export function ProjectPromptModal({
                         }}
                         placeholder="کلمات یا تشبیه‌هایی که دوست نداری (با ویرگول جدا کن)..."
                         placeholderTextColor={palette.quiet}
-                        style={[styles.focusInput, styles.faRtl]}
+                        style={[styles.focusInput, styles.multilineFocusInput, styles.faRtl]}
+                        multiline
+                        textAlignVertical="top"
                         maxLength={400}
                       />
                       <View style={styles.voiceSaveRow}>
                         <Text style={[styles.toneHint, styles.faRtl, { flex: 1 }]}>
                           فقط روی دستگاه ذخیره می‌شود (بدون AI API).
                         </Text>
+                        {hasVoiceCardContent(voiceCard) && (
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => {
+                              setCopyError('');
+                              setVoiceCard({ ...EMPTY_VOICE_CARD });
+                              void saveCreatorVoiceCard(EMPTY_VOICE_CARD);
+                              resetFeedback();
+                            }}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.faRtl]}>پاک کردن</Text>
+                          </PressableFeedback>
+                        )}
                         <PressableFeedback
                           accessibilityRole="button"
                           onPress={() => {
@@ -1363,7 +1458,7 @@ export function ProjectPromptModal({
                         previewTab === 'main' && styles.previewTabTextActive,
                       ]}
                     >
-                      پرامپت اصلی (۱۰۰٪ انگلیسی)
+                      پرامپت اصلی (انگلیسی)
                     </Text>
                   </PressableFeedback>
                   <PressableFeedback
@@ -1379,29 +1474,182 @@ export function ProjectPromptModal({
                         previewTab === 'persian' && styles.previewTabTextActive,
                       ]}
                     >
-                      پیام ۲: ممیزی فارسی
+                      ترجمه و چک فارسی
+                    </Text>
+                  </PressableFeedback>
+                  <PressableFeedback
+                    accessibilityRole="tab"
+                    accessibilityState={{ selected: previewTab === 'check' }}
+                    onPress={() => setPreviewTab('check')}
+                    style={[styles.previewTab, previewTab === 'check' && styles.previewTabActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.previewTabText,
+                        styles.faRtl,
+                        previewTab === 'check' && styles.previewTabTextActive,
+                      ]}
+                    >
+                      تست خروجی AI
                     </Text>
                   </PressableFeedback>
                 </View>
-                <Text style={styles.previewCount}>
-                  {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
-                </Text>
+                {previewTab !== 'check' && (
+                  <Text style={styles.previewCount}>
+                    {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
+                  </Text>
+                )}
               </View>
-              <ScrollView
-                style={[styles.previewScroll, { maxHeight: previewMaxHeight }]}
-                contentContainerStyle={styles.previewContent}
-                nestedScrollEnabled
-              >
-                <Text
-                  selectable
-                  style={[
-                    styles.previewText,
-                    previewTab === 'persian' ? styles.faRtl : styles.enLtr,
-                  ]}
+              {previewTab === 'check' ? (
+                <View style={styles.checkerBody}>
+                  <Text style={[styles.toneHint, styles.faRtl]}>
+                    سناریوی انگلیسی تولیدشده را اینجا بچسبان تا برنامه بدون اینترنت بوی هوش مصنوعی و
+                    آمادگی خواندن توسط AI صداگذاری (TTS) را تست کند:
+                  </Text>
+                  <View style={styles.checkerActionsRow}>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handlePasteScriptFromClipboard()}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>چسباندن از کلیپ‌بورد</Text>
+                    </PressableFeedback>
+                    {scriptCheckInput.trim().length > 0 && (
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => {
+                          setScriptCheckInput('');
+                          resetFeedback();
+                        }}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>پاک کردن</Text>
+                      </PressableFeedback>
+                    )}
+                  </View>
+                  <TextInput
+                    value={scriptCheckInput}
+                    onChangeText={(val) => {
+                      setScriptCheckInput(val);
+                      resetFeedback();
+                    }}
+                    placeholder="Paste the generated English YouTube script here..."
+                    placeholderTextColor={palette.quiet}
+                    multiline
+                    textAlignVertical="top"
+                    style={[styles.checkerInput, styles.enLtr]}
+                  />
+                  {scriptAudit && (
+                    <View style={styles.checkerResults}>
+                      <View
+                        style={[
+                          styles.checkerScoreCard,
+                          {
+                            borderColor:
+                              scriptAudit.verdict === 'pass'
+                                ? palette.liveBorder
+                                : scriptAudit.verdict === 'tweak'
+                                  ? palette.amberBorder
+                                  : palette.dangerBorder,
+                            backgroundColor:
+                              scriptAudit.verdict === 'pass'
+                                ? palette.liveSoft
+                                : scriptAudit.verdict === 'tweak'
+                                  ? palette.amberSoft
+                                  : palette.dangerSoft,
+                          },
+                        ]}
+                      >
+                        <View style={styles.checkerScoreTop}>
+                          <Text
+                            style={[
+                              styles.auditScore,
+                              {
+                                color:
+                                  scriptAudit.verdict === 'pass'
+                                    ? palette.live
+                                    : scriptAudit.verdict === 'tweak'
+                                      ? palette.amber
+                                      : palette.danger,
+                              },
+                            ]}
+                          >
+                            امتیاز کل: {scriptAudit.overallScore}/100
+                          </Text>
+                          <Text style={[styles.checkerMetricsText, styles.faRtl]}>
+                            لحن انسانی: {scriptAudit.humanScore} · آمادگی صداگذاری TTS:{' '}
+                            {scriptAudit.ttsScore}
+                          </Text>
+                        </View>
+                        <Text style={[styles.checkerVerdictText, styles.faRtl]}>
+                          {scriptAudit.verdictLabelFa} ({scriptAudit.wordCount} کلمه · میانگین{' '}
+                          {scriptAudit.avgWordsPerSentence} کلمه در جمله)
+                        </Text>
+                      </View>
+                      {scriptAudit.findings.map((finding) => (
+                        <View key={finding.id} style={styles.checkerFinding}>
+                          <View style={styles.auditRow}>
+                            {finding.severity === 'critical' ? (
+                              <AlertCircle size={13} color={palette.danger} strokeWidth={2} />
+                            ) : finding.severity === 'warning' ? (
+                              <AlertTriangle size={13} color={palette.amber} strokeWidth={2} />
+                            ) : (
+                              <CheckCircle2 size={13} color={palette.accent} strokeWidth={2} />
+                            )}
+                            <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                              {finding.titleFa}
+                            </Text>
+                          </View>
+                          <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
+                            {finding.detailFa}
+                          </Text>
+                          {finding.examples.length > 0 && (
+                            <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                              {finding.examples.join('  ·  ')}
+                            </Text>
+                          )}
+                        </View>
+                      ))}
+                      {!!scriptAudit.targetedFixPrompt && (
+                        <Action
+                          title={
+                            copiedTarget === 'fix'
+                              ? 'دستور اصلاح کپی شد'
+                              : 'کپی دستور اصلاح خودکار همین ایرادها'
+                          }
+                          primary={copiedTarget !== 'fix'}
+                          onPress={() => void handleCopyText('fix')}
+                          icon={
+                            copiedTarget === 'fix' ? (
+                              <Check size={14} color={palette.live} strokeWidth={2.2} />
+                            ) : (
+                              <Copy size={14} color={palette.black} strokeWidth={2} />
+                            )
+                          }
+                        />
+                      )}
+                    </View>
+                  )}
+                </View>
+              ) : (
+                <ScrollView
+                  style={[styles.previewScroll, { maxHeight: previewMaxHeight }]}
+                  contentContainerStyle={styles.previewContent}
+                  nestedScrollEnabled
                 >
-                  {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
-                </Text>
-              </ScrollView>
+                  <Text
+                    selectable
+                    style={[
+                      styles.previewText,
+                      previewTab === 'persian' ? styles.faRtl : styles.enLtr,
+                    ]}
+                  >
+                    {previewTab === 'persian'
+                      ? displayFaText(activePreviewText)
+                      : activePreviewText}
+                  </Text>
+                </ScrollView>
+              )}
             </View>
           </ScrollView>
 
@@ -1413,9 +1661,9 @@ export function ProjectPromptModal({
                 copiedTarget === 'main'
                   ? 'کپی شد'
                   : workflow === 'phase1'
-                    ? 'کپی گام ۱ (تیتر)'
+                    ? 'کپی مرحله ۱ (تیتر)'
                     : workflow === 'phase2'
-                      ? 'کپی گام ۲ (سناریو)'
+                      ? 'کپی مرحله ۲ (سناریو)'
                       : 'کپی پرامپت اصلی'
               }
               primary={copiedTarget !== 'main'}
@@ -1429,7 +1677,7 @@ export function ProjectPromptModal({
               }
             />
             <Action
-              title={copiedTarget === 'persian' ? 'کپی شد' : 'پیام ۲ (فارسی)'}
+              title={copiedTarget === 'persian' ? 'کپی شد' : 'ترجمه و چک فارسی'}
               onPress={() => void handleCopyText('persian')}
               icon={
                 copiedTarget === 'persian' ? (
@@ -1439,7 +1687,7 @@ export function ProjectPromptModal({
                 )
               }
             />
-            {Platform.OS !== 'web' && (
+            {Platform.OS !== 'web' && previewTab !== 'check' && (
               <Action
                 title="اشتراک"
                 onPress={() => void handleShare()}
@@ -1826,6 +2074,16 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       color: palette.text,
       fontSize: 12,
     },
+    multilineFocusInput: {
+      minHeight: 56,
+      maxHeight: 110,
+      lineHeight: 18,
+    },
+    multilineFocusInputLarge: {
+      minHeight: 112,
+      maxHeight: 190,
+      lineHeight: 18,
+    },
     voiceBox: {
       borderRadius: 12,
       borderWidth: 1,
@@ -1905,24 +2163,25 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       overflow: 'hidden',
     },
     previewHead: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'space-between',
-      gap: 8,
+      flexDirection: 'column',
+      alignItems: 'stretch',
+      gap: 6,
       paddingHorizontal: 10,
-      paddingVertical: 7,
+      paddingVertical: 8,
       borderBottomWidth: 1,
       borderBottomColor: palette.line,
       backgroundColor: palette.surfaceSoft,
     },
     previewTabs: {
-      flexDirection: 'row',
+      width: '100%',
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
+      flexWrap: 'wrap',
       gap: 6,
     },
     previewTab: {
       paddingHorizontal: 9,
-      paddingVertical: 4,
+      paddingVertical: 5,
       borderRadius: 8,
       borderWidth: 1,
       borderColor: palette.line,
@@ -1945,6 +2204,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       color: palette.quiet,
       fontSize: 10.5,
       fontVariant: ['tabular-nums'],
+      alignSelf: 'flex-end',
     },
     previewScroll: {
       flexGrow: 0,
@@ -1956,6 +2216,81 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       color: palette.faText,
       fontSize: 11.5,
       lineHeight: 19,
+    },
+    checkerBody: {
+      padding: 10,
+      gap: 8,
+    },
+    checkerActionsRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    checkerInput: {
+      minHeight: 104,
+      maxHeight: 180,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.panel,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      color: palette.text,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    checkerResults: {
+      gap: 7,
+    },
+    checkerScoreCard: {
+      borderRadius: 11,
+      borderWidth: 1,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 4,
+    },
+    checkerScoreTop: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 6,
+    },
+    checkerMetricsText: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    checkerVerdictText: {
+      color: palette.faText,
+      fontSize: 11.5,
+      fontWeight: '600',
+      lineHeight: 17,
+    },
+    checkerFinding: {
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: palette.panel,
+      paddingHorizontal: 9,
+      paddingVertical: 7,
+      gap: 3,
+    },
+    checkerFindingTitle: {
+      flex: 1,
+      color: palette.text,
+      fontSize: 11.5,
+      fontWeight: '700',
+    },
+    checkerFindingDetail: {
+      color: palette.secondary,
+      fontSize: 10.5,
+      lineHeight: 16,
+    },
+    checkerExampleText: {
+      color: palette.amber,
+      fontSize: 10.5,
+      lineHeight: 15,
     },
     enLtr: {
       writingDirection: 'ltr',

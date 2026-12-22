@@ -3,6 +3,7 @@ import { compareStories, DAY, httpUrl, isPublicHttpUrl, type Story } from './fee
 import { URL } from './urls';
 import type { Options, Video } from './youtube';
 import type { AndroidPythonScoutResponse } from './python-scout';
+import type { LiveResearchSummary } from './live-research-types';
 import type { ChannelDataset } from './vendor/tubescope/types';
 
 export const PRODUCTION_TAGS = ['Video Idea', 'Shorts', 'Script', 'Needs Check', 'Done'] as const;
@@ -69,6 +70,12 @@ export type ResearchProject = {
   videoIds: string[];
   createdAt: number;
   updatedAt: number;
+};
+
+export type ProjectLiveResearchCacheEntry = {
+  stories: Story[];
+  summary: LiveResearchSummary;
+  savedAt: number;
 };
 
 export type GlossaryEntry = {

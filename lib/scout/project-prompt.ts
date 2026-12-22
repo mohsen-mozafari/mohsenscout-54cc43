@@ -431,17 +431,50 @@ function buildDataAudit(params: {
     const cached = cachedArticles?.[m.story.id];
     return Boolean(cached && cached.paragraphs.length > 0) || m.story.body.trim().length >= 160;
   }).length;
+  const autoMatchedVideoIds = new Set<string>();
+  if (offlineIntel) {
+    if (includeRadarIntel) {
+      for (const c of offlineIntel.radarIntel?.topCandidates ?? []) {
+        if (c.id) autoMatchedVideoIds.add(c.id);
+      }
+      for (const r of offlineIntel.pythonScoutIntel?.topRows ?? []) {
+        if (r.videoId) autoMatchedVideoIds.add(r.videoId);
+      }
+      for (const sv of offlineIntel.searchIntel?.topVideos ?? []) {
+        if (sv.id) autoMatchedVideoIds.add(sv.id);
+      }
+    }
+    if (includeChannelIntel) {
+      for (const o of offlineIntel.channelIntel?.topOutliers ?? []) {
+        if (o.videoId) autoMatchedVideoIds.add(o.videoId);
+      }
+    }
+  }
   const autoMatchedBenchmarkVideoCount = offlineIntel
     ? (includeRadarIntel ? (offlineIntel.radarIntel?.topCandidates.length ?? 0) : 0) +
       (includeRadarIntel ? (offlineIntel.pythonScoutIntel?.topRows.length ?? 0) : 0) +
       (includeRadarIntel ? (offlineIntel.searchIntel?.topVideos.length ?? 0) : 0) +
       (includeChannelIntel ? (offlineIntel.channelIntel?.topOutliers.length ?? 0) : 0)
     : 0;
+  let autoTranscriptCount = 0;
+  let autoChapterOrCommentCount = 0;
+  for (const vid of autoMatchedVideoIds) {
+    const vt = videoTranscripts?.[vid];
+    if (vt?.excerpt?.trim()) autoTranscriptCount += 1;
+    if ((vt?.chapters?.length ?? 0) > 0 || (vt?.topComments?.length ?? 0) > 0) {
+      autoChapterOrCommentCount += 1;
+    }
+  }
+  if (offlineIntel && includeRadarIntel) {
+    for (const r of offlineIntel.pythonScoutIntel?.topRows ?? []) {
+      if (r.topComment?.trim()) autoChapterOrCommentCount += 1;
+    }
+  }
 
   if (stories.length > 0) {
     score += 20;
   } else if (autoMatchedSpaceCount > 0) {
-    score += Math.min(14, 6 + autoMatchedSpaceCount * 2);
+    score += Math.min(18, 10 + autoMatchedSpaceCount * 2);
     gaps.push({
       id: 'no-stories',
       severity: 'info',
@@ -454,7 +487,7 @@ function buildDataAudit(params: {
       id: 'no-stories',
       severity: 'critical',
       resolved: false,
-      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (۰ خبر).',
+      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (روی «تحقیق خودکار» بزن).',
       promptNoteEn:
         'NO research articles/news stories are attached (0 stories). Primary-source verification is mandatory before recording.',
     });
@@ -463,12 +496,12 @@ function buildDataAudit(params: {
   if (officialStoryCount > 0) {
     score += 20;
   } else if (autoMatchedOfficialCount > 0) {
-    score += 12;
+    score += 16;
     gaps.push({
       id: 'no-official-source',
       severity: 'info',
       resolved: true,
-      labelFa: `${autoMatchedOfficialCount} منبع رسمی خودکار (مثل NASA/ESA/arXiv) از موتور اخبار اضافه شد؛ برای دقت بالاتر یک منبع مستقیم هم لینک کنید.`,
+      labelFa: `${autoMatchedOfficialCount} منبع رسمی خودکار (مثل NASA/ESA/arXiv) از موتور اخبار اضافه شد.`,
       promptNoteEn: `0 directly linked official stories, BUT ${autoMatchedOfficialCount} official auto-matched source(s) are included in Section 6. Verify key claims against primary papers.`,
     });
   } else {
@@ -502,6 +535,8 @@ function buildDataAudit(params: {
       promptNoteEn:
         'Attached stories only contain headlines and short RSS summaries (no full article body cached yet).',
     });
+  } else if (autoMatchedFullTextCount > 0) {
+    score += Math.min(13, 8 + autoMatchedFullTextCount * 2);
   }
 
   if (videos.length > 0) {
@@ -579,13 +614,22 @@ function buildDataAudit(params: {
       });
     }
   } else if (autoMatchedBenchmarkVideoCount > 0) {
-    score += 8;
+    score += 12;
+    if (autoTranscriptCount > 0) {
+      score += Math.min(10, 6 + autoTranscriptCount * 2);
+    }
+    if (autoChapterOrCommentCount > 0) {
+      score += Math.min(8, 4 + autoChapterOrCommentCount * 2);
+    }
     gaps.push({
       id: 'no-videos',
       severity: 'info',
       resolved: true,
-      labelFa: `ویدئوی مستقیمی لینک نشده، اما ${autoMatchedBenchmarkVideoCount} ویدئوی بنچمارک از موتورهای رادار/پایتون/سرچ/کانال اضافه شد.`,
-      promptNoteEn: `0 directly linked reference videos, BUT ${autoMatchedBenchmarkVideoCount} auto-matched benchmark video(s) from Radar/Python/Channel/Search are included in Section 6.`,
+      labelFa:
+        autoTranscriptCount > 0
+          ? `ویدئوی مستقیمی لینک نشده، اما ${autoMatchedBenchmarkVideoCount} ویدئوی بنچمارک (${autoTranscriptCount} با زیرنویس گفتاری) خودکار اضافه شد.`
+          : `ویدئوی مستقیمی لینک نشده، اما ${autoMatchedBenchmarkVideoCount} ویدئوی بنچمارک از موتورهای رادار/پایتون/سرچ/کانال اضافه شد.`,
+      promptNoteEn: `0 directly linked reference videos, BUT ${autoMatchedBenchmarkVideoCount} auto-matched benchmark video(s)${autoTranscriptCount > 0 ? ` (${autoTranscriptCount} with spoken transcripts)` : ''} from Radar/Python/Channel/Search are included in Section 6.`,
     });
   } else {
     gaps.push({
@@ -599,7 +643,7 @@ function buildDataAudit(params: {
 
   if (quoteCount > 0) {
     score += 10;
-  } else {
+  } else if (autoMatchedFullTextCount === 0) {
     gaps.push({
       id: 'no-quotes',
       severity: 'warning',
@@ -607,6 +651,13 @@ function buildDataAudit(params: {
       labelFa: 'هیچ نقل‌قول مستقیم تأییدشده یا استناد مشخصی ذخیره نشده است.',
       promptNoteEn: 'No saved direct quotes or verified paper excerpts are attached.',
     });
+  } else {
+    score += 6;
+  }
+
+  const activeEnginesCount = offlineIntel?.brainSynthesis?.activeEngines.length ?? 0;
+  if (stories.length === 0 && videos.length === 0 && activeEnginesCount >= 2) {
+    score += 10;
   }
 
   if (needsCheckCount > 0) {
@@ -634,8 +685,8 @@ function buildDataAudit(params: {
     readinessLevel === 'strong'
       ? 'آمادگی خوب (همچنان قبل از ضبط فکت‌چک کن)'
       : readinessLevel === 'moderate'
-        ? 'آمادگی متوسط — نیازمند بررسی منابع اولیه'
-        : 'داده ناقص — قبل از ضبط حتماً پژوهش و فکت‌چک کامل شود';
+        ? 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
+        : 'داده ناقص — روی «تحقیق خودکار» بزن تا منبع و ویدئو پیدا شود';
 
   const verifiedUrls = new Set<string>();
   const uniqueStorySources = new Set<string>();
@@ -1553,9 +1604,14 @@ function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
     '  - **Adjective Cap & Banned Stock Analogies:** Cut ~80% of filler intensifiers. Avoid tired AI analogies (*"Earth the size of a marble/soccer ball"*, *"grain of sand on a beach"*, *"cosmic neighborhood"*). Prefer concrete, less-expected real-world comparisons tied directly to the actual number.',
     '  - **Soft Editorial Honesty (Human Trust Signal):** Sound like a smart creator who admits uncertainty plainly (*"this part is still mostly on paper"*, *"that headline looks huge until you check the error bar"*) instead of sounding artificially neutral and polished.',
     "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). No sentence should leave a narrator breathless when read aloud.",
-    '  - **Mandatory 2-Pass Internal Rewrite + 50-Point Human Rubric:**',
+    '  - **AI VOICEOVER (TTS) NARRATION READINESS — ZERO UNSPEAKABLE SYMBOLS (CRITICAL):**',
+    '    - This English script will be fed into an **AI voiceover (TTS) narrator** by a non-native creator who relies on your prose sounding effortlessly human when spoken aloud.',
+    '    - Write **100% speakable plain text** inside voiceover lines: replace symbols and shorthand with how humans speak (*"~" → "roughly"*, *"10^9" → "a billion"*, *"km/s" → "kilometers per second"*, *"%" → "percent"*, *"vs." → "versus"*).',
+    '    - **NEVER** put `**bold**`, headings, bullet points, raw URLs, stacked uppercase acronyms without phonetic context, or parenthetical asides `(...)` inside spoken narration lines.',
+    '    - Keep every spoken sentence compact (`8–18 words`, never exceeding ~24 words), end every beat with crisp punctuation so TTS intonation drops naturally, and place short `[PAUSE]` markers only before genuine curiosity reveals.',
+    '  - **Mandatory 2-Pass Internal Rewrite + 50-Point Human & TTS Rubric:**',
     '    - *Pass A (Internal Draft):* Build maximum scientific depth, curiosity tension, and viral pacing.',
-    '    - *Pass B (Ruthless Human Script-Doctor Rewrite):* Score internally from 1–10 on **Directness, Rhythm, Trust, Authenticity, and Density**. If total is **below 38/50**, rewrite the weakest paragraphs until every sentence reads cleanly aloud with zero LLM residue. Output ONLY the polished Pass B version (do not print the rubric table).',
+    '    - *Pass B (Ruthless Human Script-Doctor & TTS Rewrite):* Score internally from 1–10 on **Directness, Rhythm, Trust, Authenticity, and TTS Speakability**. If total is **below 38/50**, rewrite the weakest paragraphs until every sentence sounds natural through an AI voiceover with zero LLM residue. Output ONLY the polished Pass B version (do not print the rubric table).',
     '  - Strictly adapt diction, sentence rhythm, and emotional temperature to the selected tone above — changing the tone must noticeably transform how the English sounds.',
     '- **Zero Reused Content / Copyright Safety:** NEVER copy, mirror beat-for-beat, or closely paraphrase any attached reference YouTube video. Craft a transformative, wholly original angle, structure, and analogies.',
   ];
@@ -1773,9 +1829,10 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - اول صادقانه بگو آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
     '   - **هشدار قرمز لینک‌ها و منابع:** فقط ادعاها، اعداد، تاریخ‌ها و لینک‌های مهم را در یک جدول کوتاه بررسی کن: `ادعا/عدد | وضعیت ([قطعی] / [تخمینی] / [نیاز به بررسی]) | منبع در Allowlist یا [SEARCH QUERY] | اصلاح پیشنهادی`. لینک ساختگی را معتبر ننویس.',
     '',
-    '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + نمره فشرده (از ۱۰):**',
+    '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + چک تخصصی TTS (از ۱۰):**',
     '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
     '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
+    '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی برای گوینده AI):** چون قرار است سناریوی انگلیسی را یک هوش مصنوعی صداگذاری بخواند، هر جمله بالای ۲۲ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`)، یا مخفف گنگ را مشخص کن و نسخهٔ کوتاه و کاملاً تلفظ‌پذیر آن را بده.',
     '',
     '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**',
     `   - ${translationDirective}`,

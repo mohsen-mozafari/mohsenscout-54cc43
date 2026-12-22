@@ -10,6 +10,7 @@ import {
 import { recordDiagnostic } from './crash-log';
 import { recordStorageRetry, recordStorageWriteError } from './perf-metrics';
 import { storagePool } from './scheduler';
+import { storySchema } from './feed';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
@@ -30,6 +31,7 @@ import {
   type LastPythonScoutSession,
   type LastRadarSession,
   type LastSearchSession,
+  type ProjectLiveResearchCacheEntry,
   type QuotaBuckets,
   type ResearchProject,
   type ThemeMode,
@@ -66,6 +68,7 @@ export {
   type LastRadarSession,
   type LastSearchSession,
   type ProductionTag,
+  type ProjectLiveResearchCacheEntry,
   quotaUsageToday,
   type QuotaUsageToday,
   type QuotaTracker,
@@ -227,6 +230,29 @@ const lastChannelAnalysisSessionSchema = z.object({
   savedAt: z.number(),
 });
 
+const liveResearchSummarySchema = z.object({
+  topicQuery: z.string(),
+  liveNewsCount: z.number().int().nonnegative(),
+  fullArticlesCount: z.number().int().nonnegative(),
+  radarVideoCount: z.number().int().nonnegative(),
+  pythonRowCount: z.number().int().nonnegative(),
+  transcriptCount: z.number().int().nonnegative(),
+  chapterVideoCount: z.number().int().nonnegative(),
+  commentVideoCount: z.number().int().nonnegative(),
+  channelAnalyzedTitle: z.string(),
+  searchCallsSpent: z.number().int().nonnegative(),
+  generalUnitsSpent: z.number().int().nonnegative(),
+  completedAt: z.number(),
+  warnings: z.array(z.string()),
+});
+
+const projectLiveResearchCacheEntrySchema = z.object({
+  stories: z.array(storySchema),
+  summary: liveResearchSummarySchema,
+  savedAt: z.number(),
+});
+
+const PROJECT_LIVE_CACHE_MAX = 15;
 const RADAR_HISTORY_MAX = 600;
 const RADAR_HISTORY_MIN_GAP_MS = 15 * 60_000;
 
@@ -308,6 +334,7 @@ const persistedSchema = z.object({
     .default({}),
   lastPythonScout: lastPythonScoutSessionSchema.optional().nullable().default(null),
   lastChannelAnalysis: lastChannelAnalysisSessionSchema.optional().nullable().default(null),
+  projectLiveCache: z.record(z.string(), projectLiveResearchCacheEntrySchema).default({}),
   savedVideos: z.array(videoSchema).default([]),
   annotations: z.record(z.string(), annotationSchema).default({}),
   projects: z.array(projectSchema).default([]),
@@ -333,6 +360,7 @@ const emptyPersisted: Persisted = {
   radarHistory: {},
   lastPythonScout: null,
   lastChannelAnalysis: null,
+  projectLiveCache: {},
   savedVideos: [],
   annotations: {},
   projects: [],
@@ -368,6 +396,7 @@ type ResearchStore = Persisted & {
   setLastRadarSearch: (session: LastRadarSession | null) => void;
   setLastPythonScout: (session: LastPythonScoutSession | null) => void;
   setLastChannelAnalysis: (session: LastChannelAnalysisSession | null) => void;
+  setProjectLiveCache: (projectId: string, entry: ProjectLiveResearchCacheEntry | null) => void;
   toggleSavedVideo: (video: Video) => void;
   ensureSavedVideo: (video: Video) => void;
   setAnnotation: (key: string, patch: ItemAnnotation) => void;
@@ -418,6 +447,12 @@ export type PreReadyMutation =
   | { section: 'search'; op: 'setLastRadarSearch'; session: LastRadarSession | null }
   | { section: 'search'; op: 'setLastPythonScout'; session: LastPythonScoutSession | null }
   | { section: 'search'; op: 'setLastChannelAnalysis'; session: LastChannelAnalysisSession | null }
+  | {
+      section: 'search';
+      op: 'setProjectLiveCache';
+      projectId: string;
+      entry: ProjectLiveResearchCacheEntry | null;
+    }
   | { section: 'saved_videos'; op: 'setSavedVideo'; video: Video; saved: boolean }
   | { section: 'annotations'; op: 'setAnnotation'; key: string; patch: Partial<ItemAnnotation> }
   | {
@@ -506,6 +541,7 @@ const searchSectionSchema = z.object({
   radarHistory: persistedSchema.shape.radarHistory,
   lastPythonScout: persistedSchema.shape.lastPythonScout,
   lastChannelAnalysis: persistedSchema.shape.lastChannelAnalysis,
+  projectLiveCache: persistedSchema.shape.projectLiveCache.optional().default({}),
 });
 
 const settingsSectionSchema = z.object({
@@ -577,6 +613,7 @@ export function hydrateResearchSections(
       next.radarHistory = parsed.data.radarHistory ?? {};
       next.lastPythonScout = parsed.data.lastPythonScout ?? null;
       next.lastChannelAnalysis = parsed.data.lastChannelAnalysis ?? null;
+      next.projectLiveCache = parsed.data.projectLiveCache ?? {};
     } else {
       markCorrupt('search', sections.search);
     }
@@ -652,6 +689,7 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
         radarHistory: state.radarHistory,
         lastPythonScout: state.lastPythonScout,
         lastChannelAnalysis: state.lastChannelAnalysis,
+        projectLiveCache: state.projectLiveCache,
       });
     case 'saved_videos':
       return JSON.stringify(state.savedVideos);
@@ -702,6 +740,7 @@ export function replayPreReadyMutations(
     projects: [...persisted.projects],
     glossary: [...persisted.glossary],
     radarHistory: { ...persisted.radarHistory },
+    projectLiveCache: { ...persisted.projectLiveCache },
     timestampNotes: { ...persisted.timestampNotes },
     quota: baseQuota,
   };
@@ -815,6 +854,25 @@ export function replayPreReadyMutations(
         state = { ...state, lastChannelAnalysis: m.session };
         break;
       }
+      case 'setProjectLiveCache': {
+        const nextCache = { ...state.projectLiveCache };
+        if (!m.entry) {
+          delete nextCache[m.projectId];
+        } else {
+          nextCache[m.projectId] = m.entry;
+          const entries = Object.entries(nextCache);
+          if (entries.length > PROJECT_LIVE_CACHE_MAX) {
+            entries.sort((a, b) => b[1].savedAt - a[1].savedAt);
+            state = {
+              ...state,
+              projectLiveCache: Object.fromEntries(entries.slice(0, PROJECT_LIVE_CACHE_MAX)),
+            };
+            break;
+          }
+        }
+        state = { ...state, projectLiveCache: nextCache };
+        break;
+      }
       case 'setSavedVideo': {
         const filtered = state.savedVideos.filter((v) => v.id !== m.video.id);
         state = {
@@ -876,7 +934,16 @@ export function replayPreReadyMutations(
         break;
       }
       case 'deleteProject': {
-        state = { ...state, projects: state.projects.filter((p) => p.id !== m.projectId) };
+        const nextCache = { ...state.projectLiveCache };
+        if (Object.prototype.hasOwnProperty.call(nextCache, m.projectId)) {
+          delete nextCache[m.projectId];
+          affected.add('search');
+        }
+        state = {
+          ...state,
+          projects: state.projects.filter((p) => p.id !== m.projectId),
+          projectLiveCache: nextCache,
+        };
         break;
       }
       case 'setProjectMembership': {
@@ -1514,6 +1581,33 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     persist(get(), 'search');
   },
 
+  setProjectLiveCache(projectId, entry) {
+    if (!projectId) return;
+    recordPreReadyMutation(get().ready, {
+      section: 'search',
+      op: 'setProjectLiveCache',
+      projectId,
+      entry,
+    });
+    const nextCache = { ...get().projectLiveCache };
+    if (!entry) {
+      delete nextCache[projectId];
+    } else {
+      nextCache[projectId] = entry;
+      const entries = Object.entries(nextCache);
+      if (entries.length > PROJECT_LIVE_CACHE_MAX) {
+        entries.sort((a, b) => b[1].savedAt - a[1].savedAt);
+        set({
+          projectLiveCache: Object.fromEntries(entries.slice(0, PROJECT_LIVE_CACHE_MAX)),
+        });
+        persist(get(), 'search');
+        return;
+      }
+    }
+    set({ projectLiveCache: nextCache });
+    persist(get(), 'search');
+  },
+
   toggleSavedVideo(video) {
     const exists = get().savedVideos.some((v) => v.id === video.id);
     const desiredSaved = !exists;
@@ -1589,6 +1683,18 @@ export const useResearch = create<ResearchStore>((set, get) => ({
 
   deleteProject(projectId) {
     recordPreReadyMutation(get().ready, { section: 'projects', op: 'deleteProject', projectId });
+    const currentCache = get().projectLiveCache;
+    if (Object.prototype.hasOwnProperty.call(currentCache, projectId)) {
+      const nextCache = { ...currentCache };
+      delete nextCache[projectId];
+      set({
+        projects: get().projects.filter((p) => p.id !== projectId),
+        projectLiveCache: nextCache,
+      });
+      persist(get(), 'projects', true);
+      persist(get(), 'search');
+      return;
+    }
     set({ projects: get().projects.filter((p) => p.id !== projectId) });
     persist(get(), 'projects', true);
   },
