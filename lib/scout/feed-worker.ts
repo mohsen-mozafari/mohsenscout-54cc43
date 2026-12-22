@@ -98,6 +98,27 @@ const NAMED_ENTITIES = {
   thinsp: ' ',
 };
 
+const RSS_NAV_NOISE_RE = /^(?:APOD\\s+Science\\s+APOD[\\s\\S]*?Archive\\s+Submissions[\\s\\S]*?astronomy\\s+picture\\s+of\\s+the\\s+day\\s*|APOD:\\s*\\d{4}[\\s\\S]*?Today['’]s\\s+APOD\\s+Archive\\s+Submissions[\\s\\S]*?astronomy\\s+picture\\s+of\\s+the\\s+day\\s*|(?:Curiosity|Perseverance)\\s+Navigation[\\s\\S]*?\\b\\d+\\s+min\\s+read\\s*|\\d+\\s+min\\s+read\\s*)/i;
+
+function cleanRssNoise(raw) {
+  let text = String(raw || '')
+    .replace(/\\r\\n?/g, '\\n')
+    .replace(/[ \\t\\f\\v]+/g, ' ')
+    .replace(/ *\\n */g, '\\n')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+  if (!text) return '';
+  text = text.replace(RSS_NAV_NOISE_RE, '').trim();
+  text = text.replace(/\\bToday['’]s APOD Archive Submissions Search APOD Calendar RSS Education About Discuss APOD\\b/gi, '');
+  text = text.replace(/\\bDiscover the cosmos! Each day a different image or photograph of our fascinating universe is featured, along with a brief explanation written by a professional astronomer\\.\\s*/gi, '');
+  text = text.replace(/\\b\\[…\\]|\\[\\.\\.\\.\\]/g, '…');
+  return text
+    .replace(/[ \\t\\f\\v]+/g, ' ')
+    .replace(/ *\\n */g, '\\n')
+    .replace(/\\n{3,}/g, '\\n\\n')
+    .trim();
+}
+
 function decodeBasicEntities(s) {
   if (!s || s.indexOf('&') === -1) return s || '';
   return s
@@ -430,8 +451,8 @@ async function parseJsonFeedInWorker(id, raw, source, maxEntries) {
     if (!url || !title) continue;
     const sumRaw = (e.summary && typeof e.summary === 'object' ? e.summary.rendered : e.summary) || e.description || e.excerpt || e.subtitle || '';
     const bodyRaw = e.content_html || e.content_text || (e.content && typeof e.content === 'object' ? e.content.rendered : e.content) || e.body || '';
-    const rawSummary = plainText(decodeBasicEntities(String(sumRaw)));
-    const rawBody = plainText(decodeBasicEntities(String(bodyRaw)));
+    const rawSummary = cleanRssNoise(plainText(decodeBasicEntities(String(sumRaw))));
+    const rawBody = cleanRssNoise(plainText(decodeBasicEntities(String(bodyRaw))));
     const summary = rawSummary.length > 2000 ? rawSummary.slice(0, 2000) + '…' : rawSummary;
     const body = rawBody.length > 25000 ? rawBody.slice(0, 25000) + '…' : rawBody;
     const categories = extractJsonCategories(e);
@@ -602,8 +623,8 @@ async function parseXmlFeedInWorker(id, raw, source, maxEntries) {
     if (!url || !title) continue;
     const sumHtml = decodeBasicEntities(firstTagText(block, ['description', 'summary', 'atom:summary', 'subtitle', 'dc:description', 'itunes:summary', 'media:description']));
     const bodyHtml = decodeBasicEntities(firstTagText(block, ['content:encoded', 'content', 'atom:content']));
-    const rawSummary = plainText(sumHtml);
-    const rawBody = plainText(bodyHtml);
+    const rawSummary = cleanRssNoise(plainText(sumHtml));
+    const rawBody = cleanRssNoise(plainText(bodyHtml));
     const summary = rawSummary.length > 2000 ? rawSummary.slice(0, 2000) + '…' : rawSummary;
     const body = rawBody.length > 25000 ? rawBody.slice(0, 25000) + '…' : rawBody;
     const categories = extractXmlCategories(block);

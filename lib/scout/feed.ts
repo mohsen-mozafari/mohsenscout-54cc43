@@ -36,6 +36,38 @@ function makeAbortError(): Error {
   return err;
 }
 
+const RSS_NAV_NOISE_RE =
+  /^(?:APOD\s+Science\s+APOD[\s\S]*?Archive\s+Submissions[\s\S]*?astronomy\s+picture\s+of\s+the\s+day\s*|APOD:\s*\d{4}[\s\S]*?Today['’]s\s+APOD\s+Archive\s+Submissions[\s\S]*?astronomy\s+picture\s+of\s+the\s+day\s*|(?:Curiosity|Perseverance)\s+Navigation[\s\S]*?\b\d+\s+min\s+read\s*|\d+\s+min\s+read\s*)/i;
+
+/**
+ * Strips common RSS website navigation chrome (e.g. APOD link headers, "X min read" preambles)
+ * without touching scientific prose or article paragraph breaks.
+ */
+export function cleanRssNoise(raw: string): string {
+  let text = raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  if (!text) return '';
+  text = text.replace(RSS_NAV_NOISE_RE, '').trim();
+  text = text.replace(
+    /\bToday['’]s APOD Archive Submissions Search APOD Calendar RSS Education About Discuss APOD\b/gi,
+    '',
+  );
+  text = text.replace(
+    /\bDiscover the cosmos! Each day a different image or photograph of our fascinating universe is featured, along with a brief explanation written by a professional astronomer\.\s*/gi,
+    '',
+  );
+  text = text.replace(/\b\[…\]|\[\.\.\.\]/g, '…');
+  return text
+    .replace(/[ \t\f\v]+/g, ' ')
+    .replace(/ *\n */g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 function extractText(x: unknown, depth = 0): string {
   if (typeof x === 'string') return x;
   if (typeof x === 'number' || typeof x === 'boolean') return String(x);
@@ -419,8 +451,8 @@ function parseJsonFeed(raw: string, source: Source): Story[] {
     const bodyHtml = decoded(
       entry.content_html ?? entry.content_text ?? entry.content ?? entry.body,
     );
-    const rawBody = plain(bodyHtml);
-    const rawSummary = plain(summaryHtml);
+    const rawBody = cleanRssNoise(plain(bodyHtml));
+    const rawSummary = cleanRssNoise(plain(summaryHtml));
     const body = rawBody.length > 25_000 ? `${rawBody.slice(0, 25_000)}…` : rawBody;
     const summary = rawSummary.length > 2_000 ? `${rawSummary.slice(0, 2_000)}…` : rawSummary;
     const categories = [...array(entry.tags), ...array(entry.categories), ...array(entry.category)]
@@ -814,8 +846,8 @@ function parseLooseXmlFeed(xml: string, source: Source): Story[] {
     const bodyHtml = decoded(
       extractLooseTag(block, ['content:encoded', 'content', 'atom:content']),
     );
-    const rawBody = plain(bodyHtml);
-    const rawSummary = plain(summaryHtml);
+    const rawBody = cleanRssNoise(plain(bodyHtml));
+    const rawSummary = cleanRssNoise(plain(summaryHtml));
     const body = rawBody.length > 25_000 ? `${rawBody.slice(0, 25_000)}…` : rawBody;
     const summary = rawSummary.length > 2_000 ? `${rawSummary.slice(0, 2_000)}…` : rawSummary;
     const safeTitle = title.length > 500 ? `${title.slice(0, 500)}…` : title;
@@ -926,8 +958,8 @@ function mapFeedEntry(entry: unknown, source: Source): Story | null {
   const bodyHtml = decoded(
     pick(item, 'content:encoded', 'content', 'atom:content', 'body', 'fulltext'),
   );
-  const rawBody = plain(bodyHtml);
-  const rawSummary = plain(summaryHtml);
+  const rawBody = cleanRssNoise(plain(bodyHtml));
+  const rawSummary = cleanRssNoise(plain(summaryHtml));
   const body = rawBody.length > 25_000 ? `${rawBody.slice(0, 25_000)}…` : rawBody;
   const summary = rawSummary.length > 2_000 ? `${rawSummary.slice(0, 2_000)}…` : rawSummary;
   const safeTitle = title.length > 500 ? `${title.slice(0, 500)}…` : title;

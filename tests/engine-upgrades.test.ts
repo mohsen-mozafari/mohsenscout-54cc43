@@ -2027,4 +2027,25 @@ void test('Final Engineering Audit — arXiv AND query builder, quota/key/channe
   const voiceCardSrc = readFileSync(resolvePath(process.cwd(), 'lib/scout/voice-card.ts'), 'utf8');
   assert.ok(voiceCardSrc.includes('Promise<boolean>'));
   assert.ok(voiceCardSrc.includes('return false;'));
+
+  assert.equal(
+    cleanRssNoise(
+      "APOD: 2026 December 22 – NGC 1234 Today's APOD Archive Submissions Search APOD Calendar RSS Education About Discuss APOD Astronomy Picture of the Day Deep exposure reveals ionized oxygen filaments.",
+    ),
+    'Deep exposure reveals ionized oxygen filaments.',
+  );
+  const feedSrc = readFileSync(resolvePath(process.cwd(), 'lib/scout/feed.ts'), 'utf8');
+  assert.ok(feedSrc.includes('const rawSummary = cleanRssNoise(plain(summaryHtml));'));
+  assert.ok(feedSrc.includes('const rawBody = cleanRssNoise(plain(bodyHtml));'));
+
+  const promptSrc = readFileSync(resolvePath(process.cwd(), 'lib/scout/project-prompt.ts'), 'utf8');
+  assert.ok(promptSrc.includes('No False Agency & No Inflated `-ing` Tails'));
+  assert.ok(promptSrc.includes('Hard Em-Dash Cap & No Mic-Drop Slop'));
+
+  const imgSrc = readFileSync(
+    resolvePath(process.cwd(), 'components/scout/NewsStoryImage.tsx'),
+    'utf8',
+  );
+  assert.ok(imgSrc.includes('<View style={styles.placeholder}>'));
+  assert.ok(imgSrc.includes('minHeight: 44'));
 });

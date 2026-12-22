@@ -1,6 +1,7 @@
 import { buildChannelAnalysis } from './channel-analysis';
 import { computeNewsContentGaps, type ContentGapItem } from './content-gap';
-import { canonicalStoryUrl, type Story } from './feed';
+import { canonicalStoryUrl, cleanRssNoise, type Story } from './feed';
+export { cleanRssNoise };
 import { analyzeOpportunityVideos, type RadarVideoSnapshot } from './opportunity';
 import type {
   GlossaryEntry,
@@ -312,9 +313,6 @@ const BROAD_SPACE_STOP_WORDS = new Set([
   'facts',
 ]);
 
-const RSS_NAV_NOISE_RE =
-  /^(?:APOD\s+Science\s+APOD.*?Archive\s+Submissions.*?astronomy\s+picture\s+of\s+the\s+day\s*|(?:Curiosity|Perseverance)\s+Navigation.*?\b\d+\s+min\s+read\s*|\d+\s+min\s+read\s*)/i;
-
 const FACT_SENTENCE_RE =
   /\b(?:\d+(?:[.,]\d+)?%?(?:\s*(?:km|miles|au|ly|light[- ]years?|parsecs?|pc|kpc|mpc|solar masses?|m☉|ev|gev|tev|hz|ghz|kelvin|k|celsius|°c|million|billion|trillion|dollars|years?|months?|days?|hours?|minutes?|seconds?|sols?|m\/s|km\/s))?)\b|\b(?:nasa|esa|jaxa|stsci|jwst|webb|hubble|chandra|eht|ligo|virgo|kagra|cern|arxiv|nature|apj|agu|roman|euclid|gaia|alma|vlt|keck|perseverance|curiosity|artemis|spacex|europa clipper|osiris|confirmed|observed|measured|detected|estimated|preliminary|candidate|model|uncertainty|error bar|margin|bound|projected|spectrum|orbit|binary|merger|event horizon|schwarzschild|gravitational)\b|["“”]/i;
 
@@ -323,26 +321,6 @@ const SKEPTIC_COMMENT_RE =
 
 const QUESTION_START_RE =
   /^(?:how|why|what|does|do|did|is|are|was|were|can|could|would|should|will|if|when|where|which|who)\b/i;
-
-/**
- * Strips common RSS website navigation chrome (e.g. APOD link headers, "X min read" preambles)
- * without touching scientific prose.
- */
-export function cleanRssNoise(raw: string): string {
-  let text = raw.replace(/\s+/g, ' ').trim();
-  if (!text) return '';
-  text = text.replace(RSS_NAV_NOISE_RE, '').trim();
-  text = text.replace(
-    /\bToday['’]s APOD Archive Submissions Search APOD Calendar RSS Education About Discuss APOD\b/gi,
-    '',
-  );
-  text = text.replace(
-    /\bDiscover the cosmos! Each day a different image or photograph of our fascinating universe is featured, along with a brief explanation written by a professional astronomer\.\s*/gi,
-    '',
-  );
-  text = text.replace(/\b\[…\]|\[\.\.\.\]/g, '…');
-  return text.replace(/\s+/g, ' ').trim();
-}
 
 /**
  * Distills long article excerpts down to high-signal factual sentences (numbers, units, dates,

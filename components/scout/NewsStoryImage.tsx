@@ -426,9 +426,11 @@ function Photo({
       );
     }
     return (
-      <View style={[styles.placeholder, { aspectRatio: featured ? 16 / 10 : 16 / 9 }]}>
-        <ImageOff size={22} color={palette.quiet} strokeWidth={1.8} />
-        <Text style={[ui.small, deskUi.small]}>Image unavailable</Text>
+      <View style={styles.placeholder}>
+        <View style={styles.placeholderMeta}>
+          <ImageOff size={15} color={palette.quiet} strokeWidth={1.8} />
+          <Text style={[ui.small, deskUi.small]}>Image unavailable</Text>
+        </View>
         <Action title="Retry image" onPress={handleManualRetry} />
       </View>
     );
@@ -565,9 +567,21 @@ const getStyles = createThemedStyles((p) => ({
   darkPulse: { width: '100%', height: '100%', backgroundColor: p.raised },
   placeholder: {
     width: '100%',
-    backgroundColor: '#000000',
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    backgroundColor: p.surfaceSoft,
+    borderBottomWidth: 1,
+    borderBottomColor: p.line,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  placeholderMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+    flexShrink: 1,
   },
 }));
