@@ -181,3 +181,19 @@ export function isGoogleNewsWrapperUrl(url: string): boolean {
 export function isArxivUrl(url: string): boolean {
   return /^https?:\/\/(?:export\.)?arxiv\.org\//i.test(url.trim());
 }
+
+/**
+ * Formats a multi-word research query for arXiv's Atom API using explicit AND clauses
+ * so unrelated preprints that match only one word are filtered out.
+ */
+export function buildArxivSearchQuery(topicQuery: string): string {
+  const tokens = topicQuery
+    .replace(/[^\w\s-]/g, ' ')
+    .split(/\s+/)
+    .map((t) => t.trim())
+    .filter((t) => t.length >= 2);
+  const unique = [...new Set(tokens.map((t) => t.toLowerCase()))].slice(0, 4);
+  if (unique.length === 0) return '';
+  if (unique.length === 1) return `all:${encodeURIComponent(unique[0] ?? '')}`;
+  return unique.map((t) => `all:${encodeURIComponent(t)}`).join('+AND+');
+}

@@ -43,11 +43,13 @@ export async function loadCreatorVoiceCard(): Promise<CreatorVoiceCard> {
   }
 }
 
-export async function saveCreatorVoiceCard(card: CreatorVoiceCard): Promise<void> {
+export async function saveCreatorVoiceCard(card: CreatorVoiceCard): Promise<boolean> {
   try {
     const normalized = normalizeVoiceCard({ ...card, updatedAt: Date.now() });
     await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(normalized));
+    return true;
   } catch {
     // Non-fatal preference persistence; in-memory state still powers the generated prompt.
+    return false;
   }
 }

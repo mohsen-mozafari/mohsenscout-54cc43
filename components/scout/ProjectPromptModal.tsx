@@ -23,6 +23,7 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  I18nManager,
   Modal,
   Platform,
   ScrollView,
@@ -127,6 +128,7 @@ export function ProjectPromptModal({
   const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
   const [voiceExpanded, setVoiceExpanded] = useState(false);
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
+  const [advancedExpanded, setAdvancedExpanded] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
@@ -910,374 +912,420 @@ export function ProjectPromptModal({
               </View>
             </View>
 
-            <View style={styles.group}>
-              <Text style={[styles.groupLabel, styles.faRtl]}>لحن انگلیسی یوتیوب (۸ سبک)</Text>
-              <View style={styles.chipRow}>
-                {PROMPT_TONES.map((entry) => {
-                  const selected = tone === entry.id;
-                  return (
-                    <PressableFeedback
-                      key={entry.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => {
-                        setTone(entry.id);
-                        resetFeedback();
-                      }}
-                      style={[styles.toneChip, selected && styles.toneChipActive]}
-                    >
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.toneText, styles.faRtl, selected && styles.toneTextActive]}
-                      >
-                        {entry.label}
-                      </Text>
-                    </PressableFeedback>
-                  );
-                })}
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityState={{ expanded: advancedExpanded }}
+              onPress={() => setAdvancedExpanded((prev) => !prev)}
+              style={styles.advancedToggle}
+            >
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text style={[styles.advancedTitle, styles.faRtl]}>
+                  تنظیمات دقیق‌تر (لحن، مخاطب، منابع، کارت صدا)
+                </Text>
+                <Text numberOfLines={1} style={[styles.advancedSummary, styles.faRtl]}>
+                  {displayFaText(
+                    `${activeToneMeta.label} · ${AUDIENCE_DEPTH_OPTIONS.find((o) => o.id === audienceDepth)?.label ?? ''}` +
+                      (mode === 'long' || mode === 'short' ? ` · ${activeTargetLength}` : '') +
+                      (hasVoiceCardContent(voiceCard) ? ' · صدای کانال فعال' : ''),
+                  )}
+                </Text>
               </View>
-              <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
-            </View>
+              {advancedExpanded ? (
+                <ChevronUp size={16} color={palette.accent} strokeWidth={2} />
+              ) : (
+                <ChevronDown size={16} color={palette.accent} strokeWidth={2} />
+              )}
+            </PressableFeedback>
 
-            <View style={styles.group}>
-              <Text style={[styles.groupLabel, styles.faRtl]}>سطح مخاطب و عمق علمی</Text>
-              <View style={styles.chipRow}>
-                {AUDIENCE_DEPTH_OPTIONS.map((opt) => {
-                  const selected = audienceDepth === opt.id;
-                  return (
-                    <PressableFeedback
-                      key={opt.id}
-                      accessibilityRole="button"
-                      accessibilityState={{ selected }}
-                      onPress={() => {
-                        setAudienceDepth(opt.id);
-                        resetFeedback();
-                      }}
-                      style={[styles.lenChip, selected && styles.lenChipActive]}
+            {advancedExpanded && (
+              <View style={styles.advancedBody}>
+                <View style={styles.group}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>لحن انگلیسی یوتیوب (۸ سبک)</Text>
+                  <View style={styles.chipRow}>
+                    {PROMPT_TONES.map((entry) => {
+                      const selected = tone === entry.id;
+                      return (
+                        <PressableFeedback
+                          key={entry.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            setTone(entry.id);
+                            resetFeedback();
+                          }}
+                          style={[styles.toneChip, selected && styles.toneChipActive]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.toneText,
+                              styles.faRtl,
+                              selected && styles.toneTextActive,
+                            ]}
+                          >
+                            {entry.label}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
+                  </View>
+                  <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
+                </View>
+
+                <View style={styles.group}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>سطح مخاطب و عمق علمی</Text>
+                  <View style={styles.chipRow}>
+                    {AUDIENCE_DEPTH_OPTIONS.map((opt) => {
+                      const selected = audienceDepth === opt.id;
+                      return (
+                        <PressableFeedback
+                          key={opt.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            setAudienceDepth(opt.id);
+                            resetFeedback();
+                          }}
+                          style={[styles.lenChip, selected && styles.lenChipActive]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[styles.lenText, styles.faRtl, selected && styles.lenTextActive]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
+                  </View>
+                </View>
+
+                {(mode === 'long' || mode === 'short') && (
+                  <View style={styles.group}>
+                    <Text style={[styles.groupLabel, styles.faRtl]}>مدت هدف ویدئو</Text>
+                    <View style={styles.chipRow}>
+                      {mode === 'short'
+                        ? SHORT_LENGTH_OPTIONS.map((opt) => {
+                            const selected = shortLength === opt.id;
+                            return (
+                              <PressableFeedback
+                                key={opt.id}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                onPress={() => {
+                                  setShortLength(opt.id);
+                                  resetFeedback();
+                                }}
+                                style={[styles.lenChip, selected && styles.lenChipActive]}
+                              >
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.lenText,
+                                    styles.faRtl,
+                                    selected && styles.lenTextActive,
+                                  ]}
+                                >
+                                  {opt.label}
+                                </Text>
+                              </PressableFeedback>
+                            );
+                          })
+                        : LONG_LENGTH_OPTIONS.map((opt) => {
+                            const selected = longLength === opt.id;
+                            return (
+                              <PressableFeedback
+                                key={opt.id}
+                                accessibilityRole="button"
+                                accessibilityState={{ selected }}
+                                onPress={() => {
+                                  setLongLength(opt.id);
+                                  resetFeedback();
+                                }}
+                                style={[styles.lenChip, selected && styles.lenChipActive]}
+                              >
+                                <Text
+                                  numberOfLines={1}
+                                  style={[
+                                    styles.lenText,
+                                    styles.faRtl,
+                                    selected && styles.lenTextActive,
+                                  ]}
+                                >
+                                  {opt.label}
+                                </Text>
+                              </PressableFeedback>
+                            );
+                          })}
+                    </View>
+                  </View>
+                )}
+
+                <View style={styles.group}>
+                  <View style={styles.groupHead}>
+                    <Text style={[styles.groupLabel, styles.faRtl]}>
+                      داده‌های آفلاین برنامه (۰ مصرف سهمیه API)
+                    </Text>
+                  </View>
+                  {hasAnyLocalSource ? (
+                    <View style={styles.optionsRow}>
+                      {newsIntelCount > 0 && (
+                        <PressableFeedback
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: includeOfflineNewsIntel }}
+                          onPress={() => {
+                            setIncludeOfflineNewsIntel((prev) => !prev);
+                            resetFeedback();
+                          }}
+                          style={[
+                            styles.toggleChip,
+                            includeOfflineNewsIntel && styles.toggleChipActive,
+                          ]}
+                        >
+                          <Newspaper
+                            size={13}
+                            color={includeOfflineNewsIntel ? palette.live : palette.quiet}
+                            strokeWidth={2}
+                          />
+                          <Text
+                            style={[
+                              styles.toggleText,
+                              styles.faRtl,
+                              includeOfflineNewsIntel && styles.toggleTextActive,
+                            ]}
+                          >
+                            اخبار + شکاف محتوا ({newsIntelCount})
+                          </Text>
+                        </PressableFeedback>
+                      )}
+                      {radarIntelCount > 0 && (
+                        <PressableFeedback
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: includeRadarIntel }}
+                          onPress={() => {
+                            setIncludeRadarIntel((prev) => !prev);
+                            resetFeedback();
+                          }}
+                          style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
+                        >
+                          <Activity
+                            size={13}
+                            color={includeRadarIntel ? palette.live : palette.quiet}
+                            strokeWidth={2}
+                          />
+                          <Text
+                            style={[
+                              styles.toggleText,
+                              styles.faRtl,
+                              includeRadarIntel && styles.toggleTextActive,
+                            ]}
+                          >
+                            رادار + پایتون + سرچ ({radarIntelCount})
+                          </Text>
+                        </PressableFeedback>
+                      )}
+                      {channelIntelCount > 0 && (
+                        <PressableFeedback
+                          accessibilityRole="switch"
+                          accessibilityState={{ checked: includeChannelIntel }}
+                          onPress={() => {
+                            setIncludeChannelIntel((prev) => !prev);
+                            resetFeedback();
+                          }}
+                          style={[
+                            styles.toggleChip,
+                            includeChannelIntel && styles.toggleChipActive,
+                          ]}
+                        >
+                          <BarChart3
+                            size={13}
+                            color={includeChannelIntel ? palette.live : palette.quiet}
+                            strokeWidth={2}
+                          />
+                          <Text
+                            style={[
+                              styles.toggleText,
+                              styles.faRtl,
+                              includeChannelIntel && styles.toggleTextActive,
+                            ]}
+                          >
+                            تحلیل کانال ({channelIntelCount})
+                          </Text>
+                        </PressableFeedback>
+                      )}
+                    </View>
+                  ) : (
+                    <Text style={[styles.toneHint, styles.faRtl]}>
+                      هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ یک بار تب‌های خبر، سرچ
+                      یا رادار را باز کنی خودکار به مغز پرامپت اضافه می‌شوند.
+                    </Text>
+                  )}
+                  {brainSynthesis && brainSynthesis.activeEngines.length > 0 && (
+                    <Text style={[styles.toneHint, styles.faRtl]}>
+                      {displayFaText(
+                        `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور فعال): ${brainVerdictFa}` +
+                          (brainSynthesis.provenHookWords.length > 0
+                            ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
+                            : ''),
+                      )}
+                    </Text>
+                  )}
+                </View>
+
+                <View style={styles.optionsRow}>
+                  <PressableFeedback
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: requireWebVerification }}
+                    onPress={() => {
+                      setRequireWebVerification((prev) => !prev);
+                      resetFeedback();
+                    }}
+                    style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
+                  >
+                    <Globe
+                      size={13}
+                      color={requireWebVerification ? palette.live : palette.quiet}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      style={[
+                        styles.toggleText,
+                        styles.faRtl,
+                        requireWebVerification && styles.toggleTextActive,
+                      ]}
                     >
-                      <Text
-                        numberOfLines={1}
-                        style={[styles.lenText, styles.faRtl, selected && styles.lenTextActive]}
-                      >
-                        {opt.label}
-                      </Text>
-                    </PressableFeedback>
-                  );
-                })}
-              </View>
-            </View>
+                      جست‌وجوی وب + تحقیق مستقل و فکت‌چک
+                    </Text>
+                  </PressableFeedback>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: persianStyle === 'natural' }}
+                    onPress={() => {
+                      setPersianStyle((prev) => (prev === 'natural' ? 'faithful' : 'natural'));
+                      resetFeedback();
+                    }}
+                    style={styles.langBadge}
+                  >
+                    <Languages size={13} color={palette.accent} strokeWidth={2} />
+                    <Text style={[styles.langBadgeText, styles.faRtl]}>
+                      {persianStyle === 'natural'
+                        ? 'پیام ۲: فارسی گوش‌پسند'
+                        : 'پیام ۲: ترجمه وفادار'}
+                    </Text>
+                  </PressableFeedback>
+                </View>
 
-            {(mode === 'long' || mode === 'short') && (
-              <View style={styles.group}>
-                <Text style={[styles.groupLabel, styles.faRtl]}>مدت هدف ویدئو</Text>
-                <View style={styles.chipRow}>
-                  {mode === 'short'
-                    ? SHORT_LENGTH_OPTIONS.map((opt) => {
-                        const selected = shortLength === opt.id;
-                        return (
-                          <PressableFeedback
-                            key={opt.id}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected }}
-                            onPress={() => {
-                              setShortLength(opt.id);
-                              resetFeedback();
-                            }}
-                            style={[styles.lenChip, selected && styles.lenChipActive]}
+                <View style={styles.group}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>
+                    زاویه یا درخواست دلخواه (اختیاری)
+                  </Text>
+                  <TextInput
+                    value={customFocus}
+                    onChangeText={(val) => {
+                      setCustomFocus(val);
+                      resetFeedback();
+                    }}
+                    placeholder="مثلاً: مقایسه دقیق TON 618 با Phoenix A یا تاکید روی مسائل حل‌نشده..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.focusInput, styles.faRtl]}
+                    maxLength={240}
+                  />
+                </View>
+
+                <View style={styles.voiceBox}>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: voiceExpanded }}
+                    onPress={() => setVoiceExpanded((prev) => !prev)}
+                    style={styles.voiceHeader}
+                  >
+                    <Text style={[styles.voiceTitle, styles.faRtl]}>
+                      کارت صدای کانال (اختیاری — برای لحن انسانی‌تر)
+                      {hasVoiceCardContent(voiceCard) ? ' · فعال' : ''}
+                    </Text>
+                    {voiceExpanded ? (
+                      <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
+                    ) : (
+                      <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
+                    )}
+                  </PressableFeedback>
+                  {voiceExpanded && (
+                    <View style={styles.voiceFields}>
+                      <TextInput
+                        value={voiceCard.sampleHook}
+                        onChangeText={(val) => {
+                          setVoiceCard((prev) => ({ ...prev, sampleHook: val }));
+                          resetFeedback();
+                        }}
+                        placeholder="۱ یا ۲ خط قلاب انگلیسی که سبک خودت را نشان می‌دهد..."
+                        placeholderTextColor={palette.quiet}
+                        style={[styles.focusInput, styles.enLtr]}
+                        multiline
+                        maxLength={600}
+                      />
+                      <TextInput
+                        value={voiceCard.sampleVoice}
+                        onChangeText={(val) => {
+                          setVoiceCard((prev) => ({ ...prev, sampleVoice: val }));
+                          resetFeedback();
+                        }}
+                        placeholder="یک پاراگراف کوتاه نمونه لحن دلخواه (برای الگوبرداری سبک)..."
+                        placeholderTextColor={palette.quiet}
+                        style={[styles.focusInput, styles.enLtr]}
+                        multiline
+                        maxLength={1200}
+                      />
+                      <TextInput
+                        value={voiceCard.avoidPhrases}
+                        onChangeText={(val) => {
+                          setVoiceCard((prev) => ({ ...prev, avoidPhrases: val }));
+                          resetFeedback();
+                        }}
+                        placeholder="کلمات یا تشبیه‌هایی که دوست نداری (با ویرگول جدا کن)..."
+                        placeholderTextColor={palette.quiet}
+                        style={[styles.focusInput, styles.faRtl]}
+                        maxLength={400}
+                      />
+                      <View style={styles.voiceSaveRow}>
+                        <Text style={[styles.toneHint, styles.faRtl, { flex: 1 }]}>
+                          فقط روی دستگاه ذخیره می‌شود (بدون AI API).
+                        </Text>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setCopyError('');
+                            void saveCreatorVoiceCard(voiceCard).then((ok) => {
+                              if (!mountedRef.current) return;
+                              if (!ok) {
+                                setCopyError('ذخیره کارت صدا روی دستگاه ناموفق بود.');
+                                return;
+                              }
+                              setVoiceSavedFlash(true);
+                              if (voiceSavedTimerRef.current)
+                                clearTimeout(voiceSavedTimerRef.current);
+                              voiceSavedTimerRef.current = setTimeout(() => {
+                                if (mountedRef.current) setVoiceSavedFlash(false);
+                              }, 1800);
+                            });
+                          }}
+                          style={[styles.lenChip, voiceSavedFlash && styles.lenChipActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.lenText,
+                              styles.faRtl,
+                              voiceSavedFlash && styles.lenTextActive,
+                            ]}
                           >
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.lenText,
-                                styles.faRtl,
-                                selected && styles.lenTextActive,
-                              ]}
-                            >
-                              {opt.label}
-                            </Text>
-                          </PressableFeedback>
-                        );
-                      })
-                    : LONG_LENGTH_OPTIONS.map((opt) => {
-                        const selected = longLength === opt.id;
-                        return (
-                          <PressableFeedback
-                            key={opt.id}
-                            accessibilityRole="button"
-                            accessibilityState={{ selected }}
-                            onPress={() => {
-                              setLongLength(opt.id);
-                              resetFeedback();
-                            }}
-                            style={[styles.lenChip, selected && styles.lenChipActive]}
-                          >
-                            <Text
-                              numberOfLines={1}
-                              style={[
-                                styles.lenText,
-                                styles.faRtl,
-                                selected && styles.lenTextActive,
-                              ]}
-                            >
-                              {opt.label}
-                            </Text>
-                          </PressableFeedback>
-                        );
-                      })}
+                            {voiceSavedFlash ? 'ذخیره شد' : 'ذخیره'}
+                          </Text>
+                        </PressableFeedback>
+                      </View>
+                    </View>
+                  )}
                 </View>
               </View>
             )}
-
-            <View style={styles.group}>
-              <View style={styles.groupHead}>
-                <Text style={[styles.groupLabel, styles.faRtl]}>
-                  داده‌های آفلاین برنامه (۰ مصرف سهمیه API)
-                </Text>
-              </View>
-              {hasAnyLocalSource ? (
-                <View style={styles.optionsRow}>
-                  {newsIntelCount > 0 && (
-                    <PressableFeedback
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: includeOfflineNewsIntel }}
-                      onPress={() => {
-                        setIncludeOfflineNewsIntel((prev) => !prev);
-                        resetFeedback();
-                      }}
-                      style={[
-                        styles.toggleChip,
-                        includeOfflineNewsIntel && styles.toggleChipActive,
-                      ]}
-                    >
-                      <Newspaper
-                        size={13}
-                        color={includeOfflineNewsIntel ? palette.live : palette.quiet}
-                        strokeWidth={2}
-                      />
-                      <Text
-                        style={[
-                          styles.toggleText,
-                          styles.faRtl,
-                          includeOfflineNewsIntel && styles.toggleTextActive,
-                        ]}
-                      >
-                        اخبار + شکاف محتوا ({newsIntelCount})
-                      </Text>
-                    </PressableFeedback>
-                  )}
-                  {radarIntelCount > 0 && (
-                    <PressableFeedback
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: includeRadarIntel }}
-                      onPress={() => {
-                        setIncludeRadarIntel((prev) => !prev);
-                        resetFeedback();
-                      }}
-                      style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
-                    >
-                      <Activity
-                        size={13}
-                        color={includeRadarIntel ? palette.live : palette.quiet}
-                        strokeWidth={2}
-                      />
-                      <Text
-                        style={[
-                          styles.toggleText,
-                          styles.faRtl,
-                          includeRadarIntel && styles.toggleTextActive,
-                        ]}
-                      >
-                        رادار + پایتون + سرچ ({radarIntelCount})
-                      </Text>
-                    </PressableFeedback>
-                  )}
-                  {channelIntelCount > 0 && (
-                    <PressableFeedback
-                      accessibilityRole="switch"
-                      accessibilityState={{ checked: includeChannelIntel }}
-                      onPress={() => {
-                        setIncludeChannelIntel((prev) => !prev);
-                        resetFeedback();
-                      }}
-                      style={[styles.toggleChip, includeChannelIntel && styles.toggleChipActive]}
-                    >
-                      <BarChart3
-                        size={13}
-                        color={includeChannelIntel ? palette.live : palette.quiet}
-                        strokeWidth={2}
-                      />
-                      <Text
-                        style={[
-                          styles.toggleText,
-                          styles.faRtl,
-                          includeChannelIntel && styles.toggleTextActive,
-                        ]}
-                      >
-                        تحلیل کانال ({channelIntelCount})
-                      </Text>
-                    </PressableFeedback>
-                  )}
-                </View>
-              ) : (
-                <Text style={[styles.toneHint, styles.faRtl]}>
-                  هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ یک بار تب‌های خبر، سرچ یا
-                  رادار را باز کنی خودکار به مغز پرامپت اضافه می‌شوند.
-                </Text>
-              )}
-              {brainSynthesis && brainSynthesis.activeEngines.length > 0 && (
-                <Text style={[styles.toneHint, styles.faRtl]}>
-                  {displayFaText(
-                    `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور فعال): ${brainVerdictFa}` +
-                      (brainSynthesis.provenHookWords.length > 0
-                        ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
-                        : ''),
-                  )}
-                </Text>
-              )}
-            </View>
-
-            <View style={styles.optionsRow}>
-              <PressableFeedback
-                accessibilityRole="switch"
-                accessibilityState={{ checked: requireWebVerification }}
-                onPress={() => {
-                  setRequireWebVerification((prev) => !prev);
-                  resetFeedback();
-                }}
-                style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
-              >
-                <Globe
-                  size={13}
-                  color={requireWebVerification ? palette.live : palette.quiet}
-                  strokeWidth={2}
-                />
-                <Text
-                  style={[
-                    styles.toggleText,
-                    styles.faRtl,
-                    requireWebVerification && styles.toggleTextActive,
-                  ]}
-                >
-                  جست‌وجوی وب + تحقیق مستقل و فکت‌چک
-                </Text>
-              </PressableFeedback>
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityState={{ selected: persianStyle === 'natural' }}
-                onPress={() => {
-                  setPersianStyle((prev) => (prev === 'natural' ? 'faithful' : 'natural'));
-                  resetFeedback();
-                }}
-                style={styles.langBadge}
-              >
-                <Languages size={13} color={palette.accent} strokeWidth={2} />
-                <Text style={[styles.langBadgeText, styles.faRtl]}>
-                  {persianStyle === 'natural' ? 'پیام ۲: فارسی گوش‌پسند' : 'پیام ۲: ترجمه وفادار'}
-                </Text>
-              </PressableFeedback>
-            </View>
-
-            <View style={styles.group}>
-              <Text style={[styles.groupLabel, styles.faRtl]}>
-                زاویه یا درخواست دلخواه (اختیاری)
-              </Text>
-              <TextInput
-                value={customFocus}
-                onChangeText={(val) => {
-                  setCustomFocus(val);
-                  resetFeedback();
-                }}
-                placeholder="مثلاً: مقایسه دقیق TON 618 با Phoenix A یا تاکید روی مسائل حل‌نشده..."
-                placeholderTextColor={palette.quiet}
-                style={[styles.focusInput, styles.faRtl]}
-                maxLength={240}
-              />
-            </View>
-
-            <View style={styles.voiceBox}>
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityState={{ expanded: voiceExpanded }}
-                onPress={() => setVoiceExpanded((prev) => !prev)}
-                style={styles.voiceHeader}
-              >
-                <Text style={[styles.voiceTitle, styles.faRtl]}>
-                  کارت صدای کانال (اختیاری — برای لحن انسانی‌تر)
-                  {hasVoiceCardContent(voiceCard) ? ' · فعال' : ''}
-                </Text>
-                {voiceExpanded ? (
-                  <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
-                ) : (
-                  <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
-                )}
-              </PressableFeedback>
-              {voiceExpanded && (
-                <View style={styles.voiceFields}>
-                  <TextInput
-                    value={voiceCard.sampleHook}
-                    onChangeText={(val) => {
-                      setVoiceCard((prev) => ({ ...prev, sampleHook: val }));
-                      resetFeedback();
-                    }}
-                    placeholder="۱ یا ۲ خط قلاب انگلیسی که سبک خودت را نشان می‌دهد..."
-                    placeholderTextColor={palette.quiet}
-                    style={[styles.focusInput, styles.enLtr]}
-                    multiline
-                    maxLength={600}
-                  />
-                  <TextInput
-                    value={voiceCard.sampleVoice}
-                    onChangeText={(val) => {
-                      setVoiceCard((prev) => ({ ...prev, sampleVoice: val }));
-                      resetFeedback();
-                    }}
-                    placeholder="یک پاراگراف کوتاه نمونه لحن دلخواه (برای الگوبرداری سبک)..."
-                    placeholderTextColor={palette.quiet}
-                    style={[styles.focusInput, styles.enLtr]}
-                    multiline
-                    maxLength={1200}
-                  />
-                  <TextInput
-                    value={voiceCard.avoidPhrases}
-                    onChangeText={(val) => {
-                      setVoiceCard((prev) => ({ ...prev, avoidPhrases: val }));
-                      resetFeedback();
-                    }}
-                    placeholder="کلمات یا تشبیه‌هایی که دوست نداری (با ویرگول جدا کن)..."
-                    placeholderTextColor={palette.quiet}
-                    style={[styles.focusInput, styles.faRtl]}
-                    maxLength={400}
-                  />
-                  <View style={styles.voiceSaveRow}>
-                    <Text style={[styles.toneHint, styles.faRtl, { flex: 1 }]}>
-                      فقط روی دستگاه ذخیره می‌شود (بدون AI API).
-                    </Text>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => {
-                        void saveCreatorVoiceCard(voiceCard);
-                        setVoiceSavedFlash(true);
-                        if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
-                        voiceSavedTimerRef.current = setTimeout(() => {
-                          if (mountedRef.current) setVoiceSavedFlash(false);
-                        }, 1800);
-                      }}
-                      style={[styles.lenChip, voiceSavedFlash && styles.lenChipActive]}
-                    >
-                      <Text
-                        style={[
-                          styles.lenText,
-                          styles.faRtl,
-                          voiceSavedFlash && styles.lenTextActive,
-                        ]}
-                      >
-                        {voiceSavedFlash ? 'ذخیره شد' : 'ذخیره'}
-                      </Text>
-                    </PressableFeedback>
-                  </View>
-                </View>
-              )}
-            </View>
 
             {built.isEmpty && (
               <View style={styles.noticeBox}>
@@ -1422,8 +1470,8 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       borderWidth: 1,
       borderColor: palette.lineStrong,
       borderTopColor: palette.specular,
-      padding: 14,
-      gap: 10,
+      padding: 16,
+      gap: 11,
     },
     header: {
       flexDirection: 'row',
@@ -1463,8 +1511,9 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flexShrink: 1,
     },
     bodyContent: {
-      gap: 10,
-      paddingBottom: 2,
+      gap: 11,
+      paddingHorizontal: 2,
+      paddingBottom: 4,
     },
     metaSummary: {
       color: palette.secondary,
@@ -1631,7 +1680,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       gap: 5,
     },
     groupHead: {
-      flexDirection: 'row',
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
@@ -1648,7 +1697,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontWeight: '600',
     },
     chipRow: {
-      flexDirection: 'row',
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       flexWrap: 'wrap',
       gap: 6,
     },
@@ -1721,7 +1770,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontWeight: '700',
     },
     optionsRow: {
-      flexDirection: 'row',
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       flexWrap: 'wrap',
       alignItems: 'center',
       gap: 6,
@@ -1805,6 +1854,31 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flexDirection: 'row',
       alignItems: 'center',
       gap: 8,
+    },
+    advancedToggle: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.surfaceSoft,
+      paddingHorizontal: 11,
+      paddingVertical: 9,
+    },
+    advancedTitle: {
+      color: palette.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    advancedSummary: {
+      color: palette.secondary,
+      fontSize: 11,
+    },
+    advancedBody: {
+      gap: 10,
+      paddingTop: 2,
     },
     noticeBox: {
       flexDirection: 'row',

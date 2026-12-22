@@ -4,7 +4,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { buildChannelAnalysis } from '../lib/scout/channel-analysis';
 import { classifyNewsContentGaps, computeNewsContentGaps } from '../lib/scout/content-gap';
 import type { Story } from '../lib/scout/feed';
+import { readFileSync } from 'node:fs';
+import { resolve as resolvePath } from 'node:path';
 import {
+  buildArxivSearchQuery,
   deriveEnglishSeedTerms,
   finalizeSearchQuery,
   isArxivUrl,
@@ -1993,4 +1996,35 @@ void test('Prompt Power Upgrades — noise-free matching, RSS stripping, fact di
   assert.ok(p2.prompt.includes('A 2cm Object With Earth Mass Breaks Intuition'));
   assert.ok(p2.persianAuditPrompt.includes('فارسی محاوره‌ای، گوش‌پسند'));
   assert.ok(p2.persianAuditPrompt.includes('پاس جراحی مفاصل متن'));
+});
+
+void test('Final Engineering Audit — arXiv AND query builder, quota/key/channel guards, and truthful voice card save', () => {
+  assert.equal(buildArxivSearchQuery('black hole merger'), 'all:black+AND+all:hole+AND+all:merger');
+  assert.equal(buildArxivSearchQuery('JWST'), 'all:jwst');
+  assert.equal(buildArxivSearchQuery(''), '');
+  assert.equal(buildArxivSearchQuery('a b'), '');
+  assert.equal(
+    buildArxivSearchQuery('a black hole black event horizon disk jet'),
+    'all:black+AND+all:hole+AND+all:event+AND+all:horizon',
+  );
+
+  const liveResearchSrc = readFileSync(
+    resolvePath(process.cwd(), 'lib/scout/live-project-research.ts'),
+    'utf8',
+  );
+  assert.ok(liveResearchSrc.includes('buildArxivSearchQuery(topicQuery)'));
+  assert.ok(liveResearchSrc.includes('keyRejectedByPython'));
+  assert.ok(liveResearchSrc.includes("useConnection.getState().mark('Invalid')"));
+  assert.ok(liveResearchSrc.includes('alreadyAnalyzedSame && latestResearch.lastChannelAnalysis'));
+  // Ensure commentFetchesDone is re-checked synchronously after awaiting transcript cache.
+  const workerStart = liveResearchSrc.indexOf('const videoWorker = async () => {');
+  assert.ok(workerStart >= 0);
+  const workerSlice = liveResearchSrc.slice(workerStart, workerStart + 1600);
+  const awaitIdx = workerSlice.indexOf('await getCachedVideoTranscript(video.id)');
+  const recheckIdx = workerSlice.indexOf('commentFetchesDone < MAX_COMMENT_VIDEOS', awaitIdx);
+  assert.ok(awaitIdx >= 0 && recheckIdx > awaitIdx);
+
+  const voiceCardSrc = readFileSync(resolvePath(process.cwd(), 'lib/scout/voice-card.ts'), 'utf8');
+  assert.ok(voiceCardSrc.includes('Promise<boolean>'));
+  assert.ok(voiceCardSrc.includes('return false;'));
 });

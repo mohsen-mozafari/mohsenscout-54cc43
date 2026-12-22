@@ -5,6 +5,8 @@ import {
   Bookmark,
   BookOpenText,
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Database,
   ExternalLink,
@@ -290,6 +292,7 @@ export default function Library() {
 
   const [newProjectTitle, setNewProjectTitle] = useState('');
   const [newProjectBrief, setNewProjectBrief] = useState('');
+  const [showBriefInput, setShowBriefInput] = useState(false);
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
   const [promptProjectId, setPromptProjectId] = useState<string | null>(null);
@@ -411,6 +414,7 @@ export default function Library() {
     const created = createProject(clean, newProjectBrief.trim() || undefined);
     setNewProjectTitle('');
     setNewProjectBrief('');
+    setShowBriefInput(false);
     if (openPromptAfter) {
       setPromptProjectId(created.id);
     }
@@ -771,12 +775,9 @@ export default function Library() {
         <Text accessibilityRole="header" style={styles.title}>
           Projects
         </Text>
-        <View style={styles.summaryPill}>
-          <Text numberOfLines={1} style={styles.summaryPillText}>
-            {projects.length === 1 ? '1 project' : `${projects.length} projects`} · {totalSaved}{' '}
-            saved
-          </Text>
-        </View>
+        <Text numberOfLines={1} style={styles.headerMeta}>
+          {projects.length === 1 ? '1 project' : `${projects.length} projects`} · {totalSaved} saved
+        </Text>
       </View>
 
       {/* Focused 2-Way Switcher: Projects vs Tools & Settings */}
@@ -785,7 +786,7 @@ export default function Library() {
           [
             {
               key: 'projects',
-              label: 'Projects & Brain',
+              label: 'Projects',
               count: projects.length,
               Icon: FolderKanban,
             },
@@ -1089,25 +1090,258 @@ export default function Library() {
               {topChrome}
 
               <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
-                {/* App Prompt Brain Live Signal Strip */}
-                <View style={styles.brainCard}>
-                  <View style={styles.cardHeader}>
-                    <View style={styles.heading}>
-                      <Sparkles color={palette.nebula} size={16} strokeWidth={2} />
-                      <Text accessibilityRole="header" style={styles.cardTitle}>
-                        Prompt Engine Brain
+                {/* Primary Focal Anchor: New Project Composer */}
+                <View style={styles.composerCard}>
+                  <Text accessibilityRole="header" style={styles.composerTitle}>
+                    New project
+                  </Text>
+                  <TextInput
+                    value={newProjectTitle}
+                    onChangeText={setNewProjectTitle}
+                    placeholder="Topic or video title (e.g. JWST Deep Dive)"
+                    placeholderTextColor={palette.quiet}
+                    style={[
+                      styles.composerInput,
+                      hasPersianScript(newProjectTitle) && styles.glossaryTargetFa,
+                    ]}
+                    returnKeyType={showBriefInput ? 'next' : 'done'}
+                    onSubmitEditing={() => handleCreateProject(!showBriefInput)}
+                  />
+                  {showBriefInput && (
+                    <TextInput
+                      value={newProjectBrief}
+                      onChangeText={setNewProjectBrief}
+                      placeholder="Optional angle or notes (e.g. compare mass & open mystery)"
+                      placeholderTextColor={palette.quiet}
+                      style={[
+                        styles.composerInput,
+                        hasPersianScript(newProjectBrief) && styles.glossaryTargetFa,
+                      ]}
+                      returnKeyType="done"
+                      onSubmitEditing={() => handleCreateProject(true)}
+                    />
+                  )}
+                  <View style={styles.composerFooter}>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: showBriefInput }}
+                      onPress={() => setShowBriefInput((prev) => !prev)}
+                      style={styles.briefToggle}
+                    >
+                      {showBriefInput ? (
+                        <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
+                      ) : (
+                        <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
+                      )}
+                      <Text numberOfLines={1} style={styles.briefToggleText}>
+                        {showBriefInput ? 'Hide brief' : 'Add brief'}
                       </Text>
-                    </View>
-                    <View style={styles.statusPill}>
-                      <Text style={styles.statusText}>0 AI API</Text>
+                    </PressableFeedback>
+                    <View style={styles.composerActions}>
+                      <Action
+                        title="Create"
+                        disabled={!newProjectTitle.trim()}
+                        onPress={() => handleCreateProject(false)}
+                      />
+                      <Action
+                        title="Create & Prompt"
+                        primary
+                        disabled={!newProjectTitle.trim()}
+                        onPress={() => handleCreateProject(true)}
+                        icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                      />
                     </View>
                   </View>
-                  <Text style={[styles.brainSub, styles.glossaryTargetFa]}>
-                    {displayFaText(
-                      'همه موتورهای برنامه به موتور پرامپت‌نویسی وصل هستند؛ هر پروژه مستقیماً از اخبار، رادار، پایتون اسکواد، تحلیل کانال و سرچ یوتیوب تغذیه می‌شود.',
-                    )}
-                  </Text>
-                  <View style={styles.brainGrid}>
+                </View>
+
+                {!!packError && <ErrorBanner>{packError}</ErrorBanner>}
+                {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
+
+                {/* Projects List */}
+                <View style={styles.sectionBlock}>
+                  <View style={styles.sectionHeader}>
+                    <Text accessibilityRole="header" style={styles.sectionLabel}>
+                      Your projects
+                    </Text>
+                    <Text style={styles.sectionMeta}>{projects.length}</Text>
+                  </View>
+
+                  {projects.length > 0 ? (
+                    <View style={styles.projectList}>
+                      {projects.map((project) => {
+                        const storyCount = project.storyIds.length;
+                        const videoCount = project.videoIds.length;
+                        const parts: string[] = [];
+                        if (storyCount > 0) {
+                          parts.push(storyCount === 1 ? '1 story' : `${storyCount} stories`);
+                        }
+                        if (videoCount > 0) {
+                          parts.push(videoCount === 1 ? '1 video' : `${videoCount} videos`);
+                        }
+                        const metaText = parts.length > 0 ? parts.join(' · ') : 'No linked items';
+                        const nameFa = hasPersianScript(project.name);
+                        const briefFa = project.description
+                          ? hasPersianScript(project.description)
+                          : false;
+                        return (
+                          <View key={project.id} style={styles.projectCard}>
+                            <PressableFeedback
+                              accessibilityRole="button"
+                              accessibilityLabel={`View ${project.name} saved items`}
+                              onPress={() => {
+                                setProjectFilter(project.id);
+                                setSecondaryView('saved');
+                                setSection('settings');
+                              }}
+                              style={styles.projectBody}
+                            >
+                              <Text
+                                numberOfLines={2}
+                                style={[styles.projectTitle, nameFa && styles.glossaryTargetFa]}
+                              >
+                                {nameFa ? displayFaText(project.name) : project.name}
+                              </Text>
+                              {!!project.description?.trim() && (
+                                <Text
+                                  numberOfLines={2}
+                                  style={[styles.projectBrief, briefFa && styles.glossaryTargetFa]}
+                                >
+                                  {briefFa
+                                    ? displayFaText(project.description.trim())
+                                    : project.description.trim()}
+                                </Text>
+                              )}
+                              <Text numberOfLines={1} style={styles.projectMeta}>
+                                {metaText} · View saved
+                              </Text>
+                            </PressableFeedback>
+
+                            <View style={styles.projectFooter}>
+                              <Action
+                                title="Prompt"
+                                primary
+                                onPress={() => setPromptProjectId(project.id)}
+                                icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                              />
+                              <View style={styles.rowActions}>
+                                <Action
+                                  title={copiedProjectId === project.id ? 'Copied' : 'MD'}
+                                  onPress={() => void handleExportProject(project.id, false)}
+                                  icon={
+                                    copiedProjectId === project.id ? (
+                                      <Check size={13} color={palette.live} strokeWidth={2} />
+                                    ) : (
+                                      <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
+                                    )
+                                  }
+                                />
+                                {project.storyIds.length > 0 &&
+                                  (packingProjectId === project.id ? (
+                                    <PressableFeedback
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Cancel offline pack download for ${project.name}`}
+                                      hitSlop={6}
+                                      onPress={handleCancelPack}
+                                      style={[
+                                        styles.iconBtn,
+                                        {
+                                          backgroundColor: palette.dangerSoft,
+                                          borderColor: palette.dangerBorder,
+                                        },
+                                      ]}
+                                    >
+                                      <X size={15} color={palette.danger} strokeWidth={2} />
+                                    </PressableFeedback>
+                                  ) : (
+                                    <PressableFeedback
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Download offline pack for ${project.name}`}
+                                      hitSlop={6}
+                                      isDisabled={Boolean(packingProjectId)}
+                                      onPress={() => void handlePackProject(project.id)}
+                                      style={styles.iconBtn}
+                                    >
+                                      <HardDriveDownload
+                                        size={15}
+                                        color={palette.accent}
+                                        strokeWidth={1.85}
+                                      />
+                                    </PressableFeedback>
+                                  ))}
+                                {Platform.OS !== 'web' && (
+                                  <PressableFeedback
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Share ${project.name}`}
+                                    hitSlop={6}
+                                    onPress={() => void handleExportProject(project.id, true)}
+                                    style={styles.iconBtn}
+                                  >
+                                    <Share2 size={15} color={palette.accent} strokeWidth={1.85} />
+                                  </PressableFeedback>
+                                )}
+                                {confirmDeleteProjectId === project.id ? (
+                                  <View style={styles.confirmRow}>
+                                    <PressableFeedback
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Confirm delete ${project.name}`}
+                                      hitSlop={6}
+                                      onPress={() => {
+                                        if (projectFilter === project.id) setProjectFilter('');
+                                        setConfirmDeleteProjectId('');
+                                        deleteProject(project.id);
+                                      }}
+                                      style={styles.confirmDeleteBtn}
+                                    >
+                                      <Text style={styles.confirmDeleteText}>Delete</Text>
+                                    </PressableFeedback>
+                                    <PressableFeedback
+                                      accessibilityRole="button"
+                                      accessibilityLabel={`Cancel delete ${project.name}`}
+                                      hitSlop={6}
+                                      onPress={() => setConfirmDeleteProjectId('')}
+                                      style={styles.confirmCancelBtn}
+                                    >
+                                      <Text style={styles.confirmCancelText}>Cancel</Text>
+                                    </PressableFeedback>
+                                  </View>
+                                ) : (
+                                  <PressableFeedback
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Delete ${project.name}`}
+                                    hitSlop={6}
+                                    onPress={() => setConfirmDeleteProjectId(project.id)}
+                                    style={styles.iconBtn}
+                                  >
+                                    <Trash2 size={15} color={palette.danger} strokeWidth={1.85} />
+                                  </PressableFeedback>
+                                )}
+                              </View>
+                            </View>
+                          </View>
+                        );
+                      })}
+                    </View>
+                  ) : (
+                    <View style={styles.emptyProjectsCard}>
+                      <FolderPlus size={22} color={palette.accent} strokeWidth={1.8} />
+                      <Text style={styles.emptyProjectsTitle}>No projects yet</Text>
+                      <Text style={styles.emptyProjectsText}>
+                        Add a topic above to open the prompt builder and pull live sources from
+                        across the app.
+                      </Text>
+                    </View>
+                  )}
+                </View>
+
+                {/* Calm Connected Engines Overview */}
+                <View style={styles.sectionBlock}>
+                  <View style={styles.sectionHeader}>
+                    <Text accessibilityRole="header" style={styles.sectionLabel}>
+                      Connected engines
+                    </Text>
+                    <Text style={styles.sectionMeta}>No AI API</Text>
+                  </View>
+                  <View style={styles.engineGridCard}>
                     {(
                       [
                         { key: 'space', label: 'Space', count: spaceItems.length, href: '/' },
@@ -1146,266 +1380,28 @@ export default function Library() {
                       const loaded = eng.count > 0;
                       return (
                         <PressableFeedback
-                          key={eng.label}
+                          key={eng.key}
                           accessibilityRole="button"
                           accessibilityLabel={`Open ${eng.label} (${eng.count} items)`}
                           onPress={() => router.navigate(eng.href)}
-                          style={[styles.brainChip, loaded && styles.brainChipActive]}
+                          style={styles.engineCell}
                         >
+                          <View style={styles.engineCellTop}>
+                            <View style={[styles.engineDot, loaded && styles.engineDotActive]} />
+                            <Text numberOfLines={1} style={styles.engineCellLabel}>
+                              {eng.label}
+                            </Text>
+                          </View>
                           <Text
                             numberOfLines={1}
-                            style={[styles.brainChipText, loaded && styles.brainChipTextActive]}
+                            style={[styles.engineCellCount, loaded && styles.engineCellCountActive]}
                           >
-                            {eng.label}: {eng.count}
+                            {eng.count}
                           </Text>
                         </PressableFeedback>
                       );
                     })}
                   </View>
-                </View>
-
-                {/* Research Projects */}
-                <View style={styles.card}>
-                  <View style={styles.cardHeader}>
-                    <View style={styles.heading}>
-                      <FolderPlus color={palette.accent} size={17} strokeWidth={1.85} />
-                      <Text accessibilityRole="header" style={styles.cardTitle}>
-                        Research Projects
-                      </Text>
-                    </View>
-                    <View style={styles.statusPillNeutral}>
-                      <Text style={styles.statusTextNeutral}>{projects.length}</Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.glossaryForm}>
-                    <TextInput
-                      value={newProjectTitle}
-                      onChangeText={setNewProjectTitle}
-                      placeholder="New project (e.g. JWST Deep Dive)"
-                      placeholderTextColor={palette.quiet}
-                      style={[
-                        styles.fullTextInput,
-                        hasPersianScript(newProjectTitle) && styles.glossaryTargetFa,
-                      ]}
-                      returnKeyType="next"
-                      onSubmitEditing={() => handleCreateProject(false)}
-                    />
-                    <TextInput
-                      value={newProjectBrief}
-                      onChangeText={setNewProjectBrief}
-                      placeholder="Optional brief or angle (e.g. compare mass & unanswered mystery)"
-                      placeholderTextColor={palette.quiet}
-                      style={[
-                        styles.fullTextInput,
-                        hasPersianScript(newProjectBrief) && styles.glossaryTargetFa,
-                      ]}
-                      returnKeyType="done"
-                      onSubmitEditing={() => handleCreateProject(true)}
-                    />
-                    <View style={styles.createActionsRow}>
-                      <Action
-                        title="Create"
-                        onPress={() => handleCreateProject(false)}
-                        icon={<Plus size={14} color={palette.secondary} strokeWidth={2} />}
-                      />
-                      <Action
-                        title="Create + Prompt"
-                        primary
-                        onPress={() => handleCreateProject(true)}
-                        icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
-                      />
-                    </View>
-                  </View>
-
-                  {projects.length > 0 ? (
-                    <View style={styles.listStack}>
-                      {projects.map((project) => {
-                        const count = project.storyIds.length + project.videoIds.length;
-                        const briefFa = project.description
-                          ? hasPersianScript(project.description)
-                          : false;
-                        return (
-                          <View key={project.id} style={styles.projectRow}>
-                            <PressableFeedback
-                              accessibilityRole="button"
-                              accessibilityLabel={`View ${project.name} saved items`}
-                              onPress={() => {
-                                setProjectFilter(project.id);
-                                setSecondaryView('saved');
-                                setSection('settings');
-                              }}
-                              style={{ flex: 1, minWidth: 160, gap: 2 }}
-                            >
-                              <Text
-                                style={[
-                                  styles.projectTitle,
-                                  hasPersianScript(project.name) && styles.glossaryTargetFa,
-                                ]}
-                              >
-                                {hasPersianScript(project.name)
-                                  ? displayFaText(project.name)
-                                  : project.name}
-                              </Text>
-                              {!!project.description?.trim() && (
-                                <Text
-                                  numberOfLines={2}
-                                  style={[
-                                    ui.small,
-                                    deskUi.small,
-                                    briefFa && styles.glossaryTargetFa,
-                                  ]}
-                                >
-                                  {briefFa
-                                    ? displayFaText(project.description.trim())
-                                    : project.description.trim()}
-                                </Text>
-                              )}
-                              <Text style={[ui.small, deskUi.small]}>
-                                {count === 1 ? '1 linked item' : `${count} linked items`} · Tap to
-                                view saved
-                              </Text>
-                            </PressableFeedback>
-                            <View style={styles.rowActions}>
-                              <Action
-                                title="Prompt"
-                                primary
-                                onPress={() => setPromptProjectId(project.id)}
-                                icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
-                              />
-                              <Action
-                                title={copiedProjectId === project.id ? 'Copied' : 'MD'}
-                                onPress={() => void handleExportProject(project.id, false)}
-                                icon={
-                                  copiedProjectId === project.id ? (
-                                    <Check size={13} color={palette.live} strokeWidth={2} />
-                                  ) : (
-                                    <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
-                                  )
-                                }
-                              />
-                              {project.storyIds.length > 0 &&
-                                (packingProjectId === project.id ? (
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Cancel offline pack download for ${project.name}`}
-                                    hitSlop={7}
-                                    onPress={handleCancelPack}
-                                    style={[
-                                      styles.iconBtn,
-                                      {
-                                        backgroundColor: palette.dangerSoft,
-                                        borderColor: palette.dangerBorder,
-                                      },
-                                    ]}
-                                  >
-                                    <X size={14} color={palette.danger} strokeWidth={2} />
-                                  </PressableFeedback>
-                                ) : (
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Download offline pack for ${project.name}`}
-                                    hitSlop={7}
-                                    isDisabled={Boolean(packingProjectId)}
-                                    onPress={() => void handlePackProject(project.id)}
-                                    style={styles.iconBtn}
-                                  >
-                                    <HardDriveDownload
-                                      size={14}
-                                      color={palette.accent}
-                                      strokeWidth={1.85}
-                                    />
-                                  </PressableFeedback>
-                                ))}
-                              {Platform.OS !== 'web' && (
-                                <PressableFeedback
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Share ${project.name}`}
-                                  hitSlop={7}
-                                  onPress={() => void handleExportProject(project.id, true)}
-                                  style={styles.iconBtn}
-                                >
-                                  <Share2 size={14} color={palette.accent} strokeWidth={1.85} />
-                                </PressableFeedback>
-                              )}
-                              {confirmDeleteProjectId === project.id ? (
-                                <View
-                                  style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
-                                >
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Confirm delete ${project.name}`}
-                                    hitSlop={7}
-                                    onPress={() => {
-                                      if (projectFilter === project.id) setProjectFilter('');
-                                      setConfirmDeleteProjectId('');
-                                      deleteProject(project.id);
-                                    }}
-                                    style={[
-                                      styles.iconBtn,
-                                      {
-                                        paddingHorizontal: 10,
-                                        width: 'auto',
-                                        backgroundColor: palette.dangerSoft,
-                                        borderColor: palette.dangerBorder,
-                                      },
-                                    ]}
-                                  >
-                                    <Text
-                                      style={{
-                                        color: palette.danger,
-                                        fontSize: 11.5,
-                                        fontWeight: '700',
-                                      }}
-                                    >
-                                      Delete
-                                    </Text>
-                                  </PressableFeedback>
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Cancel delete ${project.name}`}
-                                    hitSlop={7}
-                                    onPress={() => setConfirmDeleteProjectId('')}
-                                    style={[
-                                      styles.iconBtn,
-                                      { paddingHorizontal: 8, width: 'auto' },
-                                    ]}
-                                  >
-                                    <Text
-                                      style={{
-                                        color: palette.secondary,
-                                        fontSize: 11.5,
-                                        fontWeight: '600',
-                                      }}
-                                    >
-                                      Cancel
-                                    </Text>
-                                  </PressableFeedback>
-                                </View>
-                              ) : (
-                                <PressableFeedback
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Delete ${project.name}`}
-                                  hitSlop={7}
-                                  onPress={() => setConfirmDeleteProjectId(project.id)}
-                                  style={styles.iconBtn}
-                                >
-                                  <Trash2 size={14} color={palette.danger} strokeWidth={1.85} />
-                                </PressableFeedback>
-                              )}
-                            </View>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ) : (
-                    <Text style={[ui.small, deskUi.small]}>
-                      Group saved stories and YouTube videos into one project — or just enter a
-                      topic above and tap Prompt to let the Brain run live cross-engine research.
-                    </Text>
-                  )}
-                  {!!packError && <ErrorBanner>{packError}</ErrorBanner>}
-                  {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
                 </View>
               </Animated.View>
             </ScrollView>
@@ -1890,23 +1886,15 @@ const getStyles = createThemedStyles((p) => ({
   },
   title: {
     color: p.text,
-    fontSize: 24,
-    lineHeight: 30,
+    fontSize: 26,
+    lineHeight: 32,
     fontWeight: '800',
-    letterSpacing: -0.45,
+    letterSpacing: -0.5,
   },
-  summaryPill: {
-    paddingHorizontal: 11,
-    paddingVertical: 5,
-    borderRadius: 999,
-    backgroundColor: p.panel,
-    borderWidth: 1,
-    borderColor: p.lineStrong,
-  },
-  summaryPillText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: p.secondary,
+  headerMeta: {
+    fontSize: 12.5,
+    fontWeight: '600',
+    color: p.quiet,
     fontVariant: ['tabular-nums'],
   },
   segmentBar: {
@@ -1984,45 +1972,226 @@ const getStyles = createThemedStyles((p) => ({
     color: p.text,
     fontWeight: '700',
   },
-  brainCard: {
-    backgroundColor: p.nebulaSoft,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: p.nebulaBorder,
-    padding: 14,
-    gap: 9,
+  sectionBlock: {
+    gap: 10,
   },
-  brainSub: {
-    color: p.secondary,
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  brainGrid: {
+  sectionHeader: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 6,
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
   },
-  brainChip: {
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: p.line,
-    backgroundColor: p.panel,
-    paddingHorizontal: 9,
-    paddingVertical: 5,
+  sectionLabel: {
+    color: p.secondary,
+    fontSize: 12.5,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    textTransform: 'uppercase',
   },
-  brainChipActive: {
-    borderColor: p.liveBorder,
-    backgroundColor: p.liveSoft,
-  },
-  brainChipText: {
+  sectionMeta: {
     color: p.quiet,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  brainChipTextActive: {
-    color: p.live,
+  composerCard: {
+    backgroundColor: p.panel,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: p.lineStrong,
+    padding: 16,
+    gap: 11,
+  },
+  composerTitle: {
+    color: p.text,
+    fontSize: 15.5,
     fontWeight: '700',
+    letterSpacing: -0.2,
+  },
+  composerInput: {
+    minHeight: 44,
+    width: '100%',
+    backgroundColor: p.raised,
+    borderColor: p.lineStrong,
+    borderWidth: 1,
+    borderRadius: 13,
+    paddingHorizontal: 13,
+    paddingVertical: 10,
+    color: p.text,
+    fontSize: 14,
+  },
+  composerFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 2,
+  },
+  briefToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    minHeight: 38,
+    paddingHorizontal: 6,
+  },
+  briefToggleText: {
+    color: p.secondary,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  composerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  projectList: {
+    gap: 10,
+  },
+  projectCard: {
+    backgroundColor: p.panel,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: p.line,
+    overflow: 'hidden',
+  },
+  projectBody: {
+    paddingHorizontal: 16,
+    paddingTop: 14,
+    paddingBottom: 12,
+    gap: 5,
+  },
+  projectBrief: {
+    color: p.secondary,
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  projectMeta: {
+    color: p.quiet,
+    fontSize: 12,
+    fontWeight: '500',
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
+  },
+  projectFooter: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: p.line,
+    backgroundColor: p.surfaceSoft,
+  },
+  confirmRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  confirmDeleteBtn: {
+    minHeight: 38,
+    paddingHorizontal: 12,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: p.dangerSoft,
+    borderWidth: 1,
+    borderColor: p.dangerBorder,
+  },
+  confirmDeleteText: {
+    color: p.danger,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  confirmCancelBtn: {
+    minHeight: 38,
+    paddingHorizontal: 10,
+    borderRadius: 11,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: p.panel,
+    borderWidth: 1,
+    borderColor: p.lineStrong,
+  },
+  confirmCancelText: {
+    color: p.secondary,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  emptyProjectsCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 26,
+    paddingHorizontal: 20,
+    borderRadius: 18,
+    backgroundColor: p.surfaceSoft,
+    borderWidth: 1,
+    borderColor: p.line,
+    gap: 8,
+  },
+  emptyProjectsTitle: {
+    color: p.text,
+    fontSize: 14.5,
+    fontWeight: '700',
+  },
+  emptyProjectsText: {
+    color: p.secondary,
+    fontSize: 12.5,
+    lineHeight: 19,
+    textAlign: 'center',
+    maxWidth: 320,
+  },
+  engineGridCard: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    backgroundColor: p.panel,
+    borderRadius: 18,
+    borderWidth: 1,
+    borderColor: p.line,
+    overflow: 'hidden',
+  },
+  engineCell: {
+    width: '33.333%',
+    minHeight: 68,
+    paddingHorizontal: 12,
+    paddingVertical: 12,
+    borderRightWidth: 1,
+    borderBottomWidth: 1,
+    borderColor: p.line,
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  engineCellTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  engineDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: p.quiet,
+    opacity: 0.45,
+  },
+  engineDotActive: {
+    backgroundColor: p.live,
+    opacity: 1,
+  },
+  engineCellLabel: {
+    color: p.secondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  engineCellCount: {
+    color: p.quiet,
+    fontSize: 18,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  engineCellCountActive: {
+    color: p.text,
   },
   savedHeader: {
     marginBottom: 12,
@@ -2062,7 +2231,7 @@ const getStyles = createThemedStyles((p) => ({
     gap: 6,
   },
   sectionStack: {
-    gap: 12,
+    gap: 18,
   },
   card: {
     backgroundColor: p.panel,
@@ -2135,31 +2304,11 @@ const getStyles = createThemedStyles((p) => ({
   glossaryForm: {
     gap: 8,
   },
-  createActionsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    justifyContent: 'flex-end',
-    gap: 8,
-    paddingTop: 2,
-  },
-  fullTextInput: {
-    minHeight: 40,
-    width: '100%',
-    backgroundColor: p.raised,
-    borderColor: p.lineStrong,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    color: p.text,
-    fontSize: 13,
-  },
   textInput: {
     flex: 1,
     minWidth: 0,
     flexShrink: 1,
-    minHeight: 40,
+    minHeight: 42,
     backgroundColor: p.raised,
     borderColor: p.lineStrong,
     borderWidth: 1,
@@ -2167,39 +2316,27 @@ const getStyles = createThemedStyles((p) => ({
     paddingHorizontal: 12,
     paddingVertical: 8,
     color: p.text,
-    fontSize: 13,
+    fontSize: 13.5,
   },
   listStack: {
     gap: 8,
   },
-  projectRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: 8,
-    padding: 11,
-    borderRadius: 13,
-    backgroundColor: p.surfaceSoft,
-    borderWidth: 1,
-    borderColor: p.line,
-  },
   projectTitle: {
     color: p.text,
-    fontSize: 13.5,
+    fontSize: 15.5,
+    lineHeight: 21,
     fontWeight: '700',
+    letterSpacing: -0.2,
   },
   rowActions: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
     alignItems: 'center',
-    justifyContent: 'flex-end',
-    marginLeft: 'auto',
     gap: 6,
   },
   iconBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 999,
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: p.panel,

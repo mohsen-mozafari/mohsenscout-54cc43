@@ -6,7 +6,7 @@ import { canonicalStoryUrl, isPublicHttpUrl, parseFeedAsync, type Story } from '
 import { feedText } from './network';
 import { useNews } from './news-store';
 import { translateToEnglishOnline } from './online-translate';
-import { runAndroidPythonScout } from './python-scout';
+import { isPythonScoutInvalidKey, runAndroidPythonScout } from './python-scout';
 import {
   currentQuotaDay,
   releaseQuotaReservation,
@@ -30,6 +30,7 @@ import {
   type VideoTranscriptBundle,
 } from './youtube-transcripts';
 import {
+  buildArxivSearchQuery,
   deriveEnglishSeedTerms,
   finalizeSearchQuery,
   isArxivUrl,
@@ -41,6 +42,7 @@ import {
 } from './live-research-types';
 
 export {
+  buildArxivSearchQuery,
   deriveEnglishSeedTerms,
   finalizeSearchQuery,
   isArxivUrl,
@@ -143,6 +145,7 @@ function mapPythonRowsToVideos(rows: Record<string, unknown>[]): Video[] {
 async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): Promise<Story[]> {
   if (!topicQuery.trim()) return [];
   const encodedTopic = encodeURIComponent(topicQuery);
+  const arxivQuery = buildArxivSearchQuery(topicQuery) || `all:${encodedTopic}`;
   const topicTokens = new Set(tokenizeTitle(topicQuery));
   const scienceQuery = encodeURIComponent(
     `${topicQuery} (site:nasa.gov OR site:esa.int OR site:jpl.nasa.gov OR site:science.org OR site:nature.com OR site:space.com OR site:phys.org)`,
@@ -152,11 +155,11 @@ async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): 
       source: {
         name: 'arXiv Live Preprints',
         site: 'https://arxiv.org/',
-        feed: `https://export.arxiv.org/api/query?search_query=all:${encodedTopic}&start=0&max_results=6&sortBy=submittedDate&sortOrder=descending`,
+        feed: `https://export.arxiv.org/api/query?search_query=${arxivQuery}&start=0&max_results=6&sortBy=submittedDate&sortOrder=descending`,
         official: true,
         relevance: false,
       },
-      url: `https://export.arxiv.org/api/query?search_query=all:${encodedTopic}&start=0&max_results=6&sortBy=submittedDate&sortOrder=descending`,
+      url: `https://export.arxiv.org/api/query?search_query=${arxivQuery}&start=0&max_results=6&sortBy=submittedDate&sortOrder=descending`,
       filterByTopic: false,
     },
     {
@@ -468,6 +471,7 @@ export async function runAutonomousProjectResearch(
 
   if (!existingRadarFresh && !existingPythonFresh && cleanKey) {
     let usedPythonOnAndroid = false;
+    let keyRejectedByPython = false;
 
     if (Platform.OS === 'android') {
       const pyDay = currentQuotaDay();
@@ -504,8 +508,14 @@ export async function runAutonomousProjectResearch(
               };
               useResearch.getState().setLastPythonScout(session);
               breakoutVideos = mapPythonRowsToVideos(pyRes.rows);
-            } else if (pyRes.error) {
-              warnings.push(`پایتون اسکواد: ${pyRes.error}`);
+            } else {
+              if (isPythonScoutInvalidKey(pyRes)) {
+                keyRejectedByPython = true;
+                useConnection.getState().mark('Invalid');
+              }
+              if (pyRes.error) {
+                warnings.push(`پایتون اسکواد: ${pyRes.error}`);
+              }
             }
           } catch (err) {
             if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
@@ -527,7 +537,7 @@ export async function runAutonomousProjectResearch(
     }
 
     // Fallback or Web path: Opportunity Radar live search (1 search call + 1-2 general units)
-    if (!usedPythonOnAndroid && !signal?.aborted) {
+    if (!usedPythonOnAndroid && !keyRejectedByPython && !signal?.aborted) {
       const radarDay = currentQuotaDay();
       if (tryReserveQuota('search', 1)) {
         // release slot immediately so searchVideos's own beforeApiRequest can reserve cleanly, OR track via searchVideos callbacks:
@@ -632,7 +642,11 @@ export async function runAutonomousProjectResearch(
       let allowComments = false;
       if (cleanKey && commentFetchesDone < MAX_COMMENT_VIDEOS) {
         const cached = await getCachedVideoTranscript(video.id);
-        if (!cached || cached.topComments.length === 0) {
+        // Re-check synchronously after await so two parallel workers never overshoot MAX_COMMENT_VIDEOS.
+        if (
+          (!cached || cached.topComments.length === 0) &&
+          commentFetchesDone < MAX_COMMENT_VIDEOS
+        ) {
           allowComments = true;
           commentFetchesDone += 1;
         }
@@ -727,7 +741,7 @@ export async function runAutonomousProjectResearch(
     if (cleanKey && targetChannelInput && !alreadyAnalyzedSame && generalRemaining < 15) {
       warnings.push('سهمیه عمومی یوتیوب برای اجرای تحلیل کانال کافی نبود (نیاز به حداقل ۱۵ واحد).');
     }
-    if (latestResearch.lastChannelAnalysis?.dataset.channel.title) {
+    if (alreadyAnalyzedSame && latestResearch.lastChannelAnalysis?.dataset.channel.title) {
       channelAnalyzedTitle = latestResearch.lastChannelAnalysis.dataset.channel.title;
     }
   }
