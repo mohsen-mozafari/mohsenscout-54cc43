@@ -2049,3 +2049,89 @@ void test('Final Engineering Audit — arXiv AND query builder, quota/key/channe
   assert.ok(imgSrc.includes('<View style={styles.placeholder}>'));
   assert.ok(imgSrc.includes('minHeight: 44'));
 });
+
+void test('Icon-Method Radar viewsPerSub, marketSignal verdict, and stop-slop 50-point rubric', () => {
+  const now = Date.parse('2026-12-22T00:00:00Z');
+  const smallSample = analyzeOpportunityVideos(
+    [makeVideo('s1', 'JWST Finds Anomaly', 200_000, 'PT10M00S', 5, now, 'UCa', 'ChanA')],
+    now,
+    { subscriberCounts: { UCa: 25_000 } },
+  );
+  assert.equal(smallSample.candidates[0]?.viewsPerSub, 8);
+  assert.equal(smallSample.marketSignal.kind, 'early');
+
+  const blueOceanVideos = [
+    makeVideo('b1', 'Why Europa Ice Ocean Matters', 400_000, 'PT12M00S', 4, now, 'UC1', 'SmallA'),
+    makeVideo(
+      'b2',
+      'Subsurface Salt Plumes Explained',
+      300_000,
+      'PT11M00S',
+      5,
+      now,
+      'UC2',
+      'SmallB',
+    ),
+    makeVideo('b3', 'NASA Clipper Trajectory Breakdown', 90_000, 'PT10M00S', 8, now, 'UC3', 'MidC'),
+    makeVideo(
+      'b4',
+      'Radiation Shielding Inside Jupiter',
+      60_000,
+      'PT14M00S',
+      10,
+      now,
+      'UC4',
+      'MidD',
+    ),
+  ];
+  const blueOceanAnalysis = analyzeOpportunityVideos(blueOceanVideos, now, {
+    query: 'Europa',
+    subscriberCounts: { UC1: 40_000, UC2: 50_000, UC3: 120_000, UC4: 200_000 },
+  });
+  assert.equal(blueOceanAnalysis.marketSignal.kind, 'blue-ocean');
+
+  const project = {
+    id: 'proj-europa',
+    name: 'Europa Ocean',
+    storyIds: [],
+    videoIds: [],
+    createdAt: now - 10_000,
+    updatedAt: now,
+  };
+  const intel = collectOfflineProjectIntel({
+    project,
+    projectStories: [],
+    projectVideos: [],
+    lastRadarSearch: {
+      query: 'Europa',
+      days: 30,
+      items: blueOceanVideos,
+      subscriberCounts: { UC1: 40_000, UC2: 50_000, UC3: 120_000, UC4: 200_000 },
+      savedAt: now,
+    },
+  });
+  assert.equal(intel.radarIntel?.marketSignal.kind, 'blue-ocean');
+  assert.ok(
+    intel.brainSynthesis.convergenceSignals.some((s) =>
+      s.includes('[MARKET SIGNAL — BLUE-OCEAN BREAKOUT]'),
+    ),
+  );
+
+  const built = buildProjectPrompt({
+    project,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    offlineIntel: intel,
+    mode: 'long',
+    tone: 'scientific',
+    capturedAt: now,
+  });
+  assert.ok(built.prompt.includes('Market Signal:'));
+  assert.ok(built.prompt.includes('Blue-Ocean Breakout'));
+  assert.ok(built.prompt.includes('10.00x subs'));
+  assert.ok(built.prompt.includes('below 38/50'));
+  assert.ok(built.prompt.includes('No Staging, Hollow Pivots, or Vague Attributions'));
+  assert.ok(built.persianAuditPrompt.includes('جمع امتیاز از ۵۰'));
+});

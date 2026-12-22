@@ -16,6 +16,13 @@ import type { Video } from './youtube';
 export type OpportunityContentType = 'short' | 'long';
 export type SampleConfidence = 'high' | 'medium' | 'low';
 export type OpportunityBaselineKind = 'short' | 'long' | 'sample';
+export type OpportunityMarketKind = 'blue-ocean' | 'active' | 'saturated' | 'early';
+
+export type OpportunityMarketSignal = {
+  kind: OpportunityMarketKind;
+  label: string;
+  rationale: string;
+};
 
 export type RadarVideoSnapshot = {
   views: number;
@@ -44,6 +51,8 @@ export type OpportunityCandidate = {
   relativeToMedian: number | null;
   baselineKind: OpportunityBaselineKind;
   channelSubscribers: number | null;
+  /** Icon-Method breakout ratio: video views divided by channel subscribers. */
+  viewsPerSub: number | null;
   momentumScore: number | null;
   band: ScoreBand | null;
   scoreReasons: string[];
@@ -99,6 +108,7 @@ export type OpportunityAnalysis = {
   scoredVideos: number;
   sampleConfidence: SampleConfidence;
   sampleNote: string;
+  marketSignal: OpportunityMarketSignal;
   subscribersLoaded: boolean;
   /** YouTube Data API v3 does not expose vertical aspect ratio, so ≤3m is duration-based only. */
   shortDurationIsEstimate: true;
@@ -179,6 +189,59 @@ function sampleNoteFor(scoredVideos: number, confidence: SampleConfidence): stri
     return `Medium confidence (${scoredVideos} scored videos — scan 50 for stronger baseline)`;
   }
   return `Low sample (${scoredVideos} scored ${scoredVideos === 1 ? 'video' : 'videos'} — treat bands cautiously)`;
+}
+
+function computeMarketSignal(
+  candidates: OpportunityCandidate[],
+  bandCounts: OpportunityBandCounts,
+  similarPairs: OpportunitySimilarPair[],
+  scoredVideos: number,
+): OpportunityMarketSignal {
+  if (scoredVideos < 4) {
+    return {
+      kind: 'early',
+      label: 'Early / Unproven',
+      rationale: `Only ${scoredVideos} scored video(s) — pair with breaking news before committing a full production.`,
+    };
+  }
+  const smallBreakouts = candidates.filter(
+    (c) =>
+      c.viewsPerSub !== null &&
+      ((c.viewsPerSub >= 3 && (c.views ?? 0) >= 5_000) ||
+        (c.channelSubscribers !== null &&
+          c.channelSubscribers <= 100_000 &&
+          c.viewsPerSub >= 2 &&
+          (c.views ?? 0) >= 5_000)),
+  ).length;
+  const hotOrFire = bandCounts.fire + bandCounts.hot;
+  const closeDuplicates = similarPairs.filter((p) => p.similarity >= 0.55).length;
+
+  if (smallBreakouts >= 2 && closeDuplicates <= 1) {
+    return {
+      kind: 'blue-ocean',
+      label: 'Blue-Ocean Breakout',
+      rationale: `${smallBreakouts} smaller/topic-driven breakout(s) beating subscriber size with low title duplication — strong window for a sharp original angle.`,
+    };
+  }
+  if (hotOrFire >= 2 && closeDuplicates >= 3) {
+    return {
+      kind: 'saturated',
+      label: 'Saturated — Needs Contrarian Angle',
+      rationale: `${hotOrFire} hot/fire hits and ${closeDuplicates} near-duplicate cross-channel title pairs — avoid generic explanations; lead with a paradox or fresh data.`,
+    };
+  }
+  if (hotOrFire >= 2 || smallBreakouts >= 1) {
+    return {
+      kind: 'active',
+      label: 'Active Demand',
+      rationale: `${hotOrFire} hot/fire hit(s) and ${smallBreakouts} subscriber-beating breakout(s) confirm live viewer appetite.`,
+    };
+  }
+  return {
+    kind: 'early',
+    label: 'Early / Low Momentum',
+    rationale: `Few strong breakout outliers in the current scan (${hotOrFire} hot/fire) — test a fast Short or tie directly to breaking news.`,
+  };
 }
 
 function buildTopChannels(candidates: OpportunityCandidate[]): OpportunityChannelSummary[] {
@@ -442,6 +505,11 @@ export function analyzeOpportunityVideos(
             ? 'medium'
             : 'low';
 
+    const viewsPerSub =
+      row.views !== null && row.channelSubscribers !== null && row.channelSubscribers > 0
+        ? Number((row.views / row.channelSubscribers).toFixed(2))
+        : null;
+
     return {
       video: row.video,
       views: row.views,
@@ -455,6 +523,7 @@ export function analyzeOpportunityVideos(
       relativeToMedian,
       baselineKind,
       channelSubscribers: row.channelSubscribers,
+      viewsPerSub,
       momentumScore,
       band: momentumScore === null ? null : getScoreBand(momentumScore),
       scoreReasons: scoreReasons.slice(0, 3),
@@ -502,6 +571,8 @@ export function analyzeOpportunityVideos(
 
   const scoredVideos = candidates.filter((candidate) => candidate.momentumScore !== null).length;
   const sampleConfidence = sampleConfidenceFor(scoredVideos);
+  const similarPairs = buildSimilarPairs(candidates);
+  const marketSignal = computeMarketSignal(candidates, bandCounts, similarPairs, scoredVideos);
   const titleInputs = candidates.map((c) => ({ title: c.video.title }));
   const patternOptions = options?.query ? { excludeQuery: options.query } : undefined;
 
@@ -521,11 +592,12 @@ export function analyzeOpportunityVideos(
     topPatterns: summarizePatterns(titleInputs, patternOptions),
     topPhrases: summarizePhrases(titleInputs, patternOptions),
     topChannels: buildTopChannels(candidates),
-    similarPairs: buildSimilarPairs(candidates),
+    similarPairs,
     analyzedVideos: uniqueVideos.length,
     scoredVideos,
     sampleConfidence,
     sampleNote: sampleNoteFor(scoredVideos, sampleConfidence),
+    marketSignal,
     subscribersLoaded,
     shortDurationIsEstimate: true,
   };

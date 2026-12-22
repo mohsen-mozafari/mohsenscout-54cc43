@@ -2,7 +2,11 @@ import { buildChannelAnalysis } from './channel-analysis';
 import { computeNewsContentGaps, type ContentGapItem } from './content-gap';
 import { canonicalStoryUrl, cleanRssNoise, type Story } from './feed';
 export { cleanRssNoise };
-import { analyzeOpportunityVideos, type RadarVideoSnapshot } from './opportunity';
+import {
+  analyzeOpportunityVideos,
+  type OpportunityMarketSignal,
+  type RadarVideoSnapshot,
+} from './opportunity';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -29,6 +33,7 @@ export interface OfflineRadarCandidateSummary {
   title: string;
   channel: string;
   subscribers: number | null;
+  viewsPerSub: number | null;
   views: number | null;
   viewsPerDay: number | null;
   engagementRatePct: number | null;
@@ -45,6 +50,7 @@ export interface OfflineRadarIntel {
   analyzedVideos: number;
   sampleConfidence: 'high' | 'medium' | 'low';
   topicMatchesProject: boolean;
+  marketSignal: OpportunityMarketSignal;
   shortCount: number;
   longCount: number;
   shortMedianViews: number | null;
@@ -838,6 +844,7 @@ export function collectOfflineProjectIntel(
       analyzedVideos: analysis.analyzedVideos,
       sampleConfidence: analysis.sampleConfidence,
       topicMatchesProject: radarRel.score >= 2,
+      marketSignal: analysis.marketSignal,
       shortCount: analysis.lengthSplit.shortCount,
       longCount: analysis.lengthSplit.longCount,
       shortMedianViews: analysis.lengthSplit.shortMedianViews,
@@ -859,6 +866,7 @@ export function collectOfflineProjectIntel(
         title: c.video.title,
         channel: c.video.channel,
         subscribers: c.channelSubscribers,
+        viewsPerSub: c.viewsPerSub,
         views: c.views,
         viewsPerDay: c.viewsPerDay,
         engagementRatePct: c.engagementRatePct,
@@ -1084,6 +1092,11 @@ export function collectOfflineProjectIntel(
   } else if (radarIntel?.topicMatchesProject || pythonScoutIntel?.topicMatchesProject) {
     convergenceSignals.push(
       `[TOPIC DEMAND CONFIRMED] Live outlier engine signals confirm viewer momentum on this exact topic.`,
+    );
+  }
+  if (radarIntel?.topicMatchesProject) {
+    convergenceSignals.push(
+      `[MARKET SIGNAL — ${radarIntel.marketSignal.label.toUpperCase()}] ${radarIntel.marketSignal.rationale}`,
     );
   }
   if (channelIntel && provenHookWords.length > 0) {

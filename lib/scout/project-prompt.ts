@@ -1216,6 +1216,9 @@ function formatEnrichedDataPacket(params: {
             ? ` (median ${formatCompactNumber(r.longMedianViews)} views)`
             : ''),
       );
+      if (r.marketSignal) {
+        lines.push(`- **Market Signal:** ${r.marketSignal.label} — ${r.marketSignal.rationale}`);
+      }
       if (fmtList) lines.push(`- **Title Format Mix:** ${fmtList}`);
       if (r.topPatterns.length > 0) {
         lines.push(`- **Recurring Title Hook Words:** ${r.topPatterns.join(', ')}`);
@@ -1244,6 +1247,7 @@ function formatEnrichedDataPacket(params: {
           }
           if (c.relativeToMedian !== null)
             metricsBits.push(`${c.relativeToMedian.toFixed(1)}x median`);
+          if (c.viewsPerSub !== null) metricsBits.push(`${c.viewsPerSub.toFixed(2)}x subs`);
           if (c.subscribers !== null)
             metricsBits.push(`${formatCompactNumber(c.subscribers)} subs`);
           if (c.engagementRatePct !== null)
@@ -1544,13 +1548,14 @@ function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
     '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO synthetic hype, NO padded meta-tables stealing space from the script.',
     '  - **No Bow-Tie Paragraph Closers (CRITICAL):** At least **60% of paragraphs must NOT end with a neat wrap-up sentence.** Pull forward into the next beat with an exception, sharp question, contradiction, or sudden shift in scale.',
     '  - **No False Agency & No Inflated `-ing` Tails:** Never let inanimate concepts act human (*"the data tells us"*, *"gravity refuses"*, *"the paper whispers"*) — name the actual team, instrument, or mechanism. Never tack faux-profound `-ing` clauses onto facts (*"...releasing the catalog, marking a pivotal moment"*); end the sentence cleanly on the fact.',
-    '  - **Hard Em-Dash Cap & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words** (prefer commas, periods, or natural pauses). Ban fake-profound one-liners (*"Let that sink in."*, *"And that changes everything."*, *"The future isn\'t coming. It\'s already here."*) and sweeping unmeasured absolutes (*"every scientist"*, *"always"*, *"never"*).',
+    '  - **Hard Em-Dash Cap & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words** (en-dashes for numeric ranges like `12–15m` are fine). Ban fake-profound one-liners (*"Let that sink in."*, *"And that changes everything."*, *"The future isn\'t coming. It\'s already here."*) and sweeping unmeasured absolutes (*"every scientist"*, *"always"*, *"never"*).',
+    '  - **No Staging, Hollow Pivots, or Vague Attributions:** Never argue with an unprompted strawman (*"I\'m not saying X, but..."*), skip empty pivots (*"the part that matters is..."*), cut redundant context loops, and never hide behind *"experts agree"* / *"many scientists believe"* — name the actual paper, mission, or researcher.',
     '  - **Adjective Cap & Banned Stock Analogies:** Cut ~80% of filler intensifiers. Avoid tired AI analogies (*"Earth the size of a marble/soccer ball"*, *"grain of sand on a beach"*, *"cosmic neighborhood"*). Prefer concrete, less-expected real-world comparisons tied directly to the actual number.',
     '  - **Soft Editorial Honesty (Human Trust Signal):** Sound like a smart creator who admits uncertainty plainly (*"this part is still mostly on paper"*, *"that headline looks huge until you check the error bar"*) instead of sounding artificially neutral and polished.',
     "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). No sentence should leave a narrator breathless when read aloud.",
-    '  - **Mandatory 2-Pass Internal Rewrite:**',
+    '  - **Mandatory 2-Pass Internal Rewrite + 50-Point Human Rubric:**',
     '    - *Pass A (Internal Draft):* Build maximum scientific depth, curiosity tension, and viral pacing.',
-    '    - *Pass B (Ruthless Human Script-Doctor Rewrite):* Re-read every single sentence aloud mentally. Strip any phrase that smells like an LLM, generic YouTube guru, or Wikipedia summary. Output ONLY the polished Pass B version.',
+    '    - *Pass B (Ruthless Human Script-Doctor Rewrite):* Score internally from 1–10 on **Directness, Rhythm, Trust, Authenticity, and Density**. If total is **below 38/50**, rewrite the weakest paragraphs until every sentence reads cleanly aloud with zero LLM residue. Output ONLY the polished Pass B version (do not print the rubric table).',
     '  - Strictly adapt diction, sentence rhythm, and emotional temperature to the selected tone above — changing the tone must noticeably transform how the English sounds.',
     '- **Zero Reused Content / Copyright Safety:** NEVER copy, mirror beat-for-beat, or closely paraphrase any attached reference YouTube video. Craft a transformative, wholly original angle, structure, and analogies.',
   ];
@@ -1769,8 +1774,8 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - **هشدار قرمز لینک‌ها و منابع:** فقط ادعاها، اعداد، تاریخ‌ها و لینک‌های مهم را در یک جدول کوتاه بررسی کن: `ادعا/عدد | وضعیت ([قطعی] / [تخمینی] / [نیاز به بررسی]) | منبع در Allowlist یا [SEARCH QUERY] | اصلاح پیشنهادی`. لینک ساختگی را معتبر ننویس.',
     '',
     '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + نمره فشرده (از ۱۰):**',
-    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) تیتر و تامنیل، (۲) قلاب ۵ ثانیه اول، (۳) کشش میانه، (۴) عمق علمی و تازگی، (۵) انسانی بودن لحن**.',
-    '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
+    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
+    '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
     '',
     '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**',
     `   - ${translationDirective}`,
