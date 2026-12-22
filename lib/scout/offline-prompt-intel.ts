@@ -137,11 +137,26 @@ export interface OfflineSearchIntel {
   topVideos: OfflineSearchVideoSummary[];
 }
 
+export interface TitleDnaSummary {
+  sampleCount: number;
+  avgChars: number;
+  lengthBand: string;
+  winningTriggers: Array<{ label: string; count: number }>;
+  saturatedWords: string[];
+}
+
+export interface CommentBuckets {
+  questions: string[];
+  skepticism: string[];
+  highlights: string[];
+}
+
 export interface BrainSynthesis {
   activeEngines: string[];
   formatVerdict: 'long' | 'short' | 'hybrid';
   formatRationale: string;
   provenHookWords: string[];
+  titleDna: TitleDnaSummary | null;
   convergenceSignals: string[];
   competitorHooks: Array<{
     videoTitle: string;
@@ -150,6 +165,7 @@ export interface BrainSynthesis {
     chapterCount: number;
   }>;
   audienceQuestions: string[];
+  commentBuckets: CommentBuckets;
   creatorTagSignals: Array<{ tag: string; title: string; note: string }>;
   recommendedUploadWindow: string;
 }
@@ -200,6 +216,209 @@ export interface CollectOfflineProjectIntelInput {
 const YOUTUBE_SIGNAL_RE =
   /\b(?:policy|policies|monetiz\w*|partner program|reused|repetitive|inauthentic|synthetic|ai|shorts|algorithm|recommendation|discovery|thumbnail|title|ctr|copyright)\b/i;
 
+const BROAD_SPACE_STOP_WORDS = new Set([
+  'earth',
+  'space',
+  'science',
+  'scientific',
+  'new',
+  'year',
+  'years',
+  'discoveries',
+  'discovery',
+  'mission',
+  'missions',
+  'image',
+  'images',
+  'photo',
+  'nasa',
+  'esa',
+  'look',
+  'looks',
+  'back',
+  'first',
+  'today',
+  'video',
+  'videos',
+  'data',
+  'world',
+  'planet',
+  'planets',
+  'solar',
+  'system',
+  'universe',
+  'cosmic',
+  'sky',
+  'night',
+  'view',
+  'sees',
+  'shows',
+  'finds',
+  'found',
+  'says',
+  'news',
+  'update',
+  'updates',
+  'week',
+  'month',
+  'time',
+  'life',
+  'human',
+  'humans',
+  'collects',
+  'samples',
+  'blog',
+  'sols',
+  'colorful',
+  'extraordinary',
+  'reveals',
+  'revealed',
+  'snaps',
+  'way',
+  'away',
+  'tiny',
+  'mass',
+  'compression',
+  'hole',
+  'holes',
+  'large',
+  'small',
+  'big',
+  'real',
+  'true',
+  'full',
+  'best',
+  'most',
+  'more',
+  'less',
+  'high',
+  'low',
+  'part',
+  'what',
+  'how',
+  'why',
+  'about',
+  'from',
+  'with',
+  'into',
+  'over',
+  'near',
+  'deep',
+  'dive',
+  'story',
+  'guide',
+  'explained',
+  'fact',
+  'facts',
+]);
+
+const RSS_NAV_NOISE_RE =
+  /^(?:APOD\s+Science\s+APOD.*?Archive\s+Submissions.*?astronomy\s+picture\s+of\s+the\s+day\s*|(?:Curiosity|Perseverance)\s+Navigation.*?\b\d+\s+min\s+read\s*|\d+\s+min\s+read\s*)/i;
+
+const FACT_SENTENCE_RE =
+  /\b(?:\d+(?:[.,]\d+)?%?(?:\s*(?:km|miles|au|ly|light[- ]years?|parsecs?|pc|kpc|mpc|solar masses?|m☉|ev|gev|tev|hz|ghz|kelvin|k|celsius|°c|million|billion|trillion|dollars|years?|months?|days?|hours?|minutes?|seconds?|sols?|m\/s|km\/s))?)\b|\b(?:nasa|esa|jaxa|stsci|jwst|webb|hubble|chandra|eht|ligo|virgo|kagra|cern|arxiv|nature|apj|agu|roman|euclid|gaia|alma|vlt|keck|perseverance|curiosity|artemis|spacex|europa clipper|osiris|confirmed|observed|measured|detected|estimated|preliminary|candidate|model|uncertainty|error bar|margin|bound|projected|spectrum|orbit|binary|merger|event horizon|schwarzschild|gravitational)\b|["“”]/i;
+
+const SKEPTIC_COMMENT_RE =
+  /\b(?:actually|wrong|incorrect|myth|false|fake|misleading|not true|disagree|clickbait|exaggerat\w*|technically|well actually|radius|diameter|projected|bound|estimate[ds]?|unconfirmed|debunk\w*|but wait|however|doesn't|isn't|wasn't|aren't|can't|won't|wouldn't|forgot|missed)\b/i;
+
+const QUESTION_START_RE =
+  /^(?:how|why|what|does|do|did|is|are|was|were|can|could|would|should|will|if|when|where|which|who)\b/i;
+
+/**
+ * Strips common RSS website navigation chrome (e.g. APOD link headers, "X min read" preambles)
+ * without touching scientific prose.
+ */
+export function cleanRssNoise(raw: string): string {
+  let text = raw.replace(/\s+/g, ' ').trim();
+  if (!text) return '';
+  text = text.replace(RSS_NAV_NOISE_RE, '').trim();
+  text = text.replace(
+    /\bToday['’]s APOD Archive Submissions Search APOD Calendar RSS Education About Discuss APOD\b/gi,
+    '',
+  );
+  text = text.replace(
+    /\bDiscover the cosmos! Each day a different image or photograph of our fascinating universe is featured, along with a brief explanation written by a professional astronomer\.\s*/gi,
+    '',
+  );
+  text = text.replace(/\b\[…\]|\[\.\.\.\]/g, '…');
+  return text.replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Distills long article excerpts down to high-signal factual sentences (numbers, units, dates,
+ * missions, quotes, and uncertainty qualifiers) so prompts stay lean and sharp.
+ */
+export function distillFactSentences(raw: string, maxChars = 900): string {
+  const cleaned = cleanRssNoise(raw);
+  if (!cleaned) return '';
+  if (cleaned.length <= maxChars) return cleaned;
+
+  const sentences = cleaned
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 28);
+
+  if (sentences.length <= 2) {
+    return `${cleaned.slice(0, Math.max(80, maxChars - 1)).trimEnd()}…`;
+  }
+
+  const scored = sentences.map((sentence, idx) => {
+    let score = idx === 0 ? 3 : 0;
+    if (FACT_SENTENCE_RE.test(sentence)) score += 4;
+    if (/\d/.test(sentence)) score += 2;
+    if (
+      /\b(?:estimate|preliminary|uncertain|suggest|candidate|debate|model|limit|error)\b/i.test(
+        sentence,
+      )
+    ) {
+      score += 2;
+    }
+    if (
+      /\b(?:subscribe|newsletter|click here|cookie|privacy policy|read more|image credit)\b/i.test(
+        sentence,
+      )
+    ) {
+      score -= 8;
+    }
+    return { sentence, idx, score };
+  });
+
+  const picked = scored
+    .filter((item) => item.score > 0)
+    .sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+  const chosen: Array<{ sentence: string; idx: number }> = [];
+  let total = 0;
+  for (const item of picked) {
+    if (chosen.length >= 6) break;
+    if (total + item.sentence.length + 2 > maxChars && chosen.length > 0) continue;
+    chosen.push({ sentence: item.sentence, idx: item.idx });
+    total += item.sentence.length + 2;
+  }
+
+  if (chosen.length === 0) {
+    return `${cleaned.slice(0, Math.max(80, maxChars - 1)).trimEnd()}…`;
+  }
+
+  chosen.sort((a, b) => a.idx - b.idx);
+  return chosen.map((c) => c.sentence).join(' ');
+}
+
+interface ProjectKeywordSet {
+  coreTokens: Set<string>;
+  briefTokens: Set<string>;
+  tokens: Set<string>;
+  phrases: string[];
+  hasSpecificCore: boolean;
+}
+
+function addStemAliases(target: Set<string>, token: string): void {
+  target.add(token);
+  if (token.length >= 5 && token.endsWith('s') && !token.endsWith('ss')) {
+    target.add(token.slice(0, -1));
+  }
+}
+
 function buildProjectKeywordSet(params: {
   project: ResearchProject;
   projectStories: Story[];
@@ -207,27 +426,55 @@ function buildProjectKeywordSet(params: {
   annotations?: Record<string, ItemAnnotation>;
   glossary?: GlossaryEntry[];
   customFocus?: string;
-}): { tokens: Set<string>; phrases: string[] } {
+}): ProjectKeywordSet {
   const { project, projectStories, projectVideos, annotations, glossary, customFocus } = params;
-  const parts: string[] = [project.name, project.description ?? '', customFocus ?? ''];
-
-  for (const s of projectStories) {
-    parts.push(s.title);
-    const note = annotations?.[`story:${s.id}`]?.note;
-    if (note) parts.push(note);
-  }
-  for (const v of projectVideos) {
-    parts.push(v.title);
-    const note = annotations?.[`video:${v.id}`]?.note;
-    if (note) parts.push(note);
-  }
-
-  const combined = parts.join(' ').trim();
-  const baseTokens = tokenizeTitle(combined);
-  const tokenSet = new Set<string>(baseTokens);
+  const titleTokensRaw = tokenizeTitle(project.name);
+  const specificTitleTokens = titleTokensRaw.filter(
+    (t) => t.length >= 3 && !BROAD_SPACE_STOP_WORDS.has(t),
+  );
+  const coreTokens = new Set<string>();
+  const briefTokens = new Set<string>();
   const phrases: string[] = [];
 
-  const normCombined = normalizeResearchText(combined);
+  const normName = normalizeResearchText(project.name);
+  if (titleTokensRaw.length >= 2 && normName.length >= 5) {
+    phrases.push(normName);
+  }
+  for (const tok of titleTokensRaw) {
+    if (tok.length < 3) continue;
+    if (specificTitleTokens.length > 0 && BROAD_SPACE_STOP_WORDS.has(tok)) continue;
+    addStemAliases(coreTokens, tok);
+  }
+  // Handle compound names like "BLACKHOLE" / "STARSHIP" / "MOONBASE"
+  if (normName === 'blackhole' || normName === 'blackholes') {
+    phrases.push('black hole');
+    coreTokens.add('black');
+    coreTokens.add('blackhole');
+    coreTokens.add('blackholes');
+  }
+
+  const briefParts: string[] = [project.description ?? '', customFocus ?? ''];
+  for (const s of projectStories) {
+    briefParts.push(s.title);
+    const note = annotations?.[`story:${s.id}`]?.note;
+    if (note) briefParts.push(note);
+  }
+  for (const v of projectVideos) {
+    briefParts.push(v.title);
+    const note = annotations?.[`video:${v.id}`]?.note;
+    if (note) briefParts.push(note);
+  }
+
+  const briefCombined = briefParts.join(' ').trim();
+  const normCombined = normalizeResearchText(`${project.name} ${briefCombined}`);
+  for (const tok of tokenizeTitle(briefCombined)) {
+    if (tok.length < 3) continue;
+    if (specificTitleTokens.length > 0 && BROAD_SPACE_STOP_WORDS.has(tok)) continue;
+    if (!coreTokens.has(tok)) addStemAliases(briefTokens, tok);
+  }
+
+  const allTokens = new Set<string>([...coreTokens, ...briefTokens]);
+
   if (glossary && glossary.length > 0 && normCombined) {
     for (const entry of glossary) {
       const srcNorm = normalizeResearchText(entry.source);
@@ -238,46 +485,187 @@ function buildProjectKeywordSet(params: {
       const firstSrc = srcTokens[0];
       const firstTgt = tgtTokens[0];
       const hitSrc =
-        (srcTokens.length === 1 && firstSrc !== undefined && tokenSet.has(firstSrc)) ||
+        (srcTokens.length === 1 && firstSrc !== undefined && allTokens.has(firstSrc)) ||
         (srcTokens.length > 1 && normCombined.includes(srcNorm));
       const hitTgt =
-        (tgtTokens.length === 1 && firstTgt !== undefined && tokenSet.has(firstTgt)) ||
+        (tgtTokens.length === 1 && firstTgt !== undefined && allTokens.has(firstTgt)) ||
         (tgtTokens.length > 1 && normCombined.includes(tgtNorm));
 
       if (hitSrc || hitTgt) {
-        for (const t of [...srcTokens, ...tgtTokens]) tokenSet.add(t);
-        if (srcNorm.length >= 3) phrases.push(srcNorm);
-        if (tgtNorm.length >= 3) phrases.push(tgtNorm);
+        for (const t of [...srcTokens, ...tgtTokens]) {
+          if (t.length >= 3 && !BROAD_SPACE_STOP_WORDS.has(t)) {
+            addStemAliases(coreTokens, t);
+            addStemAliases(allTokens, t);
+          }
+        }
+        if (srcNorm.length >= 4) phrases.push(srcNorm);
+        if (tgtNorm.length >= 4) phrases.push(tgtNorm);
       }
     }
   }
 
-  return { tokens: tokenSet, phrases };
+  return {
+    coreTokens,
+    briefTokens,
+    tokens: allTokens,
+    phrases: [...new Set(phrases)],
+    hasSpecificCore: specificTitleTokens.length > 0 || coreTokens.size > 0,
+  };
+}
+
+function scoreStoryRelevance(
+  title: string,
+  summary: string,
+  keywords: ProjectKeywordSet,
+): { score: number; matched: string[]; hitCore: boolean } {
+  if ((!title.trim() && !summary.trim()) || keywords.tokens.size === 0) {
+    return { score: 0, matched: [], hitCore: false };
+  }
+  const cleanSum = cleanRssNoise(summary);
+  const normTitle = normalizeResearchText(title);
+  const normSum = normalizeResearchText(cleanSum);
+  const titleTokens = new Set<string>();
+  for (const t of tokenizeTitle(title)) addStemAliases(titleTokens, t);
+  const sumTokens = new Set<string>();
+  for (const t of tokenizeTitle(cleanSum)) addStemAliases(sumTokens, t);
+
+  const matched: string[] = [];
+  let score = 0;
+  let hitCore = false;
+
+  for (const phrase of keywords.phrases) {
+    if (normTitle.includes(phrase)) {
+      score += 8;
+      hitCore = true;
+      matched.push(phrase);
+    } else if (normSum.includes(phrase)) {
+      score += 4;
+      hitCore = true;
+      matched.push(phrase);
+    }
+  }
+
+  for (const tok of keywords.coreTokens) {
+    if (tok.length < 3) continue;
+    if (titleTokens.has(tok)) {
+      score += 6;
+      hitCore = true;
+      matched.push(tok);
+    } else if (sumTokens.has(tok)) {
+      score += 2;
+      hitCore = true;
+      matched.push(tok);
+    }
+  }
+
+  for (const tok of keywords.briefTokens) {
+    if (tok.length < 3) continue;
+    if (titleTokens.has(tok)) {
+      score += 3;
+      matched.push(tok);
+    } else if (sumTokens.has(tok)) {
+      score += 1;
+      matched.push(tok);
+    }
+  }
+
+  return { score, matched: [...new Set(matched)].slice(0, 5), hitCore };
 }
 
 function scoreTextRelevance(
   text: string,
-  keywords: { tokens: Set<string>; phrases: string[] },
+  keywords: ProjectKeywordSet,
 ): { score: number; matched: string[] } {
-  if (!text.trim() || keywords.tokens.size === 0) return { score: 0, matched: [] };
-  const norm = normalizeResearchText(text);
-  const textTokens = new Set(tokenizeTitle(text));
-  const matched: string[] = [];
-  let score = 0;
+  const res = scoreStoryRelevance(text, '', keywords);
+  return { score: res.score, matched: res.matched };
+}
 
-  for (const phrase of keywords.phrases) {
-    if (norm.includes(phrase)) {
-      score += 4;
-      matched.push(phrase);
+function buildTitleDnaSummary(titles: string[]): TitleDnaSummary | null {
+  const cleanTitles = [
+    ...new Set(titles.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean)),
+  ];
+  if (cleanTitles.length < 2) return null;
+
+  const lengths = cleanTitles.map((t) => t.length).sort((a, b) => a - b);
+  const avgChars = Math.round(lengths.reduce((sum, n) => sum + n, 0) / lengths.length);
+  const p25 = lengths[Math.floor(lengths.length * 0.25)] ?? lengths[0] ?? avgChars;
+  const p75 =
+    lengths[Math.min(lengths.length - 1, Math.floor(lengths.length * 0.75))] ??
+    lengths[lengths.length - 1] ??
+    avgChars;
+  const lengthBand = `${p25}–${p75} chars`;
+
+  const triggers: Array<{ label: string; count: number; re: RegExp }> = [
+    {
+      label: 'Numbers / Scale',
+      count: 0,
+      re: /\b\d+(?:[.,]\d+)?\s*(?:%|x|k|m|b|km|ly|years?|million|billion|trillion)?\b/i,
+    },
+    { label: 'Question Gap', count: 0, re: /\?$/ },
+    { label: 'How / Why', count: 0, re: /\b(?:how|why|what happens|what if)\b/i },
+    {
+      label: 'Contrast / Vs',
+      count: 0,
+      re: /\b(?:vs\.?|versus|wrong|myth|actually|secret|hidden|never|impossible|terrifying|real reason)\b/i,
+    },
+    {
+      label: 'Superlative / Extreme',
+      count: 0,
+      re: /\b(?:largest|biggest|smallest|fastest|closest|oldest|strangest|first|last|only|extreme|deadliest|brightest|darkest)\b/i,
+    },
+  ];
+
+  const wordFreq = new Map<string, number>();
+  for (const title of cleanTitles) {
+    for (const trig of triggers) {
+      if (trig.re.test(title)) trig.count += 1;
+    }
+    const seenInTitle = new Set<string>();
+    for (const tok of tokenizeTitle(title)) {
+      if (tok.length < 4 || BROAD_SPACE_STOP_WORDS.has(tok) || seenInTitle.has(tok)) continue;
+      seenInTitle.add(tok);
+      wordFreq.set(tok, (wordFreq.get(tok) ?? 0) + 1);
     }
   }
-  for (const tok of keywords.tokens) {
-    if (textTokens.has(tok)) {
-      score += 2;
-      matched.push(tok);
+
+  const winningTriggers = triggers
+    .filter((t) => t.count > 0)
+    .sort((a, b) => b.count - a.count)
+    .slice(0, 4)
+    .map(({ label, count }) => ({ label, count }));
+
+  const saturatedWords = [...wordFreq.entries()]
+    .filter(([, count]) => count >= 3)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([word]) => word);
+
+  return {
+    sampleCount: cleanTitles.length,
+    avgChars,
+    lengthBand,
+    winningTriggers,
+    saturatedWords,
+  };
+}
+
+function classifyComments(comments: string[]): CommentBuckets {
+  const questions: string[] = [];
+  const skepticism: string[] = [];
+  const highlights: string[] = [];
+
+  for (const raw of comments) {
+    const clean = raw.replace(/\s+/g, ' ').trim();
+    if (!clean || clean.length < 8) continue;
+    if ((clean.includes('?') || QUESTION_START_RE.test(clean)) && questions.length < 4) {
+      questions.push(clean);
+    } else if (SKEPTIC_COMMENT_RE.test(clean) && skepticism.length < 4) {
+      skepticism.push(clean);
+    } else if (highlights.length < 4) {
+      highlights.push(clean);
     }
   }
-  return { score, matched: [...new Set(matched)].slice(0, 5) };
+  return { questions, skepticism, highlights };
 }
 
 function readNum(val: unknown): number | null {
@@ -396,11 +784,14 @@ export function collectOfflineProjectIntel(
     const canon = story.url ? canonicalStoryUrl(story.url) : '';
     if (existingStoryIds.has(story.id) || (canon && existingStoryUrls.has(canon))) continue;
     const isLive = liveStoryIds.has(story.id);
-    const rel = scoreTextRelevance(`${story.title} ${story.summary}`, keywords);
-    if (!isLive && rel.score <= 0) continue;
+    const rel = scoreStoryRelevance(story.title, story.summary, keywords);
+    if (!isLive) {
+      if (rel.score < 4) continue;
+      if (keywords.hasSpecificCore && !rel.hitCore) continue;
+    }
     const officialBoost = story.official ? 1.5 : 0;
     const relevanceScore = isLive
-      ? Math.max(2.5, rel.score + 3) + officialBoost
+      ? Math.max(4, rel.score + 3) + officialBoost
       : rel.score + officialBoost;
     matchedSpaceStories.push({
       story,
@@ -412,7 +803,7 @@ export function collectOfflineProjectIntel(
   matchedSpaceStories.sort(
     (a, b) => b.relevanceScore - a.relevanceScore || (b.story.date ?? 0) - (a.story.date ?? 0),
   );
-  const topMatchedSpace = matchedSpaceStories.slice(0, 8);
+  const topMatchedSpace = matchedSpaceStories.slice(0, 5);
   const liveMatchCount = topMatchedSpace.filter((m) => m.matchedFromLive).length;
 
   // 2. Compute offline Content Gaps across local Space stories & all cached/saved videos.
@@ -793,14 +1184,26 @@ export function collectOfflineProjectIntel(
     ? `${bestTime.day} ${String(bestTime.hourUtc).padStart(2, '0')}:00 UTC (~${formatCompactStat(bestTime.medianViews)} median views)`
     : '';
 
+  const benchmarkTitles: string[] = [
+    ...projectVideos.map((v) => v.title),
+    ...(radarIntel?.topCandidates ?? []).map((c) => c.title),
+    ...(pythonScoutIntel?.topRows ?? []).map((r) => r.title),
+    ...(channelIntel?.topOutliers ?? []).map((o) => o.title),
+    ...(searchIntel?.topVideos ?? []).map((s) => s.title),
+  ];
+  const titleDna = buildTitleDnaSummary(benchmarkTitles);
+  const commentBuckets = classifyComments(audienceQuestions);
+
   const brainSynthesis: BrainSynthesis = {
     activeEngines,
     formatVerdict,
     formatRationale,
     provenHookWords: provenHookWords.slice(0, 10),
+    titleDna,
     convergenceSignals,
     competitorHooks: competitorHooks.slice(0, 5),
     audienceQuestions: audienceQuestions.slice(0, 8),
+    commentBuckets,
     creatorTagSignals: creatorTagSignals.slice(0, 10),
     recommendedUploadWindow,
   };

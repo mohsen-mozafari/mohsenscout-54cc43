@@ -11,7 +11,11 @@ import {
   isGoogleNewsWrapperUrl,
   sameTopicRecent,
 } from '../lib/scout/live-research-types';
-import { collectOfflineProjectIntel } from '../lib/scout/offline-prompt-intel';
+import {
+  cleanRssNoise,
+  collectOfflineProjectIntel,
+  distillFactSentences,
+} from '../lib/scout/offline-prompt-intel';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   buildProjectPrompt,
@@ -780,10 +784,10 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     assert.ok(built.prompt.includes('WEB SEARCH & LIVE CHECK'));
     assert.ok(built.prompt.includes('Preferred English Terminology'));
     assert.ok(!built.prompt.includes('تلسکوپ جیمز وب'));
-    assert.ok(built.persianAuditPrompt.includes('ترجمه خط‌به‌خط'));
+    assert.ok(built.persianAuditPrompt.includes('فارسی محاوره‌ای، گوش‌پسند'));
     assert.ok(built.persianAuditPrompt.includes('هشدار قرمز لینک‌ها و منابع'));
-    assert.ok(built.persianAuditPrompt.includes('ممیزی «ضد هوش مصنوعی»'));
-    assert.ok(built.persianAuditPrompt.includes('دیدن دو ویدیوی رقیب در ۲۰ دقیقه'));
+    assert.ok(built.persianAuditPrompt.includes('جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی'));
+    assert.ok(built.persianAuditPrompt.includes('عمق علمی و تازگی'));
     assert.ok(built.persianAuditPrompt.includes('تلسکوپ جیمز وب'));
     assert.ok(!built.persianAuditPrompt.includes('موشک نامرتبط'));
   }
@@ -814,7 +818,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.ok(longSci.prompt.includes('engagement'));
   assert.ok(longSci.prompt.includes('Official Agency/Institution'));
   assert.ok(longSci.prompt.includes('Pattern-Interrupt Self-Audit'));
-  assert.ok(longSci.prompt.includes('Outperform Matrix'));
+  assert.ok(longSci.prompt.includes('Angle Delta'));
   assert.ok(longSci.prompt.includes('James Webb Space Telescope'));
   assert.ok(!longSci.prompt.includes('تلسکوپ جیمز وب'));
   assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
@@ -1772,7 +1776,7 @@ void test('Final Audit Fixes — strict topic matching, Google News wrapper dete
   assert.ok(!built.prompt.includes('NO research articles/news stories are attached'));
   assert.ok(built.prompt.includes('do NOT claim the packet has zero sources'));
 
-  assert.ok(built.prompt.includes('TOKEN-BUDGET RULE (SCRIPT-FIRST)'));
+  assert.ok(built.prompt.includes('TOKEN-BUDGET RULE (SCRIPT-FIRST'));
   assert.ok(built.prompt.includes('~75%+ of your entire response'));
   assert.ok(built.prompt.includes('NO markdown image embeds'));
   assert.ok(built.prompt.includes('that number needs one important footnote'));
@@ -1785,4 +1789,208 @@ void test('Final Audit Fixes — strict topic matching, Google News wrapper dete
   assert.ok(built.persianAuditPrompt.includes('دوباره ترجمه نکن'));
   assert.ok(built.persianAuditPrompt.includes('وضعیت جست‌وجوی وب + هشدار قرمز لینک‌ها و منابع'));
   assert.ok(built.persianAuditPrompt.includes(`امتیاز آمادگی: ${built.audit.readinessScore}/100`));
+});
+
+void test('Prompt Power Upgrades — noise-free matching, RSS stripping, fact distillation, Title DNA, 3-bucket comments, Voice Card, and two-phase workflow', () => {
+  // 1) RSS chrome stripping & fact-dense distillation
+  const noisyApod =
+    "APOD Science APOD APOD: 2026 December 22 – Today's APOD Archive Submissions Search APOD Calendar RSS Education About Discuss APOD Astronomy Picture of the Day Discover the cosmos! Each day a different image or photograph of our fascinating universe is featured, along with a brief explanation written by a professional astronomer. Gaia mapped 1.8 billion stars across the Milky Way with microarcsecond precision.";
+  const cleanedApod = cleanRssNoise(noisyApod);
+  assert.ok(!cleanedApod.includes('Archive Submissions'));
+  assert.ok(cleanedApod.includes('Gaia mapped 1.8 billion stars'));
+
+  const longBody = [
+    'Welcome back to our weekly space recap newsletter.',
+    'Click here to subscribe for more updates every Friday morning.',
+    'NASA Chandra measured a projected separation of 1,300 light-years between two supermassive black hole candidates.',
+    'Astronomers cautioned that the mass estimate carries roughly a 40% uncertainty margin depending on the model.',
+    'Enjoy reading this overview and share it with friends who love astronomy and night sky photography.',
+    'Follow-up JWST spectroscopy in 2027 is expected to clarify whether the pair is gravitationally bound.',
+  ]
+    .join(' ')
+    .repeat(3);
+  const distilled = distillFactSentences(longBody, 500);
+  assert.ok(distilled.includes('1,300 light-years'));
+  assert.ok(distilled.includes('40% uncertainty'));
+  assert.ok(!distilled.includes('subscribe'));
+
+  // 2) Noise-free BLACKHOLE matching ignores unrelated generic Earth/ISS stories even if brief mentions "Earth"
+  const now = Date.parse('2026-12-22T00:00:00Z');
+  const bhProject = {
+    id: 'proj-bh-clean',
+    name: 'BLACKHOLE',
+    description: 'Tiny black holes, Earth mass compression, and LIGO discoveries',
+    storyIds: [],
+    videoIds: [],
+    createdAt: now - 10_000,
+    updatedAt: now,
+  };
+  const cleanIntel = collectOfflineProjectIntel({
+    project: bhProject,
+    projectStories: [],
+    projectVideos: [],
+    spaceDeskStories: [
+      {
+        id: 'chandra-bh-pair',
+        title: 'Close Black Hole Pair Confirmed by Chandra',
+        url: 'https://www.nasa.gov/image-detail/pair-of-supermassive-black-holes/',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        summary: 'Tightest orbiting pair of supermassive black holes in the young universe.',
+        body: '',
+        date: now - 86_400_000,
+      },
+      {
+        id: 'earth-osiris',
+        title: 'OSIRIS-APEX Sees Earth from a Distance',
+        url: 'https://www.nasa.gov/image-detail/earth-from-distance-ega/',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        summary: 'OSIRIS-APEX imaged Earth from 2,100 miles above the surface.',
+        body: '',
+        date: now - 86_400_000,
+      },
+      {
+        id: 'iss-earth',
+        title: 'A Colorful View from the International Space Station',
+        url: 'https://www.nasa.gov/image-detail/iss075e0292191/',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        summary: 'City lights across Southeast Asia captured above Earth.',
+        body: '',
+        date: now - 86_400_000,
+      },
+      {
+        id: 'curiosity-holes',
+        title: "NASA's Curiosity Mars Rover Collects Samples",
+        url: 'https://www.nasa.gov/image-detail/pia26804/',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        summary: '49 drill holes captured by Curiosity on Mars.',
+        body: '',
+        date: now - 86_400_000,
+      },
+    ],
+    lastRadarSearch: {
+      query: 'Blackhole',
+      days: 30,
+      items: [
+        makeVideo(
+          'td1',
+          'Why a 2cm Black Hole Breaks Physics',
+          410_000,
+          'PT12M00S',
+          5,
+          now,
+          'UC1',
+          'SpaceA',
+        ),
+        makeVideo(
+          'td2',
+          'Could a Black Hole Swallow Earth in 10 Seconds?',
+          390_000,
+          'PT11M30S',
+          4,
+          now,
+          'UC2',
+          'SpaceB',
+        ),
+        makeVideo(
+          'td3',
+          'How Black Hole Mass Actually Works vs Movies',
+          280_000,
+          'PT13M10S',
+          6,
+          now,
+          'UC3',
+          'SpaceC',
+        ),
+      ],
+      subscriberCounts: { UC1: 40_000, UC2: 60_000, UC3: 55_000 },
+      savedAt: now,
+    },
+    videoTranscripts: {
+      td1: {
+        videoId: 'td1',
+        language: 'en',
+        isAutoGenerated: false,
+        wordCount: 500,
+        openingHook: 'Shrink Earth to a coin and everything changes.',
+        excerpt: 'Schwarzschild radius equals 2GM over c squared.',
+        chapters: [],
+        topComments: [
+          'Wait, is 2 cm the diameter or the radius?',
+          'Actually the event horizon diameter is ~1.77 cm for 1 Earth mass!',
+          'That visual explanation finally clicked for me.',
+        ],
+        fetchedAt: now,
+      },
+    },
+  });
+
+  // Only the genuine black hole article matches — zero ISS/OSIRIS/Curiosity noise!
+  assert.equal(cleanIntel.matchedSpaceStories.length, 1);
+  assert.equal(cleanIntel.matchedSpaceStories[0]?.story.id, 'chandra-bh-pair');
+  assert.ok(cleanIntel.brainSynthesis.titleDna);
+  assert.equal(cleanIntel.brainSynthesis.titleDna?.sampleCount, 3);
+  assert.ok(cleanIntel.brainSynthesis.titleDna?.winningTriggers.length);
+  assert.ok(cleanIntel.brainSynthesis.commentBuckets.questions.length >= 1);
+  assert.ok(cleanIntel.brainSynthesis.commentBuckets.skepticism.length >= 1);
+
+  const voiceCard = {
+    sampleHook: 'You think size means weight. Gravity disagrees.',
+    sampleVoice: 'Short punches. Clear math. Zero fluff.',
+    avoidPhrases: 'cosmic dance, marble analogy',
+    updatedAt: now,
+  };
+
+  // Phase 1: compact packaging picker only
+  const p1 = buildProjectPrompt({
+    project: bhProject,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    offlineIntel: cleanIntel,
+    mode: 'long',
+    tone: 'scientific',
+    workflow: 'phase1',
+    voiceCard,
+    persianStyle: 'faithful',
+    capturedAt: now,
+  });
+  assert.ok(p1.prompt.includes('STEP 1 OF 2 — PACKAGING PICKER ONLY'));
+  assert.ok(p1.prompt.includes('ULTRA-CRISP OUTPUT RULE'));
+  assert.ok(p1.prompt.includes('CREATOR VOICE DNA'));
+  assert.ok(p1.prompt.includes('You think size means weight.'));
+  assert.ok(p1.prompt.includes('Measured Title DNA'));
+  assert.ok(p1.prompt.includes('3-Bucket Audience Comment Mining'));
+  assert.ok(p1.prompt.includes('No Bow-Tie Paragraph Closers'));
+  assert.ok(p1.persianAuditPrompt.includes('وفادار، خط‌به‌خط'));
+
+  // Phase 2: pure script locked onto chosen winning angle
+  const p2 = buildProjectPrompt({
+    project: bhProject,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    offlineIntel: cleanIntel,
+    mode: 'long',
+    tone: 'scientific',
+    workflow: 'phase2',
+    selectedAngle: 'A 2cm Object With Earth Mass Breaks Intuition',
+    voiceCard,
+    persianStyle: 'natural',
+    capturedAt: now,
+  });
+  assert.ok(p2.prompt.includes('STEP 2 OF 2 — PURE SCRIPT ONLY'));
+  assert.ok(p2.prompt.includes('LOCKED WINNING TITLE / ANGLE'));
+  assert.ok(p2.prompt.includes('A 2cm Object With Earth Mass Breaks Intuition'));
+  assert.ok(p2.persianAuditPrompt.includes('فارسی محاوره‌ای، گوش‌پسند'));
+  assert.ok(p2.persianAuditPrompt.includes('پاس جراحی مفاصل متن'));
 });

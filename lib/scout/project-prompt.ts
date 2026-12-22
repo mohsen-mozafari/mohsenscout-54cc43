@@ -1,6 +1,11 @@
 import type { LiveResearchSummary } from './live-research-types';
-import type { OfflineProjectIntel } from './offline-prompt-intel';
+import {
+  cleanRssNoise,
+  distillFactSentences,
+  type OfflineProjectIntel,
+} from './offline-prompt-intel';
 import type { Story } from './feed';
+import { hasVoiceCardContent, type CreatorVoiceCard } from './voice-card';
 import {
   formatTimestamp,
   type GlossaryEntry,
@@ -25,6 +30,8 @@ export type LongPromptLength = '8-10m' | '12-15m' | '18-25m';
 export type ShortPromptLength = '30-45s' | '45-60s';
 export type PromptTargetLength = LongPromptLength | ShortPromptLength;
 export type PromptAudienceDepth = 'broad' | 'deep' | 'story';
+export type PromptWorkflow = 'single' | 'phase1' | 'phase2';
+export type PersianOutputStyle = 'natural' | 'faithful';
 
 export const AUDIENCE_DEPTH_OPTIONS: ReadonlyArray<{
   id: PromptAudienceDepth;
@@ -227,6 +234,10 @@ export interface BuildProjectPromptInput {
   targetLength?: PromptTargetLength;
   requireWebVerification?: boolean;
   customFocus?: string;
+  workflow?: PromptWorkflow;
+  selectedAngle?: string;
+  voiceCard?: CreatorVoiceCard | null;
+  persianStyle?: PersianOutputStyle;
   capturedAt?: number;
 }
 
@@ -880,6 +891,17 @@ function formatEnrichedDataPacket(params: {
         `- **Proven Breakout Hook Words (Radar + Channel DNA):** ${syn.provenHookWords.join(', ')}`,
       );
     }
+    if (syn.titleDna && (hasEnabledRadarOrSearchForBrain || hasEnabledChannelForBrain)) {
+      const td = syn.titleDna;
+      const trigStr = td.winningTriggers.map((t) => `${t.label} (${t.count})`).join(', ');
+      lines.push(
+        `- **Measured Title DNA (${td.sampleCount} benchmark titles):** Target band **${td.lengthBand}** (avg ${td.avgChars} chars)` +
+          (trigStr ? ` · Active triggers: ${trigStr}` : '') +
+          (td.saturatedWords.length > 0
+            ? ` · **Overused words to differentiate from:** ${td.saturatedWords.join(', ')}`
+            : ''),
+      );
+    }
     if (filteredSignals.length > 0) {
       lines.push('- **Cross-Engine Convergence Signals:**');
       for (const sig of filteredSignals) lines.push(`  - ${sig}`);
@@ -895,12 +917,34 @@ function formatEnrichedDataPacket(params: {
         );
       }
     }
-    if (
-      syn.audienceQuestions.length > 0 &&
-      (hasEnabledDirectVideoForBrain || hasEnabledRadarOrSearchForBrain)
-    ) {
-      lines.push('- **Real Viewer Questions & Objections from Comments (Address Directly):**');
-      for (const q of syn.audienceQuestions) lines.push(`  - "${q}"`);
+    if (hasEnabledDirectVideoForBrain || hasEnabledRadarOrSearchForBrain) {
+      const cb = syn.commentBuckets;
+      const hasBuckets =
+        cb && (cb.questions.length > 0 || cb.skepticism.length > 0 || cb.highlights.length > 0);
+      if (hasBuckets) {
+        lines.push('- **3-Bucket Audience Comment Mining (Answer Directly in Script):**');
+        if (cb.skepticism.length > 0) {
+          lines.push(
+            `  - *Skepticism / Corrections:* ${cb.skepticism.map((c) => `"${c}"`).join(' | ')}`,
+          );
+        }
+        if (cb.questions.length > 0) {
+          lines.push(
+            `  - *Unanswered Viewer Questions:* ${cb.questions.map((c) => `"${c}"`).join(' | ')}`,
+          );
+        }
+        if (cb.highlights.length > 0) {
+          lines.push(
+            `  - *High-Signal Reactions:* ${cb.highlights
+              .slice(0, 2)
+              .map((c) => `"${c}"`)
+              .join(' | ')}`,
+          );
+        }
+      } else if (syn.audienceQuestions.length > 0) {
+        lines.push('- **Real Viewer Questions & Objections from Comments (Address Directly):**');
+        for (const q of syn.audienceQuestions) lines.push(`  - "${q}"`);
+      }
     }
     if (syn.creatorTagSignals.length > 0) {
       lines.push('- **Creator Editorial Tags & Priority Notes:**');
@@ -1100,23 +1144,26 @@ function formatEnrichedDataPacket(params: {
           `- **Source:** ${s.source} (${s.official ? 'Official Agency/Institution' : 'Space News Outlet'}) · **Published:** ${pub} · **Matched keywords:** ${match.matchedTerms.join(', ')}${match.matchedFromLive ? ' · **[LIVE SEARCH HIT]**' : ''}`,
         );
         lines.push(`- **URL:** ${s.url}`);
-        if (s.summary.trim()) {
-          lines.push(`- **Summary:** ${s.summary.trim()}`);
+        const cleanedSummary = cleanRssNoise(s.summary);
+        if (cleanedSummary) {
+          lines.push(`- **Summary:** ${cleanedSummary}`);
         }
         const cached = cachedArticles?.[s.id];
         const cachedText =
-          cached && cached.paragraphs.length > 0 ? cached.paragraphs.join('\n\n').trim() : '';
+          cached && cached.paragraphs.length > 0 ? cached.paragraphs.join(' ').trim() : '';
         const bodyText = s.body.trim();
-        if (cachedText && cachedText !== s.summary.trim()) {
-          const trimmed = trimCleanly(cachedText, 1_500);
-          lines.push(
-            `- **Article Full-Text Excerpt (${match.matchedFromLive ? 'downloaded live article' : 'cached full article'}${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
-          );
+        if (cachedText && cleanRssNoise(cachedText) !== cleanedSummary) {
+          const distilled = distillFactSentences(cachedText, 950);
+          if (distilled) {
+            lines.push(
+              `- **Fact-Distilled Excerpt (${match.matchedFromLive ? 'live article' : 'cached article'}):** ${distilled}`,
+            );
+          }
         } else if (bodyText.length > s.summary.trim().length + 60) {
-          const trimmed = trimCleanly(bodyText, 1_500);
-          lines.push(
-            `- **Article Excerpt (feed body${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
-          );
+          const distilled = distillFactSentences(bodyText, 850);
+          if (distilled && distilled !== cleanedSummary) {
+            lines.push(`- **Fact-Distilled Excerpt (feed body):** ${distilled}`);
+          }
         }
       }
     }
@@ -1375,27 +1422,38 @@ function buildRoleSection(
   projectName: string,
   targetMeta: { label: string; targetWords: string },
   customFocus?: string,
+  workflow: PromptWorkflow = 'single',
+  selectedAngle?: string,
+  voiceCard?: CreatorVoiceCard | null,
 ): string {
   const toneCfg = getToneConfig(tone);
   const depthCfg =
     AUDIENCE_DEPTH_OPTIONS.find((item) => item.id === audienceDepth) ?? AUDIENCE_DEPTH_OPTIONS[0];
   const roleHeadline =
-    mode === 'short'
-      ? `You are an elite English YouTube Shorts showrunner, retention architect, and space-science fact-checker.`
-      : mode === 'titles'
-        ? `You are an elite English YouTube packaging strategist (high-CTR titles, thumbnails, and opening hooks) specializing in space, astronomy, and astrophysics channels.`
-        : mode === 'audit'
-          ? `You are a senior astrophysics research editor, primary-source fact-checker, and YouTube monetization-safety auditor.`
-          : `You are an elite English YouTube documentary writer, viral retention strategist, and space-science fact-checker.`;
+    workflow === 'phase1'
+      ? `You are an elite English YouTube viral packaging strategist (CTR titles, thumbnails, and 0–5s hooks) for space & science channels.`
+      : workflow === 'phase2'
+        ? `You are a top-1% human English YouTube scriptwriter and retention editor. Your ONLY job right now is the finished spoken script.`
+        : mode === 'short'
+          ? `You are an elite English YouTube Shorts showrunner, retention architect, and space-science fact-checker.`
+          : mode === 'titles'
+            ? `You are an elite English YouTube packaging strategist (high-CTR titles, thumbnails, and opening hooks) specializing in space, astronomy, and astrophysics channels.`
+            : mode === 'audit'
+              ? `You are a senior astrophysics research editor, primary-source fact-checker, and YouTube monetization-safety auditor.`
+              : `You are an elite English YouTube documentary writer, viral retention strategist, and space-science fact-checker.`;
 
   const missionLine =
-    mode === 'short'
-      ? `MISSION: Turn project "${projectName}" into a genuinely viral, shareable, 100% factually safe ENGLISH YouTube Short (${targetMeta.targetWords}) engineered for maximum 0–3s hook hold, average percentage viewed (>100% loop potential), and re-watchability.`
-      : mode === 'titles'
-        ? `MISSION: Engineer the highest-ceiling viral ENGLISH YouTube packaging for project "${projectName}" — titles, hooks, thumbnail concepts, and trend-aligned angles that maximize real CTR without deceptive clickbait or demonetization risk.`
-        : mode === 'audit'
-          ? `MISSION: Audit every data gap in project "${projectName}", verify the core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/unresolved mysteries, and deliver a rock-solid pre-recording blueprint for a viral English YouTube video.`
-          : `MISSION: Turn project "${projectName}" into an extraordinary, viral-caliber, 100% factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) that feels unmistakably written by a top human creator — engineered for maximum CTR, watch time, shares, and full YouTube monetization safety.`;
+    workflow === 'phase1'
+      ? `MISSION (STEP 1 OF 2 — PACKAGING PICKER ONLY): For project "${projectName}", give me the 3 sharpest, trend-current, non-generic **Title + Thumbnail + 0–5s Hook** triangles so I can pick ONE winner in 10 seconds. Do NOT write the full script yet and do NOT dump essays.`
+      : workflow === 'phase2'
+        ? `MISSION (STEP 2 OF 2 — PURE SCRIPT ONLY): Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for project "${projectName}" locked onto the chosen angle below. Spend 90%+ of your response on the script itself — zero meta-fluff.`
+        : mode === 'short'
+          ? `MISSION: Turn project "${projectName}" into a genuinely viral, shareable, 100% factually safe ENGLISH YouTube Short (${targetMeta.targetWords}) engineered for maximum 0–3s hook hold, average percentage viewed (>100% loop potential), and re-watchability.`
+          : mode === 'titles'
+            ? `MISSION: Engineer the highest-ceiling viral ENGLISH YouTube packaging for project "${projectName}" — titles, hooks, thumbnail concepts, and trend-aligned angles that maximize real CTR without deceptive clickbait or demonetization risk.`
+            : mode === 'audit'
+              ? `MISSION: Audit every data gap in project "${projectName}", verify the core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/unresolved mysteries, and deliver a rock-solid pre-recording blueprint for a viral English YouTube video.`
+              : `MISSION: Turn project "${projectName}" into an extraordinary, viral-caliber, 100% factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) that feels unmistakably written by a top human creator — engineered for maximum CTR, watch time, shares, and full YouTube monetization safety.`;
 
   const lines = [
     '# 1. ROLE, MISSION & CREATOR VOICE',
@@ -1406,12 +1464,36 @@ function buildRoleSection(
     toneCfg.voiceProfile,
     `**Audience & Scientific Depth Target:** ${depthCfg.enDirective}`,
     `**Tone Guardrail:** ${toneCfg.avoid}`,
-    'Push yourself to deliver top-1% YouTube craft — do NOT give a lazy generic outline, shallow summary, or safe cliché script. Every beat, comparison, visual cue, title, and transition must earn the viewer’s attention while staying strictly truthful.',
+    'NO bloated lectures or 1,000-word explanations — output crisp, usable, ready-to-film work.',
   ];
+
+  const angleClean = selectedAngle?.trim();
+  if (workflow === 'phase2' && angleClean) {
+    lines.push(
+      '',
+      `**LOCKED WINNING TITLE / ANGLE (BUILD THE ENTIRE SCRIPT AROUND THIS):**\n${angleClean}`,
+    );
+  }
 
   const focusClean = customFocus?.trim();
   if (focusClean) {
     lines.push('', `**CREATOR PRIORITY / CUSTOM ANGLE:** ${focusClean}`);
+  }
+
+  if (hasVoiceCardContent(voiceCard) && voiceCard) {
+    lines.push(
+      '',
+      '**CREATOR VOICE DNA (FEW-SHOT STYLE MATCH — MIRROR THIS RHYTHM, NEVER COPY FACTS):**',
+    );
+    if (voiceCard.sampleHook.trim()) {
+      lines.push(`- *Favorite Hook Style:* "${voiceCard.sampleHook.trim()}"`);
+    }
+    if (voiceCard.sampleVoice.trim()) {
+      lines.push(`- *Natural Spoken Sample:* "${voiceCard.sampleVoice.trim()}"`);
+    }
+    if (voiceCard.avoidPhrases.trim()) {
+      lines.push(`- *Extra Creator-Banned Phrases / Analogies:* ${voiceCard.avoidPhrases.trim()}`);
+    }
   }
   return lines.join('\n');
 }
@@ -1459,11 +1541,14 @@ function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
     '- **Zero AI-Sounding Writing (FORENSIC ANTI-DETECTION & HUMAN-EDITOR STANDARD):**',
     '  - This script must feel unmistakably written and spoken by a thoughtful human creator — NEVER like mass-produced, templated, or AI-generated content (critical for audience trust AND YouTube Partner Program inauthentic/low-effort content safety).',
     '  - **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "breathtaking", "jaw-dropping", "extraordinary", "groundbreaking", "paradigm shift", "unravel", "unveil", "illuminate", "marvel", "enigmatic", "elusive", "relentless", "seamlessly", "intricately", "crucially", "ultimately", "essentially", "notably", "remarkably", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "fascinating", "stunning", "awe-inspiring", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "the truth is", "the reality is", "what if I told you", "brace yourself", "that number needs one important footnote", "that is where the next mystery begins", "now take the idea", "the first surprise is hidden in", "and the same story is unfolding", "that\'s the distinction", "and perhaps the strangest part is", "and here is where it gets even", "so what does this actually mean"*.',
-    '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO neat bow-tie summary line at the end of every paragraph, NO synthetic hype, NO padded meta-tables stealing space from the script.',
-    "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). Include genuine editorial restraint, concrete sensory verbs, occasional natural pivots (*\"Wait — pause there.\"*, *\"Well, sort of.\"*, *\"Here's where it stops behaving.\"*), and sharp specificity instead of vague adjectives.",
+    '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO synthetic hype, NO padded meta-tables stealing space from the script.',
+    '  - **No Bow-Tie Paragraph Closers (CRITICAL):** At least **60% of paragraphs must NOT end with a neat wrap-up sentence.** Pull forward into the next beat with an exception, sharp question, contradiction, or sudden shift in scale.',
+    '  - **Adjective Cap & Banned Stock Analogies:** Cut ~80% of filler intensifiers. Avoid tired AI analogies (*"Earth the size of a marble/soccer ball"*, *"grain of sand on a beach"*, *"cosmic neighborhood"*). Prefer concrete, less-expected real-world comparisons tied directly to the actual number.',
+    '  - **Soft Editorial Honesty (Human Trust Signal):** Sound like a smart creator who admits uncertainty plainly (*"this part is still mostly on paper"*, *"that headline looks huge until you check the error bar"*) instead of sounding artificially neutral and polished.',
+    "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). No sentence should leave a narrator breathless when read aloud.",
     '  - **Mandatory 2-Pass Internal Rewrite:**',
     '    - *Pass A (Internal Draft):* Build maximum scientific depth, curiosity tension, and viral pacing.',
-    '    - *Pass B (Ruthless Human Script-Doctor Rewrite):* Re-read every single sentence aloud mentally. Strip any phrase that smells like an LLM, generic YouTube guru, or Wikipedia summary. Replace vague intensity with concrete, verifiable scale or evidence. Output ONLY the polished Pass B version.',
+    '    - *Pass B (Ruthless Human Script-Doctor Rewrite):* Re-read every single sentence aloud mentally. Strip any phrase that smells like an LLM, generic YouTube guru, or Wikipedia summary. Output ONLY the polished Pass B version.',
     '  - Strictly adapt diction, sentence rhythm, and emotional temperature to the selected tone above — changing the tone must noticeably transform how the English sounds.',
     '- **Zero Reused Content / Copyright Safety:** NEVER copy, mirror beat-for-beat, or closely paraphrase any attached reference YouTube video. Craft a transformative, wholly original angle, structure, and analogies.',
   ];
@@ -1537,8 +1622,32 @@ function buildEnglishOutputContract(
   mode: ProjectPromptMode,
   targetMeta: { label: string; targetWords: string },
   matchedGlossary: GlossaryEntry[],
+  workflow: PromptWorkflow = 'single',
 ): string {
   const deliverables = (() => {
+    if (workflow === 'phase1') {
+      return [
+        '**ULTRA-CRISP OUTPUT RULE:** Keep the ENTIRE answer under ~450 words so the creator can pick ONE winner immediately. ZERO essays, ZERO full script yet, **NO markdown image embeds (`![...](...)`)**.',
+        '',
+        '1. **What Most Channels Say — And What We Refuse to Copy (3 short lines max)** — based on live trends + Section 6 benchmarks/gaps.',
+        '2. **3 Locked Viral Packaging Triangles** (Option A, B, C — each built on a DIFFERENT curiosity paradox):',
+        '   - **Title** (45–58 chars, natural human phrasing, zero clickbait lies)',
+        '   - **Thumbnail Text** (2–4 punchy words — **ZERO content-word overlap with Title**)',
+        '   - **Thumbnail Visual** (1 plain-text line: foreground + background tension, NO image links)',
+        '   - **0–5s Spoken Hook** (exact first 1–2 sentences confirming the promise + opening a fresh question)',
+        '   - **Scores (1–10):** Curiosity / Clarity / Trend Fit / Fact-Safety',
+        '3. **#1 Pick + 1-Line Reason** (plus `[WEB SEARCH UNAVAILABLE]` if browsing was unavailable).',
+      ].join('\n');
+    }
+    if (workflow === 'phase2') {
+      return [
+        '**PURE-SCRIPT RULE:** Spend **90%+ of your entire response on item 1 (the finished spoken English script)**. ZERO title brainstorms, ZERO essays, **NO markdown image embeds (`![...](...)`)**.',
+        '',
+        `1. **Finished Spoken English Script** (${targetMeta.targetWords}) — locked onto the winning Title/Angle in Section 1. Starts immediately with a zero-intro 0–5s hook + stakes lock. Pass-B human voice: contractions, varied sentence burstiness, no bow-tie paragraph closers, 60–90s re-hooks, 1 genuine midpoint flip, honest caveats where evidence is uncertain, crisp payoff ending + 1 natural viewer question. Keep inline cues in brackets (\`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\`, \`[PATTERN INTERRUPT]\`).`,
+        '2. **Tiny Fact & Link Guardrail Table (max 6 key rows):** `Claim/Number | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`.',
+        '3. **1 Pinned Comment + Chapter Timestamps** (5 lines max).',
+      ].join('\n');
+    }
     if (mode === 'short') {
       return [
         '1. **Research & Outperform Snapshot** — live web findings beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + exact `[SEARCH QUERY: ...]`) and how this Short beats generic/manual takes in 1–2 crisp bullets.',
@@ -1571,11 +1680,11 @@ function buildEnglishOutputContract(
       ].join('\n');
     }
     return [
-      '**TOKEN-BUDGET RULE (SCRIPT-FIRST):** Spend **~75%+ of your entire response on item 3 (the finished, filmable English script)**. Keep items 1, 2, 4, and 5 crisp, scannable, and zero-fluff. **NO markdown image embeds (`![...](...)`) anywhere.**',
+      '**TOKEN-BUDGET RULE (SCRIPT-FIRST, NO 1,000-WORD FLUFF):** Spend **~75%+ of your entire response on item 3 (the finished, filmable English script)**. Keep items 1, 2, 4, and 5 razor-short and scannable. **NO markdown image embeds (`![...](...)`) anywhere.**',
       '',
-      '1. **Research Delta & Outperform Matrix (MAX 3 bullets + 3-row compact table)** — *(a)* new primary-science findings beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`), *(b)* real viewer comment question(s) we answer, *(c)* compact **Outperform Matrix** (`Ref/Generic Take | Gap | Our Unfair Advantage Angle`).',
-      '2. **Winning Packaging + 2 A/B Alternates (compact)** — 1 winning **Title + Thumbnail Text (2–4 words, never repeating title) + plain-text Thumbnail Concept** + 2 concise alternates, each scored 1–10 on Curiosity / Clarity / Fact-Safety.',
-      `3. **Finished Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — **THE CENTERPIECE.** Starts immediately with a zero-intro 0–5s pattern-interrupt cold open + stakes lock. Pass-B human-polished for the ear: contractions, varied sentence burstiness, 60–90s re-hooks, one genuine midpoint flip, concrete analogies, crisp payoff ending + 1 natural comment question. Weave editor cues inline in brackets (\`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\`, \`[PATTERN INTERRUPT]\`) so no separate redundant shot-list section is needed.`,
+      '1. **Angle Delta (MAX 3 crisp lines):** *(a)* what most channels say that we refuse to repeat, *(b)* new primary-science finding (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY]`), *(c)* real viewer question/objection we answer.',
+      '2. **Winning Triangle + 2 A/B Alternates (compact):** 1 winning **Title (45–58 chars) + Thumbnail Text (2–4 words, zero overlap) + plain-text Thumbnail Concept + 0–5s line** + 2 concise alternates, scored 1–10 on Curiosity / Clarity / Fact-Safety.',
+      `3. **Finished Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — **THE CENTERPIECE.** Zero-intro 0–5s cold open + stakes lock. Pass-B human-polished for the ear: contractions, varied burstiness, no bow-tie paragraph closers, 60–90s re-hooks, 1 genuine midpoint flip, honest caveats, crisp payoff ending + 1 natural comment question. Weave cues inline in brackets (\`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\`, \`[PATTERN INTERRUPT]\`).`,
       '4. **Tight Source & Link Verification Table** — factual claims, numbers, and dates ONLY (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`).',
       '5. **Compact YouTube SEO Package** — human description, chapter timestamps, 6 focused tags, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
     ].join('\n');
@@ -1603,7 +1712,11 @@ export function buildPersianAuditFollowUpPrompt(params: {
   matchedGlossary: GlossaryEntry[];
   audit?: ProjectDataAudit;
   liveResearchSummary?: LiveResearchSummary | null;
+  workflow?: PromptWorkflow;
+  persianStyle?: PersianOutputStyle;
 }): string {
+  const persianStyle: PersianOutputStyle = params.persianStyle ?? 'natural';
+  const workflow: PromptWorkflow = params.workflow ?? 'single';
   const glossaryLines =
     params.matchedGlossary.length > 0
       ? [
@@ -1616,13 +1729,20 @@ export function buildPersianAuditFollowUpPrompt(params: {
       : '';
 
   const modeTaskNote =
-    params.mode === 'short'
-      ? 'تمرکز ویژه روی ریتم ثانیه‌به‌ثانیه Shorts، هماهنگی جمله آخر با جمله اول (Loop) و وضوح زیرنویس روی صفحه.'
-      : params.mode === 'titles'
-        ? 'تمرکز ویژه روی مقایسه دقیق ۱۵ تیتر، توضیح روان‌شناسی کلیک هر تامنیل و علت برتری قلاب‌های ۱ تا ۶ نسبت به رقبا.'
-        : params.mode === 'audit'
-          ? 'تمرکز ویژه روی جدا کردن فکت قطعی از تخمین‌های نظری، ریسک دی‌مانیتایز و مشخص کردن دقیق کوئری‌های نیازمند بررسی.'
-          : 'تمرکز ویژه روی ترجمه کامل و روان تمام فصل‌های سناریوی بلند، دستورهای تصویری تدوین و تست کشش مخاطب در هر فصل.';
+    workflow === 'phase1'
+      ? 'تمرکز فقط روی ترجمه و مقایسه ۳ گزینهٔ تیتر/تامنیل/قلاب (کوتاه و شفاف تا سریع یکی را انتخاب کنم).'
+      : params.mode === 'short'
+        ? 'تمرکز ویژه روی ریتم ثانیه‌به‌ثانیه Shorts، هماهنگی جمله آخر با جمله اول (Loop) و وضوح زیرنویس روی صفحه.'
+        : params.mode === 'titles'
+          ? 'تمرکز ویژه روی مقایسه دقیق ۱۵ تیتر، توضیح روان‌شناسی کلیک هر تامنیل و علت برتری قلاب‌های ۱ تا ۶ نسبت به رقبا.'
+          : params.mode === 'audit'
+            ? 'تمرکز ویژه روی جدا کردن فکت قطعی از تخمین‌های نظری، ریسک دی‌مانیتایز و مشخص کردن دقیق کوئری‌های نیازمند بررسی.'
+            : 'تمرکز ویژه روی تبدیل کامل و روان تمام فصل‌های سناریو و دستورهای تصویری تدوین به متن آمادهٔ اجرا.';
+
+  const translationDirective =
+    persianStyle === 'natural'
+      ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد، قید احتیاط («حدوداً»، «تخمینی») یا دستور داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[PAUSE]`) را حذف نکن.'
+      : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** و دستورهای داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[PAUSE]`) را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن.';
 
   const dynamicGapLines =
     params.audit && params.audit.gaps.length > 0
@@ -1638,7 +1758,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
     : '';
 
   return [
-    `خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه **فشرده، دقیق و ۱۰۰٪ به فارسی روان** ممیزی و ترجمه کن (بدون پرگویی و بدون هیچ تصویر Markdown مثل \`![...](...)\` یا لینک عکس):`,
+    `خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه **فشرده، شفاف و ۱۰۰٪ به فارسی** ممیزی و آمادهٔ ضبط کن (بدون پرگویی و بدون هیچ تصویر Markdown مثل \`![...](...)\` یا لینک عکس):`,
     modeTaskNote,
     liveSweepLine,
     '',
@@ -1646,15 +1766,15 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - اول صادقانه بگو آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
     '   - **هشدار قرمز لینک‌ها و منابع:** فقط ادعاها، اعداد، تاریخ‌ها و لینک‌های مهم را در یک جدول کوتاه بررسی کن: `ادعا/عدد | وضعیت ([قطعی] / [تخمینی] / [نیاز به بررسی]) | منبع در Allowlist یا [SEARCH QUERY] | اصلاح پیشنهادی`. لینک ساختگی را معتبر ننویس.',
     '',
-    '۲. **ممیزی «ضد هوش مصنوعی» و نمره‌دهی فشرده (از ۱۰):**',
-    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده با یک خط دلیل: **(۱) تیتر و تامنیل، (۲) قلاب ۵ ثانیه اول، (۳) کشش میانه، (۴) عمق علمی و برتری نسبت به دیدن دو ویدیوی رقیب در ۲۰ دقیقه، (۵) انسانی بودن لحن**.',
-    '   - حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی یا کلیشه می‌دهد را لیست کن و نسخهٔ جایگزین کوتاه و انسانی‌اش را بنویس.',
+    '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + نمره فشرده (از ۱۰):**',
+    '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) تیتر و تامنیل، (۲) قلاب ۵ ثانیه اول، (۳) کشش میانه، (۴) عمق علمی و تازگی، (۵) انسانی بودن لحن**.',
+    '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
     '',
-    '۳. **ترجمه خط‌به‌خط فقط بخش‌های اصلی (تیتر/تامنیل برنده + سناریوی کامل):**',
-    '   - تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** و دستورهای داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[PAUSE]`) را وفادار و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن.',
-    '   - **جداول متای تکراری، گزینه‌های جایگزین و دیسکریپشن بلند را دوباره ترجمه نکن** تا پاسخ متمرکز و قابل خواندن بماند.',
+    '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**',
+    `   - ${translationDirective}`,
+    '   - **جداول متای تکراری، گزینه‌های جایگزین و دیسکریپشن بلند را دوباره ترجمه نکن** تا پاسخ کوتاه، تمیز و قابل استفاده بماند.',
     '',
-    '۴. **چک‌لیست نهایی قبل از ضبط (اولویت‌بندی‌شده و فشرده):**',
+    '۴. **چک‌لیست نهایی قبل از ضبط (کوتاه و اولویت‌بندی‌شده):**',
     '   - بر اساس داده‌های پایین و خروجی انگلیسی بالا، فقط کارهای انجام‌شده (`[x]`) و کارهای باقی‌مانده (`[ ]`) را قبل از ضبط لیست کن:',
     dynamicGapLines,
     glossaryLines,
@@ -1693,6 +1813,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     targetLength,
     requireWebVerification = true,
     customFocus,
+    workflow = 'single',
+    selectedAngle,
+    voiceCard = null,
+    persianStyle = 'natural',
     capturedAt,
   } = input;
 
@@ -1838,11 +1962,21 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     offlineIntelSummary.searchVideoCount > 0;
 
   const sections = [
-    buildRoleSection(mode, tone, audienceDepth, project.name, targetMeta, customFocus),
+    buildRoleSection(
+      mode,
+      tone,
+      audienceDepth,
+      project.name,
+      targetMeta,
+      customFocus,
+      workflow,
+      selectedAngle,
+      voiceCard,
+    ),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos),
     buildHumanEnglishAndViralRules(mode),
     buildFactCheckAndSafetyRules(audit, requireWebVerification),
-    buildEnglishOutputContract(mode, targetMeta, matchedGlossary),
+    buildEnglishOutputContract(mode, targetMeta, matchedGlossary, workflow),
     `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`,
   ];
 
@@ -1853,6 +1987,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     matchedGlossary,
     audit,
     liveResearchSummary,
+    workflow,
+    persianStyle,
   });
   const charCount = prompt.length;
 

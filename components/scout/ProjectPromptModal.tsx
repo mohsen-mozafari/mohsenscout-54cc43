@@ -52,11 +52,20 @@ import {
   SHORT_LENGTH_OPTIONS,
   type CachedArticleSnippet,
   type LongPromptLength,
+  type PersianOutputStyle,
   type ProjectPromptMode,
   type ProjectPromptTone,
   type PromptAudienceDepth,
+  type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
+import {
+  EMPTY_VOICE_CARD,
+  hasVoiceCardContent,
+  loadCreatorVoiceCard,
+  saveCreatorVoiceCard,
+  type CreatorVoiceCard,
+} from '@/lib/scout/voice-card';
 import { useResearch } from '@/lib/scout/research-store';
 import type {
   GlossaryEntry,
@@ -112,6 +121,12 @@ export function ProjectPromptModal({
   const [includeRadarIntel, setIncludeRadarIntel] = useState(true);
   const [includeChannelIntel, setIncludeChannelIntel] = useState(true);
   const [customFocus, setCustomFocus] = useState('');
+  const [workflow, setWorkflow] = useState<PromptWorkflow>('single');
+  const [selectedAngle, setSelectedAngle] = useState('');
+  const [persianStyle, setPersianStyle] = useState<PersianOutputStyle>('natural');
+  const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
+  const [voiceExpanded, setVoiceExpanded] = useState(false);
+  const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
@@ -127,6 +142,7 @@ export function ProjectPromptModal({
   const [copyError, setCopyError] = useState('');
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveAbortRef = useRef<AbortController | null>(null);
 
   const spaceDeskStories = useNews((s) => s.space.items);
@@ -144,9 +160,21 @@ export function ProjectPromptModal({
     return () => {
       mountedRef.current = false;
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
       liveAbortRef.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (!visible) return undefined;
+    let cancelled = false;
+    void loadCreatorVoiceCard().then((loaded) => {
+      if (!cancelled && mountedRef.current) setVoiceCard(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
 
   const currentLiveState = liveByProject[project.id];
   const liveStories = useMemo(() => currentLiveState?.stories ?? [], [currentLiveState?.stories]);
@@ -344,6 +372,10 @@ export function ProjectPromptModal({
         targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
         requireWebVerification,
         customFocus,
+        workflow,
+        selectedAngle,
+        voiceCard,
+        persianStyle,
       }),
     [
       activeCachedArticles,
@@ -359,12 +391,16 @@ export function ProjectPromptModal({
       liveSummary,
       mode,
       offlineIntel,
+      persianStyle,
       project,
       requireWebVerification,
+      selectedAngle,
       stories,
       timestampNotes,
       tone,
       videos,
+      voiceCard,
+      workflow,
     ],
   );
 
@@ -789,6 +825,62 @@ export function ProjectPromptModal({
 
             <View style={styles.group}>
               <View style={styles.groupHead}>
+                <Text style={[styles.groupLabel, styles.faRtl]}>روش گرفتن خروجی</Text>
+                <Text style={[styles.groupHint, styles.faRtl]}>
+                  {workflow === 'single'
+                    ? 'یک پرامپت → تیتر + تامنیل + سناریو'
+                    : workflow === 'phase1'
+                      ? 'گام ۱: فقط ۳ گزینه تیتر و زاویه (سریع)'
+                      : 'گام ۲: فقط سناریوی خالص و انسانی'}
+                </Text>
+              </View>
+              <View style={styles.chipRow}>
+                {(
+                  [
+                    { id: 'single', label: 'یک‌پرامپت کامل' },
+                    { id: 'phase1', label: 'دو مرحله‌ای: گام ۱' },
+                    { id: 'phase2', label: 'دو مرحله‌ای: گام ۲' },
+                  ] as const
+                ).map((entry) => {
+                  const selected = workflow === entry.id;
+                  return (
+                    <PressableFeedback
+                      key={entry.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected }}
+                      onPress={() => {
+                        setWorkflow(entry.id);
+                        resetFeedback();
+                      }}
+                      style={[styles.chip, selected && styles.chipActive]}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[styles.chipText, styles.faRtl, selected && styles.chipTextActive]}
+                      >
+                        {entry.label}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+              {workflow === 'phase2' && (
+                <TextInput
+                  value={selectedAngle}
+                  onChangeText={(val) => {
+                    setSelectedAngle(val);
+                    resetFeedback();
+                  }}
+                  placeholder="تیتر یا زاویه برنده را از پاسخ گام ۱ اینجا بچسبان (اختیاری)..."
+                  placeholderTextColor={palette.quiet}
+                  style={[styles.focusInput, styles.faRtl]}
+                  maxLength={320}
+                />
+              )}
+            </View>
+
+            <View style={styles.group}>
+              <View style={styles.groupHead}>
                 <Text style={[styles.groupLabel, styles.faRtl]}>نوع خروجی</Text>
                 <Text style={[styles.groupHint, styles.faRtl]}>{activeModeMeta.hint}</Text>
               </View>
@@ -1069,12 +1161,20 @@ export function ProjectPromptModal({
                   جست‌وجوی وب + تحقیق مستقل و فکت‌چک
                 </Text>
               </PressableFeedback>
-              <View style={styles.langBadge}>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityState={{ selected: persianStyle === 'natural' }}
+                onPress={() => {
+                  setPersianStyle((prev) => (prev === 'natural' ? 'faithful' : 'natural'));
+                  resetFeedback();
+                }}
+                style={styles.langBadge}
+              >
                 <Languages size={13} color={palette.accent} strokeWidth={2} />
                 <Text style={[styles.langBadgeText, styles.faRtl]}>
-                  پیام ۱ انگلیسی · پیام ۲ فارسی
+                  {persianStyle === 'natural' ? 'پیام ۲: فارسی گوش‌پسند' : 'پیام ۲: ترجمه وفادار'}
                 </Text>
-              </View>
+              </PressableFeedback>
             </View>
 
             <View style={styles.group}>
@@ -1092,6 +1192,91 @@ export function ProjectPromptModal({
                 style={[styles.focusInput, styles.faRtl]}
                 maxLength={240}
               />
+            </View>
+
+            <View style={styles.voiceBox}>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityState={{ expanded: voiceExpanded }}
+                onPress={() => setVoiceExpanded((prev) => !prev)}
+                style={styles.voiceHeader}
+              >
+                <Text style={[styles.voiceTitle, styles.faRtl]}>
+                  کارت صدای کانال (اختیاری — برای لحن انسانی‌تر)
+                  {hasVoiceCardContent(voiceCard) ? ' · فعال' : ''}
+                </Text>
+                {voiceExpanded ? (
+                  <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
+                ) : (
+                  <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
+                )}
+              </PressableFeedback>
+              {voiceExpanded && (
+                <View style={styles.voiceFields}>
+                  <TextInput
+                    value={voiceCard.sampleHook}
+                    onChangeText={(val) => {
+                      setVoiceCard((prev) => ({ ...prev, sampleHook: val }));
+                      resetFeedback();
+                    }}
+                    placeholder="۱ یا ۲ خط قلاب انگلیسی که سبک خودت را نشان می‌دهد..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.focusInput, styles.enLtr]}
+                    multiline
+                    maxLength={600}
+                  />
+                  <TextInput
+                    value={voiceCard.sampleVoice}
+                    onChangeText={(val) => {
+                      setVoiceCard((prev) => ({ ...prev, sampleVoice: val }));
+                      resetFeedback();
+                    }}
+                    placeholder="یک پاراگراف کوتاه نمونه لحن دلخواه (برای الگوبرداری سبک)..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.focusInput, styles.enLtr]}
+                    multiline
+                    maxLength={1200}
+                  />
+                  <TextInput
+                    value={voiceCard.avoidPhrases}
+                    onChangeText={(val) => {
+                      setVoiceCard((prev) => ({ ...prev, avoidPhrases: val }));
+                      resetFeedback();
+                    }}
+                    placeholder="کلمات یا تشبیه‌هایی که دوست نداری (با ویرگول جدا کن)..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.focusInput, styles.faRtl]}
+                    maxLength={400}
+                  />
+                  <View style={styles.voiceSaveRow}>
+                    <Text style={[styles.toneHint, styles.faRtl, { flex: 1 }]}>
+                      فقط روی دستگاه ذخیره می‌شود (بدون AI API).
+                    </Text>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void saveCreatorVoiceCard(voiceCard);
+                        setVoiceSavedFlash(true);
+                        if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
+                        voiceSavedTimerRef.current = setTimeout(() => {
+                          if (mountedRef.current) setVoiceSavedFlash(false);
+                        }, 1800);
+                      }}
+                      style={[styles.lenChip, voiceSavedFlash && styles.lenChipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.lenText,
+                          styles.faRtl,
+                          voiceSavedFlash && styles.lenTextActive,
+                        ]}
+                      >
+                        {voiceSavedFlash ? 'ذخیره شد' : 'ذخیره'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+                </View>
+              )}
             </View>
 
             {built.isEmpty && (
@@ -1176,7 +1361,15 @@ export function ProjectPromptModal({
 
           <View style={styles.footer}>
             <Action
-              title={copiedTarget === 'main' ? 'کپی شد' : 'کپی پرامپت اصلی'}
+              title={
+                copiedTarget === 'main'
+                  ? 'کپی شد'
+                  : workflow === 'phase1'
+                    ? 'کپی گام ۱ (تیتر)'
+                    : workflow === 'phase2'
+                      ? 'کپی گام ۲ (سناریو)'
+                      : 'کپی پرامپت اصلی'
+              }
               primary={copiedTarget !== 'main'}
               onPress={() => void handleCopyText('main')}
               icon={
@@ -1583,6 +1776,35 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       paddingVertical: 7,
       color: palette.text,
       fontSize: 12,
+    },
+    voiceBox: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: palette.surfaceSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+      gap: 7,
+    },
+    voiceHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    voiceTitle: {
+      flex: 1,
+      color: palette.secondary,
+      fontSize: 11.5,
+      fontWeight: '600',
+    },
+    voiceFields: {
+      gap: 6,
+    },
+    voiceSaveRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
     },
     noticeBox: {
       flexDirection: 'row',
