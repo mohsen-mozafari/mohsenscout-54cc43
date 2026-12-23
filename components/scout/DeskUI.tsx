@@ -13,7 +13,7 @@ import {
 } from 'lucide-react-native';
 import { memo, useState, type ReactNode } from 'react';
 import { Linking, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { ink, type ScoutPalette } from '@/lib/scout/theme';
+import { faFont, ink, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { httpUrl, isPublicHttpUrl } from '@/lib/scout/feed';
 import { getCustomTrustedHosts } from '@/lib/scout/research-store';
@@ -441,8 +441,11 @@ export const Action = memo(function Action({
       ]}
     >
       {busy ? <Spinner size="sm" color={primary ? theme.black : labelColor} /> : icon}
-      <Text numberOfLines={1} style={[ui.actionLabel, { color: labelColor }]}>
-        {title}
+      <Text
+        numberOfLines={1}
+        style={[ui.actionLabel, hasPersianScript(title) && ui.actionLabelFa, { color: labelColor }]}
+      >
+        {hasPersianScript(title) ? displayFaText(title) : title}
       </Text>
     </Pressable>
   );
@@ -723,6 +726,11 @@ export const ui = StyleSheet.create({
     borderColor: ink.accentBorder,
   },
   actionLabel: { fontSize: 12, fontWeight: '700' },
+  actionLabelFa: {
+    fontFamily: faFont.bold,
+    writingDirection: 'rtl',
+    letterSpacing: 0,
+  },
   primary: {
     backgroundColor: ink.accent,
     borderRadius: 999,

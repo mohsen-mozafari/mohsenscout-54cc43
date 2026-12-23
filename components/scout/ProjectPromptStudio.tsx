@@ -140,9 +140,9 @@ export function ProjectPromptStudio({
   const [includeOfflineNewsIntel, setIncludeOfflineNewsIntel] = useState(true);
   const [includeRadarIntel, setIncludeRadarIntel] = useState(true);
   const [includeChannelIntel, setIncludeChannelIntel] = useState(true);
-  const [customFocus, setCustomFocus] = useState('');
+  const [customFocusByProject, setCustomFocusByProject] = useState<Record<string, string>>({});
   const [workflow, setWorkflow] = useState<PromptWorkflow>('single');
-  const [selectedAngle, setSelectedAngle] = useState('');
+  const [selectedAngleByProject, setSelectedAngleByProject] = useState<Record<string, string>>({});
   const [persianStyle, setPersianStyle] = useState<PersianOutputStyle>('natural');
   const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
   const [voiceExpanded, setVoiceExpanded] = useState(false);
@@ -158,9 +158,33 @@ export function ProjectPromptStudio({
   );
   const [liveRunningProjectId, setLiveRunningProjectId] = useState<string | null>(null);
   const [liveProgress, setLiveProgress] = useState<LiveResearchProgress | null>(null);
-  const [copiedTarget, setCopiedTarget] = useState<CopyTarget>(null);
-  const [copyError, setCopyError] = useState('');
-  const [scriptCheckInput, setScriptCheckInput] = useState('');
+  const [copiedState, setCopiedState] = useState<{ projectId: string; target: CopyTarget } | null>(
+    null,
+  );
+  const [copyErrorState, setCopyErrorState] = useState<{
+    projectId: string;
+    message: string;
+  } | null>(null);
+  const [scriptCheckByProject, setScriptCheckByProject] = useState<Record<string, string>>({});
+
+  const copiedTarget: CopyTarget =
+    copiedState && copiedState.projectId === project.id ? copiedState.target : null;
+  const copyError =
+    copyErrorState && copyErrorState.projectId === project.id ? copyErrorState.message : '';
+  const setCopiedTarget = (target: CopyTarget, targetProjectId = project.id) =>
+    setCopiedState(target ? { projectId: targetProjectId, target } : null);
+  const setCopyError = (message: string, targetProjectId = project.id) =>
+    setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
+
+  const customFocus = customFocusByProject[project.id] ?? '';
+  const selectedAngle = selectedAngleByProject[project.id] ?? '';
+  const scriptCheckInput = scriptCheckByProject[project.id] ?? '';
+  const setCustomFocus = (value: string) =>
+    setCustomFocusByProject((prev) => ({ ...prev, [project.id]: value }));
+  const setSelectedAngle = (value: string) =>
+    setSelectedAngleByProject((prev) => ({ ...prev, [project.id]: value }));
+  const setScriptCheckInput = (value: string) =>
+    setScriptCheckByProject((prev) => ({ ...prev, [project.id]: value }));
 
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -448,7 +472,8 @@ export function ProjectPromptStudio({
   };
 
   const handleCopyText = async (target: 'main' | 'persian' | 'fix') => {
-    setCopyError('');
+    const targetProjectId = project.id;
+    setCopyError('', targetProjectId);
     const text =
       target === 'main'
         ? built.prompt
@@ -459,14 +484,14 @@ export function ProjectPromptStudio({
     try {
       await Clipboard.setStringAsync(text);
       if (!mountedRef.current) return;
-      setCopiedTarget(target);
+      setCopiedTarget(target, targetProjectId);
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setCopiedTarget(null);
+        if (mountedRef.current) setCopiedTarget(null, targetProjectId);
       }, 2200);
     } catch {
       if (mountedRef.current) {
-        setCopyError('کپی متن انجام نشد. دوباره تلاش کنید.');
+        setCopyError('کپی متن انجام نشد. دوباره تلاش کنید.', targetProjectId);
       }
     }
   };
@@ -675,6 +700,7 @@ export function ProjectPromptStudio({
         <Action
           title={copiedTarget === 'persian' ? 'چک فارسی کپی شد' : 'کپی پیام چک فارسی'}
           primary={copiedTarget !== 'persian'}
+          tone={copiedTarget === 'persian' ? 'live' : 'default'}
           onPress={() => void handleCopyText('persian')}
           icon={
             copiedTarget === 'persian' ? (
@@ -692,6 +718,7 @@ export function ProjectPromptStudio({
           <Action
             title={copiedTarget === 'fix' ? 'دستور اصلاح کپی شد' : 'کپی دستور اصلاح خودکار'}
             primary={copiedTarget !== 'fix'}
+            tone={copiedTarget === 'fix' ? 'live' : 'default'}
             onPress={() => void handleCopyText('fix')}
             icon={
               copiedTarget === 'fix' ? (
@@ -716,6 +743,7 @@ export function ProjectPromptStudio({
       <Action
         title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
         primary={copiedTarget !== 'main'}
+        tone={copiedTarget === 'main' ? 'live' : 'default'}
         onPress={() => void handleCopyText('main')}
         icon={
           copiedTarget === 'main' ? (
@@ -1889,6 +1917,7 @@ export function ProjectPromptStudio({
           <Action
             title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
             primary={copiedTarget !== 'main'}
+            tone={copiedTarget === 'main' ? 'live' : 'default'}
             onPress={() => void handleCopyText('main')}
             icon={
               copiedTarget === 'main' ? (

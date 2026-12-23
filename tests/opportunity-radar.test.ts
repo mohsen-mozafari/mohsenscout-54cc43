@@ -281,3 +281,17 @@ void test('analyzeOpportunityVideos preserves channelId in topChannels and Radar
   assert.ok(radarSrc.includes('channelQuery'));
   assert.ok(channelSrc.includes('useLocalSearchParams') && channelSrc.includes('channelQuery'));
 });
+
+void test('Opportunity Radar async hydration restores savedAt into scannedAt for accurate baseline velocity', async () => {
+  const radarSrc = await readFile(
+    new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url),
+    'utf8',
+  );
+  const effectIdx = radarSrc.indexOf('setHydratedFrom(lastRadarSearch.savedAt)');
+  assert.ok(effectIdx > 0, 'Async hydration effect must exist');
+  const tail = radarSrc.slice(effectIdx, effectIdx + 900);
+  assert.ok(
+    tail.includes('setScannedAt(lastRadarSearch.savedAt)'),
+    'Async hydration effect must restore scannedAt from lastRadarSearch.savedAt',
+  );
+});

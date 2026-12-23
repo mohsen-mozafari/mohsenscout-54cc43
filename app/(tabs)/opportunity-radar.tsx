@@ -381,6 +381,7 @@ export default function OpportunityRadarScreen() {
       );
       setVideos(lastRadarSearch.items);
       setSubscriberCounts(lastRadarSearch.subscriberCounts ?? {});
+      setScannedAt(lastRadarSearch.savedAt);
       setScannedQuery(lastRadarSearch.query);
       setWarning(lastRadarSearch.warning ?? '');
       setSearched(true);

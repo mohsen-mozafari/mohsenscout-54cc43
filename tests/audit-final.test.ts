@@ -1582,3 +1582,20 @@ void test('final audit pass — flushResolvedPhotosNow persists concurrent dirty
   assert.equal(imageProxyFallback('http://localhost./a.jpg'), null);
   assert.ok(imageProxyFallback('https://images.nasa.gov/photo.jpg'));
 });
+
+void test('final audit — Prompt Studio isolates per-project drafts and DeskUI Action styles Persian labels cleanly', async () => {
+  const [studioSrc, deskUiSrc] = await Promise.all([
+    readFile(new URL('../components/scout/ProjectPromptStudio.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/DeskUI.tsx', import.meta.url), 'utf8'),
+  ]);
+  assert.ok(
+    studioSrc.includes('customFocusByProject[project.id]') &&
+      studioSrc.includes('selectedAngleByProject[project.id]') &&
+      studioSrc.includes('scriptCheckByProject[project.id]'),
+    'ProjectPromptStudio must isolate draft focus, Phase 2 title, and AI test script per project.id',
+  );
+  assert.ok(
+    deskUiSrc.includes('actionLabelFa') && deskUiSrc.includes('hasPersianScript(title)'),
+    'DeskUI Action must apply Persian RTL Vazirmatn styling when title contains Persian script',
+  );
+});
