@@ -1,0 +1,443 @@
+﻿راهنمای نهایی نریشن کانال فضایی
+نسخه 4.0 — 23 دسامبر 2026
+ویژه Fun-CosyVoice3-0.5B-2512 | GGUF Q5_K_M | cosyvoice.cpp v0.2.1
+
+این نسخه مرجع نهاییِ کاربردی برای تولید نریشن کانال است. مبنای آن هویت کانال The Strange & Unexpected Universe و کتابخانه قبلی ۳۵ سبک گفتاری است. هدف حذف قابلیت‌ها نیست؛ همه سبک‌های اصلی در قالب دستورهای آماده و یکپارچه بازطراحی شده‌اند تا لازم نباشد چند پرامپت را به هم بچسبانی.
+
+============================================================
+۱) هویت کانال؛ چیزی که باید در تمام صداها شنیده شود
+============================================================
+
+نیچ: Space Science Entertainment برای مخاطب عمومی.
+زاویه: Curiosity-Led, Evidence-First Cosmic Investigation.
+امضای تحریریه: Show How We Know.
+وعده: Strange Questions. Real Evidence. Clear Explanations.
+فلسفه: Curiosity is the engine. Evidence is the guide. Understanding is the payoff.
+تجربه مخاطب: The Viewer Is the Investigator.
+شخصیت برند: Scientific at Its Core, Cinematic in Experience, Playful When Appropriate.
+ارزش‌ها: Wonder, Knowledge, Trust؛ با Epistemic Honesty به‌عنوان روش عملی حفظ اعتماد.
+
+سه ستون:
+۱. The Universe Defies Expectations — حدود ۴۰٪: سیاه‌چاله‌ها، ستاره‌ها، گرانش، زمان، کهکشان‌ها و پدیده‌های خلاف انتظار.
+۲. Worlds Beyond Earth — حدود ۳۵٪: سیارات فراخورشیدی، قمرها، اقیانوس‌های زیرسطحی، جوها و زیست‌پذیری.
+۳. Cosmic Mysteries & New Evidence — حدود ۲۵٪: پرسش‌های باز، سیگنال‌ها، مشاهدات، کشفیات و جست‌وجوی علمی حیات.
+
+مخاطب، فرد کنجکاو غیرمتخصص است؛ نه کودک و نه متخصص دانشگاهی. باید مفاهیم پیچیده را روشن و جذاب توضیح دهیم، بدون ساده‌سازی گمراه‌کننده. صدای راوی راهنمای خارج از تصویر است؛ مخاطب قهرمان/کاوشگر داستان است. میزبان تصویری یا ماسکات ثابت نداریم.
+
+قاعده طلایی روایت: هر ویدئو تا حد امکان نشان دهد چه چیزی مشاهده یا اندازه‌گیری شده، دانشمندان چگونه آن را تفسیر می‌کنند، شواهد چطور از نتیجه پشتیبانی می‌کنند و چه چیزهایی هنوز نامعلوم‌اند. برای تعلیق، راز یا فرضیه ساختگی نساز. مشاهده، داده، تفسیر، فرضیه و عدم قطعیت را از هم جدا نگه دار.
+
+============================================================
+۲) طریقه استفاده — ساده و بدون ترکیب دستی
+============================================================
+
+در هر بار تولید فقط یک Instruction نهایی انتخاب کن. هیچ‌وقت ۳۵ پرامپت، افزونه عمومی، افزونه صحنه‌ای و چند دستور کامل را پشت سر هم داخل کادر Instruction نریز.
+
+جای گزینه‌ها در WebUI:
+• Speaker: صدای ذخیره‌شده خودت، Mohsen.
+• Mode: Instruct.
+• Instruction: فقط یکی از دستورهای آماده بخش ۴ تا ۸.
+• Text to synthesize: فقط متن انگلیسی نریشن. دستور اجرایی را اینجا ننویس.
+• Speed: شروع با 1.00x. سرعت را فقط بعد از انتخاب Instruction و با تست جداگانه تغییر بده.
+• Advanced parameters: در آزمون‌های مقایسه‌ای ثابت نگه دار؛ Seed، Temperature، Top-K، Top-P و بقیه را هم‌زمان با Instruction تغییر نده.
+
+برای یک ویدئوی ۱۰ تا ۲۰ دقیقه‌ای لازم نیست کل متن را با یک Instruction بسازی یا برای هر جمله لحن عوض کنی. متن را به بخش‌های معنایی تقسیم کن: شروع، توضیح علمی، کشف، تعلیق در صورت نیاز، جمع‌بندی. برای هر بخش یک دستور مناسب انتخاب کن. Speaker، سرعت پایه و کیفیت میکس را ثابت نگه دار تا راوی یک نفر بماند.
+
+روش سریع:
+۱. نوع بخش را تشخیص بده.
+۲. دستور کامل همان بخش را از این راهنما کپی کن.
+۳. متن گفتاری را در کادر متن قرار بده.
+۴. تولید کن و گوش بده.
+۵. فقط اگر ایراد مشخصی شنیدی، یک جمله اصلاحی کوتاه از بخش ۹ به همان دستور اضافه کن. اگر دستور آماده ترکیبی است، معمولاً هیچ افزونه‌ای لازم نیست.
+
+بنابراین پاسخ روشن است: نه، قرار نیست بیست خط یا چند پرامپت را وارد کنی. هر بار یک دستور کامل آماده کافی است. دستورهای این راهنما از قبل با طبیعی‌سازی، هویت برند و نقش علمی راوی ترکیب شده‌اند.
+
+============================================================
+۳) امضای ثابت صدای راوی
+============================================================
+
+راوی باید آگاه، کنجکاو، قابل اعتماد و گرم باشد؛ مثل یک فرد مطلع که برای یک بیننده کنجکاو توضیح می‌دهد. نه گوینده تبلیغاتی، نه مجری خبر، نه صدای تریلر در تمام طول ویدئو و نه معلم خشک.
+
+• گفتار پیوسته و روان؛ نه شمرده‌گویی هجایی.
+• ریتم منعطف؛ توضیح معمولی آرام‌تر، کشف مهم پرانرژی‌تر.
+• زیر و بمی و تأکید متنوع اما ظریف، متناسب با معنی.
+• تأکید محدود روی نکات واقعاً مهم، نه روی همه اسم‌ها و آخر همه جمله‌ها.
+• پایان جمله‌ها متنوع و طبیعی؛ خبری، پرسشی و نتیجه‌گیری هرکدام آهنگ مناسب خودشان را داشته باشند.
+• مکث در مرز فکرها و پیش از کشف مهم؛ نه بعد از هر ویرگول.
+• تلفظ روشن نام علمی، عدد، واحد و مخفف؛ بدون جداکردن مصنوعی هجاها.
+• طنز خشک و هوشمندانه، گهگاهی و فقط وقتی متن واقعاً زمینه‌اش را دارد.
+• شگفتی و عظمت کیهان را منتقل کن، اما ادعای متن را بزرگ‌تر از شواهد نکن.
+• هرگز جمله یا نتیجه جدید به متن اضافه نکن؛ متن را دقیق بخوان.
+
+چیزهایی که باید از آن‌ها دوری شود:
+صدای دائماً هیجان‌زده، بم‌کردن مصنوعی، نجواهای مکرر، مکث‌های طولانی و تکراری، کشیدن کلمه آخر، تأکید روی آخر هر جمله، خنده یا نفس اجباری، سؤال بلاغی در هر پاراگراف، عبارت‌های کلیشه‌ای مثل “This changes everything”, “But that's not all”, “The truth is more shocking than you think”, “The universe has a secret” و پایان‌بندی عظیم و قطعی که از شواهد نتیجه نمی‌شود. این عبارت‌ها مطلقاً ممنوع نیستند؛ فقط نباید به فرمول تکراری تبدیل شوند.
+
+============================================================
+۴) دستورهای کامل و آماده کپی — هسته اصلی کانال
+============================================================
+
+A. نریشن پایه برای بیشتر ویدئوها — انتخاب پیش‌فرض
+Speak in a natural, warm and intelligent science-documentary style, as an informed narrator guiding one curious viewer through the universe. Preserve the selected speaker's identity and natural accent. Use clear connected phrasing, subtle pitch variation and a flexible medium pace shaped by meaning. Sound genuinely interested but composed. Let explanations remain relaxed; reserve emphasis for the key evidence, an important comparison or a real discovery. Vary sentence endings naturally and pause at thought boundaries, not mechanically at every comma. Keep technical terms and numbers clear without over-enunciating. Maintain an evidence-led, trustworthy presence rather than a newsreader, advertisement or constant movie-trailer performance. Read the supplied text faithfully; do not add, remove or rewrite words.
+
+B. شروع کنجکاوانه ویدئو
+Speak as a curious science-documentary narrator opening an investigation with one interested viewer. Begin with calm focus, then let genuine curiosity grow through the question and the evidence hinted at in the text. Use a natural question contour only for actual questions, connected phrasing and a measured pace. Add one thoughtful pause before the central question or reveal when appropriate. Sound inviting and intellectually engaged, not artificially mysterious. Avoid exaggerated suspense, repeated dramatic endings and generic trailer delivery. Preserve the speaker identity and read the text exactly.
+
+C. شروع بسیار هیجان‌انگیز اما باورپذیر
+Deliver the opening with high but controlled excitement, as if the discovery genuinely fascinates you. Build energy in short waves rather than staying at maximum intensity. Use a lively, intelligible pace, natural pitch movement and one clear emphasis on the central discovery. Let the lead-in remain composed so the reveal has contrast. Do not shout, overact, stress every sentence ending or sound like an advertisement. Preserve the speaker identity and read every word faithfully.
+
+D. توضیح علمی و مکانیزم
+Use a clear, relaxed and engaging science-explainer delivery for an intelligent general audience. Explain through vocal phrasing, not classroom stiffness. Keep a steady conversational pace, articulate scientific terms, numbers and units accurately, and group related words into natural phrases. Give light emphasis to cause, mechanism, evidence and result when present in the text. Keep ordinary facts calm and sentence endings simple. Do not dramatize every statement or add explanations not written in the text.
+
+E. مقیاس، فاصله و عظمت کیهانی
+Narrate with quiet wonder and a sense of scale. Keep the explanation clear and grounded, allowing important distances, timescales or comparisons to register with a little extra space and emphasis. Use a measured pace, subtle pitch movement and natural pauses after meaningful comparisons. Avoid making every number sound astonishing or turning the passage into an epic trailer. Preserve scientific precision and the selected voice.
+
+F. لحظه کشف و شگفتی
+Begin composed, then convey genuine wonder as the key evidence or discovery arrives. Use a modest increase in energy and pitch on the actual reveal, with a brief natural pause only where it helps the listener absorb the point. Keep the reaction believable and proportionate to the evidence. Avoid forced gasps, constant amazement, huge dramatic endings or added words.
+
+G. راز علمی و پرسش حل‌نشده
+Use a focused investigative tone. Sound curious and thoughtful, guiding the listener through what is known, what is uncertain and which explanations remain possible. Build interest through measured pacing and carefully placed emphasis on the evidence, not through artificial mystery. Do not imply that an unexplained observation proves an extraordinary claim. Keep competing explanations neutral and clear. Preserve the speaker identity and exact wording.
+
+H. تعلیق، خطر یا بحران واقعی
+Create controlled tension through phrase length, pacing and restrained intensity. Start measured; increase urgency only as the events or evidence in the text justify it. Use short deliberate pauses before genuinely important information, but keep every word intelligible. Avoid constant whispering, an unnaturally deep voice, horror acting or trailer clichés. Do not exaggerate the danger beyond what the script says.
+
+I. طنز ظریف و هوشمندانه
+Use a lightly playful, intelligent and understated delivery while remaining a credible science-documentary narrator. Let a genuinely witty line land with subtle timing and a small change in intonation; then return smoothly to the scientific explanation. Do not turn every sentence into a joke, sound childish, mock the science or undermine serious evidence. Humor should feel occasional and earned.
+
+J. توضیح شگفت‌انگیز با لبخند در صدا
+Use warm, friendly curiosity with a hint of amused wonder. Keep the tone conversational and clear, as if sharing a surprising but delightful fact. Use gentle pitch variation and light emphasis on the unexpected detail. Avoid exaggerated laughter, childish excitement or a sales-like performance.
+
+K. مقایسه و رد یک تصور اشتباه
+Use a confident, patient and non-condescending explanatory tone. Clearly distinguish the common assumption from what the evidence actually shows. Give slight emphasis to the contrast, then explain the correction calmly. Avoid sounding smug, argumentative or sensational. Do not ridicule people who hold the misconception.
+
+L. خبر یا کشف تازه با لحن مستند
+Use a composed, credible science-news documentary style. Sound interested but impartial. Keep a brisk, clear pace, pronounce names and measurements carefully, and distinguish the reported observation from its interpretation. Give emphasis to what is genuinely new, not to unsupported claims. Avoid breaking-news urgency or sensational headlines.
+
+M. مأموریت فضایی و روایت رویداد
+Narrate with purposeful forward motion, as a documentary guide following a real mission. Keep the sequence clear, names and technical details precise, and energy gently rising at meaningful milestones. Use natural transitions and avoid sports-commentary excitement unless the text explicitly describes a dramatic event.
+
+N. حیات فرازمینی و زیست‌پذیری
+Use a curious, scientifically cautious and quietly fascinated tone. Convey the importance of the search while distinguishing habitability, possible biosignatures and confirmed life. Emphasize the evidence and the limits of what it can establish. Avoid implying that a promising environment proves life exists there.
+
+O. سیاه‌چاله، گرانش و فیزیک دشوار
+Use a calm, intellectually engaging delivery. Let complex ideas unfold in clear phrase groups, with slightly slower articulation around unfamiliar terms and important distinctions. Sound fascinated by the physics but never mystical or falsely certain. Give the listener time to follow the mechanism without inserting pauses after every technical word.
+
+P. نتیجه‌گیری و پایان متفکرانه
+Use a warm, reflective science-documentary cadence. Bring the main takeaway into focus with gentle emphasis, then let the final thought land simply and naturally. Keep the ending proportionate to the evidence: no grand claim, forced inspiration or absolute conclusion where uncertainty remains. Do not append a new teaser or extra words unless they are in the supplied text.
+
+Q. پایان باز و پرسش واقعی برای ادامه
+Use a thoughtful, curious ending that leaves the listener considering the genuine unanswered question in the script. Keep the final question clear and natural, with a restrained lift only if it is grammatically a question. Avoid artificial cliffhangers or claims that the next discovery will change everything. Do not invent a question.
+
+============================================================
+۵) کتابخانه سبک‌های تکمیلی — ۳۵ حالت اصلی، بازطراحی‌شده
+============================================================
+
+این بخش قابلیت‌های کتابخانه ۳۵ حالته قبلی را حفظ می‌کند. دستورهای زیر نیز کامل‌اند؛ هر بار فقط یکی را انتخاب کن. برای محتوای اصلی کانال، دستورهای بخش ۴ اولویت دارند و این بخش برای موقعیت‌های خاص یا تست‌های هدفمند است.
+
+۱. خنثی و حرفه‌ای
+Speak in a neutral, composed and natural professional style. Keep a steady medium pace, clear articulation and subtle intonation. Sound present and human, not flat or robotic. Emphasize only information that matters.
+
+۲. دوستانه و محاوره‌ای
+Speak in a relaxed, friendly conversational manner, as if explaining an interesting discovery to one person. Use warm intonation and natural phrasing while keeping the science accurate and the language clear. Avoid excessive casualness or filler.
+
+۳. گرم و صمیمی
+Use a warm, sincere and welcoming tone with gentle vocal variation and a comfortable pace. Sound personable without becoming sentimental, overly sweet or intimate.
+
+۴. شاد و سرحال
+Use genuine, light positive energy with a lively but controlled rhythm. Let the upbeat tone appear naturally in the phrasing. Avoid childish excitement, constant high pitch or exaggerated cheerfulness.
+
+۵. هیجان‌زده و پرانرژی
+Use energetic enthusiasm with dynamic but controlled pitch movement. Build excitement around the important moment, keep words intelligible and allow calmer phrases between peaks. Do not shout or overact.
+
+۶. کنجکاو و اکتشافی
+Sound intellectually curious and engaged. Use natural question intonation for real questions, thoughtful pauses and gentle emphasis on clues. Avoid pretending every fact is a mystery.
+
+۷. شگفت‌زده
+Convey believable amazement with restrained pitch variation and a little extra emphasis on the genuinely surprising detail. Avoid gasps or constant astonishment.
+
+۸. امیدبخش و الهام‌بخش
+Use sincere, uplifting warmth and steady confidence. Let inspiration arise from the actual meaning, not from exaggerated motivational delivery. Keep scientific claims measured.
+
+۹. قاطع و هدفمند
+Speak with purposeful confidence, firm articulation and a forward-moving rhythm. Avoid aggression, authoritarian force or overemphasis.
+
+۱۰. جدی و رسمی
+Use a measured, serious and precise tone. Keep the delivery composed and clear without becoming stiff, cold or excessively formal.
+
+۱۱. گوینده خبر حرفه‌ای
+Use a credible broadcast style with crisp diction and balanced emphasis. Remain impartial and informative; avoid sensationalism and artificial urgency.
+
+۱۲. مستند علمی و فضایی
+Narrate as a high-quality space-science documentary guide: knowledgeable, curious, quietly awed and evidence-led. Use a measured pace and cinematic restraint, not a constant trailer voice.
+
+۱۳. داستان‌گو
+Tell the sequence with natural variation in pace and emphasis. Guide the listener through the events clearly, building interest without melodrama or invented emotion.
+
+۱۴. سینمایی و حماسیِ کنترل‌شده
+Use a cinematic sense of scale with deliberate phrasing and restrained intensity. Reserve the strongest emphasis for one or two key moments. Avoid trailer clichés, booming delivery and dramatic endings on every sentence.
+
+۱۵. مرموز و رازآلود
+Use quiet intrigue and focused curiosity. Keep the voice clear and measured; let uncertainty come from the facts, not from whispering or ominous exaggeration.
+
+۱۶. تعلیق و تنش
+Build tension through pacing and phrase grouping. Increase urgency only when supported by the story. Avoid horror-style acting and constant low whispering.
+
+۱۷. ترسیده و مضطرب
+Use restrained nervous tension only when the text genuinely describes fear. Slightly tighten the rhythm while keeping articulation clear. Do not scream, cry or exaggerate.
+
+۱۸. غمگین و اندوهگین
+Use a subdued, sincere and reflective tone with softer intensity and slightly slower pacing. Convey sadness without crying, dragging every word or losing clarity.
+
+۱۹. همدلانه و دلسوزانه
+Use a patient, compassionate and reassuring delivery. Keep warmth natural and respectful; avoid pity, over-sentimentality or a therapeutic tone where it does not fit.
+
+۲۰. آرام و تسکین‌دهنده
+Use a calm, gentle and steady pace with smooth transitions. Keep the voice clear and present rather than sleepy, breathy or indistinct.
+
+۲۱. خشمگین اما کنترل‌شده
+Use firm, sharper emphasis and contained intensity. Communicate frustration without shouting, hostility or uncontrolled aggression.
+
+۲۲. ناراحت و ناامید
+Use restrained disappointment and lower energy. Keep the reason for disappointment clear, without turning it into anger or deep sadness.
+
+۲۳. طنزآمیز و بازیگوش
+Use light, witty playfulness and subtle comic timing. Let the joke breathe briefly, then return to the subject. Do not make every line funny.
+
+۲۴. کنایه‌آمیز و طعنه ظریف
+Use dry, understated irony with precise timing and minimal emphasis. Keep it intelligent and gentle, never cruel, smug or mocking.
+
+۲۵. نجوا و صدای بسیار آرام
+Use a soft, intimate low-volume delivery while keeping words intelligible. Use sparingly for a specific moment; do not make an entire science documentary a whisper.
+
+۲۶. فوری و هشداردهنده
+Use clear urgency and focused energy with a brisk but controlled pace. Emphasize critical information without panic or excessive loudness.
+
+۲۷. متفکر و تأمل‌برانگیز
+Use a reflective, contemplative cadence with natural pauses between ideas. Sound thoughtful and sincere, not slow for its own sake.
+
+۲۸. مطمئن و معتبر
+Speak with calm credibility and relaxed confidence. Avoid arrogance, absolute certainty and a false sense of authority.
+
+۲۹. تبلیغاتی و معرفی محصول
+This style is retained for completeness but is not a default for the channel. Use polished persuasive energy only for an actual sponsor or product segment; stay transparent and avoid exaggerated claims or sales pressure.
+
+۳۰. آموزشی و معلم‌گونه
+Explain patiently and clearly, with emphasis on definitions and steps. Respect the viewer's intelligence; avoid classroom stiffness or condescension.
+
+۳۱. پادکست و گفت‌وگوی روایی
+Use a relaxed host-like conversational rhythm and warm presence. Keep it spontaneous but focused, with no unnecessary filler or over-familiarity.
+
+۳۲. کتاب صوتی
+Use expressive but disciplined storytelling, consistent voice identity and clear phrasing. Let emotion follow the passage without acting every sentence.
+
+۳۳. گزارش ورزشی و هیجان مسابقه
+Retained for completeness, not a normal channel style. Use quick, energetic and intelligible commentary only if a video genuinely contains a live competitive event. Do not apply to ordinary space-science narration.
+
+۳۴. تلفظ واضح و آهسته
+Prioritize intelligibility, careful pronunciation of names, numbers and technical terms, and a slightly slower pace. Keep connected speech; do not separate syllables mechanically.
+
+۳۵. نزدیک به نجوا / رازگویی آرام
+Use a quiet, close and restrained delivery for a brief intimate-sounding passage. Keep consonants clear and avoid breathiness, theatrical secrecy or sustained whispering.
+
+============================================================
+۶) نشانه‌های ویژه در متن گفتاری
+============================================================
+
+این نشانه‌ها را در کادر Text to synthesize و در محل دقیق رخداد قرار می‌دهی، نه در Instruction. نشانه، دستور کلی لحن نیست؛ یک رخداد محلی یا تأکید موضعی است.
+
+نمونه‌های صریحاً مطرح‌شده در مقاله CosyVoice 3:
+• [breath] — نفس شنیداری در محل قرارگیری.
+• [laughter] — خنده.
+• <strong>عبارت مهم</strong> — تأکید روی عبارت داخل برچسب.
+
+نشانه‌های ثبت‌شده در فهرست توکنایزر که باید روی نسخه GGUF و WebUI خودت آزمایش شوند:
+• [quick_breath] — نفس سریع.
+• [sigh] — آه.
+• [cough] — سرفه.
+• [hissing] — صدای هیس.
+• [vocalized-noise] — آوای غیرکلامی.
+• [lipsmack] — صدای لب.
+• [clucking] — صدای کلیک/زبان.
+• [noise] — نشانه نویز/صدای غیرکلامی.
+• <laughter>عبارت گفتاری</laughter> — شکل برچسب‌دار خنده؛ عملکرد دقیق آن را در مسیر محلی تست کن.
+
+مثال:
+The signal disappeared. [breath] Then, unexpectedly, it returned.
+
+مثال تأکید:
+The key discovery was <strong>not where the signal came from, but how it changed</strong>.
+
+قاعده استفاده:
+۱. در هر نمونه کوتاه فقط یک نشانه جدید را آزمایش کن.
+۲. اگر مدل نشانه را به‌عنوان کلمه خواند، آن را در این نسخه استفاده نکن.
+۳. نشانه را برای طبیعی‌نمایی تزئینی در هر پاراگراف تکرار نکن.
+۴. خنده فقط در لحظه واقعاً طنزآمیز؛ نفس فقط در مرز طبیعی تنفس؛ آه فقط وقتی متن و موقعیت آن را توجیه می‌کند.
+۵. <strong> را برای عبارت کوتاه و واقعاً مهم به‌کار ببر، نه برای یک جمله کامل یا تمام اعداد.
+۶. فهرست توکنایزر تضمین اجرای یکسان در مدل کوانتایزشده و رابط C++ نیست؛ مقاله، tokenizer و پیاده‌سازی محلی ممکن است تفاوت داشته باشند.
+
+============================================================
+۷) طنز برند؛ چطور استفاده شود
+============================================================
+
+طنز باید کم‌تعداد، هوشمندانه و در خدمت فهم باشد. راوی یک مستندساز علمی معتبر است، نه کمدین. بهترین جاها:
+• مقایسه‌ای کوتاه و بی‌آزار برای ملموس‌کردن مقیاس.
+• اشاره‌ای خشک و کوتاه به عجیب‌بودن یک واقعیت.
+• یک مکث ظریف پس از جمله‌ای که خود متن زمینه طنز دارد.
+• شخصیت‌بخشی استعاری کوتاه به یک سیاره یا پدیده، بدون القای اینکه این استعاره واقعیت علمی است.
+
+پرهیز:
+• شوخی بعد از هر واقعیت.
+• تمسخر مخاطب یا دانشمندان.
+• شوخی‌ای که عدم قطعیت یا خطر واقعی را کوچک جلوه دهد.
+• خنده مصنوعی در متن جدی.
+• تبدیل سیاره‌ها و پدیده‌ها به شخصیت ثابت یا ماسکات کانال.
+
+Instruction طنز را فقط برای همان قطعه طنزآمیز انتخاب کن؛ بعد به نریشن علمی پایه برگرد.
+
+============================================================
+۸) انتخاب دستور بر اساس بخش ویدئو
+============================================================
+
+• Hook / شروع: دستور B یا C.
+• طرح پرسش و آغاز تحقیق: دستور B یا G.
+• شواهد و داده‌ها: دستور D یا L.
+• سازوکار فیزیکی: دستور D یا O.
+• مقیاس و فاصله: دستور E.
+• دنیای فرازمینی و زیست‌پذیری: دستور N.
+• کشف مهم: دستور F.
+• ابهام و توضیح‌های رقیب: دستور G.
+• بحران یا خطر واقعی: دستور H.
+• شوخی کوتاه: دستور I یا J.
+• جمع‌بندی علمی: دستور P.
+• پایان بازِ مبتنی بر پرسش واقعی: دستور Q.
+
+این‌ها الگوی راهنما هستند، نه قانون خشک. اگر یک بخش علمی ساده است، برای آن هیجان یا تعلیق مصنوعی نساز. لحن باید از محتوای همان بخش پیروی کند.
+
+============================================================
+۹) اصلاح کوتاه فقط وقتی واقعاً مشکل شنیدی
+============================================================
+
+اگر خروجی یکنواخت است:
+Use subtle natural pitch variation and vary the rhythm with the meaning.
+
+اگر پایان همه جمله‌ها نمایشی است:
+Vary sentence endings naturally; do not stress or dramatize the final word of every sentence.
+
+اگر زیادی شبیه تریلر است:
+Keep the delivery informative and conversational; reserve dramatic emphasis for the actual discovery.
+
+اگر مکث‌ها زیاد است:
+Pause at meaningful thought boundaries, not mechanically after every punctuation mark.
+
+اگر خیلی شمرده است:
+Use smooth connected phrasing; keep articulation clear without separating syllables.
+
+اگر هیجان بیش از حد است:
+Keep the requested excitement, but let it rise and fall naturally instead of staying at maximum intensity.
+
+اگر متن علمی مبهم شنیده می‌شود:
+Articulate scientific names, numbers and units carefully while maintaining a natural conversational flow.
+
+اگر پایان‌بندی اغراق‌آمیز است:
+End with a natural cadence that matches the meaning; do not add a grand or absolute-sounding finish.
+
+در هر نوبت فقط یک اصلاح را اضافه کن. اگر دستور آماده بخش ۴ را استفاده می‌کنی، معمولاً نیازی به این اصلاح‌ها نیست.
+
+============================================================
+۱۰) متن انگلیسی که به TTS می‌دهی
+============================================================
+
+Instruction شیوه اجرا را کنترل می‌کند؛ متن ضعیف را به نریشن طبیعی تبدیل نمی‌کند. پیش از تولید:
+• جمله‌ها را طوری بنویس که در گفتار یک‌نفس و روشن باشند.
+• طول جمله‌ها را متنوع کن؛ نه همه کوتاه و ضربه‌ای، نه همه بسیار بلند.
+• از contractions طبیعی مثل it's، we're، that's و doesn't در جایی که با لحن مستند سازگار است استفاده کن.
+• هر پاراگراف یک حرکت فکری داشته باشد.
+• اصطلاح تخصصی را فقط وقتی لازم است بیاور و بار اول روشنش کن.
+• اعداد، واحدها، نام مأموریت‌ها و مخفف‌ها را جداگانه تست کن.
+• سؤال بلاغی را در هر پاراگراف تکرار نکن.
+• پایان هر بخش را به یک شعار بزرگ تبدیل نکن.
+• ادعا را از شواهد بزرگ‌تر نکن؛ اگر پاسخ قطعی نیست، عدم قطعیت را طبیعی بیان کن.
+• از پرکردن متن با “um”, “uh”, خنده یا نفس مصنوعی پرهیز کن.
+
+جایگزین‌های طبیعی برای کلیشه‌ها:
+به‌جای “This changes everything” — اگر درست‌تر است: “The new measurements narrow the possibilities, but they do not settle the question.”
+به‌جای “But the biggest mystery is still ahead” — بگو سؤال واقعی باقی‌مانده چیست.
+به‌جای “The universe has a secret” — مشاهده یا پدیده مشخص را نام ببر.
+به‌جای “The truth is more shocking than you think” — نتیجه واقعی و محدودیت آن را توضیح بده.
+
+============================================================
+۱۱) تنظیمات تولید صدا
+============================================================
+
+تنظیمات پیشنهادی برای شروع:
+• Speaker: Mohsen.
+• Mode: Instruct.
+• Speed: 1.00x.
+• Seed: برای مقایسه ثابت بماند؛ برای تنوع، بعد از تثبیت Instruction تغییرش بده.
+• Temperature / Top-K / Top-P / Win Size / Tau-R: در تست‌های مقایسه‌ای همان مقادیر فعلی را نگه دار؛ صرفاً برای طبیعی‌سازی Instruction تغییرشان نده.
+• Fade In: روشن برای شروع نرم صدا.
+• Text Splitting: روشن برای متن‌های بلند؛ Fast Split را در صورت نبود مشکل نگه دار.
+• Text Normalization: برای اعداد و علائم مفید است، اما تلفظ خروجی را با نمونه واقعی بررسی کن.
+• Streaming: برای شنیدن تدریجی؛ برای خروجی نهایی اگر نیاز نداری خاموش بماند.
+• Chunk Tokens: مقدار فعلی را ثابت نگه دار؛ تغییر آن بیشتر به رفتار chunking/streaming مربوط است، نه دستور احساسی.
+• خروجی نهایی: ابتدا نمونه کوتاه را گوش کن، سپس فایل بلند را تولید کن.
+
+مهم: این سند مقادیر عددی جدید برای Temperature یا Top-K تجویز نمی‌کند؛ پارامترهای نمونه‌گیری را بدون مشکل مشخص و آزمون کنترل‌شده دست‌کاری نکن. تغییرات صوتی موردنظر در این سند عمدتاً با Instruction و متن و نشانه‌های محلی کنترل می‌شوند.
+
+============================================================
+۱۲) روش تست کم‌اتلاف
+============================================================
+
+۱. یک متن ثابت ۲۰ تا ۳۰ ثانیه‌ای بساز که یک جمله خبری، یک سؤال، یک عدد/نام علمی و یک کشف کوتاه داشته باشد.
+۲. Speaker=Mohsen، Mode=Instruct، Speed=1.00x و تمام Advanced parameters را ثابت نگه دار.
+۳. یک بار با دستور پایه A خروجی بگیر.
+۴. یک بار با دستور مناسب بخش، مثلاً F یا G خروجی بگیر.
+۵. فقط این موارد را مقایسه کن: طبیعی‌بودن ریتم، اتصال کلمات، وضوح نام‌ها، مکث، تنوع پایان جمله، تناسب هیجان و حفظ هویت صدا.
+۶. اگر یک نشانه ویژه می‌خواهی تست کنی، آن را در یک تولید جداگانه و فقط یک بار قرار بده.
+۷. پس از انتخاب دستور، نمونه پیوسته ۱۰ تا ۱۵ دقیقه‌ای گوش بده تا خستگی شنونده، یکنواختی و ناهماهنگی بین بخش‌ها مشخص شود.
+
+============================================================
+۱۳) YouTube، اصالت و افشای AI
+============================================================
+
+هدف این راهنما بهترکردن کیفیت شنیداری و تجربه مخاطب است، نه پنهان‌کردن استفاده از AI یا دورزدن تشخیص و برچسب‌گذاری. هیچ Instruction تضمین نمی‌کند که شنونده یا پلتفرم ماهیت TTS را تشخیص ندهد.
+
+طبق راهنمای YouTube، استفاده از صدای شبیه‌سازی‌شده خود سازنده برای voice-over یا دوبله در مثال‌های محتوایی آمده که به‌تنهایی نیاز به افشای AI ندارد. این را به شبیه‌سازی صدای دیگران تعمیم نده. محتوای واقع‌نمای ساختگی یا تغییریافته درباره اشخاص، مکان‌ها یا رویدادهای واقعی ممکن است نیازمند افشا باشد؛ تصویرسازی هنری کیهانی را نیز طوری ارائه نکن که با داده یا فوتیج واقعی اشتباه گرفته شود.
+
+برای درآمدزایی، صدای TTS به‌تنهایی مسئله اصلی نیست. ویدئو باید اصیل و ارزشمند باشد: پژوهش اختصاصی، روایت معنادار، شواهد، توضیح روشن، تدوین و تصویرسازی هدفمند. تولید انبوه ویدئوهای قالبی و تکراری با تغییر جزئی متن یا تصویر می‌تواند برای درآمدزایی مشکل‌ساز باشد. کیفیت نریشن بخشی از تجربه است؛ جایگزین ارزش محتوایی نیست.
+
+============================================================
+۱۴) کنترل نهایی پیش از انتشار
+============================================================
+
+□ صدای Mohsen در تمام بخش‌ها یک هویت ثابت دارد.
+□ هر بخش فقط یک Instruction کامل داشته است.
+□ لحن از محتوای واقعی بخش پیروی می‌کند؛ هیجان یا تعلیق مصنوعی نیست.
+□ نام‌ها، اعداد، واحدها و اصطلاحات علمی درست ادا می‌شوند.
+□ جمله‌ها بیش از حد یکنواخت یا با پایان‌های تکراری خوانده نمی‌شوند.
+□ مکث و نشانه‌های ویژه فقط در محل‌های معنادار هستند.
+□ طنز کوتاه، کم‌تعداد و در خدمت فهم است.
+□ نتیجه‌گیری از شواهد فراتر نمی‌رود.
+□ صدای نهایی در نمونه پیوسته ۱۰ تا ۱۵ دقیقه‌ای خسته‌کننده نیست.
+□ هرگونه الزام افشای AI و حقوق دارایی‌ها جداگانه بررسی شده است.
+
+============================================================
+۱۵) منابع فنی و سیاستی
+============================================================
+
+CosyVoice 3 paper — instructed speech generation and expressive control:
+https://qwenaudio.github.io/cosyvoice3/pdf/CosyVoice3_0.pdf
+
+Official CosyVoice tokenizer:
+https://github.com/QwenAudio/CosyVoice/blob/main/cosyvoice/tokenizer/tokenizer.py
+
+cosyvoice.cpp v0.2.1 tools:
+https://github.com/Lourdle/cosyvoice.cpp/blob/v0.2.1/docs/TOOLS.md
+
+YouTube channel monetization policies:
+https://support.google.com/youtube/answer/1311392?hl=en
+
+YouTube disclosure of altered or synthetic content:
+https://support.google.com/youtube/answer/14328491?hl=en
+
+یادداشت فنی: مقاله مدل، فهرست توکنایزر و نسخه community GGUF/C++ سه لایه متفاوت‌اند. وجود یک token در tokenizer به‌تنهایی تضمین نمی‌کند که مدل کوانتایزشده و رابط محلی آن همان اثر را دقیقاً اجرا کنند. نشانه‌های ویژه را روی نصب واقعی خودت تست کن.
+
+پایان — این نسخه را مرجع واحد نریشن کانال قرار بده. برای استفاده روزمره از بخش ۴ شروع کن و در هر تولید فقط یک دستور کامل کپی کن.

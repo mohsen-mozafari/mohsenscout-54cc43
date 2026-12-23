@@ -1,5 +1,19 @@
 import type { LiveResearchSummary } from './live-research-types';
 import {
+  buildChannelAndCosyVoiceBlock,
+  buildSharedExactConstraintsText,
+  detectChannelPillar,
+  detectNarrativeMode,
+  getChannelPillarMeta,
+  getNarrativeModeMeta,
+  getProductionLevelMeta,
+  OUTPUT_DELIMITERS,
+  type ChannelPillarId,
+  type CosyVoiceInstructionCode,
+  type NarrativeModeId,
+  type ProductionLevelId,
+} from './channel-blueprint';
+import {
   cleanRssNoise,
   distillFactSentences,
   type OfflineProjectIntel,
@@ -228,6 +242,11 @@ export interface BuildProjectPromptInput {
   includeOfflineNewsIntel?: boolean;
   includeRadarIntel?: boolean;
   includeChannelIntel?: boolean;
+  includeChannelIdentity?: boolean;
+  includeCosyVoicePlan?: boolean;
+  pillar?: ChannelPillarId;
+  narrativeMode?: NarrativeModeId;
+  productionLevel?: ProductionLevelId;
   mode: ProjectPromptMode;
   tone: ProjectPromptTone;
   audienceDepth?: PromptAudienceDepth;
@@ -264,6 +283,24 @@ export interface BuiltProjectPrompt {
     channelVideoCount: number;
     searchVideoCount: number;
   };
+  resolvedPillar: {
+    id: Exclude<ChannelPillarId, 'auto'>;
+    labelFa: string;
+    enLabel: string;
+    autoDetected: boolean;
+  };
+  resolvedNarrativeMode: {
+    id: Exclude<NarrativeModeId, 'auto'>;
+    labelFa: string;
+    enLabel: string;
+    autoDetected: boolean;
+  };
+  resolvedProductionLevel: {
+    id: ProductionLevelId;
+    labelFa: string;
+    enLabel: string;
+  };
+  embeddedCosyVoiceCodes: CosyVoiceInstructionCode[];
   isEmpty: boolean;
   isLarge: boolean;
   audit: ProjectDataAudit;
@@ -1589,49 +1626,44 @@ function buildIndependentResearchSection(
   return lines.join('\n');
 }
 
-function buildHumanEnglishAndViralRules(mode: ProjectPromptMode): string {
+function buildHumanEnglishAndViralRules(
+  mode: ProjectPromptMode,
+  includeCosyVoicePlan: boolean,
+): string {
+  const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
     '# 3. UNDETECTABLE HUMAN-VOICE & VIRAL RETENTION RULES (ZERO AI FINGERPRINT)',
-    '- **100% Native English Output & ZERO Image Embeds:** Write exclusively in natural, idiomatic, spoken **ENGLISH** built for global YouTube audiences. ZERO Persian/non-English commentary anywhere. **NEVER insert markdown image embeds (`![...](...)`), stock/scraped image URLs, or AI image links** (describe visual concepts in plain text only).',
-    '- **Zero AI-Sounding Writing (FORENSIC ANTI-DETECTION & HUMAN-EDITOR STANDARD):**',
-    '  - This script must feel unmistakably written and spoken by a thoughtful human creator — NEVER like mass-produced, templated, or AI-generated content (critical for audience trust AND YouTube Partner Program inauthentic/low-effort content safety).',
-    '  - **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "in the vast expanse of", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "whispers of", "echoes through time", "a cosmic dance", "breathtaking", "jaw-dropping", "extraordinary", "groundbreaking", "paradigm shift", "unravel", "unveil", "illuminate", "marvel", "enigmatic", "elusive", "relentless", "seamlessly", "intricately", "crucially", "ultimately", "essentially", "notably", "remarkably", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "fascinating", "stunning", "awe-inspiring", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "from X to Y", "the truth is", "the reality is", "what if I told you", "brace yourself", "that number needs one important footnote", "that is where the next mystery begins", "now take the idea", "the first surprise is hidden in", "and the same story is unfolding", "that\'s the distinction", "and perhaps the strangest part is", "and here is where it gets even", "so what does this actually mean"*.',
-    '  - **Kill AI structural fingerprints:** NO uniform paragraph lengths, NO three consecutive sentences of the same length or rhythm, NO triple-adjective stacks, NO breathless exclamation spam, NO robotic "First / Second / Third" signposting, NO synthetic hype, NO padded meta-tables stealing space from the script.',
-    '  - **No Bow-Tie Paragraph Closers (CRITICAL):** At least **60% of paragraphs must NOT end with a neat wrap-up sentence.** Pull forward into the next beat with an exception, sharp question, contradiction, or sudden shift in scale.',
-    '  - **No False Agency & No Inflated `-ing` Tails:** Never let inanimate concepts act human (*"the data tells us"*, *"gravity refuses"*, *"the paper whispers"*) — name the actual team, instrument, or mechanism. Never tack faux-profound `-ing` clauses onto facts (*"...releasing the catalog, marking a pivotal moment"*); end the sentence cleanly on the fact.',
-    '  - **Hard Em-Dash Cap & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words** (en-dashes for numeric ranges like `12–15m` are fine). Ban fake-profound one-liners (*"Let that sink in."*, *"And that changes everything."*, *"The future isn\'t coming. It\'s already here."*) and sweeping unmeasured absolutes (*"every scientist"*, *"always"*, *"never"*).',
-    '  - **No Staging, Hollow Pivots, or Vague Attributions:** Never argue with an unprompted strawman (*"I\'m not saying X, but..."*), skip empty pivots (*"the part that matters is..."*), cut redundant context loops, and never hide behind *"experts agree"* / *"many scientists believe"* — name the actual paper, mission, or researcher.',
-    '  - **Adjective Cap & Banned Stock Analogies:** Cut ~80% of filler intensifiers. Avoid tired AI analogies (*"Earth the size of a marble/soccer ball"*, *"grain of sand on a beach"*, *"cosmic neighborhood"*). Prefer concrete, less-expected real-world comparisons tied directly to the actual number.',
-    '  - **Soft Editorial Honesty (Human Trust Signal):** Sound like a smart creator who admits uncertainty plainly (*"this part is still mostly on paper"*, *"that headline looks huge until you check the error bar"*) instead of sounding artificially neutral and polished.',
-    "  - **Real Spoken Burstiness & Human Texture:** Write for the **ear**, not an essay. Alternate crisp 2–5 word punches with longer narrative beats. Use natural contractions (*it's, don't, we're, can't, that's, you'd*). No sentence should leave a narrator breathless when read aloud.",
-    '  - **AI VOICEOVER (TTS) NARRATION READINESS — ZERO UNSPEAKABLE SYMBOLS (CRITICAL):**',
-    '    - This English script will be fed into an **AI voiceover (TTS) narrator** by a non-native creator who relies on your prose sounding effortlessly human when spoken aloud.',
-    '    - Write **100% speakable plain text** inside voiceover lines: replace symbols and shorthand with how humans speak (*"~" → "roughly"*, *"10^9" → "a billion"*, *"km/s" → "kilometers per second"*, *"%" → "percent"*, *"vs." → "versus"*).',
-    '    - **NEVER** put `**bold**`, headings, bullet points, raw URLs, stacked uppercase acronyms without phonetic context, or parenthetical asides `(...)` inside spoken narration lines.',
-    '    - Keep every spoken sentence compact (`8–18 words`, never exceeding ~24 words), end every beat with crisp punctuation so TTS intonation drops naturally, and place short `[PAUSE]` markers only before genuine curiosity reveals.',
-    '  - **Mandatory 2-Pass Internal Rewrite + 50-Point Human & TTS Rubric:**',
-    '    - *Pass A (Internal Draft):* Build maximum scientific depth, curiosity tension, and viral pacing.',
-    '    - *Pass B (Ruthless Human Script-Doctor & TTS Rewrite):* Score internally from 1–10 on **Directness, Rhythm, Trust, Authenticity, and TTS Speakability**. If total is **below 38/50**, rewrite the weakest paragraphs until every sentence sounds natural through an AI voiceover with zero LLM residue. Output ONLY the polished Pass B version (do not print the rubric table).',
-    '  - Strictly adapt diction, sentence rhythm, and emotional temperature to the selected tone above — changing the tone must noticeably transform how the English sounds.',
-    '- **Zero Reused Content / Copyright Safety:** NEVER copy, mirror beat-for-beat, or closely paraphrase any attached reference YouTube video. Craft a transformative, wholly original angle, structure, and analogies.',
+    '- **100% Native English & ZERO Image Embeds:** Spoken **ENGLISH** only (zero Persian commentary, zero `![...](...)` image embeds or image URLs).',
+    '- **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "echoes through time", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "seamlessly", "intricately", "ultimately", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "what if I told you", "brace yourself", "This changes everything", "But that\'s not all", "The truth is more shocking than you think", "The universe has a secret", "But the biggest mystery is still ahead", "so what does this actually mean"*.',
+    '  - *Swaps:* *"This changes everything"* → *"that number needs one important footnote"*; *"The universe has a secret"* → name the real observation; *"But the biggest mystery is still ahead"* → *"that is where the next mystery begins."*',
+    '- **No Bow-Tie Paragraph Closers & No Stock Analogies:** Do not end >45% of paragraphs with neat wrap-ups — pull forward with an exception or concrete shift. Skip *"marble/soccer ball/grain of sand"* analogies and triple-adjective stacks.',
+    '- **No False Agency & No Inflated `-ing` Tails:** Name the team, instrument, or mechanism (never *"the data refuses"*, *"gravity decides"*). End cleanly on the fact (no *", highlighting a pivotal shift"* tails).',
+    '- **Hard Em-Dash Cap & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words**. Ban *"Let that sink in"*, *"And that changes everything"*, and unhedged absolutes (*"100% certain"*, *"definitely aliens"*, *"every scientist agrees"*).',
+    '- **No Staging, Hollow Pivots, or Vague Attributions:** Never argue with strawmen (*"I\'m not saying X, but..."*) or hide behind *"experts agree"* / *"many scientists believe"* — cite the mission or paper.',
+    '- **AI VOICEOVER (TTS) NARRATION READINESS — ZERO UNSPEAKABLE SYMBOLS (CRITICAL):**',
+    includeCosyVoicePlan
+      ? '  - Target: creator’s local **CosyVoice 3 (`Speaker: Mohsen`, `Mode: Instruct`)** — prose must sound effortlessly human on the first synthesis.'
+      : '  - Target: AI voiceover (TTS) narrator — prose must sound effortlessly human when read aloud.',
+    '  - Write 100% speakable plain text (`"~"` → `"roughly"`, `"10^9"` → `"a billion"`, `"km/s"` → `"kilometers per second"`, `"%"` → `"percent"`, `"vs."` → `"versus"`). No `**bold**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)` inside narration.',
+    sharedThresholds,
+    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Human & TTS Rubric (TARGET 100/100 FIRST PASS):**',
+    '  - *Pass A:* Draft for depth & curiosity. *Pass B:* Score 1–10 on **Directness, Rhythm, Trust, Authenticity, and TTS Speakability**. If total is **below 38/50** or ANY numeric constraint fails, rewrite before answering. Output ONLY Pass B.',
+    '- **Zero Reused Content:** Transformative original angle and structure — never mirror attached reference videos.',
   ];
 
   if (mode === 'long' || mode === 'short') {
     lines.push(
       '- **Retention Engineering:**',
       mode === 'short'
-        ? '  - **0–3s Hook:** Immediate pattern interrupt — visual + surprising true fact in the very first line. NO greeting, NO logo intro.'
-        : '  - **0–5s Hook:** Immediate pattern interrupt & curiosity gap in the very first sentence. NO "Hey guys", NO "Welcome back", NO slow channel intro.',
-      mode === 'short'
-        ? '  - **Loop Ending:** Connect the final spoken clause cleanly back into the first line so viewers re-watch seamlessly.'
-        : '  - **Re-Hooks Every 60–90s:** Introduce fresh tension, perspective shifts, scale comparisons, or "wait — that part breaks down when..." pivots to prevent mid-video drop-off.',
-      '  - **Pattern-Interrupt Self-Audit:** Score your own opening 5s hook, 30s stakes, and midpoint re-hook (1–10 internally) and rewrite the weakest beat before delivering the final answer.',
-      '  - **Editing Cue Separation:** Keep spoken voiceover 100% clean. Put editor directions in separate bracketed tags: `[B-ROLL: ...]`, `[ON-SCREEN TEXT: ...]`, `[SFX: ...]`, `[MUSIC SHIFT: ...]`, `[PATTERN INTERRUPT: ...]`, `[PAUSE]`.',
+        ? '  - **0–3s Hook:** Immediate pattern interrupt & true surprising fact. NO intro greeting. **Loop Ending:** flow final clause seamlessly back into line 1.'
+        : '  - **0–5s Hook:** Immediate cold-open curiosity gap (NO "Hey guys"). **Re-Hooks Every 60–90s** + 1 genuine midpoint perspective flip.',
+      '  - **Pattern-Interrupt Self-Audit:** Score 0–5s hook, 30s stakes, and midpoint re-hook internally (1–10) and strengthen the weakest beat.',
+      '  - **Strict Cue Separation:** Put `[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[MUSIC SHIFT]`, Evidence Overlays, and `[COSYVOICE X]` in the **Director Script** block ONLY.',
     );
   }
   if (mode === 'titles' || mode === 'long') {
     lines.push(
-      '- **Viral Packaging Synergy:** Title + Thumbnail Text + First 5 Seconds must lock onto ONE sharp curiosity gap using *different* words (never repeat the title verbatim on the thumbnail). Keep clickbait honest: the payoff MUST match the promise so viewers never bounce or report misleading metadata.',
+      '- **Viral Packaging Synergy:** Title + Thumbnail Text + 0–5s Hook lock onto ONE honest curiosity gap using *different* words.',
     );
   }
   return lines.join('\n');
@@ -1686,70 +1718,123 @@ function buildEnglishOutputContract(
   targetMeta: { label: string; targetWords: string },
   matchedGlossary: GlossaryEntry[],
   workflow: PromptWorkflow = 'single',
+  includeCosyVoicePlan = true,
 ): string {
+  const isoNote = [
+    '**MANDATORY OUTPUT ISOLATION CONTRACT (CRITICAL — NO MIXED META-TEXT):**',
+    '- Separate **pure spoken narration** from commentary, packaging, editing cues, and source tables using the EXACT delimiter markers below so the creator can paste the script directly into CosyVoice 3 AND the app’s offline AI detector with ZERO cleanup.',
+    `- Inside \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\`: output **100% pure speakable English prose ONLY** — zero intro/outro chatter, zero markdown (\`**\`, \`#\`), zero URLs, zero editing cues (\`[B-ROLL]\`, \`[SFX]\`, \`[ON-SCREEN TEXT]\`, \`[EVIDENCE OVERLAY]\`, \`[COSYVOICE X]\`).${includeCosyVoicePlan ? ' Sparse `[breath]` or `<strong>2–5 key words</strong>` allowed ONLY if genuinely needed.' : ''}`,
+    '- **Downloadable File Option:** If your AI environment supports creating/exporting files, ALSO provide the Clean TTS Script block as a downloadable plain-text file named `clean_tts_script.txt` (UTF-8, zero commentary inside the file).',
+  ].join('\n');
+
   const deliverables = (() => {
     if (workflow === 'phase1') {
       return [
         '**ULTRA-CRISP OUTPUT RULE:** Keep the ENTIRE answer under ~450 words so the creator can pick ONE winner immediately. ZERO essays, ZERO full script yet, **NO markdown image embeds (`![...](...)`)**.',
         '',
-        '1. **What Most Channels Say — And What We Refuse to Copy (3 short lines max)** — based on live trends + Section 6 benchmarks/gaps.',
+        OUTPUT_DELIMITERS.packagingStart,
+        '1. **What Most Channels Say — And What We Refuse to Copy (3 short lines max)** — grounded in live trends + Section 6 benchmarks/gaps.',
         '2. **3 Locked Viral Packaging Triangles** (Option A, B, C — each built on a DIFFERENT curiosity paradox):',
         '   - **Title** (45–58 chars, natural human phrasing, zero clickbait lies)',
         '   - **Thumbnail Text** (2–4 punchy words — **ZERO content-word overlap with Title**)',
-        '   - **Thumbnail Visual** (1 plain-text line: foreground + background tension, NO image links)',
+        '   - **Thumbnail Visual** (1 plain-text 2D-friendly line: foreground + background tension, NO image links)',
         '   - **0–5s Spoken Hook** (exact first 1–2 sentences confirming the promise + opening a fresh question)',
         '   - **Scores (1–10):** Curiosity / Clarity / Trend Fit / Fact-Safety',
         '3. **#1 Pick + 1-Line Reason** (plus `[WEB SEARCH UNAVAILABLE]` if browsing was unavailable).',
+        OUTPUT_DELIMITERS.packagingEnd,
       ].join('\n');
     }
     if (workflow === 'phase2') {
       return [
-        '**PURE-SCRIPT RULE:** Spend **90%+ of your entire response on item 1 (the finished spoken English script)**. ZERO title brainstorms, ZERO essays, **NO markdown image embeds (`![...](...)`)**.',
+        isoNote,
         '',
-        `1. **Finished Spoken English Script** (${targetMeta.targetWords}) — locked onto the winning Title/Angle in Section 1. Starts immediately with a zero-intro 0–5s hook + stakes lock. Pass-B human voice: contractions, varied sentence burstiness, no bow-tie paragraph closers, 60–90s re-hooks, 1 genuine midpoint flip, honest caveats where evidence is uncertain, crisp payoff ending + 1 natural viewer question. Keep inline cues in brackets (\`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\`, \`[PATTERN INTERRUPT]\`).`,
-        '2. **Tiny Fact & Link Guardrail Table (max 6 key rows):** `Claim/Number | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`.',
-        '3. **1 Pinned Comment + Chapter Timestamps** (5 lines max).',
+        '**PURE-SCRIPT RULE:** Spend **90%+ of your entire response on the finished spoken English script.** ZERO title brainstorms, ZERO essays, **NO markdown image embeds (`![...](...)`)**.',
+        '',
+        OUTPUT_DELIMITERS.cleanScriptStart,
+        `(Write ONLY the complete, Pass-B polished ${targetMeta.targetWords} spoken English narration locked onto the winning Title/Angle in Section 1 — ready to paste directly into CosyVoice 3 & AI Checker.)`,
+        OUTPUT_DELIMITERS.cleanScriptEnd,
+        '',
+        OUTPUT_DELIMITERS.directorScriptStart,
+        `- Compact **Section-to-Cue Map** matching the Clean TTS Script line beats: assign one \`[COSYVOICE X]\` letter per semantic section, \`[B-ROLL]\` / 2D \`Cavalry\` visual ideas, \`[EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT]\`, and \`[SFX]\` / \`[MUSIC SHIFT]\` notes.`,
+        OUTPUT_DELIMITERS.directorScriptEnd,
+        '',
+        OUTPUT_DELIMITERS.researchSourcesStart,
+        '- **Compact Claim–Evidence Ledger (max 6 key rows):** `Claim/Number | Source/URL or [SEARCH QUERY] | Status | Visual/License Check (e.g. ESA/Webb CC BY 4.0 on-screen credit) | Safest Spoken Wording`.',
+        '- **1 Pinned Comment + Chapter Timestamps** (5 lines max).',
+        OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
     if (mode === 'short') {
       return [
-        '1. **Research & Outperform Snapshot** — live web findings beyond the packet (or `[WEB SEARCH UNAVAILABLE]` + exact `[SEARCH QUERY: ...]`) and how this Short beats generic/manual takes in 1–2 crisp bullets.',
-        '2. **3 Viral Short Title Options** (max 55 chars each, scored 1–10 for Curiosity, Clarity, Trend Fit, Fact-Safety).',
-        '3. **0–3s Opening Frame + First 6 Spoken Words** (exact visual pattern interrupt + immediate spoken hook).',
-        `4. **Complete Spoken English Short Script** (${targetMeta.targetWords}), split into 2–4s visual beats with separate \`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\` cues and a **verified seamless loop ending** (final clause flows directly back into line 1).`,
-        '5. **Pinned Comment Debate Trigger + Short Caption + 4 Hashtags** (spark genuine viewer comments without spam).',
-        '6. **Source & Link Verification Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`).',
-        "7. **Pre-Recording Checklist (`[ ]` / `[x]`)** tailored to this project's actual data gaps.",
+        isoNote,
+        '',
+        OUTPUT_DELIMITERS.packagingStart,
+        '- **3 Viral Short Titles** (max 55 chars, scored 1–10 Curiosity / Clarity / Trend Fit / Fact-Safety) + **0–3s Opening Frame** + **Pinned Comment Debate Trigger + Caption + 4 Hashtags**.',
+        OUTPUT_DELIMITERS.packagingEnd,
+        '',
+        OUTPUT_DELIMITERS.cleanScriptStart,
+        `(Write ONLY the complete ${targetMeta.targetWords} pure spoken English Short narration with a verified seamless loop ending back into line 1 — ZERO bracketed cues, ZERO markdown.)`,
+        OUTPUT_DELIMITERS.cleanScriptEnd,
+        '',
+        OUTPUT_DELIMITERS.directorScriptStart,
+        '- Beat-by-beat 2–4s visual cues (`[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[EVIDENCE OVERLAY]`, `[COSYVOICE X]`).',
+        OUTPUT_DELIMITERS.directorScriptEnd,
+        '',
+        OUTPUT_DELIMITERS.researchSourcesStart,
+        '- **Research & Outperform Snapshot** (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`).',
+        '- **Claim–Evidence & License Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`) + short `[ ]`/`[x]` checklist.',
+        OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
     if (mode === 'titles') {
       return [
+        OUTPUT_DELIMITERS.packagingStart,
         '1. **Current Trend & Competitor Outperform Brief** — live trend findings for high-CTR space/science packaging right now + Cross-Engine Brain hook patterns adapted cleanly (vs. stale reference titles), plus our #1 Unfair Advantage Angle.',
         '2. **15 High-CTR English Titles** across 5 proven viral archetypes (3 each): Curiosity Paradox, Scale/Extreme Contrast, Myth-Busting, Breaking/Discovery Angle, Human/Consequence Angle. Score each title (1–10) for **Curiosity Gap**, **Clarity**, **Trend Potential**, and **Fact-Safety** + 1-line why it outperforms a standard manual title.',
-        '3. **5 Distinct Thumbnail Blueprints** (Foreground Subject / Background Contrast / Visual Tension / 2–4 Punchy Overlay Words that NEVER repeat the title verbatim).',
-        '4. **6 Spoken Cold-Open Hooks (First 10–15s)** in natural human English matching the selected tone & depth (each 2–4 spoken sentences + opening `[B-ROLL]`/`[SFX]` cue).',
+        '3. **5 Distinct 2D-Friendly Thumbnail Blueprints** (Foreground Subject / Background Contrast / Visual Tension / 2–4 Punchy Overlay Words that NEVER repeat the title verbatim).',
+        '4. **6 Spoken Cold-Open Hooks (First 10–15s)** in natural CosyVoice-ready English matching the selected tone & depth (each 2–4 spoken sentences + opening `[B-ROLL]`/`[EVIDENCE OVERLAY]` cue).',
         '5. **Top 3 Complete A/B Test Packaging Combos (Title + Thumbnail + 0–5s Hook)** ranked #1, #2, #3 with honest payoff alignment check.',
+        OUTPUT_DELIMITERS.packagingEnd,
+        '',
+        OUTPUT_DELIMITERS.researchSourcesStart,
         '6. **Monetization / Clickbait Risk Check** + **Source & Link Verification Table** + **Pre-Recording Checklist (`[ ]` / `[x]`)**.',
+        OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
     if (mode === 'audit') {
       return [
+        OUTPUT_DELIMITERS.researchSourcesStart,
         '1. **Executive Data-Gap & Cross-Engine Verdict** — exact strengths, App Brain signals, and missing evidence in this project packet.',
         '2. **Deep Primary-Source Research Dossier (Beyond Packet)** — specific NASA/ESA/STScI/EHT/arXiv/Nature/ApJ missions, measurements, error bars, dissenting hypotheses, and exact `[SEARCH QUERY: ...]` lookups to verify before recording (NEVER fabricate URLs or unverified paper titles).',
         '3. **Competitor Outperform Matrix** — table comparing `Attached Ref / Competitor Hook | What Is Stale, Missing, or Oversimplified | Our Unfair Advantage Angle`.',
-        '4. **3-Tier Claim Triage & Safe Wording Swaps** — table categorizing `Claim | Confirmed Primary vs. Model Estimate vs. Open Controversy | Pop-Sci Myth to Avoid | Script-Ready Safe Wording`.',
-        '5. **Recommended Viral Video Architecture** — chapter-by-chapter retention blueprint, visual asset plan, and top title/thumbnail direction.',
-        '6. **Complete Pre-Recording Checklist (`[ ]` / `[x]`)** covering transcripts/subtitles, timestamps, primary papers, updated numbers, publish/stats dates, and policy review.',
+        '4. **Claim–Evidence Ledger (Core Claims — 11-Point Standard Compacted)** — `Claim | Direct Source / [SEARCH QUERY] | Data vs. Limit | Epistemic Status | Visual Type (OBSERVED / MEASURED / MODEL / CONCEPT) | License / Credit Note (incl. ESA / ESA-Webb) | Script-Ready Safe Wording`.',
+        '5. **Recommended Viral Video Architecture** — chapter-by-chapter retention blueprint, 2D Cavalry/Natron asset plan, CosyVoice 3 section codes (`A–Q`), and top title/thumbnail direction.',
+        '6. **Complete Pre-Recording Checklist (`[ ]` / `[x]`)** covering transcripts/subtitles, timestamps, primary papers, updated numbers, Asset & License Log, YouTube AI disclosure check, and policy review.',
+        OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
     return [
-      '**TOKEN-BUDGET RULE (SCRIPT-FIRST, NO 1,000-WORD FLUFF):** Spend **~75%+ of your entire response on item 3 (the finished, filmable English script)**. Keep items 1, 2, 4, and 5 razor-short and scannable. **NO markdown image embeds (`![...](...)`) anywhere.**',
+      isoNote,
       '',
-      '1. **Angle Delta (MAX 3 crisp lines):** *(a)* what most channels say that we refuse to repeat, *(b)* new primary-science finding (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY]`), *(c)* real viewer question/objection we answer.',
-      '2. **Winning Triangle + 2 A/B Alternates (compact):** 1 winning **Title (45–58 chars) + Thumbnail Text (2–4 words, zero overlap) + plain-text Thumbnail Concept + 0–5s line** + 2 concise alternates, scored 1–10 on Curiosity / Clarity / Fact-Safety.',
-      `3. **Finished Chapter-by-Chapter Spoken English Script** (${targetMeta.targetWords}) — **THE CENTERPIECE.** Zero-intro 0–5s cold open + stakes lock. Pass-B human-polished for the ear: contractions, varied burstiness, no bow-tie paragraph closers, 60–90s re-hooks, 1 genuine midpoint flip, honest caveats, crisp payoff ending + 1 natural comment question. Weave cues inline in brackets (\`[B-ROLL]\`, \`[ON-SCREEN TEXT]\`, \`[SFX]\`, \`[PAUSE]\`, \`[PATTERN INTERRUPT]\`).`,
-      '4. **Tight Source & Link Verification Table** — factual claims, numbers, and dates ONLY (`Claim | Source/URL or [SEARCH QUERY] | Status | Safest Spoken Wording`).',
-      '5. **Compact YouTube SEO Package** — human description, chapter timestamps, 6 focused tags, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
+      '**TOKEN-BUDGET RULE (SCRIPT-FIRST, NO 1,000-WORD FLUFF):** Spend **~75%+ of your entire response on the isolated Clean TTS Script block**. Keep packaging, director cues, and source ledger razor-short and scannable. **NO markdown image embeds (`![...](...)`) anywhere.**',
+      '',
+      OUTPUT_DELIMITERS.packagingStart,
+      '- **Angle Delta (MAX 3 crisp lines):** *(a)* what most channels say that we refuse to repeat, *(b)* new primary-science finding (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY]`), *(c)* real viewer question/objection we answer.',
+      '- **Winning Triangle + 2 A/B Alternates:** 1 winning **Title (45–58 chars) + Thumbnail Text (2–4 words, zero overlap) + plain-text 2D Thumbnail Concept + 0–5s line** + 2 concise alternates, scored 1–10 on Curiosity / Clarity / Fact-Safety.',
+      OUTPUT_DELIMITERS.packagingEnd,
+      '',
+      OUTPUT_DELIMITERS.cleanScriptStart,
+      `(Write ONLY the finished, filmable, Pass-B polished ${targetMeta.targetWords} spoken English narration — zero-intro 0–5s cold open, Show How We Know epistemic clarity, varied burstiness, natural contractions, no bow-tie closers, 60–90s re-hooks, 1 genuine midpoint flip, honest caveats, crisp payoff ending. ZERO bracketed edit cues, ZERO markdown, ZERO URLs inside this block!)`,
+      OUTPUT_DELIMITERS.cleanScriptEnd,
+      '',
+      OUTPUT_DELIMITERS.directorScriptStart,
+      "- Compact chapter-by-chapter guide mapping sections to: one `[COSYVOICE X]` Instruction letter per semantic section, `[B-ROLL]` / 2D `Cavalry/Natron` animation cue, `[EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT]`, `[SFX]`, and `[MUSIC SHIFT]`.",
+      OUTPUT_DELIMITERS.directorScriptEnd,
+      '',
+      OUTPUT_DELIMITERS.researchSourcesStart,
+      '- **Tight Claim–Evidence & License Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Visual/License Note (incl. ESA / ESA-Webb credit) | Safest Spoken Wording`).',
+      '- **Compact YouTube SEO Package** — human description (with primary sources), chapter timestamps, 6 focused tags, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
+      OUTPUT_DELIMITERS.researchSourcesEnd,
     ].join('\n');
   })();
 
@@ -1759,7 +1844,7 @@ function buildEnglishOutputContract(
       : '';
 
   return [
-    '# 5. COPY-PASTE READY ENGLISH OUTPUT CONTRACT',
+    '# 5. COPY-PASTE READY ENGLISH OUTPUT CONTRACT (ISOLATED BLOCKS)',
     '**Language Rule:** Deliver the ENTIRE response strictly in **ENGLISH** (no Persian translation inside this message; the creator runs a separate Persian translation & safety audit prompt immediately after). **NO markdown images (`![...](...)`).**',
     '',
     deliverables,
@@ -1832,14 +1917,15 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + چک تخصصی TTS (از ۱۰):**',
     '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
     '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
-    '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی برای گوینده AI):** چون قرار است سناریوی انگلیسی را یک هوش مصنوعی صداگذاری بخواند، هر جمله بالای ۲۲ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`)، یا مخفف گنگ را مشخص کن و نسخهٔ کوتاه و کاملاً تلفظ‌پذیر آن را بده.',
+    '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
+    '   - **ممیزی هویت کانال V2.1:** کوتاه بررسی کن که (الف) اصل **Show How We Know** و جداسازی `What We Know / What It Means / What We Still Don’t Know` رعایت شده، (ب) برچسب‌های شواهد (`OBSERVED IMAGE`, `MEASURED DATA`, `MODEL / SIMULATION`, `ARTIST’S CONCEPT`) درست پیشنهاد شده‌اند، و (ج) اعتباردهی **ESA / ESA-Webb (CC BY 4.0 روی تصویر یا تیتراژ پایانی)** فراموش نشده است.',
     '',
     '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**',
     `   - ${translationDirective}`,
     '   - **جداول متای تکراری، گزینه‌های جایگزین و دیسکریپشن بلند را دوباره ترجمه نکن** تا پاسخ کوتاه، تمیز و قابل استفاده بماند.',
     '',
     '۴. **چک‌لیست نهایی قبل از ضبط (کوتاه و اولویت‌بندی‌شده):**',
-    '   - بر اساس داده‌های پایین و خروجی انگلیسی بالا، فقط کارهای انجام‌شده (`[x]`) و کارهای باقی‌مانده (`[ ]`) را قبل از ضبط لیست کن:',
+    '   - بر اساس داده‌های پایین و خروجی انگلیسی بالا، فقط کارهای انجام‌شده (`[x]`) و کارهای باقی‌مانده (`[ ]`) را قبل از ضبط لیست کن (شامل بررسی گزینه AI disclosure در YouTube Studio و ثبت Asset & License Log):',
     dynamicGapLines,
     glossaryLines,
   ]
@@ -1871,6 +1957,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     includeOfflineNewsIntel = true,
     includeRadarIntel = true,
     includeChannelIntel = true,
+    includeChannelIdentity = true,
+    includeCosyVoicePlan = true,
+    pillar = 'auto',
+    narrativeMode = 'auto',
+    productionLevel = 'standard',
     mode,
     tone,
     audienceDepth = 'broad',
@@ -2000,6 +2091,35 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const isEmpty = stories.length === 0 && videos.length === 0 && !hasAnyOfflineIntel;
   const targetMeta = resolveTargetLengthMeta(mode, targetLength);
 
+  // Context-smart Channel Pillar / Narrative Mode / Production Level resolution
+  const detectionCorpus = [
+    project.name,
+    project.description ?? '',
+    customFocus ?? '',
+    selectedAngle ?? '',
+  ]
+    .concat(stories.slice(0, 4).map((s) => s.title))
+    .join(' ');
+  const resolvedPillarId = pillar === 'auto' ? detectChannelPillar(detectionCorpus) : pillar;
+  const resolvedNarrativeModeId =
+    narrativeMode === 'auto'
+      ? detectNarrativeMode(detectionCorpus, resolvedPillarId)
+      : narrativeMode;
+  const pillarMeta = getChannelPillarMeta(resolvedPillarId);
+  const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeModeId);
+  const productionMeta = getProductionLevelMeta(productionLevel);
+
+  const channelAndVoice = buildChannelAndCosyVoiceBlock({
+    mode,
+    tone,
+    pillar: resolvedPillarId,
+    narrativeMode: resolvedNarrativeModeId,
+    productionLevel,
+    includeChannelIdentity,
+    includeCosyVoicePlan,
+    workflow,
+  });
+
   const dataPacket = formatEnrichedDataPacket({
     project,
     stories,
@@ -2037,10 +2157,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       selectedAngle,
       voiceCard,
     ),
+    ...(channelAndVoice.text ? [channelAndVoice.text] : []),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos),
-    buildHumanEnglishAndViralRules(mode),
+    buildHumanEnglishAndViralRules(mode, includeCosyVoicePlan),
     buildFactCheckAndSafetyRules(audit, requireWebVerification),
-    buildEnglishOutputContract(mode, targetMeta, matchedGlossary, workflow),
+    buildEnglishOutputContract(mode, targetMeta, matchedGlossary, workflow, includeCosyVoicePlan),
     `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`,
   ];
 
@@ -2070,6 +2191,24 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     cachedArticleCount,
     transcriptVideoCount,
     offlineIntelSummary,
+    resolvedPillar: {
+      id: pillarMeta.id,
+      labelFa: pillarMeta.labelFa,
+      enLabel: pillarMeta.enLabel,
+      autoDetected: pillar === 'auto',
+    },
+    resolvedNarrativeMode: {
+      id: narrativeMeta.id,
+      labelFa: narrativeMeta.labelFa,
+      enLabel: narrativeMeta.enLabel,
+      autoDetected: narrativeMode === 'auto',
+    },
+    resolvedProductionLevel: {
+      id: productionMeta.id,
+      labelFa: productionMeta.labelFa,
+      enLabel: productionMeta.enLabel,
+    },
+    embeddedCosyVoiceCodes: channelAndVoice.selectedCosyCodes,
     isEmpty,
     isLarge: charCount >= LARGE_PROMPT_CHAR_LIMIT,
     audit,

@@ -11,7 +11,9 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Compass,
   Copy,
+  Download,
   FileText,
   Globe,
   Languages,
@@ -23,6 +25,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Volume2,
   X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -46,6 +49,17 @@ import {
   hasPersianScript,
   IconAction,
 } from '@/components/scout/DeskUI';
+import {
+  CHANNEL_PILLARS,
+  COSYVOICE_FIX_SNIPPETS,
+  COSYVOICE_INSTRUCTIONS,
+  COSYVOICE_META,
+  NARRATIVE_MODES,
+  PRODUCTION_LEVELS,
+  type ChannelPillarId,
+  type NarrativeModeId,
+  type ProductionLevelId,
+} from '@/lib/scout/channel-blueprint';
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
 import { auditEnglishScriptForHumanAndTts } from '@/lib/scout/humanizer-audit';
@@ -98,7 +112,7 @@ import {
 
 type PreviewTab = 'main' | 'persian' | 'check';
 type MobileSectionTab = 'config' | 'workspace';
-type CopyTarget = 'main' | 'persian' | 'fix' | null;
+type CopyTarget = 'main' | 'persian' | 'fix' | 'clean' | null;
 
 export interface ProjectPromptStudioProps {
   project: ResearchProject;
@@ -140,12 +154,21 @@ export function ProjectPromptStudio({
   const [includeOfflineNewsIntel, setIncludeOfflineNewsIntel] = useState(true);
   const [includeRadarIntel, setIncludeRadarIntel] = useState(true);
   const [includeChannelIntel, setIncludeChannelIntel] = useState(true);
+  const [includeChannelIdentity, setIncludeChannelIdentity] = useState(true);
+  const [includeCosyVoicePlan, setIncludeCosyVoicePlan] = useState(true);
+  const [pillar, setPillar] = useState<ChannelPillarId>('auto');
+  const [narrativeMode, setNarrativeMode] = useState<NarrativeModeId>('auto');
+  const [productionLevel, setProductionLevel] = useState<ProductionLevelId>('standard');
   const [customFocusByProject, setCustomFocusByProject] = useState<Record<string, string>>({});
   const [workflow, setWorkflow] = useState<PromptWorkflow>('single');
   const [selectedAngleByProject, setSelectedAngleByProject] = useState<Record<string, string>>({});
   const [persianStyle, setPersianStyle] = useState<PersianOutputStyle>('natural');
   const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
   const [voiceExpanded, setVoiceExpanded] = useState(false);
+  const [cosyExpanded, setCosyExpanded] = useState(false);
+  const [showAllCosy, setShowAllCosy] = useState(false);
+  const [copiedCosyId, setCopiedCosyId] = useState<string | null>(null);
+  const [useRawAuditInput, setUseRawAuditInput] = useState(false);
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
@@ -188,6 +211,7 @@ export function ProjectPromptStudio({
 
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cosyCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const liveAbortRef = useRef<AbortController | null>(null);
   const mobileScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -209,6 +233,7 @@ export function ProjectPromptStudio({
     return () => {
       mountedRef.current = false;
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (cosyCopiedTimerRef.current) clearTimeout(cosyCopiedTimerRef.current);
       if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
       liveAbortRef.current?.abort();
     };
@@ -408,6 +433,11 @@ export function ProjectPromptStudio({
         includeOfflineNewsIntel,
         includeRadarIntel,
         includeChannelIntel,
+        includeChannelIdentity,
+        includeCosyVoicePlan,
+        pillar,
+        narrativeMode,
+        productionLevel,
         mode,
         tone,
         audienceDepth,
@@ -426,13 +456,18 @@ export function ProjectPromptStudio({
       audienceDepth,
       customFocus,
       glossary,
+      includeChannelIdentity,
       includeChannelIntel,
+      includeCosyVoicePlan,
       includeOfflineNewsIntel,
       includeRadarIntel,
       liveSummary,
       mode,
+      narrativeMode,
       offlineIntel,
       persianStyle,
+      pillar,
+      productionLevel,
       project,
       requireWebVerification,
       selectedAngle,
@@ -457,9 +492,9 @@ export function ProjectPromptStudio({
   const scriptAudit = useMemo(
     () =>
       previewTab === 'check' && scriptCheckInput.trim()
-        ? auditEnglishScriptForHumanAndTts(scriptCheckInput)
+        ? auditEnglishScriptForHumanAndTts(scriptCheckInput, { useRawInput: useRawAuditInput })
         : null,
-    [previewTab, scriptCheckInput],
+    [previewTab, scriptCheckInput, useRawAuditInput],
   );
 
   const resetFeedback = () => {
@@ -471,7 +506,7 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleCopyText = async (target: 'main' | 'persian' | 'fix') => {
+  const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean') => {
     const targetProjectId = project.id;
     setCopyError('', targetProjectId);
     const text =
@@ -479,7 +514,9 @@ export function ProjectPromptStudio({
         ? built.prompt
         : target === 'persian'
           ? built.persianAuditPrompt
-          : (scriptAudit?.targetedFixPrompt ?? '');
+          : target === 'clean'
+            ? (scriptAudit?.extraction.cleanText ?? '')
+            : (scriptAudit?.targetedFixPrompt ?? '');
     if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
@@ -493,6 +530,66 @@ export function ProjectPromptStudio({
       if (mountedRef.current) {
         setCopyError('کپی متن انجام نشد. دوباره تلاش کنید.', targetProjectId);
       }
+    }
+  };
+
+  const handleCopyCosySnippet = async (id: string, text: string) => {
+    setCopyError('');
+    try {
+      await Clipboard.setStringAsync(text);
+      if (!mountedRef.current) return;
+      setCopiedCosyId(id);
+      if (cosyCopiedTimerRef.current) clearTimeout(cosyCopiedTimerRef.current);
+      cosyCopiedTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedCosyId(null);
+      }, 1800);
+    } catch {
+      if (mountedRef.current) setCopyError('کپی دستور CosyVoice انجام نشد.');
+    }
+  };
+
+  const handleDownloadTxt = async (kind: 'prompt' | 'persian' | 'clean') => {
+    setCopyError('');
+    const content =
+      kind === 'clean'
+        ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
+        : kind === 'persian'
+          ? built.persianAuditPrompt
+          : built.prompt;
+    if (!content) return;
+    const slug =
+      project.name
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 32) || 'project';
+    const filename =
+      kind === 'clean'
+        ? `${slug}-clean-tts-script.txt`
+        : kind === 'persian'
+          ? `${slug}-persian-audit.txt`
+          : `${slug}-prompt.txt`;
+    if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof Blob !== 'undefined') {
+      try {
+        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return;
+      } catch {
+        setCopyError('دانلود فایل .txt در این مرورگر انجام نشد.');
+        return;
+      }
+    }
+    try {
+      await Share.share({ message: content, title: filename });
+    } catch {
+      if (mountedRef.current) setCopyError('اشتراک‌گذاری فایل متنی انجام نشد.');
     }
   };
 
@@ -1130,6 +1227,210 @@ export function ProjectPromptStudio({
         </View>
       </View>
 
+      {/* Channel Identity (V2.1) & CosyVoice 3 Strategy Card */}
+      <View style={styles.glassCard}>
+        <View style={styles.cardHeaderRow}>
+          <View style={styles.cardTitleGroup}>
+            <Compass size={16} color={palette.accent} strokeWidth={2} />
+            <Text style={[styles.cardTitle, styles.faRtl]}>هویت کانال (V2.1) و استراتژی صدا</Text>
+          </View>
+        </View>
+
+        <View style={styles.optionsRow}>
+          <PressableFeedback
+            accessibilityRole="switch"
+            accessibilityState={{ checked: includeChannelIdentity }}
+            onPress={() => {
+              setIncludeChannelIdentity((prev) => !prev);
+              resetFeedback();
+            }}
+            style={[styles.toggleChip, includeChannelIdentity && styles.toggleChipActive]}
+          >
+            <Compass
+              size={14}
+              color={includeChannelIdentity ? palette.live : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.toggleText,
+                styles.faRtl,
+                includeChannelIdentity && styles.toggleTextActive,
+              ]}
+            >
+              تزریق هوشمند هویت کانال
+            </Text>
+          </PressableFeedback>
+
+          <PressableFeedback
+            accessibilityRole="switch"
+            accessibilityState={{ checked: includeCosyVoicePlan }}
+            onPress={() => {
+              setIncludeCosyVoicePlan((prev) => !prev);
+              resetFeedback();
+            }}
+            style={[styles.toggleChip, includeCosyVoicePlan && styles.toggleChipActive]}
+          >
+            <Volume2
+              size={14}
+              color={includeCosyVoicePlan ? palette.live : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.toggleText,
+                styles.faRtl,
+                includeCosyVoicePlan && styles.toggleTextActive,
+              ]}
+            >
+              پروفایل CosyVoice 3 ({built.embeddedCosyVoiceCodes.join('·')})
+            </Text>
+          </PressableFeedback>
+        </View>
+
+        <View style={styles.group}>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>ستون محتوایی کانال</Text>
+            <Text style={[styles.groupHint, styles.faRtl]}>
+              {built.resolvedPillar.autoDetected ? 'تشخیص خودکار: ' : ''}
+              {built.resolvedPillar.labelFa}
+            </Text>
+          </View>
+          <View style={styles.chipRow}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityState={{ selected: pillar === 'auto' }}
+              onPress={() => {
+                setPillar('auto');
+                resetFeedback();
+              }}
+              style={[styles.toneChip, pillar === 'auto' && styles.toneChipActive]}
+            >
+              <Text
+                style={[styles.toneText, styles.faRtl, pillar === 'auto' && styles.toneTextActive]}
+              >
+                خودکار
+              </Text>
+            </PressableFeedback>
+            {CHANNEL_PILLARS.map((p) => {
+              const selected = pillar === p.id;
+              return (
+                <PressableFeedback
+                  key={p.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setPillar(p.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.toneChip, selected && styles.toneChipActive]}
+                >
+                  <Text style={[styles.toneText, styles.faRtl, selected && styles.toneTextActive]}>
+                    {p.labelFa}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.hairlineDivider} />
+
+        <View style={styles.group}>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>حالت روایت (Show How We Know)</Text>
+            <Text style={[styles.groupHint, styles.faRtl]}>
+              {built.resolvedNarrativeMode.autoDetected ? 'خودکار: ' : ''}
+              {built.resolvedNarrativeMode.labelFa}
+            </Text>
+          </View>
+          <View style={styles.segmentTrack}>
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityState={{ selected: narrativeMode === 'auto' }}
+              onPress={() => {
+                setNarrativeMode('auto');
+                resetFeedback();
+              }}
+              style={[styles.segmentOption, narrativeMode === 'auto' && styles.segmentOptionActive]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.segmentOptionText,
+                  styles.faRtl,
+                  narrativeMode === 'auto' && styles.segmentOptionTextActive,
+                ]}
+              >
+                خودکار
+              </Text>
+            </PressableFeedback>
+            {NARRATIVE_MODES.map((nm) => {
+              const selected = narrativeMode === nm.id;
+              return (
+                <PressableFeedback
+                  key={nm.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setNarrativeMode(nm.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.segmentOption, selected && styles.segmentOptionActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segmentOptionText,
+                      styles.faRtl,
+                      selected && styles.segmentOptionTextActive,
+                    ]}
+                  >
+                    {nm.id === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس'}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.group}>
+          <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
+          <View style={styles.segmentTrack}>
+            {PRODUCTION_LEVELS.map((lv) => {
+              const selected = productionLevel === lv.id;
+              return (
+                <PressableFeedback
+                  key={lv.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setProductionLevel(lv.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.segmentOption, selected && styles.segmentOptionLive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segmentOptionText,
+                      styles.faRtl,
+                      selected && styles.segmentOptionTextLive,
+                    ]}
+                  >
+                    {lv.id === 'standard'
+                      ? 'Standard'
+                      : lv.id === 'signature'
+                        ? 'Signature'
+                        : 'Update'}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </View>
+      </View>
+
       {/* Sources, Verification & Voice Card */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
@@ -1419,6 +1720,103 @@ export function ProjectPromptStudio({
             </View>
           )}
         </View>
+
+        <View style={styles.hairlineDivider} />
+
+        {/* Collapsible CosyVoice 3 v4.0 Quick-Copy Instructions & Section 9 Fixes */}
+        <View style={styles.voiceBox}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ expanded: cosyExpanded }}
+            onPress={() => setCosyExpanded((prev) => !prev)}
+            style={styles.voiceHeader}
+          >
+            <View style={styles.voiceTitleRow}>
+              <Volume2 size={15} color={palette.nebula} strokeWidth={2} />
+              <Text style={[styles.voiceTitle, styles.faRtl]}>
+                دستورهای آماده CosyVoice 3 (نسخه ۴) · {built.embeddedCosyVoiceCodes.join('، ')}
+              </Text>
+            </View>
+            {cosyExpanded ? (
+              <ChevronUp size={16} color={palette.secondary} strokeWidth={2} />
+            ) : (
+              <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
+            )}
+          </PressableFeedback>
+          {cosyExpanded && (
+            <View style={styles.voiceFields}>
+              <Text style={[styles.toneHint, styles.enLtr]}>
+                Speaker: {COSYVOICE_META.speaker} · Mode: {COSYVOICE_META.mode} · Speed:{' '}
+                {COSYVOICE_META.speed}
+              </Text>
+              <Text style={[styles.toneHint, styles.faRtl]}>
+                برای هر بخش معنایی فقط یک Instruction کامل کپی کن (بدون چسباندن چند دستور):
+              </Text>
+              {(showAllCosy
+                ? COSYVOICE_INSTRUCTIONS
+                : COSYVOICE_INSTRUCTIONS.filter((i) =>
+                    built.embeddedCosyVoiceCodes.includes(i.code),
+                  )
+              ).map((entry) => {
+                const isCopied = copiedCosyId === `ins-${entry.code}`;
+                return (
+                  <View key={entry.code} style={styles.cosyRow}>
+                    <View style={styles.cosyMeta}>
+                      <Text style={[styles.cosyTitle, styles.faRtl]}>
+                        کد {entry.code} — {entry.labelFa}
+                      </Text>
+                      <Text style={[styles.cosySub, styles.faRtl]}>{entry.useForFa}</Text>
+                    </View>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() =>
+                        void handleCopyCosySnippet(`ins-${entry.code}`, entry.enInstruction)
+                      }
+                      style={[styles.lenChip, isCopied && styles.lenChipActive]}
+                    >
+                      <Text
+                        style={[styles.lenText, styles.faRtl, isCopied && styles.lenTextActive]}
+                      >
+                        {isCopied ? 'کپی شد' : 'کپی دستور'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+                );
+              })}
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={() => setShowAllCosy((prev) => !prev)}
+                style={styles.lenChip}
+              >
+                <Text style={[styles.lenText, styles.faRtl]}>
+                  {showAllCosy ? 'فقط کدهای پیشنهادی همین پرامپت' : 'نمایش همه ۱۷ کد (A تا Q)'}
+                </Text>
+              </PressableFeedback>
+              <Text style={[styles.groupLabel, styles.faRtl]}>
+                اصلاح یک‌خطی بخش ۹ (فقط اگر ایراد صوتی شنیدی):
+              </Text>
+              <View style={styles.chipRow}>
+                {COSYVOICE_FIX_SNIPPETS.map((fix) => {
+                  const isCopied = copiedCosyId === `fix-${fix.id}`;
+                  return (
+                    <PressableFeedback
+                      key={fix.id}
+                      accessibilityRole="button"
+                      onPress={() => void handleCopyCosySnippet(`fix-${fix.id}`, fix.enSnippet)}
+                      style={[styles.toneChip, isCopied && styles.lenChipActive]}
+                    >
+                      <Text
+                        style={[styles.toneText, styles.faRtl, isCopied && styles.lenTextActive]}
+                      >
+                        {isCopied ? 'کپی شد ✓' : fix.issueFa}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+            </View>
+          )}
+        </View>
       </View>
     </View>
   );
@@ -1528,6 +1926,15 @@ export function ProjectPromptStudio({
             {isWideDesktop && (
               <View style={styles.desktopActionRow}>
                 {renderPrimaryOutputButton()}
+                {previewTab !== 'check' && (
+                  <IconAction
+                    label="دانلود فایل .txt"
+                    onPress={() =>
+                      void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
+                    }
+                    icon={<Download size={15} color={palette.secondary} strokeWidth={1.9} />}
+                  />
+                )}
                 {Platform.OS !== 'web' && previewTab !== 'check' && (
                   <IconAction
                     label="اشتراک‌گذاری پرامپت"
@@ -1547,8 +1954,8 @@ export function ProjectPromptStudio({
             keyboardShouldPersistTaps="handled"
           >
             <Text style={[styles.toneHint, styles.faRtl]}>
-              سناریوی انگلیسی تولیدشده را اینجا بچسبان تا برنامه بدون اینترنت بوی هوش مصنوعی و
-              آمادگی خواندن توسط AI صداگذاری (TTS) را تست کند:
+              سناریوی انگلیسی (یا حتی کل پاسخ AI) را اینجا بچسبان؛ توضیحات، جداول منابع و تگ‌های
+              تدوین خودکار جدا می‌شوند و فقط متن خالص گوینده بررسی می‌شود:
             </Text>
             {scriptCheckInput.trim().length > 0 && (
               <View style={styles.checkerActionsRow}>
@@ -1556,6 +1963,7 @@ export function ProjectPromptStudio({
                   accessibilityRole="button"
                   onPress={() => {
                     setScriptCheckInput('');
+                    setUseRawAuditInput(false);
                     resetFeedback();
                   }}
                   style={styles.lenChip}
@@ -1569,6 +1977,32 @@ export function ProjectPromptStudio({
                 >
                   <Text style={[styles.lenText, styles.faRtl]}>جایگزینی از کلیپ‌بورد</Text>
                 </PressableFeedback>
+                {scriptAudit?.extraction.extracted && (
+                  <>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handleCopyText('clean')}
+                      style={[styles.lenChip, copiedTarget === 'clean' && styles.lenChipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.lenText,
+                          styles.faRtl,
+                          copiedTarget === 'clean' && styles.lenTextActive,
+                        ]}
+                      >
+                        {copiedTarget === 'clean' ? 'متن خالص کپی شد' : 'کپی متن خالص TTS'}
+                      </Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handleDownloadTxt('clean')}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>دانلود .txt</Text>
+                    </PressableFeedback>
+                  </>
+                )}
               </View>
             )}
             <TextInput
@@ -1577,7 +2011,7 @@ export function ProjectPromptStudio({
                 setScriptCheckInput(val);
                 resetFeedback();
               }}
-              placeholder="Paste the generated English YouTube script here..."
+              placeholder="Paste the Clean TTS Script (or full AI output with === CLEAN_TTS_SCRIPT_START ===) here..."
               placeholderTextColor={palette.quiet}
               multiline
               textAlignVertical="top"
@@ -1589,6 +2023,31 @@ export function ProjectPromptStudio({
             />
             {scriptAudit && (
               <View style={styles.checkerResults}>
+                {(scriptAudit.extraction.extracted || useRawAuditInput) && (
+                  <View style={styles.extractionBanner}>
+                    <View style={styles.extractionBannerTextCol}>
+                      <Text style={[styles.extractionTitle, styles.faRtl]}>
+                        {useRawAuditInput
+                          ? 'در حال بررسی متن خام (بدون جداسازی خودکار)'
+                          : `فقط متن خالص سناریو جدا و بررسی شد (${scriptAudit.extraction.strippedChars.toLocaleString()} کاراکتر اضافه حذف شد)`}
+                      </Text>
+                      {!useRawAuditInput && scriptAudit.extraction.strippedReasonsFa.length > 0 && (
+                        <Text style={[styles.extractionSub, styles.faRtl]}>
+                          {scriptAudit.extraction.strippedReasonsFa.join(' · ')}
+                        </Text>
+                      )}
+                    </View>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => setUseRawAuditInput((prev) => !prev)}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>
+                        {useRawAuditInput ? 'جداسازی خودکار' : 'بررسی خام'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+                )}
                 <View
                   style={[
                     styles.checkerScoreCard,
@@ -1625,13 +2084,15 @@ export function ProjectPromptStudio({
                       امتیاز کل: {scriptAudit.overallScore}/100
                     </Text>
                     <Text style={[styles.checkerMetricsText, styles.faRtl]}>
-                      لحن انسانی: {scriptAudit.humanScore} · آمادگی صداگذاری TTS:{' '}
-                      {scriptAudit.ttsScore}
+                      انسانی: {scriptAudit.humanScore} · ریتم: {scriptAudit.rhythmScore} · ساختار:{' '}
+                      {scriptAudit.structureScore} · صداقت علمی: {scriptAudit.epistemicScore} ·
+                      CosyVoice: {scriptAudit.ttsScore}
                     </Text>
                   </View>
                   <Text style={[styles.checkerVerdictText, styles.faRtl]}>
                     {scriptAudit.verdictLabelFa} ({scriptAudit.wordCount} کلمه · میانگین{' '}
-                    {scriptAudit.avgWordsPerSentence} کلمه در جمله)
+                    {scriptAudit.avgWordsPerSentence} کلمه/جمله · تنوع ریتم{' '}
+                    {scriptAudit.burstinessStdDev} · مخفف گفتاری {scriptAudit.contractionCount}×)
                   </Text>
                 </View>
 
@@ -1930,6 +2391,15 @@ export function ProjectPromptStudio({
         ) : (
           <>
             {renderPrimaryOutputButton()}
+            {previewTab !== 'check' && (
+              <IconAction
+                label="دانلود فایل .txt"
+                onPress={() =>
+                  void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
+                }
+                icon={<Download size={15} color={palette.secondary} strokeWidth={1.9} />}
+              />
+            )}
             {Platform.OS !== 'web' && previewTab !== 'check' && (
               <IconAction
                 label="اشتراک‌گذاری پرامپت"
@@ -2809,6 +3279,58 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     },
     checkerExampleText: {
       color: palette.amber,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    cosyRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+    },
+    cosyMeta: {
+      flex: 1,
+      gap: 2,
+    },
+    cosyTitle: {
+      color: palette.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    cosySub: {
+      color: palette.secondary,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    extractionBanner: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+    },
+    extractionBannerTextCol: {
+      flex: 1,
+      gap: 2,
+    },
+    extractionTitle: {
+      color: palette.accent,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    extractionSub: {
+      color: palette.faText,
       fontSize: 11,
       lineHeight: 16,
     },

@@ -1,0 +1,931 @@
+export type ChannelPillarId =
+  | 'auto'
+  | 'defies_expectations'
+  | 'worlds_beyond_earth'
+  | 'cosmic_mysteries';
+
+export type ResolvedChannelPillarId = Exclude<ChannelPillarId, 'auto'>;
+
+export type NarrativeModeId = 'auto' | 'investigation' | 'mechanism_scale';
+export type ResolvedNarrativeModeId = Exclude<NarrativeModeId, 'auto'>;
+
+export type ProductionLevelId = 'standard' | 'signature' | 'discovery_update';
+
+export type CosyVoiceInstructionCode =
+  | 'A'
+  | 'B'
+  | 'C'
+  | 'D'
+  | 'E'
+  | 'F'
+  | 'G'
+  | 'H'
+  | 'I'
+  | 'J'
+  | 'K'
+  | 'L'
+  | 'M'
+  | 'N'
+  | 'O'
+  | 'P'
+  | 'Q';
+
+export interface ChannelPillarMeta {
+  id: ResolvedChannelPillarId;
+  labelFa: string;
+  enLabel: string;
+  planningRatioPct: number;
+  centralQuestionFa: string;
+  enDirective: string;
+  keywords: readonly string[];
+}
+
+export interface NarrativeModeMeta {
+  id: ResolvedNarrativeModeId;
+  labelFa: string;
+  enLabel: string;
+  shortHintFa: string;
+  enDirective: string;
+}
+
+export interface ProductionLevelMeta {
+  id: ProductionLevelId;
+  labelFa: string;
+  enLabel: string;
+  shortHintFa: string;
+  enDirective: string;
+}
+
+export interface CosyVoiceInstructionEntry {
+  code: CosyVoiceInstructionCode;
+  labelFa: string;
+  useForFa: string;
+  useForEn: string;
+  enInstruction: string;
+}
+
+export interface CosyVoiceFixSnippet {
+  id: string;
+  issueFa: string;
+  enSnippet: string;
+}
+
+export interface ClicheRule {
+  id: string;
+  label: string;
+  regex: RegExp;
+  replacementEn: string;
+}
+
+export const CHANNEL_IDENTITY = {
+  workingName: 'The Strange & Unexpected Universe',
+  niche: 'Space Science Entertainment',
+  positioning: 'Investigative Space-Science Entertainment',
+  angle: 'Curiosity-Led, Evidence-First Cosmic Investigation',
+  narrativeStyle: 'Cinematic, Evidence-Led, Investigation-Driven Space Storytelling',
+  editorialRule: 'Show How We Know',
+  promise: 'Strange Questions. Real Evidence. Clear Explanations.',
+  philosophy: 'Curiosity is the engine. Evidence is the guide. Understanding is the payoff.',
+  viewerExperience:
+    'The Viewer Is the Investigator (off-camera narrator guide; no visual host or mandatory mascot)',
+  coreValues: ['Wonder', 'Knowledge', 'Trust'] as const,
+  epistemicStandard: 'Epistemic Honesty',
+  personality: 'Scientific at Its Core, Cinematic in Experience, Playful When Appropriate',
+  evergreenFreshMix:
+    '~75% evergreen / ~25% timely discoveries (every fresh topic still delivers lasting scientific value)',
+  epistemicLayers: ['What We Know', 'What It Means', "What We Still Don't Know"] as const,
+  narrativeArc: [
+    'Wonder',
+    'The Question',
+    'Evidence',
+    'Discovery / Explanation',
+    'Understanding',
+  ] as const,
+  evidenceOverlays: [
+    'OBSERVED IMAGE',
+    'MEASURED DATA',
+    'MODEL / SIMULATION',
+    "ARTIST'S CONCEPT / RECONSTRUCTION",
+  ] as const,
+  visualPipeline2D:
+    '2D-first pipeline (Cavalry vector/motion graphics, Natron compositing, Affinity assets, Filmora edit, Audacity audio — NO Blender or 3D dependency).',
+  humorRule:
+    'Occasional dry, intelligent, understated verbal or situational humor only when it clarifies science or rhythm. Never mock viewers/scientists, never weaken accuracy, never turn planets into permanent mascots, and skip humor on tragic or sensitive topics.',
+  uapBoundary:
+    'Search for life is core science; never declare life confirmed without sufficient evidence. Cover UAP only when real scientific data/questions exist — unknown never equals alien.',
+  licenseRule:
+    'Always verify each asset license individually (never assume all NASA/ESA media is free for monetized use). ESA general terms exclude commercial/entertainment use without permission unless explicitly CC BY-SA 3.0 IGO. ESA/Webb assets are generally CC BY 4.0 and REQUIRE full on-screen or end-credit attribution (description alone is NOT enough).',
+} as const;
+
+export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
+  {
+    id: 'defies_expectations',
+    labelFa: 'پدیده‌های خلاف انتظار (۴۰٪)',
+    enLabel: 'The Universe Defies Expectations',
+    planningRatioPct: 40,
+    centralQuestionFa: 'چرا و چگونه جهان این‌طور عمل می‌کند؟',
+    enDirective:
+      'Focus on why and how the cosmos breaks everyday intuition: black holes, gravity, time/space, star life & death, cosmic explosions, galaxies, light, matter, and energy.',
+    keywords: [
+      'black hole',
+      'event horizon',
+      'gravity',
+      'ton 618',
+      'phoenix a',
+      'time',
+      'spacetime',
+      'relativity',
+      'quantum',
+      'vacuum',
+      'neutron star',
+      'magnetar',
+      'pulsar',
+      'supernova',
+      'quasar',
+      'galaxy',
+      'dark matter',
+      'dark energy',
+      'light speed',
+      'big bang',
+      'cosmic web',
+      'void',
+      'سیاه‌چاله',
+      'سیاه چاله',
+      'گرانش',
+      'زمان',
+      'کهکشان',
+      'ستاره',
+      'ابرنواختر',
+      'نسبیت',
+      'ماده تاریک',
+    ],
+  },
+  {
+    id: 'worlds_beyond_earth',
+    labelFa: 'دنیاهای بیرون از زمین (۳۵٪)',
+    enLabel: 'Worlds Beyond Earth',
+    planningRatioPct: 35,
+    centralQuestionFa: 'دنیاهای دیگر چه شکلی هستند و چه شرایطی دارند؟',
+    enDirective:
+      'Focus on worlds outside Earth: exoplanets, Solar System moons, subsurface oceans, extreme atmospheres/weather, habitability conditions, and what it takes for life to persist.',
+    keywords: [
+      'exoplanet',
+      'europa',
+      'enceladus',
+      'titan',
+      'ganymede',
+      'callisto',
+      'mars',
+      'venus',
+      'trappist',
+      'k2-18b',
+      'subsurface ocean',
+      'ocean world',
+      'atmosphere',
+      'habitable',
+      'habitability',
+      'biosignature',
+      'lava planet',
+      'rogue planet',
+      'glass rain',
+      'gas giant',
+      'سیاره فراخورشیدی',
+      'اقیانوس زیرسطحی',
+      'اروپا',
+      'انسلادوس',
+      'تیتان',
+      'مریخ',
+      'زهره',
+      'زیست‌پذیر',
+      'قمر',
+      'جو',
+    ],
+  },
+  {
+    id: 'cosmic_mysteries',
+    labelFa: 'رازها و شواهد تازه (۲۵٪)',
+    enLabel: 'Cosmic Mysteries & New Evidence',
+    planningRatioPct: 25,
+    centralQuestionFa: 'شواهد چه نشان می‌دهند و چه چیزی هنوز نامعلوم است؟',
+    enDirective:
+      'Focus on open scientific questions, unusual observations, radio signals, new telescope discoveries, competing credible hypotheses, and the scientific search for extraterrestrial life (unknown never equals alien).',
+    keywords: [
+      'mystery',
+      'signal',
+      'wow!',
+      'frb',
+      'fast radio burst',
+      'anomaly',
+      'seti',
+      'alien',
+      'technosignature',
+      'uap',
+      'tabby',
+      'oumuamua',
+      'interstellar object',
+      'breakthrough',
+      'discovery',
+      'unexplained',
+      'puzzle',
+      'debate',
+      'new evidence',
+      'james webb anomaly',
+      'jwst',
+      'سیگنال',
+      'راز',
+      'ناشناخته',
+      'حیات فرازمینی',
+      'کشف جدید',
+      'شواهد',
+      'تعارض',
+      'معما',
+    ],
+  },
+];
+
+export const NARRATIVE_MODES: readonly NarrativeModeMeta[] = [
+  {
+    id: 'investigation',
+    labelFa: 'تحقیقی (Investigation)',
+    enLabel: 'Investigation Mode',
+    shortHintFa: 'برای پرسش‌های باز، داده‌های متعارض و جست‌وجوی حیات',
+    enDirective:
+      'Observation → Precise Question → Credible Explanations (only genuinely competing ones) → Evidence Evaluation (data limits, error bars) → Conclusion & Remaining Uncertainty.',
+  },
+  {
+    id: 'mechanism_scale',
+    labelFa: 'مکانیزم و مقیاس',
+    enLabel: 'Mechanism & Scale Mode',
+    shortHintFa: 'برای پدیده‌های شناخته‌شده — بدون فرضیه رقیب ساختگی',
+    enDirective:
+      'Focus on physical mechanism, concrete scale comparisons, and surprising implications, grounded in the key observation or measurement that established it. Do NOT invent fake competing hypotheses or artificial suspense.',
+  },
+];
+
+export const PRODUCTION_LEVELS: readonly ProductionLevelMeta[] = [
+  {
+    id: 'standard',
+    labelFa: 'Standard (پیش‌فرض)',
+    enLabel: 'Standard Production',
+    shortHintFa: 'ترکیب متعادل فوتیج واقعی، نمودار و انیمیشن ۲D قابل‌استفاده مجدد',
+    enDirective:
+      'Default balanced scope (Pilot 1 standard): mix real telescope/mission footage, crisp data charts, and reusable 2D Cavalry motion-graphic templates. Keep visual cues practical for a solo creator.',
+  },
+  {
+    id: 'signature',
+    labelFa: 'Signature (شاخص)',
+    enLabel: 'Signature Production',
+    shortHintFa: 'پژوهش عمیق‌تر + چند صحنه اختصاصی برجسته ۲D',
+    enDirective:
+      'Flagship scope: deeper primary-source synthesis and 3–5 memorable bespoke 2D Cavalry/Natron hero explanation sequences alongside real evidence.',
+  },
+  {
+    id: 'discovery_update',
+    labelFa: 'Discovery Update',
+    enLabel: 'Discovery Update',
+    shortHintFa: 'توضیح سریع کشف تازه با همان استاندارد دقیق علمی',
+    enDirective:
+      'Fast-turnaround fresh discovery update: lean, focused visual plan around one core question and clean evidence charts — zero compromise on scientific accuracy or uncertainty caveats.',
+  },
+];
+
+export function detectChannelPillar(text: string): ResolvedChannelPillarId {
+  const lower = text.toLowerCase();
+  const scores: Record<ResolvedChannelPillarId, number> = {
+    defies_expectations: 0,
+    worlds_beyond_earth: 0,
+    cosmic_mysteries: 0,
+  };
+  for (const pillar of CHANNEL_PILLARS) {
+    for (const kw of pillar.keywords) {
+      if (lower.includes(kw)) {
+        scores[pillar.id] += kw.includes(' ') ? 3 : 1.5;
+      }
+    }
+  }
+  let bestId: ResolvedChannelPillarId = 'defies_expectations';
+  let bestScore = 0;
+  for (const pillar of CHANNEL_PILLARS) {
+    if (scores[pillar.id] > bestScore) {
+      bestScore = scores[pillar.id];
+      bestId = pillar.id;
+    }
+  }
+  return bestId;
+}
+
+export function detectNarrativeMode(
+  text: string,
+  pillar: ResolvedChannelPillarId,
+): ResolvedNarrativeModeId {
+  const lower = text.toLowerCase();
+  const investigationTriggers = [
+    'mystery',
+    'anomaly',
+    'signal',
+    'alien',
+    'biosignature',
+    'technosignature',
+    'uap',
+    'debunk',
+    'debate',
+    'conflicting',
+    'unexplained',
+    'unknown',
+    'new evidence',
+    'discovery',
+    'search for life',
+    'frb',
+    'oumuamua',
+    'k2-18b',
+    'راز',
+    'سیگنال',
+    'حیات',
+    'ناشناخته',
+    'تعارض',
+    'معما',
+    'شواهد',
+  ];
+  const mechanismTriggers = [
+    'how ',
+    'mechanism',
+    'scale',
+    'size comparison',
+    'what happens',
+    'black hole',
+    'neutron star',
+    'supernova',
+    'gravity',
+    'time dilation',
+    'inside ',
+    'چگونه',
+    'مکانیزم',
+    'مقیاس',
+    'مقایسه',
+    'ساختار',
+  ];
+  const invScore = investigationTriggers.filter((kw) => lower.includes(kw)).length;
+  const mechScore = mechanismTriggers.filter((kw) => lower.includes(kw)).length;
+  if (invScore > mechScore) return 'investigation';
+  if (pillar === 'cosmic_mysteries' && mechScore <= invScore) return 'investigation';
+  return 'mechanism_scale';
+}
+
+export function getChannelPillarMeta(id: ResolvedChannelPillarId): ChannelPillarMeta {
+  return CHANNEL_PILLARS.find((p) => p.id === id) ?? CHANNEL_PILLARS[0];
+}
+
+export function getNarrativeModeMeta(id: ResolvedNarrativeModeId): NarrativeModeMeta {
+  return NARRATIVE_MODES.find((m) => m.id === id) ?? NARRATIVE_MODES[1];
+}
+
+export function getProductionLevelMeta(id: ProductionLevelId): ProductionLevelMeta {
+  return PRODUCTION_LEVELS.find((l) => l.id === id) ?? PRODUCTION_LEVELS[0];
+}
+
+// CosyVoice 3 Master v4.0 (23 Dec 2026) — Exact runtime settings & verbatim ready-to-copy instructions
+export const COSYVOICE_META = {
+  version: 'v4.0 (23 Dec 2026)',
+  runtime: 'Fun-CosyVoice3-0.5B-2512 | GGUF Q5_K_M | cosyvoice.cpp v0.2.1',
+  speaker: 'Mohsen',
+  mode: 'Instruct',
+  speed: '1.00x',
+  settingsNote:
+    'Keep Seed / Temperature / Top-K / Top-P / Win Size / Tau-R fixed during comparisons; Fade In: ON; Text Splitting: ON.',
+  goldenRule:
+    'Use ONE complete ready-to-copy Instruction per semantic video section. NEVER concatenate multiple full prompts inside Instruction. Place inline local tokens ONLY inside "Text to synthesize", never in "Instruction".',
+  verifiedInlineTags: ['[breath]', '[laughter]', '<strong>short key phrase</strong>'] as const,
+  testRequiredTokenizerTags: [
+    '[quick_breath]',
+    '[sigh]',
+    '[cough]',
+    '[hissing]',
+    '[vocalized-noise]',
+    '[lipsmack]',
+    '[clucking]',
+    '[noise]',
+    '<laughter>...</laughter>',
+  ] as const,
+} as const;
+
+export const COSYVOICE_INSTRUCTIONS: readonly CosyVoiceInstructionEntry[] = [
+  {
+    code: 'A',
+    labelFa: 'نریشن پایه (پیش‌فرض)',
+    useForFa: 'بدنه اصلی بیشتر ویدئوها',
+    useForEn: 'Default narration body',
+    enInstruction:
+      "Speak in a natural, warm and intelligent science-documentary style, as an informed narrator guiding one curious viewer through the universe. Preserve the selected speaker's identity and natural accent. Use clear connected phrasing, subtle pitch variation and a flexible medium pace shaped by meaning. Sound genuinely interested but composed. Let explanations remain relaxed; reserve emphasis for the key evidence, an important comparison or a real discovery. Vary sentence endings naturally and pause at thought boundaries, not mechanically at every comma. Keep technical terms and numbers clear without over-enunciating. Maintain an evidence-led, trustworthy presence rather than a newsreader, advertisement or constant movie-trailer performance. Read the supplied text faithfully; do not add, remove or rewrite words.",
+  },
+  {
+    code: 'B',
+    labelFa: 'شروع کنجکاوانه',
+    useForFa: 'قلاب شروع و طرح پرسش تحقیق',
+    useForEn: 'Curious opening hook',
+    enInstruction:
+      'Speak as a curious science-documentary narrator opening an investigation with one interested viewer. Begin with calm focus, then let genuine curiosity grow through the question and the evidence hinted at in the text. Use a natural question contour only for actual questions, connected phrasing and a measured pace. Add one thoughtful pause before the central question or reveal when appropriate. Sound inviting and intellectually engaged, not artificially mysterious. Avoid exaggerated suspense, repeated dramatic endings and generic trailer delivery. Preserve the speaker identity and read the text exactly.',
+  },
+  {
+    code: 'C',
+    labelFa: 'شروع پرانرژی باورپذیر',
+    useForFa: 'شروع هیجان‌انگیز ولی کنترل‌شده',
+    useForEn: 'High controlled-energy opening',
+    enInstruction:
+      'Deliver the opening with high but controlled excitement, as if the discovery genuinely fascinates you. Build energy in short waves rather than staying at maximum intensity. Use a lively, intelligible pace, natural pitch movement and one clear emphasis on the central discovery. Let the lead-in remain composed so the reveal has contrast. Do not shout, overact, stress every sentence ending or sound like an advertisement. Preserve the speaker identity and read every word faithfully.',
+  },
+  {
+    code: 'D',
+    labelFa: 'توضیح علمی و مکانیزم',
+    useForFa: 'شواهد، داده‌ها و توضیح سازوکار',
+    useForEn: 'Science explainer & evidence',
+    enInstruction:
+      'Use a clear, relaxed and engaging science-explainer delivery for an intelligent general audience. Explain through vocal phrasing, not classroom stiffness. Keep a steady conversational pace, articulate scientific terms, numbers and units accurately, and group related words into natural phrases. Give light emphasis to cause, mechanism, evidence and result when present in the text. Keep ordinary facts calm and sentence endings simple. Do not dramatize every statement or add explanations not written in the text.',
+  },
+  {
+    code: 'E',
+    labelFa: 'مقیاس و عظمت کیهانی',
+    useForFa: 'فواصل، ابعاد و مقایسه‌های بزرگ',
+    useForEn: 'Cosmic scale & distance',
+    enInstruction:
+      'Narrate with quiet wonder and a sense of scale. Keep the explanation clear and grounded, allowing important distances, timescales or comparisons to register with a little extra space and emphasis. Use a measured pace, subtle pitch movement and natural pauses after meaningful comparisons. Avoid making every number sound astonishing or turning the passage into an epic trailer. Preserve scientific precision and the selected voice.',
+  },
+  {
+    code: 'F',
+    labelFa: 'لحظه کشف و شگفتی',
+    useForFa: 'آشکار شدن نتیجه یا داده کلیدی',
+    useForEn: 'Discovery reveal moment',
+    enInstruction:
+      'Begin composed, then convey genuine wonder as the key evidence or discovery arrives. Use a modest increase in energy and pitch on the actual reveal, with a brief natural pause only where it helps the listener absorb the point. Keep the reaction believable and proportionate to the evidence. Avoid forced gasps, constant amazement, huge dramatic endings or added words.',
+  },
+  {
+    code: 'G',
+    labelFa: 'راز علمی و پرسش باز',
+    useForFa: 'ابهام علمی و توضیح‌های رقیب',
+    useForEn: 'Mystery & competing explanations',
+    enInstruction:
+      'Use a focused investigative tone. Sound curious and thoughtful, guiding the listener through what is known, what is uncertain and which explanations remain possible. Build interest through measured pacing and carefully placed emphasis on the evidence, not through artificial mystery. Do not imply that an unexplained observation proves an extraordinary claim. Keep competing explanations neutral and clear. Preserve the speaker identity and exact wording.',
+  },
+  {
+    code: 'H',
+    labelFa: 'تعلیق یا خطر واقعی',
+    useForFa: 'بحران یا ریسک علمی واقعی',
+    useForEn: 'Real tension & crisis',
+    enInstruction:
+      'Create controlled tension through phrase length, pacing and restrained intensity. Start measured; increase urgency only as the events or evidence in the text justify it. Use short deliberate pauses before genuinely important information, but keep every word intelligible. Avoid constant whispering, an unnaturally deep voice, horror acting or trailer clichés. Do not exaggerate the danger beyond what the script says.',
+  },
+  {
+    code: 'I',
+    labelFa: 'طنز ظریف و هوشمندانه',
+    useForFa: 'شوخی کوتاه و به‌جا',
+    useForEn: 'Subtle intelligent humor',
+    enInstruction:
+      'Use a lightly playful, intelligent and understated delivery while remaining a credible science-documentary narrator. Let a genuinely witty line land with subtle timing and a small change in intonation; then return smoothly to the scientific explanation. Do not turn every sentence into a joke, sound childish, mock the science or undermine serious evidence. Humor should feel occasional and earned.',
+  },
+  {
+    code: 'J',
+    labelFa: 'شگفتی با لبخند گرم',
+    useForFa: 'فکت عجیب اما شیرین',
+    useForEn: 'Surprising fact with warm smile',
+    enInstruction:
+      'Use warm, friendly curiosity with a hint of amused wonder. Keep the tone conversational and clear, as if sharing a surprising but delightful fact. Use gentle pitch variation and light emphasis on the unexpected detail. Avoid exaggerated laughter, childish excitement or a sales-like performance.',
+  },
+  {
+    code: 'K',
+    labelFa: 'رد تصور اشتباه',
+    useForFa: 'مقایسه و اصلاح باور غلط',
+    useForEn: 'Misconception debunk & contrast',
+    enInstruction:
+      'Use a confident, patient and non-condescending explanatory tone. Clearly distinguish the common assumption from what the evidence actually shows. Give slight emphasis to the contrast, then explain the correction calmly. Avoid sounding smug, argumentative or sensational. Do not ridicule people who hold the misconception.',
+  },
+  {
+    code: 'L',
+    labelFa: 'خبر و کشف تازه مستند',
+    useForFa: 'تازه علمی بدون هیاهوی زرد',
+    useForEn: 'Fresh science news documentary',
+    enInstruction:
+      'Use a composed, credible science-news documentary style. Sound interested but impartial. Keep a brisk, clear pace, pronounce names and measurements carefully, and distinguish the reported observation from its interpretation. Give emphasis to what is genuinely new, not to unsupported claims. Avoid breaking-news urgency or sensational headlines.',
+  },
+  {
+    code: 'M',
+    labelFa: 'مأموریت فضایی و خط زمان',
+    useForFa: 'روایت مراحل یک مأموریت',
+    useForEn: 'Space mission & timeline',
+    enInstruction:
+      'Narrate with purposeful forward motion, as a documentary guide following a real mission. Keep the sequence clear, names and technical details precise, and energy gently rising at meaningful milestones. Use natural transitions and avoid sports-commentary excitement unless the text explicitly describes a dramatic event.',
+  },
+  {
+    code: 'N',
+    labelFa: 'حیات فرازمینی و زیست‌پذیری',
+    useForFa: 'سیارات فراخورشیدی و نشانه‌های حیات',
+    useForEn: 'Habitability & search for life',
+    enInstruction:
+      'Use a curious, scientifically cautious and quietly fascinated tone. Convey the importance of the search while distinguishing habitability, possible biosignatures and confirmed life. Emphasize the evidence and the limits of what it can establish. Avoid implying that a promising environment proves life exists there.',
+  },
+  {
+    code: 'O',
+    labelFa: 'سیاه‌چاله و فیزیک دشوار',
+    useForFa: 'گرانش، فضا-زمان و فیزیک سنگین',
+    useForEn: 'Black holes & hard physics',
+    enInstruction:
+      'Use a calm, intellectually engaging delivery. Let complex ideas unfold in clear phrase groups, with slightly slower articulation around unfamiliar terms and important distinctions. Sound fascinated by the physics but never mystical or falsely certain. Give the listener time to follow the mechanism without inserting pauses after every technical word.',
+  },
+  {
+    code: 'P',
+    labelFa: 'جمع‌بندی متفکرانه',
+    useForFa: 'پایان‌بندی علمی و متین',
+    useForEn: 'Reflective scientific conclusion',
+    enInstruction:
+      'Use a warm, reflective science-documentary cadence. Bring the main takeaway into focus with gentle emphasis, then let the final thought land simply and naturally. Keep the ending proportionate to the evidence: no grand claim, forced inspiration or absolute conclusion where uncertainty remains. Do not append a new teaser or extra words unless they are in the supplied text.',
+  },
+  {
+    code: 'Q',
+    labelFa: 'پایان باز با پرسش واقعی',
+    useForFa: 'خاتمه با سؤال حل‌نشده علمی',
+    useForEn: 'Open unanswered-question ending',
+    enInstruction:
+      'Use a thoughtful, curious ending that leaves the listener considering the genuine unanswered question in the script. Keep the final question clear and natural, with a restrained lift only if it is grammatically a question. Avoid artificial cliffhangers or claims that the next discovery will change everything. Do not invent a question.',
+  },
+];
+
+export const COSYVOICE_FIX_SNIPPETS: readonly CosyVoiceFixSnippet[] = [
+  {
+    id: 'monotone',
+    issueFa: 'خروجی یکنواخت است',
+    enSnippet: 'Use subtle natural pitch variation and vary the rhythm with the meaning.',
+  },
+  {
+    id: 'dramatic-endings',
+    issueFa: 'پایان همه جمله‌ها نمایشی است',
+    enSnippet:
+      'Vary sentence endings naturally; do not stress or dramatize the final word of every sentence.',
+  },
+  {
+    id: 'trailer-like',
+    issueFa: 'زیادی شبیه تریلر سینماست',
+    enSnippet:
+      'Keep the delivery informative and conversational; reserve dramatic emphasis for the actual discovery.',
+  },
+  {
+    id: 'too-many-pauses',
+    issueFa: 'مکث‌ها زیاد است',
+    enSnippet:
+      'Pause at meaningful thought boundaries, not mechanically after every punctuation mark.',
+  },
+  {
+    id: 'choppy',
+    issueFa: 'خیلی شمرده و هجایی است',
+    enSnippet:
+      'Use smooth connected phrasing; keep articulation clear without separating syllables.',
+  },
+  {
+    id: 'too-excited',
+    issueFa: 'هیجان بیش از حد است',
+    enSnippet:
+      'Keep the requested excitement, but let it rise and fall naturally instead of staying at maximum intensity.',
+  },
+  {
+    id: 'unclear-science',
+    issueFa: 'نام‌های علمی مبهم خوانده می‌شوند',
+    enSnippet:
+      'Articulate scientific names, numbers and units carefully while maintaining a natural conversational flow.',
+  },
+  {
+    id: 'exaggerated-ending',
+    issueFa: 'پایان‌بندی اغراق‌آمیز است',
+    enSnippet:
+      'End with a natural cadence that matches the meaning; do not add a grand or absolute-sounding finish.',
+  },
+];
+
+export const COSYVOICE_SECTION_MAP_EN = [
+  'Hook / opening: B or C',
+  'Central question / investigation start: B or G',
+  'Evidence & data: D or L',
+  'Physical mechanism: D or O',
+  'Scale & distance: E',
+  'Exoplanets / habitability: N',
+  'Key discovery: F',
+  'Ambiguity / competing explanations: G',
+  'Real danger / crisis: H',
+  'Brief dry humor: I or J',
+  'Reflective conclusion: P',
+  'Open ending question: Q',
+] as const;
+
+export const TONE_TO_COSYVOICE_CODES: Readonly<
+  Record<string, readonly CosyVoiceInstructionCode[]>
+> = {
+  cinematic: ['B', 'E', 'F', 'P'],
+  scientific: ['A', 'D', 'O', 'P'],
+  storytelling: ['B', 'G', 'F', 'Q'],
+  casual: ['A', 'J', 'I', 'P'],
+  news: ['L', 'D', 'M', 'P'],
+  mindblowing: ['C', 'E', 'F', 'Q'],
+  calm: ['A', 'E', 'O', 'P'],
+  debunk: ['K', 'D', 'G', 'P'],
+};
+
+export function getCosyVoiceInstruction(code: CosyVoiceInstructionCode): CosyVoiceInstructionEntry {
+  return COSYVOICE_INSTRUCTIONS.find((item) => item.code === code) ?? COSYVOICE_INSTRUCTIONS[0];
+}
+
+export function selectContextCosyVoiceCodes(params: {
+  tone: string;
+  pillar: ResolvedChannelPillarId;
+  narrativeMode: ResolvedNarrativeModeId;
+  mode: string;
+}): CosyVoiceInstructionCode[] {
+  const base = [...(TONE_TO_COSYVOICE_CODES[params.tone] ?? ['A', 'B', 'D', 'P'])];
+  if (params.mode === 'short') {
+    const shortList: CosyVoiceInstructionCode[] = [
+      params.tone === 'mindblowing' ? 'C' : 'B',
+      params.pillar === 'worlds_beyond_earth'
+        ? 'N'
+        : params.narrativeMode === 'investigation'
+          ? 'G'
+          : 'E',
+      'F',
+    ];
+    return Array.from(new Set(shortList));
+  }
+  if (params.pillar === 'worlds_beyond_earth' && !base.includes('N')) {
+    base.splice(Math.min(2, base.length), 0, 'N');
+  }
+  if (params.narrativeMode === 'investigation' && !base.includes('G')) {
+    base.splice(Math.min(2, base.length), 0, 'G');
+  }
+  if (params.pillar === 'defies_expectations' && params.mode === 'long' && !base.includes('O')) {
+    base.splice(Math.min(2, base.length), 0, 'O');
+  }
+  return Array.from(new Set(base)).slice(0, 5);
+}
+
+// Machine-extractable Output Isolation Delimiters — shared by prompt generator & offline AI checker
+export const OUTPUT_DELIMITERS = {
+  cleanScriptStart: '=== CLEAN_TTS_SCRIPT_START ===',
+  cleanScriptEnd: '=== CLEAN_TTS_SCRIPT_END ===',
+  packagingStart: '=== PACKAGING_AND_HOOKS_START ===',
+  packagingEnd: '=== PACKAGING_AND_HOOKS_END ===',
+  directorScriptStart: '=== DIRECTOR_SCRIPT_AND_EDIT_CUES_START ===',
+  directorScriptEnd: '=== DIRECTOR_SCRIPT_AND_EDIT_CUES_END ===',
+  researchSourcesStart: '=== RESEARCH_AND_SOURCES_START ===',
+  researchSourcesEnd: '=== RESEARCH_AND_SOURCES_END ===',
+} as const;
+
+// SINGLE SOURCE OF TRUTH: shared numeric thresholds + banned patterns used identically
+// by BOTH project-prompt.ts (generation rules) AND humanizer-audit.ts (detector & fix prompt).
+export const SHARED_SCRIPT_RULES = {
+  targetSentenceWordsMin: 8,
+  targetSentenceWordsMax: 18,
+  maxSpokenSentenceWords: 24,
+  criticalSentenceWords: 34,
+  minBurstinessStdDev: 3.2,
+  maxConsecutiveSimilarLengthRun: 3,
+  similarLengthToleranceWords: 2,
+  maxEmDashesPer500Words: 2,
+  maxExclamationsPer500Words: 2,
+  maxRhetoricalQuestionsPer150Words: 2,
+  minContractionWordsThreshold: 45,
+  maxBowTieCloserRatio: 0.45,
+  maxRepeatedStarterRatio: 0.35,
+  maxStrongTagsPer300Words: 2,
+  maxBreathTagsPer300Words: 2,
+} as const;
+
+export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
+  {
+    id: 'delve',
+    label: 'delve',
+    regex: /\bdelv(?:e|es|ing|ed)\b/gi,
+    replacementEn: 'look closely at / examine / trace',
+  },
+  {
+    id: 'tapestry',
+    label: 'tapestry',
+    regex: /\btapestries\b|\btapestry\b/gi,
+    replacementEn: 'pattern / web / mix',
+  },
+  {
+    id: 'testament-to',
+    label: 'testament to',
+    regex: /\btestament\s+to\b/gi,
+    replacementEn: 'clear sign of / proof of',
+  },
+  {
+    id: 'embark',
+    label: 'embark on a journey',
+    regex: /\bembark(?:s|ing|ed)?\s+on\s+a\s+journey\b/gi,
+    replacementEn: 'follow the evidence / start looking',
+  },
+  {
+    id: 'unlock-secrets',
+    label: 'unlock the secrets',
+    regex: /\bunlock(?:s|ing|ed)?\s+the\s+secrets?\b/gi,
+    replacementEn: 'explain how it works / test what happened',
+  },
+  {
+    id: 'vast-expanse',
+    label: 'vast expanse',
+    regex: /\bin\s+the\s+vast\s+expanse\b|\bvast\s+expanse\b/gi,
+    replacementEn: 'deep space / across light-years',
+  },
+  {
+    id: 'mind-boggling',
+    label: 'mind-boggling',
+    regex: /\bmind[-\s]boggling\b/gi,
+    replacementEn: 'hard to picture / give the actual number',
+  },
+  {
+    id: 'buckle-up',
+    label: 'buckle up',
+    regex: /\bbuckle\s+up\b/gi,
+    replacementEn: 'delete and open straight on the fact',
+  },
+  {
+    id: 'dive-in',
+    label: "let's dive in",
+    regex: /\blet(?:'s|\s+us)\s+dive\s+in\b/gi,
+    replacementEn: 'start immediately with the first clue',
+  },
+  {
+    id: 'game-changer',
+    label: 'game-changer',
+    regex: /\bgame[-\s]changer\b/gi,
+    replacementEn: 'state specifically what changed',
+  },
+  {
+    id: 'realm-dance',
+    label: 'realm / cosmic dance / symphony',
+    regex: /\b(?:realm\s+of|cosmic\s+dance|symphony\s+of|echoes\s+through\s+time)\b/gi,
+    replacementEn: 'name the real physical process',
+  },
+  {
+    id: 'purple-buzzwords',
+    label: 'overused AI adjectives (breathtaking / jaw-dropping / paradigm shift / unravel)',
+    regex:
+      /\b(?:breathtaking|jaw[-\s]dropping|paradigm\s+shift|awe[-\s]inspiring|unravel(?:s|ing|ed)?|enigmatic|relentlessly|seamlessly|intricately)\b/gi,
+    replacementEn: 'use plain concrete description tied to real data',
+  },
+  {
+    id: 'stiff-transitions',
+    label: 'stiff transitions (furthermore / moreover / additionally / consequently)',
+    regex: /\b(?:furthermore|moreover|additionally|consequently|in\s+conclusion)\b/gi,
+    replacementEn: 'use natural connectors (so, yet, still, then, and)',
+  },
+  {
+    id: 'changes-everything',
+    label: 'changes everything / let that sink in',
+    regex:
+      /\blet\s+that\s+sink\s+in\b|\b(?:and\s+)?that\s+changes\s+everything\b|\bthis\s+changes\s+everything\b/gi,
+    replacementEn: 'The new measurements narrow the possibilities, but do not settle the question.',
+  },
+  {
+    id: 'cosyvoice-cliches',
+    label: 'trailer clichés (not all / universe has a secret / shocking truth)',
+    regex:
+      /\bbut\s+that(?:'s|’s|\s+is)\s+not\s+all\b|\bthe\s+universe\s+has\s+a\s+secret\b|\btruth\s+is\s+more\s+shocking\s+than\s+you\s+think\b|\bbut\s+the\s+biggest\s+mystery\s+is\s+still\s+ahead\b/gi,
+    replacementEn: 'state the exact remaining question or real observation directly',
+  },
+  {
+    id: 'filler-openers',
+    label:
+      "filler openers (in today's world / at its core / here's the kicker / begs the question)",
+    regex:
+      /\bin\s+today(?:'s|’s)?\s+(?:fast[-\s]paced\s+)?world\b|\bat\s+its\s+core\b|\bhere(?:'s|’s)?\s+the\s+kicker\b|\bin\s+a\s+world\s+where\b|\bit\s+begs\s+the\s+question\b|\bwhat\s+if\s+i\s+told\s+you\b|\bbrace\s+yourself\b/gi,
+    replacementEn: 'cut the wind-up and say the fact plainly',
+  },
+  {
+    id: 'contrast-template',
+    label: "formula contrast (it's not just X — it's Y / not only X but also Y)",
+    regex:
+      /\bit(?:'s|’s|\s+is)\s+not\s+just\s+[^.!?\n]{2,45}[—–-]\s*it(?:'s|’s|\s+is)\b|\bnot\s+only\s+[^.!?\n]{2,45},\s*but\s+also\b/gi,
+    replacementEn: 'say the stronger claim in one direct sentence',
+  },
+  {
+    id: 'stock-analogy',
+    label: 'stock marble / grain of sand analogy',
+    regex:
+      /\bsize\s+of\s+a\s+(?:marble|soccer\s+ball)\b|\bgrain\s+of\s+sand\b|\bcosmic\s+neighborhood\b/gi,
+    replacementEn: 'use a specific real-world comparison anchored to the actual number',
+  },
+  {
+    id: 'script-meta-crutches',
+    label: 'templated pivot crutches (so what does this actually mean / where it gets even)',
+    regex:
+      /\bso\s+what\s+does\s+this\s+actually\s+mean\b|\band\s+here(?:'s|’s|\s+is)\s+where\s+it\s+gets\s+even\b|\bthat\s+number\s+needs\s+one\s+important\s+footnote\b|\bthink\s+about\s+that\s+for\s+a\s+second\b/gi,
+    replacementEn: 'move directly into the next concrete beat or data limit',
+  },
+];
+
+export const FALSE_AGENCY_PATTERNS: readonly RegExp[] = [
+  /\bthe\s+(?:data|paper|study|universe|math|equation|evidence|model|spectrum|signal|light|gravity|space)\s+(?:refuses?|wants?|decides?|whispers?|screams?|tells?\s+us\s+a\s+story|demands?|chooses?|knows?|remembers?)\b/gi,
+  /\bhistory\s+remembers\b|\bnature\s+refuses\b|\bphysics\s+demands\b/gi,
+];
+
+export const INFLATED_ING_TAIL_RE =
+  /,\s+(?:highlighting|underscoring|marking|showcasing|revealing|signaling|cementing|illustrating|emphasizing)\s+(?:a|an|the|its|their|our)\s+(?:pivotal|crucial|major|new|remarkable|profound|fundamental|groundbreaking|historic|key|broader)\b/gi;
+
+export const EPISTEMIC_OVERCLAIM_RE =
+  /\b(?:100%\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?)|confirmed\s+aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|scientifically\s+proven\s+fact\s+that)\b/gi;
+
+export const STAGING_AND_VAGUE_ATTRIBUTION_RE =
+  /\b(?:experts?\s+agree|many\s+scientists\s+believe|some\s+scientists\s+say|it\s+is\s+widely\s+believed|i(?:'m|’m|\s+am)\s+not\s+saying\s+[^.!?\n]{2,50}\bbut\b)\b/gi;
+
+export const BOW_TIE_CLOSER_RE =
+  /\b(?:in\s+the\s+end|ultimately|all\s+of\s+this\s+shows|and\s+that(?:'s|’s|\s+is)\s+why|this\s+is\s+what\s+makes|only\s+time\s+will\s+tell|one\s+thing\s+is\s+(?:clear|certain)|it\s+reminds\s+us\s+that|the\s+answer\s+lies\s+in|leaving\s+us\s+with)\b/i;
+
+export const FILLER_DISFLUENCY_RE = /\b(?:um+|uh+|er+|ah+|hmm+)\b/gi;
+
+export const CONTRACTION_RE =
+  /\b(?:it's|it’s|don't|don’t|doesn't|doesn’t|didn't|didn’t|we're|we’re|they're|they’re|you're|you’re|that's|that’s|what's|what’s|here's|here’s|there's|there’s|can't|can’t|won't|won’t|couldn't|couldn’t|wouldn't|wouldn’t|shouldn't|shouldn’t|isn't|isn’t|aren't|aren’t|wasn't|wasn’t|weren't|weren’t|haven't|haven’t|hasn't|hasn’t|i'm|i’m|i've|i’ve|we've|we’ve|you've|you’ve|you'd|you’d|we'd|we’d|they'll|they’ll|we'll|we’ll|you'll|you’ll|it'll|it’ll)\b/gi;
+
+export function buildChannelAndCosyVoiceBlock(params: {
+  mode: string;
+  tone: string;
+  pillar: ResolvedChannelPillarId;
+  narrativeMode: ResolvedNarrativeModeId;
+  productionLevel: ProductionLevelId;
+  includeChannelIdentity: boolean;
+  includeCosyVoicePlan: boolean;
+  workflow: string;
+}): { text: string; selectedCosyCodes: CosyVoiceInstructionCode[] } {
+  const parts: string[] = [];
+  const pillarMeta = getChannelPillarMeta(params.pillar);
+  const modeMeta = getNarrativeModeMeta(params.narrativeMode);
+  const levelMeta = getProductionLevelMeta(params.productionLevel);
+  const selectedCosyCodes = selectContextCosyVoiceCodes({
+    tone: params.tone,
+    pillar: params.pillar,
+    narrativeMode: params.narrativeMode,
+    mode: params.mode,
+  });
+
+  if (params.includeChannelIdentity) {
+    parts.push('## CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — CONTEXT-SCOPED)');
+    parts.push(
+      `- **Identity:** ${CHANNEL_IDENTITY.workingName} (*${CHANNEL_IDENTITY.positioning}*) | **Promise:** ${CHANNEL_IDENTITY.promise} | **Viewer Role:** The Viewer Is the Investigator (off-camera guide, no host/mascot).`,
+      `- **Rule — ${CHANNEL_IDENTITY.editorialRule}:** Separate *${CHANNEL_IDENTITY.epistemicLayers.join('* / *')}* (*${CHANNEL_IDENTITY.epistemicStandard}* governs Trust). No fake competing hypotheses or invented personal anecdotes.`,
+      `- **Pillar:** **${pillarMeta.enLabel}** (~${pillarMeta.planningRatioPct}%) · **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective}`,
+      `- **Production:** **${levelMeta.enLabel}** — ${levelMeta.enDirective}`,
+    );
+    if (params.workflow !== 'phase1') {
+      if (params.mode === 'long' || params.mode === 'short' || params.mode === 'audit') {
+        parts.push(
+          `- **2D Visuals & Evidence Overlays:** Cavalry/Natron/Affinity/Filmora/Audacity (no 3D/Blender). Tag key visuals ONLY as: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}.`,
+        );
+      }
+      parts.push(
+        `- **Humor & Licenses:** Dry occasional humor only (never mock/weaken science). Verify licenses per asset — ESA general terms exclude commercial use unless \`CC BY-SA 3.0 IGO\`; **ESA/Webb** (\`CC BY 4.0\`) requires full **on-screen/end-credit** attribution.`,
+      );
+    }
+    if (params.pillar === 'cosmic_mysteries') {
+      parts.push(`- **UAP/Life Boundary:** ${CHANNEL_IDENTITY.uapBoundary}`);
+    }
+  }
+
+  if (params.includeCosyVoicePlan && params.workflow !== 'phase1' && params.mode !== 'titles') {
+    const primaryCode = selectedCosyCodes[0] ?? 'A';
+    const primaryEntry = getCosyVoiceInstruction(primaryCode);
+    const companionCodes = selectedCosyCodes.slice(1);
+    parts.push('', '## COSYVOICE 3 VOICE SYNTHESIS PROFILE (v4.0 — CONTEXT-SCOPED)');
+    parts.push(
+      `- **Engine:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
+      `- **Active Section Codes (ONE per semantic section in Director Script):** ${selectedCosyCodes
+        .map((c) => {
+          const e = getCosyVoiceInstruction(c);
+          return `\`[COSYVOICE ${e.code} — ${e.useForEn}]\``;
+        })
+        .join(' · ')}`,
+      `- **Primary Instruction (${primaryEntry.code}):** ${primaryEntry.enInstruction}`,
+    );
+    if (companionCodes.length > 0) {
+      parts.push(
+        `- **Companion Codes:** ${companionCodes.map((c) => `\`${c}\` (${getCosyVoiceInstruction(c).useForEn})`).join(', ')} — full verbatim prompts live inside the creator's CosyVoice 3 drawer.`,
+      );
+    }
+    parts.push(
+      '- **Inline Tags (`Text to synthesize` ONLY — sparse):** `[breath]` or `<strong>2–5 key words</strong>` (max 1–2 per ~300 words). Keep `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]`/`[COSYVOICE X]` strictly out of the Clean TTS Script.',
+    );
+  }
+
+  return {
+    text: parts.join('\n'),
+    selectedCosyCodes,
+  };
+}
+
+export function buildSharedExactConstraintsText(): string {
+  const r = SHARED_SCRIPT_RULES;
+  return [
+    `  - **Exact Numeric Pass-100 Constraints (Verified by In-App Detector):**`,
+    `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard cap **${r.maxSpokenSentenceWords} words** (ZERO sentences above ${r.maxSpokenSentenceWords} words).`,
+    `    - Rhythm / burstiness: mix crisp 3–6 word beats with 14–18 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**; never put ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences of nearly identical length).`,
+    `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
+    `    - Exclamation cap: max **${r.maxExclamationsPer500Words} \`!\` per ~500 words**.`,
+    `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,
+    `    - Natural contractions: REQUIRED in spoken English (\`it's, don't, doesn't, we're, that's, can't, wouldn't\`).`,
+    `    - Bow-tie paragraph closers: keep **under ${Math.round(r.maxBowTieCloserRatio * 100)}%** of paragraphs ending with a neat summary/slogan sentence.`,
+    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`) inside the clean spoken narration.`,
+    `    - Zero unhedged overclaims (*"100% certain"*, *"definitely aliens"*, *"every scientist agrees"*, *"proves beyond a doubt"*).`,
+  ].join('\n');
+}
