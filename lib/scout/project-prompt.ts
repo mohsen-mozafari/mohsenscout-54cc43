@@ -421,6 +421,7 @@ function buildDataAudit(params: {
   capturedAtMs: number;
   isManualMode?: boolean;
   hasManualBrief?: boolean;
+  manualBriefText?: string;
 }): ProjectDataAudit {
   const {
     stories,
@@ -438,6 +439,7 @@ function buildDataAudit(params: {
     capturedAtMs,
     isManualMode = false,
     hasManualBrief = false,
+    manualBriefText,
   } = params;
   const capturedAtIso = new Date(capturedAtMs).toISOString().slice(0, 10);
 
@@ -459,6 +461,20 @@ function buildDataAudit(params: {
     for (const video of videos) {
       if (video.id?.trim()) manualUrls.add(`https://www.youtube.com/watch?v=${video.id.trim()}`);
       if (video.channel?.trim()) uniqueManualChannels.add(video.channel.trim());
+    }
+    if (manualBriefText?.trim()) {
+      const urlMatches = manualBriefText.match(/https?:\/\/[^\s<>"')]+/gi) ?? [];
+      for (const rawUrl of urlMatches) {
+        const cleanUrl = rawUrl.replace(/[.,;!?]+$/, '').trim();
+        if (cleanUrl) {
+          manualUrls.add(cleanUrl);
+          if (/(?:youtube\.com|youtu\.be)/i.test(cleanUrl)) {
+            uniqueManualChannels.add('Creator Reference Video');
+          } else {
+            uniqueManualSources.add('Creator Web Reference');
+          }
+        }
+      }
     }
     const gaps: ProjectDataGap[] = [
       {
@@ -978,15 +994,29 @@ function formatEnrichedDataPacket(params: {
     }
   }
 
+  const extractUrlsFromText = (text: string, defaultLabel: string) => {
+    if (!text?.trim()) return;
+    const urlMatches = text.match(/https?:\/\/[^\s<>"')]+/gi) ?? [];
+    for (const rawUrl of urlMatches) {
+      const cleanUrl = rawUrl.replace(/[.,;!?]+$/, '').trim();
+      if (!cleanUrl) continue;
+      const isYt = /(?:youtube\.com|youtu\.be)/i.test(cleanUrl);
+      pushAllowUrl(cleanUrl, isYt ? 'Creator reference video in brief' : defaultLabel);
+    }
+  };
+
+  extractUrlsFromText(project.name, 'Creator topic reference link');
+  extractUrlsFromText(project.description ?? '', 'Creator brief reference link');
+
   const isManualPacket = isManualMode;
   const lines: string[] = isManualPacket
     ? [
         `### Creator Topic: ${project.name}`,
         `- **Mode:** Manual Topic-Only (ZERO internal app research engines attached).`,
         `- **Snapshot Date:** ${capturedAtIso}`,
-        ...(stories.length > 0 || videos.length > 0
+        ...(stories.length > 0 || videos.length > 0 || allowlistedUrls.length > 0
           ? [
-              `- **Manually Included Project Links:** ${stories.length} article(s), ${videos.length} video(s).`,
+              `- **Manually Included / Allowlisted Reference Links:** ${allowlistedUrls.length} verified URL(s)${stories.length > 0 ? ` (${stories.length} article(s))` : ''}${videos.length > 0 ? ` (${videos.length} video(s))` : ''}.`,
             ]
           : []),
       ]
@@ -1760,7 +1790,7 @@ function buildIndependentResearchSection(
     '   - Do NOT blindly imitate tired YouTube formulas. Upgrade the packaging for today’s viewer psychology while keeping clickbait 100% honest.',
     '3. **Competitor White-Space & Outperform Audit:**',
     hasVideos
-      ? '   - Compare the attached reference videos (titles, dates, metrics, extracted 0–20s hooks, and chapters) against what curious viewers still crave. Explicitly pinpoint: *(a) what is outdated or oversimplified*, *(b) what angle competitors rushed or missed*, and *(c) the single sharpest **Unfair Advantage Angle** that beats them without copying a single beat*.'
+      ? '   - Compare the attached reference videos or creator-supplied benchmark URLs (titles, dates, metrics, extracted 0–20s hooks, and chapters) against what curious viewers still crave. Explicitly pinpoint: *(a) what is outdated or oversimplified*, *(b) what angle competitors rushed or missed*, and *(c) the single sharpest **Unfair Advantage Angle** that beats them without copying a single beat*.'
       : '   - Map out the standard predictable video most creators make on this topic, explicitly reject that generic outline, and build a sharper **Unfair Advantage Angle** driven by a concrete paradox, fresh evidence, or surprising scale shift.',
     '4. **Retention & Shareability Engineering:**',
     '   - Engineer deliberate cognitive tension: open with an unignorable curiosity gap, escalate stakes every 60–90s, vary visual/storytelling rhythm every 25–40s, alternate concrete human-scale analogies with cosmic extremes, include at least one genuine midpoint perspective flip, and land an ending payoff worthy of the title promise.',
@@ -2124,13 +2154,6 @@ function matchesGlossaryTerm(haystack: string, term: string): boolean {
   return haystack.includes(term);
 }
 
-function matchesGlossaryTerm(haystack: string, term: string): boolean {
-  if (term.length <= 3 && /^[a-z0-9]+$/.test(term)) {
-    return new RegExp(`(?:^|[^a-z0-9])${term}(?:$|[^a-z0-9])`).test(haystack);
-  }
-  return haystack.includes(term);
-}
-
 /**
  * Deterministically builds a pure-English, production-grade YouTube prompt paired with a
  * separate pure-Persian audit & translation follow-up prompt:
@@ -2301,6 +2324,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     capturedAtMs,
     isManualMode,
     hasManualBrief: Boolean(effectiveProjectDescription),
+    manualBriefText: effectiveProjectDescription,
   });
 
   const offlineIntelSummary = {
@@ -2405,8 +2429,15 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     capturedAtIso: audit.capturedAtIso,
   });
 
+  const hasBriefYoutubeVideo = Boolean(
+    (effectiveProjectDescription &&
+      /(?:youtube\.com|youtu\.be)/i.test(effectiveProjectDescription)) ||
+    (effectiveProjectName && /(?:youtube\.com|youtu\.be)/i.test(effectiveProjectName)),
+  );
+
   const hasBenchmarkVideos =
     effectiveVideos.length > 0 ||
+    hasBriefYoutubeVideo ||
     offlineIntelSummary.radarVideoCount > 0 ||
     offlineIntelSummary.pythonRowCount > 0 ||
     offlineIntelSummary.channelVideoCount > 0 ||

@@ -879,135 +879,6 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
     includeCosyVoicePlan: false,
     capturedAt: NOW,
   });
-  assert.ok(cleanOnly.prompt.includes('ONE downloadable UTF-8 `.txt` file (`clean_tts_script.txt`) ONLY'));
-  assert.equal(cleanOnly.prompt.includes('cosyvoice_production_script.txt'), false);
-  assert.equal(cleanOnly.persianAuditPrompt.includes('cosyvoice_production_script.txt'), false);
-  assert.equal(cleanOnly.persianAuditPrompt.includes('چک فایل خروجی و عدم تکرار در چت'), true);
-
-  // 3) Phase 1 / Titles / Audit omit script-file TTS audit in Persian follow-up prompt
-  const phase1 = buildProjectPrompt({
-    project: baseProject,
-    stories: [],
-    videos: [],
-    annotations: {},
-    timestampNotes: {},
-    mode: 'long',
-    workflow: 'phase1',
-    tone: 'scientific',
-    capturedAt: NOW,
-  });
-  assert.equal(phase1.persianAuditPrompt.includes('چک ۲ فایل خروجی'), false);
-  assert.equal(phase1.persianAuditPrompt.includes('نسخهٔ فارسی خلاصهٔ خروجی اصلی'), true);
-
-  // 4) Test AI targetedFixPrompt returns BOTH downloadable .txt files + active codes + NO chat bloat
-  const draftWithSinglePct =
-    'A black hole merger radiates energy away. About 4% of the total mass disappears into ripples. That sounds tiny until you remember the star weighed thirty suns. Yet the kick matters.';
-  const fixReport = auditEnglishScriptForHumanAndTts(draftWithSinglePct, {
-    includeCosyVoiceFile: true,
-    cosyVoiceCodes: ['A', 'D', 'O', 'P'],
-  });
-  assert.ok(fixReport.findings.some((f) => f.id === 'tts-symbols-and-parens'));
-  assert.ok(fixReport.targetedFixPrompt.includes('EXACTLY TWO downloadable UTF-8 `.txt` files'));
-  assert.ok(fixReport.targetedFixPrompt.includes('clean_tts_script.txt'));
-  assert.ok(fixReport.targetedFixPrompt.includes('cosyvoice_production_script.txt'));
-  assert.ok(fixReport.targetedFixPrompt.includes('DO NOT BLOAT CHAT CONTEXT'));
-  assert.ok(fixReport.targetedFixPrompt.includes('[COSYVOICE O]'));
-  assert.ok(fixReport.targetedFixPrompt.includes('FULL verbatim ready-to-copy Instruction'));
-  assert.ok(fixReport.targetedFixPrompt.includes('Update timestamps if any edited section changed length'));
-
-  // With includeCosyVoiceFile=false, fix prompt requests ONLY clean_tts_script.txt
-  const oneFileFix = auditEnglishScriptForHumanAndTts(draftWithSinglePct, {
-    includeCosyVoiceFile: false,
-  });
-  assert.ok(oneFileFix.targetedFixPrompt.includes('EXACTLY ONE downloadable UTF-8 `.txt` file'));
-  assert.equal(oneFileFix.targetedFixPrompt.includes('cosyvoice_production_script.txt'), false);
-
-  // 5) Raw downloaded cosyvoice_production_script.txt pasted without delimiters is extracted cleanly
-  const rawCosyFile = [
-    '[00:00–00:22] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
-    'Instruction: Speak as a curious science-documentary narrator opening an investigation.',
-    'Text to synthesize: Gravitational waves can kick a black hole right out of its galaxy.',
-    '',
-    '[00:22–00:50] | Section: Evidence | Code: [COSYVOICE D] | Speaker: Mohsen | Speed: 1.00x',
-    'Instruction: Use a clear, relaxed and engaging science-explainer delivery.',
-    "Text to synthesize: It doesn't happen gently. The recoil can reach thousands of kilometers per second.",
-  ].join('\n');
-
-  const rawCosyTimed = extractCosyVoiceTimedScriptFromAiOutput(rawCosyFile);
-  assert.equal(rawCosyTimed.extracted, true);
-  assert.equal(rawCosyTimed.sectionCount, 2);
-
-  const rawCosyClean = extractCleanScriptFromAiOutput(rawCosyFile);
-  assert.equal(rawCosyClean.extracted, true);
-  assert.equal(rawCosyClean.cleanText.includes('Instruction:'), false);
-  assert.equal(rawCosyClean.cleanText.includes('[00:00–00:22]'), false);
-  assert.ok(rawCosyClean.cleanText.includes('Gravitational waves can kick a black hole'));
-  assert.ok(rawCosyClean.cleanText.includes("It doesn't happen gently."));
-});
-
-void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw CosyVoice extraction, single-% check & glossary boundaries', () => {
-  const baseProject = {
-    id: 'p-final',
-    name: 'Gravitational Wave Kicks in Binary Black Holes',
-    description: 'Because the asymmetry is subtle, detectors only catch a faint trace.',
-    storyIds: [],
-    videoIds: [],
-    createdAt: NOW,
-    updatedAt: NOW,
-  };
-
-  // 1) Long & Short & Phase 2 enforce FILE-ONLY 2-file delivery (NO duplicate inline full-script templates)
-  for (const cfg of [
-    { mode: 'long' as const, workflow: 'single' as const },
-    { mode: 'short' as const, workflow: 'single' as const },
-    { mode: 'long' as const, workflow: 'phase2' as const },
-  ]) {
-    const out = buildProjectPrompt({
-      project: baseProject,
-      stories: [],
-      videos: [],
-      annotations: {},
-      timestampNotes: {},
-      mode: cfg.mode,
-      workflow: cfg.workflow,
-      tone: 'scientific',
-      includeCosyVoicePlan: true,
-      glossary: [
-        { id: 'g-au', source: 'AU', target: 'واحد نجومی' },
-        { id: 'g-gw', source: 'gravitational wave', target: 'موج گرانشی' },
-      ],
-      capturedAt: NOW,
-    });
-    assert.ok(out.prompt.includes('FILE-ONLY TWO-FILE DELIVERY'));
-    assert.ok(out.prompt.includes('DO NOT paste, echo, or put code-blocks'));
-    assert.ok(out.prompt.includes('clean_tts_script.txt'));
-    assert.ok(out.prompt.includes('cosyvoice_production_script.txt'));
-    assert.ok(out.prompt.includes('never both files AND inline text'));
-    // Short ASCII "AU" must NOT falsely match "Because"
-    assert.equal(out.glossaryCount, 1);
-    assert.equal(out.prompt.includes('واحد نجومی'), false);
-    assert.equal(out.persianAuditPrompt.includes('متن کامل فایل‌ها داخل چت دوباره کپی نشده'), true);
-    assert.equal(out.persianAuditPrompt.includes('cosyvoice_production_script.txt'), true);
-    assert.equal(out.isLarge, false);
-    assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(out.prompt), false);
-    assert.equal(
-      (out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
-      out.embeddedCosyVoiceCodes.length,
-    );
-  }
-
-  // 2) includeCosyVoicePlan=false asks for ONLY 1 clean file (zero contradiction)
-  const cleanOnly = buildProjectPrompt({
-    project: baseProject,
-    stories: [],
-    videos: [],
-    annotations: {},
-    timestampNotes: {},
-    mode: 'long',
-    tone: 'scientific',
-    includeCosyVoicePlan: false,
-    capturedAt: NOW,
-  });
   assert.ok(
     cleanOnly.prompt.includes('ONE downloadable UTF-8 `.txt` file (`clean_tts_script.txt`) ONLY'),
   );
@@ -1076,4 +947,67 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
   assert.equal(rawCosyClean.cleanText.includes('[00:00–00:22]'), false);
   assert.ok(rawCosyClean.cleanText.includes('Gravitational waves can kick a black hole'));
   assert.ok(rawCosyClean.cleanText.includes("It doesn't happen gently."));
+});
+
+void test('Manual topic mode extracts creator YouTube & paper URLs into Verified Allowlist and activates Track 3 competitor benchmark', () => {
+  const manualProject = {
+    id: 'p-manual-links',
+    name: 'Placeholder Project Name',
+    description: '',
+    storyIds: [],
+    videoIds: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+
+  const out = buildProjectPrompt({
+    project: manualProject,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'scientific',
+    workflow: 'single',
+    promptSourceMode: 'manual',
+    manualTopic: 'Why Supermassive Black Holes Fire Relativistic Jets',
+    manualBrief:
+      'Check this competitor explainer video: https://www.youtube.com/watch?v=kYUX2uW2-h4 and the new Nature paper at https://www.nature.com/articles/s41586-024-07123-x for the magnetic field geometry.',
+    includeCosyVoicePlan: true,
+    capturedAt: NOW,
+  });
+
+  // 1) Both creator URLs must be extracted and allowlisted in Section 6
+  assert.ok(out.prompt.includes('### Verified URL Allowlist (ONLY Links Provided in This Packet)'));
+  assert.ok(
+    out.prompt.includes(
+      'https://www.youtube.com/watch?v=kYUX2uW2-h4 — Creator reference video in brief',
+    ),
+  );
+  assert.ok(
+    out.prompt.includes(
+      'https://www.nature.com/articles/s41586-024-07123-x — Creator brief reference link',
+    ),
+  );
+  assert.ok(
+    out.prompt.includes('- **Manually Included / Allowlisted Reference Links:** 2 verified URL(s)'),
+  );
+
+  // 2) Track 3 must activate competitor outperform audit against creator's benchmark video
+  assert.ok(
+    out.prompt.includes(
+      'Compare the attached reference videos or creator-supplied benchmark URLs (titles, dates, metrics, extracted 0–20s hooks, and chapters) against what curious viewers still crave',
+    ),
+  );
+  assert.ok(out.prompt.includes('Unfair Advantage Angle'));
+
+  // 3) Audit readiness must record 2 verified URLs
+  assert.equal(out.audit.verifiedUrlCount, 2);
+  assert.equal(out.audit.isManualMode, true);
+
+  // 4) Clean contract: downloadable 2-file delivery, no chat bloat, pure English prompt
+  assert.ok(out.prompt.includes('clean_tts_script.txt'));
+  assert.ok(out.prompt.includes('cosyvoice_production_script.txt'));
+  assert.equal(out.isLarge, false);
+  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(out.prompt), false);
 });
