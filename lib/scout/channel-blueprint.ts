@@ -1164,7 +1164,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
       );
     }
     parts.push(
-      '- **CRITICAL Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (CosyVoice 3 does NOT support it and may read it aloud — use punctuation/paragraph breaks). Sparse `[breath]` or `<strong>2–5 key words</strong>` only (max 1–2 per ~300 words). Keep `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]`/`[COSYVOICE X]` strictly inside the Director Script block, and list exact copy-ready `Section → [COSYVOICE Code] → Instruction` mapping there.',
+      '- **CRITICAL Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (CosyVoice 3 does NOT support it and may read it aloud — use punctuation/paragraph breaks). Sparse `[breath]` or `<strong>2–5 key words</strong>` only (max 1–2 per ~300 words). Put `[COSYVOICE X]` codes, timestamps, and full ready-to-copy `Instruction:` lines ONLY inside `cosyvoice_production_script.txt` (never inside `clean_tts_script.txt`), and keep `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]` cues strictly inside the Director Script block.',
     );
   }
 

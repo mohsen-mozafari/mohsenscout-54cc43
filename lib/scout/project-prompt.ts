@@ -1807,7 +1807,9 @@ function buildHumanEnglishAndViralRules(
         ? '  - **0–3s Hook:** Immediate pattern interrupt & true surprising fact. NO intro greeting. **Loop Ending:** flow final clause seamlessly back into line 1.'
         : '  - **0–5s Hook:** Immediate cold-open curiosity gap (NO "Hey guys"). **Re-Hooks Every 60–90s** + 1 genuine midpoint perspective flip.',
       '  - **Pattern-Interrupt Self-Audit:** Score 0–5s hook, 30s stakes, and midpoint re-hook internally (1–10) and strengthen the weakest beat.',
-      '  - **Strict Cue Separation:** Put `[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[MUSIC SHIFT]`, Evidence Overlays, and `[COSYVOICE X]` in the **Director Script** block ONLY.',
+      includeCosyVoicePlan
+        ? '  - **Strict Separation:** `[B-ROLL]`, `[SFX]`, `[ON-SCREEN TEXT]`, `[MUSIC SHIFT]`, and Evidence Overlays go in **Director Script** ONLY. `[COSYVOICE X]`, timestamps, and `Instruction:` go in `cosyvoice_production_script.txt` ONLY.'
+        : '  - **Strict Separation:** `[B-ROLL]`, `[SFX]`, `[ON-SCREEN TEXT]`, `[MUSIC SHIFT]`, and Evidence Overlays go in **Director Script** ONLY (never inside `clean_tts_script.txt`).',
     );
   }
   if (mode === 'titles' || mode === 'long') {
@@ -1874,21 +1876,26 @@ function buildEnglishOutputContract(
   workflow: PromptWorkflow = 'single',
   includeCosyVoicePlan = true,
 ): string {
-  const isoNote = [
-    '**TWO-FILE OUTPUT ISOLATION CONTRACT (CRITICAL — NO MIXED META-TEXT):**',
-    '- Output **TWO separate plain-text deliverables** (and if your environment supports file downloads, provide BOTH as UTF-8 `.txt` files):',
-    `  1. **\`clean_tts_script.txt\`** inside \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\`: **100% pure speakable English prose ONLY** — zero timestamps, zero markdown, zero URLs, zero \`[B-ROLL]\`/\`[SFX]\`/\`[COSYVOICE X]\`/\`[PAUSE]\` tags.${includeCosyVoicePlan ? ' Sparse `[breath]` or `<strong>2–5 key words</strong>` allowed only when earned.' : ''}`,
-    `  2. **\`cosyvoice_production_script.txt\`** inside \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` ... \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\`: **complete section-by-section CosyVoice 3 WebUI file from \`00:00\` to end**, repeating every spoken line under its timestamp so the creator never jumps between sections:`,
-    '     `[00:00–00:35] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
-    '     `Instruction: <ONE complete ready-to-copy Instruction for that code>`',
-    '     `Text to synthesize: <exact verbatim spoken lines from clean_tts_script.txt for this section>`',
-  ].join('\n');
+  const isoNote = includeCosyVoicePlan
+    ? [
+        '**FILE-ONLY TWO-FILE DELIVERY (ZERO CHAT BLOAT):**',
+        '- Attach **EXACTLY TWO downloadable UTF-8 `.txt` files ONLY** — **DO NOT paste, echo, or put code-blocks of either full script in chat!** Keep the chat reply compact so context stays free for follow-ups:',
+        '  1. **`clean_tts_script.txt`** — pure speakable English prose ONLY (no timestamps, markdown, URLs, delimiters, `[B-ROLL]`/`[SFX]`/`[COSYVOICE X]`/`[PAUSE]`; sparse `[breath]`/`<strong>` only when earned).',
+        '  2. **`cosyvoice_production_script.txt`** — complete `00:00`-to-end CosyVoice 3 WebUI file:',
+        '     `[00:00–00:35] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
+        '     `Instruction: <ONE FULL verbatim Instruction — never just the code letter>`',
+        '     `Text to synthesize: <exact verbatim lines from clean_tts_script.txt>`',
+        `- Fallback **ONLY** if downloads are unsupported: wrap once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` and \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` (**never both files AND inline text**).`,
+      ].join('\n')
+    : [
+        '**FILE-ONLY DELIVERY (ZERO CHAT BLOAT):**',
+        '- Attach **ONE downloadable UTF-8 `.txt` file (`clean_tts_script.txt`) ONLY** — **DO NOT paste the full script in chat!** Pure speakable English prose only (no timestamps, markdown, URLs, delimiters, `[B-ROLL]`/`[SFX]`/`[PAUSE]`).',
+        `- Fallback **ONLY** if file downloads are unsupported: output once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` (never both file AND inline text!).`,
+      ].join('\n');
 
-  const cosyTimedPlaceholder = [
-    OUTPUT_DELIMITERS.cosyTimedScriptStart,
-    '(Full timestamped 00:00-to-end CosyVoice 3 production script: each semantic section with exact timestamp, single [COSYVOICE X] code, ready-to-copy Instruction, and verbatim Text to synthesize — zero [PAUSE] tags.)',
-    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
-  ].join('\n');
+  const chatScriptPointer = includeCosyVoicePlan
+    ? `*(Deliver scripts ONLY in the 2 downloadable files: \`clean_tts_script.txt\` [${targetMeta.targetWords}] + synced \`cosyvoice_production_script.txt\`. Confirm in 1–2 lines — no inline script dump.)*`
+    : `*(Deliver script ONLY in \`clean_tts_script.txt\` [${targetMeta.targetWords}]. Confirm in 1–2 lines — no inline script dump.)*`;
 
   const deliverables = (() => {
     if (workflow === 'phase1') {
@@ -1911,13 +1918,10 @@ function buildEnglishOutputContract(
       return [
         isoNote,
         '',
-        '**PURE-SCRIPT RULE:** Spend **90%+ of your entire response on the two script files.** ZERO title brainstorms, ZERO essays, **NO markdown image embeds (`![...](...)`)**.',
+        '**PURE-SCRIPT RULE:** Spend **90%+ of your effort on the downloadable script file(s).** Keep the chat message ultra-compact — ZERO title brainstorms, ZERO essays, **NO duplicated full scripts in chat, NO markdown image embeds (`![...](...)`)**.',
         '',
-        OUTPUT_DELIMITERS.cleanScriptStart,
-        `(Write ONLY the complete, Pass-B polished ${targetMeta.targetWords} spoken English narration locked onto the winning Title/Angle in Section 1 — ready for AI Checker.)`,
-        OUTPUT_DELIMITERS.cleanScriptEnd,
+        chatScriptPointer,
         '',
-        ...(includeCosyVoicePlan ? [cosyTimedPlaceholder, ''] : []),
         OUTPUT_DELIMITERS.directorScriptStart,
         `- Compact **Visual Cue Map**: \`Section | [B-ROLL] / 2D Cavalry-Natron visual | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX] / [MUSIC SHIFT]\`.`,
         OUTPUT_DELIMITERS.directorScriptEnd,
@@ -1932,15 +1936,12 @@ function buildEnglishOutputContract(
       return [
         isoNote,
         '',
+        chatScriptPointer,
+        '',
         OUTPUT_DELIMITERS.packagingStart,
         '- **3 Viral Short Titles** (max 55 chars, scored 1–10 Curiosity / Clarity / Trend Fit / Fact-Safety) + **0–3s Opening Frame** + **Pinned Comment Debate Trigger + Caption + 4 Hashtags**.',
         OUTPUT_DELIMITERS.packagingEnd,
         '',
-        OUTPUT_DELIMITERS.cleanScriptStart,
-        `(Write ONLY the complete ${targetMeta.targetWords} pure spoken English Short narration with a verified seamless loop ending back into line 1 — ZERO bracketed cues, ZERO markdown.)`,
-        OUTPUT_DELIMITERS.cleanScriptEnd,
-        '',
-        ...(includeCosyVoicePlan ? [cosyTimedPlaceholder, ''] : []),
         OUTPUT_DELIMITERS.directorScriptStart,
         '- Beat-by-beat 2–4s visual cues (`[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[EVIDENCE OVERLAY]`).',
         OUTPUT_DELIMITERS.directorScriptEnd,
@@ -1981,18 +1982,15 @@ function buildEnglishOutputContract(
     return [
       isoNote,
       '',
-      '**TOKEN-BUDGET RULE (SCRIPT-FIRST, NO 1,000-WORD FLUFF):** Spend **~75%+ of your entire response on the isolated Clean TTS Script block (and matching CosyVoice production file)**. Keep packaging, director cues, and source ledger razor-short and scannable. **NO markdown image embeds (`![...](...)`) anywhere.**',
+      `**TOKEN-BUDGET RULE (SCRIPT-FIRST, FILE-ONLY):** Put **~75%+ of your entire response effort** into the downloadable script file(s) (${targetMeta.targetWords}). Keep chat packaging, cues, and source ledger razor-short. **NO duplicate inline scripts, NO markdown image embeds (\`![...](...)\`).**`,
+      '',
+      chatScriptPointer,
       '',
       OUTPUT_DELIMITERS.packagingStart,
       '- **Angle Delta (MAX 3 crisp lines):** *(a)* what most channels say that we refuse to repeat, *(b)* new primary-science finding (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY]`), *(c)* real viewer question/objection we answer.',
       '- **Winning Triangle + 2 A/B Alternates:** 1 winning **Title (45–58 chars) + Thumbnail Text (2–4 words, zero overlap) + plain-text 2D Thumbnail Concept + 0–5s line** + 2 concise alternates, scored 1–10 on Curiosity / Clarity / Fact-Safety.',
       OUTPUT_DELIMITERS.packagingEnd,
       '',
-      OUTPUT_DELIMITERS.cleanScriptStart,
-      `(Write ONLY the finished, Pass-B polished ${targetMeta.targetWords} spoken English narration — zero-intro 0–5s cold open, Show How We Know clarity, varied burstiness, contractions, no bow-tie closers, 60–90s re-hooks, midpoint flip, honest caveats, crisp payoff. ZERO edit cues, ZERO timestamps, ZERO markdown, ZERO URLs!)`,
-      OUTPUT_DELIMITERS.cleanScriptEnd,
-      '',
-      ...(includeCosyVoicePlan ? [cosyTimedPlaceholder, ''] : []),
       OUTPUT_DELIMITERS.directorScriptStart,
       "- Compact chapter cue map: `Section | [B-ROLL] / 2D Cavalry-Natron visual | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX] / [MUSIC SHIFT]`.",
       OUTPUT_DELIMITERS.directorScriptEnd,
@@ -2028,9 +2026,18 @@ export function buildPersianAuditFollowUpPrompt(params: {
   liveResearchSummary?: LiveResearchSummary | null;
   workflow?: PromptWorkflow;
   persianStyle?: PersianOutputStyle;
+  includeCosyVoicePlan?: boolean;
+  selectedCosyCodes?: readonly CosyVoiceInstructionCode[];
 }): string {
   const persianStyle: PersianOutputStyle = params.persianStyle ?? 'natural';
   const workflow: PromptWorkflow = params.workflow ?? 'single';
+  const includeCosyVoicePlan = params.includeCosyVoicePlan ?? true;
+  const hasScriptOutput =
+    workflow !== 'phase1' && (params.mode === 'long' || params.mode === 'short');
+  const activeCodesLabel =
+    params.selectedCosyCodes && params.selectedCosyCodes.length > 0
+      ? params.selectedCosyCodes.join(' · ')
+      : '';
   const glossaryLines =
     params.matchedGlossary.length > 0
       ? [
@@ -2085,11 +2092,19 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + چک تخصصی TTS (از ۱۰):**',
     '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
     '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
-    '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
-    '   - **چک ۲ فایل خروجی:** تأیید کن که **(۱) `clean_tts_script.txt`** کاملاً خالص و بدون تایم‌استمپ/تگ است و **(۲) `cosyvoice_production_script.txt`** از `00:00` تا پایان همه بخش‌ها را با تایم‌استمپ، یک کد/دستور کامل `Instruction` و متن منطبق `Text to synthesize` پوشش می‌دهد.',
+    ...(hasScriptOutput
+      ? [
+          '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
+          includeCosyVoicePlan
+            ? `   - **چک ۲ فایل خروجی و عدم تکرار در چت:** تأیید کن که **(۱) \`clean_tts_script.txt\`** کاملاً خالص و بدون تایم‌استمپ/تگ است، **(۲) \`cosyvoice_production_script.txt\`** از \`00:00\` تا پایان همه بخش‌ها را با تایم‌استمپ، یکی از کدهای فعال${activeCodesLabel ? ` (${activeCodesLabel})` : ''} + متن کامل \`Instruction\` و متن منطبق \`Text to synthesize\` پوشش می‌دهد، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده تا کانتکست پر نشود.`
+            : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` کاملاً خالص و بدون تایم‌استمپ/تگ است و متن کامل فایل داخل چت دوباره کپی نشده تا کانتکست پر نشود.',
+        ]
+      : []),
     '   - **ممیزی هویت کانال V2.1:** کوتاه بررسی کن که (الف) اصل **Show How We Know** و جداسازی `What We Know / What It Means / What We Still Don’t Know` رعایت شده، (ب) برچسب‌های شواهد (`OBSERVED IMAGE`, `MEASURED DATA`, `MODEL / SIMULATION`, `ARTIST’S CONCEPT`) درست پیشنهاد شده‌اند، و (ج) اعتباردهی **ESA / ESA-Webb (CC BY 4.0 روی تصویر یا تیتراژ پایانی)** فراموش نشده است.',
     '',
-    '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**',
+    hasScriptOutput
+      ? '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**'
+      : '۳. **نسخهٔ فارسی خلاصهٔ خروجی اصلی:**',
     `   - ${translationDirective}`,
     '   - **جداول متای تکراری، گزینه‌های جایگزین و دیسکریپشن بلند را دوباره ترجمه نکن** تا پاسخ کوتاه، تمیز و قابل استفاده بماند.',
     '',
@@ -2100,6 +2115,20 @@ export function buildPersianAuditFollowUpPrompt(params: {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+function matchesGlossaryTerm(haystack: string, term: string): boolean {
+  if (term.length <= 3 && /^[a-z0-9]+$/.test(term)) {
+    return new RegExp(`(?:^|[^a-z0-9])${term}(?:$|[^a-z0-9])`).test(haystack);
+  }
+  return haystack.includes(term);
+}
+
+function matchesGlossaryTerm(haystack: string, term: string): boolean {
+  if (term.length <= 3 && /^[a-z0-9]+$/.test(term)) {
+    return new RegExp(`(?:^|[^a-z0-9])${term}(?:$|[^a-z0-9])`).test(haystack);
+  }
+  return haystack.includes(term);
 }
 
 /**
@@ -2253,7 +2282,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     const src = entry.source.trim().toLowerCase();
     const tgt = entry.target.trim().toLowerCase();
     if (!src || !tgt) return false;
-    return corpusLower.includes(src) || corpusLower.includes(tgt);
+    return matchesGlossaryTerm(corpusLower, src) || matchesGlossaryTerm(corpusLower, tgt);
   });
 
   const audit = buildDataAudit({
@@ -2416,6 +2445,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     liveResearchSummary: effectiveLiveSummary,
     workflow,
     persianStyle,
+    includeCosyVoicePlan,
+    selectedCosyCodes: channelAndVoice.selectedCosyCodes,
   });
   const charCount = prompt.length;
 

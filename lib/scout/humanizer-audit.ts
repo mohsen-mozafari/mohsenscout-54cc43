@@ -4,11 +4,13 @@ import {
   EPISTEMIC_OVERCLAIM_RE,
   FALSE_AGENCY_PATTERNS,
   FILLER_DISFLUENCY_RE,
+  getCosyVoiceInstruction,
   INFLATED_ING_TAIL_RE,
   OUTPUT_DELIMITERS,
   SHARED_AI_CLICHE_RULES,
   SHARED_SCRIPT_RULES,
   STAGING_AND_VAGUE_ATTRIBUTION_RE,
+  type CosyVoiceInstructionCode,
 } from './channel-blueprint';
 
 export type AuditSeverity = 'critical' | 'warning' | 'info';
@@ -60,6 +62,8 @@ export interface ScriptAuditReport {
 
 export interface AuditScriptOptions {
   useRawInput?: boolean;
+  includeCosyVoiceFile?: boolean;
+  cosyVoiceCodes?: readonly CosyVoiceInstructionCode[];
 }
 
 const EDITING_CUE_RE =
@@ -89,19 +93,74 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
   const startRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptStart), 'i');
   const endRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptEnd), 'i');
   const startMatch = startRe.exec(normalized);
-  if (!startMatch) return { text: '', extracted: false, sectionCount: 0 };
+  if (startMatch) {
+    const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
+    const endMatch = endRe.exec(afterStart);
+    const inner = (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
+      .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/, '')
+      .trim();
+    if (inner) {
+      const sectionCount = (inner.match(/\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g) ?? [])
+        .length;
+      return { text: inner, extracted: true, sectionCount };
+    }
+  }
 
-  const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
-  const endMatch = endRe.exec(afterStart);
-  const inner = (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
-    .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
-    .replace(/\n?```\s*$/, '')
-    .trim();
-  if (!inner) return { text: '', extracted: false, sectionCount: 0 };
+  // Priority 2: Raw downloaded cosyvoice_production_script.txt pasted without delimiters
+  const timestampMatches =
+    normalized.match(/\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g) ?? [];
+  const hasInstructionLine = /^\s*Instruction\s*:/im.test(normalized);
+  const hasTextToSynthLine = /^\s*Text to synthesize\s*:/im.test(normalized);
+  if (timestampMatches.length > 0 && (hasInstructionLine || hasTextToSynthLine)) {
+    return { text: normalized, extracted: true, sectionCount: timestampMatches.length };
+  }
 
-  const sectionCount = (inner.match(/\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g) ?? [])
-    .length;
-  return { text: inner, extracted: true, sectionCount };
+  return { text: '', extracted: false, sectionCount: 0 };
+}
+
+function extractSpokenLinesFromRawCosyFile(rawText: string): string {
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  const spokenBlocks: string[] = [];
+  let inTextBlock = false;
+  let current: string[] = [];
+
+  const flush = () => {
+    const joined = current.join(' ').replace(/\s+/g, ' ').trim();
+    if (joined) spokenBlocks.push(joined);
+    current = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const synthMatch = trimmed.match(/^Text to synthesize\s*:\s*(.*)$/i);
+    if (synthMatch) {
+      flush();
+      inTextBlock = true;
+      const firstPart = (synthMatch[1] ?? '').trim();
+      if (firstPart) current.push(firstPart);
+      continue;
+    }
+    if (
+      /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) ||
+      /^(?:Instruction|Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
+      trimmed.startsWith('===')
+    ) {
+      flush();
+      inTextBlock = false;
+      continue;
+    }
+    if (inTextBlock) {
+      if (!trimmed) {
+        flush();
+        inTextBlock = false;
+      } else {
+        current.push(trimmed);
+      }
+    }
+  }
+  flush();
+  return spokenBlocks.join('\n\n').trim();
 }
 
 export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExtractionResult {
@@ -151,9 +210,44 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     'gi',
   );
   if (cosyBlockRe.test(working)) {
-    working = working.replace(cosyBlockRe, '\n').trim();
-    didStrip = true;
-    strippedReasonsFa.push('بلوک تایم‌استمپ‌شده CosyVoice جدا شد تا امتیاز متن خالص را خراب نکند');
+    const withoutCosy = working.replace(cosyBlockRe, '\n').trim();
+    if (withoutCosy.length >= 20) {
+      working = withoutCosy;
+      didStrip = true;
+      strippedReasonsFa.push('بلوک تایم‌استمپ‌شده CosyVoice جدا شد تا امتیاز متن خالص را خراب نکند');
+    } else {
+      const recovered = extractSpokenLinesFromRawCosyFile(working);
+      if (recovered) {
+        return {
+          cleanText: recovered,
+          extracted: true,
+          extractionMode: 'stripped_meta',
+          strippedReasonsFa: [
+            'فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا شد تا Instruction امتیاز را خراب نکند',
+          ],
+          strippedChars: Math.max(0, normalized.length - recovered.length),
+        };
+      }
+    }
+  }
+
+  // Handle raw downloaded cosyvoice_production_script.txt pasted standalone without delimiters
+  if (
+    /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(working) &&
+    /^\s*Text to synthesize\s*:/im.test(working)
+  ) {
+    const recovered = extractSpokenLinesFromRawCosyFile(working);
+    if (recovered) {
+      return {
+        cleanText: recovered,
+        extracted: true,
+        extractionMode: 'stripped_meta',
+        strippedReasonsFa: [
+          'فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا شد تا Instruction و تایم‌استمپ امتیاز را خراب نکند',
+        ],
+        strippedChars: Math.max(0, normalized.length - recovered.length),
+      };
+    }
   }
 
   // Unwrap isolated fenced code block if the whole paste is wrapped in ```
@@ -511,7 +605,7 @@ export function auditEnglishScriptForHumanAndTts(
   if (tildeApprox.length > 0) symbolExamples.push(...tildeApprox.slice(0, 2));
   if (sciNotation.length > 0) symbolExamples.push(...sciNotation.slice(0, 2));
   if (slashUnits.length > 0) symbolExamples.push(...slashUnits.slice(0, 2));
-  if (pctSymbols.length >= 2) symbolExamples.push(...pctSymbols.slice(0, 2));
+  if (pctSymbols.length >= 1) symbolExamples.push(...pctSymbols.slice(0, 2));
   if (vsAbbr.length > 0) symbolExamples.push(...vsAbbr.slice(0, 2));
 
   const symbolHazardCount =
@@ -520,7 +614,7 @@ export function auditEnglishScriptForHumanAndTts(
     sciNotation.length +
     slashUnits.length +
     vsAbbr.length +
-    (pctSymbols.length >= 2 ? 1 : 0);
+    pctSymbols.length;
 
   if (symbolHazardCount > 0) {
     ttsScore -= Math.min(32, 8 + symbolHazardCount * 7);
@@ -921,20 +1015,44 @@ export function auditEnglishScriptForHumanAndTts(
       : verdict === 'tweak'
         ? 'نزدیک به عالی — با یک بار اصلاح هدفمند به ۱۰۰ می‌رسد'
         : 'بوی AI یا ریسک خوانش غلط TTS بالاست — دستور اصلاح یک‌مرحله‌ای زیر را بزن';
+  const includeCosyVoiceFile = options.includeCosyVoiceFile !== false;
+  const activeCosyCodesLine =
+    includeCosyVoiceFile && options.cosyVoiceCodes && options.cosyVoiceCodes.length > 0
+      ? `Active section codes for this video: ${options.cosyVoiceCodes
+          .map((code) => {
+            const entry = getCosyVoiceInstruction(code);
+            return `[COSYVOICE ${entry.code}] (${entry.useForEn})`;
+          })
+          .join(', ')}.`
+      : 'Keep the exact `[COSYVOICE X]` section codes used earlier in this chat (default baseline codes: [COSYVOICE A] Default narration, [COSYVOICE B] Hook, [COSYVOICE D] Evidence/mechanism, [COSYVOICE P] Conclusion).';
+
   const targetedFixPrompt =
     actionableFindings.length > 0
       ? [
           'Do a SINGLE surgical polish pass on the English script below to hit 100/100 on human voice, rhythm, scientific honesty, and CosyVoice 3 TTS readiness.',
           'CRITICAL LOCK RULE: Edit ONLY the exact flagged lines listed below. Keep ALL unflagged sentences verbatim so you do NOT accidentally create new same-length runs or errors elsewhere.',
-          'Preserve ALL verified facts, numbers, and uncertainty caveats. Do NOT add meta-commentary, explanations, timestamps, [COSYVOICE X] codes, or [PAUSE] tags inside the output block.',
+          'Preserve ALL verified facts, numbers, and uncertainty caveats. Do NOT add meta-commentary, explanations, or [PAUSE] tags inside any output file.',
           '',
           `Fix these specific issues detected (${actionableFindings.length}):`,
           ...actionableFindings.map((f, idx) => `${idx + 1}. ${f.fixInstructionEn}`),
           '',
-          'Strict output rules:',
-          `- Return ONLY the polished pure spoken English script wrapped between:`,
-          `  ${OUTPUT_DELIMITERS.cleanScriptStart}`,
-          `  ${OUTPUT_DELIMITERS.cleanScriptEnd}`,
+          'Strict deliverable rules (FILE-ONLY — DO NOT BLOAT CHAT CONTEXT):',
+          includeCosyVoiceFile
+            ? '- Deliver **EXACTLY TWO downloadable UTF-8 `.txt` files** (and do **NOT** paste, quote, or duplicate the full text of either script inline inside the chat message — keep the chat reply to 1–3 short lines confirming what was fixed so follow-up conversation context stays free!):'
+            : '- Deliver **EXACTLY ONE downloadable UTF-8 `.txt` file** (and do **NOT** paste or duplicate the full script inline inside the chat message — keep the chat reply to 1–3 short lines confirming what was fixed!):',
+          '  1. `clean_tts_script.txt` — 100% pure polished spoken English prose ONLY (zero timestamps, zero `[COSYVOICE X]` codes, zero `[PAUSE]` tags, zero markdown, zero URLs, zero delimiter headers inside the file).',
+          ...(includeCosyVoiceFile
+            ? [
+                '  2. `cosyvoice_production_script.txt` — FULLY SYNCHRONIZED updated CosyVoice 3 WebUI production script from `00:00` to end:',
+                '     - Update timestamps if any edited section changed length.',
+                `     - ${activeCosyCodesLine}`,
+                '     - Format EVERY section as:',
+                '       `[MM:SS–MM:SS] | Section: <name> | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
+                '       `Instruction: <ONE FULL verbatim ready-to-copy Instruction copied from our earlier Voice Synthesis Profile — NEVER write only the code letter or "same as before">`',
+                '       `Text to synthesize: <exact verbatim UPDATED spoken lines matching clean_tts_script.txt line-for-line>`',
+              ]
+            : []),
+          `- ONLY if your environment truly cannot create downloadable \`.txt\` files, output ${includeCosyVoiceFile ? 'each block ONCE' : 'the script ONCE'} wrapped in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\`${includeCosyVoiceFile ? ` and \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` ... \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\`` : ''} (NEVER output both downloadable files AND inline script text!).`,
           `- Target ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} words per sentence (hard max ${rules.maxSpokenSentenceWords}). Mix short 3–6 word beats with 14–18 word explanations (std dev >= ${rules.minBurstinessStdDev}; never ${rules.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${rules.similarLengthToleranceWords} words).`,
           `- Max ${allowedEmDashes} em-dashes (—), zero markdown (**bold**, # headings), zero URLs, zero parentheses, zero [PAUSE] tags, zero unspeakable symbols (~, 10^, km/s, %, vs.).`,
           '',

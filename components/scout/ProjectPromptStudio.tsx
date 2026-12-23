@@ -547,9 +547,19 @@ export function ProjectPromptStudio({
   const scriptAudit = useMemo(
     () =>
       previewTab === 'check' && scriptCheckInput.trim()
-        ? auditEnglishScriptForHumanAndTts(scriptCheckInput, { useRawInput: useRawAuditInput })
+        ? auditEnglishScriptForHumanAndTts(scriptCheckInput, {
+            useRawInput: useRawAuditInput,
+            includeCosyVoiceFile: includeCosyVoicePlan,
+            cosyVoiceCodes: built.embeddedCosyVoiceCodes,
+          })
         : null,
-    [previewTab, scriptCheckInput, useRawAuditInput],
+    [
+      previewTab,
+      scriptCheckInput,
+      useRawAuditInput,
+      includeCosyVoicePlan,
+      built.embeddedCosyVoiceCodes,
+    ],
   );
 
   const cosyTimedExtraction = useMemo(
@@ -936,7 +946,13 @@ export function ProjectPromptStudio({
       if (scriptAudit?.targetedFixPrompt) {
         return (
           <Action
-            title={copiedTarget === 'fix' ? 'دستور اصلاح کپی شد' : 'کپی دستور اصلاح خودکار'}
+            title={
+              copiedTarget === 'fix'
+                ? 'دستور اصلاح کپی شد'
+                : includeCosyVoicePlan
+                  ? 'کپی اصلاح (۲ فایل .txt)'
+                  : 'کپی اصلاح (۱ فایل .txt)'
+            }
             primary={copiedTarget !== 'fix'}
             tone={copiedTarget === 'fix' ? 'live' : 'default'}
             onPress={() => void handleCopyText('fix')}
@@ -2398,8 +2414,12 @@ export function ProjectPromptStudio({
             keyboardShouldPersistTaps="handled"
           >
             <Text style={[styles.toneHint, styles.faRtl]}>
-              کل پاسخ AI (شامل هر دو بلوک خالص و تایم‌استمپ‌شده CosyVoice 3) را اینجا بچسبان؛ هر فایل
-              جداگانه برای کپی و دانلود آماده می‌شود و فقط متن خالص گوینده بررسی خواهد شد:
+              محتوای فایل clean_tts_script.txt یا cosyvoice_production_script.txt (یا کل پاسخ AI) را
+              اینجا بچسبان؛ متن خالص گوینده بررسی می‌شود و پرامپت اصلاح{' '}
+              {includeCosyVoicePlan
+                ? 'دوباره هر دو فایل قابل دانلود (اسکریپت خالص + CosyVoice تایم‌استمپ‌شده) را بدون پرکردن چت می‌خواهد'
+                : 'فایل قابل دانلود اسکریپت خالص را بدون پرکردن چت می‌خواهد'}
+              :
             </Text>
             {scriptCheckInput.trim().length > 0 && (
               <View style={styles.checkerActionsRow}>
@@ -2485,7 +2505,7 @@ export function ProjectPromptStudio({
                 setScriptCheckInput(val);
                 resetFeedback();
               }}
-              placeholder="Paste full AI output (with === CLEAN_TTS_SCRIPT_START === and === COSYVOICE_TIMED_SCRIPT_START ===) here..."
+              placeholder="Paste clean_tts_script.txt, cosyvoice_production_script.txt, or full AI output here..."
               placeholderTextColor={palette.quiet}
               multiline
               textAlignVertical="top"
