@@ -128,36 +128,77 @@ export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
       'Focus on why and how the cosmos breaks everyday intuition: black holes, gravity, time/space, star life & death, cosmic explosions, galaxies, light, matter, and energy.',
     keywords: [
       'black hole',
+      'blackhole',
       'event horizon',
+      'singularity',
+      'schwarzschild',
+      'accretion disk',
+      'hawking radiation',
+      'wormhole',
       'gravity',
+      'gravitational wave',
       'ton 618',
       'phoenix a',
+      'sagittarius a',
+      'm87',
       'time',
+      'time dilation',
       'spacetime',
       'relativity',
+      'einstein',
       'quantum',
       'vacuum',
       'neutron star',
       'magnetar',
       'pulsar',
+      'white dwarf',
+      'red giant',
+      'brown dwarf',
       'supernova',
+      'hypernova',
+      'gamma ray',
       'quasar',
+      'blazar',
       'galaxy',
+      'milky way',
+      'andromeda',
       'dark matter',
       'dark energy',
       'light speed',
+      'speed of light',
       'big bang',
       'cosmic web',
       'void',
+      'sun',
+      'solar flare',
+      'star',
+      'stellar',
+      'antimatter',
       'سیاه‌چاله',
       'سیاه چاله',
+      'سیاهچاله',
+      'افق رویداد',
       'گرانش',
+      'موج گرانشی',
       'زمان',
+      'فضازمان',
       'کهکشان',
+      'راه شیری',
       'ستاره',
+      'ستاره نوترونی',
+      'کوتوله سفید',
       'ابرنواختر',
       'نسبیت',
+      'کوانتوم',
       'ماده تاریک',
+      'انرژی تاریک',
+      'مهبانگ',
+      'بیگ بنگ',
+      'کوازار',
+      'اختروش',
+      'کرم‌چاله',
+      'کرمچاله',
+      'خورشید',
     ],
   },
   {
@@ -170,35 +211,74 @@ export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
       'Focus on worlds outside Earth: exoplanets, Solar System moons, subsurface oceans, extreme atmospheres/weather, habitability conditions, and what it takes for life to persist.',
     keywords: [
       'exoplanet',
+      'solar system',
       'europa',
       'enceladus',
       'titan',
       'ganymede',
       'callisto',
+      'io',
+      'triton',
       'mars',
       'venus',
+      'mercury',
+      'jupiter',
+      'saturn',
+      'uranus',
+      'neptune',
+      'pluto',
+      'ceres',
+      'moon',
+      'luna',
+      'phobos',
+      'deimos',
+      'asteroid',
+      'comet',
+      'kuiper belt',
+      'oort cloud',
       'trappist',
+      'kepler',
+      'proxima',
       'k2-18b',
       'subsurface ocean',
       'ocean world',
       'atmosphere',
       'habitable',
       'habitability',
+      'goldilocks',
       'biosignature',
       'lava planet',
       'rogue planet',
       'glass rain',
+      'diamond rain',
       'gas giant',
+      'ice giant',
+      'super-earth',
+      'hot jupiter',
+      'red spot',
       'سیاره فراخورشیدی',
+      'فراخورشیدی',
+      'منظومه شمسی',
       'اقیانوس زیرسطحی',
       'اروپا',
       'انسلادوس',
       'تیتان',
       'مریخ',
       'زهره',
+      'عطارد',
+      'مشتری',
+      'زحل',
+      'اورانوس',
+      'نپتون',
+      'پلوتو',
+      'سیارک',
+      'دنباله‌دار',
       'زیست‌پذیر',
+      'زیست پذیر',
       'قمر',
+      'ماه',
       'جو',
+      'سیاره',
     ],
   },
   {
@@ -213,11 +293,18 @@ export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
       'mystery',
       'signal',
       'wow!',
+      'wow signal',
       'frb',
       'fast radio burst',
       'anomaly',
       'seti',
       'alien',
+      'extraterrestrial',
+      'fermi paradox',
+      'great filter',
+      'dark forest',
+      'dyson sphere',
+      'kardashev',
       'technosignature',
       'uap',
       'tabby',
@@ -228,17 +315,30 @@ export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
       'unexplained',
       'puzzle',
       'debate',
+      'hubble tension',
       'new evidence',
       'james webb anomaly',
       'jwst',
+      'james webb',
+      'euclid',
+      'roman telescope',
+      'redshift',
+      'early universe',
+      'little red dots',
       'سیگنال',
       'راز',
       'ناشناخته',
       'حیات فرازمینی',
+      'فرازمینی',
+      'بیگانه',
       'کشف جدید',
+      'کشف تازه',
       'شواهد',
       'تعارض',
       'معما',
+      'پارادوکس فرمی',
+      'جیمز وب',
+      'تلسکوپ وب',
     ],
   },
 ];
@@ -300,29 +400,109 @@ export interface PillarDetectionResult {
 const PERSIAN_CHAR_RE = /[\u0600-\u06FF]/;
 const ASCII_TOKEN_RE = /^[a-z0-9\s.'!-]+$/i;
 
+const COMPOUND_SPACE_ALIASES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bblackholes?\b/gi, 'black hole'],
+  [/\bdarkmatter\b/gi, 'dark matter'],
+  [/\bdarkenergy\b/gi, 'dark energy'],
+  [/\bneutronstars?\b/gi, 'neutron star'],
+  [/\bwhitedwarfs?\b/gi, 'white dwarf'],
+  [/\bredgiants?\b/gi, 'red giant'],
+  [/\bbrowndwarfs?\b/gi, 'brown dwarf'],
+  [/\beventhorizons?\b/gi, 'event horizon'],
+  [/\bbigbang\b/gi, 'big bang'],
+  [/\bwormholes?\b/gi, 'wormhole'],
+  [/\bgammarays?\b/gi, 'gamma ray'],
+  [/\blightspeed\b/gi, 'light speed'],
+  [/\blightyears?\b/gi, 'light year'],
+  [/\bcosmicweb\b/gi, 'cosmic web'],
+  [/\bspacetimes?\b/gi, 'spacetime'],
+  [/\bsolarsystem\b/gi, 'solar system'],
+  [/\bmilkyway\b/gi, 'milky way'],
+  [/\boceanworlds?\b/gi, 'ocean world'],
+  [/\bsubsurfaceoceans?\b/gi, 'subsurface ocean'],
+  [/\bradiobursts?\b/gi, 'fast radio burst'],
+  [/\bjameswebb\b/gi, 'james webb jwst'],
+  [/\bsagittariusa\*?\b/gi, 'sagittarius a'],
+  [/\bton618\b/gi, 'ton 618'],
+  [/\bphoenixa\b/gi, 'phoenix a'],
+  [/\bk218b\b/gi, 'k2-18b'],
+  [/سیاه[\s\u200c]*چاله/g, 'سیاه‌چاله'],
+  [/کرم[\s\u200c]*چاله/g, 'کرم‌چاله'],
+  [/ماده[\s\u200c]*تاریک/g, 'ماده تاریک'],
+  [/انرژی[\s\u200c]*تاریک/g, 'انرژی تاریک'],
+  [/فرا[\s\u200c]*خورشیدی/g, 'فراخورشیدی'],
+  [/منظومه[\s\u200c]*شمسی/g, 'منظومه شمسی'],
+  [/راه[\s\u200c]*شیری/g, 'راه شیری'],
+  [/جیمز[\s\u200c]*وب/g, 'جیمز وب'],
+  [/بیگ[\s\u200c]*بنگ/g, 'بیگ بنگ'],
+  [/اقیانوس[\s\u200c]*زیر[\s\u200c]*سطحی/g, 'اقیانوس زیرسطحی'],
+  [/ستاره[\s\u200c]*نوترونی/g, 'ستاره نوترونی'],
+  [/کوتوله[\s\u200c]*سفید/g, 'کوتوله سفید'],
+  [/زیست[\s\u200c]*پذیر/g, 'زیست‌پذیر'],
+];
+
+/**
+ * Normalizes Persian/Arabic characters, hyphens, underscores, ZWNJ, and expands
+ * common concatenated space-science terms (e.g. "Blackhole" -> "black hole")
+ * so offline matching works reliably across both Pillar detection and Intel matching.
+ */
+export function expandCompoundSpaceText(text: string): string {
+  let out = text
+    .replace(/ي/g, 'ی')
+    .replace(/ك/g, 'ک')
+    .replace(/[_/]+/g, ' ')
+    .replace(/-/g, ' ')
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  const additions: string[] = [];
+  for (const [re, replacement] of COMPOUND_SPACE_ALIASES) {
+    if (re.test(out)) {
+      additions.push(replacement);
+    }
+    re.lastIndex = 0;
+  }
+  if (additions.length > 0) {
+    out = `${out} ${additions.join(' ')}`;
+  }
+  return out;
+}
+
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-function keywordMatchesText(lowerText: string, kw: string): boolean {
-  const clean = kw.trim().toLowerCase();
+function keywordMatchesText(normalizedText: string, kw: string): boolean {
+  const clean = kw.trim().toLowerCase().replace(/-/g, ' ');
   if (!clean) return false;
   if (ASCII_TOKEN_RE.test(clean)) {
-    const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(clean)}(?:$|[^a-z0-9])`, 'i');
-    return pattern.test(lowerText);
+    const escaped = escapeRegExp(clean);
+    const pluralSuffix =
+      clean.length >= 4 && /[a-z]$/.test(clean) && !clean.endsWith('s')
+        ? '(?:s|es)?'
+        : clean.length >= 4 && clean.endsWith('y')
+          ? ''
+          : '';
+    if (clean.length >= 4 && clean.endsWith('y')) {
+      const stem = escapeRegExp(clean.slice(0, -1));
+      const pattern = new RegExp(`(?:^|[^a-z0-9])(?:${escaped}|${stem}ies)(?:$|[^a-z0-9])`, 'i');
+      return pattern.test(normalizedText);
+    }
+    const pattern = new RegExp(`(?:^|[^a-z0-9])${escaped}${pluralSuffix}(?:$|[^a-z0-9])`, 'i');
+    return pattern.test(normalizedText);
   }
   if (PERSIAN_CHAR_RE.test(clean)) {
+    const escaped = escapeRegExp(clean.replace(/ي/g, 'ی').replace(/ك/g, 'ک'));
     // Prevent short Persian words like "جو" (atmosphere) from matching inside "نجوم", "وجود", "جستجو".
     const pattern = new RegExp(
-      `(?:^|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c])${escapeRegExp(clean)}(?:$|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c]|ها|های|هایی|ی|ای|ان|ات)`,
+      `(?:^|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c])${escaped}(?:$|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c]|ها|های|هایی|ی|ای|ان|ات)`,
     );
-    return pattern.test(lowerText);
+    return pattern.test(normalizedText);
   }
-  return lowerText.includes(clean);
+  return normalizedText.includes(clean);
 }
 
 export function detectChannelPillarDetailed(text: string): PillarDetectionResult {
-  const lower = text.toLowerCase();
+  const normalized = expandCompoundSpaceText(text);
   const scores: Record<ResolvedChannelPillarId, number> = {
     defies_expectations: 0,
     worlds_beyond_earth: 0,
@@ -334,10 +514,16 @@ export function detectChannelPillarDetailed(text: string): PillarDetectionResult
     cosmic_mysteries: [],
   };
   for (const pillar of CHANNEL_PILLARS) {
+    const seenDisplay = new Set<string>();
     for (const kw of pillar.keywords) {
-      if (keywordMatchesText(lower, kw)) {
-        scores[pillar.id] += kw.includes(' ') ? 3 : 1.5;
-        if (matches[pillar.id].length < 4) matches[pillar.id].push(kw);
+      if (keywordMatchesText(normalized, kw)) {
+        // Avoid double-counting the concatenated alias right alongside its spaced form.
+        if (kw === 'blackhole' && seenDisplay.has('black hole')) continue;
+        const canonical = kw === 'blackhole' ? 'black hole' : kw;
+        if (seenDisplay.has(canonical)) continue;
+        seenDisplay.add(canonical);
+        scores[pillar.id] += canonical.includes(' ') ? 3 : 2;
+        if (matches[pillar.id].length < 4) matches[pillar.id].push(canonical);
       }
     }
   }
@@ -351,7 +537,7 @@ export function detectChannelPillarDetailed(text: string): PillarDetectionResult
   const second = ranked[1];
   const tied = top.score > 0 && second !== undefined && Math.abs(second.score - top.score) <= 0.01;
   const confidence: PillarDetectionResult['confidence'] =
-    top.score >= 4.5 && !tied ? 'high' : top.score >= 1.5 && !tied ? 'medium' : 'low';
+    top.score >= 4 && !tied ? 'high' : top.score >= 2 && !tied ? 'medium' : 'low';
 
   return {
     id: top.score > 0 ? top.id : 'defies_expectations',
@@ -370,12 +556,13 @@ export function detectNarrativeMode(
   text: string,
   pillar: ResolvedChannelPillarId,
 ): ResolvedNarrativeModeId {
-  const lower = text.toLowerCase();
+  const normalized = expandCompoundSpaceText(text);
   const investigationTriggers = [
     'mystery',
     'anomaly',
     'signal',
     'alien',
+    'extraterrestrial',
     'biosignature',
     'technosignature',
     'uap',
@@ -390,34 +577,41 @@ export function detectNarrativeMode(
     'frb',
     'oumuamua',
     'k2-18b',
+    'hubble tension',
+    'fermi paradox',
     'راز',
     'سیگنال',
-    'حیات',
+    'حیات فرازمینی',
     'ناشناخته',
     'تعارض',
     'معما',
     'شواهد',
   ];
   const mechanismTriggers = [
-    'how ',
+    'how',
     'mechanism',
     'scale',
     'size comparison',
     'what happens',
     'black hole',
     'neutron star',
+    'white dwarf',
     'supernova',
     'gravity',
     'time dilation',
-    'inside ',
+    'wormhole',
+    'event horizon',
+    'inside',
+    'why',
     'چگونه',
     'مکانیزم',
     'مقیاس',
     'مقایسه',
     'ساختار',
+    'سیاه‌چاله',
   ];
-  const invScore = investigationTriggers.filter((kw) => lower.includes(kw)).length;
-  const mechScore = mechanismTriggers.filter((kw) => lower.includes(kw)).length;
+  const invScore = investigationTriggers.filter((kw) => keywordMatchesText(normalized, kw)).length;
+  const mechScore = mechanismTriggers.filter((kw) => keywordMatchesText(normalized, kw)).length;
   if (invScore > mechScore) return 'investigation';
   if (pillar === 'cosmic_mysteries' && mechScore <= invScore) return 'investigation';
   return 'mechanism_scale';

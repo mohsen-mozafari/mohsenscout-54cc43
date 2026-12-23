@@ -1,6 +1,12 @@
 import { Platform } from 'react-native';
 import { fetchFullArticle } from './article-reader';
-import { createChannelFetchJson, loadChannelAnalysis } from './channel-analysis';
+import {
+  createChannelFetchJson,
+  extractChannelHandle,
+  extractChannelId,
+  extractChannelUsername,
+  loadChannelAnalysis,
+} from './channel-analysis';
 import { getKey, useConnection } from './connection';
 import { canonicalStoryUrl, isPublicHttpUrl, parseFeedAsync, type Story } from './feed';
 import { feedText } from './network';
@@ -254,6 +260,14 @@ async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): 
     }
   }
   return [...directStories, ...wrapperStories].slice(0, 14);
+}
+
+function isResolvableChannelInput(raw: string): boolean {
+  const clean = raw.trim();
+  if (!clean) return false;
+  return Boolean(
+    extractChannelId(clean) || extractChannelHandle(clean) || extractChannelUsername(clean),
+  );
 }
 
 /**
@@ -699,77 +713,128 @@ export async function runAutonomousProjectResearch(
   emit('channel', 'تحلیل الگوی تایتل و ویدئوهای وایرال برترین کانال هم‌موضوع…', 92);
   let channelAnalyzedTitle = '';
   const latestResearch = useResearch.getState();
-  const bestChannelCandidate =
-    onTopicBreakouts.find((v) => v.channelId) ?? videos.find((v) => v.channelId);
+
+  const channelCandidates: Array<{ input: string; label: string }> = [];
+  const seenChKeys = new Set<string>();
+  const pushChannelCandidate = (rawInput: string | undefined, label: string | undefined) => {
+    const clean = rawInput?.trim() ?? '';
+    if (!clean || !isResolvableChannelInput(clean)) return;
+    const key = clean.toLowerCase();
+    if (seenChKeys.has(key)) return;
+    seenChKeys.add(key);
+    channelCandidates.push({ input: clean, label: label?.trim() || clean });
+  };
+
+  for (const v of onTopicBreakouts) {
+    pushChannelCandidate(v.channelId, v.channel);
+  }
+  for (const v of videos) {
+    pushChannelCandidate(v.channelId, v.channel);
+  }
   const pySessionFreshMatchesTopic =
     latestResearch.lastPythonScout?.response.ok &&
     sameTopicRecent(latestResearch.lastPythonScout.topic, topicQuery);
-  const pyMatchingRow = pySessionFreshMatchesTopic
-    ? latestResearch.lastPythonScout?.response.rows.find((r) => {
-        const title = typeof r['Title'] === 'string' ? r['Title'] : '';
-        if (queryTokens.size === 0) return true;
+  if (pySessionFreshMatchesTopic) {
+    for (const r of latestResearch.lastPythonScout?.response.rows ?? []) {
+      const title = typeof r['Title'] === 'string' ? r['Title'] : '';
+      const creator = typeof r['Creator'] === 'string' ? r['Creator'] : '';
+      let matches = queryTokens.size === 0;
+      if (!matches) {
         const hay = new Set(tokenizeTitle(title));
         for (const tok of queryTokens) {
-          if (hay.has(tok)) return true;
+          if (hay.has(tok)) {
+            matches = true;
+            break;
+          }
         }
-        return false;
-      })
-    : undefined;
-  const pyChannelUrl =
-    pyMatchingRow && typeof pyMatchingRow['Channel URL'] === 'string'
-      ? pyMatchingRow['Channel URL'].trim()
-      : '';
-  const pyHandle =
-    pyMatchingRow && typeof pyMatchingRow['Handle'] === 'string'
-      ? pyMatchingRow['Handle'].trim()
-      : '';
-  const targetChannelInput =
-    bestChannelCandidate?.channelId?.trim() ||
-    pyChannelUrl ||
-    (pyHandle ? (pyHandle.startsWith('@') ? pyHandle : `@${pyHandle}`) : '');
+      }
+      if (!matches) continue;
+      const pyUrl = typeof r['Channel URL'] === 'string' ? r['Channel URL'].trim() : '';
+      const pyHandle = typeof r['Handle'] === 'string' ? r['Handle'].trim() : '';
+      pushChannelCandidate(pyUrl, creator);
+      if (pyHandle) {
+        pushChannelCandidate(pyHandle.startsWith('@') ? pyHandle : `@${pyHandle}`, creator);
+      }
+    }
+  }
+
+  const primaryCandidate = channelCandidates[0];
   const quotaToday = quotaUsageToday(latestResearch.quota);
   const generalRemaining = DAILY_YOUTUBE_QUOTA_LIMIT - quotaToday.generalUnits;
   const alreadyAnalyzedSame =
-    Boolean(targetChannelInput) &&
-    (latestResearch.lastChannelAnalysis?.channelId === targetChannelInput ||
-      latestResearch.lastChannelAnalysis?.input.toLowerCase() === targetChannelInput.toLowerCase());
+    Boolean(primaryCandidate) &&
+    (latestResearch.lastChannelAnalysis?.channelId === primaryCandidate?.input ||
+      latestResearch.lastChannelAnalysis?.input.toLowerCase() ===
+        primaryCandidate?.input.toLowerCase());
 
-  if (cleanKey && targetChannelInput && generalRemaining >= 15 && !alreadyAnalyzedSame) {
-    try {
-      const chDay = currentQuotaDay();
-      const chFetchJson = createChannelFetchJson<boolean>(
-        (units, buckets) => {
-          generalUnitsSpent += units;
-          useResearch.getState().recordQuotaUsage(units, buckets);
-        },
-        12_000,
-        () => tryReserveQuota('details', 1),
-        (reserved) => {
-          if (reserved) releaseQuotaReservation('details', 1, chDay);
-        },
-      );
-      const analysis = await loadChannelAnalysis(
-        targetChannelInput,
-        cleanKey,
-        chFetchJson,
-        undefined,
-        signal,
-      );
-      useResearch.getState().setLastChannelAnalysis({
-        input: bestChannelCandidate?.channel || targetChannelInput,
-        channelId: analysis.channelId,
-        dataset: analysis.dataset,
-        savedAt: Date.now(),
-      });
-      channelAnalyzedTitle = analysis.dataset.channel.title;
-    } catch (err) {
-      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
-        throw makeAbortError();
+  if (cleanKey && channelCandidates.length > 0 && generalRemaining >= 15 && !alreadyAnalyzedSame) {
+    let lastChannelErrMsg = '';
+    let attempted = 0;
+    for (const candidate of channelCandidates.slice(0, 3)) {
+      if (signal?.aborted) throw makeAbortError();
+      const currentQuota = quotaUsageToday(useResearch.getState().quota);
+      if (DAILY_YOUTUBE_QUOTA_LIMIT - currentQuota.generalUnits < 10) break;
+      attempted += 1;
+      try {
+        const chDay = currentQuotaDay();
+        const chFetchJson = createChannelFetchJson<boolean>(
+          (units, buckets) => {
+            generalUnitsSpent += units;
+            useResearch.getState().recordQuotaUsage(units, buckets);
+          },
+          12_000,
+          () => tryReserveQuota('details', 1),
+          (reserved) => {
+            if (reserved) releaseQuotaReservation('details', 1, chDay);
+          },
+        );
+        const analysis = await loadChannelAnalysis(
+          candidate.input,
+          cleanKey,
+          chFetchJson,
+          undefined,
+          signal,
+        );
+        useResearch.getState().setLastChannelAnalysis({
+          input: candidate.label || candidate.input,
+          channelId: analysis.channelId,
+          dataset: analysis.dataset,
+          savedAt: Date.now(),
+        });
+        channelAnalyzedTitle = analysis.dataset.channel.title;
+        lastChannelErrMsg = '';
+        break;
+      } catch (err) {
+        if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+          throw makeAbortError();
+        }
+        const status =
+          err && typeof err === 'object' && 'status' in err
+            ? Number((err as { status?: unknown }).status)
+            : NaN;
+        const msg = err instanceof Error ? err.message : '';
+        lastChannelErrMsg =
+          status === 404 || /playlist|not found|resolve this channel|no public uploads/i.test(msg)
+            ? 'کانال رقیب انتخاب‌شده لیست ویدئوی عمومی قابل‌خواندن نداشت؛ از بنچمارک ویدئوهای رادار استفاده شد.'
+            : `تحلیل کانال: ${apiProblem(err)}`;
+        // Retry with the next valid candidate on 404 / unresolvable / empty uploads playlist.
+        if (
+          status === 404 ||
+          /playlist|not found|resolve this channel|no public uploads/i.test(msg)
+        ) {
+          continue;
+        }
+        break;
       }
-      warnings.push(`تحلیل کانال: ${apiProblem(err)}`);
+    }
+    if (!channelAnalyzedTitle && attempted > 0 && lastChannelErrMsg) {
+      // Keep any previous valid channel analysis silently without scaring the user with raw HTTP 404.
+      if (!latestResearch.lastChannelAnalysis?.dataset.channel.title) {
+        warnings.push(lastChannelErrMsg);
+      }
     }
   } else {
-    if (cleanKey && targetChannelInput && !alreadyAnalyzedSame && generalRemaining < 15) {
+    if (cleanKey && channelCandidates.length > 0 && !alreadyAnalyzedSame && generalRemaining < 15) {
       warnings.push('سهمیه عمومی یوتیوب برای اجرای تحلیل کانال کافی نبود (نیاز به حداقل ۱۵ واحد).');
     }
     if (alreadyAnalyzedSame && latestResearch.lastChannelAnalysis?.dataset.channel.title) {

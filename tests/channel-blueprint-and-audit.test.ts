@@ -8,6 +8,7 @@ import {
   detectChannelPillar,
   detectChannelPillarDetailed,
   detectNarrativeMode,
+  expandCompoundSpaceText,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
 } from '../lib/scout/channel-blueprint';
@@ -557,4 +558,260 @@ void test('Pinpoint First-Pass Fix Prompt & Two-File CosyVoice Workflow', () => 
   assert.ok(recoilBuilt.persianAuditPrompt.includes('cosyvoice_production_script.txt'));
   assert.ok(recoilBuilt.persianAuditPrompt.includes('چک ۲ فایل خروجی'));
   assert.equal(AUDIENCE_DEPTH_OPTIONS.find((o) => o.id === 'broad')?.label, 'عمومی با عمق علمی');
+});
+
+void test('Compound/plural/Persian pillar detection, manual topic-only mode, and readiness score calibration', () => {
+  // 1) Compound normalization catches concatenated space terms & Persian ZWNJ
+  assert.ok(expandCompoundSpaceText('Blackhole').includes('black hole'));
+  assert.ok(expandCompoundSpaceText('darkmatter').includes('dark matter'));
+  assert.ok(expandCompoundSpaceText('exoplanets').includes('exoplanet'));
+  assert.ok(expandCompoundSpaceText('سیاهچاله').includes('سیاه‌چاله'));
+
+  // "Blackhole" detects Pillar 1 with non-low confidence (no fallback warning)
+  const bhDetection = detectChannelPillarDetailed('Blackhole');
+  assert.equal(bhDetection.id, 'defies_expectations');
+  assert.notEqual(bhDetection.confidence, 'low');
+  assert.ok(bhDetection.matchedTerms.some((t) => t.toLowerCase() === 'black hole'));
+  assert.equal(detectNarrativeMode('Blackhole', 'defies_expectations'), 'mechanism_scale');
+
+  // Additional compound, plural, and Persian terms across all 3 pillars
+  assert.equal(detectChannelPillarDetailed('darkmatter').id, 'defies_expectations');
+  assert.equal(detectChannelPillarDetailed('neutronstar').id, 'defies_expectations');
+  assert.equal(detectChannelPillarDetailed('exoplanets').id, 'worlds_beyond_earth');
+  assert.equal(detectChannelPillarDetailed('solarsystem').id, 'worlds_beyond_earth');
+  assert.equal(detectChannelPillarDetailed('milkyway').id, 'defies_expectations');
+  assert.equal(detectChannelPillarDetailed('jameswebb').id, 'cosmic_mysteries');
+  assert.equal(detectChannelPillarDetailed('سیاهچاله').id, 'defies_expectations');
+  assert.equal(detectChannelPillarDetailed('اقیانوس زیرسطحی').id, 'worlds_beyond_earth');
+  assert.equal(detectChannelPillarDetailed('فرازمینی').id, 'cosmic_mysteries');
+
+  // 2) Manual Topic-Only mode isolates all internal research engines while keeping V2.1 + CosyVoice
+  const fakeStory = {
+    id: 's1',
+    title: 'Internal Space News Story',
+    source: 'NASA',
+    publisher: 'NASA',
+    url: 'https://www.nasa.gov/example-internal',
+    summary: 'Internal story summary.',
+    body: '',
+    date: Date.parse('2026-12-20T00:00:00Z'),
+    official: true,
+  };
+  const fakeVideo = {
+    id: 'vid12345678',
+    title: 'Internal Benchmark Video',
+    description: 'Internal video description.',
+    channel: 'Space Benchmark',
+    duration: '12:00',
+    stats: [{ label: 'views', count: '500000' }],
+  };
+  const liveResearchSummary = {
+    topicQuery: 'Blackhole',
+    liveNewsCount: 14,
+    fullArticlesCount: 6,
+    radarVideoCount: 50,
+    pythonRowCount: 25,
+    transcriptCount: 0,
+    chapterVideoCount: 0,
+    commentVideoCount: 1,
+    channelAnalyzedTitle: '',
+    searchCallsSpent: 0,
+    generalUnitsSpent: 0,
+    completedAt: NOW,
+    warnings: [],
+  };
+  const fakeIntel = collectOfflineProjectIntel({
+    project: {
+      id: 'p-bh',
+      name: 'Blackhole',
+      description: 'Compare TON 618 and Phoenix A.',
+      storyIds: [],
+      videoIds: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    projectStories: [],
+    projectVideos: [],
+    spaceDeskStories: Array.from({ length: 5 }, (_, idx) => ({
+      ...fakeStory,
+      id: `match-${idx}`,
+      title: `Black hole study ${idx + 1}`,
+      url: `https://www.nasa.gov/black-hole-${idx + 1}`,
+      source: idx < 2 ? 'NASA' : `Space Outlet ${idx}`,
+      publisher: idx < 2 ? 'NASA' : `Space Outlet ${idx}`,
+      official: idx < 2,
+      summary: 'Observational constraints on supermassive black hole mass and spin.',
+    })),
+    liveStories: Array.from({ length: 5 }, (_, idx) => ({
+      ...fakeStory,
+      id: `match-${idx + 5}`,
+      title: `Black hole live study ${idx + 6}`,
+      url: `https://www.nasa.gov/black-hole-${idx + 6}`,
+      source: idx === 0 ? 'ESA' : `Live Outlet ${idx + 6}`,
+      publisher: idx === 0 ? 'ESA' : `Live Outlet ${idx + 6}`,
+      official: idx === 0,
+      summary: 'Fresh black hole observation from telescope release.',
+    })),
+    youtubeDeskStories: [],
+    lastRadarSearch: {
+      query: 'Blackhole',
+      days: 30,
+      items: Array.from({ length: 50 }, (_, idx) => ({
+        ...fakeVideo,
+        id: `radar${idx}`,
+        title: `Black hole explained ${idx}`,
+      })),
+      savedAt: NOW,
+    },
+    lastPythonScout: {
+      topic: 'Blackhole',
+      since: 'month',
+      length: 'any',
+      sort: 'breakout',
+      maxResults: 25,
+      savedAt: NOW,
+      response: {
+        ok: true,
+        topic: 'Blackhole',
+        workbookFileName: null,
+        quota: { searchCalls: 1, generalUnits: 2 },
+        warnings: [],
+        error: null,
+        rows: Array.from({ length: 25 }, (_, idx) => ({
+          title: `Black hole deep dive ${idx}`,
+          channel: 'Scout Ch',
+          views: 120_000,
+          likes: 6_000,
+          comments: 400,
+          published: '2026-12-19',
+          url: `https://www.youtube.com/watch?v=py${idx}`,
+        })),
+      },
+    },
+  });
+
+  const cachedArticles = Object.fromEntries(
+    Array.from({ length: 5 }, (_, idx) => [
+      `match-${idx + 5}`,
+      {
+        title: `Black hole live study ${idx + 6}`,
+        paragraphs: [
+          'Detailed full article body covering Event Horizon Telescope observations and relativistic jet physics.',
+        ],
+        fetchedAt: NOW,
+      },
+    ]),
+  );
+
+  // Research mode: readiness score calibrated to strong & counts cached articles from matched stories
+  const researchBuilt = buildProjectPrompt({
+    project: {
+      id: 'p-bh',
+      name: 'Blackhole',
+      description: 'Compare TON 618 and Phoenix A.',
+      storyIds: [],
+      videoIds: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'scientific',
+    audienceDepth: 'broad',
+    offlineIntel: fakeIntel,
+    cachedArticles,
+    liveResearchSummary,
+    capturedAt: NOW,
+  });
+  assert.equal(researchBuilt.sourceMode, 'research');
+  assert.equal(researchBuilt.cachedArticleCount, 5);
+  assert.equal(researchBuilt.audit.readinessLevel, 'strong');
+  assert.ok(
+    researchBuilt.audit.readinessScore >= 75,
+    `Expected strong readiness >= 75, got ${researchBuilt.audit.readinessScore}`,
+  );
+  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(researchBuilt.prompt), false);
+
+  // Manual mode: excludes all internal engines, keeps pure English & V2.1/CosyVoice contract
+  const manualBuilt = buildProjectPrompt({
+    project: {
+      id: 'p-bh',
+      name: 'Blackhole',
+      description: 'Ignored project description',
+      storyIds: ['s1'],
+      videoIds: ['vid12345678'],
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    stories: [fakeStory],
+    videos: [fakeVideo],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'scientific',
+    audienceDepth: 'broad',
+    offlineIntel: fakeIntel,
+    cachedArticles,
+    liveResearchSummary,
+    promptSourceMode: 'manual',
+    manualTopic: 'Rogue Black Holes Drifting Through Intergalactic Space',
+    manualBrief: 'Focus on gravitational-wave recoil velocity limits and observational hints.',
+    includeProjectLinksInManual: false,
+    capturedAt: NOW,
+  });
+  assert.equal(manualBuilt.sourceMode, 'manual');
+  assert.equal(manualBuilt.audit.isManualMode, true);
+  assert.equal(manualBuilt.audit.readinessScore, 100);
+  assert.equal(manualBuilt.audit.readinessLevel, 'strong');
+  assert.equal(manualBuilt.isLarge, false);
+  assert.ok(manualBuilt.charCount < 24_000);
+  assert.ok(manualBuilt.prompt.includes('Manual Topic-Only'));
+  assert.ok(manualBuilt.prompt.includes('Rogue Black Holes Drifting Through Intergalactic Space'));
+  assert.ok(manualBuilt.prompt.includes('Deep Primary-Source Research From Scratch'));
+  assert.equal(manualBuilt.prompt.includes('https://www.nasa.gov/example-internal'), false);
+  assert.equal(manualBuilt.prompt.includes('https://www.youtube.com/watch?v=vid12345678'), false);
+  assert.equal(manualBuilt.prompt.includes('https://www.nasa.gov/black-hole-1'), false);
+  assert.equal(manualBuilt.prompt.includes('App Brain Synthesis'), false);
+  assert.equal(manualBuilt.prompt.includes('Python Scout'), false);
+  assert.equal(manualBuilt.prompt.includes('Radar benchmark'), false);
+  assert.equal(manualBuilt.prompt.includes('Channel Analyzer'), false);
+  assert.equal(manualBuilt.prompt.includes('clean_tts_script.txt'), true);
+  assert.equal(manualBuilt.prompt.includes('cosyvoice_production_script.txt'), true);
+  assert.equal(
+    (manualBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
+    manualBuilt.embeddedCosyVoiceCodes.length,
+  );
+  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(manualBuilt.prompt), false);
+  assert.ok(manualBuilt.persianAuditPrompt.includes('موضوع دستی'));
+
+  // Empty research-mode project must NOT falsely print Manual Topic-Only header
+  const emptyResearchBuilt = buildProjectPrompt({
+    project: {
+      id: 'p-empty',
+      name: 'Empty Research Project',
+      description: '',
+      storyIds: [],
+      videoIds: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'scientific',
+    audienceDepth: 'broad',
+    promptSourceMode: 'research',
+    capturedAt: NOW,
+  });
+  assert.equal(emptyResearchBuilt.sourceMode, 'research');
+  assert.equal(emptyResearchBuilt.audit.isManualMode, undefined);
+  assert.equal(emptyResearchBuilt.prompt.includes('Manual Topic-Only'), false);
+  assert.ok(
+    emptyResearchBuilt.prompt.includes('NO articles or reference videos are currently linked'),
+  );
 });

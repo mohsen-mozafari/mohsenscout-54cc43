@@ -16,7 +16,12 @@ import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/u
 
 export default function ProjectPromptScreen() {
   const router = useRouter();
-  const { projectId } = useLocalSearchParams<{ projectId?: string | string[] }>();
+  const { projectId, sourceMode } = useLocalSearchParams<{
+    projectId?: string | string[];
+    sourceMode?: string | string[];
+  }>();
+  const initialSourceMode =
+    (Array.isArray(sourceMode) ? sourceMode[0] : sourceMode) === 'manual' ? 'manual' : 'research';
   const palette = useScoutPalette();
   const styles = getStyles(useThemeMode());
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
@@ -90,6 +95,7 @@ export default function ProjectPromptScreen() {
               annotations={annotations}
               timestampNotes={timestampNotes}
               glossary={glossary}
+              initialSourceMode={initialSourceMode}
               onBack={handleBack}
               onSelectProject={handleSelectProject}
             />

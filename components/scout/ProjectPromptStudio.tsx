@@ -19,6 +19,7 @@ import {
   Languages,
   Mic,
   Newspaper,
+  PenLine,
   Radar,
   RefreshCw,
   Share2,
@@ -75,6 +76,7 @@ import {
 } from '@/lib/scout/live-project-research';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { collectOfflineProjectIntel } from '@/lib/scout/offline-prompt-intel';
+import { translateToEnglishOnline } from '@/lib/scout/online-translate';
 import {
   AUDIENCE_DEPTH_OPTIONS,
   buildProjectPrompt,
@@ -88,6 +90,7 @@ import {
   type ProjectPromptMode,
   type ProjectPromptTone,
   type PromptAudienceDepth,
+  type PromptSourceMode,
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
@@ -127,6 +130,7 @@ export interface ProjectPromptStudioProps {
   annotations: Record<string, ItemAnnotation>;
   timestampNotes: Record<string, TimestampNote[]>;
   glossary: GlossaryEntry[];
+  initialSourceMode?: PromptSourceMode;
   onBack: () => void;
   onSelectProject: (projectId: string) => void;
 }
@@ -139,6 +143,7 @@ export function ProjectPromptStudio({
   annotations,
   timestampNotes,
   glossary,
+  initialSourceMode = 'research',
   onBack,
   onSelectProject,
 }: ProjectPromptStudioProps) {
@@ -150,6 +155,12 @@ export function ProjectPromptStudio({
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
 
   const [mobileTab, setMobileTab] = useState<MobileSectionTab>('config');
+  const [promptSourceMode, setPromptSourceMode] = useState<PromptSourceMode>(initialSourceMode);
+  const [manualTopicByProject, setManualTopicByProject] = useState<Record<string, string>>({});
+  const [manualBriefByProject, setManualBriefByProject] = useState<Record<string, string>>({});
+  const [includeProjectLinksInManual, setIncludeProjectLinksInManual] = useState(false);
+  const [translatingManual, setTranslatingManual] = useState(false);
+  const [manualTranslateNote, setManualTranslateNote] = useState('');
   const [mode, setMode] = useState<ProjectPromptMode>('long');
   const [tone, setTone] = useState<ProjectPromptTone>('scientific');
   const [audienceDepth, setAudienceDepth] = useState<PromptAudienceDepth>('broad');
@@ -207,6 +218,15 @@ export function ProjectPromptStudio({
     setCopiedState(target ? { projectId: targetProjectId, target } : null);
   const setCopyError = (message: string, targetProjectId = project.id) =>
     setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
+
+  const isManualMode = promptSourceMode === 'manual';
+  const manualTopic = manualTopicByProject[project.id] ?? project.name;
+  const manualBrief = manualBriefByProject[project.id] ?? project.description ?? '';
+  const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
+  const setManualTopic = (value: string) =>
+    setManualTopicByProject((prev) => ({ ...prev, [project.id]: value }));
+  const setManualBrief = (value: string) =>
+    setManualBriefByProject((prev) => ({ ...prev, [project.id]: value }));
 
   const customFocus = customFocusByProject[project.id] ?? '';
   const selectedAngle = selectedAngleByProject[project.id] ?? '';
@@ -475,6 +495,10 @@ export function ProjectPromptStudio({
         selectedAngle,
         voiceCard,
         persianStyle,
+        promptSourceMode,
+        manualTopic,
+        manualBrief,
+        includeProjectLinksInManual,
       }),
     [
       activeCachedArticles,
@@ -487,8 +511,11 @@ export function ProjectPromptStudio({
       includeChannelIntel,
       includeCosyVoicePlan,
       includeOfflineNewsIntel,
+      includeProjectLinksInManual,
       includeRadarIntel,
       liveSummary,
+      manualBrief,
+      manualTopic,
       mode,
       narrativeMode,
       offlineIntel,
@@ -496,6 +523,7 @@ export function ProjectPromptStudio({
       pillar,
       productionLevel,
       project,
+      promptSourceMode,
       requireWebVerification,
       selectedAngle,
       stories,
@@ -773,6 +801,35 @@ export function ProjectPromptStudio({
     }
   };
 
+  const handleTranslateManualToEnglish = async () => {
+    if (translatingManual) return;
+    setManualTranslateNote('');
+    setCopyError('');
+    setTranslatingManual(true);
+    try {
+      if (hasPersianScript(manualTopic)) {
+        const enTopic = await translateToEnglishOnline(manualTopic);
+        if (mountedRef.current && enTopic.trim()) setManualTopic(enTopic.trim());
+      }
+      if (hasPersianScript(manualBrief)) {
+        const enBrief = await translateToEnglishOnline(manualBrief);
+        if (mountedRef.current && enBrief.trim()) setManualBrief(enBrief.trim());
+      }
+      if (mountedRef.current) {
+        setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
+        resetFeedback();
+      }
+    } catch {
+      if (mountedRef.current) {
+        setManualTranslateNote(
+          'ترجمه آنلاین در دسترس نبود؛ می‌توانید موضوع را مستقیم انگلیسی بنویسید.',
+        );
+      }
+    } finally {
+      if (mountedRef.current) setTranslatingManual(false);
+    }
+  };
+
   const handleCancelLiveResearch = () => {
     liveAbortRef.current?.abort();
     liveAbortRef.current = null;
@@ -789,24 +846,35 @@ export function ProjectPromptStudio({
     onBack();
   };
 
-  const summaryBits = buildStudioMetaParts({
-    storyCount: built.storyCount,
-    videoCount: built.videoCount,
-    cachedArticleCount: built.cachedArticleCount,
-    transcriptVideoCount: built.transcriptVideoCount,
-    liveMatchCount: built.offlineIntelSummary.liveMatchCount,
-    matchedSpaceCount: built.offlineIntelSummary.matchedSpaceCount,
-    gapCount: built.offlineIntelSummary.gapCount,
-    radarVideoCount: built.offlineIntelSummary.radarVideoCount,
-    pythonRowCount: built.offlineIntelSummary.pythonRowCount,
-    channelVideoCount: built.offlineIntelSummary.channelVideoCount,
-    searchVideoCount: built.offlineIntelSummary.searchVideoCount,
-    noteCount: built.noteCount,
-    quoteCount: built.quoteCount,
-    timestampCount: built.timestampCount,
-    glossaryCount: built.glossaryCount,
-    verifiedUrlCount: built.audit.verifiedUrlCount,
-  });
+  const summaryBits = isManualMode
+    ? [
+        'حالت موضوع دستی (بدون رادار، اخبار، پایتون و API یوتیوب)',
+        includeChannelIdentity ? 'هویت کانال V2.1' : 'بدون تزریق هویت',
+        includeCosyVoicePlan
+          ? `CosyVoice (${built.embeddedCosyVoiceCodes.join('·')})`
+          : 'بدون کد صدا',
+        ...(includeProjectLinksInManual && (built.storyCount > 0 || built.videoCount > 0)
+          ? [`${built.storyCount} خبر · ${built.videoCount} ویدئو پروژه`]
+          : []),
+      ]
+    : buildStudioMetaParts({
+        storyCount: built.storyCount,
+        videoCount: built.videoCount,
+        cachedArticleCount: built.cachedArticleCount,
+        transcriptVideoCount: built.transcriptVideoCount,
+        liveMatchCount: built.offlineIntelSummary.liveMatchCount,
+        matchedSpaceCount: built.offlineIntelSummary.matchedSpaceCount,
+        gapCount: built.offlineIntelSummary.gapCount,
+        radarVideoCount: built.offlineIntelSummary.radarVideoCount,
+        pythonRowCount: built.offlineIntelSummary.pythonRowCount,
+        channelVideoCount: built.offlineIntelSummary.channelVideoCount,
+        searchVideoCount: built.offlineIntelSummary.searchVideoCount,
+        noteCount: built.noteCount,
+        quoteCount: built.quoteCount,
+        timestampCount: built.timestampCount,
+        glossaryCount: built.glossaryCount,
+        verifiedUrlCount: built.audit.verifiedUrlCount,
+      });
 
   const newsIntelCount =
     offlineIntel.counts.matchedSpaceCount +
@@ -910,127 +978,294 @@ export function ProjectPromptStudio({
 
   const renderControlsSections = () => (
     <View style={styles.controlsStack}>
-      {/* Live Autonomous Research + Engine Status Strip */}
+      {/* Source Mode Switcher: Full App Research vs Manual Topic-Only (Zero Research Engines) */}
       <View style={styles.glassCard}>
-        <View style={styles.cardHeaderRow}>
-          <View style={styles.cardTitleGroup}>
-            <Radar size={16} color={palette.nebula} strokeWidth={2} />
-            <Text style={[styles.cardTitle, styles.faRtl]}>تحقیق زنده و تکمیل خودکار</Text>
+        <View style={styles.group}>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>حالت ساخت پرامپت</Text>
+            <Text style={[styles.groupHint, styles.faRtl]}>
+              {isManualMode ? 'بدون دخالت موتورهای تحقیق' : 'با داده‌های تحقیق برنامه'}
+            </Text>
           </View>
-          {liveRunning ? (
+          <View style={styles.segmentTrack}>
             <PressableFeedback
               accessibilityRole="button"
-              accessibilityLabel="توقف تحقیق زنده"
-              onPress={handleCancelLiveResearch}
-              style={[styles.liveBtn, styles.liveBtnStop]}
+              accessibilityState={{ selected: !isManualMode }}
+              onPress={() => {
+                setPromptSourceMode('research');
+                resetFeedback();
+              }}
+              style={[styles.segmentOption, !isManualMode && styles.segmentOptionActive]}
             >
-              <X size={14} color={palette.danger} strokeWidth={2.2} />
-              <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.danger }]}>
-                توقف
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.segmentOptionText,
+                  styles.faRtl,
+                  !isManualMode && styles.segmentOptionTextActive,
+                ]}
+              >
+                تحقیق کامل برنامه
               </Text>
             </PressableFeedback>
-          ) : (
             <PressableFeedback
               accessibilityRole="button"
-              accessibilityLabel="شروع تحقیق زنده و تکمیل پرامپت"
-              onPress={() => void handleStartLiveResearch()}
-              style={[styles.liveBtn, styles.liveBtnStart]}
+              accessibilityState={{ selected: isManualMode }}
+              onPress={() => {
+                setPromptSourceMode('manual');
+                resetFeedback();
+              }}
+              style={[styles.segmentOption, isManualMode && styles.segmentOptionLive]}
             >
-              {liveSummary ? (
-                <RefreshCw size={14} color={palette.nebula} strokeWidth={2.1} />
-              ) : (
-                <Sparkles size={14} color={palette.nebula} strokeWidth={2.1} />
-              )}
-              <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.nebula }]}>
-                {liveSummary ? 'به‌روزرسانی' : 'تحقیق خودکار'}
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.segmentOptionText,
+                  styles.faRtl,
+                  isManualMode && styles.segmentOptionTextLive,
+                ]}
+              >
+                موضوع دستی (بدون تحقیق)
+              </Text>
+            </PressableFeedback>
+          </View>
+        </View>
+      </View>
+
+      {isManualMode ? (
+        <View style={styles.glassCard}>
+          <View style={styles.cardHeaderRow}>
+            <View style={styles.cardTitleGroup}>
+              <PenLine size={16} color={palette.live} strokeWidth={2} />
+              <Text style={[styles.cardTitle, styles.faRtl]}>
+                موضوع دستی — فقط پرامپت و تنظیمات کانال
+              </Text>
+            </View>
+          </View>
+          <Text style={[styles.cardSubtext, styles.faRtl]}>
+            رادار، پایتون اسکواد، تحلیل کانال، اخبار و سرچ یوتیوب کاملاً خاموش هستند؛ فقط موضوع شما +
+            هویت کانال V2.1 + CosyVoice 3 + تمام تنظیمات این صفحه در پرامپت اعمال می‌شوند.
+          </Text>
+          <View style={styles.group}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>
+              عنوان یا موضوع دلخواه (انگلیسی یا فارسی)
+            </Text>
+            <TextInput
+              value={manualTopic}
+              onChangeText={(val) => {
+                setManualTopic(val);
+                setManualTranslateNote('');
+                resetFeedback();
+              }}
+              placeholder="e.g. Why Black Holes Slowly Evaporate (Hawking Radiation)"
+              placeholderTextColor={palette.quiet}
+              style={[
+                styles.focusInput,
+                hasPersianScript(manualTopic) ? styles.faRtl : styles.enLtr,
+              ]}
+              maxLength={240}
+            />
+          </View>
+          <View style={styles.group}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>
+              توضیحات، زاویه، متن خبر یا لینک یوتیوب (اختیاری)
+            </Text>
+            <TextInput
+              value={manualBrief}
+              onChangeText={(val) => {
+                setManualBrief(val);
+                setManualTranslateNote('');
+                resetFeedback();
+              }}
+              placeholder="Optional: paste a short brief, news paragraph, or YouTube URL..."
+              placeholderTextColor={palette.quiet}
+              style={[
+                styles.focusInput,
+                styles.multilineFocusInput,
+                hasPersianScript(manualBrief) ? styles.faRtl : styles.enLtr,
+              ]}
+              multiline
+              textAlignVertical="top"
+              maxLength={2000}
+            />
+          </View>
+          {manualHasPersian && (
+            <View style={styles.optionsRow}>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="ترجمه خودکار موضوع به انگلیسی"
+                isDisabled={translatingManual}
+                onPress={() => void handleTranslateManualToEnglish()}
+                style={[styles.toggleChip, styles.toggleChipActive]}
+              >
+                {translatingManual ? (
+                  <ActivityIndicator size="small" color={palette.live} />
+                ) : (
+                  <Languages size={14} color={palette.live} strokeWidth={2} />
+                )}
+                <Text style={[styles.toggleText, styles.faRtl, styles.toggleTextActive]}>
+                  {translatingManual
+                    ? 'در حال ترجمه به انگلیسی…'
+                    : 'ترجمه خودکار به انگلیسی (موتور داخلی)'}
+                </Text>
+              </PressableFeedback>
+            </View>
+          )}
+          {!!manualTranslateNote && (
+            <Text style={[styles.toneHint, styles.faRtl]}>{manualTranslateNote}</Text>
+          )}
+          {(stories.length > 0 || videos.length > 0) && (
+            <PressableFeedback
+              accessibilityRole="switch"
+              accessibilityState={{ checked: includeProjectLinksInManual }}
+              onPress={() => {
+                setIncludeProjectLinksInManual((prev) => !prev);
+                resetFeedback();
+              }}
+              style={[styles.toggleChip, includeProjectLinksInManual && styles.toggleChipActive]}
+            >
+              <Newspaper
+                size={14}
+                color={includeProjectLinksInManual ? palette.live : palette.quiet}
+                strokeWidth={2}
+              />
+              <Text
+                style={[
+                  styles.toggleText,
+                  styles.faRtl,
+                  includeProjectLinksInManual && styles.toggleTextActive,
+                ]}
+              >
+                {`افزودن لینک‌های ذخیره‌شده همین پروژه (${stories.length} خبر · ${videos.length} ویدئو)`}
               </Text>
             </PressableFeedback>
           )}
         </View>
-
-        <Text style={[styles.cardSubtext, styles.faRtl]}>
-          بدون نیاز به API هوش مصنوعی، اخبار NASA/arXiv، متن کامل مقالات، داده‌های رادار و زیرنویس
-          ویدئوها را جمع‌آوری می‌کند.
-        </Text>
-
-        {/* 4-column telemetry strip matching Connected Engines aesthetic */}
-        <View style={styles.engineStrip}>
-          <View style={styles.engineCell}>
-            <Text style={styles.engineVal}>
-              {built.offlineIntelSummary.liveMatchCount +
-                built.offlineIntelSummary.matchedSpaceCount}
-            </Text>
-            <Text style={[styles.engineKey, styles.faRtl]}>خبر علمی</Text>
-          </View>
-          <View style={styles.engineDivider} />
-          <View style={styles.engineCell}>
-            <Text style={styles.engineVal}>
-              {built.offlineIntelSummary.radarVideoCount +
-                built.offlineIntelSummary.pythonRowCount +
-                built.offlineIntelSummary.searchVideoCount}
-            </Text>
-            <Text style={[styles.engineKey, styles.faRtl]}>داده یوتیوب</Text>
-          </View>
-          <View style={styles.engineDivider} />
-          <View style={styles.engineCell}>
-            <Text style={styles.engineVal}>
-              {built.cachedArticleCount + built.transcriptVideoCount}
-            </Text>
-            <Text style={[styles.engineKey, styles.faRtl]}>متن و زیرنویس</Text>
-          </View>
-          <View style={styles.engineDivider} />
-          <View style={styles.engineCell}>
-            <Text style={styles.engineVal}>{built.audit.verifiedUrlCount}</Text>
-            <Text style={[styles.engineKey, styles.faRtl]}>لینک معتبر</Text>
-          </View>
-        </View>
-
-        {liveRunning && liveProgress && (
-          <View style={styles.liveProgressWrap}>
-            <View style={styles.liveProgressTop}>
-              <ActivityIndicator size="small" color={palette.nebula} />
-              <Text style={[styles.liveProgressText, styles.faRtl]}>{liveProgress.messageFa}</Text>
-              <Text style={styles.liveProgressPct}>{liveProgress.progressPct}%</Text>
+      ) : (
+        /* Live Autonomous Research + Engine Status Strip */
+        <View style={styles.glassCard}>
+          <View style={styles.cardHeaderRow}>
+            <View style={styles.cardTitleGroup}>
+              <Radar size={16} color={palette.nebula} strokeWidth={2} />
+              <Text style={[styles.cardTitle, styles.faRtl]}>تحقیق زنده و تکمیل خودکار</Text>
             </View>
-            <View style={styles.liveTrack}>
-              <View
-                style={[
-                  styles.liveFill,
-                  { width: `${Math.max(6, Math.min(100, liveProgress.progressPct))}%` },
-                ]}
-              />
+            {liveRunning ? (
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="توقف تحقیق زنده"
+                onPress={handleCancelLiveResearch}
+                style={[styles.liveBtn, styles.liveBtnStop]}
+              >
+                <X size={14} color={palette.danger} strokeWidth={2.2} />
+                <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.danger }]}>
+                  توقف
+                </Text>
+              </PressableFeedback>
+            ) : (
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="شروع تحقیق زنده و تکمیل پرامپت"
+                onPress={() => void handleStartLiveResearch()}
+                style={[styles.liveBtn, styles.liveBtnStart]}
+              >
+                {liveSummary ? (
+                  <RefreshCw size={14} color={palette.nebula} strokeWidth={2.1} />
+                ) : (
+                  <Sparkles size={14} color={palette.nebula} strokeWidth={2.1} />
+                )}
+                <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.nebula }]}>
+                  {liveSummary ? 'به‌روزرسانی' : 'تحقیق خودکار'}
+                </Text>
+              </PressableFeedback>
+            )}
+          </View>
+
+          <Text style={[styles.cardSubtext, styles.faRtl]}>
+            بدون نیاز به API هوش مصنوعی، اخبار NASA/arXiv، متن کامل مقالات، داده‌های رادار و زیرنویس
+            ویدئوها را جمع‌آوری می‌کند.
+          </Text>
+
+          {/* 4-column telemetry strip matching Connected Engines aesthetic */}
+          <View style={styles.engineStrip}>
+            <View style={styles.engineCell}>
+              <Text style={styles.engineVal}>
+                {built.offlineIntelSummary.liveMatchCount +
+                  built.offlineIntelSummary.matchedSpaceCount}
+              </Text>
+              <Text style={[styles.engineKey, styles.faRtl]}>خبر علمی</Text>
+            </View>
+            <View style={styles.engineDivider} />
+            <View style={styles.engineCell}>
+              <Text style={styles.engineVal}>
+                {built.offlineIntelSummary.radarVideoCount +
+                  built.offlineIntelSummary.pythonRowCount +
+                  built.offlineIntelSummary.searchVideoCount}
+              </Text>
+              <Text style={[styles.engineKey, styles.faRtl]}>داده یوتیوب</Text>
+            </View>
+            <View style={styles.engineDivider} />
+            <View style={styles.engineCell}>
+              <Text style={styles.engineVal}>
+                {built.cachedArticleCount + built.transcriptVideoCount}
+              </Text>
+              <Text style={[styles.engineKey, styles.faRtl]}>متن و زیرنویس</Text>
+            </View>
+            <View style={styles.engineDivider} />
+            <View style={styles.engineCell}>
+              <Text style={styles.engineVal}>{built.audit.verifiedUrlCount}</Text>
+              <Text style={[styles.engineKey, styles.faRtl]}>لینک معتبر</Text>
             </View>
           </View>
-        )}
 
-        {!liveRunning && liveSummary && (
-          <View style={styles.liveSummaryWrap}>
-            <View style={styles.liveSummaryRow}>
-              <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
-              <View style={{ flex: 1, gap: 2 }}>
-                <Text numberOfLines={1} style={[styles.liveQueryText, styles.enLtr]}>
-                  Query: {liveSummary.topicQuery}
+          {liveRunning && liveProgress && (
+            <View style={styles.liveProgressWrap}>
+              <View style={styles.liveProgressTop}>
+                <ActivityIndicator size="small" color={palette.nebula} />
+                <Text style={[styles.liveProgressText, styles.faRtl]}>
+                  {liveProgress.messageFa}
                 </Text>
-                <Text style={[styles.liveSummaryText, styles.faRtl]}>
-                  {displayFaText(
-                    `${liveSummary.liveNewsCount} خبر زنده · ${liveSummary.fullArticlesCount} مقاله کامل · ${liveSummary.transcriptCount} زیرنویس · ${liveSummary.chapterVideoCount} فصل · ${liveSummary.commentVideoCount} کامنت` +
-                      (liveSummary.channelAnalyzedTitle
-                        ? ` · کانال ${liveSummary.channelAnalyzedTitle}`
-                        : ''),
-                  )}
-                </Text>
+                <Text style={styles.liveProgressPct}>{liveProgress.progressPct}%</Text>
+              </View>
+              <View style={styles.liveTrack}>
+                <View
+                  style={[
+                    styles.liveFill,
+                    { width: `${Math.max(6, Math.min(100, liveProgress.progressPct))}%` },
+                  ]}
+                />
               </View>
             </View>
-            {liveSummary.warnings.map((w) => (
-              <Text key={w} style={[styles.liveWarnText, styles.faRtl]}>
-                {displayFaText(`• ${w}`)}
-              </Text>
-            ))}
-          </View>
-        )}
+          )}
 
-        {!liveRunning && !!liveError && <ErrorBanner>{liveError}</ErrorBanner>}
-      </View>
+          {!liveRunning && liveSummary && (
+            <View style={styles.liveSummaryWrap}>
+              <View style={styles.liveSummaryRow}>
+                <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
+                <View style={{ flex: 1, gap: 2 }}>
+                  <Text numberOfLines={1} style={[styles.liveQueryText, styles.enLtr]}>
+                    Query: {liveSummary.topicQuery}
+                  </Text>
+                  <Text style={[styles.liveSummaryText, styles.faRtl]}>
+                    {displayFaText(
+                      `${liveSummary.liveNewsCount} خبر زنده · ${liveSummary.fullArticlesCount} مقاله کامل · ${liveSummary.transcriptCount} زیرنویس · ${liveSummary.chapterVideoCount} فصل · ${liveSummary.commentVideoCount} کامنت` +
+                        (liveSummary.channelAnalyzedTitle
+                          ? ` · کانال ${liveSummary.channelAnalyzedTitle}`
+                          : ''),
+                    )}
+                  </Text>
+                </View>
+              </View>
+              {liveSummary.warnings.map((w) => (
+                <Text key={w} style={[styles.liveWarnText, styles.faRtl]}>
+                  {displayFaText(`• ${w}`)}
+                </Text>
+              ))}
+            </View>
+          )}
+
+          {!liveRunning && !!liveError && <ErrorBanner>{liveError}</ErrorBanner>}
+        </View>
+      )}
 
       {/* Workflow & Output Mode */}
       <View style={styles.glassCard}>
@@ -1505,221 +1740,225 @@ export function ProjectPromptStudio({
 
       {/* Sources, Verification & Voice Card */}
       <View style={styles.glassCard}>
-        <View style={styles.group}>
-          <Text style={[styles.groupLabel, styles.faRtl]}>
-            ۴. منابع آفلاین و بررسی کیفیت (۰ مصرف API)
-          </Text>
-          {hasAnyLocalSource ? (
-            <View style={styles.optionsRow}>
-              {newsIntelCount > 0 && (
-                <PressableFeedback
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: includeOfflineNewsIntel }}
-                  onPress={() => {
-                    setIncludeOfflineNewsIntel((prev) => !prev);
-                    resetFeedback();
-                  }}
-                  style={[styles.toggleChip, includeOfflineNewsIntel && styles.toggleChipActive]}
-                >
-                  <Newspaper
-                    size={14}
-                    color={includeOfflineNewsIntel ? palette.live : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      styles.faRtl,
-                      includeOfflineNewsIntel && styles.toggleTextActive,
-                    ]}
-                  >
-                    اخبار + شکاف محتوا ({newsIntelCount})
-                  </Text>
-                </PressableFeedback>
-              )}
-              {radarIntelCount > 0 && (
-                <PressableFeedback
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: includeRadarIntel }}
-                  onPress={() => {
-                    setIncludeRadarIntel((prev) => !prev);
-                    resetFeedback();
-                  }}
-                  style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
-                >
-                  <Activity
-                    size={14}
-                    color={includeRadarIntel ? palette.live : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      styles.faRtl,
-                      includeRadarIntel && styles.toggleTextActive,
-                    ]}
-                  >
-                    رادار + پایتون + سرچ ({radarIntelCount})
-                  </Text>
-                </PressableFeedback>
-              )}
-              {channelIntelCount > 0 && (
-                <PressableFeedback
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: includeChannelIntel }}
-                  onPress={() => {
-                    setIncludeChannelIntel((prev) => !prev);
-                    resetFeedback();
-                  }}
-                  style={[styles.toggleChip, includeChannelIntel && styles.toggleChipActive]}
-                >
-                  <BarChart3
-                    size={14}
-                    color={includeChannelIntel ? palette.live : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      styles.faRtl,
-                      includeChannelIntel && styles.toggleTextActive,
-                    ]}
-                  >
-                    تحلیل کانال ({channelIntelCount})
-                  </Text>
-                </PressableFeedback>
-              )}
-            </View>
-          ) : (
-            <Text style={[styles.toneHint, styles.faRtl]}>
-              هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ دکمه تحقیق خودکار بالا را بزنی
-              یا تب‌های خبر، سرچ یا رادار را باز کنی خودکار اضافه می‌شوند.
+        {!isManualMode && (
+          <View style={styles.group}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>
+              ۴. منابع آفلاین و بررسی کیفیت (۰ مصرف API)
             </Text>
-          )}
-          {brainSynthesis.activeEngines.length > 0 && (
-            <Text style={[styles.brainSummaryText, styles.faRtl]}>
-              {displayFaText(
-                `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور مرتبط): ${brainVerdictFa}` +
-                  (brainSynthesis.provenHookWords.length > 0
-                    ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
-                    : ''),
-              )}
-            </Text>
-          )}
-          {(hasAnyLocalSource || excludedAutoStoryIds.length > 0) && (
-            <View style={styles.voiceBox}>
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityState={{ expanded: intelAuditExpanded }}
-                onPress={() => setIntelAuditExpanded((prev) => !prev)}
-                style={styles.voiceHeader}
-              >
-                <View style={styles.voiceTitleRow}>
-                  <Activity size={14} color={palette.accent} strokeWidth={2} />
-                  <Text style={[styles.voiceTitle, styles.faRtl]}>
-                    شفافیت و کنترل دقیق داده‌های خودکار
-                    {excludedAutoStoryIds.length > 0
-                      ? ` (${excludedAutoStoryIds.length} حذف‌شده)`
-                      : ''}
-                  </Text>
-                </View>
-                {intelAuditExpanded ? (
-                  <ChevronUp size={15} color={palette.secondary} strokeWidth={2} />
-                ) : (
-                  <ChevronDown size={15} color={palette.secondary} strokeWidth={2} />
+            {hasAnyLocalSource ? (
+              <View style={styles.optionsRow}>
+                {newsIntelCount > 0 && (
+                  <PressableFeedback
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: includeOfflineNewsIntel }}
+                    onPress={() => {
+                      setIncludeOfflineNewsIntel((prev) => !prev);
+                      resetFeedback();
+                    }}
+                    style={[styles.toggleChip, includeOfflineNewsIntel && styles.toggleChipActive]}
+                  >
+                    <Newspaper
+                      size={14}
+                      color={includeOfflineNewsIntel ? palette.live : palette.quiet}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      style={[
+                        styles.toggleText,
+                        styles.faRtl,
+                        includeOfflineNewsIntel && styles.toggleTextActive,
+                      ]}
+                    >
+                      اخبار + شکاف محتوا ({newsIntelCount})
+                    </Text>
+                  </PressableFeedback>
                 )}
-              </PressableFeedback>
-              {intelAuditExpanded && (
-                <View style={styles.voiceFields}>
-                  {offlineIntel.matchedSpaceStories.map((m) => (
-                    <View key={m.story.id} style={styles.cosyRow}>
-                      <View style={styles.cosyMeta}>
-                        <Text numberOfLines={2} style={[styles.cosyTitle, styles.enLtr]}>
-                          {m.story.title}
-                        </Text>
-                        <Text style={[styles.cosySub, styles.faRtl]}>
-                          {`${m.matchedFromLive ? 'جست‌وجوی زنده' : 'آرشیو خبری'} · ${m.story.source} · کلید: ${m.matchedTerms.slice(0, 3).join('، ')}`}
-                        </Text>
+                {radarIntelCount > 0 && (
+                  <PressableFeedback
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: includeRadarIntel }}
+                    onPress={() => {
+                      setIncludeRadarIntel((prev) => !prev);
+                      resetFeedback();
+                    }}
+                    style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
+                  >
+                    <Activity
+                      size={14}
+                      color={includeRadarIntel ? palette.live : palette.quiet}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      style={[
+                        styles.toggleText,
+                        styles.faRtl,
+                        includeRadarIntel && styles.toggleTextActive,
+                      ]}
+                    >
+                      رادار + پایتون + سرچ ({radarIntelCount})
+                    </Text>
+                  </PressableFeedback>
+                )}
+                {channelIntelCount > 0 && (
+                  <PressableFeedback
+                    accessibilityRole="switch"
+                    accessibilityState={{ checked: includeChannelIntel }}
+                    onPress={() => {
+                      setIncludeChannelIntel((prev) => !prev);
+                      resetFeedback();
+                    }}
+                    style={[styles.toggleChip, includeChannelIntel && styles.toggleChipActive]}
+                  >
+                    <BarChart3
+                      size={14}
+                      color={includeChannelIntel ? palette.live : palette.quiet}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      style={[
+                        styles.toggleText,
+                        styles.faRtl,
+                        includeChannelIntel && styles.toggleTextActive,
+                      ]}
+                    >
+                      تحلیل کانال ({channelIntelCount})
+                    </Text>
+                  </PressableFeedback>
+                )}
+              </View>
+            ) : (
+              <Text style={[styles.toneHint, styles.faRtl]}>
+                هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ دکمه تحقیق خودکار بالا را
+                بزنی یا تب‌های خبر، سرچ یا رادار را باز کنی خودکار اضافه می‌شوند.
+              </Text>
+            )}
+            {brainSynthesis.activeEngines.length > 0 && (
+              <Text style={[styles.brainSummaryText, styles.faRtl]}>
+                {displayFaText(
+                  `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور مرتبط): ${brainVerdictFa}` +
+                    (brainSynthesis.provenHookWords.length > 0
+                      ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
+                      : ''),
+                )}
+              </Text>
+            )}
+            {(hasAnyLocalSource || excludedAutoStoryIds.length > 0) && (
+              <View style={styles.voiceBox}>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded: intelAuditExpanded }}
+                  onPress={() => setIntelAuditExpanded((prev) => !prev)}
+                  style={styles.voiceHeader}
+                >
+                  <View style={styles.voiceTitleRow}>
+                    <Activity size={14} color={palette.accent} strokeWidth={2} />
+                    <Text style={[styles.voiceTitle, styles.faRtl]}>
+                      شفافیت و کنترل دقیق داده‌های خودکار
+                      {excludedAutoStoryIds.length > 0
+                        ? ` (${excludedAutoStoryIds.length} حذف‌شده)`
+                        : ''}
+                    </Text>
+                  </View>
+                  {intelAuditExpanded ? (
+                    <ChevronUp size={15} color={palette.secondary} strokeWidth={2} />
+                  ) : (
+                    <ChevronDown size={15} color={palette.secondary} strokeWidth={2} />
+                  )}
+                </PressableFeedback>
+                {intelAuditExpanded && (
+                  <View style={styles.voiceFields}>
+                    {offlineIntel.matchedSpaceStories.map((m) => (
+                      <View key={m.story.id} style={styles.cosyRow}>
+                        <View style={styles.cosyMeta}>
+                          <Text numberOfLines={2} style={[styles.cosyTitle, styles.enLtr]}>
+                            {m.story.title}
+                          </Text>
+                          <Text style={[styles.cosySub, styles.faRtl]}>
+                            {`${m.matchedFromLive ? 'جست‌وجوی زنده' : 'آرشیو خبری'} · ${m.story.source} · کلید: ${m.matchedTerms.slice(0, 3).join('، ')}`}
+                          </Text>
+                        </View>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => excludeAutoStory(m.story.id)}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>حذف</Text>
+                        </PressableFeedback>
                       </View>
+                    ))}
+                    {offlineIntel.radarIntel && (
+                      <Text
+                        style={[
+                          styles.toneHint,
+                          styles.faRtl,
+                          !offlineIntel.radarIntel.topicMatchesProject && { color: palette.amber },
+                        ]}
+                      >
+                        {offlineIntel.radarIntel.topicMatchesProject
+                          ? `✓ رادار («${offlineIntel.radarIntel.query}»): مرتبط و وارد پرامپت شد (${offlineIntel.radarIntel.analyzedVideos} ویدئو).`
+                          : `⊘ رادار («${offlineIntel.radarIntel.query}»): نامرتبط با پروژه بود و خودکار فیلتر شد.`}
+                      </Text>
+                    )}
+                    {offlineIntel.pythonScoutIntel && (
+                      <Text
+                        style={[
+                          styles.toneHint,
+                          styles.faRtl,
+                          !offlineIntel.pythonScoutIntel.topicMatchesProject && {
+                            color: palette.amber,
+                          },
+                        ]}
+                      >
+                        {offlineIntel.pythonScoutIntel.topicMatchesProject
+                          ? `✓ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): مرتبط (${offlineIntel.pythonScoutIntel.rowCount} سطر).`
+                          : `⊘ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): نامرتبط بود و فیلتر شد.`}
+                      </Text>
+                    )}
+                    {offlineIntel.channelIntel && (
+                      <Text
+                        style={[
+                          styles.toneHint,
+                          styles.faRtl,
+                          !offlineIntel.channelIntel.topicMatchesProject && {
+                            color: palette.amber,
+                          },
+                        ]}
+                      >
+                        {offlineIntel.channelIntel.topicMatchesProject
+                          ? `✓ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): مرتبط (${offlineIntel.channelIntel.videoCount} ویدئو).`
+                          : `⊘ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): نامرتبط بود و فیلتر شد.`}
+                      </Text>
+                    )}
+                    {offlineIntel.searchIntel && (
+                      <Text
+                        style={[
+                          styles.toneHint,
+                          styles.faRtl,
+                          !offlineIntel.searchIntel.topicMatchesProject && { color: palette.amber },
+                        ]}
+                      >
+                        {offlineIntel.searchIntel.topicMatchesProject
+                          ? `✓ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): مرتبط (${offlineIntel.searchIntel.totalItems} نتیجه).`
+                          : `⊘ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): نامرتبط بود و فیلتر شد.`}
+                      </Text>
+                    )}
+                    {excludedAutoStoryIds.length > 0 && (
                       <PressableFeedback
                         accessibilityRole="button"
-                        onPress={() => excludeAutoStory(m.story.id)}
+                        onPress={resetExcludedAutoStories}
                         style={styles.lenChip}
                       >
-                        <Text style={[styles.lenText, styles.faRtl]}>حذف</Text>
+                        <Text style={[styles.lenText, styles.faRtl]}>
+                          بازگردانی {excludedAutoStoryIds.length} مورد حذف‌شده
+                        </Text>
                       </PressableFeedback>
-                    </View>
-                  ))}
-                  {offlineIntel.radarIntel && (
-                    <Text
-                      style={[
-                        styles.toneHint,
-                        styles.faRtl,
-                        !offlineIntel.radarIntel.topicMatchesProject && { color: palette.amber },
-                      ]}
-                    >
-                      {offlineIntel.radarIntel.topicMatchesProject
-                        ? `✓ رادار («${offlineIntel.radarIntel.query}»): مرتبط و وارد پرامپت شد (${offlineIntel.radarIntel.analyzedVideos} ویدئو).`
-                        : `⊘ رادار («${offlineIntel.radarIntel.query}»): نامرتبط با پروژه بود و خودکار فیلتر شد.`}
-                    </Text>
-                  )}
-                  {offlineIntel.pythonScoutIntel && (
-                    <Text
-                      style={[
-                        styles.toneHint,
-                        styles.faRtl,
-                        !offlineIntel.pythonScoutIntel.topicMatchesProject && {
-                          color: palette.amber,
-                        },
-                      ]}
-                    >
-                      {offlineIntel.pythonScoutIntel.topicMatchesProject
-                        ? `✓ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): مرتبط (${offlineIntel.pythonScoutIntel.rowCount} سطر).`
-                        : `⊘ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): نامرتبط بود و فیلتر شد.`}
-                    </Text>
-                  )}
-                  {offlineIntel.channelIntel && (
-                    <Text
-                      style={[
-                        styles.toneHint,
-                        styles.faRtl,
-                        !offlineIntel.channelIntel.topicMatchesProject && { color: palette.amber },
-                      ]}
-                    >
-                      {offlineIntel.channelIntel.topicMatchesProject
-                        ? `✓ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): مرتبط (${offlineIntel.channelIntel.videoCount} ویدئو).`
-                        : `⊘ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): نامرتبط بود و فیلتر شد.`}
-                    </Text>
-                  )}
-                  {offlineIntel.searchIntel && (
-                    <Text
-                      style={[
-                        styles.toneHint,
-                        styles.faRtl,
-                        !offlineIntel.searchIntel.topicMatchesProject && { color: palette.amber },
-                      ]}
-                    >
-                      {offlineIntel.searchIntel.topicMatchesProject
-                        ? `✓ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): مرتبط (${offlineIntel.searchIntel.totalItems} نتیجه).`
-                        : `⊘ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): نامرتبط بود و فیلتر شد.`}
-                    </Text>
-                  )}
-                  {excludedAutoStoryIds.length > 0 && (
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={resetExcludedAutoStories}
-                      style={styles.lenChip}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl]}>
-                        بازگردانی {excludedAutoStoryIds.length} مورد حذف‌شده
-                      </Text>
-                    </PressableFeedback>
-                  )}
-                </View>
-              )}
-            </View>
-          )}
-        </View>
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
+          </View>
+        )}
 
         <View style={styles.optionsRow}>
           <PressableFeedback
@@ -2411,19 +2650,30 @@ export function ProjectPromptStudio({
           style={[styles.readinessPill, { borderColor: auditToneColor }]}
         >
           <ShieldCheck size={14} color={auditToneColor} strokeWidth={2} />
-          <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
-            {built.audit.readinessScore}/100
-          </Text>
-          <Text
-            numberOfLines={1}
-            style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
-          >
-            {built.audit.readinessLevel === 'strong'
-              ? 'آماده تولید'
-              : built.audit.readinessLevel === 'moderate'
-                ? 'آمادگی متوسط'
-                : 'نیاز به داده'}
-          </Text>
+          {isManualMode ? (
+            <Text
+              numberOfLines={1}
+              style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
+            >
+              موضوع دستی · آماده پرامپت
+            </Text>
+          ) : (
+            <>
+              <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
+                {built.audit.readinessScore}/100
+              </Text>
+              <Text
+                numberOfLines={1}
+                style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
+              >
+                {built.audit.readinessLevel === 'strong'
+                  ? 'آماده تولید'
+                  : built.audit.readinessLevel === 'moderate'
+                    ? 'آمادگی متوسط'
+                    : 'نیاز به داده'}
+              </Text>
+            </>
+          )}
           {auditExpanded ? (
             <ChevronUp size={14} color={auditToneColor} strokeWidth={2} />
           ) : (

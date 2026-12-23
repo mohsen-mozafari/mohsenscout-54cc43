@@ -292,6 +292,7 @@ export default function Library() {
   const [newProjectTitle, setNewProjectTitle] = useState('');
   const [newProjectBrief, setNewProjectBrief] = useState('');
   const [showBriefInput, setShowBriefInput] = useState(false);
+  const [startManualMode, setStartManualMode] = useState(false);
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
   const [packingProjectId, setPackingProjectId] = useState('');
@@ -407,8 +408,11 @@ export default function Library() {
   };
 
   const handleOpenProjectPrompt = useCallback(
-    (projectId: string) => {
-      router.push({ pathname: '/project-prompt', params: { projectId } });
+    (projectId: string, sourceMode?: 'research' | 'manual') => {
+      router.push({
+        pathname: '/project-prompt',
+        params: sourceMode === 'manual' ? { projectId, sourceMode: 'manual' } : { projectId },
+      });
     },
     [router],
   );
@@ -421,7 +425,7 @@ export default function Library() {
     setNewProjectBrief('');
     setShowBriefInput(false);
     if (openPromptAfter) {
-      handleOpenProjectPrompt(created.id);
+      handleOpenProjectPrompt(created.id, startManualMode ? 'manual' : 'research');
     }
   };
 
@@ -1127,21 +1131,52 @@ export default function Library() {
                     />
                   )}
                   <View style={styles.composerFooter}>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: showBriefInput }}
-                      onPress={() => setShowBriefInput((prev) => !prev)}
-                      style={styles.briefToggle}
+                    <View
+                      style={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 10,
+                        flexWrap: 'wrap',
+                      }}
                     >
-                      {showBriefInput ? (
-                        <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
-                      ) : (
-                        <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
-                      )}
-                      <Text numberOfLines={1} style={styles.briefToggleText}>
-                        {showBriefInput ? 'Hide brief' : 'Add brief'}
-                      </Text>
-                    </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: showBriefInput }}
+                        onPress={() => setShowBriefInput((prev) => !prev)}
+                        style={styles.briefToggle}
+                      >
+                        {showBriefInput ? (
+                          <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
+                        ) : (
+                          <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
+                        )}
+                        <Text numberOfLines={1} style={styles.briefToggleText}>
+                          {showBriefInput ? 'Hide brief' : 'Add brief'}
+                        </Text>
+                      </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="switch"
+                        accessibilityState={{ checked: startManualMode }}
+                        onPress={() => setStartManualMode((prev) => !prev)}
+                        style={[
+                          styles.briefToggle,
+                          startManualMode && {
+                            borderColor: palette.accentBorder,
+                            backgroundColor: palette.accentSoft,
+                          },
+                        ]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.briefToggleText,
+                            startManualMode && { color: palette.accent, fontWeight: '700' },
+                          ]}
+                        >
+                          {startManualMode ? '✓ Manual topic only' : 'Manual topic only'}
+                        </Text>
+                      </PressableFeedback>
+                    </View>
                     <View style={styles.composerActions}>
                       <Action
                         title="Create"

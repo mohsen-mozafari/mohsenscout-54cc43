@@ -1,4 +1,5 @@
 import { buildChannelAnalysis } from './channel-analysis';
+import { expandCompoundSpaceText } from './channel-blueprint';
 import { computeNewsContentGaps, type ContentGapItem } from './content-gap';
 import { canonicalStoryUrl, cleanRssNoise, type Story } from './feed';
 export { cleanRssNoise };
@@ -413,7 +414,8 @@ function buildProjectKeywordSet(params: {
   customFocus?: string;
 }): ProjectKeywordSet {
   const { project, projectStories, projectVideos, annotations, glossary, customFocus } = params;
-  const titleTokensRaw = tokenizeTitle(project.name);
+  const expandedName = expandCompoundSpaceText(project.name);
+  const titleTokensRaw = tokenizeTitle(expandedName);
   const specificTitleTokens = titleTokensRaw.filter(
     (t) => t.length >= 3 && !BROAD_SPACE_STOP_WORDS.has(t),
   );
@@ -430,12 +432,22 @@ function buildProjectKeywordSet(params: {
     if (specificTitleTokens.length > 0 && BROAD_SPACE_STOP_WORDS.has(tok)) continue;
     addStemAliases(coreTokens, tok);
   }
-  // Handle compound names like "BLACKHOLE" / "STARSHIP" / "MOONBASE"
+  // Keep original unexpanded single compound token too (e.g. "blackhole" / "darkmatter")
+  for (const rawTok of tokenizeTitle(project.name)) {
+    if (rawTok.length >= 3 && !BROAD_SPACE_STOP_WORDS.has(rawTok)) {
+      addStemAliases(coreTokens, rawTok);
+    }
+  }
   if (normName === 'blackhole' || normName === 'blackholes') {
     phrases.push('black hole');
     coreTokens.add('black');
-    coreTokens.add('blackhole');
-    coreTokens.add('blackholes');
+  } else if (expandedName !== normName.toLowerCase()) {
+    const cleanExpandedPhrase = normalizeResearchText(
+      expandedName.replace(normName.toLowerCase(), '').trim(),
+    );
+    if (cleanExpandedPhrase.includes(' ') && cleanExpandedPhrase.length >= 6) {
+      phrases.push(cleanExpandedPhrase);
+    }
   }
 
   const briefParts: string[] = [project.description ?? '', customFocus ?? ''];

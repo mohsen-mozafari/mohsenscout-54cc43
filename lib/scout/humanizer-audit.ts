@@ -591,16 +591,18 @@ export function auditEnglishScriptForHumanAndTts(
         }
         return `Run ${idx + 1} (${r.endIdx - r.startIdx + 1} consecutive sentences within ±${rules.similarLengthToleranceWords}w): ${items.join(' | ')}`;
       });
-      const firstRun = uniformRuns[0]!;
+      const firstRun = uniformRuns[0];
       const exampleItems: string[] = [];
-      for (
-        let k = firstRun.startIdx;
-        k <= Math.min(firstRun.endIdx, firstRun.startIdx + 3);
-        k += 1
-      ) {
-        exampleItems.push(
-          `(${sentenceLengths[k] ?? 0}w) "${truncateQuote(sentences[k] ?? '', 58)}"`,
-        );
+      if (firstRun) {
+        for (
+          let k = firstRun.startIdx;
+          k <= Math.min(firstRun.endIdx, firstRun.startIdx + 3);
+          k += 1
+        ) {
+          exampleItems.push(
+            `(${sentenceLengths[k] ?? 0}w) "${truncateQuote(sentences[k] ?? '', 58)}"`,
+          );
+        }
       }
       findings.push({
         id: 'uniform-sentence-run',

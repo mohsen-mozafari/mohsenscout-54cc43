@@ -46,6 +46,7 @@ export type PromptTargetLength = LongPromptLength | ShortPromptLength;
 export type PromptAudienceDepth = 'broad' | 'deep' | 'story';
 export type PromptWorkflow = 'single' | 'phase1' | 'phase2';
 export type PersianOutputStyle = 'natural' | 'faithful';
+export type PromptSourceMode = 'research' | 'manual';
 
 export const AUDIENCE_DEPTH_OPTIONS: ReadonlyArray<{
   id: PromptAudienceDepth;
@@ -227,6 +228,7 @@ export interface ProjectDataAudit {
   uniqueStorySourceCount: number;
   uniqueVideoChannelCount: number;
   capturedAtIso: string;
+  isManualMode?: boolean;
   gaps: ProjectDataGap[];
 }
 
@@ -259,12 +261,17 @@ export interface BuildProjectPromptInput {
   selectedAngle?: string;
   voiceCard?: CreatorVoiceCard | null;
   persianStyle?: PersianOutputStyle;
+  promptSourceMode?: PromptSourceMode;
+  manualTopic?: string;
+  manualBrief?: string;
+  includeProjectLinksInManual?: boolean;
   capturedAt?: number;
 }
 
 export interface BuiltProjectPrompt {
   prompt: string;
   persianAuditPrompt: string;
+  sourceMode: PromptSourceMode;
   wordCount: number;
   charCount: number;
   storyCount: number;
@@ -412,6 +419,8 @@ function buildDataAudit(params: {
   quoteCount: number;
   timestampCount: number;
   capturedAtMs: number;
+  isManualMode?: boolean;
+  hasManualBrief?: boolean;
 }): ProjectDataAudit {
   const {
     stories,
@@ -427,8 +436,72 @@ function buildDataAudit(params: {
     quoteCount,
     timestampCount,
     capturedAtMs,
+    isManualMode = false,
+    hasManualBrief = false,
   } = params;
   const capturedAtIso = new Date(capturedAtMs).toISOString().slice(0, 10);
+
+  if (isManualMode) {
+    const manualUrls = new Set<string>();
+    const uniqueManualSources = new Set<string>();
+    const uniqueManualChannels = new Set<string>();
+    let manualOfficialCount = 0;
+    let manualFullTextCount = 0;
+    for (const story of stories) {
+      if (story.url?.trim()) manualUrls.add(story.url.trim());
+      if (story.source?.trim()) uniqueManualSources.add(story.source.trim());
+      if (story.official) manualOfficialCount += 1;
+      const cached = cachedArticles?.[story.id];
+      if ((cached && cached.paragraphs.length > 0) || story.body.trim().length >= 160) {
+        manualFullTextCount += 1;
+      }
+    }
+    for (const video of videos) {
+      if (video.id?.trim()) manualUrls.add(`https://www.youtube.com/watch?v=${video.id.trim()}`);
+      if (video.channel?.trim()) uniqueManualChannels.add(video.channel.trim());
+    }
+    const gaps: ProjectDataGap[] = [
+      {
+        id: 'manual-topic-mode',
+        severity: 'info',
+        resolved: true,
+        labelFa:
+          'حالت موضوع دستی فعال است: هیچ‌کدام از موتورهای تحقیق (رادار، پایتون، اخبار، تحلیل کانال) وارد پرامپت نشده‌اند.',
+        promptNoteEn:
+          'Creator selected MANUAL TOPIC-ONLY MODE (zero internal research engines attached). Run independent primary-source verification before stating hard numbers.',
+      },
+      {
+        id: 'manual-brief-status',
+        severity: 'info',
+        resolved: hasManualBrief || stories.length > 0 || videos.length > 0,
+        labelFa: hasManualBrief
+          ? 'توضیحات/زاویه دستی شما همراه با هویت کانال V2.1 و تنظیمات CosyVoice 3 درج شد.'
+          : 'فقط عنوان موضوع ارسال می‌شود (در صورت نیاز می‌توانی توضیحات، متن خبر یا لینک یوتیوب هم بچسبانی).',
+        promptNoteEn: hasManualBrief
+          ? 'Creator-supplied manual brief/notes are attached.'
+          : 'Topic title only (no extra brief text attached).',
+      },
+    ];
+    return {
+      readinessScore: 100,
+      readinessLevel: 'strong',
+      readinessLabelFa: 'آماده ارسال — حالت موضوع دستی (فقط موضوع شما + تمام تنظیمات کانال)',
+      officialStoryCount: manualOfficialCount,
+      articlesWithFullTextCount: manualFullTextCount,
+      videosWithDateCount: 0,
+      videosWithDescriptionCount: 0,
+      videosWithCaptionsFlagCount: 0,
+      videosWithTranscriptsCount: 0,
+      videosWithChaptersCount: 0,
+      needsCheckCount: 0,
+      verifiedUrlCount: manualUrls.size,
+      uniqueStorySourceCount: uniqueManualSources.size,
+      uniqueVideoChannelCount: uniqueManualChannels.size,
+      capturedAtIso,
+      isManualMode: true,
+      gaps,
+    };
+  }
 
   let officialStoryCount = 0;
   let articlesWithFullTextCount = 0;
@@ -516,7 +589,7 @@ function buildDataAudit(params: {
   if (stories.length > 0) {
     score += 20;
   } else if (autoMatchedSpaceCount > 0) {
-    score += Math.min(18, 10 + autoMatchedSpaceCount * 2);
+    score += Math.min(20, 12 + autoMatchedSpaceCount * 2);
     gaps.push({
       id: 'no-stories',
       severity: 'info',
@@ -538,7 +611,7 @@ function buildDataAudit(params: {
   if (officialStoryCount > 0) {
     score += 20;
   } else if (autoMatchedOfficialCount > 0) {
-    score += 16;
+    score += 18;
     gaps.push({
       id: 'no-official-source',
       severity: 'info',
@@ -560,7 +633,7 @@ function buildDataAudit(params: {
   if (stories.length > 0 && articlesWithFullTextCount === stories.length) {
     score += 15;
   } else if (articlesWithFullTextCount > 0) {
-    score += 8;
+    score += 10;
     gaps.push({
       id: 'partial-full-text',
       severity: 'warning',
@@ -578,7 +651,14 @@ function buildDataAudit(params: {
         'Attached stories only contain headlines and short RSS summaries (no full article body cached yet).',
     });
   } else if (autoMatchedFullTextCount > 0) {
-    score += Math.min(13, 8 + autoMatchedFullTextCount * 2);
+    score += Math.min(16, 10 + autoMatchedFullTextCount * 2);
+    gaps.push({
+      id: 'auto-full-text',
+      severity: 'info',
+      resolved: true,
+      labelFa: `متن کامل ${autoMatchedFullTextCount} مقاله علمی/خبر زنده استخراج و خلاصه شد.`,
+      promptNoteEn: `Full article/abstract text was extracted and fact-distilled for ${autoMatchedFullTextCount} matched source(s).`,
+    });
   }
 
   if (videos.length > 0) {
@@ -656,12 +736,12 @@ function buildDataAudit(params: {
       });
     }
   } else if (autoMatchedBenchmarkVideoCount > 0) {
-    score += 12;
+    score += 16;
     if (autoTranscriptCount > 0) {
       score += Math.min(10, 6 + autoTranscriptCount * 2);
     }
     if (autoChapterOrCommentCount > 0) {
-      score += Math.min(8, 4 + autoChapterOrCommentCount * 2);
+      score += Math.min(8, 5 + autoChapterOrCommentCount * 2);
     }
     gaps.push({
       id: 'no-videos',
@@ -699,7 +779,14 @@ function buildDataAudit(params: {
 
   const activeEnginesCount = offlineIntel?.brainSynthesis?.activeEngines.length ?? 0;
   if (stories.length === 0 && videos.length === 0 && activeEnginesCount >= 2) {
-    score += 10;
+    score += Math.min(12, 8 + activeEnginesCount);
+  }
+
+  // Reward strong combined source diversity (URLs + multiple outlets/channels)
+  const verifiedUrlsPreviewCount =
+    stories.length + videos.length + autoMatchedSpaceCount + autoMatchedBenchmarkVideoCount;
+  if (verifiedUrlsPreviewCount >= 10 && autoMatchedOfficialCount + officialStoryCount >= 2) {
+    score += 6;
   }
 
   if (needsCheckCount > 0) {
@@ -725,7 +812,7 @@ function buildDataAudit(params: {
     readinessScore >= 65 ? 'strong' : readinessScore >= 35 ? 'moderate' : 'weak';
   const readinessLabelFa =
     readinessLevel === 'strong'
-      ? 'آمادگی خوب (همچنان قبل از ضبط فکت‌چک کن)'
+      ? 'آماده تولید — داده‌های تحقیق کافی است (فکت‌چک نهایی قبل از ضبط)'
       : readinessLevel === 'moderate'
         ? 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
         : 'داده ناقص — روی «تحقیق خودکار» بزن تا منبع و ویدئو پیدا شود';
@@ -809,6 +896,7 @@ function formatEnrichedDataPacket(params: {
   includeOfflineNewsIntel: boolean;
   includeRadarIntel: boolean;
   includeChannelIntel: boolean;
+  isManualMode?: boolean;
   capturedAtMs: number;
   capturedAtIso: string;
 }): string {
@@ -826,6 +914,7 @@ function formatEnrichedDataPacket(params: {
     includeOfflineNewsIntel,
     includeRadarIntel,
     includeChannelIntel,
+    isManualMode = false,
     capturedAtMs,
     capturedAtIso,
   } = params;
@@ -889,14 +978,30 @@ function formatEnrichedDataPacket(params: {
     }
   }
 
-  const lines: string[] = [
-    `### Project: ${project.name}`,
-    `- **Packet Snapshot Date:** ${capturedAtIso} (video stats recorded at/before this snapshot; always verify whether newer papers or measurements exist).`,
-    `- **Contents:** ${stories.length} linked news/research article(s), ${videos.length} linked reference YouTube video(s).`,
-    `- **Source Diversity:** ${uniqueOutlets.length} linked outlet(s) (${officialOutlets.length} official agency source(s)), ${uniqueChannels.length} linked channel(s), ${allowlistedUrls.length} verified packet URL(s).`,
-  ];
+  const isManualPacket = isManualMode;
+  const lines: string[] = isManualPacket
+    ? [
+        `### Creator Topic: ${project.name}`,
+        `- **Mode:** Manual Topic-Only (ZERO internal app research engines attached).`,
+        `- **Snapshot Date:** ${capturedAtIso}`,
+        ...(stories.length > 0 || videos.length > 0
+          ? [
+              `- **Manually Included Project Links:** ${stories.length} article(s), ${videos.length} video(s).`,
+            ]
+          : []),
+      ]
+    : [
+        `### Project: ${project.name}`,
+        `- **Packet Snapshot Date:** ${capturedAtIso} (video stats recorded at/before this snapshot; always verify whether newer papers or measurements exist).`,
+        `- **Contents:** ${stories.length} linked news/research article(s), ${videos.length} linked reference YouTube video(s).`,
+        `- **Source Diversity:** ${uniqueOutlets.length} linked outlet(s) (${officialOutlets.length} official agency source(s)), ${uniqueChannels.length} linked channel(s), ${allowlistedUrls.length} verified packet URL(s).`,
+      ];
   if (project.description?.trim()) {
-    lines.push(`- **Creator Project Brief:** ${project.description.trim()}`);
+    lines.push(
+      isManualPacket
+        ? `- **Creator Brief / Angle / Notes / Pasted Material:** ${project.description.trim()}`
+        : `- **Creator Project Brief:** ${project.description.trim()}`,
+    );
   }
   if (liveResearchSummary) {
     lines.push(
@@ -1061,7 +1166,9 @@ function formatEnrichedDataPacket(params: {
   if (stories.length === 0 && videos.length === 0) {
     lines.push(
       '',
-      '_NO articles or reference videos are currently linked directly inside this project. Use any auto-matched Offline App Intelligence below plus independent primary-source verification, and flag every unverified claim._',
+      isManualPacket
+        ? '_MANUAL TOPIC-ONLY MODE: Zero internal app research engines are attached. Research and verify all facts independently from primary scientific sources before answering._'
+        : '_NO articles or reference videos are currently linked directly inside this project. Use any auto-matched Offline App Intelligence below plus independent primary-source verification, and flag every unverified claim._',
     );
   }
 
@@ -1622,22 +1729,35 @@ function buildRoleSection(
 function buildIndependentResearchSection(
   requireWebVerification: boolean,
   hasVideos: boolean,
+  isManualMode = false,
 ): string {
   const lines = [
     '# 2. INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL (BEYOND MANUAL WORK)',
-    '**THE NON-NEGOTIABLE STANDARD:** If a human creator could reach this same title, angle, hook, and script in 20 minutes by watching the attached reference videos and skimming their subtitles, **you have failed.**',
-    'Treat the attached Project Data Packet as a **starting seed ONLY** — never as the ceiling of your research or creativity.',
+    isManualMode
+      ? '**THE NON-NEGOTIABLE STANDARD:** If a human creator could reach this same title, angle, hook, and script in 20 minutes by skimming surface-level Wikipedia or YouTube summaries, **you have failed.**'
+      : '**THE NON-NEGOTIABLE STANDARD:** If a human creator could reach this same title, angle, hook, and script in 20 minutes by watching the attached reference videos, **you have failed.**',
+    isManualMode
+      ? 'This is a **MANUAL TOPIC BRIEF** (no pre-attached app research engines). Conduct the full research and angle discovery independently using authoritative primary sources.'
+      : 'Treat the attached Project Data Packet as a **starting seed ONLY** — never as the ceiling of your research or creativity.',
     '',
     requireWebVerification
       ? '**4 Mandatory Independent Research Tracks (USE LIVE WEB SEARCH FIRST):**'
       : '**4 Mandatory Strategic Differentiation Tracks (Use Deep Domain Synthesis + Flag Live Checks):**',
-    '1. **Exploit the App Brain Synthesis + Go Deeper on Primary Science:**',
-    '   - Start with the **App Brain Cross-Engine Synthesis** in Section 6 (Format Verdict, Convergence Signals, Proven Hook Words, Competitor Opening Hooks, and Viewer Questions from comments). Exploit every uncovered News-vs-YouTube gap and answer real comment objections directly in the narrative.',
-    '   - Independently investigate peer-reviewed papers, NASA/ESA/STScI/EHT/CERN/arXiv releases, updated measurements, dissenting hypotheses, physical paradoxes, and surprising lesser-known facts that surface-level YouTube explainers gloss over.',
+    isManualMode
+      ? '1. **Deep Primary-Source Research From Scratch:**'
+      : '1. **Exploit the App Brain Synthesis + Go Deeper on Primary Science:**',
+    ...(isManualMode
+      ? [
+          '   - Build the factual spine strictly from primary space-science sources: peer-reviewed papers, NASA, ESA, STScI, EHT, CERN, arXiv, Nature, and ApJ.',
+        ]
+      : [
+          '   - Start with the **App Brain Cross-Engine Synthesis** in Section 6 (Format Verdict, Convergence Signals, Proven Hook Words, Competitor Opening Hooks, and Viewer Questions from comments). Exploit every uncovered News-vs-YouTube gap and answer real comment objections directly in the narrative.',
+          '   - Independently investigate peer-reviewed papers, NASA/ESA/STScI/EHT/CERN/arXiv releases, updated measurements, dissenting hypotheses, physical paradoxes, and surprising lesser-known facts that surface-level YouTube explainers gloss over.',
+        ]),
     '   - Look specifically for the *second-order insight* — the "wait, almost nobody realizes *this* part" fact that makes viewers pause and share the video.',
     '2. **Research CURRENT Viral Packaging Trends (Do NOT Reuse Stale Patterns):**',
     '   - Actively examine what title structures, thumbnail visual tensions, hook shapes, and pacing norms are winning high CTR and watch time in English space/science YouTube **right now**.',
-    '   - Attached reference videos may be older or use tired formulas — do NOT blindly imitate their titles or opening hooks. Upgrade the packaging for today’s viewer psychology while keeping clickbait 100% honest.',
+    '   - Do NOT blindly imitate tired YouTube formulas. Upgrade the packaging for today’s viewer psychology while keeping clickbait 100% honest.',
     '3. **Competitor White-Space & Outperform Audit:**',
     hasVideos
       ? '   - Compare the attached reference videos (titles, dates, metrics, extracted 0–20s hooks, and chapters) against what curious viewers still crave. Explicitly pinpoint: *(a) what is outdated or oversimplified*, *(b) what angle competitors rushed or missed*, and *(c) the single sharpest **Unfair Advantage Angle** that beats them without copying a single beat*.'
@@ -1733,11 +1853,16 @@ function buildFactCheckAndSafetyRules(
     );
   }
 
-  if (audit.gaps.some((g) => !g.resolved)) {
+  if (!audit.isManualMode && audit.gaps.some((g) => !g.resolved)) {
     lines.push('', '**Known Data Gaps Automatically Detected in This Project:**');
     for (const gap of audit.gaps) {
       lines.push(`- ${gap.resolved ? '[x]' : '[ ]'} ${gap.promptNoteEn}`);
     }
+  } else if (audit.isManualMode) {
+    lines.push(
+      '',
+      '**Manual Topic-Only Note:** No internal app research packet is attached. Verify every specific number, mission date, and paper claim independently via live search or flag `[NEEDS VERIFICATION]`.',
+    );
   }
   return lines.join('\n');
 }
@@ -1942,9 +2067,11 @@ export function buildPersianAuditFollowUpPrompt(params: {
         ].join('\n')
       : '';
 
-  const liveSweepLine = params.liveResearchSummary
-    ? `\nخلاصه تحقیق زنده داخلی انجام‌شده در برنامه روی «${params.liveResearchSummary.topicQuery}»: ${params.liveResearchSummary.liveNewsCount} خبر زنده، ${params.liveResearchSummary.fullArticlesCount} مقاله کامل، ${params.liveResearchSummary.transcriptCount} زیرنویس، ${params.liveResearchSummary.chapterVideoCount} نقشه فصل، ${params.liveResearchSummary.commentVideoCount} رشته کامنت.`
-    : '';
+  const liveSweepLine = params.audit?.isManualMode
+    ? '\nحالت ساخت پرامپت: **موضوع دستی (بدون دخالت موتورهای تحقیق داخلی برنامه)** — پس همه اعداد، منابع و لینک‌های پاسخ انگلیسی را مستقل و دقیق بررسی کن.'
+    : params.liveResearchSummary
+      ? `\nخلاصه تحقیق زنده داخلی انجام‌شده در برنامه روی «${params.liveResearchSummary.topicQuery}»: ${params.liveResearchSummary.liveNewsCount} خبر زنده، ${params.liveResearchSummary.fullArticlesCount} مقاله کامل، ${params.liveResearchSummary.transcriptCount} زیرنویس، ${params.liveResearchSummary.chapterVideoCount} نقشه فصل، ${params.liveResearchSummary.commentVideoCount} رشته کامنت.`
+      : '';
 
   return [
     `خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه **فشرده، شفاف و ۱۰۰٪ به فارسی** ممیزی و آمادهٔ ضبط کن (بدون پرگویی و بدون هیچ تصویر Markdown مثل \`![...](...)\` یا لینک عکس):`,
@@ -2014,8 +2141,36 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     selectedAngle,
     voiceCard = null,
     persianStyle = 'natural',
+    promptSourceMode = 'research',
+    manualTopic = '',
+    manualBrief = '',
+    includeProjectLinksInManual = false,
     capturedAt,
   } = input;
+
+  const isManualMode = promptSourceMode === 'manual';
+  const effectiveProjectName = isManualMode ? manualTopic.trim() || project.name : project.name;
+  const effectiveProjectDescription = isManualMode
+    ? manualBrief.trim()
+    : (project.description?.trim() ?? '');
+  const effectiveProject: ResearchProject = isManualMode
+    ? {
+        ...project,
+        name: effectiveProjectName,
+        description: effectiveProjectDescription || undefined,
+      }
+    : project;
+  const effectiveStories = isManualMode && !includeProjectLinksInManual ? [] : stories;
+  const effectiveVideos = isManualMode && !includeProjectLinksInManual ? [] : videos;
+  const effectiveOfflineIntel = isManualMode ? null : offlineIntel;
+  const effectiveLiveSummary = isManualMode ? null : liveResearchSummary;
+  const effectiveCachedArticles =
+    isManualMode && !includeProjectLinksInManual ? undefined : cachedArticles;
+  const effectiveVideoTranscripts =
+    isManualMode && !includeProjectLinksInManual ? undefined : videoTranscripts;
+  const effectiveIncludeOfflineNews = isManualMode ? false : includeOfflineNewsIntel;
+  const effectiveIncludeRadar = isManualMode ? false : includeRadarIntel;
+  const effectiveIncludeChannel = isManualMode ? false : includeChannelIntel;
 
   const capturedAtMs =
     typeof capturedAt === 'number' && Number.isFinite(capturedAt) ? capturedAt : Date.now();
@@ -2024,15 +2179,19 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   let quoteCount = 0;
   let timestampCount = 0;
   let cachedArticleCount = 0;
-  const corpusParts: string[] = [project.name];
-  if (project.description?.trim()) corpusParts.push(project.description.trim());
+  const seenCachedStoryIds = new Set<string>();
+  const corpusParts: string[] = [effectiveProjectName];
+  if (effectiveProjectDescription) corpusParts.push(effectiveProjectDescription);
 
-  for (const story of stories) {
+  for (const story of effectiveStories) {
     const ann = annotations[`story:${story.id}`];
     corpusParts.push(story.title, story.summary);
-    const cached = cachedArticles?.[story.id];
+    const cached = effectiveCachedArticles?.[story.id];
     if (cached && cached.paragraphs.length > 0) {
-      cachedArticleCount += 1;
+      if (!seenCachedStoryIds.has(story.id)) {
+        seenCachedStoryIds.add(story.id);
+        cachedArticleCount += 1;
+      }
       corpusParts.push(cached.paragraphs.slice(0, 8).join(' '));
     } else if (story.body.trim()) {
       corpusParts.push(story.body.slice(0, 1200));
@@ -2048,18 +2207,26 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     }
   }
 
-  if (offlineIntel && includeOfflineNewsIntel) {
-    for (const match of offlineIntel.matchedSpaceStories) {
+  if (effectiveOfflineIntel && effectiveIncludeOfflineNews) {
+    for (const match of effectiveOfflineIntel.matchedSpaceStories) {
       corpusParts.push(match.story.title, match.story.summary);
+      const cached = effectiveCachedArticles?.[match.story.id];
+      if (
+        ((cached && cached.paragraphs.length > 0) || match.story.body.trim().length >= 160) &&
+        !seenCachedStoryIds.has(match.story.id)
+      ) {
+        seenCachedStoryIds.add(match.story.id);
+        cachedArticleCount += 1;
+      }
     }
   }
 
-  for (const video of videos) {
+  for (const video of effectiveVideos) {
     const ann = annotations[`video:${video.id}`];
     const notes = timestampNotes[video.id] ?? [];
     corpusParts.push(video.title, video.channel);
     if (video.description.trim()) corpusParts.push(video.description.slice(0, 800));
-    const vt = videoTranscripts?.[video.id];
+    const vt = effectiveVideoTranscripts?.[video.id];
     if (vt?.excerpt) corpusParts.push(vt.excerpt.slice(0, 800));
     if (ann?.note?.trim()) {
       noteCount += 1;
@@ -2077,7 +2244,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   }
 
   let transcriptVideoCount = 0;
-  for (const vt of Object.values(videoTranscripts ?? {})) {
+  for (const vt of Object.values(effectiveVideoTranscripts ?? {})) {
     if (vt?.excerpt?.trim()) transcriptVideoCount += 1;
   }
 
@@ -2090,34 +2257,56 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   });
 
   const audit = buildDataAudit({
-    stories,
-    videos,
+    stories: effectiveStories,
+    videos: effectiveVideos,
     annotations,
     timestampNotes,
-    cachedArticles,
-    videoTranscripts,
-    offlineIntel,
-    includeOfflineNewsIntel,
-    includeRadarIntel,
-    includeChannelIntel,
+    cachedArticles: effectiveCachedArticles,
+    videoTranscripts: effectiveVideoTranscripts,
+    offlineIntel: effectiveOfflineIntel,
+    includeOfflineNewsIntel: effectiveIncludeOfflineNews,
+    includeRadarIntel: effectiveIncludeRadar,
+    includeChannelIntel: effectiveIncludeChannel,
     quoteCount,
     timestampCount,
     capturedAtMs,
+    isManualMode,
+    hasManualBrief: Boolean(effectiveProjectDescription),
   });
 
   const offlineIntelSummary = {
     matchedSpaceCount:
-      offlineIntel && includeOfflineNewsIntel ? offlineIntel.counts.matchedSpaceCount : 0,
+      effectiveOfflineIntel && effectiveIncludeOfflineNews
+        ? effectiveOfflineIntel.counts.matchedSpaceCount
+        : 0,
     liveMatchCount:
-      offlineIntel && includeOfflineNewsIntel ? (offlineIntel.counts.liveMatchCount ?? 0) : 0,
-    gapCount: offlineIntel && includeOfflineNewsIntel ? offlineIntel.counts.gapCount : 0,
+      effectiveOfflineIntel && effectiveIncludeOfflineNews
+        ? (effectiveOfflineIntel.counts.liveMatchCount ?? 0)
+        : 0,
+    gapCount:
+      effectiveOfflineIntel && effectiveIncludeOfflineNews
+        ? effectiveOfflineIntel.counts.gapCount
+        : 0,
     youtubeUpdateCount:
-      offlineIntel && includeOfflineNewsIntel ? offlineIntel.counts.youtubeUpdateCount : 0,
-    radarVideoCount: offlineIntel && includeRadarIntel ? offlineIntel.counts.radarVideoCount : 0,
-    pythonRowCount: offlineIntel && includeRadarIntel ? offlineIntel.counts.pythonRowCount : 0,
+      effectiveOfflineIntel && effectiveIncludeOfflineNews
+        ? effectiveOfflineIntel.counts.youtubeUpdateCount
+        : 0,
+    radarVideoCount:
+      effectiveOfflineIntel && effectiveIncludeRadar
+        ? effectiveOfflineIntel.counts.radarVideoCount
+        : 0,
+    pythonRowCount:
+      effectiveOfflineIntel && effectiveIncludeRadar
+        ? effectiveOfflineIntel.counts.pythonRowCount
+        : 0,
     channelVideoCount:
-      offlineIntel && includeChannelIntel ? offlineIntel.counts.channelVideoCount : 0,
-    searchVideoCount: offlineIntel && includeRadarIntel ? offlineIntel.counts.searchVideoCount : 0,
+      effectiveOfflineIntel && effectiveIncludeChannel
+        ? effectiveOfflineIntel.counts.channelVideoCount
+        : 0,
+    searchVideoCount:
+      effectiveOfflineIntel && effectiveIncludeRadar
+        ? effectiveOfflineIntel.counts.searchVideoCount
+        : 0,
   };
 
   const hasAnyOfflineIntel =
@@ -2130,18 +2319,22 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     offlineIntelSummary.searchVideoCount > 0 ||
     transcriptVideoCount > 0;
 
-  const isEmpty = stories.length === 0 && videos.length === 0 && !hasAnyOfflineIntel;
+  const isEmpty =
+    !isManualMode &&
+    effectiveStories.length === 0 &&
+    effectiveVideos.length === 0 &&
+    !hasAnyOfflineIntel;
   const targetMeta = resolveTargetLengthMeta(mode, targetLength);
 
   // Context-smart Channel Pillar / Narrative Mode / Production Level resolution
   const detectionCorpus = [
-    project.name,
-    project.description ?? '',
+    effectiveProjectName,
+    effectiveProjectDescription,
     customFocus ?? '',
     selectedAngle ?? '',
   ]
-    .concat(stories.slice(0, 4).map((s) => s.title))
-    .concat(videos.slice(0, 4).map((v) => v.title))
+    .concat(effectiveStories.slice(0, 4).map((s) => s.title))
+    .concat(effectiveVideos.slice(0, 4).map((v) => v.title))
     .join(' ');
   const pillarDetection = detectChannelPillarDetailed(detectionCorpus);
   const resolvedPillarId = pillar === 'auto' ? pillarDetection.id : pillar;
@@ -2165,36 +2358,41 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   });
 
   const dataPacket = formatEnrichedDataPacket({
-    project,
-    stories,
-    videos,
+    project: effectiveProject,
+    stories: effectiveStories,
+    videos: effectiveVideos,
     annotations,
     timestampNotes,
-    cachedArticles,
-    videoTranscripts,
-    liveResearchSummary,
+    cachedArticles: effectiveCachedArticles,
+    videoTranscripts: effectiveVideoTranscripts,
+    liveResearchSummary: effectiveLiveSummary,
     matchedGlossary,
-    offlineIntel,
-    includeOfflineNewsIntel,
-    includeRadarIntel,
-    includeChannelIntel,
+    offlineIntel: effectiveOfflineIntel,
+    includeOfflineNewsIntel: effectiveIncludeOfflineNews,
+    includeRadarIntel: effectiveIncludeRadar,
+    includeChannelIntel: effectiveIncludeChannel,
+    isManualMode,
     capturedAtMs,
     capturedAtIso: audit.capturedAtIso,
   });
 
   const hasBenchmarkVideos =
-    videos.length > 0 ||
+    effectiveVideos.length > 0 ||
     offlineIntelSummary.radarVideoCount > 0 ||
     offlineIntelSummary.pythonRowCount > 0 ||
     offlineIntelSummary.channelVideoCount > 0 ||
     offlineIntelSummary.searchVideoCount > 0;
+
+  const section6Header = isManualMode
+    ? `# 6. CREATOR-SUPPLIED TOPIC BRIEF (MANUAL MODE — SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`
+    : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`;
 
   const sections = [
     buildRoleSection(
       mode,
       tone,
       audienceDepth,
-      project.name,
+      effectiveProjectName,
       targetMeta,
       customFocus,
       workflow,
@@ -2202,20 +2400,20 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       voiceCard,
     ),
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
-    buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos),
+    buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos, isManualMode),
     buildHumanEnglishAndViralRules(mode, includeCosyVoicePlan),
     buildFactCheckAndSafetyRules(audit, requireWebVerification),
     buildEnglishOutputContract(mode, targetMeta, matchedGlossary, workflow, includeCosyVoicePlan),
-    `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`,
+    section6Header,
   ];
 
   const prompt = sections.join('\n\n');
   const persianAuditPrompt = buildPersianAuditFollowUpPrompt({
-    projectName: project.name,
+    projectName: effectiveProjectName,
     mode,
     matchedGlossary,
     audit,
-    liveResearchSummary,
+    liveResearchSummary: effectiveLiveSummary,
     workflow,
     persianStyle,
   });
@@ -2224,10 +2422,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   return {
     prompt,
     persianAuditPrompt,
+    sourceMode: promptSourceMode,
     wordCount: countWords(prompt),
     charCount,
-    storyCount: stories.length,
-    videoCount: videos.length,
+    storyCount: effectiveStories.length,
+    videoCount: effectiveVideos.length,
     noteCount,
     quoteCount,
     timestampCount,
