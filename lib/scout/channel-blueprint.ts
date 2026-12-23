@@ -716,6 +716,8 @@ export function selectContextCosyVoiceCodes(params: {
 export const OUTPUT_DELIMITERS = {
   cleanScriptStart: '=== CLEAN_TTS_SCRIPT_START ===',
   cleanScriptEnd: '=== CLEAN_TTS_SCRIPT_END ===',
+  cosyTimedScriptStart: '=== COSYVOICE_TIMED_SCRIPT_START ===',
+  cosyTimedScriptEnd: '=== COSYVOICE_TIMED_SCRIPT_END ===',
   packagingStart: '=== PACKAGING_AND_HOOKS_START ===',
   packagingEnd: '=== PACKAGING_AND_HOOKS_END ===',
   directorScriptStart: '=== DIRECTOR_SCRIPT_AND_EDIT_CUES_START ===',
@@ -864,7 +866,7 @@ export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
     id: 'script-meta-crutches',
     label: 'templated pivot crutches (so what does this actually mean / where it gets even)',
     regex:
-      /\bso\s+what\s+does\s+this\s+actually\s+mean\b|\band\s+here(?:'s|’s|\s+is)\s+where\s+it\s+gets\s+even\b|\bthat\s+number\s+needs\s+one\s+important\s+footnote\b|\bthink\s+about\s+that\s+for\s+a\s+second\b/gi,
+      /\bso\s+what\s+does\s+this\s+actually\s+mean\b|\band\s+here(?:'s|’s|\s+is)\s+where\s+it\s+gets\s+even\b|\bthink\s+about\s+that\s+for\s+a\s+second\b/gi,
     replacementEn: 'move directly into the next concrete beat or data limit',
   },
 ];
@@ -1054,7 +1056,7 @@ export function buildSharedExactConstraintsText(): string {
   return [
     `  - **Exact Numeric Pass-100 Constraints (Verified by In-App Detector):**`,
     `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard cap **${r.maxSpokenSentenceWords} words** (ZERO sentences above ${r.maxSpokenSentenceWords} words).`,
-    `    - Rhythm / burstiness: mix crisp 3–6 word beats with 14–18 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**; never put ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences of nearly identical length).`,
+    `    - Rhythm / burstiness: mix crisp 3–6 word beats with 14–18 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**). **Per-paragraph rhythm rule:** in every paragraph of 4+ sentences, include at least ONE short 3–6 word sentence or one 16–22 word sentence — NEVER write ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${r.similarLengthToleranceWords} words of each other (Bad: 11w, 10w, 12w, 11w. Good: 11w, 4w, 16w, 10w).`,
     `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
     `    - Exclamation cap: max **${r.maxExclamationsPer500Words} \`!\` per ~500 words**.`,
     `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,

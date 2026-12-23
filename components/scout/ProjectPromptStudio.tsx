@@ -64,7 +64,10 @@ import {
 } from '@/lib/scout/channel-blueprint';
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
-import { auditEnglishScriptForHumanAndTts } from '@/lib/scout/humanizer-audit';
+import {
+  auditEnglishScriptForHumanAndTts,
+  extractCosyVoiceTimedScriptFromAiOutput,
+} from '@/lib/scout/humanizer-audit';
 import {
   runAutonomousProjectResearch,
   type LiveResearchProgress,
@@ -114,7 +117,7 @@ import {
 
 type PreviewTab = 'main' | 'persian' | 'check';
 type MobileSectionTab = 'config' | 'workspace';
-type CopyTarget = 'main' | 'persian' | 'fix' | 'clean' | null;
+type CopyTarget = 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed' | null;
 
 export interface ProjectPromptStudioProps {
   project: ResearchProject;
@@ -521,6 +524,14 @@ export function ProjectPromptStudio({
     [previewTab, scriptCheckInput, useRawAuditInput],
   );
 
+  const cosyTimedExtraction = useMemo(
+    () =>
+      previewTab === 'check' && scriptCheckInput.trim()
+        ? extractCosyVoiceTimedScriptFromAiOutput(scriptCheckInput)
+        : null,
+    [previewTab, scriptCheckInput],
+  );
+
   const resetFeedback = () => {
     setCopiedTarget(null);
     setCopyError('');
@@ -530,7 +541,7 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean') => {
+  const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed') => {
     const targetProjectId = project.id;
     setCopyError('', targetProjectId);
     const text =
@@ -540,7 +551,9 @@ export function ProjectPromptStudio({
           ? built.persianAuditPrompt
           : target === 'clean'
             ? (scriptAudit?.extraction.cleanText ?? '')
-            : (scriptAudit?.targetedFixPrompt ?? '');
+            : target === 'cosyTimed'
+              ? (cosyTimedExtraction?.text ?? '')
+              : (scriptAudit?.targetedFixPrompt ?? '');
     if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
@@ -573,7 +586,7 @@ export function ProjectPromptStudio({
   };
 
   const handleDownloadTxt = async (
-    kind: 'prompt' | 'persian' | 'clean' | 'identity' | 'cosyvoice',
+    kind: 'prompt' | 'persian' | 'clean' | 'cosyTimed' | 'identity' | 'cosyvoice',
   ) => {
     setCopyError('');
     const content =
@@ -585,11 +598,13 @@ export function ProjectPromptStudio({
           })
         : kind === 'cosyvoice'
           ? buildCosyVoiceExportText(built.embeddedCosyVoiceCodes)
-          : kind === 'clean'
-            ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
-            : kind === 'persian'
-              ? built.persianAuditPrompt
-              : built.prompt;
+          : kind === 'cosyTimed'
+            ? (cosyTimedExtraction?.text ?? '')
+            : kind === 'clean'
+              ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
+              : kind === 'persian'
+                ? built.persianAuditPrompt
+                : built.prompt;
     if (!content) return;
     const slug =
       project.name
@@ -602,11 +617,13 @@ export function ProjectPromptStudio({
         ? 'channel-identity-v2-1.txt'
         : kind === 'cosyvoice'
           ? 'cosyvoice3-voice-guide-v4.txt'
-          : kind === 'clean'
-            ? `${slug}-clean-tts-script.txt`
-            : kind === 'persian'
-              ? `${slug}-persian-audit.txt`
-              : `${slug}-prompt.txt`;
+          : kind === 'cosyTimed'
+            ? `${slug}-cosyvoice-production-script.txt`
+            : kind === 'clean'
+              ? `${slug}-clean-tts-script.txt`
+              : kind === 'persian'
+                ? `${slug}-persian-audit.txt`
+                : `${slug}-prompt.txt`;
     if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof Blob !== 'undefined') {
       try {
         const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -1022,10 +1039,10 @@ export function ProjectPromptStudio({
             <Text style={[styles.groupLabel, styles.faRtl]}>۱. روش گرفتن خروجی</Text>
             <Text style={[styles.groupHint, styles.faRtl]}>
               {workflow === 'single'
-                ? 'همه چیز یک‌جا: تیتر + تامنیل + سناریو'
+                ? 'یک‌جا: تیتر + تامنیل + ۲ فایل TTS'
                 : workflow === 'phase1'
-                  ? 'اول ۳ تیتر و قلاب بگیر'
-                  : 'فقط سناریو روی تیتر انتخابی'}
+                  ? 'اول ۳ تیتر و قلاب ۲D بگیر'
+                  : '۲ فایل TTS روی تیتر انتخابی'}
             </Text>
           </View>
           <View style={styles.segmentTrack}>
@@ -2142,8 +2159,8 @@ export function ProjectPromptStudio({
             keyboardShouldPersistTaps="handled"
           >
             <Text style={[styles.toneHint, styles.faRtl]}>
-              سناریوی انگلیسی (یا حتی کل پاسخ AI) را اینجا بچسبان؛ توضیحات، جداول منابع و تگ‌های
-              تدوین خودکار جدا می‌شوند و فقط متن خالص گوینده بررسی می‌شود:
+              کل پاسخ AI (شامل هر دو بلوک خالص و تایم‌استمپ‌شده CosyVoice 3) را اینجا بچسبان؛ هر فایل
+              جداگانه برای کپی و دانلود آماده می‌شود و فقط متن خالص گوینده بررسی خواهد شد:
             </Text>
             {scriptCheckInput.trim().length > 0 && (
               <View style={styles.checkerActionsRow}>
@@ -2187,7 +2204,37 @@ export function ProjectPromptStudio({
                       onPress={() => void handleDownloadTxt('clean')}
                       style={styles.lenChip}
                     >
-                      <Text style={[styles.lenText, styles.faRtl]}>دانلود .txt</Text>
+                      <Text style={[styles.lenText, styles.faRtl]}>
+                        {cosyTimedExtraction?.extracted ? 'دانلود Clean .txt' : 'دانلود .txt'}
+                      </Text>
+                    </PressableFeedback>
+                  </>
+                )}
+                {cosyTimedExtraction?.extracted && (
+                  <>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handleCopyText('cosyTimed')}
+                      style={[styles.lenChip, copiedTarget === 'cosyTimed' && styles.lenChipActive]}
+                    >
+                      <Text
+                        style={[
+                          styles.lenText,
+                          styles.faRtl,
+                          copiedTarget === 'cosyTimed' && styles.lenTextActive,
+                        ]}
+                      >
+                        {copiedTarget === 'cosyTimed'
+                          ? 'فایل CosyVoice کپی شد'
+                          : 'کپی فایل CosyVoice'}
+                      </Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handleDownloadTxt('cosyTimed')}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>دانلود CosyVoice .txt</Text>
                     </PressableFeedback>
                   </>
                 )}
@@ -2199,7 +2246,7 @@ export function ProjectPromptStudio({
                 setScriptCheckInput(val);
                 resetFeedback();
               }}
-              placeholder="Paste the Clean TTS Script (or full AI output with === CLEAN_TTS_SCRIPT_START ===) here..."
+              placeholder="Paste full AI output (with === CLEAN_TTS_SCRIPT_START === and === COSYVOICE_TIMED_SCRIPT_START ===) here..."
               placeholderTextColor={palette.quiet}
               multiline
               textAlignVertical="top"
@@ -2211,6 +2258,18 @@ export function ProjectPromptStudio({
             />
             {scriptAudit && (
               <View style={styles.checkerResults}>
+                {cosyTimedExtraction?.extracted && (
+                  <View style={styles.extractionBanner}>
+                    <View style={styles.extractionBannerTextCol}>
+                      <Text style={[styles.extractionTitle, styles.faRtl]}>
+                        {`فایل تولید CosyVoice 3 جدا شد${cosyTimedExtraction.sectionCount > 0 ? ` (${cosyTimedExtraction.sectionCount} بخش تایم‌استمپ‌شده)` : ''}`}
+                      </Text>
+                      <Text style={[styles.extractionSub, styles.faRtl]}>
+                        آماده کپی یا دانلود جداگانه برای قرار دادن کنار WebUI بدون پریدن بین بخش‌ها.
+                      </Text>
+                    </View>
+                  </View>
+                )}
                 {(scriptAudit.extraction.extracted || useRawAuditInput) && (
                   <View style={styles.extractionBanner}>
                     <View style={styles.extractionBannerTextCol}>

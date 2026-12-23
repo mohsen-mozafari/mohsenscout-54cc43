@@ -14,9 +14,14 @@ import {
 import {
   auditEnglishScriptForHumanAndTts,
   extractCleanScriptFromAiOutput,
+  extractCosyVoiceTimedScriptFromAiOutput,
 } from '../lib/scout/humanizer-audit';
 import { collectOfflineProjectIntel } from '../lib/scout/offline-prompt-intel';
-import { buildProjectPrompt, PROMPT_TONES } from '../lib/scout/project-prompt';
+import {
+  AUDIENCE_DEPTH_OPTIONS,
+  buildProjectPrompt,
+  PROMPT_TONES,
+} from '../lib/scout/project-prompt';
 
 const NOW = Date.parse('2026-12-23T12:00:00Z');
 
@@ -397,4 +402,159 @@ void test('Audit Upgrades — Persian/ASCII boundary detection, off-topic auto-r
   assert.ok(cvExport.includes('DO NOT use [PAUSE]'));
   assert.equal(/[\u0600-\u06FF]/.test(idExport), false);
   assert.equal(/[\u0600-\u06FF]/.test(cvExport), false);
+});
+
+void test('Pinpoint First-Pass Fix Prompt & Two-File CosyVoice Workflow', () => {
+  // 1) Multi-run uniform-sentence-run must list ALL runs verbatim with exact word counts + lock rule
+  const multiRunScript = [
+    // Run 1: 4 consecutive sentences of ~10 words each
+    'Black holes merge inside the hearts of distant active galaxies.',
+    'Gravitational waves carry away huge amounts of linear orbital momentum.',
+    'The newborn remnant receives a sudden and powerful physical kick.',
+    'Some simulations predict speeds reaching thousands of kilometers per second.',
+    // Deliberate separator (3w + 20w) so Run 2 is distinct
+    'Wait right there.',
+    'Modern quasar catalogs now let astronomers test whether real galaxies actually contain shifted broad emission lines near their bright centers.',
+    // Run 2: 4 consecutive sentences of ~11 words each
+    'Each telescope spectrum measures the exact velocity of surrounding glowing gas.',
+    'Researchers compare those shifted lines against the quiet host galaxy light.',
+    'Statistical patterns can hide inside noisy samples of many distant quasars.',
+    'Honest teams publish their full error bars beside every candidate measurement.',
+    // Include prompt-recommended swap phrase to verify zero self-contradiction
+    "That number needs one important footnote, because we still don't know for sure.",
+  ].join(' ');
+
+  const multiReport = auditEnglishScriptForHumanAndTts(multiRunScript);
+  const runFinding = multiReport.findings.find((f) => f.id === 'uniform-sentence-run');
+  assert.ok(runFinding);
+  assert.equal(runFinding.severity, 'critical');
+  assert.ok(multiReport.targetedFixPrompt.includes('CRITICAL LOCK RULE'));
+  assert.ok(multiReport.targetedFixPrompt.includes('Edit ONLY the exact flagged lines'));
+  assert.ok(multiReport.targetedFixPrompt.includes('Run 1'));
+  assert.ok(multiReport.targetedFixPrompt.includes('Run 2'));
+  assert.ok(
+    multiReport.targetedFixPrompt.includes('Black holes merge inside the hearts of distant'),
+  );
+  assert.ok(
+    multiReport.targetedFixPrompt.includes('Each telescope spectrum measures the exact velocity'),
+  );
+  assert.ok(
+    multiReport.targetedFixPrompt.includes('10w') || multiReport.targetedFixPrompt.includes('11w'),
+  );
+  // Recommended swap phrase must NOT trigger ai-cliches!
+  assert.equal(
+    multiReport.findings.some((f) => f.id === 'ai-cliches'),
+    false,
+  );
+
+  // 2) Pinpoint quotes for long sentence, bow-tie closer, overclaim, TTS symbols, and unsupported [PAUSE]
+  const pinpointMessy = [
+    'This test paragraph has one very long rambling sentence that stretches well past twenty-four spoken words without giving the narrator a single clean place to stop and take a natural breath. [PAUSE]',
+    'Experts agree that it is 100% certain this model measures ~10^4 km/s accurately. Ultimately, only time will tell what happens next.',
+    'Here is a second paragraph with another neat wrap-up ending for testing. In the end, one thing is clear.',
+    'Here is a third paragraph for bow-tie coverage. That is why the answer lies in patience.',
+  ].join('\n\n');
+
+  const pinpointReport = auditEnglishScriptForHumanAndTts(pinpointMessy);
+  assert.ok(pinpointReport.findings.some((f) => f.id === 'unsupported-pause-tag'));
+  assert.ok(pinpointReport.targetedFixPrompt.includes('Remove EVERY [PAUSE] tag'));
+  assert.ok(pinpointReport.targetedFixPrompt.includes('~10^4'));
+  assert.ok(pinpointReport.targetedFixPrompt.includes('km/s'));
+  assert.ok(pinpointReport.targetedFixPrompt.includes('100% certain'));
+  assert.ok(pinpointReport.targetedFixPrompt.includes('Ultimately, only time will tell'));
+  assert.ok(pinpointReport.targetedFixPrompt.includes('stretches well past twenty-four'));
+
+  // Optional info tip on long clean scripts must NOT mention recommending [PAUSE]
+  const longClean = [
+    'Black holes reshape spacetime right around their event horizons.',
+    'Watch closely.',
+    "Astronomers can't see the hole directly, so they track nearby stars whipping past at wild speeds.",
+    'Then the gas heats up.',
+    'A glowing ring forms outside the shadow, and radio dishes across Earth combine to capture that faint curve.',
+  ]
+    .join(' ')
+    .repeat(4);
+  const longCleanReport = auditEnglishScriptForHumanAndTts(longClean);
+  const optionalTip = longCleanReport.findings.find((f) => f.id === 'no-pause-cues');
+  assert.ok(optionalTip);
+  assert.ok(optionalTip.titleFa.includes('[breath]'));
+  assert.ok(optionalTip.detailFa.includes('[PAUSE]')); // only as warning "از [PAUSE] استفاده نکن"
+
+  // 3) Two-file extraction: extractCosyVoiceTimedScriptFromAiOutput + fallback stripping
+  const twoFileOutput = [
+    'Sure! Here are your two deliverables.',
+    OUTPUT_DELIMITERS.cleanScriptStart,
+    'Gravitational waves can kick a newborn black hole.',
+    "It doesn't happen gently. The recoil can reach thousands of kilometers per second.",
+    OUTPUT_DELIMITERS.cleanScriptEnd,
+    '',
+    OUTPUT_DELIMITERS.cosyTimedScriptStart,
+    '[00:00–00:25] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+    'Instruction: Speak as a curious science-documentary narrator opening an investigation.',
+    'Text to synthesize: Gravitational waves can kick a newborn black hole.',
+    '',
+    '[00:25–00:55] | Section: Mechanism | Code: [COSYVOICE O] | Speaker: Mohsen | Speed: 1.00x',
+    'Instruction: Use a calm, intellectually engaging delivery.',
+    "Text to synthesize: It doesn't happen gently. The recoil can reach thousands of kilometers per second.",
+    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
+  ].join('\n');
+
+  const cosyFile = extractCosyVoiceTimedScriptFromAiOutput(twoFileOutput);
+  assert.equal(cosyFile.extracted, true);
+  assert.equal(cosyFile.sectionCount, 2);
+  assert.ok(cosyFile.text.includes('Instruction: Speak as a curious'));
+  assert.ok(cosyFile.text.includes('[00:25–00:55]'));
+
+  // Priority-2 fallback strips COSYVOICE_TIMED_SCRIPT when CLEAN delimiters are omitted
+  const timedOnlyFallback = [
+    'Sure! Here is the script.',
+    'Gravitational waves can kick a newborn black hole.',
+    "It doesn't happen gently.",
+    OUTPUT_DELIMITERS.cosyTimedScriptStart,
+    '[00:00–00:25] | Section: Hook | Code: [COSYVOICE B]',
+    'Instruction: Speak calmly.',
+    'Text to synthesize: Duplicate timed copy.',
+    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
+  ].join('\n');
+  const cleanFallback = extractCleanScriptFromAiOutput(timedOnlyFallback);
+  assert.equal(cleanFallback.extracted, true);
+  assert.equal(cleanFallback.cleanText.includes('Duplicate timed copy'), false);
+  assert.equal(cleanFallback.cleanText.includes('[00:00–00:25]'), false);
+
+  // 4) Prompt requests BOTH downloadable files, stays pure English, and stays under 24,000 chars
+  const recoilBuilt = buildProjectPrompt({
+    project: {
+      id: 'p-recoil',
+      name: 'Black Hole Recoil in Quasars',
+      description: 'Testing gravitational-wave kick signatures across nearly 100,000 quasars.',
+      storyIds: [],
+      videoIds: [],
+      createdAt: NOW,
+      updatedAt: NOW,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'scientific',
+    audienceDepth: 'broad',
+    capturedAt: NOW,
+  });
+  assert.equal(recoilBuilt.isLarge, false);
+  assert.ok(recoilBuilt.charCount < 24_000);
+  assert.ok(recoilBuilt.prompt.includes('clean_tts_script.txt'));
+  assert.ok(recoilBuilt.prompt.includes('cosyvoice_production_script.txt'));
+  assert.ok(recoilBuilt.prompt.includes(OUTPUT_DELIMITERS.cosyTimedScriptStart));
+  assert.ok(recoilBuilt.prompt.includes(OUTPUT_DELIMITERS.cosyTimedScriptEnd));
+  assert.ok(recoilBuilt.prompt.includes('Per-paragraph rhythm rule'));
+  assert.ok(recoilBuilt.prompt.includes('Broad Appeal, Intellectual Depth'));
+  assert.equal(
+    (recoilBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
+    recoilBuilt.embeddedCosyVoiceCodes.length,
+  );
+  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(recoilBuilt.prompt), false);
+  assert.ok(recoilBuilt.persianAuditPrompt.includes('cosyvoice_production_script.txt'));
+  assert.ok(recoilBuilt.persianAuditPrompt.includes('چک ۲ فایل خروجی'));
+  assert.equal(AUDIENCE_DEPTH_OPTIONS.find((o) => o.id === 'broad')?.label, 'عمومی با عمق علمی');
 });

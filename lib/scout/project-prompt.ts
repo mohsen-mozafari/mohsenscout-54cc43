@@ -54,9 +54,9 @@ export const AUDIENCE_DEPTH_OPTIONS: ReadonlyArray<{
 }> = [
   {
     id: 'broad',
-    label: 'وایرال عمومی',
+    label: 'عمومی با عمق علمی',
     enDirective:
-      'Broad Curiosity Mass-Appeal (accessible to any curious viewer without sacrificing accuracy; clear human-scale analogies, zero unnecessary math jargon, high shareability).',
+      'Broad Appeal, Intellectual Depth (V2.1 default: accessible to any curious viewer without dumbing down the science; concrete human-scale analogies, zero unnecessary math jargon, high shareability).',
   },
   {
     id: 'deep',
@@ -66,9 +66,9 @@ export const AUDIENCE_DEPTH_OPTIONS: ReadonlyArray<{
   },
   {
     id: 'story',
-    label: 'معمایی و داستانی',
+    label: 'تحقیقی و معمایی',
     enDirective:
-      'Mystery-First Narrative Arc (organize around detective-style unanswered puzzles, historical discovery pivots, scientist dilemmas, and escalating reveals).',
+      'Investigative Mystery Arc (organize around observation -> question -> credible explanations -> evidence evaluation -> honest remaining unknowns; zero fake suspense).',
   },
 ];
 
@@ -77,10 +77,10 @@ export const PROMPT_MODES: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: 'long', label: 'سناریوی بلند', hint: 'ساختار وایرال + فصل‌بندی + تدوین' },
-  { id: 'short', label: 'Shorts', hint: '۳۰ تا ۶۰ ثانیه با قلاب و حلقه' },
-  { id: 'titles', label: 'عنوان و قلاب', hint: '۱۵ تیتر امتیازدار + ۶ قلاب + تامنیل' },
-  { id: 'audit', label: 'پژوهش و فکت‌چک', hint: 'پر کردن شکاف منابع + نقشه ضبط' },
+  { id: 'long', label: 'سناریوی بلند', hint: '۲ فایل TTS + فصل‌بندی + تدوین ۲D' },
+  { id: 'short', label: 'Shorts', hint: '۳۰ تا ۶۰ ثانیه + حلقه + ۲ فایل TTS' },
+  { id: 'titles', label: 'عنوان و قلاب', hint: '۱۵ تیتر امتیازدار + ۶ قلاب + تامنیل ۲D' },
+  { id: 'audit', label: 'پژوهش و فکت‌چک', hint: 'شکاف منابع + لایسنس + نقشه ضبط' },
 ];
 
 export const PROMPT_TONES: ReadonlyArray<{
@@ -1750,10 +1750,19 @@ function buildEnglishOutputContract(
   includeCosyVoicePlan = true,
 ): string {
   const isoNote = [
-    '**MANDATORY OUTPUT ISOLATION CONTRACT (CRITICAL — NO MIXED META-TEXT):**',
-    '- Separate **pure spoken narration** from commentary, packaging, editing cues, and source tables using the EXACT delimiter markers below so the creator can paste the script directly into CosyVoice 3 AND the app’s offline AI detector with ZERO cleanup.',
-    `- Inside \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\`: output **100% pure speakable English prose ONLY** — zero intro/outro chatter, zero markdown (\`**\`, \`#\`), zero URLs, zero editing cues (\`[B-ROLL]\`, \`[SFX]\`, \`[ON-SCREEN TEXT]\`, \`[EVIDENCE OVERLAY]\`, \`[COSYVOICE X]\`).${includeCosyVoicePlan ? ' Sparse `[breath]` or `<strong>2–5 key words</strong>` allowed ONLY if genuinely needed.' : ''}`,
-    '- **Downloadable File Option:** If your AI environment supports creating/exporting files, ALSO provide the Clean TTS Script block as a downloadable plain-text file named `clean_tts_script.txt` (UTF-8, zero commentary inside the file).',
+    '**TWO-FILE OUTPUT ISOLATION CONTRACT (CRITICAL — NO MIXED META-TEXT):**',
+    '- Output **TWO separate plain-text deliverables** (and if your environment supports file downloads, provide BOTH as UTF-8 `.txt` files):',
+    `  1. **\`clean_tts_script.txt\`** inside \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\`: **100% pure speakable English prose ONLY** — zero timestamps, zero markdown, zero URLs, zero \`[B-ROLL]\`/\`[SFX]\`/\`[COSYVOICE X]\`/\`[PAUSE]\` tags.${includeCosyVoicePlan ? ' Sparse `[breath]` or `<strong>2–5 key words</strong>` allowed only when earned.' : ''}`,
+    `  2. **\`cosyvoice_production_script.txt\`** inside \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` ... \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\`: **complete section-by-section CosyVoice 3 WebUI file from \`00:00\` to end**, repeating every spoken line under its timestamp so the creator never jumps between sections:`,
+    '     `[00:00–00:35] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
+    '     `Instruction: <ONE complete ready-to-copy Instruction for that code>`',
+    '     `Text to synthesize: <exact verbatim spoken lines from clean_tts_script.txt for this section>`',
+  ].join('\n');
+
+  const cosyTimedPlaceholder = [
+    OUTPUT_DELIMITERS.cosyTimedScriptStart,
+    '(Full timestamped 00:00-to-end CosyVoice 3 production script: each semantic section with exact timestamp, single [COSYVOICE X] code, ready-to-copy Instruction, and verbatim Text to synthesize — zero [PAUSE] tags.)',
+    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
   ].join('\n');
 
   const deliverables = (() => {
@@ -1777,14 +1786,15 @@ function buildEnglishOutputContract(
       return [
         isoNote,
         '',
-        '**PURE-SCRIPT RULE:** Spend **90%+ of your entire response on the finished spoken English script.** ZERO title brainstorms, ZERO essays, **NO markdown image embeds (`![...](...)`)**.',
+        '**PURE-SCRIPT RULE:** Spend **90%+ of your entire response on the two script files.** ZERO title brainstorms, ZERO essays, **NO markdown image embeds (`![...](...)`)**.',
         '',
         OUTPUT_DELIMITERS.cleanScriptStart,
-        `(Write ONLY the complete, Pass-B polished ${targetMeta.targetWords} spoken English narration locked onto the winning Title/Angle in Section 1 — ready to paste directly into CosyVoice 3 & AI Checker.)`,
+        `(Write ONLY the complete, Pass-B polished ${targetMeta.targetWords} spoken English narration locked onto the winning Title/Angle in Section 1 — ready for AI Checker.)`,
         OUTPUT_DELIMITERS.cleanScriptEnd,
         '',
+        ...(includeCosyVoicePlan ? [cosyTimedPlaceholder, ''] : []),
         OUTPUT_DELIMITERS.directorScriptStart,
-        `- Compact **Section-to-Cue Map** matching the Clean TTS Script line beats: assign one \`[COSYVOICE X]\` letter per semantic section, \`[B-ROLL]\` / 2D \`Cavalry\` visual ideas, \`[EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT]\`, and \`[SFX]\` / \`[MUSIC SHIFT]\` notes.`,
+        `- Compact **Visual Cue Map**: \`Section | [B-ROLL] / 2D Cavalry-Natron visual | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX] / [MUSIC SHIFT]\`.`,
         OUTPUT_DELIMITERS.directorScriptEnd,
         '',
         OUTPUT_DELIMITERS.researchSourcesStart,
@@ -1805,8 +1815,9 @@ function buildEnglishOutputContract(
         `(Write ONLY the complete ${targetMeta.targetWords} pure spoken English Short narration with a verified seamless loop ending back into line 1 — ZERO bracketed cues, ZERO markdown.)`,
         OUTPUT_DELIMITERS.cleanScriptEnd,
         '',
+        ...(includeCosyVoicePlan ? [cosyTimedPlaceholder, ''] : []),
         OUTPUT_DELIMITERS.directorScriptStart,
-        '- Beat-by-beat 2–4s visual cues (`[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[EVIDENCE OVERLAY]`, `[COSYVOICE X]`).',
+        '- Beat-by-beat 2–4s visual cues (`[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[EVIDENCE OVERLAY]`).',
         OUTPUT_DELIMITERS.directorScriptEnd,
         '',
         OUTPUT_DELIMITERS.researchSourcesStart,
@@ -1845,7 +1856,7 @@ function buildEnglishOutputContract(
     return [
       isoNote,
       '',
-      '**TOKEN-BUDGET RULE (SCRIPT-FIRST, NO 1,000-WORD FLUFF):** Spend **~75%+ of your entire response on the isolated Clean TTS Script block**. Keep packaging, director cues, and source ledger razor-short and scannable. **NO markdown image embeds (`![...](...)`) anywhere.**',
+      '**TOKEN-BUDGET RULE (SCRIPT-FIRST, NO 1,000-WORD FLUFF):** Spend **~75%+ of your entire response on the isolated Clean TTS Script block (and matching CosyVoice production file)**. Keep packaging, director cues, and source ledger razor-short and scannable. **NO markdown image embeds (`![...](...)`) anywhere.**',
       '',
       OUTPUT_DELIMITERS.packagingStart,
       '- **Angle Delta (MAX 3 crisp lines):** *(a)* what most channels say that we refuse to repeat, *(b)* new primary-science finding (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY]`), *(c)* real viewer question/objection we answer.',
@@ -1853,16 +1864,17 @@ function buildEnglishOutputContract(
       OUTPUT_DELIMITERS.packagingEnd,
       '',
       OUTPUT_DELIMITERS.cleanScriptStart,
-      `(Write ONLY the finished, filmable, Pass-B polished ${targetMeta.targetWords} spoken English narration — zero-intro 0–5s cold open, Show How We Know epistemic clarity, varied burstiness, natural contractions, no bow-tie closers, 60–90s re-hooks, 1 genuine midpoint flip, honest caveats, crisp payoff ending. ZERO bracketed edit cues, ZERO markdown, ZERO URLs inside this block!)`,
+      `(Write ONLY the finished, Pass-B polished ${targetMeta.targetWords} spoken English narration — zero-intro 0–5s cold open, Show How We Know clarity, varied burstiness, contractions, no bow-tie closers, 60–90s re-hooks, midpoint flip, honest caveats, crisp payoff. ZERO edit cues, ZERO timestamps, ZERO markdown, ZERO URLs!)`,
       OUTPUT_DELIMITERS.cleanScriptEnd,
       '',
+      ...(includeCosyVoicePlan ? [cosyTimedPlaceholder, ''] : []),
       OUTPUT_DELIMITERS.directorScriptStart,
-      "- Compact chapter-by-chapter cue map: `Section | [COSYVOICE X] (1 code per section — never merge) | [B-ROLL] / 2D Cavalry-Natron visual | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX] / [MUSIC SHIFT]`.",
+      "- Compact chapter cue map: `Section | [B-ROLL] / 2D Cavalry-Natron visual | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX] / [MUSIC SHIFT]`.",
       OUTPUT_DELIMITERS.directorScriptEnd,
       '',
       OUTPUT_DELIMITERS.researchSourcesStart,
       '- **Tight Claim–Evidence & License Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Visual/License Note (incl. ESA / ESA-Webb credit) | Safest Spoken Wording`).',
-      '- **Compact YouTube SEO Package** — human description (with primary sources + ESA/ESA-Webb on-screen credit reminder), chapter timestamps (if helpful), 6–10 focused tags, 3–5 hashtags, Playlist suggestion (distinct from Pillar), English subtitle QA check, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
+      '- **Compact YouTube SEO Package** — human description (primary sources + ESA/ESA-Webb on-screen credit reminder), chapters, 6–10 tags, 3–5 hashtags, Playlist (distinct from Pillar), subtitle QA, 1 pinned comment, short `[ ]`/`[x]` checklist.',
       OUTPUT_DELIMITERS.researchSourcesEnd,
     ].join('\n');
   })();
@@ -1918,8 +1930,8 @@ export function buildPersianAuditFollowUpPrompt(params: {
 
   const translationDirective =
     persianStyle === 'natural'
-      ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد، قید احتیاط («حدوداً»، «تخمینی») یا دستور داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[PAUSE]`) را حذف نکن.'
-      : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** و دستورهای داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[PAUSE]`) را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن.';
+      ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد، قید احتیاط («حدوداً»، «تخمینی») یا دستور داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[breath]`) را حذف نکن.'
+      : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** و دستورهای داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[breath]`) را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن.';
 
   const dynamicGapLines =
     params.audit && params.audit.gaps.length > 0
@@ -1946,7 +1958,8 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + چک تخصصی TTS (از ۱۰):**',
     '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
     '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
-    '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
+    '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — مخصوص خروجی CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
+    '   - **چک ۲ فایل خروجی:** تأیید کن که **(۱) `clean_tts_script.txt`** کاملاً خالص و بدون تایم‌استمپ/تگ است و **(۲) `cosyvoice_production_script.txt`** از `00:00` تا پایان همه بخش‌ها را با تایم‌استمپ، یک کد/دستور کامل `Instruction` و متن منطبق `Text to synthesize` پوشش می‌دهد.',
     '   - **ممیزی هویت کانال V2.1:** کوتاه بررسی کن که (الف) اصل **Show How We Know** و جداسازی `What We Know / What It Means / What We Still Don’t Know` رعایت شده، (ب) برچسب‌های شواهد (`OBSERVED IMAGE`, `MEASURED DATA`, `MODEL / SIMULATION`, `ARTIST’S CONCEPT`) درست پیشنهاد شده‌اند، و (ج) اعتباردهی **ESA / ESA-Webb (CC BY 4.0 روی تصویر یا تیتراژ پایانی)** فراموش نشده است.',
     '',
     '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**',

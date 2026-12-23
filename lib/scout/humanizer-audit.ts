@@ -32,6 +32,12 @@ export interface CleanScriptExtractionResult {
   strippedChars: number;
 }
 
+export interface CosyVoiceTimedExtractionResult {
+  text: string;
+  extracted: boolean;
+  sectionCount: number;
+}
+
 export interface ScriptAuditReport {
   wordCount: number;
   sentenceCount: number;
@@ -74,6 +80,30 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+export function extractCosyVoiceTimedScriptFromAiOutput(
+  rawInput: string,
+): CosyVoiceTimedExtractionResult {
+  const normalized = rawInput.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return { text: '', extracted: false, sectionCount: 0 };
+
+  const startRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptStart), 'i');
+  const endRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptEnd), 'i');
+  const startMatch = startRe.exec(normalized);
+  if (!startMatch) return { text: '', extracted: false, sectionCount: 0 };
+
+  const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
+  const endMatch = endRe.exec(afterStart);
+  const inner = (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
+    .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+  if (!inner) return { text: '', extracted: false, sectionCount: 0 };
+
+  const sectionCount = (inner.match(/\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g) ?? [])
+    .length;
+  return { text: inner, extracted: true, sectionCount };
+}
+
 export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExtractionResult {
   const normalized = rawInput.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
@@ -111,9 +141,20 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     }
   }
 
-  // Priority 2: Smart stripping of wrapper AI chatter, source tables, and editing cues
+  // Priority 2: Smart stripping of wrapper AI chatter, CosyVoice timed blocks, source tables, and editing cues
   let working = normalized;
   let didStrip = false;
+
+  // Strip COSYVOICE_TIMED_SCRIPT block if pasted without CLEAN_TTS_SCRIPT delimiters
+  const cosyBlockRe = new RegExp(
+    `${escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptStart)}[\\s\\S]*?(?:${escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptEnd)}|$)`,
+    'gi',
+  );
+  if (cosyBlockRe.test(working)) {
+    working = working.replace(cosyBlockRe, '\n').trim();
+    didStrip = true;
+    strippedReasonsFa.push('بلوک تایم‌استمپ‌شده CosyVoice جدا شد تا امتیاز متن خالص را خراب نکند');
+  }
 
   // Unwrap isolated fenced code block if the whole paste is wrapped in ```
   const fencedOnlyMatch = working.match(/^```(?:text|txt|markdown|md)?\s*\n([\s\S]+?)\n```\s*$/i);
@@ -260,14 +301,25 @@ function stdDev(nums: number[]): number {
   return Math.sqrt(variance);
 }
 
-function snippetFromMatch(text: string, regex: RegExp, maxLen = 78): string | null {
-  const re = new RegExp(regex.source, regex.flags.replace('g', ''));
-  const m = re.exec(text);
-  if (!m) return null;
-  const start = Math.max(0, m.index - 22);
-  const end = Math.min(text.length, m.index + m[0].length + 28);
-  const raw = text.slice(start, end).replace(/\s+/g, ' ').trim();
-  return `"${start > 0 ? '...' : ''}${raw.slice(0, maxLen)}${end < text.length ? '...' : ''}"`;
+function collectSnippets(text: string, regex: RegExp, maxItems = 4, radius = 26): string[] {
+  const flags = regex.flags.includes('g') ? regex.flags : `${regex.flags}g`;
+  const re = new RegExp(regex.source, flags);
+  const out: string[] = [];
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(text)) !== null && out.length < maxItems) {
+    const start = Math.max(0, match.index - radius);
+    const end = Math.min(text.length, match.index + match[0].length + radius);
+    const snippet = text.slice(start, end).replace(/\s+/g, ' ').trim();
+    out.push(`"${start > 0 ? '...' : ''}${snippet}${end < text.length ? '...' : ''}"`);
+    if (match[0].length === 0) re.lastIndex += 1;
+  }
+  return out;
+}
+
+function truncateQuote(sentence: string, maxLen = 110): string {
+  const clean = sentence.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxLen) return clean;
+  return `${clean.slice(0, maxLen - 3).trim()}...`;
 }
 
 export function auditEnglishScriptForHumanAndTts(
@@ -346,8 +398,9 @@ export function auditEnglishScriptForHumanAndTts(
   for (const item of SHARED_AI_CLICHE_RULES) {
     const matches = spokenText.match(item.regex);
     if (matches && matches.length > 0) {
+      const exactForms = Array.from(new Set(matches.map((m) => m.trim()))).slice(0, 3);
       clicheHits.push(`${item.label} (${matches.length}×)`);
-      clicheReplacements.push(`"${item.label}" → ${item.replacementEn}`);
+      clicheReplacements.push(`"${exactForms.join('" / "')}" → ${item.replacementEn}`);
     }
   }
   if (clicheHits.length > 0) {
@@ -362,8 +415,8 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'این عبارت‌ها در راهنمای CosyVoice 3 و لیست ضد-AI ممنوع هستند و لحن مستند را ماشینی یا شبیه تریلر تبلیغاتی می‌کنند.',
       examples: clicheHits.slice(0, 6),
-      fixInstructionEn: `Remove every banned AI cliché / stiff transition and apply these natural swaps: ${clicheReplacements
-        .slice(0, 6)
+      fixInstructionEn: `Replace these exact banned AI clichés / stiff transitions: ${clicheReplacements
+        .slice(0, 8)
         .join(' | ')}.`,
     });
   }
@@ -376,6 +429,7 @@ export function auditEnglishScriptForHumanAndTts(
   );
   if (emDashCount > allowedEmDashes) {
     const excess = emDashCount - allowedEmDashes;
+    const emSnippets = collectSnippets(spokenText, /—/g, 5, 22);
     humanScore -= Math.min(20, 7 + excess * 4);
     ttsScore -= Math.min(12, excess * 3);
     findings.push({
@@ -385,8 +439,8 @@ export function auditEnglishScriptForHumanAndTts(
       titleFa: `استفاده زیاد از خط تیره بلند (${emDashCount} بار — سقف مجاز ${allowedEmDashes})`,
       detailFa:
         'تکرار خط تیره بلند (—) هم امضای معروف متن‌های هوش مصنوعی است و هم مکث‌های گوینده CosyVoice 3 را به هم می‌ریزد.',
-      examples: [`${emDashCount}× "—"`],
-      fixInstructionEn: `Cut em-dashes (—) down to at most ${allowedEmDashes}; split clauses into crisp periods or natural commas.`,
+      examples: [`${emDashCount}× "—"`, ...emSnippets.slice(0, 2)],
+      fixInstructionEn: `Cut em-dashes (—) from ${emDashCount} down to at most ${allowedEmDashes} by replacing em-dashes with periods or commas in these lines: ${emSnippets.join(' | ')}.`,
     });
   }
 
@@ -411,8 +465,7 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'اگر این متن را مستقیم به CosyVoice 3 بدهی، علامت‌های `**` یا `#` یا آدرس `https://` را خراب یا نامفهوم می‌خواند.',
       examples,
-      fixInstructionEn:
-        'Strip all markdown formatting (**bold**, # headings, bullets) and raw URLs from spoken narration lines so Text to synthesize contains pure spoken prose.',
+      fixInstructionEn: `Strip ALL markdown formatting (**bold**, # headings, bullets) and raw URLs from spoken narration lines — specifically fix: ${examples.map((e) => `"${truncateQuote(e, 70)}"`).join(' | ')}.`,
     });
   }
 
@@ -423,6 +476,10 @@ export function auditEnglishScriptForHumanAndTts(
   if (longSentences.length > 0) {
     ttsScore -= Math.min(34, 10 + longSentences.length * 8);
     rhythmScore -= Math.min(18, longSentences.length * 4);
+    const longFormatted = longSentences.slice(0, 6).map((s) => {
+      const wc = s.split(/\s+/).filter(Boolean).length;
+      return `(${wc}w) "${truncateQuote(s, 120)}"`;
+    });
     findings.push({
       id: 'long-tts-sentences',
       category: 'tts',
@@ -436,11 +493,8 @@ export function auditEnglishScriptForHumanAndTts(
       titleFa: `${longSentences.length} جمله بیش از حد طولانی برای صداگذاری (بالای ${rules.maxSpokenSentenceWords} کلمه)`,
       detailFa:
         'جمله‌های بلند باعث می‌شوند CosyVoice 3 بی‌نفس، یکنواخت یا با آهنگ تکراری بخواند. آن‌ها را به جمله‌های ۸ تا ۱۸ کلمه‌ای بشکن.',
-      examples: longSentences.slice(0, 3).map((s) => {
-        const wc = s.split(/\s+/).filter(Boolean).length;
-        return `(${wc}w) "${s.slice(0, 82)}${s.length > 82 ? '...' : ''}"`;
-      }),
-      fixInstructionEn: `Split every sentence over ${rules.maxSpokenSentenceWords} words into crisp ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} word spoken beats with clean periods.`,
+      examples: longFormatted.slice(0, 3),
+      fixInstructionEn: `Split EACH of these ${longSentences.length} sentence(s) over ${rules.maxSpokenSentenceWords} words into two crisp ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} word spoken sentences with clean periods: ${longFormatted.join(' | ')}.`,
     });
   }
 
@@ -470,6 +524,7 @@ export function auditEnglishScriptForHumanAndTts(
 
   if (symbolHazardCount > 0) {
     ttsScore -= Math.min(32, 8 + symbolHazardCount * 7);
+    const exactTokens = symbolExamples.slice(0, 8).join(', ');
     findings.push({
       id: 'tts-symbols-and-parens',
       category: 'tts',
@@ -478,13 +533,14 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `10^`، `km/s`، `vs.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
       examples: symbolExamples.slice(0, 5),
-      fixInstructionEn:
-        'Spell out every symbol, shorthand unit, power notation, percentage, and vs. abbreviation into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "10^4" -> "ten thousand", "%" -> "percent", "vs." -> "versus"), and remove parenthetical asides from spoken narration.',
+      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "10^4" -> "ten thousand", "%" -> "percent", "vs." -> "versus"), and remove parenthetical asides.`,
     });
   }
 
   // 6. Monotone rhythm / low burstiness
   if (sentenceLengths.length >= 5 && burstinessStdDev < rules.minBurstinessStdDev) {
+    const minLen = Math.min(...sentenceLengths);
+    const maxLen = Math.max(...sentenceLengths);
     rhythmScore -= 18;
     ttsScore -= 8;
     findings.push({
@@ -495,45 +551,69 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'طول جمله‌ها بیش از حد شبیه هم است که هم امضای AI است و هم خروجی صداگذاری را یکنواخت و خسته‌کننده می‌کند.',
       examples: [
-        `std dev = ${burstinessStdDev} (lengths: ${sentenceLengths.slice(0, 7).join(', ')})`,
+        `std dev = ${burstinessStdDev} (min=${minLen}w, avg=${avgWordsPerSentence}w, max=${maxLen}w)`,
       ],
-      fixInstructionEn: `Raise spoken burstiness (std dev >= ${rules.minBurstinessStdDev}): alternate short 3–6 word punches with 14–18 word explanation sentences.`,
+      fixInstructionEn: `Raise spoken burstiness from std dev ${burstinessStdDev} to >= ${rules.minBurstinessStdDev} (current sentence lengths: min ${minLen}w, avg ${avgWordsPerSentence}w, max ${maxLen}w): shorten ~1 in every 4–5 medium sentences to a punchy 3–6 word beat, and combine a few choppy pairs into crisp 15–19 word explanations.`,
     });
   }
 
-  // 7. Consecutive similar-length sentence run
+  // 7. Consecutive similar-length sentence runs — collect ALL non-overlapping runs so ONE polish pass clears every single one!
   if (sentenceLengths.length >= 4) {
-    let run = 1;
-    let maxRun = 1;
+    const uniformRuns: Array<{ startIdx: number; endIdx: number }> = [];
     let runStartIdx = 0;
-    let worstStartIdx = 0;
+    let runLen = 1;
     for (let i = 1; i < sentenceLengths.length; i += 1) {
       const prev = sentenceLengths[i - 1] ?? 0;
       const curr = sentenceLengths[i] ?? 0;
       if (Math.abs(curr - prev) <= rules.similarLengthToleranceWords) {
-        run += 1;
-        if (run > maxRun) {
-          maxRun = run;
-          worstStartIdx = runStartIdx;
-        }
+        runLen += 1;
       } else {
-        run = 1;
+        if (runLen > rules.maxConsecutiveSimilarLengthRun) {
+          uniformRuns.push({ startIdx: runStartIdx, endIdx: i - 1 });
+        }
         runStartIdx = i;
+        runLen = 1;
       }
     }
-    if (maxRun > rules.maxConsecutiveSimilarLengthRun) {
-      rhythmScore -= 12;
-      const sampleSlice = sentences.slice(worstStartIdx, worstStartIdx + 2);
+    if (runLen > rules.maxConsecutiveSimilarLengthRun) {
+      uniformRuns.push({ startIdx: runStartIdx, endIdx: sentenceLengths.length - 1 });
+    }
+
+    if (uniformRuns.length > 0) {
+      const maxRun = Math.max(...uniformRuns.map((r) => r.endIdx - r.startIdx + 1));
+      rhythmScore -= Math.min(20, 10 + (uniformRuns.length - 1) * 4);
+      const formattedRuns = uniformRuns.slice(0, 6).map((r, idx) => {
+        const items: string[] = [];
+        for (let k = r.startIdx; k <= r.endIdx; k += 1) {
+          const sent = sentences[k] ?? '';
+          const wc = sentenceLengths[k] ?? 0;
+          items.push(`(${wc}w) "${truncateQuote(sent, 72)}"`);
+        }
+        return `Run ${idx + 1} (${r.endIdx - r.startIdx + 1} consecutive sentences within ±${rules.similarLengthToleranceWords}w): ${items.join(' | ')}`;
+      });
+      const firstRun = uniformRuns[0]!;
+      const exampleItems: string[] = [];
+      for (
+        let k = firstRun.startIdx;
+        k <= Math.min(firstRun.endIdx, firstRun.startIdx + 3);
+        k += 1
+      ) {
+        exampleItems.push(
+          `(${sentenceLengths[k] ?? 0}w) "${truncateQuote(sentences[k] ?? '', 58)}"`,
+        );
+      }
       findings.push({
         id: 'uniform-sentence-run',
         category: 'rhythm',
-        severity: 'warning',
-        titleFa: `${maxRun} جمله پشت سر هم با طول تقریباً یکسان`,
+        severity: uniformRuns.length >= 2 ? 'critical' : 'warning',
+        titleFa:
+          uniformRuns.length > 1
+            ? `${uniformRuns.length} بخش با جمله‌های هم‌طول پیاپی (بدترین: ${maxRun} جمله پشت سر هم)`
+            : `${maxRun} جمله پشت سر هم با طول تقریباً یکسان`,
         detailFa:
-          'شنونده و سیستم‌های تشخیص متن، تکرار طول یکنواخت در ۴ جمله پیاپی را به‌عنوان الگوی ماشینی حس می‌کنند.',
-        examples: sampleSlice.map((s) => `"${s.slice(0, 62)}${s.length > 62 ? '...' : ''}"`),
-        fixInstructionEn:
-          'Break up consecutive same-length sentences by shortening one to 3–6 words or merging a crisp natural beat.',
+          'شنونده و سیستم‌های تشخیص متن، تکرار طول یکنواخت در ۴ جمله پیاپی را به‌عنوان الگوی ماشینی حس می‌کنند. همه بخش‌های زیر دقیقاً با نقل‌قول داخل دستور اصلاح قرار گرفته‌اند.',
+        examples: exampleItems,
+        fixInstructionEn: `Break ALL ${uniformRuns.length} consecutive same-length run(s) below by shortening ONE sentence inside EACH run to a punchy 3–6 word beat (do NOT merely swap two medium sentences, or you will keep the run alive): ${formattedRuns.join(' || ')}.`,
       });
     }
   }
@@ -610,6 +690,7 @@ export function auditEnglishScriptForHumanAndTts(
   // 11. Inflated -ing participle tails
   const ingTailMatches = spokenText.match(INFLATED_ING_TAIL_RE) ?? [];
   if (ingTailMatches.length > 0) {
+    const ingSnippets = collectSnippets(spokenText, INFLATED_ING_TAIL_RE, 4, 24);
     structureScore -= Math.min(18, ingTailMatches.length * 8);
     findings.push({
       id: 'inflated-ing-tail',
@@ -619,14 +700,14 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'افزودن عبارت‌هایی مثل «, highlighting a pivotal shift» به انتهای فکت، امضای کلاسیک متن هوش مصنوعی است.',
       examples: ingTailMatches.slice(0, 3).map((m) => m.trim()),
-      fixInstructionEn:
-        'Delete inflated ", highlighting/underscoring/marking a pivotal..." participle tails and end the sentence cleanly on the fact.',
+      fixInstructionEn: `Delete these inflated participle tails and end each sentence cleanly on the fact: ${ingSnippets.join(' | ')}.`,
     });
   }
 
   // 12. Staging & vague attributions ("experts agree", "many scientists believe")
   const vagueMatches = spokenText.match(STAGING_AND_VAGUE_ATTRIBUTION_RE) ?? [];
   if (vagueMatches.length > 0) {
+    const vagueSnippets = collectSnippets(spokenText, STAGING_AND_VAGUE_ATTRIBUTION_RE, 4, 22);
     structureScore -= Math.min(14, vagueMatches.length * 6);
     epistemicScore -= Math.min(10, vagueMatches.length * 4);
     findings.push({
@@ -637,18 +718,21 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'عبارت‌هایی مثل «experts agree» یا «I’m not saying X, but...» از استاندارد Show How We Know دور است؛ نام منبع یا مأموریت را بگو.',
       examples: vagueMatches.slice(0, 3),
-      fixInstructionEn:
-        'Replace vague attributions ("experts agree", "many scientists believe") and strawman staging with the exact mission, team, or measurement.',
+      fixInstructionEn: `Replace these vague attributions / strawman stagings with the exact mission, team, or measurement: ${vagueSnippets.join(' | ')}.`,
     });
   }
 
   // 13. Bow-tie paragraph closers
   if (paragraphs.length >= 3) {
-    const bowTieCount = paragraphs.filter((p) => {
+    const bowTieClosers: string[] = [];
+    for (const p of paragraphs) {
       const sents = splitSentences(p);
       const last = sents[sents.length - 1] ?? '';
-      return BOW_TIE_CLOSER_RE.test(last);
-    }).length;
+      if (BOW_TIE_CLOSER_RE.test(last)) {
+        bowTieClosers.push(`"${truncateQuote(last, 95)}"`);
+      }
+    }
+    const bowTieCount = bowTieClosers.length;
     if (bowTieCount / paragraphs.length > rules.maxBowTieCloserRatio && bowTieCount >= 2) {
       structureScore -= 14;
       findings.push({
@@ -658,9 +742,8 @@ export function auditEnglishScriptForHumanAndTts(
         titleFa: `بستن قالبی پاراگراف‌ها با جمله نتیجه‌گیر (${bowTieCount} از ${paragraphs.length} پاراگراف)`,
         detailFa:
           'وقتی بیشتر پاراگراف‌ها با جمله‌هایی مثل «Ultimately...» یا «Only time will tell» تمام شوند، متن خیلی هوش‌مصنوعی به نظر می‌رسد.',
-        examples: [`${bowTieCount}/${paragraphs.length} paragraphs end with bow-tie wrap-up`],
-        fixInstructionEn:
-          'Rewrite bow-tie paragraph closers so most paragraphs pull forward with an exception, concrete shift, or next clue instead of wrapping up neatly.',
+        examples: bowTieClosers.slice(0, 3),
+        fixInstructionEn: `Rewrite these exact bow-tie paragraph closers so they pull forward with a concrete shift, exception, or next clue instead of wrapping up neatly: ${bowTieClosers.slice(0, 5).join(' | ')}.`,
       });
     }
   }
@@ -668,7 +751,7 @@ export function auditEnglishScriptForHumanAndTts(
   // 14. Epistemic Overclaims (V2.1 Channel Trust Rule)
   const overclaimMatches = spokenText.match(EPISTEMIC_OVERCLAIM_RE) ?? [];
   if (overclaimMatches.length > 0) {
-    const sample = snippetFromMatch(spokenText, EPISTEMIC_OVERCLAIM_RE);
+    const overSnippets = collectSnippets(spokenText, EPISTEMIC_OVERCLAIM_RE, 4, 24);
     epistemicScore -= Math.min(35, 14 + overclaimMatches.length * 10);
     findings.push({
       id: 'epistemic-overclaim',
@@ -677,13 +760,13 @@ export function auditEnglishScriptForHumanAndTts(
       titleFa: `ادعای قطعی یا بزرگ‌نمایی علمی بدون قید عدم قطعیت (${overclaimMatches.length} مورد)`,
       detailFa:
         'طبق قاعده Epistemic Honesty در سند V2.1 کانال، بیان قطعیت ۱۰۰٪ یا «قطعاً بیگانه‌ها هستند» به اعتماد مخاطب و درآمدزایی لطمه می‌زند.',
-      examples: sample ? [sample, ...overclaimMatches.slice(0, 2)] : overclaimMatches.slice(0, 3),
-      fixInstructionEn:
-        'Qualify every overclaim with honest evidence framing ("estimates suggest", "current observations support", "researchers have not confirmed").',
+      examples: overSnippets.slice(0, 3),
+      fixInstructionEn: `Qualify these exact overclaims with honest evidence framing ("estimates suggest", "current observations support", "researchers have not confirmed"): ${overSnippets.join(' | ')}.`,
     });
   }
 
   // 15. Rhetorical question spam & Exclamation spam
+  const questionSentences = sentences.filter((s) => s.trim().endsWith('?'));
   const questionCount = (spokenText.match(/\?/g) ?? []).length;
   const maxAllowedQuestions = Math.max(
     rules.maxRhetoricalQuestionsPer150Words,
@@ -691,6 +774,7 @@ export function auditEnglishScriptForHumanAndTts(
   );
   if (wordCount >= 120 && questionCount > maxAllowedQuestions) {
     rhythmScore -= Math.min(14, (questionCount - maxAllowedQuestions) * 4);
+    const qExamples = questionSentences.slice(0, 5).map((s) => `"${truncateQuote(s, 75)}"`);
     findings.push({
       id: 'rhetorical-question-spam',
       category: 'rhythm',
@@ -698,8 +782,8 @@ export function auditEnglishScriptForHumanAndTts(
       titleFa: `تکرار زیاد سؤال بلاغی (${questionCount} سؤال — سقف پیشنهادی ${maxAllowedQuestions})`,
       detailFa:
         'در راهنمای CosyVoice 3 تاکید شده که سؤال بلاغی در هر پاراگراف آهنگ صدا را مصنوعی و تکراری می‌کند.',
-      examples: [`${questionCount}× "?" in ${wordCount} words`],
-      fixInstructionEn: `Trim rhetorical questions down to at most ${maxAllowedQuestions}; turn weak questions into clean declarative statements.`,
+      examples: qExamples.slice(0, 3),
+      fixInstructionEn: `Trim rhetorical questions from ${questionCount} down to at most ${maxAllowedQuestions} by turning weak ones into clean statements (found: ${qExamples.join(' | ')}).`,
     });
   }
 
@@ -709,6 +793,7 @@ export function auditEnglishScriptForHumanAndTts(
     Math.ceil((wordCount / 500) * rules.maxExclamationsPer500Words),
   );
   if (exclamationCount > maxAllowedExclamations) {
+    const exSnippets = collectSnippets(spokenText, /!/g, 5, 22);
     rhythmScore -= Math.min(12, (exclamationCount - maxAllowedExclamations) * 4);
     ttsScore -= 5;
     findings.push({
@@ -718,8 +803,8 @@ export function auditEnglishScriptForHumanAndTts(
       titleFa: `علامت تعجب بیش از حد (${exclamationCount} بار — سقف مجاز ${maxAllowedExclamations})`,
       detailFa:
         'تکرار علامت تعجب باعث هیجان مصنوعی در صدای CosyVoice 3 می‌شود و از وقار مستند علمی کم می‌کند.',
-      examples: [`${exclamationCount}× "!"`],
-      fixInstructionEn: `Replace excess exclamation marks (!) with periods so at most ${maxAllowedExclamations} remain.`,
+      examples: [`${exclamationCount}× "!"`, ...exSnippets.slice(0, 2)],
+      fixInstructionEn: `Replace excess exclamation marks (!) so at most ${maxAllowedExclamations} remain (change "!" to "." in: ${exSnippets.join(' | ')}).`,
     });
   }
 
@@ -770,19 +855,36 @@ export function auditEnglishScriptForHumanAndTts(
     });
   }
 
+  // 17b. Unsupported [PAUSE] tag (CosyVoice 3 v4.0 warns [PAUSE] may be read aloud!)
+  const unsupportedPauseMatches = scriptToAudit.match(/\[PAUSE\]/gi) ?? [];
+  if (unsupportedPauseMatches.length > 0) {
+    ttsScore -= Math.min(12, unsupportedPauseMatches.length * 4);
+    findings.push({
+      id: 'unsupported-pause-tag',
+      category: 'tts',
+      severity: 'warning',
+      titleFa: `توکن پشتیبانی‌نشده [PAUSE] پیدا شد (${unsupportedPauseMatches.length} بار)`,
+      detailFa:
+        'در راهنمای CosyVoice 3 (نسخه ۴) آمده است که `[PAUSE]` پشتیبانی نمی‌شود و ممکن است با صدا خوانده شود. به‌جایش از نقطه‌گذاری، پاراگراف جدید یا `[breath]` کم‌تعداد استفاده کن.',
+      examples: [`${unsupportedPauseMatches.length}× "[PAUSE]"`],
+      fixInstructionEn:
+        'Remove EVERY [PAUSE] tag (CosyVoice 3 does NOT support it and may read it aloud). Use natural periods/paragraph breaks or at most 1–2 [breath] cues.',
+    });
+  }
+
   // 18. Optional pacing info (0 penalty so clean Pass-B scripts still score 100/100!)
-  const pauseCount = (scriptToAudit.match(/\[PAUSE\]|\[breath\]/gi) ?? []).length;
-  if (wordCount >= 180 && pauseCount === 0) {
+  const breathPauseCount = (scriptToAudit.match(/\[breath\]/gi) ?? []).length;
+  if (wordCount >= 180 && breathPauseCount === 0) {
     findings.push({
       id: 'no-pause-cues',
       category: 'tts',
       severity: 'info',
-      titleFa: 'پیشنهاد اختیاری: بدون `[breath]` یا `[PAUSE]`',
+      titleFa: 'پیشنهاد اختیاری: بدون `[breath]`',
       detailFa:
-        'در متون بلند بالای ۱۸۰ کلمه، قرار دادن ۱ یا ۲ مکث/نفس فقط قبل از افشاگری‌های اصلی می‌تواند حس مستند را بهتر کند (امتیازی کسر نشده است).',
-      examples: ['Optional tip only — 0 penalty'],
+        'در متون بلند بالای ۱۸۰ کلمه، قرار دادن ۱ یا ۲ تگ `[breath]` فقط قبل از افشاگری‌های اصلی می‌تواند حس مستند را بهتر کند (امتیازی کسر نشده و از `[PAUSE]` استفاده نکن).',
+      examples: ['Optional tip only — 0 penalty (never use [PAUSE])'],
       fixInstructionEn:
-        'Optionally place 1–2 [breath] cues only at major thought boundaries before key reveals.',
+        'Optionally place 1–2 [breath] cues only at major thought boundaries before key reveals (never use [PAUSE]).',
     });
   }
 
@@ -821,7 +923,8 @@ export function auditEnglishScriptForHumanAndTts(
     actionableFindings.length > 0
       ? [
           'Do a SINGLE surgical polish pass on the English script below to hit 100/100 on human voice, rhythm, scientific honesty, and CosyVoice 3 TTS readiness.',
-          'Preserve ALL verified facts, numbers, and uncertainty caveats. Do NOT add meta-commentary, explanations, or editing cues inside the output block.',
+          'CRITICAL LOCK RULE: Edit ONLY the exact flagged lines listed below. Keep ALL unflagged sentences verbatim so you do NOT accidentally create new same-length runs or errors elsewhere.',
+          'Preserve ALL verified facts, numbers, and uncertainty caveats. Do NOT add meta-commentary, explanations, timestamps, [COSYVOICE X] codes, or [PAUSE] tags inside the output block.',
           '',
           `Fix these specific issues detected (${actionableFindings.length}):`,
           ...actionableFindings.map((f, idx) => `${idx + 1}. ${f.fixInstructionEn}`),
@@ -830,8 +933,8 @@ export function auditEnglishScriptForHumanAndTts(
           `- Return ONLY the polished pure spoken English script wrapped between:`,
           `  ${OUTPUT_DELIMITERS.cleanScriptStart}`,
           `  ${OUTPUT_DELIMITERS.cleanScriptEnd}`,
-          `- Target ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} words per sentence (hard max ${rules.maxSpokenSentenceWords}). Mix short 3–6 word beats with 14–18 word explanations (std dev >= ${rules.minBurstinessStdDev}).`,
-          `- Max ${allowedEmDashes} em-dashes (—), zero markdown (**bold**, # headings), zero URLs, zero parentheses, zero unspeakable symbols (~, 10^, km/s, %, vs.).`,
+          `- Target ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} words per sentence (hard max ${rules.maxSpokenSentenceWords}). Mix short 3–6 word beats with 14–18 word explanations (std dev >= ${rules.minBurstinessStdDev}; never ${rules.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${rules.similarLengthToleranceWords} words).`,
+          `- Max ${allowedEmDashes} em-dashes (—), zero markdown (**bold**, # headings), zero URLs, zero parentheses, zero [PAUSE] tags, zero unspeakable symbols (~, 10^, km/s, %, vs.).`,
           '',
           '--- DRAFT TO POLISH ---',
           scriptToAudit,
