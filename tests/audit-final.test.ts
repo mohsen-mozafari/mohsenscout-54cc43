@@ -1599,3 +1599,57 @@ void test('final audit — Prompt Studio isolates per-project drafts and DeskUI 
     'DeskUI Action must apply Persian RTL Vazirmatn styling when title contains Persian script',
   );
 });
+
+function asRecord(val: unknown): Record<string, unknown> {
+  if (!val || typeof val !== 'object' || Array.isArray(val)) {
+    assert.fail('Expected plain object');
+  }
+  return Object.fromEntries(Object.entries(val));
+}
+
+function asStringRecord(val: unknown): Record<string, string> {
+  const rec = asRecord(val);
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(rec)) {
+    if (typeof v !== 'string') {
+      assert.fail(`Expected string value for ${k}`);
+    }
+    out[k] = v;
+  }
+  return out;
+}
+
+void test('CI lockfile parity — package-lock.json root manifest matches package.json for npm ci', async () => {
+  const [pkgRaw, lockRaw] = await Promise.all([
+    readFile(new URL('../package.json', import.meta.url), 'utf8'),
+    readFile(new URL('../package-lock.json', import.meta.url), 'utf8'),
+  ]);
+  const pkg = asRecord(JSON.parse(pkgRaw) as unknown);
+  const lock = asRecord(JSON.parse(lockRaw) as unknown);
+  const packages = asRecord(lock.packages);
+  const rootLock = asRecord(packages['']);
+  const pkgVersion = pkg.version;
+  if (typeof pkgVersion !== 'string') assert.fail('Expected string package version');
+  assert.equal(lock.version, pkgVersion);
+  assert.equal(rootLock.version, pkgVersion);
+  const pkgDeps = asStringRecord(pkg.dependencies);
+  const pkgDevDeps = asStringRecord(pkg.devDependencies);
+  assert.deepEqual(asStringRecord(rootLock.dependencies), pkgDeps);
+  assert.deepEqual(asStringRecord(rootLock.devDependencies), pkgDevDeps);
+  for (const [dep, spec] of Object.entries(pkgDeps)) {
+    const locked = asRecord(packages[`node_modules/${dep}`]);
+    const lockedVersion = locked.version;
+    if (typeof lockedVersion !== 'string') {
+      assert.fail(`package-lock.json must lock node_modules/${dep}`);
+    }
+    if (/^\d+\.\d+\.\d+$/.test(spec)) {
+      assert.equal(lockedVersion, spec, `Exact dependency ${dep} must match lockfile version`);
+    } else if (spec.startsWith('~')) {
+      const [maj, min, patch] = spec.slice(1).split('.').map(Number);
+      const [lmaj, lmin, lpatch] = lockedVersion.split('.').map(Number);
+      assert.equal(lmaj, maj, `${dep} major mismatch in lockfile`);
+      assert.equal(lmin, min, `${dep} minor mismatch in lockfile`);
+      assert.ok((lpatch ?? 0) >= (patch ?? 0), `${dep} locked patch ${lockedVersion} < ${spec}`);
+    }
+  }
+});
