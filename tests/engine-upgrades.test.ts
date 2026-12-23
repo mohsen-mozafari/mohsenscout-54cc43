@@ -29,6 +29,11 @@ import {
 } from '../lib/scout/project-prompt';
 import { hydrateResearchSections, replayPreReadyMutations } from '../lib/scout/research-store';
 import { formatProjectMarkdown } from '../lib/scout/research-utils';
+import {
+  buildStudioMetaParts,
+  resolveStudioProject,
+  resolveWorkflowCopyLabel,
+} from '../lib/scout/prompt-studio';
 import { VOICE_CARD_PRESETS } from '../lib/scout/voice-card';
 import {
   extractCaptionTracksFromInnertubeJson,
@@ -2395,4 +2400,80 @@ void test('Voice Card Presets & Project Live Cache — hydrates per-project rese
   assert.equal(afterDelete.state.projects.length, 0);
   assert.equal(afterDelete.state.projectLiveCache['proj-cache-1'], undefined);
   assert.ok(afterDelete.sections.includes('search'));
+});
+
+void test('Prompt Studio — resolves route projectId cleanly, builds summary metadata, and wires full-page navigation', () => {
+  const sampleProjects = [
+    {
+      id: 'p1',
+      name: 'JWST Older',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 100,
+      updatedAt: 200,
+    },
+    {
+      id: 'p2',
+      name: 'Black Hole Latest',
+      storyIds: ['s1'],
+      videoIds: ['v1'],
+      createdAt: 150,
+      updatedAt: 900,
+    },
+  ];
+
+  assert.equal(resolveStudioProject([], 'p1'), null);
+  assert.equal(resolveStudioProject(sampleProjects, 'p1')?.id, 'p1');
+  assert.equal(resolveStudioProject(sampleProjects, ['p1', 'p2'])?.id, 'p1');
+  assert.equal(resolveStudioProject(sampleProjects, 'missing-id')?.id, 'p2');
+  assert.equal(resolveStudioProject(sampleProjects, undefined)?.id, 'p2');
+
+  const parts = buildStudioMetaParts({
+    storyCount: 2,
+    videoCount: 3,
+    cachedArticleCount: 1,
+    transcriptVideoCount: 0,
+    liveMatchCount: 4,
+    matchedSpaceCount: 0,
+    gapCount: 2,
+    radarVideoCount: 5,
+    pythonRowCount: 0,
+    channelVideoCount: 0,
+    searchVideoCount: 0,
+    noteCount: 1,
+    quoteCount: 0,
+    timestampCount: 0,
+    glossaryCount: 3,
+    verifiedUrlCount: 6,
+  });
+  assert.ok(parts.includes('2 خبر'));
+  assert.ok(parts.includes('3 ویدئو'));
+  assert.ok(parts.includes('1 متن کامل مقاله'));
+  assert.ok(!parts.some((p) => p.includes('زیرنویس')));
+  assert.ok(parts.includes('6 لینک تأییدشده'));
+
+  assert.equal(resolveWorkflowCopyLabel('single', false), 'کپی پرامپت اصلی');
+  assert.equal(resolveWorkflowCopyLabel('phase1', false), 'کپی مرحله ۱ (تیتر)');
+  assert.equal(resolveWorkflowCopyLabel('phase2', false), 'کپی مرحله ۲ (سناریو)');
+  assert.equal(resolveWorkflowCopyLabel('phase2', true), 'کپی شد');
+
+  const rootLayout = readFileSync(resolvePath(process.cwd(), 'app/_layout.tsx'), 'utf8');
+  const librarySrc = readFileSync(resolvePath(process.cwd(), 'app/(tabs)/library.tsx'), 'utf8');
+  const routeSrc = readFileSync(resolvePath(process.cwd(), 'app/project-prompt.tsx'), 'utf8');
+  const studioSrc = readFileSync(
+    resolvePath(process.cwd(), 'components/scout/ProjectPromptStudio.tsx'),
+    'utf8',
+  );
+
+  assert.ok(rootLayout.includes('name="project-prompt"'));
+  assert.ok(librarySrc.includes("pathname: '/project-prompt'"));
+  assert.ok(!librarySrc.includes('ProjectPromptModal'));
+  assert.ok(routeSrc.includes("goBackOrReplace('/library')"));
+  assert.ok(routeSrc.includes('ErrorBanner'));
+  assert.ok(studioSrc.includes('runAutonomousProjectResearch'));
+  assert.ok(studioSrc.includes('auditEnglishScriptForHumanAndTts'));
+  assert.ok(studioSrc.includes('VOICE_CARD_PRESETS'));
+  assert.ok(studioSrc.includes('saveCreatorVoiceCard'));
+  assert.ok(studioSrc.includes('buildProjectPrompt'));
+  assert.ok(studioSrc.includes('ErrorBanner'));
 });

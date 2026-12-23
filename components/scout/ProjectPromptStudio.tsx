@@ -1,0 +1,2816 @@
+import * as Clipboard from 'expo-clipboard';
+import { PressableFeedback } from 'heroui-native';
+import {
+  Activity,
+  AlertCircle,
+  AlertTriangle,
+  ArrowLeft,
+  ArrowRight,
+  BarChart3,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  FileText,
+  Globe,
+  Languages,
+  Mic,
+  Newspaper,
+  Radar,
+  RefreshCw,
+  Share2,
+  ShieldCheck,
+  SlidersHorizontal,
+  Sparkles,
+  X,
+} from 'lucide-react-native';
+import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  ActivityIndicator,
+  I18nManager,
+  Platform,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  Action,
+  displayFaText,
+  ErrorBanner,
+  hasPersianScript,
+  IconAction,
+} from '@/components/scout/DeskUI';
+import { getCachedArticle } from '@/lib/scout/article-reader';
+import type { Story } from '@/lib/scout/feed';
+import { auditEnglishScriptForHumanAndTts } from '@/lib/scout/humanizer-audit';
+import {
+  runAutonomousProjectResearch,
+  type LiveResearchProgress,
+  type LiveResearchSummary,
+} from '@/lib/scout/live-project-research';
+import { useNews, useSaved } from '@/lib/scout/news-store';
+import { collectOfflineProjectIntel } from '@/lib/scout/offline-prompt-intel';
+import {
+  AUDIENCE_DEPTH_OPTIONS,
+  buildProjectPrompt,
+  LONG_LENGTH_OPTIONS,
+  PROMPT_MODES,
+  PROMPT_TONES,
+  SHORT_LENGTH_OPTIONS,
+  type CachedArticleSnippet,
+  type LongPromptLength,
+  type PersianOutputStyle,
+  type ProjectPromptMode,
+  type ProjectPromptTone,
+  type PromptAudienceDepth,
+  type PromptWorkflow,
+  type ShortPromptLength,
+} from '@/lib/scout/project-prompt';
+import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
+import { useResearch } from '@/lib/scout/research-store';
+import type {
+  GlossaryEntry,
+  ItemAnnotation,
+  ResearchProject,
+  TimestampNote,
+} from '@/lib/scout/research-utils';
+import { faFont, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
+import {
+  EMPTY_VOICE_CARD,
+  hasVoiceCardContent,
+  loadCreatorVoiceCard,
+  saveCreatorVoiceCard,
+  VOICE_CARD_PRESETS,
+  type CreatorVoiceCard,
+} from '@/lib/scout/voice-card';
+import type { Video } from '@/lib/scout/youtube';
+import {
+  getCachedVideoTranscript,
+  type VideoTranscriptBundle,
+} from '@/lib/scout/youtube-transcripts';
+
+type PreviewTab = 'main' | 'persian' | 'check';
+type MobileSectionTab = 'config' | 'workspace';
+type CopyTarget = 'main' | 'persian' | 'fix' | null;
+
+export interface ProjectPromptStudioProps {
+  project: ResearchProject;
+  projects: readonly ResearchProject[];
+  stories: Story[];
+  videos: Video[];
+  annotations: Record<string, ItemAnnotation>;
+  timestampNotes: Record<string, TimestampNote[]>;
+  glossary: GlossaryEntry[];
+  onBack: () => void;
+  onSelectProject: (projectId: string) => void;
+}
+
+export function ProjectPromptStudio({
+  project,
+  projects,
+  stories,
+  videos,
+  annotations,
+  timestampNotes,
+  glossary,
+  onBack,
+  onSelectProject,
+}: ProjectPromptStudioProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(useThemeMode());
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const isWideDesktop = windowWidth >= 1020;
+  const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
+
+  const [mobileTab, setMobileTab] = useState<MobileSectionTab>('config');
+  const [mode, setMode] = useState<ProjectPromptMode>('long');
+  const [tone, setTone] = useState<ProjectPromptTone>('scientific');
+  const [audienceDepth, setAudienceDepth] = useState<PromptAudienceDepth>('broad');
+  const [longLength, setLongLength] = useState<LongPromptLength>('12-15m');
+  const [shortLength, setShortLength] = useState<ShortPromptLength>('45-60s');
+  const [requireWebVerification, setRequireWebVerification] = useState(true);
+  const [includeOfflineNewsIntel, setIncludeOfflineNewsIntel] = useState(true);
+  const [includeRadarIntel, setIncludeRadarIntel] = useState(true);
+  const [includeChannelIntel, setIncludeChannelIntel] = useState(true);
+  const [customFocus, setCustomFocus] = useState('');
+  const [workflow, setWorkflow] = useState<PromptWorkflow>('single');
+  const [selectedAngle, setSelectedAngle] = useState('');
+  const [persianStyle, setPersianStyle] = useState<PersianOutputStyle>('natural');
+  const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
+  const [voiceExpanded, setVoiceExpanded] = useState(false);
+  const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
+  const [auditExpanded, setAuditExpanded] = useState(false);
+  const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
+  const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
+  const [liveByProject, setLiveByProject] = useState<
+    Record<string, { stories: Story[]; summary: LiveResearchSummary | null; error: string }>
+  >({});
+  const [videoTranscripts, setVideoTranscripts] = useState<Record<string, VideoTranscriptBundle>>(
+    {},
+  );
+  const [liveRunningProjectId, setLiveRunningProjectId] = useState<string | null>(null);
+  const [liveProgress, setLiveProgress] = useState<LiveResearchProgress | null>(null);
+  const [copiedTarget, setCopiedTarget] = useState<CopyTarget>(null);
+  const [copyError, setCopyError] = useState('');
+  const [scriptCheckInput, setScriptCheckInput] = useState('');
+
+  const mountedRef = useRef(true);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const liveAbortRef = useRef<AbortController | null>(null);
+  const mobileScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  const spaceDeskStories = useNews((s) => s.space.items);
+  const youtubeDeskStories = useNews((s) => s.youtube.items);
+  const savedStoriesAll = useSaved((s) => s.items);
+  const savedVideosAll = useResearch((s) => s.savedVideos);
+  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
+  const radarHistory = useResearch((s) => s.radarHistory);
+  const lastPythonScout = useResearch((s) => s.lastPythonScout);
+  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
+  const lastSearch = useResearch((s) => s.lastSearch);
+  const projectLiveCache = useResearch((s) => s.projectLiveCache);
+  const setProjectLiveCache = useResearch((s) => s.setProjectLiveCache);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
+      liveAbortRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadCreatorVoiceCard().then((loaded) => {
+      if (!cancelled && mountedRef.current) setVoiceCard(loaded);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const currentLiveState = liveByProject[project.id];
+  const persistedLiveState = projectLiveCache[project.id];
+  const liveStories = useMemo(
+    () => currentLiveState?.stories ?? persistedLiveState?.stories ?? [],
+    [currentLiveState?.stories, persistedLiveState?.stories],
+  );
+  const liveSummary = currentLiveState?.summary ?? persistedLiveState?.summary ?? null;
+  const liveError = currentLiveState?.error ?? '';
+  const liveRunning = liveRunningProjectId === project.id;
+
+  const offlineIntel = useMemo(() => {
+    const mergedSpace = [...spaceDeskStories, ...savedStoriesAll];
+    return collectOfflineProjectIntel({
+      project,
+      projectStories: stories,
+      projectVideos: videos,
+      annotations,
+      glossary,
+      customFocus,
+      spaceDeskStories: mergedSpace,
+      liveStories,
+      youtubeDeskStories,
+      savedVideos: savedVideosAll,
+      videoTranscripts,
+      lastRadarSearch,
+      radarHistory,
+      lastPythonScout,
+      lastChannelAnalysis,
+      lastSearch,
+    });
+  }, [
+    annotations,
+    customFocus,
+    glossary,
+    lastChannelAnalysis,
+    lastPythonScout,
+    lastRadarSearch,
+    lastSearch,
+    liveStories,
+    project,
+    radarHistory,
+    savedStoriesAll,
+    savedVideosAll,
+    spaceDeskStories,
+    stories,
+    videoTranscripts,
+    videos,
+    youtubeDeskStories,
+  ]);
+
+  const storiesToHydrate = useMemo(() => {
+    const seen = new Set<string>();
+    const out: Story[] = [];
+    for (const s of stories) {
+      if (s.id && !seen.has(s.id)) {
+        seen.add(s.id);
+        out.push(s);
+      }
+    }
+    for (const m of offlineIntel.matchedSpaceStories) {
+      if (m.story.id && !seen.has(m.story.id)) {
+        seen.add(m.story.id);
+        out.push(m.story);
+      }
+    }
+    return out;
+  }, [offlineIntel.matchedSpaceStories, stories]);
+
+  const videoIdsKey = useMemo(() => {
+    const seen = new Set<string>();
+    const ids: string[] = [];
+    for (const v of videos) {
+      if (v.id && !seen.has(v.id)) {
+        seen.add(v.id);
+        ids.push(v.id);
+      }
+    }
+    for (const c of offlineIntel.radarIntel?.topCandidates ?? []) {
+      if (c.id && !seen.has(c.id)) {
+        seen.add(c.id);
+        ids.push(c.id);
+      }
+    }
+    for (const r of offlineIntel.pythonScoutIntel?.topRows ?? []) {
+      if (r.videoId && !seen.has(r.videoId)) {
+        seen.add(r.videoId);
+        ids.push(r.videoId);
+      }
+    }
+    for (const sv of offlineIntel.searchIntel?.topVideos ?? []) {
+      if (sv.id && !seen.has(sv.id)) {
+        seen.add(sv.id);
+        ids.push(sv.id);
+      }
+    }
+    return ids.join(',');
+  }, [
+    offlineIntel.pythonScoutIntel?.topRows,
+    offlineIntel.radarIntel?.topCandidates,
+    offlineIntel.searchIntel?.topVideos,
+    videos,
+  ]);
+
+  useEffect(() => {
+    if (storiesToHydrate.length === 0) return undefined;
+    let cancelled = false;
+    void (async () => {
+      const next: Record<string, CachedArticleSnippet> = {};
+      await Promise.all(
+        storiesToHydrate.map(async (story) => {
+          try {
+            const cached = await getCachedArticle(story.id);
+            if (cached && cached.paragraphs.length > 0) {
+              next[story.id] = {
+                title: cached.title,
+                paragraphs: cached.paragraphs,
+                fetchedAt: cached.fetchedAt,
+              };
+            }
+          } catch {
+            // Ignore cache read miss.
+          }
+        }),
+      );
+      if (!cancelled && mountedRef.current && Object.keys(next).length > 0) {
+        setCachedArticles((prev) => ({ ...prev, ...next }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [storiesToHydrate]);
+
+  useEffect(() => {
+    if (!videoIdsKey) return undefined;
+    const ids = videoIdsKey.split(',').filter(Boolean);
+    if (ids.length === 0) return undefined;
+    let cancelled = false;
+    void (async () => {
+      const next: Record<string, VideoTranscriptBundle> = {};
+      await Promise.all(
+        ids.map(async (videoId) => {
+          try {
+            const cached = await getCachedVideoTranscript(videoId);
+            if (cached) {
+              next[videoId] = cached;
+            }
+          } catch {
+            // Ignore cache read miss.
+          }
+        }),
+      );
+      if (!cancelled && mountedRef.current && Object.keys(next).length > 0) {
+        setVideoTranscripts((prev) => ({ ...prev, ...next }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [videoIdsKey]);
+
+  const activeCachedArticles = useMemo(
+    () => (storiesToHydrate.length > 0 ? cachedArticles : {}),
+    [cachedArticles, storiesToHydrate.length],
+  );
+
+  const activeTargetLength = mode === 'short' ? shortLength : longLength;
+
+  const built = useMemo(
+    () =>
+      buildProjectPrompt({
+        project,
+        stories,
+        videos,
+        annotations,
+        timestampNotes,
+        glossary,
+        cachedArticles: activeCachedArticles,
+        videoTranscripts,
+        liveResearchSummary: liveSummary,
+        offlineIntel,
+        includeOfflineNewsIntel,
+        includeRadarIntel,
+        includeChannelIntel,
+        mode,
+        tone,
+        audienceDepth,
+        targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
+        requireWebVerification,
+        customFocus,
+        workflow,
+        selectedAngle,
+        voiceCard,
+        persianStyle,
+      }),
+    [
+      activeCachedArticles,
+      activeTargetLength,
+      annotations,
+      audienceDepth,
+      customFocus,
+      glossary,
+      includeChannelIntel,
+      includeOfflineNewsIntel,
+      includeRadarIntel,
+      liveSummary,
+      mode,
+      offlineIntel,
+      persianStyle,
+      project,
+      requireWebVerification,
+      selectedAngle,
+      stories,
+      timestampNotes,
+      tone,
+      videoTranscripts,
+      videos,
+      voiceCard,
+      workflow,
+    ],
+  );
+
+  const activeToneMeta = PROMPT_TONES.find((entry) => entry.id === tone) ?? PROMPT_TONES[0];
+
+  const activePreviewText = previewTab === 'main' ? built.prompt : built.persianAuditPrompt;
+  const activePreviewChars = activePreviewText.length;
+  const activePreviewWords = activePreviewText.trim()
+    ? activePreviewText.trim().split(/\s+/).length
+    : 0;
+
+  const scriptAudit = useMemo(
+    () =>
+      previewTab === 'check' && scriptCheckInput.trim()
+        ? auditEnglishScriptForHumanAndTts(scriptCheckInput)
+        : null,
+    [previewTab, scriptCheckInput],
+  );
+
+  const resetFeedback = () => {
+    setCopiedTarget(null);
+    setCopyError('');
+    if (copiedTimerRef.current) {
+      clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = null;
+    }
+  };
+
+  const handleCopyText = async (target: 'main' | 'persian' | 'fix') => {
+    setCopyError('');
+    const text =
+      target === 'main'
+        ? built.prompt
+        : target === 'persian'
+          ? built.persianAuditPrompt
+          : (scriptAudit?.targetedFixPrompt ?? '');
+    if (!text) return;
+    try {
+      await Clipboard.setStringAsync(text);
+      if (!mountedRef.current) return;
+      setCopiedTarget(target);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopiedTarget(null);
+      }, 2200);
+    } catch {
+      if (mountedRef.current) {
+        setCopyError('کپی متن انجام نشد. دوباره تلاش کنید.');
+      }
+    }
+  };
+
+  const handlePasteScriptFromClipboard = async () => {
+    setCopyError('');
+    try {
+      const clip = await Clipboard.getStringAsync();
+      if (!mountedRef.current) return;
+      if (!clip.trim()) {
+        setCopyError('کلیپ‌بورد خالی است — اول خروجی انگلیسی AI را کپی کن.');
+        return;
+      }
+      setScriptCheckInput(clip);
+    } catch {
+      if (mountedRef.current) {
+        setCopyError('خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر زیر Paste کن.');
+      }
+    }
+  };
+
+  const handleShare = async () => {
+    setCopyError('');
+    try {
+      await Share.share({
+        message: activePreviewText,
+        title:
+          previewTab === 'main'
+            ? `${project.name} — Viral YouTube Prompt`
+            : `${project.name} — Persian Audit Prompt`,
+      });
+    } catch {
+      if (mountedRef.current) {
+        setCopyError('اشتراک‌گذاری پرامپت انجام نشد.');
+      }
+    }
+  };
+
+  const handleStartLiveResearch = async () => {
+    if (liveRunningProjectId) {
+      liveAbortRef.current?.abort();
+      liveAbortRef.current = null;
+    }
+    const targetProjectId = project.id;
+    const controller = new AbortController();
+    liveAbortRef.current = controller;
+    resetFeedback();
+    setLiveByProject((prev) => ({
+      ...prev,
+      [targetProjectId]: {
+        stories: prev[targetProjectId]?.stories ?? [],
+        summary: prev[targetProjectId]?.summary ?? null,
+        error: '',
+      },
+    }));
+    setLiveRunningProjectId(targetProjectId);
+    setLiveProgress({
+      stage: 'query',
+      messageFa: 'شروع تحقیق خودکار داخلی…',
+      progressPct: 5,
+    });
+
+    try {
+      const res = await runAutonomousProjectResearch(
+        {
+          project,
+          stories,
+          videos,
+          annotations,
+          glossary,
+          customFocus,
+        },
+        {
+          signal: controller.signal,
+          onProgress: (prog) => {
+            if (mountedRef.current && !controller.signal.aborted) {
+              setLiveProgress(prog);
+            }
+          },
+        },
+      );
+      if (!mountedRef.current || controller.signal.aborted) return;
+      if (Object.keys(res.cachedArticlesPatch).length > 0) {
+        setCachedArticles((prev) => ({ ...prev, ...res.cachedArticlesPatch }));
+      }
+      if (Object.keys(res.transcripts).length > 0) {
+        setVideoTranscripts((prev) => ({ ...prev, ...res.transcripts }));
+      }
+      setLiveByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          stories: res.liveStories,
+          summary: res.summary,
+          error: '',
+        },
+      }));
+      setProjectLiveCache(targetProjectId, {
+        stories: res.liveStories,
+        summary: res.summary,
+        savedAt: Date.now(),
+      });
+      setIncludeOfflineNewsIntel(true);
+      setIncludeRadarIntel(true);
+      setIncludeChannelIntel(true);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        if (mountedRef.current) setLiveProgress(null);
+        return;
+      }
+      if (mountedRef.current) {
+        setLiveByProject((prev) => ({
+          ...prev,
+          [targetProjectId]: {
+            stories: prev[targetProjectId]?.stories ?? [],
+            summary: prev[targetProjectId]?.summary ?? null,
+            error: 'تحقیق زنده کامل نشد. اتصال اینترنت را بررسی کن و دوباره امتحان کن.',
+          },
+        }));
+      }
+    } finally {
+      if (liveAbortRef.current === controller) {
+        liveAbortRef.current = null;
+      }
+      if (mountedRef.current) {
+        setLiveRunningProjectId((prev) => (prev === targetProjectId ? null : prev));
+      }
+    }
+  };
+
+  const handleCancelLiveResearch = () => {
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveRunningProjectId(null);
+    setLiveProgress(null);
+  };
+
+  const handleBackNavigation = () => {
+    liveAbortRef.current?.abort();
+    liveAbortRef.current = null;
+    setLiveRunningProjectId(null);
+    setLiveProgress(null);
+    resetFeedback();
+    onBack();
+  };
+
+  const summaryBits = buildStudioMetaParts({
+    storyCount: built.storyCount,
+    videoCount: built.videoCount,
+    cachedArticleCount: built.cachedArticleCount,
+    transcriptVideoCount: built.transcriptVideoCount,
+    liveMatchCount: built.offlineIntelSummary.liveMatchCount,
+    matchedSpaceCount: built.offlineIntelSummary.matchedSpaceCount,
+    gapCount: built.offlineIntelSummary.gapCount,
+    radarVideoCount: built.offlineIntelSummary.radarVideoCount,
+    pythonRowCount: built.offlineIntelSummary.pythonRowCount,
+    channelVideoCount: built.offlineIntelSummary.channelVideoCount,
+    searchVideoCount: built.offlineIntelSummary.searchVideoCount,
+    noteCount: built.noteCount,
+    quoteCount: built.quoteCount,
+    timestampCount: built.timestampCount,
+    glossaryCount: built.glossaryCount,
+    verifiedUrlCount: built.audit.verifiedUrlCount,
+  });
+
+  const newsIntelCount =
+    offlineIntel.counts.matchedSpaceCount +
+    offlineIntel.counts.gapCount +
+    offlineIntel.counts.youtubeUpdateCount;
+  const radarIntelCount =
+    offlineIntel.counts.radarVideoCount +
+    offlineIntel.counts.pythonRowCount +
+    offlineIntel.counts.searchVideoCount;
+  const channelIntelCount = offlineIntel.counts.channelVideoCount;
+  const hasAnyLocalSource = newsIntelCount > 0 || radarIntelCount > 0 || channelIntelCount > 0;
+  const brainSynthesis = offlineIntel.brainSynthesis;
+  const brainVerdictFa =
+    brainSynthesis.formatVerdict === 'long'
+      ? 'اولویت سناریوی بلند'
+      : brainSynthesis.formatVerdict === 'short'
+        ? 'اولویت Shorts'
+        : 'ترکیب بلند + Shorts';
+
+  const titleIsFa = hasPersianScript(project.name);
+  const briefText = project.description?.trim() ?? '';
+  const briefIsFa = briefText ? hasPersianScript(briefText) : false;
+
+  const auditToneColor =
+    built.audit.readinessLevel === 'strong'
+      ? palette.live
+      : built.audit.readinessLevel === 'moderate'
+        ? palette.amber
+        : palette.danger;
+
+  const unresolvedGapsCount = built.audit.gaps.filter((g) => !g.resolved).length;
+  const desktopColumnsHeight = Math.max(520, Math.min(860, windowHeight - 230));
+
+  const switchToMobileTab = (next: MobileSectionTab) => {
+    setMobileTab(next);
+    mobileScrollRef.current?.scrollTo({ y: 0, animated: false });
+  };
+
+  // Single contextual primary action for the current workspace view — zero duplicate buttons
+  const renderPrimaryOutputButton = () => {
+    if (previewTab === 'persian') {
+      return (
+        <Action
+          title={copiedTarget === 'persian' ? 'چک فارسی کپی شد' : 'کپی پیام چک فارسی'}
+          primary={copiedTarget !== 'persian'}
+          onPress={() => void handleCopyText('persian')}
+          icon={
+            copiedTarget === 'persian' ? (
+              <Check size={14} color={palette.live} strokeWidth={2.2} />
+            ) : (
+              <Languages size={14} color={palette.black} strokeWidth={2} />
+            )
+          }
+        />
+      );
+    }
+    if (previewTab === 'check') {
+      if (scriptAudit?.targetedFixPrompt) {
+        return (
+          <Action
+            title={copiedTarget === 'fix' ? 'دستور اصلاح کپی شد' : 'کپی دستور اصلاح خودکار'}
+            primary={copiedTarget !== 'fix'}
+            onPress={() => void handleCopyText('fix')}
+            icon={
+              copiedTarget === 'fix' ? (
+                <Check size={14} color={palette.live} strokeWidth={2.2} />
+              ) : (
+                <Copy size={14} color={palette.black} strokeWidth={2} />
+              )
+            }
+          />
+        );
+      }
+      return (
+        <Action
+          title="چسباندن متن AI برای تست"
+          primary
+          onPress={() => void handlePasteScriptFromClipboard()}
+          icon={<Copy size={14} color={palette.black} strokeWidth={2} />}
+        />
+      );
+    }
+    return (
+      <Action
+        title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
+        primary={copiedTarget !== 'main'}
+        onPress={() => void handleCopyText('main')}
+        icon={
+          copiedTarget === 'main' ? (
+            <Check size={14} color={palette.live} strokeWidth={2.2} />
+          ) : (
+            <Copy size={14} color={palette.black} strokeWidth={2} />
+          )
+        }
+      />
+    );
+  };
+
+  const renderControlsSections = () => (
+    <View style={styles.controlsStack}>
+      {/* Live Autonomous Research + Engine Status Strip */}
+      <View style={styles.glassCard}>
+        <View style={styles.cardHeaderRow}>
+          <View style={styles.cardTitleGroup}>
+            <Radar size={16} color={palette.nebula} strokeWidth={2} />
+            <Text style={[styles.cardTitle, styles.faRtl]}>تحقیق زنده و تکمیل خودکار</Text>
+          </View>
+          {liveRunning ? (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="توقف تحقیق زنده"
+              onPress={handleCancelLiveResearch}
+              style={[styles.liveBtn, styles.liveBtnStop]}
+            >
+              <X size={14} color={palette.danger} strokeWidth={2.2} />
+              <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.danger }]}>
+                توقف
+              </Text>
+            </PressableFeedback>
+          ) : (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel="شروع تحقیق زنده و تکمیل پرامپت"
+              onPress={() => void handleStartLiveResearch()}
+              style={[styles.liveBtn, styles.liveBtnStart]}
+            >
+              {liveSummary ? (
+                <RefreshCw size={14} color={palette.nebula} strokeWidth={2.1} />
+              ) : (
+                <Sparkles size={14} color={palette.nebula} strokeWidth={2.1} />
+              )}
+              <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.nebula }]}>
+                {liveSummary ? 'به‌روزرسانی' : 'تحقیق خودکار'}
+              </Text>
+            </PressableFeedback>
+          )}
+        </View>
+
+        <Text style={[styles.cardSubtext, styles.faRtl]}>
+          بدون نیاز به API هوش مصنوعی، اخبار NASA/arXiv، متن کامل مقالات، داده‌های رادار و زیرنویس
+          ویدئوها را جمع‌آوری می‌کند.
+        </Text>
+
+        {/* 4-column telemetry strip matching Connected Engines aesthetic */}
+        <View style={styles.engineStrip}>
+          <View style={styles.engineCell}>
+            <Text style={styles.engineVal}>
+              {built.offlineIntelSummary.liveMatchCount +
+                built.offlineIntelSummary.matchedSpaceCount}
+            </Text>
+            <Text style={[styles.engineKey, styles.faRtl]}>خبر علمی</Text>
+          </View>
+          <View style={styles.engineDivider} />
+          <View style={styles.engineCell}>
+            <Text style={styles.engineVal}>
+              {built.offlineIntelSummary.radarVideoCount +
+                built.offlineIntelSummary.pythonRowCount +
+                built.offlineIntelSummary.searchVideoCount}
+            </Text>
+            <Text style={[styles.engineKey, styles.faRtl]}>داده یوتیوب</Text>
+          </View>
+          <View style={styles.engineDivider} />
+          <View style={styles.engineCell}>
+            <Text style={styles.engineVal}>
+              {built.cachedArticleCount + built.transcriptVideoCount}
+            </Text>
+            <Text style={[styles.engineKey, styles.faRtl]}>متن و زیرنویس</Text>
+          </View>
+          <View style={styles.engineDivider} />
+          <View style={styles.engineCell}>
+            <Text style={styles.engineVal}>{built.audit.verifiedUrlCount}</Text>
+            <Text style={[styles.engineKey, styles.faRtl]}>لینک معتبر</Text>
+          </View>
+        </View>
+
+        {liveRunning && liveProgress && (
+          <View style={styles.liveProgressWrap}>
+            <View style={styles.liveProgressTop}>
+              <ActivityIndicator size="small" color={palette.nebula} />
+              <Text style={[styles.liveProgressText, styles.faRtl]}>{liveProgress.messageFa}</Text>
+              <Text style={styles.liveProgressPct}>{liveProgress.progressPct}%</Text>
+            </View>
+            <View style={styles.liveTrack}>
+              <View
+                style={[
+                  styles.liveFill,
+                  { width: `${Math.max(6, Math.min(100, liveProgress.progressPct))}%` },
+                ]}
+              />
+            </View>
+          </View>
+        )}
+
+        {!liveRunning && liveSummary && (
+          <View style={styles.liveSummaryWrap}>
+            <View style={styles.liveSummaryRow}>
+              <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
+              <View style={{ flex: 1, gap: 2 }}>
+                <Text numberOfLines={1} style={[styles.liveQueryText, styles.enLtr]}>
+                  Query: {liveSummary.topicQuery}
+                </Text>
+                <Text style={[styles.liveSummaryText, styles.faRtl]}>
+                  {displayFaText(
+                    `${liveSummary.liveNewsCount} خبر زنده · ${liveSummary.fullArticlesCount} مقاله کامل · ${liveSummary.transcriptCount} زیرنویس · ${liveSummary.chapterVideoCount} فصل · ${liveSummary.commentVideoCount} کامنت` +
+                      (liveSummary.channelAnalyzedTitle
+                        ? ` · کانال ${liveSummary.channelAnalyzedTitle}`
+                        : ''),
+                  )}
+                </Text>
+              </View>
+            </View>
+            {liveSummary.warnings.map((w) => (
+              <Text key={w} style={[styles.liveWarnText, styles.faRtl]}>
+                {displayFaText(`• ${w}`)}
+              </Text>
+            ))}
+          </View>
+        )}
+
+        {!liveRunning && !!liveError && <ErrorBanner>{liveError}</ErrorBanner>}
+      </View>
+
+      {/* Workflow & Output Mode */}
+      <View style={styles.glassCard}>
+        <View style={styles.group}>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>۱. روش گرفتن خروجی</Text>
+            <Text style={[styles.groupHint, styles.faRtl]}>
+              {workflow === 'single'
+                ? 'همه چیز یک‌جا: تیتر + تامنیل + سناریو'
+                : workflow === 'phase1'
+                  ? 'اول ۳ تیتر و قلاب بگیر'
+                  : 'فقط سناریو روی تیتر انتخابی'}
+            </Text>
+          </View>
+          <View style={styles.segmentTrack}>
+            {(
+              [
+                { id: 'single', label: '۱ پرامپت کامل' },
+                { id: 'phase1', label: 'مرحله ۱: تیتر' },
+                { id: 'phase2', label: 'مرحله ۲: سناریو' },
+              ] as const
+            ).map((entry) => {
+              const selected = workflow === entry.id;
+              return (
+                <PressableFeedback
+                  key={entry.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setWorkflow(entry.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.segmentOption, selected && styles.segmentOptionActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segmentOptionText,
+                      styles.faRtl,
+                      selected && styles.segmentOptionTextActive,
+                    ]}
+                  >
+                    {entry.label}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+          {workflow === 'phase2' && (
+            <TextInput
+              value={selectedAngle}
+              onChangeText={(val) => {
+                setSelectedAngle(val);
+                resetFeedback();
+              }}
+              placeholder="تیتر برنده مرحله ۱ را اینجا بچسبان تا سناریو روی همان قفل شود..."
+              placeholderTextColor={palette.quiet}
+              style={[styles.focusInput, styles.faRtl]}
+              maxLength={320}
+            />
+          )}
+        </View>
+
+        <View style={styles.hairlineDivider} />
+
+        <View style={styles.group}>
+          <Text style={[styles.groupLabel, styles.faRtl]}>۲. قالب خروجی ویدئو</Text>
+          <View style={styles.modeGrid}>
+            {PROMPT_MODES.map((entry) => {
+              const selected = mode === entry.id;
+              return (
+                <PressableFeedback
+                  key={entry.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setMode(entry.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.modeTile, selected && styles.modeTileActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.modeTileTitle,
+                      styles.faRtl,
+                      selected && styles.modeTileTitleActive,
+                    ]}
+                  >
+                    {entry.label}
+                  </Text>
+                  <Text numberOfLines={2} style={[styles.modeTileHint, styles.faRtl]}>
+                    {entry.hint}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </View>
+
+        {(mode === 'long' || mode === 'short') && (
+          <>
+            <View style={styles.hairlineDivider} />
+            <View style={styles.group}>
+              <Text style={[styles.groupLabel, styles.faRtl]}>مدت هدف ویدئو</Text>
+              <View style={styles.segmentTrack}>
+                {mode === 'short'
+                  ? SHORT_LENGTH_OPTIONS.map((opt) => {
+                      const selected = shortLength === opt.id;
+                      return (
+                        <PressableFeedback
+                          key={opt.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            setShortLength(opt.id);
+                            resetFeedback();
+                          }}
+                          style={[styles.segmentOption, selected && styles.segmentOptionLive]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.segmentOptionText,
+                              styles.faRtl,
+                              selected && styles.segmentOptionTextLive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })
+                  : LONG_LENGTH_OPTIONS.map((opt) => {
+                      const selected = longLength === opt.id;
+                      return (
+                        <PressableFeedback
+                          key={opt.id}
+                          accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          onPress={() => {
+                            setLongLength(opt.id);
+                            resetFeedback();
+                          }}
+                          style={[styles.segmentOption, selected && styles.segmentOptionLive]}
+                        >
+                          <Text
+                            numberOfLines={1}
+                            style={[
+                              styles.segmentOptionText,
+                              styles.faRtl,
+                              selected && styles.segmentOptionTextLive,
+                            ]}
+                          >
+                            {opt.label}
+                          </Text>
+                        </PressableFeedback>
+                      );
+                    })}
+              </View>
+            </View>
+          </>
+        )}
+      </View>
+
+      {/* Tone & Audience */}
+      <View style={styles.glassCard}>
+        <View style={styles.group}>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>۳. لحن انگلیسی یوتیوب</Text>
+            <Text style={[styles.groupHint, styles.faRtl]}>{activeToneMeta.label}</Text>
+          </View>
+          <View style={styles.toneGrid}>
+            {PROMPT_TONES.map((entry) => {
+              const selected = tone === entry.id;
+              return (
+                <PressableFeedback
+                  key={entry.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setTone(entry.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.toneTile, selected && styles.toneTileActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.toneText, styles.faRtl, selected && styles.toneTextActive]}
+                  >
+                    {entry.label}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+          <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
+        </View>
+
+        <View style={styles.hairlineDivider} />
+
+        <View style={styles.group}>
+          <Text style={[styles.groupLabel, styles.faRtl]}>سطح مخاطب و عمق علمی</Text>
+          <View style={styles.segmentTrack}>
+            {AUDIENCE_DEPTH_OPTIONS.map((opt) => {
+              const selected = audienceDepth === opt.id;
+              return (
+                <PressableFeedback
+                  key={opt.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setAudienceDepth(opt.id);
+                    resetFeedback();
+                  }}
+                  style={[styles.segmentOption, selected && styles.segmentOptionActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segmentOptionText,
+                      styles.faRtl,
+                      selected && styles.segmentOptionTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </View>
+
+        <View style={styles.hairlineDivider} />
+
+        <View style={styles.group}>
+          <Text style={[styles.groupLabel, styles.faRtl]}>زاویه یا تمرکز دلخواه (اختیاری)</Text>
+          <TextInput
+            value={customFocus}
+            onChangeText={(val) => {
+              setCustomFocus(val);
+              resetFeedback();
+            }}
+            placeholder="مثلاً: مقایسه دقیق TON 618 با Phoenix A یا تاکید روی مسائل حل‌نشده..."
+            placeholderTextColor={palette.quiet}
+            style={[styles.focusInput, styles.faRtl]}
+            maxLength={240}
+          />
+        </View>
+      </View>
+
+      {/* Sources, Verification & Voice Card */}
+      <View style={styles.glassCard}>
+        <View style={styles.group}>
+          <Text style={[styles.groupLabel, styles.faRtl]}>
+            ۴. منابع آفلاین و بررسی کیفیت (۰ مصرف API)
+          </Text>
+          {hasAnyLocalSource ? (
+            <View style={styles.optionsRow}>
+              {newsIntelCount > 0 && (
+                <PressableFeedback
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: includeOfflineNewsIntel }}
+                  onPress={() => {
+                    setIncludeOfflineNewsIntel((prev) => !prev);
+                    resetFeedback();
+                  }}
+                  style={[styles.toggleChip, includeOfflineNewsIntel && styles.toggleChipActive]}
+                >
+                  <Newspaper
+                    size={14}
+                    color={includeOfflineNewsIntel ? palette.live : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      styles.faRtl,
+                      includeOfflineNewsIntel && styles.toggleTextActive,
+                    ]}
+                  >
+                    اخبار + شکاف محتوا ({newsIntelCount})
+                  </Text>
+                </PressableFeedback>
+              )}
+              {radarIntelCount > 0 && (
+                <PressableFeedback
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: includeRadarIntel }}
+                  onPress={() => {
+                    setIncludeRadarIntel((prev) => !prev);
+                    resetFeedback();
+                  }}
+                  style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
+                >
+                  <Activity
+                    size={14}
+                    color={includeRadarIntel ? palette.live : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      styles.faRtl,
+                      includeRadarIntel && styles.toggleTextActive,
+                    ]}
+                  >
+                    رادار + پایتون + سرچ ({radarIntelCount})
+                  </Text>
+                </PressableFeedback>
+              )}
+              {channelIntelCount > 0 && (
+                <PressableFeedback
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: includeChannelIntel }}
+                  onPress={() => {
+                    setIncludeChannelIntel((prev) => !prev);
+                    resetFeedback();
+                  }}
+                  style={[styles.toggleChip, includeChannelIntel && styles.toggleChipActive]}
+                >
+                  <BarChart3
+                    size={14}
+                    color={includeChannelIntel ? palette.live : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      styles.faRtl,
+                      includeChannelIntel && styles.toggleTextActive,
+                    ]}
+                  >
+                    تحلیل کانال ({channelIntelCount})
+                  </Text>
+                </PressableFeedback>
+              )}
+            </View>
+          ) : (
+            <Text style={[styles.toneHint, styles.faRtl]}>
+              هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ دکمه تحقیق خودکار بالا را بزنی
+              یا تب‌های خبر، سرچ یا رادار را باز کنی خودکار اضافه می‌شوند.
+            </Text>
+          )}
+          {brainSynthesis.activeEngines.length > 0 && (
+            <Text style={[styles.brainSummaryText, styles.faRtl]}>
+              {displayFaText(
+                `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور فعال): ${brainVerdictFa}` +
+                  (brainSynthesis.provenHookWords.length > 0
+                    ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
+                    : ''),
+              )}
+            </Text>
+          )}
+        </View>
+
+        <View style={styles.optionsRow}>
+          <PressableFeedback
+            accessibilityRole="switch"
+            accessibilityState={{ checked: requireWebVerification }}
+            onPress={() => {
+              setRequireWebVerification((prev) => !prev);
+              resetFeedback();
+            }}
+            style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
+          >
+            <Globe
+              size={14}
+              color={requireWebVerification ? palette.live : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.toggleText,
+                styles.faRtl,
+                requireWebVerification && styles.toggleTextActive,
+              ]}
+            >
+              جست‌وجوی وب + تحقیق مستقل و فکت‌چک
+            </Text>
+          </PressableFeedback>
+
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ selected: persianStyle === 'natural' }}
+            onPress={() => {
+              setPersianStyle((prev) => (prev === 'natural' ? 'faithful' : 'natural'));
+              resetFeedback();
+            }}
+            style={styles.langBadge}
+          >
+            <Languages size={14} color={palette.accent} strokeWidth={2} />
+            <Text style={[styles.langBadgeText, styles.faRtl]}>
+              {persianStyle === 'natural' ? 'سبک فارسی: گوش‌پسند' : 'سبک فارسی: ترجمه وفادار'}
+            </Text>
+          </PressableFeedback>
+        </View>
+
+        <View style={styles.hairlineDivider} />
+
+        {/* Creator Voice Card */}
+        <View style={styles.voiceBox}>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityState={{ expanded: voiceExpanded }}
+            onPress={() => setVoiceExpanded((prev) => !prev)}
+            style={styles.voiceHeader}
+          >
+            <View style={styles.voiceTitleRow}>
+              <Mic
+                size={15}
+                color={hasVoiceCardContent(voiceCard) ? palette.live : palette.secondary}
+                strokeWidth={2}
+              />
+              <Text style={[styles.voiceTitle, styles.faRtl]}>
+                کارت صدای کانال (متنی و آماده صداگذاری AI)
+                {hasVoiceCardContent(voiceCard) ? ' · فعال' : ''}
+              </Text>
+            </View>
+            {voiceExpanded ? (
+              <ChevronUp size={16} color={palette.secondary} strokeWidth={2} />
+            ) : (
+              <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
+            )}
+          </PressableFeedback>
+          {voiceExpanded && (
+            <View style={styles.voiceFields}>
+              <Text style={[styles.toneHint, styles.faRtl]}>
+                این بخش فقط متنی است (نیازی به ضبط صدا نیست) — کمک می‌کند متن انگلیسی شبیه سبک بیان
+                تو و آماده صداگذاری هوش مصنوعی (TTS) شود، یا یکی از سبک‌های آماده را انتخاب کن:
+              </Text>
+              <View style={styles.chipRow}>
+                {VOICE_CARD_PRESETS.map((preset) => {
+                  const isActive = voiceCard.sampleHook.trim() === preset.card.sampleHook.trim();
+                  return (
+                    <PressableFeedback
+                      key={preset.id}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                      onPress={() => {
+                        setVoiceCard({ ...preset.card, updatedAt: Date.now() });
+                        resetFeedback();
+                      }}
+                      style={[styles.toneChip, isActive && styles.toneChipActive]}
+                    >
+                      <Text
+                        style={[styles.toneText, styles.faRtl, isActive && styles.toneTextActive]}
+                      >
+                        {preset.labelFa}
+                      </Text>
+                    </PressableFeedback>
+                  );
+                })}
+              </View>
+              <TextInput
+                value={voiceCard.sampleHook}
+                onChangeText={(val) => {
+                  setVoiceCard((prev) => ({ ...prev, sampleHook: val }));
+                  resetFeedback();
+                }}
+                placeholder="۱ یا ۲ خط قلاب انگلیسی که سبک خودت را نشان می‌دهد (متنی)..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.multilineFocusInput, styles.enLtr]}
+                multiline
+                textAlignVertical="top"
+                maxLength={600}
+              />
+              <TextInput
+                value={voiceCard.sampleVoice}
+                onChangeText={(val) => {
+                  setVoiceCard((prev) => ({ ...prev, sampleVoice: val }));
+                  resetFeedback();
+                }}
+                placeholder="یک پاراگراف کوتاه نمونه لحن انگلیسی دلخواه برای گویندگی AI..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.multilineFocusInputLarge, styles.enLtr]}
+                multiline
+                textAlignVertical="top"
+                maxLength={1200}
+              />
+              <TextInput
+                value={voiceCard.avoidPhrases}
+                onChangeText={(val) => {
+                  setVoiceCard((prev) => ({ ...prev, avoidPhrases: val }));
+                  resetFeedback();
+                }}
+                placeholder="کلمات یا تشبیه‌هایی که دوست نداری (با ویرگول جدا کن)..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.multilineFocusInput, styles.faRtl]}
+                multiline
+                textAlignVertical="top"
+                maxLength={400}
+              />
+              <View style={styles.voiceSaveRow}>
+                <Text style={[styles.toneHint, styles.faRtl, { flex: 1 }]}>
+                  فقط روی دستگاه ذخیره می‌شود (بدون AI API).
+                </Text>
+                {hasVoiceCardContent(voiceCard) && (
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    onPress={() => {
+                      setCopyError('');
+                      setVoiceCard({ ...EMPTY_VOICE_CARD });
+                      void saveCreatorVoiceCard(EMPTY_VOICE_CARD);
+                      resetFeedback();
+                    }}
+                    style={styles.lenChip}
+                  >
+                    <Text style={[styles.lenText, styles.faRtl]}>پاک کردن</Text>
+                  </PressableFeedback>
+                )}
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setCopyError('');
+                    void saveCreatorVoiceCard(voiceCard).then((ok) => {
+                      if (!mountedRef.current) return;
+                      if (!ok) {
+                        setCopyError('ذخیره کارت صدا روی دستگاه ناموفق بود.');
+                        return;
+                      }
+                      setVoiceSavedFlash(true);
+                      if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
+                      voiceSavedTimerRef.current = setTimeout(() => {
+                        if (mountedRef.current) setVoiceSavedFlash(false);
+                      }, 1800);
+                    });
+                  }}
+                  style={[styles.lenChip, voiceSavedFlash && styles.lenChipActive]}
+                >
+                  <Text
+                    style={[styles.lenText, styles.faRtl, voiceSavedFlash && styles.lenTextActive]}
+                  >
+                    {voiceSavedFlash ? 'ذخیره شد' : 'ذخیره'}
+                  </Text>
+                </PressableFeedback>
+              </View>
+            </View>
+          )}
+        </View>
+      </View>
+    </View>
+  );
+
+  const renderWorkspacePane = () => (
+    <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
+      {built.isEmpty && (
+        <View style={styles.noticeBox}>
+          <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
+          <Text style={[styles.noticeText, styles.faRtl]}>
+            هنوز خبر یا ویدئویی به این پروژه متصل نیست؛ پرامپت از عنوان پروژه نقشه پژوهش و زاویه
+            وایرال اولیه می‌سازد.
+          </Text>
+        </View>
+      )}
+
+      {built.isLarge && (
+        <View style={styles.noticeBox}>
+          <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
+          <Text style={[styles.noticeText, styles.faRtl]}>
+            این پرامپت پرحجم است ({built.charCount.toLocaleString()} کاراکتر). برای نتیجه دقیق‌تر آن
+            را به مدلی با حافظه بلند بدهید.
+          </Text>
+        </View>
+      )}
+
+      {!!copyError && <ErrorBanner>{copyError}</ErrorBanner>}
+
+      <View style={[styles.previewCard, isWideDesktop && styles.previewCardDesktop]}>
+        <View style={styles.previewHead}>
+          <View style={styles.previewTabs}>
+            <PressableFeedback
+              accessibilityRole="tab"
+              accessibilityState={{ selected: previewTab === 'main' }}
+              onPress={() => setPreviewTab('main')}
+              style={[
+                styles.previewTab,
+                !isWideDesktop && styles.previewTabCompact,
+                previewTab === 'main' && styles.previewTabActive,
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.previewTabText,
+                  styles.faRtl,
+                  previewTab === 'main' && styles.previewTabTextActive,
+                ]}
+              >
+                {isWideDesktop ? 'پرامپت اصلی (انگلیسی)' : 'پرامپت اصلی'}
+              </Text>
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="tab"
+              accessibilityState={{ selected: previewTab === 'persian' }}
+              onPress={() => setPreviewTab('persian')}
+              style={[
+                styles.previewTab,
+                !isWideDesktop && styles.previewTabCompact,
+                previewTab === 'persian' && styles.previewTabActive,
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.previewTabText,
+                  styles.faRtl,
+                  previewTab === 'persian' && styles.previewTabTextActive,
+                ]}
+              >
+                {isWideDesktop ? 'ترجمه و چک فارسی' : 'چک فارسی'}
+              </Text>
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="tab"
+              accessibilityState={{ selected: previewTab === 'check' }}
+              onPress={() => setPreviewTab('check')}
+              style={[
+                styles.previewTab,
+                !isWideDesktop && styles.previewTabCompact,
+                previewTab === 'check' && styles.previewTabActive,
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.previewTabText,
+                  styles.faRtl,
+                  previewTab === 'check' && styles.previewTabTextActive,
+                ]}
+              >
+                {isWideDesktop ? 'تست خروجی AI' : 'تست AI'}
+              </Text>
+            </PressableFeedback>
+          </View>
+
+          <View style={styles.previewMetaActions}>
+            {previewTab !== 'check' ? (
+              <Text style={styles.previewCount}>
+                {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
+              </Text>
+            ) : (
+              <Text style={[styles.previewCount, styles.faRtl]}>
+                بررسی آفلاین انسانی بودن + صداگذاری TTS
+              </Text>
+            )}
+            {isWideDesktop && (
+              <View style={styles.desktopActionRow}>
+                {renderPrimaryOutputButton()}
+                {Platform.OS !== 'web' && previewTab !== 'check' && (
+                  <IconAction
+                    label="اشتراک‌گذاری پرامپت"
+                    onPress={() => void handleShare()}
+                    icon={<Share2 size={15} color={palette.secondary} strokeWidth={1.9} />}
+                  />
+                )}
+              </View>
+            )}
+          </View>
+        </View>
+
+        {previewTab === 'check' ? (
+          <ScrollView
+            style={isWideDesktop ? styles.desktopOutputScroll : undefined}
+            contentContainerStyle={styles.checkerBody}
+            keyboardShouldPersistTaps="handled"
+          >
+            <Text style={[styles.toneHint, styles.faRtl]}>
+              سناریوی انگلیسی تولیدشده را اینجا بچسبان تا برنامه بدون اینترنت بوی هوش مصنوعی و
+              آمادگی خواندن توسط AI صداگذاری (TTS) را تست کند:
+            </Text>
+            {scriptCheckInput.trim().length > 0 && (
+              <View style={styles.checkerActionsRow}>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => {
+                    setScriptCheckInput('');
+                    resetFeedback();
+                  }}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>پاک کردن متن</Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => void handlePasteScriptFromClipboard()}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>جایگزینی از کلیپ‌بورد</Text>
+                </PressableFeedback>
+              </View>
+            )}
+            <TextInput
+              value={scriptCheckInput}
+              onChangeText={(val) => {
+                setScriptCheckInput(val);
+                resetFeedback();
+              }}
+              placeholder="Paste the generated English YouTube script here..."
+              placeholderTextColor={palette.quiet}
+              multiline
+              textAlignVertical="top"
+              style={[
+                styles.checkerInput,
+                isWideDesktop && styles.checkerInputDesktop,
+                styles.enLtr,
+              ]}
+            />
+            {scriptAudit && (
+              <View style={styles.checkerResults}>
+                <View
+                  style={[
+                    styles.checkerScoreCard,
+                    {
+                      borderColor:
+                        scriptAudit.verdict === 'pass'
+                          ? palette.liveBorder
+                          : scriptAudit.verdict === 'tweak'
+                            ? palette.amberBorder
+                            : palette.dangerBorder,
+                      backgroundColor:
+                        scriptAudit.verdict === 'pass'
+                          ? palette.liveSoft
+                          : scriptAudit.verdict === 'tweak'
+                            ? palette.amberSoft
+                            : palette.dangerSoft,
+                    },
+                  ]}
+                >
+                  <View style={styles.checkerScoreTop}>
+                    <Text
+                      style={[
+                        styles.auditScore,
+                        {
+                          color:
+                            scriptAudit.verdict === 'pass'
+                              ? palette.live
+                              : scriptAudit.verdict === 'tweak'
+                                ? palette.amber
+                                : palette.danger,
+                        },
+                      ]}
+                    >
+                      امتیاز کل: {scriptAudit.overallScore}/100
+                    </Text>
+                    <Text style={[styles.checkerMetricsText, styles.faRtl]}>
+                      لحن انسانی: {scriptAudit.humanScore} · آمادگی صداگذاری TTS:{' '}
+                      {scriptAudit.ttsScore}
+                    </Text>
+                  </View>
+                  <Text style={[styles.checkerVerdictText, styles.faRtl]}>
+                    {scriptAudit.verdictLabelFa} ({scriptAudit.wordCount} کلمه · میانگین{' '}
+                    {scriptAudit.avgWordsPerSentence} کلمه در جمله)
+                  </Text>
+                </View>
+
+                {scriptAudit.findings.map((finding) => (
+                  <View key={finding.id} style={styles.checkerFinding}>
+                    <View style={styles.auditRow}>
+                      {finding.severity === 'critical' ? (
+                        <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
+                      ) : finding.severity === 'warning' ? (
+                        <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
+                      ) : (
+                        <CheckCircle2 size={14} color={palette.accent} strokeWidth={2} />
+                      )}
+                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                        {finding.titleFa}
+                      </Text>
+                    </View>
+                    <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
+                      {finding.detailFa}
+                    </Text>
+                    {finding.examples.length > 0 && (
+                      <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                        {finding.examples.join('  ·  ')}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
+          </ScrollView>
+        ) : (
+          <ScrollView
+            style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
+            contentContainerStyle={styles.previewContent}
+          >
+            <Text
+              selectable
+              style={[styles.previewText, previewTab === 'persian' ? styles.faRtl : styles.enLtr]}
+            >
+              {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
+            </Text>
+          </ScrollView>
+        )}
+      </View>
+    </View>
+  );
+
+  const renderTopChrome = () => (
+    <View style={[styles.topHeaderBlock, isWideDesktop && styles.studioFrameWide]}>
+      <View style={styles.topBar}>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel="بازگشت به پروژه‌ها"
+          onPress={handleBackNavigation}
+          style={styles.backPill}
+        >
+          <BackIcon size={15} color={palette.text} strokeWidth={2} />
+          <Text numberOfLines={1} style={[styles.backPillText, styles.faRtl]}>
+            پروژه‌ها
+          </Text>
+        </PressableFeedback>
+
+        {/* Single unified interactive Readiness pill — toggles checklist drawer */}
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityState={{ expanded: auditExpanded }}
+          accessibilityLabel="بررسی چک‌لیست آمادگی داده‌های پروژه"
+          onPress={() => setAuditExpanded((prev) => !prev)}
+          style={[styles.readinessPill, { borderColor: auditToneColor }]}
+        >
+          <ShieldCheck size={14} color={auditToneColor} strokeWidth={2} />
+          <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
+            {built.audit.readinessScore}/100
+          </Text>
+          <Text
+            numberOfLines={1}
+            style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
+          >
+            {built.audit.readinessLevel === 'strong'
+              ? 'آماده تولید'
+              : built.audit.readinessLevel === 'moderate'
+                ? 'آمادگی متوسط'
+                : 'نیاز به داده'}
+          </Text>
+          {auditExpanded ? (
+            <ChevronUp size={14} color={auditToneColor} strokeWidth={2} />
+          ) : (
+            <ChevronDown size={14} color={auditToneColor} strokeWidth={2} />
+          )}
+        </PressableFeedback>
+      </View>
+
+      {auditExpanded && (
+        <View style={styles.auditDrawer}>
+          <Text style={[styles.auditDrawerTitle, styles.faRtl, { color: auditToneColor }]}>
+            {built.audit.readinessLabelFa}
+            {unresolvedGapsCount > 0 ? ` (${unresolvedGapsCount} مورد قابل تکمیل)` : ''}
+          </Text>
+          <View style={styles.auditList}>
+            {built.audit.gaps.map((gap) => (
+              <View key={gap.id} style={styles.auditRow}>
+                {gap.resolved ? (
+                  <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
+                ) : (
+                  <AlertTriangle
+                    size={14}
+                    color={gap.severity === 'critical' ? palette.danger : palette.amber}
+                    strokeWidth={2}
+                  />
+                )}
+                <Text style={[styles.auditRowText, styles.faRtl]}>{gap.labelFa}</Text>
+              </View>
+            ))}
+          </View>
+        </View>
+      )}
+
+      <View style={styles.heroHeaderContent}>
+        <View style={styles.heroTitleRow}>
+          <View style={styles.iconBadge}>
+            <Sparkles size={18} color={palette.accent} strokeWidth={2} />
+          </View>
+          <View style={styles.heroTitleTextCol}>
+            <Text accessibilityRole="header" style={[styles.pageTitle, styles.faRtl]}>
+              استودیو پرامپت وایرال یوتیوب
+            </Text>
+            <Text
+              numberOfLines={1}
+              style={[styles.projectHeading, titleIsFa ? styles.faRtl : styles.enTitleAnchored]}
+            >
+              {titleIsFa ? displayFaText(project.name) : project.name}
+            </Text>
+          </View>
+        </View>
+        {!!briefText && (
+          <Text
+            numberOfLines={2}
+            style={[styles.projectBrief, briefIsFa ? styles.faRtl : styles.enTitleAnchored]}
+          >
+            {briefIsFa ? displayFaText(briefText) : briefText}
+          </Text>
+        )}
+        <Text style={[styles.metaSummaryLine, styles.faRtl]}>{summaryBits.join(' · ')}</Text>
+      </View>
+
+      {projects.length > 1 && (
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.projectSwitcherRow}
+        >
+          {projects.map((candidate) => {
+            const selected = candidate.id === project.id;
+            const candidateFa = hasPersianScript(candidate.name);
+            return (
+              <PressableFeedback
+                key={candidate.id}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  if (!selected) {
+                    resetFeedback();
+                    onSelectProject(candidate.id);
+                  }
+                }}
+                style={[styles.projectChip, selected && styles.projectChipActive]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.projectChipText,
+                    candidateFa && styles.faRtl,
+                    selected && styles.projectChipTextActive,
+                  ]}
+                >
+                  {candidateFa ? displayFaText(candidate.name) : candidate.name}
+                </Text>
+              </PressableFeedback>
+            );
+          })}
+        </ScrollView>
+      )}
+
+      {!isWideDesktop && (
+        <View style={styles.mobileSegmentBar}>
+          <PressableFeedback
+            accessibilityRole="tab"
+            accessibilityState={{ selected: mobileTab === 'config' }}
+            onPress={() => switchToMobileTab('config')}
+            style={[
+              styles.mobileSegmentBtn,
+              mobileTab === 'config' && styles.mobileSegmentBtnActive,
+            ]}
+          >
+            <SlidersHorizontal
+              size={14}
+              color={mobileTab === 'config' ? palette.accent : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.mobileSegmentLabel,
+                styles.faRtl,
+                mobileTab === 'config' && styles.mobileSegmentLabelActive,
+              ]}
+            >
+              تنظیمات و تحقیق
+            </Text>
+          </PressableFeedback>
+          <PressableFeedback
+            accessibilityRole="tab"
+            accessibilityState={{ selected: mobileTab === 'workspace' }}
+            onPress={() => switchToMobileTab('workspace')}
+            style={[
+              styles.mobileSegmentBtn,
+              mobileTab === 'workspace' && styles.mobileSegmentBtnActive,
+            ]}
+          >
+            <FileText
+              size={14}
+              color={mobileTab === 'workspace' ? palette.accent : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.mobileSegmentLabel,
+                styles.faRtl,
+                mobileTab === 'workspace' && styles.mobileSegmentLabelActive,
+              ]}
+            >
+              پرامپت و تست AI
+            </Text>
+          </PressableFeedback>
+        </View>
+      )}
+    </View>
+  );
+
+  if (isWideDesktop) {
+    return (
+      <View style={styles.screenRoot}>
+        <View style={styles.desktopContainer}>
+          {renderTopChrome()}
+          <View
+            style={[styles.desktopSplit, styles.studioFrameWide, { height: desktopColumnsHeight }]}
+          >
+            <ScrollView
+              style={styles.desktopControlsScroll}
+              contentContainerStyle={styles.desktopControlsContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {renderControlsSections()}
+            </ScrollView>
+            <View style={styles.desktopWorkspaceColumn}>{renderWorkspacePane()}</View>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
+  return (
+    <View style={styles.screenRoot}>
+      <ScrollView
+        ref={mobileScrollRef}
+        style={styles.mobileScroll}
+        contentContainerStyle={[
+          styles.mobileScrollContent,
+          { paddingBottom: Math.max(insets.bottom, 12) + 82 },
+        ]}
+        keyboardShouldPersistTaps="handled"
+        showsVerticalScrollIndicator={false}
+      >
+        {renderTopChrome()}
+        {mobileTab === 'config' ? renderControlsSections() : renderWorkspacePane()}
+      </ScrollView>
+
+      {/* Single clean sticky bar with ONE contextual primary CTA (plus Share icon on native) */}
+      <View style={[styles.mobileStickyBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+        {mobileTab === 'config' ? (
+          <Action
+            title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
+            primary={copiedTarget !== 'main'}
+            onPress={() => void handleCopyText('main')}
+            icon={
+              copiedTarget === 'main' ? (
+                <Check size={14} color={palette.live} strokeWidth={2.2} />
+              ) : (
+                <Copy size={14} color={palette.black} strokeWidth={2} />
+              )
+            }
+          />
+        ) : (
+          <>
+            {renderPrimaryOutputButton()}
+            {Platform.OS !== 'web' && previewTab !== 'check' && (
+              <IconAction
+                label="اشتراک‌گذاری پرامپت"
+                onPress={() => void handleShare()}
+                icon={<Share2 size={15} color={palette.secondary} strokeWidth={1.9} />}
+              />
+            )}
+          </>
+        )}
+      </View>
+    </View>
+  );
+}
+
+const getStyles = createThemedStyles((palette: ScoutPalette) => {
+  const glassSurface = palette.isObsidian ? palette.panel : 'rgba(10, 17, 30, 0.72)';
+  const glassSurfaceElevated = palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.78)';
+
+  return StyleSheet.create({
+    screenRoot: {
+      flex: 1,
+      backgroundColor: 'transparent',
+    },
+    desktopContainer: {
+      flex: 1,
+      paddingTop: 14,
+      paddingBottom: 14,
+      paddingHorizontal: 20,
+      gap: 14,
+    },
+    studioFrameWide: {
+      width: '100%',
+      maxWidth: 1120,
+      alignSelf: 'center',
+    },
+    desktopSplit: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'stretch',
+      gap: 16,
+      minHeight: 0,
+    },
+    desktopControlsScroll: {
+      width: 410,
+      flexGrow: 0,
+      flexShrink: 0,
+    },
+    desktopControlsContent: {
+      paddingBottom: 24,
+    },
+    desktopWorkspaceColumn: {
+      flex: 1,
+      minWidth: 0,
+      minHeight: 0,
+    },
+    mobileScroll: {
+      flex: 1,
+      backgroundColor: 'transparent',
+    },
+    mobileScrollContent: {
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      gap: 12,
+      maxWidth: 740,
+      width: '100%',
+      alignSelf: 'center',
+    },
+    topHeaderBlock: {
+      gap: 12,
+    },
+    topBar: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    backPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 38,
+      paddingHorizontal: 13,
+      borderRadius: 999,
+      backgroundColor: glassSurface,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      borderTopColor: palette.specular,
+    },
+    backPillText: {
+      color: palette.text,
+      fontSize: 13,
+      fontWeight: '700',
+    },
+    readinessPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 1,
+      minHeight: 38,
+      paddingHorizontal: 12,
+      borderRadius: 999,
+      borderWidth: 1,
+      backgroundColor: glassSurface,
+    },
+    readinessScore: {
+      fontSize: 12.5,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    readinessLabel: {
+      fontSize: 11.5,
+      fontWeight: '600',
+      flexShrink: 1,
+    },
+    auditDrawer: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      borderTopColor: palette.specular,
+      backgroundColor: glassSurface,
+      padding: 13,
+      gap: 8,
+    },
+    auditDrawerTitle: {
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    auditList: {
+      gap: 6,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+    },
+    auditRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 7,
+    },
+    auditRowText: {
+      flex: 1,
+      color: palette.faText,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
+    heroHeaderContent: {
+      gap: 6,
+      paddingVertical: 2,
+    },
+    heroTitleRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 12,
+    },
+    heroTitleTextCol: {
+      flex: 1,
+      minWidth: 0,
+      gap: 2,
+    },
+    iconBadge: {
+      width: 42,
+      height: 42,
+      borderRadius: 13,
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      borderTopColor: palette.specular,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    pageTitle: {
+      color: palette.text,
+      fontSize: 22,
+      fontWeight: '800',
+      lineHeight: 28,
+      letterSpacing: -0.3,
+    },
+    projectHeading: {
+      color: palette.accent,
+      fontSize: 14.5,
+      fontWeight: '700',
+    },
+    projectBrief: {
+      color: palette.secondary,
+      fontSize: 12.5,
+      lineHeight: 18,
+    },
+    projectSwitcherRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      gap: 7,
+      alignItems: 'center',
+      paddingVertical: 2,
+    },
+    projectChip: {
+      minHeight: 36,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurface,
+      justifyContent: 'center',
+      maxWidth: 220,
+    },
+    projectChipActive: {
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+    },
+    projectChipText: {
+      color: palette.secondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    projectChipTextActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    metaSummaryLine: {
+      color: palette.quiet,
+      fontSize: 12,
+      lineHeight: 18,
+      fontVariant: ['tabular-nums'],
+    },
+    mobileSegmentBar: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      backgroundColor: glassSurface,
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      borderTopColor: palette.specular,
+      padding: 4,
+      gap: 4,
+    },
+    mobileSegmentBtn: {
+      flex: 1,
+      minHeight: 42,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      borderRadius: 11,
+      paddingHorizontal: 10,
+    },
+    mobileSegmentBtnActive: {
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+    },
+    mobileSegmentLabel: {
+      color: palette.quiet,
+      fontSize: 12.5,
+      fontWeight: '600',
+    },
+    mobileSegmentLabelActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    controlsStack: {
+      gap: 12,
+    },
+    glassCard: {
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: palette.line,
+      borderTopColor: palette.specular,
+      backgroundColor: glassSurface,
+      padding: 15,
+      gap: 12,
+    },
+    cardHeaderRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 10,
+    },
+    cardTitleGroup: {
+      flex: 1,
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+    },
+    cardTitle: {
+      color: palette.text,
+      fontSize: 13.5,
+      fontWeight: '700',
+    },
+    cardSubtext: {
+      color: palette.secondary,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    engineStrip: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingVertical: 10,
+      paddingHorizontal: 6,
+    },
+    engineCell: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 2,
+    },
+    engineVal: {
+      color: palette.text,
+      fontSize: 15,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    engineKey: {
+      color: palette.quiet,
+      fontSize: 10.5,
+      fontWeight: '600',
+    },
+    engineDivider: {
+      width: 1,
+      height: 26,
+      backgroundColor: palette.line,
+    },
+    liveBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      minHeight: 38,
+      borderRadius: 999,
+      borderWidth: 1,
+      paddingHorizontal: 13,
+      paddingVertical: 7,
+    },
+    liveBtnStart: {
+      borderColor: palette.nebulaBorder,
+      backgroundColor: palette.nebulaSoft,
+    },
+    liveBtnStop: {
+      borderColor: palette.dangerBorder,
+      backgroundColor: palette.dangerSoft,
+    },
+    liveBtnText: {
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    liveProgressWrap: {
+      gap: 6,
+    },
+    liveProgressTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+    },
+    liveProgressText: {
+      flex: 1,
+      color: palette.faText,
+      fontSize: 11.5,
+    },
+    liveProgressPct: {
+      color: palette.nebula,
+      fontSize: 12,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    liveTrack: {
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: palette.raised,
+      overflow: 'hidden',
+    },
+    liveFill: {
+      height: 5,
+      borderRadius: 3,
+      backgroundColor: palette.nebula,
+    },
+    liveSummaryWrap: {
+      gap: 5,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+    },
+    liveSummaryRow: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 7,
+    },
+    liveQueryText: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    liveSummaryText: {
+      color: palette.live,
+      fontSize: 11.5,
+      lineHeight: 17,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    liveWarnText: {
+      color: palette.amber,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    hairlineDivider: {
+      height: 1,
+      backgroundColor: palette.line,
+    },
+    group: {
+      gap: 8,
+    },
+    groupHead: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      flexWrap: 'wrap',
+    },
+    groupLabel: {
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    groupHint: {
+      color: palette.nebula,
+      fontSize: 11.5,
+      fontWeight: '600',
+    },
+    segmentTrack: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      gap: 4,
+      padding: 4,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+    },
+    segmentOption: {
+      flex: 1,
+      minHeight: 38,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 9,
+      paddingHorizontal: 6,
+    },
+    segmentOptionActive: {
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+    },
+    segmentOptionLive: {
+      backgroundColor: palette.liveSoft,
+      borderWidth: 1,
+      borderColor: palette.liveBorder,
+    },
+    segmentOptionText: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    segmentOptionTextActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    segmentOptionTextLive: {
+      color: palette.live,
+      fontWeight: '700',
+    },
+    modeGrid: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    modeTile: {
+      width: '48.5%',
+      minHeight: 68,
+      justifyContent: 'center',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 11,
+      paddingVertical: 9,
+      gap: 3,
+    },
+    modeTileActive: {
+      borderColor: palette.nebulaBorder,
+      backgroundColor: palette.nebulaSoft,
+    },
+    modeTileTitle: {
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    modeTileTitleActive: {
+      color: palette.nebula,
+    },
+    modeTileHint: {
+      color: palette.secondary,
+      fontSize: 10.5,
+      lineHeight: 15,
+    },
+    toneGrid: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      gap: 7,
+    },
+    toneTile: {
+      width: '48.5%',
+      minHeight: 38,
+      justifyContent: 'center',
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+    },
+    toneTileActive: {
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+    },
+    chipRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      gap: 7,
+    },
+    toneChip: {
+      minHeight: 36,
+      justifyContent: 'center',
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 11,
+      paddingVertical: 6,
+    },
+    toneChipActive: {
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+    },
+    toneText: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      fontWeight: '600',
+    },
+    toneTextActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    toneHint: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
+    brainSummaryText: {
+      color: palette.accent,
+      fontSize: 11.5,
+      lineHeight: 17,
+      fontWeight: '600',
+    },
+    lenChip: {
+      minHeight: 38,
+      justifyContent: 'center',
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 12,
+      paddingVertical: 7,
+    },
+    lenChipActive: {
+      borderColor: palette.liveBorder,
+      backgroundColor: palette.liveSoft,
+    },
+    lenText: {
+      color: palette.secondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    lenTextActive: {
+      color: palette.live,
+      fontWeight: '700',
+    },
+    optionsRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 7,
+    },
+    toggleChip: {
+      minHeight: 38,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+    },
+    toggleChipActive: {
+      borderColor: palette.liveBorder,
+      backgroundColor: palette.liveSoft,
+    },
+    toggleText: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    toggleTextActive: {
+      color: palette.live,
+      fontWeight: '700',
+    },
+    langBadge: {
+      minHeight: 38,
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      borderRadius: 11,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      paddingHorizontal: 11,
+      paddingVertical: 7,
+    },
+    langBadgeText: {
+      color: palette.accent,
+      fontSize: 11.5,
+      fontWeight: '700',
+    },
+    focusInput: {
+      minHeight: 42,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.raised,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      color: palette.text,
+      fontSize: 12.5,
+    },
+    multilineFocusInput: {
+      minHeight: 64,
+      maxHeight: 120,
+      lineHeight: 19,
+    },
+    multilineFocusInputLarge: {
+      minHeight: 116,
+      maxHeight: 190,
+      lineHeight: 19,
+    },
+    voiceBox: {
+      gap: 8,
+    },
+    voiceHeader: {
+      minHeight: 40,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    voiceTitleRow: {
+      flex: 1,
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+    },
+    voiceTitle: {
+      flex: 1,
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    voiceFields: {
+      gap: 8,
+    },
+    voiceSaveRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    workspaceWrap: {
+      gap: 10,
+    },
+    workspaceWrapDesktop: {
+      flex: 1,
+      minHeight: 0,
+    },
+    noticeBox: {
+      flexDirection: 'row',
+      alignItems: 'flex-start',
+      gap: 8,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.amberBorder,
+      backgroundColor: palette.amberSoft,
+    },
+    noticeText: {
+      flex: 1,
+      color: palette.amber,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
+    previewCard: {
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      borderTopColor: palette.specular,
+      backgroundColor: glassSurface,
+      overflow: 'hidden',
+    },
+    previewCardDesktop: {
+      flex: 1,
+      minHeight: 0,
+    },
+    previewHead: {
+      gap: 10,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      borderBottomWidth: 1,
+      borderBottomColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+    },
+    previewTabs: {
+      width: '100%',
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      padding: 4,
+      gap: 4,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurface,
+    },
+    previewTab: {
+      minHeight: 38,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 14,
+      paddingVertical: 7,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: 'transparent',
+    },
+    previewTabCompact: {
+      flex: 1,
+      paddingHorizontal: 6,
+    },
+    previewTabActive: {
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+    },
+    previewTabText: {
+      color: palette.secondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    previewTabTextActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    previewMetaActions: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    previewCount: {
+      color: palette.quiet,
+      fontSize: 11.5,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    desktopActionRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    desktopOutputScroll: {
+      flex: 1,
+      minHeight: 0,
+    },
+    mobileOutputScroll: {
+      minHeight: 380,
+    },
+    previewContent: {
+      padding: 16,
+    },
+    previewText: {
+      color: palette.faText,
+      fontSize: 12.5,
+      lineHeight: 22,
+    },
+    checkerBody: {
+      padding: 14,
+      gap: 10,
+    },
+    checkerActionsRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      gap: 7,
+    },
+    checkerInput: {
+      minHeight: 160,
+      maxHeight: 280,
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.raised,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      color: palette.text,
+      fontSize: 12.5,
+      lineHeight: 20,
+    },
+    checkerInputDesktop: {
+      minHeight: 200,
+      maxHeight: 320,
+    },
+    checkerResults: {
+      gap: 9,
+    },
+    checkerScoreCard: {
+      borderRadius: 14,
+      borderWidth: 1,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 5,
+    },
+    checkerScoreTop: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      flexWrap: 'wrap',
+      gap: 8,
+    },
+    auditScore: {
+      fontSize: 13.5,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    checkerMetricsText: {
+      color: palette.secondary,
+      fontSize: 12,
+      fontWeight: '600',
+      fontVariant: ['tabular-nums'],
+    },
+    checkerVerdictText: {
+      color: palette.faText,
+      fontSize: 12,
+      fontWeight: '600',
+      lineHeight: 18,
+    },
+    checkerFinding: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+      paddingHorizontal: 11,
+      paddingVertical: 9,
+      gap: 4,
+    },
+    checkerFindingTitle: {
+      flex: 1,
+      color: palette.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    checkerFindingDetail: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
+    checkerExampleText: {
+      color: palette.amber,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    mobileStickyBar: {
+      position: 'absolute',
+      left: 0,
+      right: 0,
+      bottom: 0,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      paddingHorizontal: 14,
+      paddingTop: 10,
+      backgroundColor: palette.tabBarFill,
+      borderTopWidth: 1,
+      borderTopColor: palette.tabBarTopBorder,
+    },
+    enLtr: {
+      writingDirection: 'ltr',
+      textAlign: 'left',
+    },
+    enTitleAnchored: {
+      writingDirection: 'ltr',
+      textAlign: I18nManager.isRTL ? 'left' : 'right',
+    },
+    faRtl: {
+      writingDirection: 'rtl',
+      textAlign: 'right',
+      fontFamily: faFont.regular,
+      letterSpacing: 0,
+    },
+  });
+});

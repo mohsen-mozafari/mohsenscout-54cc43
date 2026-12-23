@@ -62,7 +62,6 @@ import { DiagnosticsCard } from '@/components/scout/library/DiagnosticsCard';
 import { NotesHub, type UnifiedNoteItem } from '@/components/scout/library/NotesHub';
 import { NewsCard } from '@/components/scout/NewsCard';
 import { ProjectPickerModal } from '@/components/scout/ProjectPickerModal';
-import { ProjectPromptModal } from '@/components/scout/ProjectPromptModal';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { clearMemoryArticleCache } from '@/lib/scout/article-reader';
@@ -295,7 +294,6 @@ export default function Library() {
   const [showBriefInput, setShowBriefInput] = useState(false);
   const [confirmDeleteProjectId, setConfirmDeleteProjectId] = useState('');
   const [copiedProjectId, setCopiedProjectId] = useState('');
-  const [promptProjectId, setPromptProjectId] = useState<string | null>(null);
   const [packingProjectId, setPackingProjectId] = useState('');
   const [packProgress, setPackProgress] = useState('');
   const [packError, setPackError] = useState('');
@@ -408,6 +406,13 @@ export default function Library() {
     void download(repair).catch(() => undefined);
   };
 
+  const handleOpenProjectPrompt = useCallback(
+    (projectId: string) => {
+      router.push({ pathname: '/project-prompt', params: { projectId } });
+    },
+    [router],
+  );
+
   const handleCreateProject = (openPromptAfter = false) => {
     const clean = newProjectTitle.trim();
     if (!clean) return;
@@ -416,7 +421,7 @@ export default function Library() {
     setNewProjectBrief('');
     setShowBriefInput(false);
     if (openPromptAfter) {
-      setPromptProjectId(created.id);
+      handleOpenProjectPrompt(created.id);
     }
   };
 
@@ -1220,7 +1225,7 @@ export default function Library() {
                               <Action
                                 title="Prompt"
                                 primary
-                                onPress={() => setPromptProjectId(project.id)}
+                                onPress={() => handleOpenProjectPrompt(project.id)}
                                 icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
                               />
                               <View style={styles.rowActions}>
@@ -1834,29 +1839,6 @@ export default function Library() {
             onClose={() => setProjectPickerItem(null)}
           />
         )}
-
-        {(() => {
-          const activePromptProject = promptProjectId
-            ? projects.find((p) => p.id === promptProjectId)
-            : undefined;
-          if (!activePromptProject) return null;
-          const promptStories = items.filter((s) => activePromptProject.storyIds.includes(s.id));
-          const promptVideos = savedVideos.filter((v) =>
-            activePromptProject.videoIds.includes(v.id),
-          );
-          return (
-            <ProjectPromptModal
-              visible
-              project={activePromptProject}
-              stories={promptStories}
-              videos={promptVideos}
-              annotations={annotations}
-              timestampNotes={timestampNotes}
-              glossary={glossary}
-              onClose={() => setPromptProjectId(null)}
-            />
-          );
-        })()}
       </SafeAreaView>
     </View>
   );

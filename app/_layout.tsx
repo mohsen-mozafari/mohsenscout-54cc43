@@ -239,6 +239,10 @@ export default function RootLayout() {
                 name="python-scout"
                 options={{ title: 'Python Scout', headerShown: false }}
               />
+              <Stack.Screen
+                name="project-prompt"
+                options={{ title: 'Prompt Studio', headerShown: false }}
+              />
             </Stack>
             <VideoPlayerPortalHost />
           </ThemeProvider>
