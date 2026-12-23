@@ -289,29 +289,81 @@ export const PRODUCTION_LEVELS: readonly ProductionLevelMeta[] = [
   },
 ];
 
-export function detectChannelPillar(text: string): ResolvedChannelPillarId {
+export interface PillarDetectionResult {
+  id: ResolvedChannelPillarId;
+  confidence: 'high' | 'medium' | 'low';
+  score: number;
+  matchedTerms: string[];
+  tied: boolean;
+}
+
+const PERSIAN_CHAR_RE = /[\u0600-\u06FF]/;
+const ASCII_TOKEN_RE = /^[a-z0-9\s.'!-]+$/i;
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function keywordMatchesText(lowerText: string, kw: string): boolean {
+  const clean = kw.trim().toLowerCase();
+  if (!clean) return false;
+  if (ASCII_TOKEN_RE.test(clean)) {
+    const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeRegExp(clean)}(?:$|[^a-z0-9])`, 'i');
+    return pattern.test(lowerText);
+  }
+  if (PERSIAN_CHAR_RE.test(clean)) {
+    // Prevent short Persian words like "جو" (atmosphere) from matching inside "نجوم", "وجود", "جستجو".
+    const pattern = new RegExp(
+      `(?:^|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c])${escapeRegExp(clean)}(?:$|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c]|ها|های|هایی|ی|ای|ان|ات)`,
+    );
+    return pattern.test(lowerText);
+  }
+  return lowerText.includes(clean);
+}
+
+export function detectChannelPillarDetailed(text: string): PillarDetectionResult {
   const lower = text.toLowerCase();
   const scores: Record<ResolvedChannelPillarId, number> = {
     defies_expectations: 0,
     worlds_beyond_earth: 0,
     cosmic_mysteries: 0,
   };
+  const matches: Record<ResolvedChannelPillarId, string[]> = {
+    defies_expectations: [],
+    worlds_beyond_earth: [],
+    cosmic_mysteries: [],
+  };
   for (const pillar of CHANNEL_PILLARS) {
     for (const kw of pillar.keywords) {
-      if (lower.includes(kw)) {
+      if (keywordMatchesText(lower, kw)) {
         scores[pillar.id] += kw.includes(' ') ? 3 : 1.5;
+        if (matches[pillar.id].length < 4) matches[pillar.id].push(kw);
       }
     }
   }
-  let bestId: ResolvedChannelPillarId = 'defies_expectations';
-  let bestScore = 0;
-  for (const pillar of CHANNEL_PILLARS) {
-    if (scores[pillar.id] > bestScore) {
-      bestScore = scores[pillar.id];
-      bestId = pillar.id;
-    }
-  }
-  return bestId;
+  const ranked = CHANNEL_PILLARS.map((p) => ({
+    id: p.id,
+    score: scores[p.id],
+    matchedTerms: matches[p.id],
+  })).sort((a, b) => b.score - a.score);
+
+  const top = ranked[0] ?? { id: 'defies_expectations' as const, score: 0, matchedTerms: [] };
+  const second = ranked[1];
+  const tied = top.score > 0 && second !== undefined && Math.abs(second.score - top.score) <= 0.01;
+  const confidence: PillarDetectionResult['confidence'] =
+    top.score >= 4.5 && !tied ? 'high' : top.score >= 1.5 && !tied ? 'medium' : 'low';
+
+  return {
+    id: top.score > 0 ? top.id : 'defies_expectations',
+    confidence,
+    score: top.score,
+    matchedTerms: top.matchedTerms,
+    tied,
+  };
+}
+
+export function detectChannelPillar(text: string): ResolvedChannelPillarId {
+  return detectChannelPillarDetailed(text).id;
 }
 
 export function detectNarrativeMode(
@@ -867,15 +919,21 @@ export function buildChannelAndCosyVoiceBlock(params: {
       `- **Rule — ${CHANNEL_IDENTITY.editorialRule}:** Separate *${CHANNEL_IDENTITY.epistemicLayers.join('* / *')}* (*${CHANNEL_IDENTITY.epistemicStandard}* governs Trust). No fake competing hypotheses or invented personal anecdotes.`,
       `- **Pillar:** **${pillarMeta.enLabel}** (~${pillarMeta.planningRatioPct}%) · **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective}`,
       `- **Production:** **${levelMeta.enLabel}** — ${levelMeta.enDirective}`,
+      `- **Mix:** ${CHANNEL_IDENTITY.evergreenFreshMix} (Pillars ≠ YouTube Playlists; keep every fresh news video anchored in lasting science).`,
     );
+    if (params.workflow === 'phase1' || params.mode === 'audit') {
+      parts.push(
+        '- **100-Pt Topic Gate + Scientific Veto:** Evidence (25), Curiosity (20), Storytelling (20), Angle (10), 2D Visuals (10), Evergreen/Fresh (10), Solo Capacity (5). Score <70 = skip; weak primary evidence = VETO regardless of hype.',
+      );
+    }
     if (params.workflow !== 'phase1') {
       if (params.mode === 'long' || params.mode === 'short' || params.mode === 'audit') {
         parts.push(
-          `- **2D Visuals & Evidence Overlays:** Cavalry/Natron/Affinity/Filmora/Audacity (no 3D/Blender). Tag key visuals ONLY as: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}.`,
+          `- **Solo 2D Pipeline & Overlays:** Cavalry/Natron/Affinity/Filmora/Audacity/Shutter Encoder/HandBrake (no Blender/3D). Label key shots ONLY as: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}.`,
         );
       }
       parts.push(
-        `- **Humor & Licenses:** Dry occasional humor only (never mock/weaken science). Verify licenses per asset — ESA general terms exclude commercial use unless \`CC BY-SA 3.0 IGO\`; **ESA/Webb** (\`CC BY 4.0\`) requires full **on-screen/end-credit** attribution.`,
+        '- **Humor, Licenses & AI Disclosure:** Dry occasional humor only (never mock/weaken science). Log every asset license — ESA general terms exclude commercial use unless `CC BY-SA 3.0 IGO`; **ESA/Webb** (`CC BY 4.0`) needs **on-screen/end-credit** attribution. Self-voice clone alone normally needs no YouTube AI disclosure; realistic synthetic scenes, altered real footage, or AI music require review.',
       );
     }
     if (params.pillar === 'cosmic_mysteries') {
@@ -890,7 +948,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
     parts.push('', '## COSYVOICE 3 VOICE SYNTHESIS PROFILE (v4.0 — CONTEXT-SCOPED)');
     parts.push(
       `- **Engine:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
-      `- **Active Section Codes (ONE per semantic section in Director Script):** ${selectedCosyCodes
+      `- **Active Section Codes (assign ONE per semantic section in Director Script — NEVER combine two full instructions in one TTS box):** ${selectedCosyCodes
         .map((c) => {
           const e = getCosyVoiceInstruction(c);
           return `\`[COSYVOICE ${e.code} — ${e.useForEn}]\``;
@@ -900,11 +958,17 @@ export function buildChannelAndCosyVoiceBlock(params: {
     );
     if (companionCodes.length > 0) {
       parts.push(
-        `- **Companion Codes:** ${companionCodes.map((c) => `\`${c}\` (${getCosyVoiceInstruction(c).useForEn})`).join(', ')} — full verbatim prompts live inside the creator's CosyVoice 3 drawer.`,
+        `- **Companion Direction Guide:** ${companionCodes
+          .map((c) => {
+            const e = getCosyVoiceInstruction(c);
+            const firstSentence = e.enInstruction.split('.')[0] ?? e.useForEn;
+            return `\`${c}\` (${e.useForEn}: "${firstSentence}.")`;
+          })
+          .join(' | ')}`,
       );
     }
     parts.push(
-      '- **Inline Tags (`Text to synthesize` ONLY — sparse):** `[breath]` or `<strong>2–5 key words</strong>` (max 1–2 per ~300 words). Keep `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]`/`[COSYVOICE X]` strictly out of the Clean TTS Script.',
+      '- **CRITICAL Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (CosyVoice 3 does NOT support it and may read it aloud — use punctuation/paragraph breaks). Sparse `[breath]` or `<strong>2–5 key words</strong>` only (max 1–2 per ~300 words). Keep `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]`/`[COSYVOICE X]` strictly inside the Director Script block, and list exact copy-ready `Section → [COSYVOICE Code] → Instruction` mapping there.',
     );
   }
 
@@ -912,6 +976,77 @@ export function buildChannelAndCosyVoiceBlock(params: {
     text: parts.join('\n'),
     selectedCosyCodes,
   };
+}
+
+export function buildChannelIdentityExportText(params: {
+  pillar: ResolvedChannelPillarId;
+  narrativeMode: ResolvedNarrativeModeId;
+  productionLevel: ProductionLevelId;
+}): string {
+  const pillarMeta = getChannelPillarMeta(params.pillar);
+  const modeMeta = getNarrativeModeMeta(params.narrativeMode);
+  const levelMeta = getProductionLevelMeta(params.productionLevel);
+  return [
+    `# ${CHANNEL_IDENTITY.workingName} — Channel Identity Reference (V2.1)`,
+    `Niche: ${CHANNEL_IDENTITY.niche}`,
+    `Positioning: ${CHANNEL_IDENTITY.positioning}`,
+    `Angle: ${CHANNEL_IDENTITY.angle}`,
+    `Editorial Signature: ${CHANNEL_IDENTITY.editorialRule}`,
+    `Promise: ${CHANNEL_IDENTITY.promise}`,
+    `Philosophy: ${CHANNEL_IDENTITY.philosophy}`,
+    `Viewer Experience: ${CHANNEL_IDENTITY.viewerExperience}`,
+    `Core Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} (${CHANNEL_IDENTITY.epistemicStandard} operationalizes Trust)`,
+    `Personality: ${CHANNEL_IDENTITY.personality}`,
+    `Evergreen / Fresh Mix: ${CHANNEL_IDENTITY.evergreenFreshMix}`,
+    '',
+    '## Active Video Context',
+    `Pillar: ${pillarMeta.enLabel} (~${pillarMeta.planningRatioPct}%) — ${pillarMeta.enDirective}`,
+    `Narrative Mode: ${modeMeta.enLabel} — ${modeMeta.enDirective}`,
+    `Production Level: ${levelMeta.enLabel} — ${levelMeta.enDirective}`,
+    '',
+    '## Three Epistemic Layers',
+    ...CHANNEL_IDENTITY.epistemicLayers.map((l) => `- ${l}`),
+    '',
+    '## Four Evidence Overlay Labels',
+    ...CHANNEL_IDENTITY.evidenceOverlays.map((l) => `- [${l}]`),
+    '',
+    '## Solo 2D Pipeline',
+    CHANNEL_IDENTITY.visualPipeline2D,
+    'Extra tools: Shutter Encoder, HandBrake.',
+    '',
+    '## Humor, UAP & Licensing Boundaries',
+    `- Humor: ${CHANNEL_IDENTITY.humorRule}`,
+    `- UAP/Life: ${CHANNEL_IDENTITY.uapBoundary}`,
+    `- Licenses: ${CHANNEL_IDENTITY.licenseRule}`,
+    '',
+    '## 100-Point Topic Selection Gate (+ Scientific Veto)',
+    'Evidence/Verifiability (25), Curiosity (20), Storytelling (20), Fresh Angle (10), Visual Potential (10), Evergreen/Timeliness (10), Solo Capacity (5). Below 70 = defer; weak primary evidence = VETO.',
+  ].join('\n');
+}
+
+export function buildCosyVoiceExportText(
+  activeCodes?: readonly CosyVoiceInstructionCode[],
+): string {
+  const entries =
+    activeCodes && activeCodes.length > 0
+      ? COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code))
+      : COSYVOICE_INSTRUCTIONS;
+  return [
+    `# CosyVoice 3 Channel Voice Master — ${COSYVOICE_META.version}`,
+    `Runtime: ${COSYVOICE_META.runtime}`,
+    `Speaker: ${COSYVOICE_META.speaker} | Mode: ${COSYVOICE_META.mode} | Speed: ${COSYVOICE_META.speed}`,
+    `Settings: ${COSYVOICE_META.settingsNote}`,
+    `Golden Rule: ${COSYVOICE_META.goldenRule}`,
+    'DO NOT use [PAUSE] inside Text to synthesize (may be read aloud). Confirmed inline tokens: [breath], [laughter], <strong>short phrase</strong>.',
+    '',
+    '## Section-to-Code Guide',
+    ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
+    '',
+    '## Ready-to-Copy Instructions',
+    ...entries.flatMap((e) => [`### ${e.code} — ${e.useForEn}`, e.enInstruction, '']),
+    '## One-Line Fixes (Add ONE only if an actual audio issue is heard)',
+    ...COSYVOICE_FIX_SNIPPETS.map((f) => `- ${f.id}: ${f.enSnippet}`),
+  ].join('\n');
 }
 
 export function buildSharedExactConstraintsText(): string {

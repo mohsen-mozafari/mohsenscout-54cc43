@@ -218,6 +218,7 @@ export interface CollectOfflineProjectIntelInput {
   lastPythonScout?: LastPythonScoutSession | null;
   lastChannelAnalysis?: LastChannelAnalysisSession | null;
   lastSearch?: LastSearchSession | null;
+  excludedAutoStoryIds?: string[];
 }
 
 const YOUTUBE_SIGNAL_RE =
@@ -556,14 +557,6 @@ function scoreStoryRelevance(
   return { score, matched: [...new Set(matched)].slice(0, 5), hitCore };
 }
 
-function scoreTextRelevance(
-  text: string,
-  keywords: ProjectKeywordSet,
-): { score: number; matched: string[] } {
-  const res = scoreStoryRelevance(text, '', keywords);
-  return { score: res.score, matched: res.matched };
-}
-
 function buildTitleDnaSummary(titles: string[]): TitleDnaSummary | null {
   const cleanTitles = [
     ...new Set(titles.map((t) => t.replace(/\s+/g, ' ').trim()).filter(Boolean)),
@@ -724,7 +717,9 @@ export function collectOfflineProjectIntel(
     lastPythonScout = null,
     lastChannelAnalysis = null,
     lastSearch = null,
+    excludedAutoStoryIds = [],
   } = input;
+  const excludedStorySet = new Set(excludedAutoStoryIds);
 
   const keywords = buildProjectKeywordSet({
     project,
@@ -745,7 +740,7 @@ export function collectOfflineProjectIntel(
   const uniqueSpaceStories: Story[] = [];
 
   for (const story of liveStories) {
-    if (!story.id || seenSpaceIds.has(story.id)) continue;
+    if (!story.id || seenSpaceIds.has(story.id) || excludedStorySet.has(story.id)) continue;
     const canon = story.url ? canonicalStoryUrl(story.url) : '';
     if (canon && seenSpaceUrls.has(canon)) continue;
     seenSpaceIds.add(story.id);
@@ -754,7 +749,7 @@ export function collectOfflineProjectIntel(
     uniqueSpaceStories.push(story);
   }
   for (const story of spaceDeskStories) {
-    if (!story.id || seenSpaceIds.has(story.id)) continue;
+    if (!story.id || seenSpaceIds.has(story.id) || excludedStorySet.has(story.id)) continue;
     const canon = story.url ? canonicalStoryUrl(story.url) : '';
     if (canon && seenSpaceUrls.has(canon)) continue;
     seenSpaceIds.add(story.id);
@@ -772,6 +767,9 @@ export function collectOfflineProjectIntel(
     if (!isLive) {
       if (rel.score < 4) continue;
       if (keywords.hasSpecificCore && !rel.hitCore) continue;
+    } else if (keywords.hasSpecificCore && !rel.hitCore && rel.score < 2) {
+      // Never blindly poison the prompt with blatantly off-topic live feed results.
+      continue;
     }
     const officialBoost = story.official ? 1.5 : 0;
     const relevanceScore = isLive
@@ -831,19 +829,23 @@ export function collectOfflineProjectIntel(
       subscriberCounts: lastRadarSearch.subscriberCounts,
       previousSnapshots: radarHistory,
     });
-    const radarRel = scoreTextRelevance(
+    const radarRel = scoreStoryRelevance(
       `${lastRadarSearch.query} ${analysis.candidates
         .slice(0, 5)
         .map((c) => c.video.title)
         .join(' ')}`,
+      '',
       keywords,
     );
+    const radarMatches = keywords.hasSpecificCore
+      ? radarRel.hitCore || radarRel.score >= 6
+      : radarRel.score >= 4;
     radarIntel = {
       query: lastRadarSearch.query,
       savedAtIso: new Date(lastRadarSearch.savedAt).toISOString().slice(0, 10),
       analyzedVideos: analysis.analyzedVideos,
       sampleConfidence: analysis.sampleConfidence,
-      topicMatchesProject: radarRel.score >= 2,
+      topicMatchesProject: radarMatches,
       marketSignal: analysis.marketSignal,
       shortCount: analysis.lengthSplit.shortCount,
       longCount: analysis.lengthSplit.longCount,
@@ -883,13 +885,17 @@ export function collectOfflineProjectIntel(
   let pythonScoutIntel: OfflinePythonScoutIntel | null = null;
   if (lastPythonScout?.response.ok && lastPythonScout.response.rows.length > 0) {
     const rows = lastPythonScout.response.rows;
-    const pyRel = scoreTextRelevance(
+    const pyRel = scoreStoryRelevance(
       `${lastPythonScout.topic} ${rows
         .slice(0, 5)
         .map((r) => readStr(r['Title']))
         .join(' ')}`,
+      '',
       keywords,
     );
+    const pyMatches = keywords.hasSpecificCore
+      ? pyRel.hitCore || pyRel.score >= 6
+      : pyRel.score >= 4;
     const topRows: OfflinePythonRowSummary[] = [];
     for (const row of rows.slice(0, 6)) {
       const vid = extractVideoIdFromRow(row);
@@ -923,7 +929,7 @@ export function collectOfflineProjectIntel(
         sort: lastPythonScout.sort,
         savedAtIso: new Date(lastPythonScout.savedAt).toISOString().slice(0, 10),
         rowCount: rows.length,
-        topicMatchesProject: pyRel.score >= 2,
+        topicMatchesProject: pyMatches,
         topRows,
       };
     }
@@ -933,13 +939,17 @@ export function collectOfflineProjectIntel(
   let channelIntel: OfflineChannelIntel | null = null;
   if (lastChannelAnalysis && lastChannelAnalysis.dataset.videos.length > 0) {
     const ca = buildChannelAnalysis(lastChannelAnalysis.dataset);
-    const chRel = scoreTextRelevance(
+    const chRel = scoreStoryRelevance(
       `${ca.dataset.channel.title} ${ca.candidates
         .slice(0, 8)
         .map((c) => c.row.title)
         .join(' ')}`,
+      '',
       keywords,
     );
+    const chMatches = keywords.hasSpecificCore
+      ? chRel.hitCore || chRel.score >= 6
+      : chRel.score >= 4;
     channelIntel = {
       channelId: ca.dataset.channel.id,
       channelTitle: ca.dataset.channel.title,
@@ -951,7 +961,7 @@ export function collectOfflineProjectIntel(
       medianViews: ca.dataset.summary.medianViews,
       uploadsPerMonth: ca.uploadsPerMonth,
       sampleConfidence: ca.sampleConfidence,
-      topicMatchesProject: chRel.score >= 2,
+      topicMatchesProject: chMatches,
       shortCount: ca.durationSplit.shorts.count,
       longCount: ca.durationSplit.long.count,
       shortMedianViews: ca.durationSplit.shorts.medianViews,
@@ -984,13 +994,17 @@ export function collectOfflineProjectIntel(
   // 7. YouTube Search session offline intelligence.
   let searchIntel: OfflineSearchIntel | null = null;
   if (lastSearch && lastSearch.items.length > 0) {
-    const searchRel = scoreTextRelevance(
+    const searchRel = scoreStoryRelevance(
       `${lastSearch.query} ${lastSearch.items
         .slice(0, 5)
         .map((v) => v.title)
         .join(' ')}`,
+      '',
       keywords,
     );
+    const searchMatches = keywords.hasSpecificCore
+      ? searchRel.hitCore || searchRel.score >= 6
+      : searchRel.score >= 4;
     const nowMs = Date.now();
     const topVideos: OfflineSearchVideoSummary[] = lastSearch.items.slice(0, 6).map((v) => {
       const views = parseVideoStatNum(v, 'views');
@@ -1021,28 +1035,33 @@ export function collectOfflineProjectIntel(
         query: lastSearch.query,
         savedAtIso: new Date(lastSearch.savedAt).toISOString().slice(0, 10),
         totalItems: lastSearch.items.length,
-        topicMatchesProject: searchRel.score >= 2,
+        topicMatchesProject: searchMatches,
         topVideos,
       };
     }
   }
 
-  // 8. Cross-Engine Brain Synthesis
+  // 8. Cross-Engine Brain Synthesis (ONLY trust sessions matching this project — prevent cross-project pollution!)
+  const matchedRadar = radarIntel?.topicMatchesProject ? radarIntel : null;
+  const matchedPython = pythonScoutIntel?.topicMatchesProject ? pythonScoutIntel : null;
+  const matchedChannel = channelIntel?.topicMatchesProject ? channelIntel : null;
+  const matchedSearch = searchIntel?.topicMatchesProject ? searchIntel : null;
+
   const activeEngines: string[] = [];
   if (topMatchedSpace.length > 0 || projectStories.length > 0)
     activeEngines.push('Space & Science News');
   if (youtubePolicyUpdates.length > 0) activeEngines.push('YouTube Creator Desk');
   if (contentGaps.length > 0) activeEngines.push('Content Gap Detector');
-  if (radarIntel) activeEngines.push('Opportunity Radar');
-  if (pythonScoutIntel) activeEngines.push('Python Scout');
-  if (channelIntel) activeEngines.push('Channel Analyzer');
-  if (searchIntel) activeEngines.push('YouTube Search');
+  if (matchedRadar) activeEngines.push('Opportunity Radar');
+  if (matchedPython) activeEngines.push('Python Scout');
+  if (matchedChannel) activeEngines.push('Channel Analyzer');
+  if (matchedSearch) activeEngines.push('YouTube Search');
 
   let formatVerdict: BrainSynthesis['formatVerdict'] = 'hybrid';
   let formatRationale =
-    'Insufficient Shorts vs. Long-form median comparison yet; pair one anchor Long-form documentary with 1-2 curiosity Shorts feeding viewers into the main video.';
-  const longMed = channelIntel?.longMedianViews ?? radarIntel?.longMedianViews ?? null;
-  const shortMed = channelIntel?.shortMedianViews ?? radarIntel?.shortMedianViews ?? null;
+    'Insufficient topic-matched Shorts vs. Long-form median comparison yet; prioritize a flagship Long-form documentary (V2.1 main product) supported by 1–2 standalone discovery Shorts.';
+  const longMed = matchedChannel?.longMedianViews ?? matchedRadar?.longMedianViews ?? null;
+  const shortMed = matchedChannel?.shortMedianViews ?? matchedRadar?.shortMedianViews ?? null;
   if (longMed !== null && shortMed !== null && (longMed > 0 || shortMed > 0)) {
     if (longMed >= shortMed * 1.15) {
       formatVerdict = 'long';
@@ -1054,9 +1073,9 @@ export function collectOfflineProjectIntel(
       formatVerdict = 'hybrid';
       formatRationale = `Long-form (${formatCompactStat(longMed)} med) and Shorts (${formatCompactStat(shortMed)} med) are balanced — publish the flagship documentary and cut 2 teaser Shorts from its sharpest paradox.`;
     }
-  } else if (radarIntel && radarIntel.longCount > radarIntel.shortCount * 2) {
+  } else if (matchedRadar && matchedRadar.longCount > matchedRadar.shortCount * 2) {
     formatVerdict = 'long';
-    formatRationale = `Breakout leaders in Radar skew heavily toward Long-form (${radarIntel.longCount} long vs ${radarIntel.shortCount} shorts).`;
+    formatRationale = `Breakout leaders in Radar skew heavily toward Long-form (${matchedRadar.longCount} long vs ${matchedRadar.shortCount} shorts).`;
   }
 
   const hookWordSet = new Set<string>();
@@ -1069,10 +1088,10 @@ export function collectOfflineProjectIntel(
     hookWordSet.add(key);
     provenHookWords.push(clean);
   };
-  for (const w of channelIntel?.winningTitleWordsLong ?? []) pushHookWord(w.word);
-  for (const p of radarIntel?.topPatterns ?? []) pushHookWord(p);
-  for (const ph of radarIntel?.topPhrases ?? []) pushHookWord(ph);
-  for (const ph of channelIntel?.titlePhrases ?? []) pushHookWord(ph);
+  for (const w of matchedChannel?.winningTitleWordsLong ?? []) pushHookWord(w.word);
+  for (const p of matchedRadar?.topPatterns ?? []) pushHookWord(p);
+  for (const ph of matchedRadar?.topPhrases ?? []) pushHookWord(ph);
+  for (const ph of matchedChannel?.titlePhrases ?? []) pushHookWord(ph);
 
   const convergenceSignals: string[] = [];
   const officialHits = [
@@ -1085,21 +1104,21 @@ export function collectOfflineProjectIntel(
       `[OFFICIAL NEWS + UNCOVERED GAP] ${officialHits.length} official science source(s) intersect with ${onTopicGaps.length} low-competition YouTube news gap(s) (top gap score: ${onTopicGaps[0]?.gapScore ?? 0}).`,
     );
   }
-  if (radarIntel?.topicMatchesProject && pythonScoutIntel?.topicMatchesProject) {
+  if (matchedRadar && matchedPython) {
     convergenceSignals.push(
-      `[DOUBLE BREAKOUT VALIDATION] Both Opportunity Radar (${radarIntel.analyzedVideos} videos) and Python Scout (${pythonScoutIntel.rowCount} rows) confirm active audience demand on this topic.`,
+      `[DOUBLE BREAKOUT VALIDATION] Both Opportunity Radar (${matchedRadar.analyzedVideos} videos) and Python Scout (${matchedPython.rowCount} rows) confirm active audience demand on this topic.`,
     );
-  } else if (radarIntel?.topicMatchesProject || pythonScoutIntel?.topicMatchesProject) {
+  } else if (matchedRadar || matchedPython) {
     convergenceSignals.push(
       `[TOPIC DEMAND CONFIRMED] Live outlier engine signals confirm viewer momentum on this exact topic.`,
     );
   }
-  if (radarIntel?.topicMatchesProject) {
+  if (matchedRadar) {
     convergenceSignals.push(
-      `[MARKET SIGNAL — ${radarIntel.marketSignal.label.toUpperCase()}] ${radarIntel.marketSignal.rationale}`,
+      `[MARKET SIGNAL — ${matchedRadar.marketSignal.label.toUpperCase()}] ${matchedRadar.marketSignal.rationale}`,
     );
   }
-  if (channelIntel && provenHookWords.length > 0) {
+  if (matchedChannel && provenHookWords.length > 0) {
     convergenceSignals.push(
       `[TITLE DNA MATCH] Channel Analyzer & Radar share high-performing hook patterns: ${provenHookWords.slice(0, 6).join(', ')}.`,
     );
@@ -1107,15 +1126,15 @@ export function collectOfflineProjectIntel(
 
   const videoCatalog = new Map<string, { title: string; channel: string }>();
   for (const v of projectVideos) videoCatalog.set(v.id, { title: v.title, channel: v.channel });
-  for (const c of radarIntel?.topCandidates ?? []) {
+  for (const c of matchedRadar?.topCandidates ?? []) {
     if (!videoCatalog.has(c.id)) videoCatalog.set(c.id, { title: c.title, channel: c.channel });
   }
-  for (const r of pythonScoutIntel?.topRows ?? []) {
+  for (const r of matchedPython?.topRows ?? []) {
     if (r.videoId && !videoCatalog.has(r.videoId)) {
       videoCatalog.set(r.videoId, { title: r.title, channel: r.channel || 'YouTube' });
     }
   }
-  for (const s of searchIntel?.topVideos ?? []) {
+  for (const s of matchedSearch?.topVideos ?? []) {
     if (!videoCatalog.has(s.id)) videoCatalog.set(s.id, { title: s.title, channel: s.channel });
   }
 
@@ -1132,17 +1151,18 @@ export function collectOfflineProjectIntel(
   for (const [vidId, vt] of Object.entries(videoTranscripts)) {
     if (!vt) continue;
     const meta = videoCatalog.get(vidId);
+    if (!meta) continue;
     if (vt.openingHook?.trim()) {
       competitorHooks.push({
-        videoTitle: meta?.title || vidId,
-        channel: meta?.channel || 'YouTube',
+        videoTitle: meta.title,
+        channel: meta.channel,
         openingHook: vt.openingHook.trim(),
         chapterCount: vt.chapters.length,
       });
     }
     for (const cm of vt.topComments) pushComment(cm);
   }
-  for (const row of pythonScoutIntel?.topRows ?? []) {
+  for (const row of matchedPython?.topRows ?? []) {
     if (row.topComment) pushComment(row.topComment);
   }
 
@@ -1170,17 +1190,17 @@ export function collectOfflineProjectIntel(
     }
   }
 
-  const bestTime = channelIntel?.bestTimes[0];
+  const bestTime = matchedChannel?.bestTimes[0];
   const recommendedUploadWindow = bestTime
     ? `${bestTime.day} ${String(bestTime.hourUtc).padStart(2, '0')}:00 UTC (~${formatCompactStat(bestTime.medianViews)} median views)`
     : '';
 
   const benchmarkTitles: string[] = [
     ...projectVideos.map((v) => v.title),
-    ...(radarIntel?.topCandidates ?? []).map((c) => c.title),
-    ...(pythonScoutIntel?.topRows ?? []).map((r) => r.title),
-    ...(channelIntel?.topOutliers ?? []).map((o) => o.title),
-    ...(searchIntel?.topVideos ?? []).map((s) => s.title),
+    ...(matchedRadar?.topCandidates ?? []).map((c) => c.title),
+    ...(matchedPython?.topRows ?? []).map((r) => r.title),
+    ...(matchedChannel?.topOutliers ?? []).map((o) => o.title),
+    ...(matchedSearch?.topVideos ?? []).map((s) => s.title),
   ];
   const titleDna = buildTitleDnaSummary(benchmarkTitles);
   const commentBuckets = classifyComments(audienceQuestions);

@@ -224,7 +224,11 @@ async function fetchLiveScienceFeeds(topicQuery: string, signal?: AbortSignal): 
       const xml = await feedText(cfg.url, signal, { timeout: 9_000, retries: 1 });
       const parsed = await parseFeedAsync(xml, cfg.source);
       return parsed
-        .filter((story) => !cfg.filterByTopic || storyMatchesTopicTokens(story, topicTokens))
+        .filter((story) =>
+          !cfg.filterByTopic
+            ? topicTokens.size < 2 || storyMatchesTopicTokens(story, topicTokens)
+            : storyMatchesTopicTokens(story, topicTokens),
+        )
         .map((story) => ({
           ...story,
           official: story.official || isOfficialDomain(story.url),
@@ -619,10 +623,27 @@ export async function runAutonomousProjectResearch(
 
   // STAGE 5: Extract YouTube video transcripts, opening hooks, chapters & top viewer comments
   emit('transcripts', 'استخراج زیرنویس، اسکریپت قلاب، فصل‌ها و کامنت‌های برتر ویدئوها…', 78);
+  const queryTokens = new Set(tokenizeTitle(topicQuery));
+  const videoMatchesQuery = (v: Video): boolean => {
+    if (queryTokens.size === 0) return true;
+    const hay = new Set(tokenizeTitle(`${v.title} ${v.channel}`));
+    let hits = 0;
+    for (const tok of queryTokens) {
+      if (hay.has(tok)) hits += 1;
+    }
+    return queryTokens.size === 1 ? hits === 1 : hits >= 1;
+  };
+  const onTopicBreakouts = breakoutVideos.filter(videoMatchesQuery);
+  const offTopicDropped = breakoutVideos.length - onTopicBreakouts.length;
+  if (breakoutVideos.length > 0 && offTopicDropped === breakoutVideos.length) {
+    warnings.push(
+      `ویدئوهای یافت‌شده برای «${topicQuery}» تطابق مستقیمی با عنوان پروژه نداشتند؛ برای جلوگیری از آلوده‌شدن پرامپت، کنار گذاشته شدند.`,
+    );
+  }
   const transcripts: Record<string, VideoTranscriptBundle> = {};
   const videoTargets: Video[] = [];
   const seenVidIds = new Set<string>();
-  for (const v of [...videos, ...breakoutVideos]) {
+  for (const v of [...videos, ...onTopicBreakouts]) {
     if (!v.id || seenVidIds.has(v.id)) continue;
     seenVidIds.add(v.id);
     videoTargets.push(v);
@@ -679,19 +700,29 @@ export async function runAutonomousProjectResearch(
   let channelAnalyzedTitle = '';
   const latestResearch = useResearch.getState();
   const bestChannelCandidate =
-    breakoutVideos.find((v) => v.channelId) ?? videos.find((v) => v.channelId);
+    onTopicBreakouts.find((v) => v.channelId) ?? videos.find((v) => v.channelId);
   const pySessionFreshMatchesTopic =
     latestResearch.lastPythonScout?.response.ok &&
     sameTopicRecent(latestResearch.lastPythonScout.topic, topicQuery);
-  const pyFirstRow = pySessionFreshMatchesTopic
-    ? latestResearch.lastPythonScout?.response.rows[0]
+  const pyMatchingRow = pySessionFreshMatchesTopic
+    ? latestResearch.lastPythonScout?.response.rows.find((r) => {
+        const title = typeof r['Title'] === 'string' ? r['Title'] : '';
+        if (queryTokens.size === 0) return true;
+        const hay = new Set(tokenizeTitle(title));
+        for (const tok of queryTokens) {
+          if (hay.has(tok)) return true;
+        }
+        return false;
+      })
     : undefined;
   const pyChannelUrl =
-    pyFirstRow && typeof pyFirstRow['Channel URL'] === 'string'
-      ? pyFirstRow['Channel URL'].trim()
+    pyMatchingRow && typeof pyMatchingRow['Channel URL'] === 'string'
+      ? pyMatchingRow['Channel URL'].trim()
       : '';
   const pyHandle =
-    pyFirstRow && typeof pyFirstRow['Handle'] === 'string' ? pyFirstRow['Handle'].trim() : '';
+    pyMatchingRow && typeof pyMatchingRow['Handle'] === 'string'
+      ? pyMatchingRow['Handle'].trim()
+      : '';
   const targetChannelInput =
     bestChannelCandidate?.channelId?.trim() ||
     pyChannelUrl ||

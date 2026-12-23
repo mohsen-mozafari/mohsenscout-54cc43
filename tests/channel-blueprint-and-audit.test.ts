@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  buildChannelIdentityExportText,
+  buildCosyVoiceExportText,
   CHANNEL_IDENTITY,
   COSYVOICE_INSTRUCTIONS,
   detectChannelPillar,
+  detectChannelPillarDetailed,
   detectNarrativeMode,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
@@ -12,7 +15,8 @@ import {
   auditEnglishScriptForHumanAndTts,
   extractCleanScriptFromAiOutput,
 } from '../lib/scout/humanizer-audit';
-import { buildProjectPrompt } from '../lib/scout/project-prompt';
+import { collectOfflineProjectIntel } from '../lib/scout/offline-prompt-intel';
+import { buildProjectPrompt, PROMPT_TONES } from '../lib/scout/project-prompt';
 
 const NOW = Date.parse('2026-12-23T12:00:00Z');
 
@@ -257,4 +261,140 @@ void test('Expanded Forensic Detector — catches false agency, -ing tails, over
   assert.ok(
     report.targetedFixPrompt.includes('SURGICAL') || report.targetedFixPrompt.includes('surgical'),
   );
+});
+
+void test('Audit Upgrades — Persian/ASCII boundary detection, off-topic auto-research guard, aligned tones, and standalone export sheets', () => {
+  // 1) Short Persian word "جو" must NOT match inside "نجوم", "وجود", "جستجو", or "پژوهش"
+  const falseTrap = detectChannelPillarDetailed('نجوم و پژوهش موجودات در جستجوی سیاه‌چاله');
+  assert.equal(falseTrap.id, 'defies_expectations');
+  assert.equal(falseTrap.matchedTerms.includes('جو'), false);
+
+  // Genuine standalone Persian "جو" (atmosphere) on an exoplanet topic SHOULD match Pillar 2
+  const realAtmo = detectChannelPillarDetailed('بررسی جو سیاره فراخورشیدی و اروپا');
+  assert.equal(realAtmo.id, 'worlds_beyond_earth');
+  assert.equal(realAtmo.confidence, 'high');
+  assert.ok(realAtmo.matchedTerms.length >= 2);
+
+  // Ambiguous empty-ish text yields low confidence (so UI warns user to pick manually)
+  const ambiguous = detectChannelPillarDetailed('New Episode Draft 12');
+  assert.equal(ambiguous.confidence, 'low');
+
+  // 2) Short English word "void" must NOT match inside "avoid"
+  const avoidCheck = detectChannelPillarDetailed('How to avoid bad exoplanet assumptions');
+  assert.equal(avoidCheck.id, 'worlds_beyond_earth');
+  assert.equal(avoidCheck.matchedTerms.includes('void'), false);
+
+  // 3) Off-topic live stories & cached Radar/Search sessions must NOT pollute intel or Brain Synthesis
+  const proj = {
+    id: 'p-europa-guard',
+    name: 'Europa Ice Ocean',
+    description: 'Subsurface ocean chemistry and Galileo magnetic data',
+    storyIds: [],
+    videoIds: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+  const guarded = collectOfflineProjectIntel({
+    project: proj,
+    projectStories: [],
+    projectVideos: [],
+    liveStories: [
+      {
+        id: 'junk-live',
+        title: 'Solar Panel Manufacturing Trends in Germany',
+        url: 'https://example.org/solar',
+        source: 'Random Feed',
+        publisher: 'Random',
+        official: false,
+        summary: 'Factory output increased in 2026.',
+        body: '',
+        date: NOW,
+      },
+      {
+        id: 'good-live',
+        title: 'NASA Updates Europa Clipper Ocean Plume Study',
+        url: 'https://www.nasa.gov/europa-plume',
+        source: 'NASA',
+        publisher: 'NASA',
+        official: true,
+        summary: 'New measurements constrain Europa ice shell thickness.',
+        body: '',
+        date: NOW,
+      },
+      {
+        id: 'excluded-live',
+        title: 'Europa Ice Shell Radar Model',
+        url: 'https://www.esa.int/europa-model',
+        source: 'ESA',
+        publisher: 'ESA',
+        official: true,
+        summary: 'Model predictions for Europa ocean depth.',
+        body: '',
+        date: NOW,
+      },
+    ],
+    excludedAutoStoryIds: ['excluded-live'],
+    lastRadarSearch: {
+      query: 'Bitcoin Crypto Market Crash',
+      days: 30,
+      order: 'relevance',
+      duration: 'any',
+      language: 'en',
+      count: 10,
+      savedAt: NOW,
+      subscriberCounts: {},
+      items: [
+        {
+          id: 'vid-crypto-1',
+          title: 'Why Bitcoin Crashed Today',
+          description: 'Crypto analysis',
+          channel: 'Finance Daily',
+          stats: [{ label: 'views', count: '100000' }],
+          duration: '12:00',
+          date: new Date(NOW).toISOString(),
+        },
+      ],
+    },
+  });
+
+  assert.equal(guarded.matchedSpaceStories.length, 1);
+  assert.equal(guarded.matchedSpaceStories[0]?.story.id, 'good-live');
+  assert.equal(guarded.radarIntel?.topicMatchesProject, false);
+  assert.equal(guarded.brainSynthesis.activeEngines.includes('Opportunity Radar'), false);
+
+  const builtGuarded = buildProjectPrompt({
+    project: proj,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    offlineIntel: guarded,
+    mode: 'long',
+    tone: 'scientific',
+    capturedAt: NOW,
+  });
+  assert.equal(builtGuarded.prompt.includes('Why Bitcoin Crashed Today'), false);
+  assert.ok(builtGuarded.prompt.includes('Off-Topic Filter'));
+  assert.equal(builtGuarded.prompt.includes('NEVER write `[PAUSE]`'), true);
+  assert.equal(builtGuarded.isLarge, false);
+  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(builtGuarded.prompt), false);
+
+  // 4) All 8 PROMPT_TONES stay aligned with V2.1 & CosyVoice 3 v4.0
+  for (const t of PROMPT_TONES) {
+    assert.equal(t.voiceProfile.includes('[PAUSE]'), false);
+    assert.equal(/jaw[-\s]dropping/i.test(t.voiceProfile), false);
+    assert.equal(/kurzgesagt|astrum|lemmino|veritasium|cleo abram/i.test(t.voiceProfile), false);
+  }
+
+  // 5) Standalone V2.1 & CosyVoice 3 export texts are clean pure English
+  const idExport = buildChannelIdentityExportText({
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
+  });
+  const cvExport = buildCosyVoiceExportText(['A', 'N', 'P']);
+  assert.ok(idExport.includes('100-Point Topic Selection Gate'));
+  assert.ok(cvExport.includes('DO NOT use [PAUSE]'));
+  assert.equal(/[\u0600-\u06FF]/.test(idExport), false);
+  assert.equal(/[\u0600-\u06FF]/.test(cvExport), false);
 });

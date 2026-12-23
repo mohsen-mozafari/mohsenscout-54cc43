@@ -50,6 +50,8 @@ import {
   IconAction,
 } from '@/components/scout/DeskUI';
 import {
+  buildChannelIdentityExportText,
+  buildCosyVoiceExportText,
   CHANNEL_PILLARS,
   COSYVOICE_FIX_SNIPPETS,
   COSYVOICE_INSTRUCTIONS,
@@ -171,6 +173,10 @@ export function ProjectPromptStudio({
   const [useRawAuditInput, setUseRawAuditInput] = useState(false);
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
+  const [intelAuditExpanded, setIntelAuditExpanded] = useState(false);
+  const [excludedAutoStoryIdsByProject, setExcludedAutoStoryIdsByProject] = useState<
+    Record<string, string[]>
+  >({});
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
   const [liveByProject, setLiveByProject] = useState<
@@ -208,6 +214,22 @@ export function ProjectPromptStudio({
     setSelectedAngleByProject((prev) => ({ ...prev, [project.id]: value }));
   const setScriptCheckInput = (value: string) =>
     setScriptCheckByProject((prev) => ({ ...prev, [project.id]: value }));
+  const excludedAutoStoryIds = useMemo(
+    () => excludedAutoStoryIdsByProject[project.id] ?? [],
+    [excludedAutoStoryIdsByProject, project.id],
+  );
+  const excludeAutoStory = (storyId: string) => {
+    setExcludedAutoStoryIdsByProject((prev) => {
+      const current = prev[project.id] ?? [];
+      if (current.includes(storyId)) return prev;
+      return { ...prev, [project.id]: [...current, storyId] };
+    });
+    resetFeedback();
+  };
+  const resetExcludedAutoStories = () => {
+    setExcludedAutoStoryIdsByProject((prev) => ({ ...prev, [project.id]: [] }));
+    resetFeedback();
+  };
 
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -278,10 +300,12 @@ export function ProjectPromptStudio({
       lastPythonScout,
       lastChannelAnalysis,
       lastSearch,
+      excludedAutoStoryIds,
     });
   }, [
     annotations,
     customFocus,
+    excludedAutoStoryIds,
     glossary,
     lastChannelAnalysis,
     lastPythonScout,
@@ -548,14 +572,24 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleDownloadTxt = async (kind: 'prompt' | 'persian' | 'clean') => {
+  const handleDownloadTxt = async (
+    kind: 'prompt' | 'persian' | 'clean' | 'identity' | 'cosyvoice',
+  ) => {
     setCopyError('');
     const content =
-      kind === 'clean'
-        ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
-        : kind === 'persian'
-          ? built.persianAuditPrompt
-          : built.prompt;
+      kind === 'identity'
+        ? buildChannelIdentityExportText({
+            pillar: built.resolvedPillar.id,
+            narrativeMode: built.resolvedNarrativeMode.id,
+            productionLevel: built.resolvedProductionLevel.id,
+          })
+        : kind === 'cosyvoice'
+          ? buildCosyVoiceExportText(built.embeddedCosyVoiceCodes)
+          : kind === 'clean'
+            ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
+            : kind === 'persian'
+              ? built.persianAuditPrompt
+              : built.prompt;
     if (!content) return;
     const slug =
       project.name
@@ -564,11 +598,15 @@ export function ProjectPromptStudio({
         .replace(/^-+|-+$/g, '')
         .slice(0, 32) || 'project';
     const filename =
-      kind === 'clean'
-        ? `${slug}-clean-tts-script.txt`
-        : kind === 'persian'
-          ? `${slug}-persian-audit.txt`
-          : `${slug}-prompt.txt`;
+      kind === 'identity'
+        ? 'channel-identity-v2-1.txt'
+        : kind === 'cosyvoice'
+          ? 'cosyvoice3-voice-guide-v4.txt'
+          : kind === 'clean'
+            ? `${slug}-clean-tts-script.txt`
+            : kind === 'persian'
+              ? `${slug}-persian-audit.txt`
+              : `${slug}-prompt.txt`;
     if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof Blob !== 'undefined') {
       try {
         const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
@@ -1332,6 +1370,23 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
+          {pillar === 'auto' && (
+            <Text
+              style={[
+                styles.toneHint,
+                styles.faRtl,
+                (built.resolvedPillar.confidence === 'low' || built.resolvedPillar.tied) && {
+                  color: palette.amber,
+                },
+              ]}
+            >
+              {built.resolvedPillar.tied
+                ? 'تشخیص بین دو ستون برابر بود؛ بهتر است ستون اصلی را دستی انتخاب کنی.'
+                : built.resolvedPillar.confidence === 'low'
+                  ? 'کلیدواژه قطعی برای ستون پیدا نشد (پیش‌فرض: ستون ۱) — اگر موضوع فرق دارد، دستی انتخاب کن.'
+                  : `تشخیص ${built.resolvedPillar.confidence === 'high' ? 'مطمئن' : 'متوسط'} بر اساس: ${built.resolvedPillar.matchedTerms.join('، ')}`}
+            </Text>
+          )}
         </View>
 
         <View style={styles.hairlineDivider} />
@@ -1527,12 +1582,125 @@ export function ProjectPromptStudio({
           {brainSynthesis.activeEngines.length > 0 && (
             <Text style={[styles.brainSummaryText, styles.faRtl]}>
               {displayFaText(
-                `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور فعال): ${brainVerdictFa}` +
+                `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور مرتبط): ${brainVerdictFa}` +
                   (brainSynthesis.provenHookWords.length > 0
                     ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
                     : ''),
               )}
             </Text>
+          )}
+          {(hasAnyLocalSource || excludedAutoStoryIds.length > 0) && (
+            <View style={styles.voiceBox}>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityState={{ expanded: intelAuditExpanded }}
+                onPress={() => setIntelAuditExpanded((prev) => !prev)}
+                style={styles.voiceHeader}
+              >
+                <View style={styles.voiceTitleRow}>
+                  <Activity size={14} color={palette.accent} strokeWidth={2} />
+                  <Text style={[styles.voiceTitle, styles.faRtl]}>
+                    شفافیت و کنترل دقیق داده‌های خودکار
+                    {excludedAutoStoryIds.length > 0
+                      ? ` (${excludedAutoStoryIds.length} حذف‌شده)`
+                      : ''}
+                  </Text>
+                </View>
+                {intelAuditExpanded ? (
+                  <ChevronUp size={15} color={palette.secondary} strokeWidth={2} />
+                ) : (
+                  <ChevronDown size={15} color={palette.secondary} strokeWidth={2} />
+                )}
+              </PressableFeedback>
+              {intelAuditExpanded && (
+                <View style={styles.voiceFields}>
+                  {offlineIntel.matchedSpaceStories.map((m) => (
+                    <View key={m.story.id} style={styles.cosyRow}>
+                      <View style={styles.cosyMeta}>
+                        <Text numberOfLines={2} style={[styles.cosyTitle, styles.enLtr]}>
+                          {m.story.title}
+                        </Text>
+                        <Text style={[styles.cosySub, styles.faRtl]}>
+                          {`${m.matchedFromLive ? 'جست‌وجوی زنده' : 'آرشیو خبری'} · ${m.story.source} · کلید: ${m.matchedTerms.slice(0, 3).join('، ')}`}
+                        </Text>
+                      </View>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => excludeAutoStory(m.story.id)}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>حذف</Text>
+                      </PressableFeedback>
+                    </View>
+                  ))}
+                  {offlineIntel.radarIntel && (
+                    <Text
+                      style={[
+                        styles.toneHint,
+                        styles.faRtl,
+                        !offlineIntel.radarIntel.topicMatchesProject && { color: palette.amber },
+                      ]}
+                    >
+                      {offlineIntel.radarIntel.topicMatchesProject
+                        ? `✓ رادار («${offlineIntel.radarIntel.query}»): مرتبط و وارد پرامپت شد (${offlineIntel.radarIntel.analyzedVideos} ویدئو).`
+                        : `⊘ رادار («${offlineIntel.radarIntel.query}»): نامرتبط با پروژه بود و خودکار فیلتر شد.`}
+                    </Text>
+                  )}
+                  {offlineIntel.pythonScoutIntel && (
+                    <Text
+                      style={[
+                        styles.toneHint,
+                        styles.faRtl,
+                        !offlineIntel.pythonScoutIntel.topicMatchesProject && {
+                          color: palette.amber,
+                        },
+                      ]}
+                    >
+                      {offlineIntel.pythonScoutIntel.topicMatchesProject
+                        ? `✓ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): مرتبط (${offlineIntel.pythonScoutIntel.rowCount} سطر).`
+                        : `⊘ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): نامرتبط بود و فیلتر شد.`}
+                    </Text>
+                  )}
+                  {offlineIntel.channelIntel && (
+                    <Text
+                      style={[
+                        styles.toneHint,
+                        styles.faRtl,
+                        !offlineIntel.channelIntel.topicMatchesProject && { color: palette.amber },
+                      ]}
+                    >
+                      {offlineIntel.channelIntel.topicMatchesProject
+                        ? `✓ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): مرتبط (${offlineIntel.channelIntel.videoCount} ویدئو).`
+                        : `⊘ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): نامرتبط بود و فیلتر شد.`}
+                    </Text>
+                  )}
+                  {offlineIntel.searchIntel && (
+                    <Text
+                      style={[
+                        styles.toneHint,
+                        styles.faRtl,
+                        !offlineIntel.searchIntel.topicMatchesProject && { color: palette.amber },
+                      ]}
+                    >
+                      {offlineIntel.searchIntel.topicMatchesProject
+                        ? `✓ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): مرتبط (${offlineIntel.searchIntel.totalItems} نتیجه).`
+                        : `⊘ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): نامرتبط بود و فیلتر شد.`}
+                    </Text>
+                  )}
+                  {excludedAutoStoryIds.length > 0 && (
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={resetExcludedAutoStories}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>
+                        بازگردانی {excludedAutoStoryIds.length} مورد حذف‌شده
+                      </Text>
+                    </PressableFeedback>
+                  )}
+                </View>
+              )}
+            </View>
           )}
         </View>
 
@@ -1750,8 +1918,28 @@ export function ProjectPromptStudio({
                 {COSYVOICE_META.speed}
               </Text>
               <Text style={[styles.toneHint, styles.faRtl]}>
-                برای هر بخش معنایی فقط یک Instruction کامل کپی کن (بدون چسباندن چند دستور):
+                برای هر بخش معنایی فقط یک Instruction کامل کپی کن (هرگز چند دستور را به هم نچسبان).
               </Text>
+              <Text style={[styles.toneHint, styles.faRtl, { color: palette.amber }]}>
+                هشدار: توکن [PAUSE] در CosyVoice 3 پشتیبانی نمی‌شود و ممکن است با صدا خوانده شود؛ از
+                نقطه‌گذاری یا [breath] کم‌تعداد استفاده کن.
+              </Text>
+              <View style={styles.chipRow}>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => void handleDownloadTxt('identity')}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>دانلود مرجع هویت V2.1</Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => void handleDownloadTxt('cosyvoice')}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>دانلود راهنمای صدای v4</Text>
+                </PressableFeedback>
+              </View>
               {(showAllCosy
                 ? COSYVOICE_INSTRUCTIONS
                 : COSYVOICE_INSTRUCTIONS.filter((i) =>

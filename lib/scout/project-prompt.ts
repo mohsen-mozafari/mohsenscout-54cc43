@@ -2,7 +2,7 @@ import type { LiveResearchSummary } from './live-research-types';
 import {
   buildChannelAndCosyVoiceBlock,
   buildSharedExactConstraintsText,
-  detectChannelPillar,
+  detectChannelPillarDetailed,
   detectNarrativeMode,
   getChannelPillarMeta,
   getNarrativeModeMeta,
@@ -93,81 +93,83 @@ export const PROMPT_TONES: ReadonlyArray<{
 }> = [
   {
     id: 'cinematic',
-    label: 'سینمایی و حماسه‌ای',
-    enLabel: 'Cinematic & Epic Documentary',
-    shortHint: 'تصویری، باشکوه و عمیق (سبک Lemmino / Astrum)',
+    label: 'سینمایی و مقیاس کیهانی',
+    enLabel: 'Cinematic Scale & Quiet Wonder',
+    shortHint: 'تصویری، عمیق و کنترل‌شده با مکث‌های طبیعی (کد B·E·F·P)',
     voiceProfile:
-      'Cinematic, awe-inspiring documentary narration (in the craft spirit of Astrum / Lemmino / Melodysheep). Use evocative yet concrete physical imagery, measured pacing, deliberate [PAUSE] beats before huge scale reveals, and dignified emotional gravity.',
+      'Cinematic, evidence-led space documentary narrator guiding one curious viewer. Build awe through concrete physical scale, vivid yet accurate imagery, measured pacing, and natural punctuation pauses before major reveals — never constant movie-trailer booming.',
     avoid:
-      'Do NOT turn poetic into vague purple prose or empty sci-fi buzzwords. Every epic image must remain physically accurate.',
+      'Do NOT write poetic purple prose, empty sci-fi buzzwords, or unsupported [PAUSE] tags (use natural punctuation and paragraph breaks instead).',
   },
   {
     id: 'scientific',
-    label: 'مستند و علمی',
-    enLabel: 'Evidence-First Science Documentary',
-    shortHint: 'دقیق، مستدل و قابل‌استناد (سبک Veritasium / PBS Space Time)',
+    label: 'مستند و علمی (پیش‌فرض)',
+    enLabel: 'Show-How-We-Know Science Documentary',
+    shortHint: 'هویت اصلی کانال: دقیق، مستدل و صمیمی (کد A·D·O·P)',
     voiceProfile:
-      'Sharp, evidence-first science communicator (in the craft spirit of Veritasium / PBS Space Time). Lead with intriguing questions, build reasoning step-by-step, clearly state uncertainty ranges and what scientists actually know vs. infer, and speak with calm intellectual authority.',
+      'Warm, trustworthy, evidence-first science communicator (the channel baseline voice). Open with a real question, trace what was observed vs. inferred, state error bars and uncertainty naturally, and speak with calm intellectual clarity.',
     avoid:
-      'Do NOT sound like a dry textbook or academic abstract. Keep explanations vivid, intuitive, and spoken aloud.',
+      'Do NOT sound like a dry textbook, university lecture, or robotic abstract. Keep every technical phrase intuitive when spoken aloud.',
   },
   {
     id: 'storytelling',
-    label: 'داستانی و معمایی',
-    enLabel: 'Investigative Mystery Storytelling',
-    shortHint: 'روایت‌محور با تعلیق و گره‌گشایی (سبک Kurzgesagt / Johnny Harris)',
+    label: 'تحقیقی و معمایی',
+    enLabel: 'Investigative Mystery Arc',
+    shortHint: 'پرونده‌محور، سرنخ‌به-سرنخ و صادق در ابهام (کد B·G·F·Q)',
     voiceProfile:
-      'Investigative, story-driven narrator. Open inside a concrete moment or paradox, plant open loops that demand resolution, frame discoveries around real scientists/missions/mysteries, and escalate tension organically toward a satisfying payoff.',
-    avoid: 'Do NOT invent fictional quotes, fake drama, or fabricated historical reactions.',
+      'Focused investigative narrator walking the viewer-as-investigator through real clues, competing credible explanations, and honest remaining unknowns. Plant real open loops rooted in actual measurements and resolve them cleanly.',
+    avoid:
+      'Do NOT invent fictional quotes, fake competing hypotheses, or artificial suspense where science already has a clear answer.',
   },
   {
     id: 'casual',
-    label: 'صمیمی و محاوره‌ای',
-    enLabel: 'Warm Conversational Creator',
-    shortHint: 'روان، گفتاری و نزدیک به مخاطب (سبک Cleo Abram / Scott Manley)',
+    label: 'صمیمی و هوشمند (طنز ظریف)',
+    enLabel: 'Warm Curious & Lightly Playful',
+    shortHint: 'دوستانه و روان با طنز خشک و به‌جا (کد A·J·I·P)',
     voiceProfile:
-      'Warm, smart, conversational YouTube creator talking directly to one curious friend ("you", "we", natural contractions like "it\'s", "don\'t", "here\'s the wild part"). Friendly energy, crystal-clear everyday analogies, crisp short spoken sentences, zero stiffness.',
-    avoid: 'Do NOT use cringe slang, forced meme spam, or robotic "Hey guys welcome back" filler.',
+      'Warm, smart, conversational YouTube creator (off-camera guide) explaining a surprising cosmic reality to one curious viewer ("you", "we", natural contractions like "it\'s", "don\'t", "doesn\'t"). Allow occasional dry, understated wit when the fact genuinely earns it, then smoothly return to clear science.',
+    avoid:
+      'Do NOT use cringe slang, meme spam, "Hey guys welcome back" filler, or jokes that weaken scientific accuracy.',
   },
   {
     id: 'news',
-    label: 'خبری و فوری',
-    enLabel: 'Breaking Science News Desk',
-    shortHint: 'مستقیم، دقیق و زمان‌مند (سبک گزارش علمی روز)',
+    label: 'کشف تازه و مستند',
+    enLabel: 'Composed Science-Discovery Update',
+    shortHint: 'گزارش دقیق کشف جدید بدون هیاهوی زرد (کد L·D·M·P)',
     voiceProfile:
-      'Fast, authoritative science news anchor (in the craft spirit of breaking astronomy desks). Put the core finding, exact date, telescope/agency, and why it matters right up front. Crisp broadcast rhythm, zero padding, crystal separation of confirmed news vs. preliminary preprints.',
+      'Composed, impartial science-news documentary style. Present the exact new observation, date, telescope/mission, and lasting scientific lesson briskly and clearly — separating preliminary findings from confirmed results.',
     avoid:
-      'Do NOT exaggerate preliminary findings into "confirmed breakthroughs" or invent breaking urgency without verified dates.',
+      'Do NOT use breaking-news panic, sensational headlines, or present unverified preprints as settled breakthroughs.',
   },
   {
     id: 'mindblowing',
-    label: 'شوکه‌کننده و کنجکاوی',
-    enLabel: 'High-Retention Scale & Curiosity',
-    shortHint: 'مقایسه‌های عظیم مقیاس و حفظ مخاطب بالا (بدون کلیک‌بیت دروغ)',
+    label: 'مقیاس و شگفتی واقعی',
+    enLabel: 'True Paradox & Extreme Scale',
+    shortHint: 'تضادهای واقعی و مقایسه‌های ملموس بدون کلیک‌بیت (کد C·E·F·Q)',
     voiceProfile:
-      'High-retention, curiosity-charged explainer built around real jaw-dropping scale comparisons, counterintuitive physics, and rapid perspective shifts. Grab attention relentlessly using TRUE, mind-stretching numbers and concrete visual analogies that make viewers want to share the video immediately.',
+      'Lively, high-retention explainer driven by verified extreme numbers, real counterintuitive physics, and concrete scale shifts. Build energy in short controlled waves so each discovery reveal lands with honest contrast.',
     avoid:
-      'Do NOT exaggerate facts, drop uncertainty qualifiers on extreme objects (e.g., black hole mass estimates), or write deceptive clickbait that risks demonetization.',
+      'Do NOT exaggerate facts, drop uncertainty ranges (e.g., black hole mass estimates), shout, or use deceptive clickbait.',
   },
   {
     id: 'calm',
-    label: 'آرام و خواب‌آور',
-    enLabel: 'Calm Late-Night Cosmic Deep Dive',
-    shortHint: 'ریتم نرم، آرامش‌بخش و عمیق برای ویدیوهای طولانی شبانه',
+    label: 'آرام و تأمل‌برانگیز',
+    enLabel: 'Calm Reflective Deep Dive',
+    shortHint: 'ریتم نرم، متین و بدون هیجان اضافه برای موضوعات عمیق (کد A·E·O·P)',
     voiceProfile:
-      'Soothing, meditative, late-night cosmic deep-dive voice (in the craft spirit of calm science sleepers). Flowing, gentle cadence, smooth transitions, warm wonder, zero shouting, zero abrupt hype spikes, subtle soundscape and slow visual cues.',
+      'Calm, reflective, intellectually absorbing deep-dive voice. Flowing cadence, smooth transitions, warm quiet wonder, relaxed articulation around complex physics, zero abrupt hype spikes.',
     avoid:
-      'Do NOT use loud exclamation marks, rapid-fire jump-cut pacing, or anxious/alarmist phrasing.',
+      'Do NOT use loud exclamation marks, rapid-fire jump-cut pacing, anxious phrasing, or turn it into monotone sleep filler.',
   },
   {
     id: 'debunk',
-    label: 'تحلیلی و رد باور غلط',
-    enLabel: 'Skeptical Myth-Buster Analysis',
-    shortHint: 'مقابله با شایعات و افسانه‌های رایج علمی با مدرک',
+    label: 'اصلاح باور غلط (با مدرک)',
+    enLabel: 'Patient Evidence-Based Myth Correction',
+    shortHint: 'مقایسه تصور رایج با داده واقعی بدون تحقیر (کد K·D·G·P)',
     voiceProfile:
-      'Skeptical, sharp myth-buster. Directly contrast viral pop-science misconceptions against peer-reviewed physics and actual observational data. Respect the audience, expose common oversights clearly, and reward viewers with the cooler true explanation.',
+      'Patient, confident, non-condescending science guide contrasting a popular misconception against actual observational evidence. Highlight the contrast cleanly, then reward the viewer with the cooler real explanation.',
     avoid:
-      'Do NOT mock creators or make personal attacks; attack inaccurate claims with verifiable evidence only.',
+      'Do NOT ridicule viewers or creators, sound smug, or make personal attacks — evaluate claims with verifiable evidence only.',
   },
 ];
 
@@ -288,6 +290,9 @@ export interface BuiltProjectPrompt {
     labelFa: string;
     enLabel: string;
     autoDetected: boolean;
+    confidence: 'high' | 'medium' | 'low';
+    matchedTerms: string[];
+    tied: boolean;
   };
   resolvedNarrativeMode: {
     id: Exclude<NarrativeModeId, 'auto'>;
@@ -1282,86 +1287,148 @@ function formatEnrichedDataPacket(params: {
   if (offlineIntel && includeRadarIntel) {
     if (offlineIntel.radarIntel) {
       const r = offlineIntel.radarIntel;
-      const scopeTag = r.topicMatchesProject
-        ? 'Direct Topic Match'
-        : 'Adjacent Niche Benchmark Scan';
-      const fmtList = Object.entries(r.titleFormats)
-        .filter(([, count]) => count > 0)
-        .sort((a, b) => b[1] - a[1])
-        .map(([fmt, count]) => `${fmt}:${count}`)
-        .join(', ');
-      lines.push(
-        '',
-        `### Opportunity Radar Market & Breakout Signals (${scopeTag} · Query: "${r.query}" · ${r.savedAtIso})`,
-      );
-      lines.push(
-        `- **Sample:** ${r.analyzedVideos} video(s) (${r.sampleConfidence} confidence) · **Shorts (≤3m):** ${r.shortCount}` +
-          (r.shortMedianViews !== null
-            ? ` (median ${formatCompactNumber(r.shortMedianViews)} views)`
-            : '') +
-          ` · **Long-form (>3m):** ${r.longCount}` +
-          (r.longMedianViews !== null
-            ? ` (median ${formatCompactNumber(r.longMedianViews)} views)`
-            : ''),
-      );
-      if (r.marketSignal) {
-        lines.push(`- **Market Signal:** ${r.marketSignal.label} — ${r.marketSignal.rationale}`);
-      }
-      if (fmtList) lines.push(`- **Title Format Mix:** ${fmtList}`);
-      if (r.topPatterns.length > 0) {
-        lines.push(`- **Recurring Title Hook Words:** ${r.topPatterns.join(', ')}`);
-      }
-      if (r.topPhrases.length > 0) {
-        lines.push(`- **Winning 2-Word Title Phrases:** ${r.topPhrases.join(', ')}`);
-      }
-      if (r.crossChannelPairs.length > 0) {
+      if (!r.topicMatchesProject) {
         lines.push(
-          `- **Cross-Channel Demand Signals:** ${r.crossChannelPairs.map((p) => `"${p.leftTitle}" ↔ "${p.rightTitle}"`).join(' | ')}`,
+          '',
+          `### Opportunity Radar Cache Skipped (Off-Topic Filter)`,
+          `- Cached Radar scan ("${r.query}", ${r.savedAtIso}) did NOT match this project's topic — excluded to avoid polluting titles/script.`,
         );
-      }
-      if (r.topCandidates.length > 0) {
-        lines.push('- **Top Radar Outliers & Velocity Leaders:**');
-        for (const c of r.topCandidates) {
-          const metricsBits: string[] = [];
-          if (c.band) metricsBits.push(c.band.toUpperCase());
-          if (c.momentumScore !== null) metricsBits.push(`score ${c.momentumScore}`);
-          if (c.views !== null) metricsBits.push(`${formatCompactNumber(c.views)} views`);
-          if (c.viewsPerDay !== null) {
-            metricsBits.push(`${formatCompactNumber(c.viewsPerDay)}/day`);
-          }
-          if (c.velocityDeltaPerDay !== null && Math.abs(c.velocityDeltaPerDay) >= 1) {
-            const sign = c.velocityDeltaPerDay > 0 ? '+' : '';
-            metricsBits.push(`Δ ${sign}${formatCompactNumber(c.velocityDeltaPerDay)}/day`);
-          }
-          if (c.relativeToMedian !== null)
-            metricsBits.push(`${c.relativeToMedian.toFixed(1)}x median`);
-          if (c.viewsPerSub !== null) metricsBits.push(`${c.viewsPerSub.toFixed(2)}x subs`);
-          if (c.subscribers !== null)
-            metricsBits.push(`${formatCompactNumber(c.subscribers)} subs`);
-          if (c.engagementRatePct !== null)
-            metricsBits.push(`${c.engagementRatePct.toFixed(2)}% eng`);
+      } else {
+        const fmtList = Object.entries(r.titleFormats)
+          .filter(([, count]) => count > 0)
+          .sort((a, b) => b[1] - a[1])
+          .map(([fmt, count]) => `${fmt}:${count}`)
+          .join(', ');
+        lines.push(
+          '',
+          `### Opportunity Radar Market & Breakout Signals (Direct Topic Match · Query: "${r.query}" · ${r.savedAtIso})`,
+        );
+        lines.push(
+          `- **Sample:** ${r.analyzedVideos} video(s) (${r.sampleConfidence} confidence) · **Shorts (≤3m):** ${r.shortCount}` +
+            (r.shortMedianViews !== null
+              ? ` (median ${formatCompactNumber(r.shortMedianViews)} views)`
+              : '') +
+            ` · **Long-form (>3m):** ${r.longCount}` +
+            (r.longMedianViews !== null
+              ? ` (median ${formatCompactNumber(r.longMedianViews)} views)`
+              : ''),
+        );
+        if (r.marketSignal) {
+          lines.push(`- **Market Signal:** ${r.marketSignal.label} — ${r.marketSignal.rationale}`);
+        }
+        if (fmtList) lines.push(`- **Title Format Mix:** ${fmtList}`);
+        if (r.topPatterns.length > 0) {
+          lines.push(`- **Recurring Title Hook Words:** ${r.topPatterns.join(', ')}`);
+        }
+        if (r.topPhrases.length > 0) {
+          lines.push(`- **Winning 2-Word Title Phrases:** ${r.topPhrases.join(', ')}`);
+        }
+        if (r.crossChannelPairs.length > 0) {
           lines.push(
-            `  - "${c.title}" (${c.channel}${c.contentType ? ` · ${c.contentType}` : ''}) — ${metricsBits.join(' · ')} — ${c.url}`,
+            `- **Cross-Channel Demand Signals:** ${r.crossChannelPairs.map((p) => `"${p.leftTitle}" ↔ "${p.rightTitle}"`).join(' | ')}`,
           );
-          const rt = videoTranscripts?.[c.id];
-          if (rt) {
-            if (rt.openingHook) {
-              lines.push(`    - *Extracted Opening Hook (0–20s):* "${rt.openingHook}"`);
+        }
+        if (r.topCandidates.length > 0) {
+          lines.push('- **Top Radar Outliers & Velocity Leaders:**');
+          for (const c of r.topCandidates) {
+            const metricsBits: string[] = [];
+            if (c.band) metricsBits.push(c.band.toUpperCase());
+            if (c.momentumScore !== null) metricsBits.push(`score ${c.momentumScore}`);
+            if (c.views !== null) metricsBits.push(`${formatCompactNumber(c.views)} views`);
+            if (c.viewsPerDay !== null) {
+              metricsBits.push(`${formatCompactNumber(c.viewsPerDay)}/day`);
             }
-            if (rt.excerpt) {
-              lines.push(`    - *Transcript Excerpt:* ${trimCleanly(rt.excerpt, 650).text}`);
+            if (c.velocityDeltaPerDay !== null && Math.abs(c.velocityDeltaPerDay) >= 1) {
+              const sign = c.velocityDeltaPerDay > 0 ? '+' : '';
+              metricsBits.push(`Δ ${sign}${formatCompactNumber(c.velocityDeltaPerDay)}/day`);
             }
-            if (rt.chapters.length > 0) {
+            if (c.relativeToMedian !== null)
+              metricsBits.push(`${c.relativeToMedian.toFixed(1)}x median`);
+            if (c.viewsPerSub !== null) metricsBits.push(`${c.viewsPerSub.toFixed(2)}x subs`);
+            if (c.subscribers !== null)
+              metricsBits.push(`${formatCompactNumber(c.subscribers)} subs`);
+            if (c.engagementRatePct !== null)
+              metricsBits.push(`${c.engagementRatePct.toFixed(2)}% eng`);
+            lines.push(
+              `  - "${c.title}" (${c.channel}${c.contentType ? ` · ${c.contentType}` : ''}) — ${metricsBits.join(' · ')} — ${c.url}`,
+            );
+            const rt = videoTranscripts?.[c.id];
+            if (rt) {
+              if (rt.openingHook) {
+                lines.push(`    - *Extracted Opening Hook (0–20s):* "${rt.openingHook}"`);
+              }
+              if (rt.excerpt) {
+                lines.push(`    - *Transcript Excerpt:* ${trimCleanly(rt.excerpt, 650).text}`);
+              }
+              if (rt.chapters.length > 0) {
+                lines.push(
+                  `    - *Chapters:* ${rt.chapters
+                    .slice(0, 6)
+                    .map((ch) => `${ch.timestamp} ${ch.title}`)
+                    .join(' · ')}`,
+                );
+              }
+              if (rt.topComments.length > 0) {
+                lines.push(
+                  `    - *Audience Comments:* ${rt.topComments
+                    .slice(0, 2)
+                    .map((cm) => `"${cm}"`)
+                    .join(' | ')}`,
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (offlineIntel.pythonScoutIntel) {
+      const py = offlineIntel.pythonScoutIntel;
+      if (!py.topicMatchesProject) {
+        lines.push(
+          '',
+          `### Python Scout Cache Skipped (Off-Topic Filter)`,
+          `- Cached Python Scout scan ("${py.topic}", ${py.savedAtIso}) did NOT match this project's topic — excluded to avoid polluting script/packaging.`,
+        );
+      } else {
+        lines.push(
+          '',
+          `### Python Scout Breakout Leaderboard (Direct Topic Match · Topic: "${py.topic}" · ${py.rowCount} rows · ${py.savedAtIso})`,
+        );
+        for (const row of py.topRows) {
+          const bits: string[] = [];
+          if (row.format) bits.push(row.format);
+          if (row.views !== null) bits.push(`${formatCompactNumber(row.views)} views`);
+          if (row.viewsPerDay !== null) bits.push(`${formatCompactNumber(row.viewsPerDay)}/day`);
+          if (row.viewsPerSub !== null) bits.push(`${row.viewsPerSub.toFixed(2)}x subs`);
+          if (row.viewsPerPeer !== null) bits.push(`${row.viewsPerPeer.toFixed(2)}x peer`);
+          if (row.engagementPct !== null) bits.push(`${row.engagementPct.toFixed(2)}% eng`);
+          if (row.momentumScore !== null) bits.push(`momentum ${row.momentumScore}`);
+          lines.push(
+            `- "${row.title}" (${row.channel || 'YouTube'}${row.published ? ` · ${row.published}` : ''}) — ${bits.join(' · ')}${row.scoreReasons ? ` [${row.scoreReasons}]` : ''}${row.url ? ` — ${row.url}` : ''}`,
+          );
+          if (row.topComment) {
+            lines.push(`  - *Top Viewer Comment Signal:* "${row.topComment}"`);
+          }
+          const pt = row.videoId ? videoTranscripts?.[row.videoId] : undefined;
+          if (pt) {
+            if (pt.openingHook) {
+              lines.push(`  - *Extracted Opening Hook (0–20s):* "${pt.openingHook}"`);
+            }
+            if (pt.excerpt) {
+              lines.push(`  - *Transcript Excerpt:* ${trimCleanly(pt.excerpt, 650).text}`);
+            }
+            if (pt.chapters.length > 0) {
               lines.push(
-                `    - *Chapters:* ${rt.chapters
+                `  - *Chapters:* ${pt.chapters
                   .slice(0, 6)
                   .map((ch) => `${ch.timestamp} ${ch.title}`)
                   .join(' · ')}`,
               );
             }
-            if (rt.topComments.length > 0) {
+            if (!row.topComment && pt.topComments.length > 0) {
               lines.push(
-                `    - *Audience Comments:* ${rt.topComments
+                `  - *Audience Comments:* ${pt.topComments
                   .slice(0, 2)
                   .map((cm) => `"${cm}"`)
                   .join(' | ')}`,
@@ -1371,129 +1438,91 @@ function formatEnrichedDataPacket(params: {
         }
       }
     }
-
-    if (offlineIntel.pythonScoutIntel) {
-      const py = offlineIntel.pythonScoutIntel;
-      const scopeTag = py.topicMatchesProject ? 'Direct Topic Match' : 'Adjacent Niche Python Scan';
-      lines.push(
-        '',
-        `### Python Scout Breakout Leaderboard (${scopeTag} · Topic: "${py.topic}" · ${py.rowCount} rows · ${py.savedAtIso})`,
-      );
-      for (const row of py.topRows) {
-        const bits: string[] = [];
-        if (row.format) bits.push(row.format);
-        if (row.views !== null) bits.push(`${formatCompactNumber(row.views)} views`);
-        if (row.viewsPerDay !== null) bits.push(`${formatCompactNumber(row.viewsPerDay)}/day`);
-        if (row.viewsPerSub !== null) bits.push(`${row.viewsPerSub.toFixed(2)}x subs`);
-        if (row.viewsPerPeer !== null) bits.push(`${row.viewsPerPeer.toFixed(2)}x peer`);
-        if (row.engagementPct !== null) bits.push(`${row.engagementPct.toFixed(2)}% eng`);
-        if (row.momentumScore !== null) bits.push(`momentum ${row.momentumScore}`);
-        lines.push(
-          `- "${row.title}" (${row.channel || 'YouTube'}${row.published ? ` · ${row.published}` : ''}) — ${bits.join(' · ')}${row.scoreReasons ? ` [${row.scoreReasons}]` : ''}${row.url ? ` — ${row.url}` : ''}`,
-        );
-        if (row.topComment) {
-          lines.push(`  - *Top Viewer Comment Signal:* "${row.topComment}"`);
-        }
-        const pt = row.videoId ? videoTranscripts?.[row.videoId] : undefined;
-        if (pt) {
-          if (pt.openingHook) {
-            lines.push(`  - *Extracted Opening Hook (0–20s):* "${pt.openingHook}"`);
-          }
-          if (pt.excerpt) {
-            lines.push(`  - *Transcript Excerpt:* ${trimCleanly(pt.excerpt, 650).text}`);
-          }
-          if (pt.chapters.length > 0) {
-            lines.push(
-              `  - *Chapters:* ${pt.chapters
-                .slice(0, 6)
-                .map((ch) => `${ch.timestamp} ${ch.title}`)
-                .join(' · ')}`,
-            );
-          }
-          if (!row.topComment && pt.topComments.length > 0) {
-            lines.push(
-              `  - *Audience Comments:* ${pt.topComments
-                .slice(0, 2)
-                .map((cm) => `"${cm}"`)
-                .join(' | ')}`,
-            );
-          }
-        }
-      }
-    }
   }
 
   if (offlineIntel && includeChannelIntel && offlineIntel.channelIntel) {
     const ch = offlineIntel.channelIntel;
-    const scopeTag = ch.topicMatchesProject
-      ? 'Relevant Channel Benchmark'
-      : 'Reference Channel DNA Benchmark';
-    lines.push(
-      '',
-      `### Channel Analyzer Benchmark & Title DNA (${scopeTag} · Channel: ${ch.channelTitle})`,
-    );
-    lines.push(
-      `- **Channel Baseline:** ${ch.videoCount} uploads analyzed (${ch.sampleConfidence} confidence) · median ${formatCompactNumber(ch.medianViews)} views` +
-        (ch.subscriberCount !== null
-          ? ` · ${formatCompactNumber(ch.subscriberCount)} subscribers`
-          : '') +
-        (ch.uploadsPerMonth !== null ? ` · ${ch.uploadsPerMonth.toFixed(1)} uploads/mo` : ''),
-    );
-    lines.push(
-      `- **Format Performance:** Long-form (${ch.longCount}) median ${formatCompactNumber(ch.longMedianViews)} views vs. Shorts (${ch.shortCount}) median ${formatCompactNumber(ch.shortMedianViews)} views`,
-    );
-    if (ch.winningTitleWordsLong.length > 0) {
+    if (!ch.topicMatchesProject) {
       lines.push(
-        `- **Winning Long-Form Title Words:** ${ch.winningTitleWordsLong.map((w) => `${w.word} (${w.count})`).join(', ')}`,
+        '',
+        `### Channel Analyzer Cache Skipped (Off-Topic Filter)`,
+        `- Cached channel analysis ("${ch.channelTitle}") did NOT match this project's topic — excluded to avoid cross-topic bias.`,
       );
-    }
-    if (ch.winningTitleWordsShort.length > 0) {
+    } else {
       lines.push(
-        `- **Winning Shorts Title Words:** ${ch.winningTitleWordsShort.map((w) => `${w.word} (${w.count})`).join(', ')}`,
+        '',
+        `### Channel Analyzer Benchmark & Title DNA (Relevant Channel Benchmark · Channel: ${ch.channelTitle})`,
       );
-    }
-    if (ch.titlePatterns.length > 0) {
-      lines.push(`- **Channel Hook Patterns:** ${ch.titlePatterns.join(', ')}`);
-    }
-    if (ch.titlePhrases.length > 0) {
-      lines.push(`- **Winning 2-Word Phrases:** ${ch.titlePhrases.join(', ')}`);
-    }
-    if (ch.topTags.length > 0) {
       lines.push(
-        `- **Frequent Topic Tags:** ${ch.topTags.map((t) => `${t.tag} (${t.count})`).join(', ')}`,
+        `- **Channel Baseline:** ${ch.videoCount} uploads analyzed (${ch.sampleConfidence} confidence) · median ${formatCompactNumber(ch.medianViews)} views` +
+          (ch.subscriberCount !== null
+            ? ` · ${formatCompactNumber(ch.subscriberCount)} subscribers`
+            : '') +
+          (ch.uploadsPerMonth !== null ? ` · ${ch.uploadsPerMonth.toFixed(1)} uploads/mo` : ''),
       );
-    }
-    if (ch.bestTimes.length > 0) {
       lines.push(
-        `- **Highest-Median Upload Windows (UTC):** ${ch.bestTimes.map((t) => `${t.day} ${String(t.hourUtc).padStart(2, '0')}:00 (${formatCompactNumber(t.medianViews)} med)`).join(' · ')}`,
+        `- **Format Performance:** Long-form (${ch.longCount}) median ${formatCompactNumber(ch.longMedianViews)} views vs. Shorts (${ch.shortCount}) median ${formatCompactNumber(ch.shortMedianViews)} views`,
       );
-    }
-    if (ch.topOutliers.length > 0) {
-      lines.push('- **Top Channel Outlier Videos:**');
-      for (const o of ch.topOutliers) {
+      if (ch.winningTitleWordsLong.length > 0) {
         lines.push(
-          `  - "${o.title}" (${o.contentType}) — ${formatCompactNumber(o.views)} views · ${formatCompactNumber(o.viewsPerDay)}/day · ${o.outlierRatio.toFixed(1)}x baseline — ${o.url}`,
+          `- **Winning Long-Form Title Words:** ${ch.winningTitleWordsLong.map((w) => `${w.word} (${w.count})`).join(', ')}`,
         );
+      }
+      if (ch.winningTitleWordsShort.length > 0) {
+        lines.push(
+          `- **Winning Shorts Title Words:** ${ch.winningTitleWordsShort.map((w) => `${w.word} (${w.count})`).join(', ')}`,
+        );
+      }
+      if (ch.titlePatterns.length > 0) {
+        lines.push(`- **Channel Hook Patterns:** ${ch.titlePatterns.join(', ')}`);
+      }
+      if (ch.titlePhrases.length > 0) {
+        lines.push(`- **Winning 2-Word Phrases:** ${ch.titlePhrases.join(', ')}`);
+      }
+      if (ch.topTags.length > 0) {
+        lines.push(
+          `- **Frequent Topic Tags:** ${ch.topTags.map((t) => `${t.tag} (${t.count})`).join(', ')}`,
+        );
+      }
+      if (ch.bestTimes.length > 0) {
+        lines.push(
+          `- **Highest-Median Upload Windows (UTC):** ${ch.bestTimes.map((t) => `${t.day} ${String(t.hourUtc).padStart(2, '0')}:00 (${formatCompactNumber(t.medianViews)} med)`).join(' · ')}`,
+        );
+      }
+      if (ch.topOutliers.length > 0) {
+        lines.push('- **Top Channel Outlier Videos:**');
+        for (const o of ch.topOutliers) {
+          lines.push(
+            `  - "${o.title}" (${o.contentType}) — ${formatCompactNumber(o.views)} views · ${formatCompactNumber(o.viewsPerDay)}/day · ${o.outlierRatio.toFixed(1)}x baseline — ${o.url}`,
+          );
+        }
       }
     }
   }
 
   if (offlineIntel && includeRadarIntel && offlineIntel.searchIntel) {
     const si = offlineIntel.searchIntel;
-    const scopeTag = si.topicMatchesProject ? 'Direct Topic Match' : 'Adjacent Search Sample';
-    lines.push(
-      '',
-      `### YouTube Search Session Benchmark (${scopeTag} · Query: "${si.query}" · ${si.totalItems} results · ${si.savedAtIso})`,
-    );
-    for (const sv of si.topVideos) {
-      const bits: string[] = [];
-      if (sv.duration) bits.push(sv.duration);
-      if (sv.views !== null) bits.push(`${formatCompactNumber(sv.views)} views`);
-      if (sv.viewsPerDay !== null) bits.push(`${formatCompactNumber(sv.viewsPerDay)}/day`);
-      if (sv.engagementRatePct !== null) bits.push(`${sv.engagementRatePct.toFixed(2)}% eng`);
+    if (!si.topicMatchesProject) {
       lines.push(
-        `- "${sv.title}" (${sv.channel})${bits.length > 0 ? ` — ${bits.join(' · ')}` : ''} — ${sv.url}`,
+        '',
+        `### YouTube Search Cache Skipped (Off-Topic Filter)`,
+        `- Cached Search session ("${si.query}", ${si.savedAtIso}) did NOT match this project's topic — excluded.`,
       );
+    } else {
+      lines.push(
+        '',
+        `### YouTube Search Session Benchmark (Direct Topic Match · Query: "${si.query}" · ${si.totalItems} results · ${si.savedAtIso})`,
+      );
+      for (const sv of si.topVideos) {
+        const bits: string[] = [];
+        if (sv.duration) bits.push(sv.duration);
+        if (sv.views !== null) bits.push(`${formatCompactNumber(sv.views)} views`);
+        if (sv.viewsPerDay !== null) bits.push(`${formatCompactNumber(sv.viewsPerDay)}/day`);
+        if (sv.engagementRatePct !== null) bits.push(`${sv.engagementRatePct.toFixed(2)}% eng`);
+        lines.push(
+          `- "${sv.title}" (${sv.channel})${bits.length > 0 ? ` — ${bits.join(' · ')}` : ''} — ${sv.url}`,
+        );
+      }
     }
   }
 
@@ -1828,12 +1857,12 @@ function buildEnglishOutputContract(
       OUTPUT_DELIMITERS.cleanScriptEnd,
       '',
       OUTPUT_DELIMITERS.directorScriptStart,
-      "- Compact chapter-by-chapter guide mapping sections to: one `[COSYVOICE X]` Instruction letter per semantic section, `[B-ROLL]` / 2D `Cavalry/Natron` animation cue, `[EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT]`, `[SFX]`, and `[MUSIC SHIFT]`.",
+      "- Compact chapter-by-chapter cue map: `Section | [COSYVOICE X] (1 code per section — never merge) | [B-ROLL] / 2D Cavalry-Natron visual | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX] / [MUSIC SHIFT]`.",
       OUTPUT_DELIMITERS.directorScriptEnd,
       '',
       OUTPUT_DELIMITERS.researchSourcesStart,
       '- **Tight Claim–Evidence & License Table** (`Claim | Source/URL or [SEARCH QUERY] | Status | Visual/License Note (incl. ESA / ESA-Webb credit) | Safest Spoken Wording`).',
-      '- **Compact YouTube SEO Package** — human description (with primary sources), chapter timestamps, 6 focused tags, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
+      '- **Compact YouTube SEO Package** — human description (with primary sources + ESA/ESA-Webb on-screen credit reminder), chapter timestamps (if helpful), 6–10 focused tags, 3–5 hashtags, Playlist suggestion (distinct from Pillar), English subtitle QA check, 1 pinned comment, and a short `[ ]`/`[x]` gap checklist.',
       OUTPUT_DELIMITERS.researchSourcesEnd,
     ].join('\n');
   })();
@@ -2099,8 +2128,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     selectedAngle ?? '',
   ]
     .concat(stories.slice(0, 4).map((s) => s.title))
+    .concat(videos.slice(0, 4).map((v) => v.title))
     .join(' ');
-  const resolvedPillarId = pillar === 'auto' ? detectChannelPillar(detectionCorpus) : pillar;
+  const pillarDetection = detectChannelPillarDetailed(detectionCorpus);
+  const resolvedPillarId = pillar === 'auto' ? pillarDetection.id : pillar;
   const resolvedNarrativeModeId =
     narrativeMode === 'auto'
       ? detectNarrativeMode(detectionCorpus, resolvedPillarId)
@@ -2196,6 +2227,9 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       labelFa: pillarMeta.labelFa,
       enLabel: pillarMeta.enLabel,
       autoDetected: pillar === 'auto',
+      confidence: pillar === 'auto' ? pillarDetection.confidence : 'high',
+      matchedTerms: pillar === 'auto' ? pillarDetection.matchedTerms : [],
+      tied: pillar === 'auto' ? pillarDetection.tied : false,
     },
     resolvedNarrativeMode: {
       id: narrativeMeta.id,
