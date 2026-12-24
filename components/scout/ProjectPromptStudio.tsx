@@ -98,9 +98,7 @@ import {
 import {
   buildStudioMetaParts,
   resolveWorkflowCopyLabel,
-  selectNewsCandidatesForGemini,
 } from '@/lib/scout/prompt-studio';
-import { useNews } from '@/lib/scout/news-store';
 import { useResearch } from '@/lib/scout/research-store';
 import type { GeminiScriptAuditContext, ProjectStudioPrefs } from '@/lib/scout/gemini-types';
 import type {
@@ -205,8 +203,6 @@ export function ProjectPromptStudio({
   const setCopyError = (message: string, targetProjectId = project.id) =>
     setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
 
-  const spaceItems = useNews((s) => s.space.items);
-  const youtubeItems = useNews((s) => s.youtube.items);
   const storedGeminiResearch = useResearch(
     (s) => s.geminiResearchByProject[project.id] ?? null,
   );
@@ -706,8 +702,8 @@ export function ProjectPromptStudio({
     setGeminiProgress({
       stage: 'plan',
       round: 1,
-      maxRounds: 2,
-      messageFa: 'مرحله ۱/۴: طراحی کوئری‌ها و آماده‌سازی اخبار و ابزارها با Gemini…',
+      maxRounds: 3,
+      messageFa: 'مرحله ۱/۴: طراحی کوئری‌های علمی و ابزارها با Gemini…',
       progressPct: 10,
     });
 
@@ -730,12 +726,6 @@ export function ProjectPromptStudio({
             : 'Hybrid (Long + Shorts)';
 
       const combinedBrief = [project.description, customFocus].filter(Boolean).join('\n').trim();
-      const { spaceNewsCandidates, youtubeNewsCandidates } = selectNewsCandidatesForGemini({
-        topic: topicText,
-        brief: combinedBrief,
-        spaceItems,
-        youtubeItems,
-      });
 
       const res = await runGeminiOrchestratedResearch(
         {
@@ -764,14 +754,14 @@ export function ProjectPromptStudio({
           requireWebVerification,
           customFocus,
           selectedAngle,
-          spaceNewsCandidates,
-          youtubeNewsCandidates,
+          spaceNewsCandidates: [],
+          youtubeNewsCandidates: [],
           projectLinkedStories: stories,
           projectLinkedVideos: videos,
           annotations,
           timestampNotes,
           glossary,
-          maxRounds: 2,
+          maxRounds: 3,
           isAndroid: Platform.OS === 'android',
         },
         {
@@ -1337,9 +1327,9 @@ export function ProjectPromptStudio({
           </View>
 
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            موتورهای آفلاین خودکار خاموش هستند. با زدن دکمه بالا، Gemini اخبار فضا و یوتیوب، سرچ،
-            رادار، چنل آنالایزر و پایتون اسکات را ممیزی کرده و با Google Search منابع علمی را
-            تأیید می‌کند.
+            اخبار داخلی اپ دیگر به پرامپت تزریق نمی‌شوند. با زدن دکمه بالا، Gemini خودش در چند دور
+            کوئری‌های اخبار علمی زنده (SNAPI)، مقالات نجوم (arXiv / OpenAlex)، یوتیوب، رادار، پایتون
+            اسکات و کانال‌های کشف‌شده مرتبط را اجرا و ممیزی می‌کند.
           </Text>
 
           {!geminiConfigured && (
@@ -1425,9 +1415,15 @@ export function ProjectPromptStudio({
               <View style={styles.liveSummaryRow}>
                 <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
                 <View style={{ flex: 1, gap: 2 }}>
-                  <Text numberOfLines={1} style={[styles.liveQueryText, styles.enLtr]}>
-                    Model: {geminiResult.modelUsed} · Rounds: {geminiResult.roundsCompleted} ·{' '}
-                    {geminiResult.grounded ? 'Google Search Grounded' : 'Ungrounded Fallback'}
+                  <Text style={[styles.liveQueryText, styles.enLtr]}>
+                    {geminiResult.modelUsed} · R{geminiResult.roundsCompleted} ·{' '}
+                    {geminiResult.grounded
+                      ? 'Google Search'
+                      : (geminiResult.counts.scienceNewsFound ?? 0) +
+                            (geminiResult.counts.sciencePapersFound ?? 0) >
+                          0
+                        ? 'Live Science APIs'
+                        : 'Model Knowledge'}
                   </Text>
                   <Text style={[styles.liveSummaryText, styles.faRtl]}>
                     {displayFaText(
@@ -1435,8 +1431,8 @@ export function ProjectPromptStudio({
                         geminiResult.counts.radarRaw === 0 &&
                         geminiResult.counts.channelsRaw === 0 &&
                         geminiResult.warnings.some((w) => w.includes('YouTube Data API'))
-                        ? `حالت بدون YouTube API: ${geminiResult.counts.webFindingsCount} منبع علمی · ${geminiResult.counts.spaceNewsAccepted} خبر فضا · ${geminiResult.counts.youtubeNewsAccepted} خبر یوتیوب استخراج شد.`
-                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.spaceNewsAccepted + geminiResult.counts.youtubeNewsAccepted} خبر · ${geminiResult.counts.webFindingsCount} منبع علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
+                        ? `حالت بدون YouTube API: ${geminiResult.counts.webFindingsCount} مقاله/منبع علمی · ${geminiResult.counts.spaceNewsAccepted} خبر زنده فضا استخراج شد.`
+                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.spaceNewsAccepted} خبر زنده · ${geminiResult.counts.webFindingsCount} مقاله/منبع علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
                 </View>
@@ -1482,7 +1478,11 @@ export function ProjectPromptStudio({
               {geminiProofExpanded && (
                 <View style={styles.auditList}>
                   <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
-                    Plan → YT: &quot;{geminiResult.lastPlan.youtubeSearch.query}&quot; · Radar:
+                    Plan →{' '}
+                    {geminiResult.lastPlan.scienceSearch
+                      ? `Science: "${geminiResult.lastPlan.scienceSearch.newsQuery}" · Papers: "${geminiResult.lastPlan.scienceSearch.paperQuery}" · `
+                      : ''}
+                    YT: &quot;{geminiResult.lastPlan.youtubeSearch.query}&quot; · Radar:
                     &quot;{geminiResult.lastPlan.opportunityRadar.query}&quot; · Python:{' '}
                     {geminiResult.lastPlan.pythonScout.enabled
                       ? `"${geminiResult.lastPlan.pythonScout.topic}"`

@@ -33,6 +33,12 @@ import {
   buildGeminiQualityPolicy,
   buildGeminiTabsCatalog,
 } from './gemini-context';
+import { createTtlCache } from './gemini-quota-manager';
+import {
+  searchLiveScienceAndNews,
+  type ScienceSearchParams,
+  type ScienceSearchResult,
+} from './science-search';
 import type {
   GeminiAcceptedChannel,
   GeminiAcceptedNews,
@@ -47,6 +53,7 @@ import type {
   GeminiResearchProgress,
   GeminiResearchResult,
   GeminiResearchStage,
+  GeminiScienceSearchPlan,
   GeminiScriptAuditContext,
   GeminiScriptAuditIssue,
   GeminiScriptAuditResult,
@@ -91,6 +98,7 @@ export type {
   GeminiResearchProgress,
   GeminiResearchResult,
   GeminiResearchStage,
+  GeminiScienceSearchPlan,
   GeminiScriptAuditContext,
   GeminiScriptAuditIssue,
   GeminiScriptAuditResult,
@@ -110,6 +118,8 @@ export interface GeminiTabRawSnapshot {
   pythonResponse: AndroidPythonScoutResponse | null;
   pythonSkippedReason?: string;
   pythonError?: string;
+  scienceResult: ScienceSearchResult | null;
+  scienceError?: string;
 }
 
 export interface GeminiResearchInput {
@@ -169,6 +179,7 @@ export interface GeminiOrchestratorDeps {
     key: string,
     signal?: AbortSignal,
   ) => Promise<AndroidPythonScoutResponse>;
+  runScienceSearch?: (params: ScienceSearchParams) => Promise<ScienceSearchResult>;
 }
 
 const YT_ORDERS = ['relevance', 'date', 'viewCount'] as const;
@@ -177,6 +188,166 @@ const PY_SINCES = ['any', 'hour', 'today', 'week', 'month', 'year'] as const;
 const PY_SORTS = ['breakout', 'momentum', 'views', 'engagement', 'likes', 'recent'] as const;
 
 const DEFAULT_FALLBACK_CHANNELS = ['@astrumspace', '@coolworldslab', '@drbecky'];
+
+const TOOL_CACHE_TTL_MS = 15 * 60_000;
+const ytSearchCache = createTtlCache<Video[]>({ ttlMs: TOOL_CACHE_TTL_MS, maxEntries: 40 });
+const radarSearchCache = createTtlCache<OpportunityAnalysis>({
+  ttlMs: TOOL_CACHE_TTL_MS,
+  maxEntries: 30,
+});
+const channelAuditCache = createTtlCache<ChannelAnalysis>({
+  ttlMs: TOOL_CACHE_TTL_MS,
+  maxEntries: 30,
+});
+const pythonScoutCache = createTtlCache<AndroidPythonScoutResponse>({
+  ttlMs: TOOL_CACHE_TTL_MS,
+  maxEntries: 20,
+});
+const scienceSearchCache = createTtlCache<ScienceSearchResult>({
+  ttlMs: TOOL_CACHE_TTL_MS,
+  maxEntries: 40,
+});
+
+function buildEmptyScienceResult(newsQuery = '', paperQuery = ''): ScienceSearchResult {
+  return {
+    newsQuery,
+    paperQuery,
+    articles: [],
+    papers: [],
+    errors: [],
+  };
+}
+
+function emptyScienceSearchNoop(params: ScienceSearchParams): Promise<ScienceSearchResult> {
+  return Promise.resolve(buildEmptyScienceResult(params.newsQuery, params.paperQuery));
+}
+
+function parseCompactCountNumber(raw: string | number | undefined): number {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
+  if (typeof raw !== 'string') return 0;
+  const clean = raw.trim().replace(/,/g, '').toUpperCase();
+  const match = clean.match(/^(\d+(?:\.\d+)?)([KMB])?$/);
+  if (!match) return 0;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num)) return 0;
+  if (match[2] === 'B') return num * 1_000_000_000;
+  if (match[2] === 'M') return num * 1_000_000;
+  if (match[2] === 'K') return num * 1_000;
+  return num;
+}
+
+export interface DiscoveredTopicChannel {
+  channelId: string;
+  title: string;
+  appearances: number;
+  maxViews: number;
+  maxBreakout: number;
+  subscribers: number;
+  sources: string[];
+  score: number;
+}
+
+const NOISE_CHANNEL_RE =
+  /\b(vevo|records|music|lyrics|official audio|soundtrack|karaoke|gaming|kids|nursery|trailer|news now|live tv|shorts tv)\b/i;
+
+/**
+ * Dynamically discovers real, topic-relevant YouTube channel IDs from actual
+ * YouTube Search, Opportunity Radar, and Python Scout results instead of relying
+ * solely on hardcoded `@handles` guessed from memory.
+ */
+export function discoverTopChannelsFromSnapshot(
+  snapshot: GeminiTabRawSnapshot,
+  limit = 6,
+): DiscoveredTopicChannel[] {
+  const byId = new Map<
+    string,
+    {
+      channelId: string;
+      title: string;
+      appearances: number;
+      maxViews: number;
+      maxBreakout: number;
+      subscribers: number;
+      sources: Set<string>;
+    }
+  >();
+
+  const upsert = (
+    channelId: string | undefined,
+    title: string,
+    source: string,
+    views: number,
+    subs: number,
+    breakout: number,
+  ) => {
+    const id = (channelId ?? '').trim();
+    if (!/^UC[a-zA-Z0-9_-]{22}$/.test(id)) return;
+    if (NOISE_CHANNEL_RE.test(title)) return;
+    if (subs > 0 && subs < 5_000) return;
+
+    const existing = byId.get(id);
+    if (existing) {
+      existing.appearances += 1;
+      if (views > existing.maxViews) existing.maxViews = views;
+      if (subs > existing.subscribers) existing.subscribers = subs;
+      if (breakout > existing.maxBreakout) existing.maxBreakout = breakout;
+      existing.sources.add(source);
+      if (!existing.title && title) existing.title = title;
+      return;
+    }
+    byId.set(id, {
+      channelId: id,
+      title: title.trim() || id,
+      appearances: 1,
+      maxViews: views,
+      maxBreakout: breakout,
+      subscribers: subs,
+      sources: new Set([source]),
+    });
+  };
+
+  for (const v of snapshot.youtubeVideos) {
+    const views = parseCompactCountNumber(v.stats.find((s) => /view/i.test(s.label))?.count);
+    upsert(v.channelId, v.channel, 'YT', views, 0, 0);
+  }
+  for (const c of snapshot.radarAnalysis?.candidates ?? []) {
+    const views =
+      c.views ?? parseCompactCountNumber(c.video.stats.find((s) => /view/i.test(s.label))?.count);
+    const subs = c.channelSubscribers ?? 0;
+    const breakout = c.viewsPerSub ?? 0;
+    upsert(c.video.channelId, c.video.channel, 'Radar', views, subs, breakout);
+  }
+  for (const row of snapshot.pythonResponse?.rows ?? []) {
+    const rawId = safeStr(row['Channel ID'] ?? row.channel_id ?? row.channelId).trim();
+    const f = extractPythonRowFields(row);
+    const views = parseCompactCountNumber(f.views);
+    const subs = parseCompactCountNumber(f.subscribers);
+    const breakout = Number.parseFloat(f.breakout.replace(/x/i, '')) || 0;
+    upsert(rawId, f.channel, 'Python', views, subs, breakout);
+  }
+
+  return [...byId.values()]
+    .map((entry) => {
+      const sourceBonus = entry.sources.size * 30;
+      const appearanceBonus = Math.min(3, entry.appearances) * 18;
+      const breakoutBonus = Math.min(40, entry.maxBreakout * 8);
+      const viewsBonus = entry.maxViews > 0 ? Math.min(25, Math.log10(entry.maxViews + 1) * 4) : 0;
+      const subBonus =
+        entry.subscribers > 0 ? Math.min(20, Math.log10(entry.subscribers + 1) * 3) : 0;
+      return {
+        channelId: entry.channelId,
+        title: entry.title,
+        appearances: entry.appearances,
+        maxViews: entry.maxViews,
+        maxBreakout: entry.maxBreakout,
+        subscribers: entry.subscribers,
+        sources: [...entry.sources],
+        score: Math.round(sourceBonus + appearanceBonus + breakoutBonus + viewsBonus + subBonus),
+      };
+    })
+    .sort((a, b) => b.score - a.score || b.maxViews - a.maxViews)
+    .slice(0, limit);
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -288,6 +459,8 @@ function buildPlanSystemContext(
     'You manage the in-app research tools for MOHSEN SCOUT — a Space Science Entertainment channel ("Show How We Know", evidence-first, accessible wonder).',
     `Active Pillar: ${pillarMeta.enLabel} (${pillarMeta.id}) | Narrative Mode: ${narrativeMeta.enLabel} (${narrativeMeta.id})`,
     'CRITICAL QUERY RULE: Always disambiguate homonyms (e.g., add astronomy/astrophysics/NASA/JWST terms for words like "Sun", "Moon", "Eclipse", "Titan", "Nova", "Mercury", "Horizon") so music videos, movies, skincare, or cities NEVER pollute results.',
+    'SCIENCE SEARCH RULE: Produce concise, focused 2-4 word English `scienceSearch.newsQuery` (for live Spaceflight News API v4) and `scienceSearch.paperQuery` (for arXiv astro-ph & OpenAlex astrophysics papers) — e.g. "Parker Solar Probe corona" instead of long sentences.',
+    'CHANNEL ANALYZER RULE: Prefer real topic-specific channel IDs discovered from search results when provided; only guess well-known `@handles` as initial fallback.',
   ];
   if (customFocus?.trim()) {
     parts.push(`CREATOR FOCUS: ${customFocus.trim()}`);
@@ -334,15 +507,27 @@ function buildAuditSystemContext(params: {
     .join('\n');
 }
 
+function buildCompactScienceQuery(topic: string): string {
+  const words = topic
+    .replace(/[^\p{L}\p{N}\s-]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => w.length >= 2)
+    .slice(0, 4);
+  return words.join(' ') || 'astrophysics space';
+}
+
 function buildFallbackPlan(
   topic: string,
   mode: string,
   isAndroid: boolean,
 ): GeminiTabExecutionPlan {
   const q = buildDisambiguatedTopicQuery(topic);
+  const sciQ = buildCompactScienceQuery(topic);
   const preferredDuration = mode === 'short' ? 'short' : 'long';
   return {
-    rationaleFa: 'برنامه پیش‌فرض علمی برای جلوگیری از نویز و موزیک ویدئو.',
+    rationaleFa: 'برنامه پیش‌فرض علمی برای جلوگیری از نویز و کشف منابع معتبر.',
     youtubeSearch: {
       query: `${q} documentary explainer`,
       order: 'relevance',
@@ -369,6 +554,11 @@ function buildFallbackPlan(
       sort: 'breakout',
       maxResults: 15,
     },
+    scienceSearch: {
+      enabled: true,
+      newsQuery: sciQ,
+      paperQuery: sciQ,
+    },
   };
 }
 
@@ -384,10 +574,17 @@ function sanitizePlan(
   const yt = asRecord(raw.youtubeSearch);
   const rd = asRecord(raw.opportunityRadar);
   const py = asRecord(raw.pythonScout);
+  const sci = asRecord(raw.scienceSearch);
   const rawTargets = Array.isArray(raw.channelAnalyzerTargets)
     ? raw.channelAnalyzerTargets.map(sanitizeChannelTarget).filter((x): x is string => Boolean(x))
     : [];
   const uniqueTargets = [...new Set(rawTargets)].slice(0, 2);
+
+  const fallbackSci = fallback.scienceSearch ?? {
+    enabled: true,
+    newsQuery: buildCompactScienceQuery(topic),
+    paperQuery: buildCompactScienceQuery(topic),
+  };
 
   return {
     rationaleFa:
@@ -429,6 +626,17 @@ function sanitizePlan(
       length: pickOne(py?.length, YT_DURATIONS, fallback.pythonScout.length),
       sort: pickOne(py?.sort, PY_SORTS, fallback.pythonScout.sort),
       maxResults: clampInt(py?.maxResults, 10, 25, fallback.pythonScout.maxResults),
+    },
+    scienceSearch: {
+      enabled: typeof sci?.enabled === 'boolean' ? sci.enabled : true,
+      newsQuery:
+        typeof sci?.newsQuery === 'string' && sci.newsQuery.trim()
+          ? buildCompactScienceQuery(sci.newsQuery)
+          : fallbackSci.newsQuery,
+      paperQuery:
+        typeof sci?.paperQuery === 'string' && sci.paperQuery.trim()
+          ? buildCompactScienceQuery(sci.paperQuery)
+          : fallbackSci.paperQuery,
     },
   };
 }
@@ -568,6 +776,25 @@ function mergeTabRawSnapshots(
     };
   }
 
+  let mergedScience: ScienceSearchResult | null = next.scienceResult ?? prev.scienceResult;
+  if (prev.scienceResult && next.scienceResult) {
+    const articles = dedupeBy(
+      [...prev.scienceResult.articles, ...next.scienceResult.articles],
+      (a) => a.url.toLowerCase(),
+    );
+    const papers = dedupeBy(
+      [...prev.scienceResult.papers, ...next.scienceResult.papers],
+      (p) => p.url.toLowerCase(),
+    );
+    mergedScience = {
+      newsQuery: next.scienceResult.newsQuery || prev.scienceResult.newsQuery,
+      paperQuery: next.scienceResult.paperQuery || prev.scienceResult.paperQuery,
+      articles,
+      papers,
+      errors: dedupeStrings([...prev.scienceResult.errors, ...next.scienceResult.errors], 6),
+    };
+  }
+
   return {
     youtubeVideos: [...ytMap.values()],
     youtubeError: next.youtubeError ?? prev.youtubeError,
@@ -578,6 +805,8 @@ function mergeTabRawSnapshots(
     pythonResponse: mergedPython,
     pythonSkippedReason: next.pythonSkippedReason ?? prev.pythonSkippedReason,
     pythonError: next.pythonError ?? prev.pythonError,
+    scienceResult: mergedScience,
+    scienceError: next.scienceError ?? prev.scienceError,
   };
 }
 
@@ -661,9 +890,37 @@ function summarizeRawTabsForAudit(
     }
   }
 
+  const liveArticles = snapshot.scienceResult?.articles ?? [];
+  const livePapers = snapshot.scienceResult?.papers ?? [];
+  if (liveArticles.length > 0) {
+    sections.push(
+      '',
+      '## TAB 5: Live Space & Science News (Spaceflight News API v4 — NASA/ESA/JPL/Outlets)',
+    );
+    for (const a of liveArticles.slice(0, 10)) {
+      sections.push(
+        `- ID=${a.id} | Source="${a.source}" (${a.official ? 'Official' : 'Outlet'}) | Date=${a.publishedAt || '?'} | Title="${a.title}" | URL=${a.url}${a.summary ? ` | Summary="${a.summary}"` : ''}`,
+      );
+    }
+  }
+  if (livePapers.length > 0) {
+    sections.push(
+      '',
+      '## TAB 6: Live Peer-Reviewed Astrophysics Papers (arXiv astro-ph & OpenAlex)',
+    );
+    for (const p of livePapers.slice(0, 12)) {
+      const auth = p.authors.length > 0 ? ` | Authors=${p.authors.join(', ')}` : '';
+      const cites = p.citedByCount != null ? ` | Citations=${p.citedByCount}` : '';
+      const doi = p.doi ? ` | DOI=${p.doi}` : '';
+      sections.push(
+        `- ID=${p.id} | Provider=${p.provider} | Source="${p.source}" | Date=${p.publishedAt || '?'}${cites}${auth}${doi} | Title="${p.title}" | URL=${p.url}${p.abstractSnippet ? ` | Abstract="${p.abstractSnippet}"` : ''}`,
+      );
+    }
+  }
+
   if (spaceNewsCandidates.length > 0) {
-    sections.push('', '## TAB 5: In-App Space & Science News Candidates (Audit Strictly for Topic)');
-    for (const s of spaceNewsCandidates.slice(0, 16)) {
+    sections.push('', '## ADDITIONAL Space & Science News Candidates (Audit Strictly for Topic)');
+    for (const s of spaceNewsCandidates.slice(0, 12)) {
       sections.push(
         `- ID=${s.id} | Source="${s.source}" (${s.official ? 'Official' : 'Outlet'}) | Date=${s.publishedAt || '?'} | Title="${s.title}" | URL=${s.url}${s.summary ? ` | Summary="${s.summary.replace(/\s+/g, ' ').slice(0, 120)}"` : ''}`,
       );
@@ -671,10 +928,20 @@ function summarizeRawTabsForAudit(
   }
 
   if (youtubeNewsCandidates.length > 0) {
-    sections.push('', '## TAB 6: In-App YouTube Creator & Policy News Candidates (Keep Useful 2025/2026 Platform Signals Only)');
-    for (const u of youtubeNewsCandidates.slice(0, 10)) {
+    sections.push('', '## ADDITIONAL YouTube Creator & Policy News Candidates (Keep Useful 2025/2026 Signals Only)');
+    for (const u of youtubeNewsCandidates.slice(0, 8)) {
       sections.push(
         `- ID=${u.id} | Source="${u.source}" | Date=${u.publishedAt || '?'} | Title="${u.title}" | URL=${u.url}${u.summary ? ` | Summary="${u.summary.replace(/\s+/g, ' ').slice(0, 120)}"` : ''}`,
+      );
+    }
+  }
+
+  const discovered = discoverTopChannelsFromSnapshot(snapshot, 6);
+  if (discovered.length > 0) {
+    sections.push('', '## DISCOVERED REAL TOPIC CHANNELS (Use exact channelId in refinementAdvice.channelTargets)');
+    for (const d of discovered) {
+      sections.push(
+        `- channelId=${d.channelId} | Title="${d.title}" | FoundIn=[${d.sources.join(',')}] | Hits=${d.appearances} | Subs=${d.subscribers || '?'} | MaxViews=${Math.round(d.maxViews)} | MaxV/S=${d.maxBreakout > 0 ? `${d.maxBreakout.toFixed(1)}x` : '?'}`,
       );
     }
   }
@@ -688,6 +955,10 @@ async function defaultRunYouTubeSearch(
   key: string,
   signal?: AbortSignal,
 ): Promise<Video[]> {
+  const cacheKey = JSON.stringify(['yt', query.trim().toLowerCase(), options]);
+  const cached = ytSearchCache.get(cacheKey);
+  if (cached) return cached;
+
   const { currentQuotaDay, releaseQuotaReservation, tryReserveQuota, useResearch } =
     await import('./research-store');
   const quotaDay = currentQuotaDay();
@@ -702,6 +973,7 @@ async function defaultRunYouTubeSearch(
     (kind) => tryReserveQuota(kind, 1),
     (kind) => releaseQuotaReservation(kind, 1, quotaDay),
   );
+  if (page.items.length > 0) ytSearchCache.set(cacheKey, page.items);
   return page.items;
 }
 
@@ -711,6 +983,10 @@ async function defaultRunRadarSearch(
   key: string,
   signal?: AbortSignal,
 ): Promise<OpportunityAnalysis> {
+  const cacheKey = JSON.stringify(['radar', query.trim().toLowerCase(), options]);
+  const cached = radarSearchCache.get(cacheKey);
+  if (cached) return cached;
+
   const { currentQuotaDay, releaseQuotaReservation, tryReserveQuota, useResearch } =
     await import('./research-store');
   const quotaDay = currentQuotaDay();
@@ -737,11 +1013,13 @@ async function defaultRunRadarSearch(
           () => releaseQuotaReservation('details', 1, quotaDay),
         )
       : {};
-  return analyzeOpportunityVideos(page.items, Date.now(), {
+  const analysis = analyzeOpportunityVideos(page.items, Date.now(), {
     query,
     subscriberCounts,
     previousSnapshots: useResearch.getState().radarHistory,
   });
+  if (analysis.candidates.length > 0) radarSearchCache.set(cacheKey, analysis);
+  return analysis;
 }
 
 async function defaultRunChannelAudit(
@@ -749,6 +1027,10 @@ async function defaultRunChannelAudit(
   key: string,
   signal?: AbortSignal,
 ): Promise<ChannelAnalysis> {
+  const cacheKey = `ch:${input.trim().toLowerCase()}`;
+  const cached = channelAuditCache.get(cacheKey);
+  if (cached) return cached;
+
   const { currentQuotaDay, releaseQuotaReservation, tryReserveQuota, useResearch } =
     await import('./research-store');
   const quotaDay = currentQuotaDay();
@@ -760,7 +1042,9 @@ async function defaultRunChannelAudit(
       if (reserved) releaseQuotaReservation('details', 1, quotaDay);
     },
   );
-  return loadChannelAnalysis(input, key, fetchJson, undefined, signal);
+  const result = await loadChannelAnalysis(input, key, fetchJson, undefined, signal);
+  channelAuditCache.set(cacheKey, result);
+  return result;
 }
 
 async function defaultRunPythonScout(
@@ -768,6 +1052,17 @@ async function defaultRunPythonScout(
   key: string,
   signal?: AbortSignal,
 ): Promise<AndroidPythonScoutResponse> {
+  const cacheKey = JSON.stringify([
+    'py',
+    plan.topic.trim().toLowerCase(),
+    plan.since,
+    plan.length,
+    plan.sort,
+    plan.maxResults,
+  ]);
+  const cached = pythonScoutCache.get(cacheKey);
+  if (cached) return cached;
+
   const [{ runAndroidPythonScout }, { useResearch }] = await Promise.all([
     import('./python-scout'),
     import('./research-store'),
@@ -785,7 +1080,25 @@ async function defaultRunPythonScout(
       detailRequests: res.quota.generalUnits,
     });
   }
+  if (res.ok && res.rows.length > 0) pythonScoutCache.set(cacheKey, res);
   return res;
+}
+
+async function cachedDefaultRunScienceSearch(
+  params: ScienceSearchParams,
+): Promise<ScienceSearchResult> {
+  const cacheKey = JSON.stringify([
+    'sci',
+    params.newsQuery.trim().toLowerCase(),
+    (params.paperQuery ?? params.newsQuery).trim().toLowerCase(),
+  ]);
+  const cached = scienceSearchCache.get(cacheKey);
+  if (cached) return cached;
+  const result = await searchLiveScienceAndNews(params);
+  if (result.articles.length > 0 || result.papers.length > 0) {
+    scienceSearchCache.set(cacheKey, result);
+  }
+  return result;
 }
 
 function normalizeEpisodeBrief(raw: unknown): GeminiEpisodeBrief | undefined {
@@ -1127,6 +1440,10 @@ function normalizeAuditPacket(
           radarQuery: typeof refObj.radarQuery === 'string' ? refObj.radarQuery.trim() : undefined,
           pythonTopic:
             typeof refObj.pythonTopic === 'string' ? refObj.pythonTopic.trim() : undefined,
+          scienceQuery:
+            typeof refObj.scienceQuery === 'string' ? refObj.scienceQuery.trim() : undefined,
+          paperQuery:
+            typeof refObj.paperQuery === 'string' ? refObj.paperQuery.trim() : undefined,
           channelTargets: Array.isArray(refObj.channelTargets)
             ? refObj.channelTargets
                 .map(sanitizeChannelTarget)
@@ -1174,6 +1491,8 @@ function summarizeCounts(
   spaceNewsRawCount = 0,
   youtubeNewsRawCount = 0,
 ): GeminiTabSummaryCounts {
+  const scienceNewsFound = raw.scienceResult?.articles.length ?? 0;
+  const sciencePapersFound = raw.scienceResult?.papers.length ?? 0;
   return {
     youtubeRaw: raw.youtubeVideos.length,
     youtubeAccepted: audit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length,
@@ -1183,13 +1502,15 @@ function summarizeCounts(
     pythonAccepted: audit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length,
     channelsRaw: raw.channelAnalyses.length,
     channelsAccepted: audit.acceptedChannels.length,
-    spaceNewsRaw: spaceNewsRawCount,
+    spaceNewsRaw: spaceNewsRawCount + scienceNewsFound,
     spaceNewsAccepted: audit.acceptedNews.length,
     youtubeNewsRaw: youtubeNewsRawCount,
     youtubeNewsAccepted: audit.acceptedYouTubeUpdates.length,
     rejectedTotal: audit.rejectedItems.length,
     webFindingsCount: audit.webFindings.length,
     groundedSourcesCount: groundedSources.length,
+    scienceNewsFound,
+    sciencePapersFound,
   };
 }
 
@@ -1248,9 +1569,13 @@ export async function runGeminiOrchestratedResearch(
   const runRadar = options?.deps?.runRadarSearch ?? defaultRunRadarSearch;
   const runChannel = options?.deps?.runChannelAudit ?? defaultRunChannelAudit;
   const runPy = options?.deps?.runPythonScout ?? defaultRunPythonScout;
+  // In unit tests with mocked `callGemini` and no explicit `runScienceSearch`, stay offline deterministically.
+  const runScience =
+    options?.deps?.runScienceSearch ??
+    (options?.deps?.callGemini ? emptyScienceSearchNoop : cachedDefaultRunScienceSearch);
 
   const isAndroid = Boolean(input.isAndroid);
-  const maxRounds = Math.max(1, Math.min(2, Math.round(input.maxRounds ?? 2)));
+  const maxRounds = Math.max(1, Math.min(3, Math.round(input.maxRounds ?? 2)));
   const hasYouTubeKey = Boolean(input.youtubeApiKey?.trim());
 
   const combinedTopicText = [topic, input.manualBrief].filter(Boolean).join(' ');
@@ -1335,16 +1660,26 @@ export async function runGeminiOrchestratedResearch(
     channelAnalyses: [],
     channelErrors: [],
     pythonResponse: null,
+    scienceResult: null,
   };
   let roundsCompleted = 0;
+  let groundingAttemptedInRun = false;
+  const auditedChannelKeys = new Set<string>();
+  const lastExecuted = {
+    ytQuery: '',
+    radarQuery: '',
+    pythonTopic: '',
+    scienceNewsQuery: '',
+    sciencePaperQuery: '',
+  };
 
   if (!hasYouTubeKey) {
     warnings.push(
-      'کلید YouTube Data API تنظیم نشده است؛ تب‌های یوتیوب/رادار/آنالایزر اجرا نشدند و تحقیق بر پایه دانش علمی و جستجوی وب Gemini ساخته شد.',
+      'کلید YouTube Data API تنظیم نشده است؛ تب‌های یوتیوب/رادار/آنالایزر اجرا نشدند و تحقیق بر پایه جستجوی زنده علمی (SNAPI/arXiv/OpenAlex) و Gemini ساخته شد.',
     );
   }
 
-  const effectiveMaxRounds = hasYouTubeKey ? maxRounds : 1;
+  const effectiveMaxRounds = maxRounds;
 
   for (let round = 1; round <= effectiveMaxRounds; round += 1) {
     if (options?.signal?.aborted) {
@@ -1354,89 +1689,98 @@ export async function runGeminiOrchestratedResearch(
     }
     roundsCompleted = round;
 
-    // ── STEP 1: LIGHTWEIGHT QUERY & TARGET PLAN ──
+    // ── STEP 1: LIGHTWEIGHT QUERY & TARGET PLAN (high-RPD light tier preserves frontier quota) ──
     options?.onProgress?.({
       stage: round === 1 ? 'plan' : 'refine_loop',
       round,
       maxRounds: effectiveMaxRounds,
       messageFa:
         round === 1
-          ? 'مرحله ۱/۴: طراحی کوئری‌های دقیق و فیلتر ۴ تب با Gemini…'
-          : `دور ${round}/${effectiveMaxRounds}: اصلاح کوئری‌ها و جستجوی دقیق‌تر…`,
-      progressPct: round === 1 ? 15 : 62,
+          ? 'مرحله ۱/۴: طراحی کوئری‌های علمی و فیلتر ابزارها با Gemini…'
+          : `دور ${round}/${effectiveMaxRounds}: اصلاح هدفمند کوئری‌ها و انتخاب کانال‌های کشف‌شده…`,
+      progressPct: round === 1 ? 15 : 60,
       activeModel: modelUsed || undefined,
     });
 
     if (round === 1 || !mergedAudit?.refinementAdvice) {
-      if (hasYouTubeKey || round === 1) {
-        const planPrompt = [
-          `TOPIC: "${topic}"`,
-          input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
-          `TARGET FORMAT: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}`,
-          round > 1 && mergedAudit
-            ? `PREVIOUS ROUND SHORTFALL: ${mergedAudit.completenessNoteFa}. Disambiguate even more tightly.`
-            : '',
-          'Return STRICT JSON ONLY with this exact schema:',
-          JSON.stringify({
-            rationaleFa: 'توضیح کوتاه فارسی درباره انتخاب کوئری و کانال‌ها',
-            youtubeSearch: {
-              query: 'disambiguated space science English query',
-              order: 'relevance',
-              duration: input.mode === 'short' ? 'short' : 'long',
-              days: 365,
-              count: 15,
-              language: 'en',
-              region: '',
-            },
-            opportunityRadar: {
-              query: 'disambiguated space science English query',
-              order: 'viewCount',
-              duration: input.mode === 'short' ? 'short' : 'long',
-              days: 180,
-              count: 20,
-              language: 'en',
-            },
-            channelAnalyzerTargets: ['@astrumspace', '@coolworldslab'],
-            pythonScout: {
-              enabled: isAndroid,
-              topic: 'disambiguated space science English topic',
-              since: 'month',
-              length: input.mode === 'short' ? 'short' : 'long',
-              sort: 'breakout',
-              maxResults: 15,
-            },
-          }),
-        ]
-          .filter(Boolean)
-          .join('\n');
-
-        const planRes = await callGemini({
-          apiKey: input.geminiApiKey,
-          systemInstruction: planSystemContext,
-          prompt: planPrompt,
-          selectedModel: input.selectedModel,
-          discoveredModels: input.discoveredModels,
-          jsonMode: true,
-          thinkingMode: 'none',
-          maxOutputTokens: 2048,
-          session,
-          signal: options?.signal,
-          onModelAttempt: (m) => {
-            modelUsed = m;
+      const planPrompt = [
+        `TOPIC: "${topic}"`,
+        input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
+        `TARGET FORMAT: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}`,
+        round > 1 && mergedAudit
+          ? `PREVIOUS ROUND SHORTFALL: ${mergedAudit.completenessNoteFa}. Disambiguate even more tightly.`
+          : '',
+        'Return STRICT JSON ONLY with this exact schema:',
+        JSON.stringify({
+          rationaleFa: 'توضیح کوتاه فارسی درباره انتخاب کوئری‌ها و فیلترها',
+          scienceSearch: {
+            enabled: true,
+            newsQuery: 'concise 2-4 word space news query',
+            paperQuery: 'concise 2-4 word astrophysics paper query',
           },
-        });
-        modelUsed = planRes.model;
-        pushFallbackEvents(planRes.fallbackHistory);
-        const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRes.text));
-        if (!parsedPlanRaw) {
-          warnings.push(
-            'پاسخ برنامه‌ریزی مرحله ۱ قالب JSON معتبر نداشت؛ از برنامه پیش‌فرض علمی استفاده شد.',
-          );
-        }
-        lastPlan = sanitizePlan(parsedPlanRaw, topic, input.mode, isAndroid);
+          youtubeSearch: {
+            query: 'disambiguated space science English query',
+            order: 'relevance',
+            duration: input.mode === 'short' ? 'short' : 'long',
+            days: 365,
+            count: 15,
+            language: 'en',
+            region: '',
+          },
+          opportunityRadar: {
+            query: 'disambiguated space science English query',
+            order: 'viewCount',
+            duration: input.mode === 'short' ? 'short' : 'long',
+            days: 180,
+            count: 20,
+            language: 'en',
+          },
+          channelAnalyzerTargets: ['@astrumspace', '@coolworldslab'],
+          pythonScout: {
+            enabled: isAndroid,
+            topic: 'disambiguated space science English topic',
+            since: 'month',
+            length: input.mode === 'short' ? 'short' : 'long',
+            sort: 'breakout',
+            maxResults: 15,
+          },
+        }),
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const planRes = await callGemini({
+        apiKey: input.geminiApiKey,
+        systemInstruction: planSystemContext,
+        prompt: planPrompt,
+        selectedModel: input.selectedModel,
+        discoveredModels: input.discoveredModels,
+        jsonMode: true,
+        thinkingMode: 'none',
+        taskTier: 'light',
+        maxOutputTokens: 2048,
+        session,
+        signal: options?.signal,
+        onModelAttempt: (m) => {
+          modelUsed = m;
+        },
+      });
+      modelUsed = planRes.model;
+      pushFallbackEvents(planRes.fallbackHistory);
+      const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRes.text));
+      if (!parsedPlanRaw) {
+        warnings.push(
+          'پاسخ برنامه‌ریزی مرحله ۱ قالب JSON معتبر نداشت؛ از برنامه پیش‌فرض علمی استفاده شد.',
+        );
       }
+      lastPlan = sanitizePlan(parsedPlanRaw, topic, input.mode, isAndroid);
     } else {
       const adv = mergedAudit.refinementAdvice;
+      const prevSci = lastPlan.scienceSearch ?? {
+        enabled: true,
+        newsQuery: buildCompactScienceQuery(topic),
+        paperQuery: buildCompactScienceQuery(topic),
+      };
       lastPlan = sanitizePlan(
         {
           rationaleFa: adv.reasonFa || lastPlan.rationaleFa,
@@ -1456,6 +1800,11 @@ export async function runGeminiOrchestratedResearch(
             ...lastPlan.pythonScout,
             topic: adv.pythonTopic || lastPlan.pythonScout.topic,
           },
+          scienceSearch: {
+            enabled: true,
+            newsQuery: adv.scienceQuery || prevSci.newsQuery,
+            paperQuery: adv.paperQuery || prevSci.paperQuery,
+          },
         },
         topic,
         input.mode,
@@ -1463,15 +1812,15 @@ export async function runGeminiOrchestratedResearch(
       );
     }
 
-    // ── STEP 2: EXECUTE REAL IN-APP TABS ──
+    // ── STEP 2: EXECUTE REAL IN-APP TOOLS + LIVE PRIMARY SCIENCE APIS ──
     options?.onProgress?.({
       stage: 'execute_tabs',
       round,
       maxRounds: effectiveMaxRounds,
       messageFa: hasYouTubeKey
-        ? `مرحله ۲/۴ (دور ${round}): اجرای واقعی یوتیوب، رادار، چنل آنالایزر${isAndroid ? ' و پایتون اسکات' : ''}…`
-        : 'مرحله ۲/۴: آماده‌سازی زمینه علمی و استخراج منابع با Gemini…',
-      progressPct: round === 1 ? 38 : 72,
+        ? `مرحله ۲/۴ (دور ${round}): جستجوی علمی زنده، یوتیوب، رادار، چنل آنالایزر${isAndroid ? ' و پایتون اسکات' : ''}…`
+        : `مرحله ۲/۴ (دور ${round}): جستجوی زنده اخبار فضا و مقالات علمی (SNAPI / arXiv / OpenAlex)…`,
+      progressPct: round === 1 ? 38 : round === 2 ? 70 : 80,
       activeModel: modelUsed,
     });
 
@@ -1481,73 +1830,157 @@ export async function runGeminiOrchestratedResearch(
       channelAnalyses: [],
       channelErrors: [],
       pythonResponse: null,
+      scienceResult: null,
     };
+
+    const pushUniqueWarn = (msg: string) => {
+      if (!warnings.includes(msg)) warnings.push(msg);
+    };
+
+    const sciPlan: GeminiScienceSearchPlan = lastPlan.scienceSearch ?? {
+      enabled: true,
+      newsQuery: buildCompactScienceQuery(topic),
+      paperQuery: buildCompactScienceQuery(topic),
+    };
+    const shouldRunScience =
+      sciPlan.enabled &&
+      (round === 1 ||
+        sciPlan.newsQuery.toLowerCase() !== lastExecuted.scienceNewsQuery ||
+        sciPlan.paperQuery.toLowerCase() !== lastExecuted.sciencePaperQuery ||
+        ((lastRawSnapshot.scienceResult?.articles.length ?? 0) +
+          (lastRawSnapshot.scienceResult?.papers.length ?? 0) ===
+          0));
+
+    const prevYtAccepted = mergedAudit
+      ? mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length
+      : 0;
+    const prevRdAccepted = mergedAudit
+      ? mergedAudit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length
+      : 0;
+    const prevPyAccepted = mergedAudit
+      ? mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length
+      : 0;
+
+    const parallelTasks: Array<Promise<void>> = [];
+
+    if (shouldRunScience) {
+      lastExecuted.scienceNewsQuery = sciPlan.newsQuery.toLowerCase();
+      lastExecuted.sciencePaperQuery = sciPlan.paperQuery.toLowerCase();
+      parallelTasks.push(
+        runScience({
+          newsQuery: sciPlan.newsQuery,
+          paperQuery: sciPlan.paperQuery,
+          maxArticles: 8,
+          maxPapersPerSource: 6,
+          signal: options?.signal,
+        })
+          .then((sciRes) => {
+            snapshot.scienceResult = sciRes;
+            if (
+              sciRes.articles.length === 0 &&
+              sciRes.papers.length === 0 &&
+              sciRes.errors.length > 0
+            ) {
+              snapshot.scienceError = sciRes.errors.join(' | ');
+              pushUniqueWarn(`منابع علمی زنده پاسخی برنگرداندند: ${sciRes.errors[0]}`);
+            }
+          })
+          .catch((err: unknown) => {
+            if (err instanceof Error && err.name === 'AbortError') throw err;
+            snapshot.scienceError =
+              err instanceof Error ? err.message : 'Science search unavailable';
+          }),
+      );
+    }
 
     if (hasYouTubeKey && input.youtubeApiKey) {
       const ytKey = input.youtubeApiKey.trim();
-      const ytOptions: Options = {
-        order: lastPlan.youtubeSearch.order,
-        duration: lastPlan.youtubeSearch.duration,
-        days: lastPlan.youtubeSearch.days,
-        count: lastPlan.youtubeSearch.count,
-        language: lastPlan.youtubeSearch.language,
-        regionCode: lastPlan.youtubeSearch.region,
-      };
+      const shouldRunYT =
+        round === 1 ||
+        prevYtAccepted === 0 ||
+        lastPlan.youtubeSearch.query.toLowerCase() !== lastExecuted.ytQuery;
+      const shouldRunRadar =
+        round === 1 ||
+        prevRdAccepted === 0 ||
+        lastPlan.opportunityRadar.query.toLowerCase() !== lastExecuted.radarQuery;
+      const shouldRunPy =
+        isAndroid &&
+        lastPlan.pythonScout.enabled &&
+        (round === 1 ||
+          prevPyAccepted === 0 ||
+          lastPlan.pythonScout.topic.toLowerCase() !== lastExecuted.pythonTopic);
 
-      const radarOptions: Options = {
-        order: lastPlan.opportunityRadar.order,
-        duration: lastPlan.opportunityRadar.duration,
-        days: lastPlan.opportunityRadar.days,
-        count: lastPlan.opportunityRadar.count,
-        language: lastPlan.opportunityRadar.language,
-      };
+      if (shouldRunYT) {
+        lastExecuted.ytQuery = lastPlan.youtubeSearch.query.toLowerCase();
+        const ytOptions: Options = {
+          order: lastPlan.youtubeSearch.order,
+          duration: lastPlan.youtubeSearch.duration,
+          days: lastPlan.youtubeSearch.days,
+          count: lastPlan.youtubeSearch.count,
+          language: lastPlan.youtubeSearch.language,
+          regionCode: lastPlan.youtubeSearch.region,
+        };
+        parallelTasks.push(
+          runYT(lastPlan.youtubeSearch.query, ytOptions, ytKey, options?.signal)
+            .then((items) => {
+              snapshot.youtubeVideos = items;
+            })
+            .catch((err: unknown) => {
+              if (err instanceof Error && err.name === 'AbortError') throw err;
+              snapshot.youtubeError = apiProblem(err);
+            }),
+        );
+      }
 
-      const tasks: Array<Promise<void>> = [
-        runYT(lastPlan.youtubeSearch.query, ytOptions, ytKey, options?.signal)
-          .then((items) => {
-            snapshot.youtubeVideos = items;
-          })
-          .catch((err: unknown) => {
-            if (err instanceof Error && err.name === 'AbortError') throw err;
-            snapshot.youtubeError = apiProblem(err);
-          }),
-        runRadar(lastPlan.opportunityRadar.query, radarOptions, ytKey, options?.signal)
-          .then(async (analysis) => {
-            // If Radar came back empty with a narrow date window / sort, widen once automatically.
-            if (
-              analysis.candidates.length === 0 &&
-              !options?.signal?.aborted &&
-              (radarOptions.days < 365 || radarOptions.duration !== 'any')
-            ) {
-              try {
-                const widened = await runRadar(
-                  lastPlan.opportunityRadar.query,
-                  {
-                    ...radarOptions,
-                    days: 365,
-                    order: 'relevance',
-                    duration: 'any',
-                  },
-                  ytKey,
-                  options?.signal,
-                );
-                snapshot.radarAnalysis =
-                  widened.candidates.length > 0 ? widened : analysis;
-                return;
-              } catch (widenErr: unknown) {
-                if (widenErr instanceof Error && widenErr.name === 'AbortError') throw widenErr;
+      if (shouldRunRadar) {
+        lastExecuted.radarQuery = lastPlan.opportunityRadar.query.toLowerCase();
+        const radarOptions: Options = {
+          order: lastPlan.opportunityRadar.order,
+          duration: lastPlan.opportunityRadar.duration,
+          days: lastPlan.opportunityRadar.days,
+          count: lastPlan.opportunityRadar.count,
+          language: lastPlan.opportunityRadar.language,
+        };
+        parallelTasks.push(
+          runRadar(lastPlan.opportunityRadar.query, radarOptions, ytKey, options?.signal)
+            .then(async (analysis) => {
+              // If Radar came back empty with a narrow date window / sort, widen once automatically.
+              if (
+                analysis.candidates.length === 0 &&
+                !options?.signal?.aborted &&
+                (radarOptions.days < 365 || radarOptions.duration !== 'any')
+              ) {
+                try {
+                  const widened = await runRadar(
+                    lastPlan.opportunityRadar.query,
+                    {
+                      ...radarOptions,
+                      days: 365,
+                      order: 'relevance',
+                      duration: 'any',
+                    },
+                    ytKey,
+                    options?.signal,
+                  );
+                  snapshot.radarAnalysis =
+                    widened.candidates.length > 0 ? widened : analysis;
+                  return;
+                } catch (widenErr: unknown) {
+                  if (widenErr instanceof Error && widenErr.name === 'AbortError') throw widenErr;
+                }
               }
-            }
-            snapshot.radarAnalysis = analysis;
-          })
-          .catch((err: unknown) => {
-            if (err instanceof Error && err.name === 'AbortError') throw err;
-            snapshot.radarError = apiProblem(err);
-          }),
-      ];
+              snapshot.radarAnalysis = analysis;
+            })
+            .catch((err: unknown) => {
+              if (err instanceof Error && err.name === 'AbortError') throw err;
+              snapshot.radarError = apiProblem(err);
+            }),
+        );
+      }
 
-      if (isAndroid && lastPlan.pythonScout.enabled) {
-        tasks.push(
+      if (shouldRunPy) {
+        lastExecuted.pythonTopic = lastPlan.pythonScout.topic.toLowerCase();
+        parallelTasks.push(
           runPy(lastPlan.pythonScout, ytKey, options?.signal)
             .then((pyRes) => {
               snapshot.pythonResponse = pyRes;
@@ -1560,30 +1993,53 @@ export async function runGeminiOrchestratedResearch(
               snapshot.pythonError = err instanceof Error ? err.message : 'Python Scout failed';
             }),
         );
-      } else {
-        snapshot.pythonSkippedReason = isAndroid
-          ? 'Disabled by Gemini plan'
-          : 'Android-only (Chaquopy Python unavailable on Web/iOS)';
+      } else if (!isAndroid) {
+        snapshot.pythonSkippedReason = 'Android-only (Chaquopy Python unavailable on Web/iOS)';
+      } else if (!lastPlan.pythonScout.enabled) {
+        snapshot.pythonSkippedReason = 'Disabled by Gemini plan';
       }
 
-      await Promise.all(tasks);
+      await Promise.all(parallelTasks);
 
-      for (const target of lastPlan.channelAnalyzerTargets.slice(0, 2)) {
+      // Dynamically discover real topic-relevant channels from YouTube/Radar/Python results!
+      const combinedForDiscovery =
+        round === 1 ? snapshot : mergeTabRawSnapshots(lastRawSnapshot, snapshot);
+      const discoveredChannels = discoverTopChannelsFromSnapshot(combinedForDiscovery, 4);
+      const candidateChannelTargets = dedupeStrings(
+        round === 1
+          ? [
+              ...discoveredChannels.slice(0, 2).map((d) => d.channelId),
+              ...lastPlan.channelAnalyzerTargets,
+            ]
+          : [
+              ...(mergedAudit?.refinementAdvice?.channelTargets ?? []),
+              ...discoveredChannels.map((d) => d.channelId),
+              ...lastPlan.channelAnalyzerTargets,
+            ],
+        6,
+      ).filter((t) => !auditedChannelKeys.has(t.toLowerCase()));
+
+      const maxChannelsThisRound = round === 1 ? 2 : 1;
+      for (const target of candidateChannelTargets.slice(0, maxChannelsThisRound)) {
         if (options?.signal?.aborted) break;
+        auditedChannelKeys.add(target.toLowerCase());
         try {
           const ch = await runChannel(target, ytKey, options?.signal);
           snapshot.channelAnalyses.push(ch);
+          auditedChannelKeys.add(ch.channelId.toLowerCase());
         } catch (err) {
           if (err instanceof Error && err.name === 'AbortError') throw err;
           snapshot.channelErrors.push(`${target}: ${apiProblem(err)}`);
         }
       }
-      if (snapshot.channelAnalyses.length === 0) {
+      if (lastRawSnapshot.channelAnalyses.length === 0 && snapshot.channelAnalyses.length === 0) {
         for (const backup of DEFAULT_FALLBACK_CHANNELS) {
-          if (lastPlan.channelAnalyzerTargets.includes(backup)) continue;
+          if (auditedChannelKeys.has(backup.toLowerCase())) continue;
+          auditedChannelKeys.add(backup.toLowerCase());
           try {
             const ch = await runChannel(backup, ytKey, options?.signal);
             snapshot.channelAnalyses.push(ch);
+            auditedChannelKeys.add(ch.channelId.toLowerCase());
             break;
           } catch (err) {
             if (err instanceof Error && err.name === 'AbortError') throw err;
@@ -1593,44 +2049,58 @@ export async function runGeminiOrchestratedResearch(
       }
 
       // Surface real tool failure reasons to the user instead of showing silent zeros.
-      const pushUniqueWarn = (msg: string) => {
-        if (!warnings.includes(msg)) warnings.push(msg);
-      };
       if (snapshot.youtubeError) {
         pushUniqueWarn(`خطا در جستجوی یوتیوب: ${snapshot.youtubeError}`);
       }
       if (snapshot.radarError) {
         pushUniqueWarn(`خطا در رادار فرصت: ${snapshot.radarError}`);
-      } else if ((snapshot.radarAnalysis?.candidates.length ?? 0) === 0) {
+      } else if (
+        shouldRunRadar &&
+        (snapshot.radarAnalysis?.candidates.length ?? 0) === 0 &&
+        (lastRawSnapshot.radarAnalysis?.candidates.length ?? 0) === 0
+      ) {
         pushUniqueWarn('رادار فرصت برای این کوئری ویدئویی برنگرداند.');
       }
       if (snapshot.pythonError) {
         pushUniqueWarn(`خطا در پایتون اسکات: ${snapshot.pythonError}`);
       }
-      if (snapshot.channelAnalyses.length === 0 && snapshot.channelErrors.length > 0) {
+      if (
+        lastRawSnapshot.channelAnalyses.length === 0 &&
+        snapshot.channelAnalyses.length === 0 &&
+        snapshot.channelErrors.length > 0
+      ) {
         pushUniqueWarn(`خطا در تحلیل کانال‌ها: ${snapshot.channelErrors[0]}`);
       }
     } else {
+      await Promise.all(parallelTasks);
       snapshot.pythonSkippedReason = 'No YouTube Data API key configured';
     }
 
     lastRawSnapshot =
       round === 1 ? snapshot : mergeTabRawSnapshots(lastRawSnapshot, snapshot);
 
-    // ── STEP 3: AUDIT NOISE + GOOGLE SEARCH GROUNDING + EPISODE STRATEGY PACKET ──
+    // ── STEP 3: AUDIT NOISE + SCIENCE/PAPER EVIDENCE + EPISODE STRATEGY PACKET ──
     options?.onProgress?.({
       stage: 'audit_ground',
       round,
       maxRounds: effectiveMaxRounds,
-      messageFa: `مرحله ۳/۴ (دور ${round}): ممیزی نویز، فکت‌چک Google Search و استخراج زاویه علمی…`,
-      progressPct: round === 1 ? 66 : 86,
+      messageFa: `مرحله ۳/۴ (دور ${round}): ممیزی داده‌ها، ارزیابی مقالات علمی و استخراج زاویه ویدیو…`,
+      progressPct: round === 1 ? 62 : round === 2 ? 82 : 90,
       activeModel: modelUsed,
     });
 
     const spaceNewsList = round === 1 ? (input.spaceNewsCandidates ?? []) : [];
     const youtubeNewsList = round === 1 ? (input.youtubeNewsCandidates ?? []) : [];
-    const rawDump = summarizeRawTabsForAudit(snapshot, spaceNewsList, youtubeNewsList);
-    const hasNewsCandidates = spaceNewsList.length > 0 || youtubeNewsList.length > 0;
+    const rawDump = summarizeRawTabsForAudit(
+      round === 1 ? lastRawSnapshot : snapshot,
+      spaceNewsList,
+      youtubeNewsList,
+    );
+    const hasScienceItems =
+      (lastRawSnapshot.scienceResult?.articles.length ?? 0) > 0 ||
+      (lastRawSnapshot.scienceResult?.papers.length ?? 0) > 0;
+    const hasNewsCandidates =
+      hasScienceItems || spaceNewsList.length > 0 || youtubeNewsList.length > 0;
     const prevAcceptedIds = mergedAudit
       ? mergedAudit.acceptedVideos.map((v) => `${v.videoId}(${v.tab})`)
       : [];
@@ -1643,27 +2113,29 @@ export async function runGeminiOrchestratedResearch(
     const prevPyAcc = mergedAudit
       ? mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length
       : 0;
+    const prevNewsAcc = mergedAudit ? mergedAudit.acceptedNews.length : 0;
+    const prevWebAcc = mergedAudit ? mergedAudit.webFindings.length : 0;
 
     const auditPrompt = [
       `TOPIC: "${topic}"`,
       input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
       round > 1
-        ? `REFINEMENT ROUND ${round}: Already accepted videos: [${prevAcceptedIds.join(', ') || 'none'}]. Current counts: youtubeSearch=${prevYtAcc}, opportunityRadar=${prevRdAcc}, pythonScout=${prevPyAcc}. Focus on adding genuinely NEW semantically-matched references to fill empty/weak tabs without duplicating already accepted IDs.`
+        ? `REFINEMENT ROUND ${round}/${effectiveMaxRounds}: Already accepted videos: [${prevAcceptedIds.join(', ') || 'none'}]. Current counts: youtubeSearch=${prevYtAcc}, opportunityRadar=${prevRdAcc}, pythonScout=${prevPyAcc}, acceptedNews=${prevNewsAcc}, webFindings=${prevWebAcc}. Focus on adding genuinely NEW semantically-matched references to fill empty/weak tabs without duplicating already accepted IDs. Choose real discovered channelIds for refinementAdvice.channelTargets when needed.`
         : '',
       'TASK:',
       hasYouTubeKey
         ? '1. Audit EVERY item across YouTube/Radar/Channel/Python tabs below. Keep semantically relevant videos matching THIS exact topic angle and Channel Identity V2.1 — copy each video\'s exact `videoId` and exact `tab` ("youtubeSearch" | "opportunityRadar" | "pythonScout"). Reject music videos, lyrics, homonyms, ads, surface-keyword-only coincidences, clickbait, and tiny weak channels (<5,000 subscribers), keeping `rejectedItems` concise (max 25 entries, short 1-line reasons) so JSON never truncates.'
         : '1. Leave acceptedVideos/acceptedChannels empty because YouTube API was not run.',
       hasNewsCandidates
-        ? '2. Strictly audit Space News (Tab 5) and YouTube News (Tab 6): keep ONLY Space News directly useful for THIS exact topic angle (not just a loose shared word) in `acceptedNews` (reject off-topic headlines into `rejectedItems` with `tab="spaceNews"`), and keep ONLY concrete 2025/2026 YouTube creator/policy updates in `acceptedYouTubeUpdates` (reject irrelevant items with `tab="youtubeNews"`).'
+        ? '2. Strictly audit live Space News (Tab 5 / SNAPI) and any additional candidates: keep ONLY articles directly relevant to THIS exact topic angle in `acceptedNews` with concrete `keyTakeaway` and exact URL (reject off-topic headlines into `rejectedItems` with `tab="spaceNews"`). Keep ONLY concrete 2025/2026 YouTube creator/policy updates in `acceptedYouTubeUpdates` (if any were supplied).'
         : '2. Leave acceptedNews/acceptedYouTubeUpdates empty.',
-      input.requireWebVerification !== false
-        ? '3. Use Google Search to verify official space-science releases (NASA, ESA, STScI, JPL) and papers (arXiv, Nature, Science) for THIS exact topic. Cite real URLs in `webFindings` with accurate `epistemicStatus`.'
-        : '3. Summarize known verified primary sources and exact `[SEARCH QUERY]` lookups in `webFindings` / `episodeBrief`.',
+      hasScienceItems
+        ? '3. Extract the strongest peer-reviewed astrophysics papers from Tab 6 (arXiv astro-ph & OpenAlex) directly into `webFindings` using their EXACT URL/DOI, sourceName, publication date/year, concrete measured/hypothesized `keyFact` from the abstract, and accurate `epistemicStatus`. Supplement with Google Search findings if available.'
+        : input.requireWebVerification !== false
+          ? '3. Use Google Search to verify official space-science releases (NASA, ESA, STScI, JPL) and papers (arXiv, Nature, Science) for THIS exact topic. Cite real URLs in `webFindings` with accurate `epistemicStatus`.'
+          : '3. Summarize known verified primary sources and exact `[SEARCH QUERY]` lookups in `webFindings` / `episodeBrief`.',
       '4. Build a sharp `episodeBrief` (curiosity angle, key physical mechanisms, popular myths to debunk calmly, honest open questions, 3 concrete non-clickbait <60-char titles, 2 0-5s visual hooks, SEO keywords, clean search queries, and a crisp `persianSummaryFa`).',
-      hasYouTubeKey
-        ? '5. Set `qualityPassed`: true if relevant science references + web findings are solid across the active tools; set `refinementNeeded`: true if accepted videos are sparse (<3) OR an active tool returned raw candidates with 0 accepted matches and better queries would materially fix it.'
-        : '5. Set `qualityPassed`: true and `refinementNeeded`: false.',
+      '5. Set `qualityPassed`: true only when relevant scientific evidence (`webFindings` + `acceptedNews` >= 3) AND (if YouTube key present) solid video/channel benchmarks are present. Otherwise set `refinementNeeded`: true and populate `refinementAdvice` with smarter `youtubeQuery`, `radarQuery`, `pythonTopic`, `scienceQuery`, `paperQuery`, and/or real discovered `channelTargets` (`UC...`).',
       '',
       !hasYouTubeKey
         ? 'Note: YouTube Data API tabs were NOT executed in this run (no YouTube key). Focus heavily on Space/YouTube News audit (if present), scientific web findings, and `episodeBrief`.'
@@ -1757,6 +2229,8 @@ export async function runGeminiOrchestratedResearch(
           youtubeQuery: '',
           radarQuery: '',
           pythonTopic: '',
+          scienceQuery: '',
+          paperQuery: '',
           channelTargets: [],
         },
       }),
@@ -1764,8 +2238,13 @@ export async function runGeminiOrchestratedResearch(
       .filter(Boolean)
       .join('\n');
 
+    // Single-shot grounding budget: attempt Gemini Google Search grounding at most ONCE per run
+    // so multi-round agentic loops never double-burn free-tier grounding quota.
     const allowSearchGrounding =
-      input.requireWebVerification !== false && !session.groundingBlocked;
+      input.requireWebVerification !== false &&
+      !session.groundingBlocked &&
+      !groundingAttemptedInRun;
+    if (allowSearchGrounding) groundingAttemptedInRun = true;
 
     const auditRes = await callGemini({
       apiKey: input.geminiApiKey,
@@ -1776,6 +2255,7 @@ export async function runGeminiOrchestratedResearch(
       enableGoogleSearch: allowSearchGrounding,
       jsonMode: !allowSearchGrounding,
       thinkingMode: 'low',
+      taskTier: 'balanced',
       maxOutputTokens: 8192,
       session,
       signal: options?.signal,
@@ -1791,7 +2271,7 @@ export async function runGeminiOrchestratedResearch(
 
     let parsedAuditRaw = asRecord(extractJsonFromGeminiText(auditRes.text));
     if (!parsedAuditRaw) {
-      // Retry once cleanly with strict JSON mode (no Google Search) to avoid silently dropping audit results.
+      // Retry once cleanly with strict JSON mode (light tier, no Google Search) to avoid silently dropping audit results.
       try {
         const repairRes = await callGemini({
           apiKey: input.geminiApiKey,
@@ -1803,6 +2283,7 @@ export async function runGeminiOrchestratedResearch(
           enableGoogleSearch: false,
           jsonMode: true,
           thinkingMode: 'none',
+          taskTier: 'light',
           maxOutputTokens: 8192,
           session,
           signal: options?.signal,
@@ -1827,9 +2308,10 @@ export async function runGeminiOrchestratedResearch(
     );
     mergedAudit = mergeAuditPackets(mergedAudit, roundAudit);
 
-    // Loop to Round 2 when coverage is empty/sparse OR an active tool returned raw candidates
-    // that produced 0 accepted references — while staying at 1 round (2 Gemini calls) when
-    // every executed tool produced good accepted hits and Gemini marked qualityPassed=true.
+    // Loop to Round 2 / Round 3 when coverage is empty/sparse OR an active tool returned raw candidates
+    // that produced 0 accepted references OR scientific references are still sparse.
+    // Stays at 1 round (2 Gemini calls) when every executed tool produced good accepted hits
+    // and Gemini marked qualityPassed=true.
     const ytAccTotal = mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length;
     const rdAccTotal = mergedAudit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length;
     const pyAccTotal = mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length;
@@ -1841,15 +2323,24 @@ export async function runGeminiOrchestratedResearch(
       (lastRawSnapshot.pythonResponse?.rows.length ?? 0) > 0 &&
       pyAccTotal === 0;
     const anyActiveToolZero = ytDeficit || rdDeficit || pyDeficit;
+    const scienceEvidenceCount =
+      mergedAudit.acceptedNews.length + mergedAudit.webFindings.length;
+    const realScienceConfigured = Boolean(options?.deps?.runScienceSearch || !options?.deps?.callGemini);
+    const scienceDeficit =
+      realScienceConfigured &&
+      Boolean(lastRawSnapshot.scienceResult) &&
+      scienceEvidenceCount < 3;
 
     const shouldRefine =
-      hasYouTubeKey &&
       round < effectiveMaxRounds &&
-      ((mergedAudit.acceptedVideos.length === 0 &&
-        (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed)) ||
-        (mergedAudit.acceptedVideos.length < 3 &&
-          (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed || anyActiveToolZero)) ||
-        (anyActiveToolZero && (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed)));
+      ((hasYouTubeKey &&
+        ((mergedAudit.acceptedVideos.length === 0 &&
+          (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed)) ||
+          (mergedAudit.acceptedVideos.length < 3 &&
+            (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed || anyActiveToolZero)) ||
+          (anyActiveToolZero && (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed)))) ||
+        (scienceDeficit &&
+          (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed)));
 
     if (!shouldRefine) {
       break;

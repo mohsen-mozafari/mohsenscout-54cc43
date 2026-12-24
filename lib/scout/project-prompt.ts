@@ -1383,7 +1383,10 @@ function formatEnrichedDataPacket(params: {
       }
     }
 
-    lines.push('', '### Verified Primary Web & Paper Findings (Gemini Search Grounding)');
+    lines.push(
+      '',
+      '### Verified Primary Papers & Web Findings (arXiv / OpenAlex / Gemini Search)',
+    );
     if (geminiResearch.audit.webFindings.length > 0) {
       for (const wf of geminiResearch.audit.webFindings.slice(0, 12)) {
         lines.push(
@@ -1398,7 +1401,7 @@ function formatEnrichedDataPacket(params: {
 
     const acceptedNews = geminiResearch.audit.acceptedNews ?? [];
     if (acceptedNews.length > 0) {
-      lines.push('', '### Audited Space & Science News (Gemini Noise-Filtered)');
+      lines.push('', '### Live Audited Space & Science News (NASA / ESA / SNAPI — Gemini Filtered)');
       for (const item of acceptedNews.slice(0, 10)) {
         lines.push(
           `- [${item.epistemicStatus}] **${item.title}** — ${item.source}${item.official ? ' (Official)' : ''}${item.publishedAt ? ` · ${item.publishedAt}` : ''}: ${item.keyTakeaway} | ${item.url}`,

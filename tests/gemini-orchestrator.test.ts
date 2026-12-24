@@ -20,13 +20,23 @@ import {
   buildGeminiTabsCatalog,
 } from '../lib/scout/gemini-context';
 import {
+  discoverTopChannelsFromSnapshot,
   runGeminiOrchestratedResearch,
   runGeminiScriptAudit,
 } from '../lib/scout/gemini-orchestrator';
+import {
+  createTtlCache,
+  GeminiQuotaLedger,
+  orderModelsForTaskTier,
+} from '../lib/scout/gemini-quota-manager';
+import {
+  reconstructOpenAlexAbstract,
+  searchLiveScienceAndNews,
+} from '../lib/scout/science-search';
 import type { ChannelAnalysis } from '../lib/scout/channel-analysis';
 import type { Story } from '../lib/scout/feed';
 import type { GeminiResearchResult } from '../lib/scout/gemini-types';
-import type { OpportunityAnalysis } from '../lib/scout/opportunity';
+import { analyzeOpportunityVideos, type OpportunityAnalysis } from '../lib/scout/opportunity';
 import { buildProjectPrompt } from '../lib/scout/project-prompt';
 import { selectNewsCandidatesForGemini } from '../lib/scout/prompt-studio';
 import {
@@ -1385,9 +1395,9 @@ void test('Gemini orchestrator audits Space News and YouTube News candidates in 
     },
   );
 
-  assert.match(capturedAuditPayload, /TAB 5: In-App Space & Science News Candidates/);
+  assert.match(capturedAuditPayload, /ADDITIONAL Space & Science News Candidates/);
   assert.match(capturedAuditPayload, /Solar Panel Tax Credit Guide/);
-  assert.match(capturedAuditPayload, /TAB 6: In-App YouTube Creator & Policy News Candidates/);
+  assert.match(capturedAuditPayload, /ADDITIONAL YouTube Creator & Policy News Candidates/);
   assert.equal(res.counts.spaceNewsRaw, 2);
   assert.equal(res.counts.spaceNewsAccepted, 1);
   assert.equal(res.counts.youtubeNewsRaw, 1);
@@ -2295,3 +2305,461 @@ void test('gemini-client treats limit:0 as unavailable model (not daily quota) a
   assert.equal(emptySearchSession.groundingBlocked, false);
 });
 
+const liveScienceMockFetch: typeof fetch = async (input) => {
+  const url = getRequestUrl(input);
+  if (url.includes('spaceflightnewsapi.net')) {
+    return makeJsonResponse(200, {
+      results: [
+        {
+          id: 901,
+          title: 'NASA Parker Solar Probe Measures Magnetic Switchbacks',
+          news_site: 'NASA',
+          published_at: '2026-02-10T12:00:00Z',
+          url: 'https://science.nasa.gov/parker-switchbacks',
+          summary: 'In-situ corona data from the Alfvén critical surface.',
+        },
+        {
+          id: 902,
+          title: 'Blocked Localhost URL',
+          news_site: 'Bad',
+          published_at: '2026-02-10T12:00:00Z',
+          url: 'http://127.0.0.1/secret',
+          summary: 'Should be filtered out.',
+        },
+      ],
+    });
+  }
+  if (url.includes('export.arxiv.org')) {
+    return new Response(
+      `<?xml version="1.0" encoding="UTF-8"?>
+       <feed xmlns="http://www.w3.org/2005/Atom">
+         <entry>
+           <id>http://arxiv.org/abs/2602.12345v1</id>
+           <published>2026-02-08T10:00:00Z</published>
+           <title>Alfvén Wave Heating in the Solar Corona</title>
+           <summary>Direct spacecraft measurements of turbulent dissipation inside the corona.</summary>
+           <author><name>A. Solar</name></author>
+           <author><name>B. Plasma</name></author>
+         </entry>
+       </feed>`,
+      { status: 200, headers: { 'Content-Type': 'application/atom+xml' } },
+    );
+  }
+  if (url.includes('api.openalex.org')) {
+    return new Response('rate limited', { status: 429 });
+  }
+  return new Response('not found', { status: 404 });
+};
+
+const lightTierFetch: typeof fetch = async (input) => {
+  const model = getModelFromUrl(getRequestUrl(input));
+  return makeJsonResponse(200, {
+    candidates: [
+      {
+        finishReason: 'STOP',
+        content: { parts: [{ text: `ok:${model}` }] },
+      },
+    ],
+  });
+};
+
+void test('GeminiQuotaLedger tracks Pacific-day exhaustion, RPM pacing, task-tier routing, and TTL cache', () => {
+  const ledger = new GeminiQuotaLedger(Date.UTC(2026, 5, 1, 20, 0, 0));
+  const t0 = Date.UTC(2026, 5, 1, 20, 0, 0);
+
+  ledger.markModelExhaustedToday('gemini-helium', t0);
+  assert.equal(ledger.isModelExhaustedToday('gemini-helium', t0), true);
+  // Next Pacific day clears daily exhaustion automatically
+  assert.equal(ledger.isModelExhaustedToday('gemini-helium', t0 + 36 * 60 * 60_000), false);
+
+  ledger.recordModelRequest('gemini-3.5-flash-lite', t0);
+  const wait = ledger.getRecommendedWaitMs('gemini-3.5-flash-lite', { minSpacingMs: 1400 }, t0 + 200);
+  assert.equal(wait, 1200);
+
+  ledger.markModelCooldown('gemini-4-hydrogen', 5000, t0);
+  assert.equal(ledger.getModelCooldownMs('gemini-4-hydrogen', t0 + 1000), 4000);
+
+  const serialized = ledger.serialize(t0);
+  const restored = new GeminiQuotaLedger(t0);
+  restored.hydrate(serialized, t0);
+  assert.equal(restored.getModelCooldownMs('gemini-4-hydrogen', t0 + 1000), 4000);
+
+  const routed = orderModelsForTaskTier(
+    ['gemini-helium', 'gemini-4-hydrogen', 'gemini-3.5-flash', 'gemini-3.5-flash-lite'],
+    'light',
+  );
+  assert.equal(routed[0], 'gemini-3.5-flash-lite');
+  assert.equal(routed[1], 'gemini-3.5-flash');
+
+  const cache = createTtlCache<string>({ ttlMs: 5000, maxEntries: 2 });
+  cache.set('a', '1', t0);
+  cache.set('b', '2', t0);
+  assert.equal(cache.get('a', t0 + 100), '1');
+  cache.set('c', '3', t0 + 200);
+  assert.equal(cache.get('b', t0 + 250), undefined);
+  assert.equal(cache.get('a', t0 + 250), '1');
+});
+
+void test('generateWithGemini routes light tasks to high-RPD Flash-Lite models in auto mode', async () => {
+  const res = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'plan json',
+    selectedModel: 'auto',
+    taskTier: 'light',
+    fetchImpl: lightTierFetch,
+  });
+  assert.equal(res.model, 'gemini-3.5-flash-lite');
+});
+
+void test('searchLiveScienceAndNews parses SNAPI and arXiv, blocks unsafe URLs, survives partial failure, and reconstructs OpenAlex abstracts', async () => {
+  const abstract = reconstructOpenAlexAbstract({
+    Solar: [0],
+    wind: [1],
+    heats: [2],
+    plasma: [3],
+  });
+  assert.equal(abstract, 'Solar wind heats plasma');
+
+  const out = await searchLiveScienceAndNews({
+    newsQuery: 'Parker Solar Probe',
+    paperQuery: 'solar corona Alfven',
+    fetchImpl: liveScienceMockFetch,
+  });
+  assert.equal(out.articles.length, 1);
+  assert.equal(out.articles[0]?.official, true);
+  assert.equal(out.papers.length, 1);
+  assert.equal(out.papers[0]?.provider, 'arxiv');
+  assert.match(out.papers[0]?.url ?? '', /^https:\/\/arxiv\.org\/abs\/2602\.12345v1$/);
+  assert.equal(out.errors.length, 1);
+  assert.match(out.errors[0] ?? '', /OpenAlex HTTP 429/);
+});
+
+void test('discoverTopChannelsFromSnapshot ranks multi-source real UC channelIds and rejects music/tiny channels', () => {
+  const realChannelId = 'UCs0larPhY51csHub1234567';
+  const musicChannelId = 'UCmu51cVevoChannel123456';
+  const tinyChannelId = 'UCt1nySpaceChannel123456';
+  const radar = analyzeOpportunityVideos(
+    [
+      {
+        id: 'rd1',
+        title: 'Parker Probe Breakthrough',
+        channel: 'Solar Physics Hub',
+        channelId: realChannelId,
+        duration: '16:00',
+        date: '2026-02-01T00:00:00Z',
+        description: '',
+        stats: [{ label: 'views', count: '400000' }],
+      },
+      {
+        id: 'rd2',
+        title: 'Tiny Channel Sun Video',
+        channel: 'Tiny Space',
+        channelId: tinyChannelId,
+        duration: '8:00',
+        date: '2026-02-01T00:00:00Z',
+        description: '',
+        stats: [{ label: 'views', count: '5000' }],
+      },
+    ],
+    Date.UTC(2026, 1, 10),
+    {
+      query: 'Sun corona',
+      subscriberCounts: {
+        [realChannelId]: 100_000,
+        [tinyChannelId]: 800,
+      },
+    },
+  );
+  const ranked = discoverTopChannelsFromSnapshot({
+    youtubeVideos: [
+      {
+        id: 'yt1',
+        title: 'Coronal Heating Explained',
+        channel: 'Solar Physics Hub',
+        channelId: realChannelId,
+        duration: '14:00',
+        date: '2026-01-01T00:00:00Z',
+        description: '',
+        stats: [{ label: 'Views', count: '850K' }],
+      },
+      {
+        id: 'yt2',
+        title: 'Walkin On The Sun',
+        channel: 'Smash Mouth VEVO',
+        channelId: musicChannelId,
+        duration: '3:20',
+        date: '2026-01-01T00:00:00Z',
+        description: '',
+        stats: [{ label: 'Views', count: '90M' }],
+      },
+    ],
+    radarAnalysis: radar,
+    channelAnalyses: [],
+    channelErrors: [],
+    pythonResponse: null,
+    scienceResult: null,
+  });
+
+  assert.equal(ranked.length, 1);
+  assert.equal(ranked[0]?.channelId, realChannelId);
+  assert.deepEqual(ranked[0]?.sources.sort(), ['Radar', 'YT']);
+});
+
+void test('orchestrator uses taskTier routing, single-shot grounding budget, live science search, and dynamic channel discovery', async () => {
+  const seenTiers: Array<string | undefined> = [];
+  const seenGrounding: boolean[] = [];
+  const auditedTargets: string[] = [];
+  let scienceCalls = 0;
+  let radarCalls = 0;
+  let ytCalls = 0;
+  let callNum = 0;
+
+  const result = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Parker Solar Probe',
+      geminiApiKey: 'GKEY',
+      youtubeApiKey: 'YKEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: true,
+      maxRounds: 3,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        callGemini: async (opts) => {
+          callNum += 1;
+          seenTiers.push(opts.taskTier);
+          seenGrounding.push(Boolean(opts.enableGoogleSearch));
+          if (callNum === 1) {
+            return {
+              text: JSON.stringify({
+                rationaleFa: 'برنامه دقیق برای کاوشگر پارکر',
+                scienceSearch: {
+                  enabled: true,
+                  newsQuery: 'Parker Solar Probe',
+                  paperQuery: 'solar corona Alfven',
+                },
+                youtubeSearch: {
+                  query: 'Parker Solar Probe NASA corona',
+                  order: 'relevance',
+                  duration: 'long',
+                  days: 365,
+                  count: 15,
+                  language: 'en',
+                  region: '',
+                },
+                opportunityRadar: {
+                  query: 'Parker Solar Probe physics',
+                  order: 'viewCount',
+                  duration: 'long',
+                  days: 180,
+                  count: 20,
+                  language: 'en',
+                },
+                channelAnalyzerTargets: ['@fallbackguess'],
+                pythonScout: {
+                  enabled: false,
+                  topic: 'Parker Solar Probe',
+                  since: 'month',
+                  length: 'long',
+                  sort: 'breakout',
+                  maxResults: 15,
+                },
+              }),
+              model: 'gemini-3.5-flash-lite',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (callNum === 2) {
+            assert.match(opts.prompt, /TAB 5: Live Space & Science News/);
+            assert.match(opts.prompt, /TAB 6: Live Peer-Reviewed Astrophysics Papers/);
+            return {
+              text: JSON.stringify({
+                acceptedVideos: [
+                  {
+                    videoId: 'ytPark1',
+                    title: 'How Parker Survives the Corona',
+                    channel: 'Real Solar Channel',
+                    tab: 'youtubeSearch',
+                    reason: 'Strong mechanism explainer',
+                    url: 'https://www.youtube.com/watch?v=ytPark1',
+                  },
+                ],
+                acceptedChannels: [],
+                acceptedNews: [
+                  {
+                    id: 'snapi:1',
+                    title: 'NASA Parker Probe Sets Distance Record',
+                    source: 'NASA',
+                    official: true,
+                    publishedAt: '2026-02-10',
+                    url: 'https://science.nasa.gov/parker-record',
+                    keyTakeaway: 'Entered the Alfvén critical surface.',
+                    epistemicStatus: 'measured',
+                  },
+                ],
+                rejectedItems: [],
+                webFindings: [
+                  {
+                    title: 'Alfvén Wave Heating in the Solar Corona',
+                    url: 'https://arxiv.org/abs/2602.12345v1',
+                    sourceName: 'arXiv (astro-ph)',
+                    publishedOrYear: '2026-02-08',
+                    keyFact: 'Direct measurements of turbulent dissipation.',
+                    epistemicStatus: 'measured',
+                  },
+                ],
+                qualityPassed: false,
+                completenessNoteFa: 'رادار خالی بود؛ نیاز به دور دوم.',
+                refinementNeeded: true,
+                refinementAdvice: {
+                  reasonFa: 'اصلاح کوئری رادار',
+                  radarQuery: 'solar corona heating spacecraft',
+                },
+              }),
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                {
+                  videoId: 'rdPark2',
+                  title: 'Solar Corona Mystery Solved',
+                  channel: 'Real Solar Channel',
+                  tab: 'opportunityRadar',
+                  reason: 'Breakout solar physics video',
+                  url: 'https://www.youtube.com/watch?v=rdPark2',
+                },
+              ],
+              acceptedChannels: [],
+              acceptedNews: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+              completenessNoteFa: 'کامل شد.',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-helium',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runScienceSearch: async () => {
+          scienceCalls += 1;
+          return {
+            newsQuery: 'Parker Solar Probe',
+            paperQuery: 'solar corona Alfven',
+            articles: [
+              {
+                id: 'snapi:1',
+                title: 'NASA Parker Probe Sets Distance Record',
+                source: 'NASA',
+                official: true,
+                publishedAt: '2026-02-10',
+                url: 'https://science.nasa.gov/parker-record',
+                summary: 'Entered the Alfvén critical surface.',
+                provider: 'snapi',
+              },
+            ],
+            papers: [
+              {
+                id: 'arxiv:2602.12345v1',
+                title: 'Alfvén Wave Heating in the Solar Corona',
+                source: 'arXiv (astro-ph)',
+                publishedAt: '2026-02-08',
+                url: 'https://arxiv.org/abs/2602.12345v1',
+                authors: ['A. Solar'],
+                abstractSnippet: 'Direct measurements of turbulent dissipation.',
+                provider: 'arxiv',
+              },
+            ],
+            errors: [],
+          };
+        },
+        runYouTubeSearch: async () => {
+          ytCalls += 1;
+          return [
+            {
+              id: 'ytPark1',
+              title: 'How Parker Survives the Corona',
+              channel: 'Real Solar Channel',
+              channelId: 'UCrealS0larChannel123456',
+              duration: '15:00',
+              date: '2026-02-01T00:00:00Z',
+              description: '',
+              stats: [{ label: 'Views', count: '600K' }],
+            },
+          ];
+        },
+        runRadarSearch: async () => {
+          radarCalls += 1;
+          if (radarCalls === 1) {
+            return analyzeOpportunityVideos([], Date.UTC(2026, 1, 10), {
+              query: 'Parker Solar Probe physics',
+            });
+          }
+          return analyzeOpportunityVideos(
+            [
+              {
+                id: 'rdPark2',
+                title: 'Solar Corona Mystery Solved',
+                channel: 'Real Solar Channel',
+                channelId: 'UCrealS0larChannel123456',
+                duration: '14:00',
+                date: '2026-02-05T00:00:00Z',
+                description: '',
+                stats: [{ label: 'views', count: '310000' }],
+              },
+            ],
+            Date.UTC(2026, 1, 10),
+            {
+              query: 'solar corona heating spacecraft',
+              subscriberCounts: { UCrealS0larChannel123456: 100_000 },
+            },
+          );
+        },
+        runChannelAudit: async (target) => {
+          auditedTargets.push(target);
+          return {
+            ...mockChannel,
+            channelId: 'UCrealS0larChannel123456',
+          };
+        },
+      },
+    },
+  );
+
+  // Plan = light, Audit R1 = balanced, Audit R2 = balanced
+  assert.deepEqual(seenTiers, ['light', 'balanced', 'balanced']);
+  // Single-shot grounding budget: only Round 1 audit enabled google_search
+  assert.deepEqual(seenGrounding, [false, true, false]);
+  // Real discovered channelId was prioritized over guessed @fallbackguess
+  assert.equal(auditedTargets[0], 'UCrealS0larChannel123456');
+  // Unchanged YT & Science search were NOT re-run in Round 2 (quota saved!)
+  assert.equal(ytCalls, 1);
+  assert.equal(scienceCalls, 1);
+  assert.equal(result.roundsCompleted, 2);
+  assert.equal(result.counts.scienceNewsFound, 1);
+  assert.equal(result.counts.sciencePapersFound, 1);
+  assert.match(result.englishPrompt, /Live Audited Space & Science News/);
+  assert.match(result.englishPrompt, /arxiv\.org\/abs\/2602\.12345v1/);
+});

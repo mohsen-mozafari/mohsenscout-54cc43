@@ -311,6 +311,13 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     opportunityRadar: geminiRadarPlanSchema,
     channelAnalyzerTargets: z.array(z.string()),
     pythonScout: geminiPythonScoutPlanSchema,
+    scienceSearch: z
+      .object({
+        enabled: z.boolean(),
+        newsQuery: z.string(),
+        paperQuery: z.string(),
+      })
+      .optional(),
   }),
   audit: z.object({
     acceptedVideos: z.array(
@@ -412,6 +419,8 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
         youtubeQuery: z.string().optional(),
         radarQuery: z.string().optional(),
         pythonTopic: z.string().optional(),
+        scienceQuery: z.string().optional(),
+        paperQuery: z.string().optional(),
         channelTargets: z.array(z.string()).optional(),
       })
       .optional(),
@@ -434,6 +443,8 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     rejectedTotal: z.number(),
     webFindingsCount: z.number(),
     groundedSourcesCount: z.number(),
+    scienceNewsFound: z.number().optional(),
+    sciencePapersFound: z.number().optional(),
   }),
   warnings: z.array(z.string()),
   completedAt: z.number(),

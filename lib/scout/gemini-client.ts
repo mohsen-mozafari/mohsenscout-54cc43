@@ -4,6 +4,11 @@ import {
   normalizeGeminiModelId,
   sortGeminiModelsByStrength,
 } from './gemini-models';
+import {
+  getGlobalGeminiQuotaLedger,
+  orderModelsForTaskTier,
+  type GeminiTaskTier,
+} from './gemini-quota-manager';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 const DEFAULT_TIMEOUT_MS = 45_000;
@@ -83,6 +88,8 @@ export interface GeminiCallOptions {
   enableGoogleSearch?: boolean;
   jsonMode?: boolean;
   thinkingMode?: ThinkingMode;
+  taskTier?: GeminiTaskTier;
+  useGlobalQuotaLedger?: boolean;
   temperature?: number;
   maxOutputTokens?: number;
   timeoutMs?: number;
@@ -621,36 +628,44 @@ function buildOrderedCandidatesForSession(
   selectedModel: string,
   discoveredModels: readonly string[] | undefined,
   session: GeminiSessionState | undefined,
+  options?: {
+    taskTier?: GeminiTaskTier;
+    useGlobalLedger?: boolean;
+  },
 ): string[] {
-  const base = buildGeminiFallbackChain(selectedModel, discoveredModels);
-  if (!session) return base;
+  const isAuto = !selectedModel || selectedModel === 'auto';
+  const rawBase = buildGeminiFallbackChain(selectedModel, discoveredModels);
+  const base =
+    isAuto && options?.taskTier === 'light' ? orderModelsForTaskTier(rawBase, 'light') : rawBase;
+  const ledger = options?.useGlobalLedger ? getGlobalGeminiQuotaLedger() : null;
 
   const now = Date.now();
-  const nonExhausted = base.filter((m) => !session.exhaustedDailyModels.has(m));
+  const nonExhausted = base.filter(
+    (m) => !session?.exhaustedDailyModels.has(m) && !ledger?.isModelExhaustedToday(m, now),
+  );
   if (nonExhausted.length === 0) return [];
 
   const fresh: string[] = [];
   const cooling: string[] = [];
   for (const m of nonExhausted) {
-    const until = session.cooldownModels.get(m) ?? 0;
-    if (until > now) {
+    const sessionUntil = session?.cooldownModels.get(m) ?? 0;
+    const ledgerCooldown = ledger?.getModelCooldownMs(m, now) ?? 0;
+    if (sessionUntil > now || ledgerCooldown > 0) {
       cooling.push(m);
     } else {
       fresh.push(m);
     }
   }
 
-  // Promote the last working model inside the same run so subsequent calls don't re-hit dead models.
-  if (
-    (!selectedModel || selectedModel === 'auto') &&
-    session.preferredWorkingModel &&
-    fresh.includes(session.preferredWorkingModel)
-  ) {
-    return [
-      session.preferredWorkingModel,
-      ...fresh.filter((m) => m !== session.preferredWorkingModel),
-      ...cooling,
-    ];
+  // For balanced/default calls in auto mode, promote the last working model inside the same run
+  // (or from the same Pacific day ledger) so subsequent calls avoid re-hitting dead models.
+  // For 'light' tasks, keep high-RPD Flash-Lite/Flash priority so frontier daily quota is preserved.
+  const preferred =
+    isAuto && options?.taskTier !== 'light'
+      ? (session?.preferredWorkingModel ?? ledger?.getLastWorkingModel(now))
+      : undefined;
+  if (preferred && fresh.includes(preferred)) {
+    return [preferred, ...fresh.filter((m) => m !== preferred), ...cooling];
   }
   return [...fresh, ...cooling];
 }
@@ -662,6 +677,8 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
   }
 
   const session = options.session;
+  const useGlobalLedger = options.useGlobalQuotaLedger ?? !options.fetchImpl;
+  const ledger = useGlobalLedger ? getGlobalGeminiQuotaLedger() : null;
   const pacingMs = options.pacingMs ?? (options.fetchImpl ? 0 : 1400);
   const rateLimitRetryMs = options.rateLimitRetryMs ?? (options.fetchImpl ? 0 : 2200);
 
@@ -669,6 +686,10 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     options.selectedModel ?? 'auto',
     options.discoveredModels,
     session,
+    {
+      taskTier: options.taskTier,
+      useGlobalLedger,
+    },
   );
   if (candidates.length === 0) {
     throw new GeminiApiError(
@@ -710,12 +731,24 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     while (attemptsForModel < 4) {
       attemptsForModel += 1;
 
-      if (session && pacingMs > 0 && session.lastRequestEndedAt > 0) {
-        const elapsed = Date.now() - session.lastRequestEndedAt;
-        if (elapsed < pacingMs) {
-          await waitAbortable(pacingMs - elapsed, options.signal);
+      if (pacingMs > 0) {
+        let waitMs = 0;
+        if (session && session.lastRequestEndedAt > 0) {
+          const elapsed = Date.now() - session.lastRequestEndedAt;
+          if (elapsed < pacingMs) waitMs = Math.max(waitMs, pacingMs - elapsed);
+        }
+        if (ledger) {
+          waitMs = Math.max(
+            waitMs,
+            ledger.getRecommendedWaitMs(model, { minSpacingMs: pacingMs }),
+          );
+        }
+        if (waitMs > 0) {
+          await waitAbortable(waitMs, options.signal);
         }
       }
+
+      ledger?.recordModelRequest(model);
 
       try {
         const result = await callSingleModel(model, options, {
@@ -727,6 +760,12 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         if (session) {
           session.preferredWorkingModel = model;
           session.cooldownModels.delete(model);
+        }
+        if (ledger) {
+          ledger.clearModelCooldown(model);
+          if (options.taskTier !== 'light') {
+            ledger.setLastWorkingModel(model);
+          }
         }
         return {
           text: result.text,
@@ -807,15 +846,18 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           continue;
         }
 
-        if (gErr.kind === 'quota_daily' && session) {
-          session.exhaustedDailyModels.add(model);
+        if (gErr.kind === 'quota_daily') {
+          if (session) session.exhaustedDailyModels.add(model);
+          ledger?.markModelExhaustedToday(model);
         }
 
         const nextModel = candidates[i + 1];
         if (gErr.kind === 'rate_limit') {
+          const cooldownMs = Math.max(MODEL_COOLDOWN_MS, gErr.retryDelayMs ?? 0);
           if (session) {
-            session.cooldownModels.set(model, Date.now() + MODEL_COOLDOWN_MS);
+            session.cooldownModels.set(model, Date.now() + cooldownMs);
           }
+          ledger?.markModelCooldown(model, cooldownMs);
           if (!nextModel && !retriedRateLimit) {
             retriedRateLimit = true;
             const waitMs = options.fetchImpl

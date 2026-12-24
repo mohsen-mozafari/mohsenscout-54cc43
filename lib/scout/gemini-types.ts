@@ -53,12 +53,19 @@ export interface GeminiPythonScoutPlan {
   maxResults: number;
 }
 
+export interface GeminiScienceSearchPlan {
+  enabled: boolean;
+  newsQuery: string;
+  paperQuery: string;
+}
+
 export interface GeminiTabExecutionPlan {
   rationaleFa: string;
   youtubeSearch: GeminiYouTubeSearchPlan;
   opportunityRadar: GeminiRadarPlan;
   channelAnalyzerTargets: string[];
   pythonScout: GeminiPythonScoutPlan;
+  scienceSearch?: GeminiScienceSearchPlan;
 }
 
 export interface GeminiNewsCandidate {
@@ -166,6 +173,8 @@ export interface GeminiAuditPacket {
     youtubeQuery?: string;
     radarQuery?: string;
     pythonTopic?: string;
+    scienceQuery?: string;
+    paperQuery?: string;
     channelTargets?: string[];
   };
 }
@@ -186,6 +195,8 @@ export interface GeminiTabSummaryCounts {
   rejectedTotal: number;
   webFindingsCount: number;
   groundedSourcesCount: number;
+  scienceNewsFound?: number;
+  sciencePapersFound?: number;
 }
 
 export interface GeminiResearchResult {
