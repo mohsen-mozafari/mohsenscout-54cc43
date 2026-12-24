@@ -14,6 +14,10 @@ import { storySchema } from './feed';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
+import type {
+  GeminiResearchResult,
+  ProjectStudioPrefs,
+} from './gemini-types';
 import type { ChannelDataset } from './vendor/tubescope/types';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
@@ -78,6 +82,7 @@ export {
   type TimestampNote,
   type ViewVelocity,
 } from './research-utils';
+export type { GeminiResearchResult, ProjectStudioPrefs } from './gemini-types';
 
 const STORAGE_KEY = 'scout:research:v1';
 const MAX_HISTORY = 15;
@@ -252,7 +257,227 @@ const projectLiveResearchCacheEntrySchema = z.object({
   savedAt: z.number(),
 });
 
+const geminiYouTubeSearchPlanSchema = z.object({
+  query: z.string(),
+  order: z.enum(['relevance', 'date', 'viewCount']),
+  duration: z.enum(['any', 'short', 'medium', 'long']),
+  days: z.number(),
+  count: z.number(),
+  language: z.enum(['en', '']),
+  region: z.enum(['', 'US', 'GB']),
+});
+
+const geminiRadarPlanSchema = z.object({
+  query: z.string(),
+  order: z.enum(['relevance', 'date', 'viewCount']),
+  duration: z.enum(['any', 'short', 'medium', 'long']),
+  days: z.number(),
+  count: z.number(),
+  language: z.enum(['en', '']),
+});
+
+const geminiPythonScoutPlanSchema = z.object({
+  enabled: z.boolean(),
+  topic: z.string(),
+  since: z.enum(['any', 'hour', 'today', 'week', 'month', 'year']),
+  length: z.enum(['any', 'short', 'medium', 'long']),
+  sort: z.enum(['breakout', 'momentum', 'views', 'engagement', 'likes', 'recent']),
+  maxResults: z.number(),
+});
+
+const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
+  topic: z.string(),
+  englishPrompt: z.string(),
+  persianAuditPrompt: z.string(),
+  resolvedPillar: z.enum(['defies_expectations', 'worlds_beyond_earth', 'cosmic_mysteries']),
+  resolvedNarrativeMode: z.enum(['investigation', 'mechanism_scale']),
+  selectedCosyCodes: z.array(
+    z.enum(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q']),
+  ),
+  roundsCompleted: z.number(),
+  modelUsed: z.string(),
+  grounded: z.boolean(),
+  groundingWarning: z.string().optional(),
+  fallbackHistory: z.array(
+    z.object({
+      fromModel: z.string(),
+      toModel: z.string(),
+      reason: z.string(),
+    }),
+  ),
+  lastPlan: z.object({
+    rationaleFa: z.string(),
+    youtubeSearch: geminiYouTubeSearchPlanSchema,
+    opportunityRadar: geminiRadarPlanSchema,
+    channelAnalyzerTargets: z.array(z.string()),
+    pythonScout: geminiPythonScoutPlanSchema,
+  }),
+  audit: z.object({
+    acceptedVideos: z.array(
+      z.object({
+        videoId: z.string(),
+        title: z.string(),
+        channel: z.string(),
+        tab: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout']),
+        views: z.string().optional(),
+        subscribers: z.string().optional(),
+        viewsPerSub: z.string().optional(),
+        publishedAt: z.string().optional(),
+        reason: z.string(),
+        url: z.string(),
+      }),
+    ),
+    acceptedChannels: z.array(
+      z.object({
+        input: z.string(),
+        channelId: z.string(),
+        title: z.string(),
+        subscribers: z.number(),
+        medianViews: z.number(),
+        uploadsPerMonth: z.number().nullable(),
+        topOutliers: z.array(z.string()),
+        winningTitleWords: z.array(z.string()),
+        reason: z.string(),
+      }),
+    ),
+    acceptedNews: z
+      .array(
+        z.object({
+          id: z.string(),
+          title: z.string(),
+          source: z.string(),
+          official: z.boolean(),
+          publishedAt: z.string().optional(),
+          url: z.string(),
+          keyTakeaway: z.string(),
+          epistemicStatus: z.enum(['measured', 'hypothesis', 'open_question', 'news']),
+        }),
+      )
+      .default([]),
+    acceptedYouTubeUpdates: z
+      .array(
+        z.object({
+          title: z.string(),
+          source: z.string(),
+          publishedAt: z.string().optional(),
+          url: z.string(),
+          relevanceNote: z.string(),
+        }),
+      )
+      .default([]),
+    rejectedItems: z.array(
+      z.object({
+        tab: z.enum([
+          'youtubeSearch',
+          'opportunityRadar',
+          'pythonScout',
+          'channelAnalyzer',
+          'spaceNews',
+          'youtubeNews',
+        ]),
+        label: z.string(),
+        idOrHandle: z.string(),
+        reason: z.string(),
+      }),
+    ),
+    webFindings: z.array(
+      z.object({
+        title: z.string(),
+        url: z.string(),
+        sourceName: z.string(),
+        publishedOrYear: z.string(),
+        keyFact: z.string(),
+        epistemicStatus: z.enum(['measured', 'hypothesis', 'open_question', 'news']),
+      }),
+    ),
+    episodeBrief: z
+      .object({
+        unfairAdvantageAngle: z.string(),
+        keyPhysicalMechanisms: z.array(z.string()),
+        commonMisconceptions: z.array(z.string()),
+        openQuestions: z.array(z.string()),
+        recommendedTitles: z.array(z.string()),
+        recommendedHooks: z.array(z.string()),
+        seoPrimaryKeywords: z.array(z.string()),
+        disambiguatedSearchQueries: z.array(z.string()),
+        persianSummaryFa: z.string(),
+      })
+      .optional(),
+    qualityPassed: z.boolean(),
+    completenessNoteFa: z.string(),
+    refinementNeeded: z.boolean(),
+    refinementAdvice: z
+      .object({
+        reasonFa: z.string(),
+        youtubeQuery: z.string().optional(),
+        radarQuery: z.string().optional(),
+        pythonTopic: z.string().optional(),
+        channelTargets: z.array(z.string()).optional(),
+      })
+      .optional(),
+  }),
+  groundedSources: z.array(z.object({ title: z.string(), url: z.string() })),
+  searchQueries: z.array(z.string()),
+  counts: z.object({
+    youtubeRaw: z.number(),
+    youtubeAccepted: z.number(),
+    radarRaw: z.number(),
+    radarAccepted: z.number(),
+    pythonRaw: z.number(),
+    pythonAccepted: z.number(),
+    channelsRaw: z.number(),
+    channelsAccepted: z.number(),
+    spaceNewsRaw: z.number().default(0),
+    spaceNewsAccepted: z.number().default(0),
+    youtubeNewsRaw: z.number().default(0),
+    youtubeNewsAccepted: z.number().default(0),
+    rejectedTotal: z.number(),
+    webFindingsCount: z.number(),
+    groundedSourcesCount: z.number(),
+  }),
+  warnings: z.array(z.string()),
+  completedAt: z.number(),
+});
+
+const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
+  promptSourceMode: z.enum(['research', 'manual']).optional(),
+  workflow: z.enum(['single', 'phase1', 'phase2']).optional(),
+  mode: z.enum(['long', 'short', 'titles', 'audit']).optional(),
+  tone: z
+    .enum([
+      'cinematic',
+      'scientific',
+      'storytelling',
+      'casual',
+      'news',
+      'mindblowing',
+      'calm',
+      'debunk',
+    ])
+    .optional(),
+  audienceDepth: z.enum(['broad', 'deep', 'story']).optional(),
+  longLength: z.enum(['8-10m', '12-15m', '18-25m']).optional(),
+  shortLength: z.enum(['30-45s', '45-60s']).optional(),
+  requireWebVerification: z.boolean().optional(),
+  includeChannelIdentity: z.boolean().optional(),
+  includeCosyVoicePlan: z.boolean().optional(),
+  pillar: z
+    .enum(['auto', 'defies_expectations', 'worlds_beyond_earth', 'cosmic_mysteries'])
+    .optional(),
+  narrativeMode: z.enum(['auto', 'investigation', 'mechanism_scale']).optional(),
+  productionLevel: z.enum(['standard', 'signature', 'discovery_update']).optional(),
+  persianStyle: z.enum(['natural', 'faithful']).optional(),
+  customFocus: z.string().optional(),
+  selectedAngle: z.string().optional(),
+  manualTopic: z.string().optional(),
+  manualBrief: z.string().optional(),
+  includeProjectLinksInManual: z.boolean().optional(),
+  updatedAt: z.number(),
+});
+
 const PROJECT_LIVE_CACHE_MAX = 15;
+const GEMINI_RESEARCH_MAX = 12;
+const PROJECT_STUDIO_PREFS_MAX = 30;
 const RADAR_HISTORY_MAX = 600;
 const RADAR_HISTORY_MIN_GAP_MS = 15 * 60_000;
 
@@ -335,6 +560,8 @@ const persistedSchema = z.object({
   lastPythonScout: lastPythonScoutSessionSchema.optional().nullable().default(null),
   lastChannelAnalysis: lastChannelAnalysisSessionSchema.optional().nullable().default(null),
   projectLiveCache: z.record(z.string(), projectLiveResearchCacheEntrySchema).default({}),
+  geminiResearchByProject: z.record(z.string(), geminiResearchResultSchema).optional().default({}),
+  projectStudioPrefsByProject: z.record(z.string(), projectStudioPrefsSchema).optional().default({}),
   savedVideos: z.array(videoSchema).default([]),
   annotations: z.record(z.string(), annotationSchema).default({}),
   projects: z.array(projectSchema).default([]),
@@ -361,6 +588,8 @@ const emptyPersisted: Persisted = {
   lastPythonScout: null,
   lastChannelAnalysis: null,
   projectLiveCache: {},
+  geminiResearchByProject: {},
+  projectStudioPrefsByProject: {},
   savedVideos: [],
   annotations: {},
   projects: [],
@@ -397,6 +626,8 @@ type ResearchStore = Persisted & {
   setLastPythonScout: (session: LastPythonScoutSession | null) => void;
   setLastChannelAnalysis: (session: LastChannelAnalysisSession | null) => void;
   setProjectLiveCache: (projectId: string, entry: ProjectLiveResearchCacheEntry | null) => void;
+  setProjectGeminiResearch: (projectId: string, result: GeminiResearchResult | null) => void;
+  setProjectStudioPrefs: (projectId: string, patch: Partial<ProjectStudioPrefs>) => void;
   toggleSavedVideo: (video: Video) => void;
   ensureSavedVideo: (video: Video) => void;
   setAnnotation: (key: string, patch: ItemAnnotation) => void;
@@ -452,6 +683,19 @@ export type PreReadyMutation =
       op: 'setProjectLiveCache';
       projectId: string;
       entry: ProjectLiveResearchCacheEntry | null;
+    }
+  | {
+      section: 'search';
+      op: 'setProjectGeminiResearch';
+      projectId: string;
+      result: GeminiResearchResult | null;
+    }
+  | {
+      section: 'search';
+      op: 'setProjectStudioPrefs';
+      projectId: string;
+      patch: Partial<ProjectStudioPrefs>;
+      updatedAt: number;
     }
   | { section: 'saved_videos'; op: 'setSavedVideo'; video: Video; saved: boolean }
   | { section: 'annotations'; op: 'setAnnotation'; key: string; patch: Partial<ItemAnnotation> }
@@ -542,6 +786,10 @@ const searchSectionSchema = z.object({
   lastPythonScout: persistedSchema.shape.lastPythonScout,
   lastChannelAnalysis: persistedSchema.shape.lastChannelAnalysis,
   projectLiveCache: persistedSchema.shape.projectLiveCache.optional().default({}),
+  geminiResearchByProject: persistedSchema.shape.geminiResearchByProject.optional().default({}),
+  projectStudioPrefsByProject: persistedSchema.shape.projectStudioPrefsByProject
+    .optional()
+    .default({}),
 });
 
 const settingsSectionSchema = z.object({
@@ -614,6 +862,8 @@ export function hydrateResearchSections(
       next.lastPythonScout = parsed.data.lastPythonScout ?? null;
       next.lastChannelAnalysis = parsed.data.lastChannelAnalysis ?? null;
       next.projectLiveCache = parsed.data.projectLiveCache ?? {};
+      next.geminiResearchByProject = parsed.data.geminiResearchByProject ?? {};
+      next.projectStudioPrefsByProject = parsed.data.projectStudioPrefsByProject ?? {};
     } else {
       markCorrupt('search', sections.search);
     }
@@ -690,6 +940,8 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
         lastPythonScout: state.lastPythonScout,
         lastChannelAnalysis: state.lastChannelAnalysis,
         projectLiveCache: state.projectLiveCache,
+        geminiResearchByProject: state.geminiResearchByProject,
+        projectStudioPrefsByProject: state.projectStudioPrefsByProject,
       });
     case 'saved_videos':
       return JSON.stringify(state.savedVideos);
@@ -741,6 +993,8 @@ export function replayPreReadyMutations(
     glossary: [...persisted.glossary],
     radarHistory: { ...persisted.radarHistory },
     projectLiveCache: { ...persisted.projectLiveCache },
+    geminiResearchByProject: { ...persisted.geminiResearchByProject },
+    projectStudioPrefsByProject: { ...persisted.projectStudioPrefsByProject },
     timestampNotes: { ...persisted.timestampNotes },
     quota: baseQuota,
   };
@@ -873,6 +1127,65 @@ export function replayPreReadyMutations(
         state = { ...state, projectLiveCache: nextCache };
         break;
       }
+      case 'setProjectGeminiResearch': {
+        if (
+          !m.projectId ||
+          m.projectId === '__proto__' ||
+          m.projectId === 'constructor' ||
+          m.projectId === 'prototype'
+        ) {
+          break;
+        }
+        const nextMap = { ...state.geminiResearchByProject };
+        if (!m.result) {
+          delete nextMap[m.projectId];
+        } else {
+          nextMap[m.projectId] = m.result;
+          const entries = Object.entries(nextMap);
+          if (entries.length > GEMINI_RESEARCH_MAX) {
+            entries.sort((a, b) => b[1].completedAt - a[1].completedAt);
+            state = {
+              ...state,
+              geminiResearchByProject: Object.fromEntries(entries.slice(0, GEMINI_RESEARCH_MAX)),
+            };
+            break;
+          }
+        }
+        state = { ...state, geminiResearchByProject: nextMap };
+        break;
+      }
+      case 'setProjectStudioPrefs': {
+        if (
+          !m.projectId ||
+          m.projectId === '__proto__' ||
+          m.projectId === 'constructor' ||
+          m.projectId === 'prototype'
+        ) {
+          break;
+        }
+        const nextMap = { ...state.projectStudioPrefsByProject };
+        const prev = Object.prototype.hasOwnProperty.call(nextMap, m.projectId)
+          ? nextMap[m.projectId]
+          : undefined;
+        nextMap[m.projectId] = {
+          ...(prev ?? { updatedAt: m.updatedAt }),
+          ...m.patch,
+          updatedAt: m.updatedAt,
+        };
+        const entries = Object.entries(nextMap);
+        if (entries.length > PROJECT_STUDIO_PREFS_MAX) {
+          entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+          state = {
+            ...state,
+            projectStudioPrefsByProject: Object.fromEntries(
+              entries.slice(0, PROJECT_STUDIO_PREFS_MAX),
+            ),
+          };
+          break;
+        }
+        state = { ...state, projectStudioPrefsByProject: nextMap };
+        break;
+      }
       case 'setSavedVideo': {
         const filtered = state.savedVideos.filter((v) => v.id !== m.video.id);
         state = {
@@ -935,14 +1248,30 @@ export function replayPreReadyMutations(
       }
       case 'deleteProject': {
         const nextCache = { ...state.projectLiveCache };
+        const nextGemini = { ...state.geminiResearchByProject };
+        const nextPrefs = { ...state.projectStudioPrefsByProject };
+        let touchedSearch = false;
         if (Object.prototype.hasOwnProperty.call(nextCache, m.projectId)) {
           delete nextCache[m.projectId];
+          touchedSearch = true;
+        }
+        if (Object.prototype.hasOwnProperty.call(nextGemini, m.projectId)) {
+          delete nextGemini[m.projectId];
+          touchedSearch = true;
+        }
+        if (Object.prototype.hasOwnProperty.call(nextPrefs, m.projectId)) {
+          delete nextPrefs[m.projectId];
+          touchedSearch = true;
+        }
+        if (touchedSearch) {
           affected.add('search');
         }
         state = {
           ...state,
           projects: state.projects.filter((p) => p.id !== m.projectId),
           projectLiveCache: nextCache,
+          geminiResearchByProject: nextGemini,
+          projectStudioPrefsByProject: nextPrefs,
         };
         break;
       }
@@ -1608,6 +1937,79 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     persist(get(), 'search');
   },
 
+  setProjectGeminiResearch(projectId, result) {
+    if (
+      !projectId ||
+      projectId === '__proto__' ||
+      projectId === 'constructor' ||
+      projectId === 'prototype'
+    ) {
+      return;
+    }
+    recordPreReadyMutation(get().ready, {
+      section: 'search',
+      op: 'setProjectGeminiResearch',
+      projectId,
+      result,
+    });
+    const nextMap = { ...get().geminiResearchByProject };
+    if (!result) {
+      delete nextMap[projectId];
+    } else {
+      nextMap[projectId] = result;
+      const entries = Object.entries(nextMap);
+      if (entries.length > GEMINI_RESEARCH_MAX) {
+        entries.sort((a, b) => b[1].completedAt - a[1].completedAt);
+        set({
+          geminiResearchByProject: Object.fromEntries(entries.slice(0, GEMINI_RESEARCH_MAX)),
+        });
+        persist(get(), 'search');
+        return;
+      }
+    }
+    set({ geminiResearchByProject: nextMap });
+    persist(get(), 'search');
+  },
+
+  setProjectStudioPrefs(projectId, patch) {
+    if (
+      !projectId ||
+      projectId === '__proto__' ||
+      projectId === 'constructor' ||
+      projectId === 'prototype'
+    ) {
+      return;
+    }
+    const updatedAt = Date.now();
+    recordPreReadyMutation(get().ready, {
+      section: 'search',
+      op: 'setProjectStudioPrefs',
+      projectId,
+      patch,
+      updatedAt,
+    });
+    const nextMap = { ...get().projectStudioPrefsByProject };
+    const prev = Object.prototype.hasOwnProperty.call(nextMap, projectId)
+      ? nextMap[projectId]
+      : undefined;
+    nextMap[projectId] = {
+      ...(prev ?? { updatedAt }),
+      ...patch,
+      updatedAt,
+    };
+    const entries = Object.entries(nextMap);
+    if (entries.length > PROJECT_STUDIO_PREFS_MAX) {
+      entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
+      set({
+        projectStudioPrefsByProject: Object.fromEntries(entries.slice(0, PROJECT_STUDIO_PREFS_MAX)),
+      });
+      persist(get(), 'search');
+      return;
+    }
+    set({ projectStudioPrefsByProject: nextMap });
+    persist(get(), 'search');
+  },
+
   toggleSavedVideo(video) {
     const exists = get().savedVideos.some((v) => v.id === video.id);
     const desiredSaved = !exists;
@@ -1684,12 +2086,23 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   deleteProject(projectId) {
     recordPreReadyMutation(get().ready, { section: 'projects', op: 'deleteProject', projectId });
     const currentCache = get().projectLiveCache;
-    if (Object.prototype.hasOwnProperty.call(currentCache, projectId)) {
+    const currentGemini = get().geminiResearchByProject;
+    const currentPrefs = get().projectStudioPrefsByProject;
+    const hasCache = Object.prototype.hasOwnProperty.call(currentCache, projectId);
+    const hasGemini = Object.prototype.hasOwnProperty.call(currentGemini, projectId);
+    const hasPrefs = Object.prototype.hasOwnProperty.call(currentPrefs, projectId);
+    if (hasCache || hasGemini || hasPrefs) {
       const nextCache = { ...currentCache };
-      delete nextCache[projectId];
+      const nextGemini = { ...currentGemini };
+      const nextPrefs = { ...currentPrefs };
+      if (hasCache) delete nextCache[projectId];
+      if (hasGemini) delete nextGemini[projectId];
+      if (hasPrefs) delete nextPrefs[projectId];
       set({
         projects: get().projects.filter((p) => p.id !== projectId),
         projectLiveCache: nextCache,
+        geminiResearchByProject: nextGemini,
+        projectStudioPrefsByProject: nextPrefs,
       });
       persist(get(), 'projects', true);
       persist(get(), 'search');

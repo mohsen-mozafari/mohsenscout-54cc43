@@ -2167,7 +2167,11 @@ void test('Autonomous Research Readiness — credits auto-matched intel & full T
   assert.equal(emptyBuilt.audit.readinessLevel, 'weak');
   assert.ok(emptyBuilt.audit.readinessLabelFa.includes('تحقیق خودکار'));
   assert.ok(
-    emptyBuilt.audit.gaps.some((g) => g.id === 'no-stories' && g.labelFa.includes('تحقیق خودکار')),
+    emptyBuilt.audit.gaps.some(
+      (g) =>
+        g.id === 'no-stories' &&
+        (g.labelFa.includes('تحقیق خودکار') || g.labelFa.includes('تحقیق با Gemini')),
+    ),
   );
 
   // Autonomously populated project (0 manually linked stories/videos, rich auto-matched intel)

@@ -1,3 +1,4 @@
+import type { GeminiResearchResult } from './gemini-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
   buildChannelAndCosyVoiceBlock,
@@ -242,6 +243,7 @@ export interface BuildProjectPromptInput {
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
   videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
   liveResearchSummary?: LiveResearchSummary | null;
+  geminiResearch?: GeminiResearchResult | null;
   offlineIntel?: OfflineProjectIntel | null;
   includeOfflineNewsIntel?: boolean;
   includeRadarIntel?: boolean;
@@ -405,6 +407,14 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+function isOfficialSpaceFindingUrl(url: string, sourceName: string): boolean {
+  return (
+    /(?:nasa\.gov|esa\.int|webbtelescope\.org|hubblesite\.org|stsci\.edu|jpl\.nasa\.gov|arxiv\.org|nature\.com|science\.org|iopscience\.iop\.org|eso\.org|cern\.ch)/i.test(
+      url,
+    ) || /\b(?:nasa|esa|stsci|jpl|arxiv|nature|science|eso|cern)\b/i.test(sourceName)
+  );
+}
+
 function buildDataAudit(params: {
   stories: Story[];
   videos: Video[];
@@ -412,6 +422,7 @@ function buildDataAudit(params: {
   timestampNotes: Record<string, TimestampNote[]>;
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
   videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
+  geminiResearch?: GeminiResearchResult | null;
   offlineIntel?: OfflineProjectIntel | null;
   includeOfflineNewsIntel?: boolean;
   includeRadarIntel?: boolean;
@@ -430,6 +441,7 @@ function buildDataAudit(params: {
     timestampNotes,
     cachedArticles,
     videoTranscripts,
+    geminiResearch = null,
     offlineIntel,
     includeOfflineNewsIntel = true,
     includeRadarIntel = true,
@@ -602,6 +614,17 @@ function buildDataAudit(params: {
     }
   }
 
+  const geminiAcceptedNews = geminiResearch?.audit.acceptedNews ?? [];
+  const geminiWebFindings = geminiResearch?.audit.webFindings ?? [];
+  const geminiAcceptedVideos = geminiResearch?.audit.acceptedVideos ?? [];
+  const geminiAcceptedChannels = geminiResearch?.audit.acceptedChannels ?? [];
+  const geminiYouTubeUpdates = geminiResearch?.audit.acceptedYouTubeUpdates ?? [];
+  const geminiOfficialCount =
+    geminiAcceptedNews.filter((n) => n.official).length +
+    geminiWebFindings.filter((w) => isOfficialSpaceFindingUrl(w.url, w.sourceName)).length;
+  const geminiSourceTotal = geminiWebFindings.length + geminiAcceptedNews.length;
+  const geminiMechanismsCount = geminiResearch?.audit.episodeBrief?.keyPhysicalMechanisms.length ?? 0;
+
   if (stories.length > 0) {
     score += 20;
   } else if (autoMatchedSpaceCount > 0) {
@@ -613,12 +636,21 @@ function buildDataAudit(params: {
       labelFa: `خبر مستقیمی به پروژه وصل نیست، اما ${autoMatchedSpaceCount} خبر هم‌موضوع از موتورهای داخلی برنامه (${autoMatchedFullTextCount} با متن کامل) اضافه شد.`,
       promptNoteEn: `0 directly linked stories, BUT ${autoMatchedSpaceCount} auto-matched Space/Science signal(s) (${autoMatchedFullTextCount} with full text) are included in Section 6 — do NOT claim the packet has zero sources.`,
     });
+  } else if (geminiSourceTotal > 0) {
+    score += Math.min(22, 14 + geminiSourceTotal * 2);
+    gaps.push({
+      id: 'no-stories',
+      severity: 'info',
+      resolved: true,
+      labelFa: `${geminiWebFindings.length} یافته وب و ${geminiAcceptedNews.length} خبر علمی توسط Gemini تأیید شد.`,
+      promptNoteEn: `${geminiWebFindings.length} Gemini web finding(s) and ${geminiAcceptedNews.length} noise-filtered Space News item(s) are included in Section 6.`,
+    });
   } else {
     gaps.push({
       id: 'no-stories',
       severity: 'critical',
       resolved: false,
-      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (روی «تحقیق خودکار» بزن).',
+      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (روی «تحقیق با Gemini» بزن).',
       promptNoteEn:
         'NO research articles/news stories are attached (0 stories). Primary-source verification is mandatory before recording.',
     });
@@ -634,6 +666,15 @@ function buildDataAudit(params: {
       resolved: true,
       labelFa: `${autoMatchedOfficialCount} منبع رسمی خودکار (مثل NASA/ESA/arXiv) از موتور اخبار اضافه شد.`,
       promptNoteEn: `0 directly linked official stories, BUT ${autoMatchedOfficialCount} official auto-matched source(s) are included in Section 6. Verify key claims against primary papers.`,
+    });
+  } else if (geminiOfficialCount > 0) {
+    score += 20;
+    gaps.push({
+      id: 'no-official-source',
+      severity: 'info',
+      resolved: true,
+      labelFa: `${geminiOfficialCount} منبع رسمی (NASA/ESA/arXiv/...) توسط Gemini پیدا و تأیید شد.`,
+      promptNoteEn: `${geminiOfficialCount} official institutional source(s) were verified and attached by Gemini in Section 6.`,
     });
   } else {
     gaps.push({
@@ -674,6 +715,15 @@ function buildDataAudit(params: {
       resolved: true,
       labelFa: `متن کامل ${autoMatchedFullTextCount} مقاله علمی/خبر زنده استخراج و خلاصه شد.`,
       promptNoteEn: `Full article/abstract text was extracted and fact-distilled for ${autoMatchedFullTextCount} matched source(s).`,
+    });
+  } else if (geminiWebFindings.length > 0 || geminiMechanismsCount > 0) {
+    score += 15;
+    gaps.push({
+      id: 'auto-full-text',
+      severity: 'info',
+      resolved: true,
+      labelFa: `خلاصه علمی، مکانیزم‌های فیزیکی (${geminiMechanismsCount}) و نکات کلیدی توسط Gemini استخراج شد.`,
+      promptNoteEn: `Core physical mechanisms (${geminiMechanismsCount}) and verified findings were synthesized by Gemini in Section 6.`,
     });
   }
 
@@ -769,19 +819,34 @@ function buildDataAudit(params: {
           : `ویدئوی مستقیمی لینک نشده، اما ${autoMatchedBenchmarkVideoCount} ویدئوی بنچمارک از موتورهای رادار/پایتون/سرچ/کانال اضافه شد.`,
       promptNoteEn: `0 directly linked reference videos, BUT ${autoMatchedBenchmarkVideoCount} auto-matched benchmark video(s)${autoTranscriptCount > 0 ? ` (${autoTranscriptCount} with spoken transcripts)` : ''} from Radar/Python/Channel/Search are included in Section 6.`,
     });
+  } else if (geminiAcceptedVideos.length > 0 || geminiAcceptedChannels.length > 0) {
+    score += Math.min(
+      24,
+      10 + geminiAcceptedVideos.length * 3 + geminiAcceptedChannels.length * 4,
+    );
+    gaps.push({
+      id: 'no-videos',
+      severity: 'info',
+      resolved: true,
+      labelFa: `${geminiAcceptedVideos.length} ویدئوی بنچمارک و ${geminiAcceptedChannels.length} کانال مرجع با فیلتر نویز Gemini تأیید شد.`,
+      promptNoteEn: `${geminiAcceptedVideos.length} noise-filtered YouTube benchmark video(s) and ${geminiAcceptedChannels.length} authority channel(s) verified by Gemini are included in Section 6.`,
+    });
   } else {
     gaps.push({
       id: 'no-videos',
       severity: 'info',
       resolved: false,
-      labelFa: 'هیچ ویدئوی مرجع یوتیوبی متصل نیست (بنچمارک رقبا ساخته نشد).',
+      labelFa:
+        geminiResearch && geminiResearch.warnings.some((w) => w.includes('YouTube Data API'))
+          ? 'کلید YouTube Data API تنظیم نشده — تحقیق علمی وب انجام شد ولی بنچمارک ویدئو بررسی نشد.'
+          : 'هیچ ویدئوی مرجع یوتیوبی متصل نیست (بنچمارک رقبا ساخته نشد).',
       promptNoteEn: 'No reference YouTube videos are attached for competitor/angle benchmarking.',
     });
   }
 
   if (quoteCount > 0) {
     score += 10;
-  } else if (autoMatchedFullTextCount === 0) {
+  } else if (autoMatchedFullTextCount === 0 && geminiWebFindings.length === 0) {
     gaps.push({
       id: 'no-quotes',
       severity: 'warning',
@@ -793,6 +858,22 @@ function buildDataAudit(params: {
     score += 6;
   }
 
+  if (geminiResearch) {
+    if (geminiResearch.grounded) {
+      score += 8;
+      gaps.push({
+        id: 'gemini-grounding',
+        severity: 'info',
+        resolved: true,
+        labelFa: `جستجوی زنده وب (Google Search Grounding) با مدل ${geminiResearch.modelUsed} تأیید شد.`,
+        promptNoteEn: `Live Google Search Grounding succeeded via Gemini (${geminiResearch.modelUsed}).`,
+      });
+    }
+    if (geminiResearch.audit.episodeBrief?.unfairAdvantageAngle) {
+      score += 8;
+    }
+  }
+
   const activeEnginesCount = offlineIntel?.brainSynthesis?.activeEngines.length ?? 0;
   if (stories.length === 0 && videos.length === 0 && activeEnginesCount >= 2) {
     score += Math.min(12, 8 + activeEnginesCount);
@@ -800,8 +881,13 @@ function buildDataAudit(params: {
 
   // Reward strong combined source diversity (URLs + multiple outlets/channels)
   const verifiedUrlsPreviewCount =
-    stories.length + videos.length + autoMatchedSpaceCount + autoMatchedBenchmarkVideoCount;
-  if (verifiedUrlsPreviewCount >= 10 && autoMatchedOfficialCount + officialStoryCount >= 2) {
+    stories.length +
+    videos.length +
+    autoMatchedSpaceCount +
+    autoMatchedBenchmarkVideoCount +
+    geminiSourceTotal +
+    geminiAcceptedVideos.length;
+  if (verifiedUrlsPreviewCount >= 8 && autoMatchedOfficialCount + officialStoryCount + geminiOfficialCount >= 2) {
     score += 6;
   }
 
@@ -877,6 +963,30 @@ function buildDataAudit(params: {
       if (sv.channel) uniqueVideoChannels.add(sv.channel);
     }
   }
+  if (geminiResearch) {
+    for (const w of geminiWebFindings) {
+      if (w.url) verifiedUrls.add(w.url);
+      if (w.sourceName) uniqueStorySources.add(w.sourceName);
+    }
+    for (const n of geminiAcceptedNews) {
+      if (n.url) verifiedUrls.add(n.url);
+      if (n.source) uniqueStorySources.add(n.source);
+    }
+    for (const u of geminiYouTubeUpdates) {
+      if (u.url) verifiedUrls.add(u.url);
+      if (u.source) uniqueStorySources.add(u.source);
+    }
+    for (const v of geminiAcceptedVideos) {
+      if (v.url) verifiedUrls.add(v.url);
+      if (v.channel) uniqueVideoChannels.add(v.channel);
+    }
+    for (const c of geminiAcceptedChannels) {
+      if (c.title) uniqueVideoChannels.add(c.title);
+    }
+    for (const gs of geminiResearch.groundedSources) {
+      if (gs.url) verifiedUrls.add(gs.url);
+    }
+  }
 
   return {
     readinessScore,
@@ -907,6 +1017,7 @@ function formatEnrichedDataPacket(params: {
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
   videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
   liveResearchSummary?: LiveResearchSummary | null;
+  geminiResearch?: GeminiResearchResult | null;
   matchedGlossary: GlossaryEntry[];
   offlineIntel?: OfflineProjectIntel | null;
   includeOfflineNewsIntel: boolean;
@@ -925,6 +1036,7 @@ function formatEnrichedDataPacket(params: {
     cachedArticles,
     videoTranscripts,
     liveResearchSummary,
+    geminiResearch = null,
     matchedGlossary,
     offlineIntel,
     includeOfflineNewsIntel,
@@ -963,6 +1075,23 @@ function formatEnrichedDataPacket(params: {
       `https://www.youtube.com/watch?v=${video.id.trim()}`,
       `YouTube ref: ${video.channel}`,
     );
+  }
+  if (geminiResearch && !isManualMode) {
+    for (const wf of geminiResearch.audit.webFindings) {
+      pushAllowUrl(wf.url, `Gemini Web Finding: ${wf.sourceName}`);
+    }
+    for (const news of geminiResearch.audit.acceptedNews ?? []) {
+      pushAllowUrl(news.url, `Gemini Space News: ${news.source}${news.official ? ' (Official)' : ''}`);
+    }
+    for (const ytUp of geminiResearch.audit.acceptedYouTubeUpdates ?? []) {
+      pushAllowUrl(ytUp.url, `Gemini YT News: ${ytUp.source}`);
+    }
+    for (const vid of geminiResearch.audit.acceptedVideos) {
+      pushAllowUrl(vid.url, `Gemini YouTube (${vid.tab}): ${vid.channel || 'YouTube'}`);
+    }
+    for (const src of geminiResearch.groundedSources) {
+      pushAllowUrl(src.url, `Google Search Grounded: ${src.title}`);
+    }
   }
   if (offlineIntel && includeOfflineNewsIntel) {
     for (const m of offlineIntel.matchedSpaceStories) {
@@ -1023,7 +1152,12 @@ function formatEnrichedDataPacket(params: {
     : [
         `### Project: ${project.name}`,
         `- **Packet Snapshot Date:** ${capturedAtIso} (video stats recorded at/before this snapshot; always verify whether newer papers or measurements exist).`,
-        `- **Contents:** ${stories.length} linked news/research article(s), ${videos.length} linked reference YouTube video(s).`,
+        `- **Linked Project Contents:** ${stories.length} linked news/research article(s), ${videos.length} linked reference YouTube video(s).`,
+        ...(geminiResearch
+          ? [
+              `- **Gemini Audited Intelligence (${geminiResearch.modelUsed}):** ${geminiResearch.audit.webFindings.length} verified web finding(s) · ${(geminiResearch.audit.acceptedNews ?? []).length} space news match(es) · ${(geminiResearch.audit.acceptedYouTubeUpdates ?? []).length} YouTube update(s) · ${geminiResearch.audit.acceptedVideos.length} YouTube benchmark(s) · ${geminiResearch.audit.acceptedChannels.length} authority channel(s) · ${geminiResearch.audit.rejectedItems.length} off-topic noise item(s) rejected · Google Search Grounding: ${geminiResearch.grounded ? 'ACTIVE' : 'FALLBACK'}.`,
+            ]
+          : []),
         `- **Source Diversity:** ${uniqueOutlets.length} linked outlet(s) (${officialOutlets.length} official agency source(s)), ${uniqueChannels.length} linked channel(s), ${allowlistedUrls.length} verified packet URL(s).`,
       ];
   if (project.description?.trim()) {
@@ -1204,12 +1338,136 @@ function formatEnrichedDataPacket(params: {
     }
   }
 
-  if (stories.length === 0 && videos.length === 0) {
+  if (geminiResearch && !isManualMode) {
+    const brief = geminiResearch.audit.episodeBrief;
+    if (brief) {
+      const briefLines: string[] = [];
+      if (brief.unfairAdvantageAngle) {
+        briefLines.push(`- **Differentiated Angle:** ${brief.unfairAdvantageAngle}`);
+      }
+      if (brief.keyPhysicalMechanisms.length > 0) {
+        briefLines.push(
+          `- **Core Physical Mechanisms & Evidence to Explain:**\n${brief.keyPhysicalMechanisms.map((m) => `  * ${m}`).join('\n')}`,
+        );
+      }
+      if (brief.commonMisconceptions.length > 0) {
+        briefLines.push(
+          `- **Misconceptions / Clickbait Myths to Address Calmly:**\n${brief.commonMisconceptions.map((m) => `  * ${m}`).join('\n')}`,
+        );
+      }
+      if (brief.openQuestions.length > 0) {
+        briefLines.push(
+          `- **Honest Open Questions ("What We Still Don't Know"):**\n${brief.openQuestions.map((q) => `  * ${q}`).join('\n')}`,
+        );
+      }
+      if (brief.recommendedTitles.length > 0) {
+        briefLines.push(
+          `- **Seed Title Directions (<60 chars target — refine & score in Red Team):**\n${brief.recommendedTitles.map((t) => `  * ${t}`).join('\n')}`,
+        );
+      }
+      if (brief.recommendedHooks.length > 0) {
+        briefLines.push(
+          `- **Seed 0–5s Visual/Tension Hooks:**\n${brief.recommendedHooks.map((h) => `  * ${h}`).join('\n')}`,
+        );
+      }
+      if (brief.seoPrimaryKeywords.length > 0) {
+        briefLines.push(`- **Primary Spoken & SEO Keywords:** ${brief.seoPrimaryKeywords.join(', ')}`);
+      }
+      if (brief.disambiguatedSearchQueries.length > 0) {
+        briefLines.push(
+          `- **Clean Verification Search Queries:** ${brief.disambiguatedSearchQueries.join(' | ')}`,
+        );
+      }
+      if (briefLines.length > 0) {
+        lines.push('', '# GEMINI STRATEGIC & SCIENTIFIC INTELLIGENCE PACKET', ...briefLines);
+      }
+    }
+
+    lines.push('', '### Verified Primary Web & Paper Findings (Gemini Search Grounding)');
+    if (geminiResearch.audit.webFindings.length > 0) {
+      for (const wf of geminiResearch.audit.webFindings.slice(0, 12)) {
+        lines.push(
+          `- [${wf.epistemicStatus}] **${wf.title}** (${wf.sourceName}${wf.publishedOrYear ? `, ${wf.publishedOrYear}` : ''}): ${wf.keyFact} | ${wf.url}`,
+        );
+      }
+    } else {
+      lines.push(
+        `- Search/verify primary announcements and papers from NASA, ESA, STScI, JPL, and arXiv specifically for "${project.name}" before citing exact error bars or dates.`,
+      );
+    }
+
+    const acceptedNews = geminiResearch.audit.acceptedNews ?? [];
+    if (acceptedNews.length > 0) {
+      lines.push('', '### Audited Space & Science News (Gemini Noise-Filtered)');
+      for (const item of acceptedNews.slice(0, 10)) {
+        lines.push(
+          `- [${item.epistemicStatus}] **${item.title}** — ${item.source}${item.official ? ' (Official)' : ''}${item.publishedAt ? ` · ${item.publishedAt}` : ''}: ${item.keyTakeaway} | ${item.url}`,
+        );
+      }
+    }
+
+    const acceptedYtUpdates = geminiResearch.audit.acceptedYouTubeUpdates ?? [];
+    if (acceptedYtUpdates.length > 0) {
+      lines.push('', '### Relevant YouTube Platform & Creator Updates (Gemini Filtered)');
+      for (const u of acceptedYtUpdates.slice(0, 6)) {
+        lines.push(
+          `- **${u.title}** (${u.source}${u.publishedAt ? ` · ${u.publishedAt}` : ''}): ${u.relevanceNote} | ${u.url}`,
+        );
+      }
+    }
+
+    const hasYouTubeData =
+      geminiResearch.counts.youtubeRaw > 0 ||
+      geminiResearch.counts.radarRaw > 0 ||
+      geminiResearch.counts.pythonRaw > 0 ||
+      geminiResearch.counts.channelsRaw > 0 ||
+      geminiResearch.audit.acceptedVideos.length > 0 ||
+      geminiResearch.audit.acceptedChannels.length > 0;
+    if (hasYouTubeData) {
+      lines.push(
+        '',
+        '### Curated YouTube Benchmarks (Gemini Noise-Filtered)',
+        `- **Planned Queries:** YouTube Search "${geminiResearch.lastPlan.youtubeSearch.query}" · Radar "${geminiResearch.lastPlan.opportunityRadar.query}"`,
+      );
+      if (geminiResearch.audit.acceptedVideos.length > 0) {
+        for (const v of geminiResearch.audit.acceptedVideos.slice(0, 14)) {
+          lines.push(
+            `- [${v.tab}] **${v.title}** — ${v.channel} (${v.views ?? '?'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${v.reason}`,
+          );
+        }
+      } else {
+        lines.push(
+          '- No high-authority YouTube benchmarks passed strict noise filtering; beat generic explainers using deeper primary physics and sharper visual curiosity.',
+        );
+      }
+      if (geminiResearch.audit.acceptedChannels.length > 0) {
+        lines.push('', '### Verified Authority Channels (Gemini Audited)');
+        for (const c of geminiResearch.audit.acceptedChannels) {
+          lines.push(
+            `- **${c.title}** (${c.subscribers.toLocaleString()} subs, median ${c.medianViews.toLocaleString()} views) | Winning words: ${c.winningTitleWords.join(', ') || 'n/a'} | Outliers: ${c.topOutliers.join(' ; ') || 'n/a'}`,
+          );
+        }
+      }
+    }
+
+    if (geminiResearch.audit.rejectedItems.length > 0) {
+      lines.push('', '### Filtered Noise & Homonyms to Strictly Avoid');
+      for (const r of geminiResearch.audit.rejectedItems.slice(0, 10)) {
+        lines.push(`- Rejected [${r.tab}] "${r.label}" — Reason: ${r.reason}`);
+      }
+    }
+  }
+
+  if (
+    stories.length === 0 &&
+    videos.length === 0 &&
+    !(geminiResearch && !isManualMode && (geminiResearch.audit.webFindings.length > 0 || (geminiResearch.audit.acceptedNews?.length ?? 0) > 0 || geminiResearch.audit.acceptedVideos.length > 0))
+  ) {
     lines.push(
       '',
       isManualPacket
         ? '_MANUAL TOPIC-ONLY MODE: Zero internal app research engines are attached. Research and verify all facts independently from primary scientific sources before answering._'
-        : '_NO articles or reference videos are currently linked directly inside this project. Use any auto-matched Offline App Intelligence below plus independent primary-source verification, and flag every unverified claim._',
+        : '_NO articles or reference videos are currently linked directly inside this project. Use Gemini Research or independent primary-source verification, and flag every unverified claim._',
     );
   }
 
@@ -2083,6 +2341,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
   matchedGlossary: GlossaryEntry[];
   audit?: ProjectDataAudit;
   liveResearchSummary?: LiveResearchSummary | null;
+  geminiResearch?: GeminiResearchResult | null;
   workflow?: PromptWorkflow;
   persianStyle?: PersianOutputStyle;
   includeCosyVoicePlan?: boolean;
@@ -2091,6 +2350,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
   const persianStyle: PersianOutputStyle = params.persianStyle ?? 'natural';
   const workflow: PromptWorkflow = params.workflow ?? 'single';
   const includeCosyVoicePlan = params.includeCosyVoicePlan ?? true;
+  const gemini = params.audit?.isManualMode ? null : (params.geminiResearch ?? null);
   const hasScriptOutput =
     workflow !== 'phase1' && (params.mode === 'long' || params.mode === 'short');
   const glossaryLines =
@@ -2131,11 +2391,52 @@ export function buildPersianAuditFollowUpPrompt(params: {
 
   const liveSweepLine = params.audit?.isManualMode
     ? '\nحالت ساخت پرامپت: **موضوع دستی (بدون دخالت موتورهای تحقیق داخلی برنامه)** — پس همه اعداد، منابع و لینک‌های پاسخ انگلیسی را مستقل و دقیق بررسی کن.'
-    : params.liveResearchSummary
-      ? `\nخلاصه تحقیق زنده داخلی انجام‌شده در برنامه روی «${params.liveResearchSummary.topicQuery}»: ${params.liveResearchSummary.liveNewsCount} خبر زنده، ${params.liveResearchSummary.fullArticlesCount} مقاله کامل، ${params.liveResearchSummary.transcriptCount} زیرنویس، ${params.liveResearchSummary.chapterVideoCount} نقشه فصل، ${params.liveResearchSummary.commentVideoCount} رشته کامنت.`
-      : '';
+    : gemini
+      ? (() => {
+          const brief = gemini.audit.episodeBrief;
+          const findingsPreview = gemini.audit.webFindings
+            .slice(0, 6)
+            .map(
+              (f) =>
+                `- [${f.epistemicStatus}] ${f.title} (${f.sourceName}${f.publishedOrYear ? ` · ${f.publishedOrYear}` : ''})${f.keyFact ? `: ${f.keyFact}` : ''} — ${f.url}`,
+            )
+            .join('\n');
+          const acceptedNewsPreview = (gemini.audit.acceptedNews ?? [])
+            .slice(0, 4)
+            .map((n) => `- ${n.title} (${n.source}) — ${n.keyTakeaway}`)
+            .join('\n');
+          const acceptedVideosPreview = gemini.audit.acceptedVideos
+            .slice(0, 5)
+            .map((v) => `- ${v.title} (${v.channel}) — ${v.reason}`)
+            .join('\n');
+          const rejectedPreview = gemini.audit.rejectedItems
+            .slice(0, 6)
+            .map((r) => `- [${r.tab}] ${r.label}: ${r.reason}`)
+            .join('\n');
+          return [
+            `\n## خلاصه تحقیق ممیزی‌شده با Gemini (مدل: ${gemini.modelUsed})`,
+            `وضعیت منابع: یوتیوب ${gemini.counts.youtubeAccepted} · رادار ${gemini.counts.radarAccepted} · پایتون ${gemini.counts.pythonAccepted} · کانال ${gemini.counts.channelsAccepted} · اخبار علمی ${gemini.counts.spaceNewsAccepted ?? 0} · اخبار یوتیوب ${gemini.counts.youtubeNewsAccepted ?? 0} · یافته‌های وب ${gemini.counts.webFindingsCount} · نویز حذف‌شده ${gemini.counts.rejectedTotal}`,
+            gemini.audit.completenessNoteFa ? `ارزیابی داده: ${gemini.audit.completenessNoteFa}` : '',
+            gemini.groundingWarning ? `هشدار جستجوی وب: ${gemini.groundingWarning}` : '',
+            brief?.persianSummaryFa ? `جمع‌بندی تحلیلی Gemini: ${brief.persianSummaryFa}` : '',
+            brief?.unfairAdvantageAngle ? `زاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}` : '',
+            brief && brief.recommendedTitles.length > 0
+              ? `تیترهای پیشنهادی اولیه:\n${brief.recommendedTitles.map((t) => `- ${t}`).join('\n')}`
+              : '',
+            acceptedVideosPreview ? `مرجع‌های ویدئویی تأییدشده:\n${acceptedVideosPreview}` : '',
+            findingsPreview ? `یافته‌های علمی تأییدشده:\n${findingsPreview}` : '',
+            acceptedNewsPreview ? `اخبار علمی تأییدشده:\n${acceptedNewsPreview}` : '',
+            rejectedPreview ? `نمونه نویزهای حذف‌شده:\n${rejectedPreview}` : '',
+          ]
+            .filter(Boolean)
+            .join('\n');
+        })()
+      : params.liveResearchSummary
+        ? `\nخلاصه تحقیق زنده داخلی انجام‌شده در برنامه روی «${params.liveResearchSummary.topicQuery}»: ${params.liveResearchSummary.liveNewsCount} خبر زنده، ${params.liveResearchSummary.fullArticlesCount} مقاله کامل، ${params.liveResearchSummary.transcriptCount} زیرنویس، ${params.liveResearchSummary.chapterVideoCount} نقشه فصل، ${params.liveResearchSummary.commentVideoCount} رشته کامنت.`
+        : '';
 
   return [
+    `# ممیزی فارسی خروجی (${params.projectName})`,
     `خروجی انگلیسی بالا برای پروژهٔ «${params.projectName}» را در این پیام جداگانه **فشرده، شفاف و ۱۰۰٪ به فارسی** ممیزی و آمادهٔ ضبط کن (بدون پرگویی و بدون هیچ تصویر Markdown مثل \`![...](...)\` یا لینک عکس):`,
     modeTaskNote,
     liveSweepLine,
@@ -2152,7 +2453,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
           '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
           includeCosyVoicePlan
             ? '   - **چک ۲ فایل خروجی و چیدمان دقیق:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل تایم‌استمپ‌شده با کدهای انتخابی هوش مصنوعی از کل کتابخانه `A`–`Q` + متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (`00:00` چپترها)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
-            : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است و متن کامل فایل داخل چت دوباره کپی نشده است.',
+            : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
     '   - **ممیزی هویت کانال V2.1، Red Team و سئو/سیاست‌های ۲۰۲۵–۲۰۲۶ یوتیوب:** کوتاه بررسی کن که (الف) لحن سرگرم‌کننده-علمی سینمایی (نه سخنرانی خشک دانشگاهی) و اصل **Show How We Know** رعایت شده، (ب) جداسازی `What We Know / What It Means / What We Still Don’t Know` و برچسب شواهد (`OBSERVED IMAGE`, `MEASURED DATA`, `MODEL / SIMULATION`, `ARTIST’S CONCEPT`) درست است، (ج) امتیاز **Red Team** روی هر ۱۰ بعد (وایرال بودن، ترند، سناریو، تامنیل، تیتر، قلاب، تگ/هشتگ، سئوی به‌روز، قدرت موضوع، مقایسه با رقبا) صادقانه است، (د) سلسله‌مراتب سئوی ۲۰۲۵–۲۰۲۶ (زیرنویس گفتاری > تیتر زیر ۶۰ کاراکتر > دیسکریپشن با کلیدواژه در ۱۵۰ کاراکتر اول و چپترها > ۳–۵ تگ > ۳–۵ هشتگ) رعایت شده، و (هـ) وضعیت **Inauthentic Content**، افشای **Altered/Synthetic Content (بله/خیر)**، چارچوب تبلیغ‌دوست **EDSA** و اعتباردهی **ESA / ESA-Webb (CC BY 4.0 روی تصویر یا تیتراژ پایانی)** تأیید شده است.',
@@ -2199,6 +2500,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     cachedArticles,
     videoTranscripts,
     liveResearchSummary = null,
+    geminiResearch = null,
     offlineIntel = null,
     includeOfflineNewsIntel = true,
     includeRadarIntel = true,
@@ -2241,6 +2543,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const effectiveVideos = isManualMode && !includeProjectLinksInManual ? [] : videos;
   const effectiveOfflineIntel = isManualMode ? null : offlineIntel;
   const effectiveLiveSummary = isManualMode ? null : liveResearchSummary;
+  const effectiveGemini = isManualMode ? null : geminiResearch;
   const effectiveCachedArticles =
     isManualMode && !includeProjectLinksInManual ? undefined : cachedArticles;
   const effectiveVideoTranscripts =
@@ -2259,6 +2562,22 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const seenCachedStoryIds = new Set<string>();
   const corpusParts: string[] = [effectiveProjectName];
   if (effectiveProjectDescription) corpusParts.push(effectiveProjectDescription);
+
+  if (effectiveGemini) {
+    if (effectiveGemini.audit.episodeBrief?.unfairAdvantageAngle) {
+      corpusParts.push(effectiveGemini.audit.episodeBrief.unfairAdvantageAngle);
+    }
+    corpusParts.push(...(effectiveGemini.audit.episodeBrief?.seoPrimaryKeywords ?? []));
+    for (const wf of effectiveGemini.audit.webFindings) {
+      corpusParts.push(wf.title, wf.keyFact);
+    }
+    for (const n of effectiveGemini.audit.acceptedNews ?? []) {
+      corpusParts.push(n.title, n.keyTakeaway);
+    }
+    for (const v of effectiveGemini.audit.acceptedVideos) {
+      corpusParts.push(v.title, v.channel);
+    }
+  }
 
   for (const story of effectiveStories) {
     const ann = annotations[`story:${story.id}`];
@@ -2340,6 +2659,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     timestampNotes,
     cachedArticles: effectiveCachedArticles,
     videoTranscripts: effectiveVideoTranscripts,
+    geminiResearch: effectiveGemini,
     offlineIntel: effectiveOfflineIntel,
     includeOfflineNewsIntel: effectiveIncludeOfflineNews,
     includeRadarIntel: effectiveIncludeRadar,
@@ -2397,11 +2717,20 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     offlineIntelSummary.searchVideoCount > 0 ||
     transcriptVideoCount > 0;
 
+  const hasGeminiIntel = Boolean(
+    effectiveGemini &&
+      (effectiveGemini.audit.webFindings.length > 0 ||
+        (effectiveGemini.audit.acceptedNews?.length ?? 0) > 0 ||
+        effectiveGemini.audit.acceptedVideos.length > 0 ||
+        Boolean(effectiveGemini.audit.episodeBrief)),
+  );
+
   const isEmpty =
     !isManualMode &&
     effectiveStories.length === 0 &&
     effectiveVideos.length === 0 &&
-    !hasAnyOfflineIntel;
+    !hasAnyOfflineIntel &&
+    !hasGeminiIntel;
   const targetMeta = resolveTargetLengthMeta(mode, targetLength);
 
   // Context-smart Channel Pillar / Narrative Mode / Production Level resolution
@@ -2410,9 +2739,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     effectiveProjectDescription,
     customFocus ?? '',
     selectedAngle ?? '',
+    effectiveGemini?.audit.episodeBrief?.unfairAdvantageAngle ?? '',
   ]
     .concat(effectiveStories.slice(0, 4).map((s) => s.title))
     .concat(effectiveVideos.slice(0, 4).map((v) => v.title))
+    .concat(effectiveGemini?.audit.webFindings.slice(0, 3).map((w) => w.title) ?? [])
     .join(' ');
   const pillarDetection = detectChannelPillarDetailed(detectionCorpus);
   const resolvedPillarId = pillar === 'auto' ? pillarDetection.id : pillar;
@@ -2444,6 +2775,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     cachedArticles: effectiveCachedArticles,
     videoTranscripts: effectiveVideoTranscripts,
     liveResearchSummary: effectiveLiveSummary,
+    geminiResearch: effectiveGemini,
     matchedGlossary,
     offlineIntel: effectiveOfflineIntel,
     includeOfflineNewsIntel: effectiveIncludeOfflineNews,
@@ -2463,6 +2795,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const hasBenchmarkVideos =
     effectiveVideos.length > 0 ||
     hasBriefYoutubeVideo ||
+    (effectiveGemini?.audit.acceptedVideos.length ?? 0) > 0 ||
     offlineIntelSummary.radarVideoCount > 0 ||
     offlineIntelSummary.pythonRowCount > 0 ||
     offlineIntelSummary.channelVideoCount > 0 ||
@@ -2499,6 +2832,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     matchedGlossary,
     audit,
     liveResearchSummary: effectiveLiveSummary,
+    geminiResearch: effectiveGemini,
     workflow,
     persianStyle,
     includeCosyVoicePlan,

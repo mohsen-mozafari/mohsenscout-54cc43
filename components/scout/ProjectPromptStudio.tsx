@@ -95,7 +95,14 @@ import {
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
-import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
+import {
+  buildStudioMetaParts,
+  resolveWorkflowCopyLabel,
+  selectNewsCandidatesForGemini,
+} from '@/lib/scout/prompt-studio';
+import { useNews } from '@/lib/scout/news-store';
+import { useResearch } from '@/lib/scout/research-store';
+import type { GeminiScriptAuditContext, ProjectStudioPrefs } from '@/lib/scout/gemini-types';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -155,27 +162,8 @@ export function ProjectPromptStudio({
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
 
   const [mobileTab, setMobileTab] = useState<MobileSectionTab>('config');
-  const [promptSourceMode, setPromptSourceMode] = useState<PromptSourceMode>(initialSourceMode);
-  const [manualTopicByProject, setManualTopicByProject] = useState<Record<string, string>>({});
-  const [manualBriefByProject, setManualBriefByProject] = useState<Record<string, string>>({});
-  const [includeProjectLinksInManual, setIncludeProjectLinksInManual] = useState(false);
   const [translatingManual, setTranslatingManual] = useState(false);
   const [manualTranslateNote, setManualTranslateNote] = useState('');
-  const [mode, setMode] = useState<ProjectPromptMode>('long');
-  const [tone, setTone] = useState<ProjectPromptTone>('scientific');
-  const [audienceDepth, setAudienceDepth] = useState<PromptAudienceDepth>('broad');
-  const [longLength, setLongLength] = useState<LongPromptLength>('12-15m');
-  const [shortLength, setShortLength] = useState<ShortPromptLength>('45-60s');
-  const [requireWebVerification, setRequireWebVerification] = useState(true);
-  const [includeChannelIdentity, setIncludeChannelIdentity] = useState(true);
-  const [includeCosyVoicePlan, setIncludeCosyVoicePlan] = useState(true);
-  const [pillar, setPillar] = useState<ChannelPillarId>('auto');
-  const [narrativeMode, setNarrativeMode] = useState<NarrativeModeId>('auto');
-  const [productionLevel, setProductionLevel] = useState<ProductionLevelId>('standard');
-  const [customFocusByProject, setCustomFocusByProject] = useState<Record<string, string>>({});
-  const [workflow, setWorkflow] = useState<PromptWorkflow>('single');
-  const [selectedAngleByProject, setSelectedAngleByProject] = useState<Record<string, string>>({});
-  const [persianStyle, setPersianStyle] = useState<PersianOutputStyle>('natural');
   const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
   const [voiceExpanded, setVoiceExpanded] = useState(false);
   const [cosyExpanded, setCosyExpanded] = useState(false);
@@ -217,22 +205,66 @@ export function ProjectPromptStudio({
   const setCopyError = (message: string, targetProjectId = project.id) =>
     setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
 
-  const isManualMode = promptSourceMode === 'manual';
-  const manualTopic = manualTopicByProject[project.id] ?? project.name;
-  const manualBrief = manualBriefByProject[project.id] ?? project.description ?? '';
-  const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
-  const setManualTopic = (value: string) =>
-    setManualTopicByProject((prev) => ({ ...prev, [project.id]: value }));
-  const setManualBrief = (value: string) =>
-    setManualBriefByProject((prev) => ({ ...prev, [project.id]: value }));
+  const spaceItems = useNews((s) => s.space.items);
+  const youtubeItems = useNews((s) => s.youtube.items);
+  const storedGeminiResearch = useResearch(
+    (s) => s.geminiResearchByProject[project.id] ?? null,
+  );
+  const storedPrefs = useResearch(
+    (s) => s.projectStudioPrefsByProject[project.id],
+  );
+  const setProjectGeminiResearch = useResearch((s) => s.setProjectGeminiResearch);
+  const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
 
-  const customFocus = customFocusByProject[project.id] ?? '';
-  const selectedAngle = selectedAngleByProject[project.id] ?? '';
+  const persistPrefs = (patch: Partial<ProjectStudioPrefs>, targetProjectId = project.id) => {
+    setProjectStudioPrefs(targetProjectId, patch);
+  };
+
+  const promptSourceMode: PromptSourceMode = storedPrefs?.promptSourceMode ?? initialSourceMode;
+  const workflow: PromptWorkflow = storedPrefs?.workflow ?? 'single';
+  const mode: ProjectPromptMode = storedPrefs?.mode ?? 'long';
+  const tone: ProjectPromptTone = storedPrefs?.tone ?? 'scientific';
+  const audienceDepth: PromptAudienceDepth = storedPrefs?.audienceDepth ?? 'broad';
+  const longLength: LongPromptLength = storedPrefs?.longLength ?? '12-15m';
+  const shortLength: ShortPromptLength = storedPrefs?.shortLength ?? '45-60s';
+  const requireWebVerification = storedPrefs?.requireWebVerification ?? true;
+  const includeChannelIdentity = storedPrefs?.includeChannelIdentity ?? true;
+  const includeCosyVoicePlan = storedPrefs?.includeCosyVoicePlan ?? true;
+  const pillar: ChannelPillarId = storedPrefs?.pillar ?? 'auto';
+  const narrativeMode: NarrativeModeId = storedPrefs?.narrativeMode ?? 'auto';
+  const productionLevel: ProductionLevelId = storedPrefs?.productionLevel ?? 'standard';
+  const persianStyle: PersianOutputStyle = storedPrefs?.persianStyle ?? 'natural';
+  const includeProjectLinksInManual = storedPrefs?.includeProjectLinksInManual ?? false;
+  const customFocus = storedPrefs?.customFocus ?? '';
+  const selectedAngle = storedPrefs?.selectedAngle ?? '';
+  const manualTopic = storedPrefs?.manualTopic ?? project.name;
+  const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
+  const isManualMode = promptSourceMode === 'manual';
+  const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
   const scriptCheckInput = scriptCheckByProject[project.id] ?? '';
-  const setCustomFocus = (value: string) =>
-    setCustomFocusByProject((prev) => ({ ...prev, [project.id]: value }));
-  const setSelectedAngle = (value: string) =>
-    setSelectedAngleByProject((prev) => ({ ...prev, [project.id]: value }));
+
+  const setPromptSourceMode = (value: PromptSourceMode) => persistPrefs({ promptSourceMode: value });
+  const setWorkflow = (value: PromptWorkflow) => persistPrefs({ workflow: value });
+  const setMode = (value: ProjectPromptMode) => persistPrefs({ mode: value });
+  const setTone = (value: ProjectPromptTone) => persistPrefs({ tone: value });
+  const setAudienceDepth = (value: PromptAudienceDepth) => persistPrefs({ audienceDepth: value });
+  const setLongLength = (value: LongPromptLength) => persistPrefs({ longLength: value });
+  const setShortLength = (value: ShortPromptLength) => persistPrefs({ shortLength: value });
+  const setRequireWebVerification = (value: boolean) =>
+    persistPrefs({ requireWebVerification: value });
+  const setIncludeChannelIdentity = (value: boolean) =>
+    persistPrefs({ includeChannelIdentity: value });
+  const setIncludeCosyVoicePlan = (value: boolean) => persistPrefs({ includeCosyVoicePlan: value });
+  const setPillar = (value: ChannelPillarId) => persistPrefs({ pillar: value });
+  const setNarrativeMode = (value: NarrativeModeId) => persistPrefs({ narrativeMode: value });
+  const setProductionLevel = (value: ProductionLevelId) => persistPrefs({ productionLevel: value });
+  const setPersianStyle = (value: PersianOutputStyle) => persistPrefs({ persianStyle: value });
+  const setIncludeProjectLinksInManual = (value: boolean) =>
+    persistPrefs({ includeProjectLinksInManual: value });
+  const setCustomFocus = (value: string) => persistPrefs({ customFocus: value });
+  const setSelectedAngle = (value: string) => persistPrefs({ selectedAngle: value });
+  const setManualTopic = (value: string) => persistPrefs({ manualTopic: value });
+  const setManualBrief = (value: string) => persistPrefs({ manualBrief: value });
   const setScriptCheckInput = (value: string) =>
     setScriptCheckByProject((prev) => ({ ...prev, [project.id]: value }));
 
@@ -274,11 +306,9 @@ export function ProjectPromptStudio({
   }, []);
 
   const currentGeminiState = geminiByProject[project.id];
-  const geminiResult = currentGeminiState?.result ?? null;
+  const geminiResult = currentGeminiState?.result ?? storedGeminiResearch;
   const geminiError = currentGeminiState?.error ?? '';
   const geminiRunning = geminiRunningProjectId === project.id;
-  const activeOutputSource: 'gemini' | 'offline' =
-    geminiResult && !isManualMode ? 'gemini' : 'offline';
   const currentGeminiScriptState = geminiScriptAuditByProject[project.id];
   const activeGeminiScriptAudit = currentGeminiScriptState?.result ?? null;
   const geminiScriptBusy = currentGeminiScriptState?.busy ?? false;
@@ -385,6 +415,7 @@ export function ProjectPromptStudio({
         cachedArticles: activeCachedArticles,
         videoTranscripts,
         liveResearchSummary: null,
+        geminiResearch: isManualMode ? null : geminiResult,
         offlineIntel: null,
         includeOfflineNewsIntel: false,
         includeRadarIntel: false,
@@ -415,10 +446,12 @@ export function ProjectPromptStudio({
       annotations,
       audienceDepth,
       customFocus,
+      geminiResult,
       glossary,
       includeChannelIdentity,
       includeCosyVoicePlan,
       includeProjectLinksInManual,
+      isManualMode,
       manualBrief,
       manualTopic,
       mode,
@@ -442,14 +475,8 @@ export function ProjectPromptStudio({
 
   const activeToneMeta = PROMPT_TONES.find((entry) => entry.id === tone) ?? PROMPT_TONES[0];
 
-  const resolvedMainPrompt =
-    activeOutputSource === 'gemini' && geminiResult?.englishPrompt
-      ? geminiResult.englishPrompt
-      : built.prompt;
-  const resolvedPersianPrompt =
-    activeOutputSource === 'gemini' && geminiResult?.persianAuditPrompt
-      ? geminiResult.persianAuditPrompt
-      : built.persianAuditPrompt;
+  const resolvedMainPrompt = built.prompt;
+  const resolvedPersianPrompt = built.persianAuditPrompt;
 
   const activePreviewText = previewTab === 'main' ? resolvedMainPrompt : resolvedPersianPrompt;
   const activePreviewChars = activePreviewText.length;
@@ -680,7 +707,7 @@ export function ProjectPromptStudio({
       stage: 'plan',
       round: 1,
       maxRounds: 2,
-      messageFa: 'مرحله ۱/۴: طراحی کوئری‌های دقیق و فیلتر ۴ تب با Gemini…',
+      messageFa: 'مرحله ۱/۴: طراحی کوئری‌ها و آماده‌سازی اخبار و ابزارها با Gemini…',
       progressPct: 10,
     });
 
@@ -702,10 +729,18 @@ export function ProjectPromptStudio({
             ? (LONG_LENGTH_OPTIONS.find((opt) => opt.id === longLength)?.label ?? longLength)
             : 'Hybrid (Long + Shorts)';
 
+      const combinedBrief = [project.description, customFocus].filter(Boolean).join('\n').trim();
+      const { spaceNewsCandidates, youtubeNewsCandidates } = selectNewsCandidatesForGemini({
+        topic: topicText,
+        brief: combinedBrief,
+        spaceItems,
+        youtubeItems,
+      });
+
       const res = await runGeminiOrchestratedResearch(
         {
           topic: topicText,
-          manualBrief: [project.description, customFocus].filter(Boolean).join('\n').trim(),
+          manualBrief: combinedBrief,
           geminiApiKey,
           youtubeApiKey: youtubeApiKey || undefined,
           selectedModel: geminiSelectedModel,
@@ -714,15 +749,28 @@ export function ProjectPromptStudio({
           workflow,
           tone,
           lengthLabel,
+          targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
           audienceDepth,
           pillar,
           narrativeMode,
           productionLevel,
           voiceCard: voiceSummary,
+          voiceCardObject: voiceCard,
           includeChannelIdentity,
           includeCosyVoicePlan,
           includePersianTranslations: true,
           persianOutputStyle: persianStyle,
+          persianStyle,
+          requireWebVerification,
+          customFocus,
+          selectedAngle,
+          spaceNewsCandidates,
+          youtubeNewsCandidates,
+          projectLinkedStories: stories,
+          projectLinkedVideos: videos,
+          annotations,
+          timestampNotes,
+          glossary,
           maxRounds: 2,
           isAndroid: Platform.OS === 'android',
         },
@@ -742,6 +790,7 @@ export function ProjectPromptStudio({
           : '';
       markGemini('Connected');
       recordGeminiTelemetry(res.modelUsed, fallbackNote);
+      setProjectGeminiResearch(targetProjectId, res);
       setGeminiByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
@@ -813,6 +862,25 @@ export function ProjectPromptStudio({
           : mode === 'long'
             ? (LONG_LENGTH_OPTIONS.find((opt) => opt.id === longLength)?.label ?? longLength)
             : 'Hybrid (Long + Shorts)';
+      const researchContext: GeminiScriptAuditContext | null =
+        !isManualMode && geminiResult
+          ? {
+              unfairAdvantageAngle: geminiResult.audit.episodeBrief?.unfairAdvantageAngle,
+              keyFacts: [
+                ...geminiResult.audit.webFindings.slice(0, 6).map((w) => w.keyFact),
+                ...geminiResult.audit.acceptedNews.slice(0, 4).map((n) => n.keyTakeaway),
+                ...(geminiResult.audit.episodeBrief?.keyPhysicalMechanisms ?? []).slice(0, 4),
+              ].filter(Boolean),
+              misconceptions: geminiResult.audit.episodeBrief?.commonMisconceptions ?? [],
+              verifiedUrls: [
+                ...geminiResult.audit.webFindings.map((w) => w.url),
+                ...geminiResult.audit.acceptedNews.map((n) => n.url),
+                ...geminiResult.groundedSources.map((g) => g.url),
+              ]
+                .filter(Boolean)
+                .slice(0, 12),
+            }
+          : null;
       const res = await runGeminiScriptAudit(
         {
           scriptText: text,
@@ -831,6 +899,7 @@ export function ProjectPromptStudio({
           includeCosyVoicePlan,
           cosyVoiceCodes: built.embeddedCosyVoiceCodes,
           localReport: scriptAudit,
+          researchContext,
         },
         { signal: controller.signal },
       );
@@ -873,17 +942,24 @@ export function ProjectPromptStudio({
 
   const handleTranslateManualToEnglish = async () => {
     if (translatingManual) return;
+    const targetProjectId = project.id;
+    const topicToTranslate = manualTopic;
+    const briefToTranslate = manualBrief;
     setManualTranslateNote('');
     setCopyError('');
     setTranslatingManual(true);
     try {
-      if (hasPersianScript(manualTopic)) {
-        const enTopic = await translateToEnglishOnline(manualTopic);
-        if (mountedRef.current && enTopic.trim()) setManualTopic(enTopic.trim());
+      if (hasPersianScript(topicToTranslate)) {
+        const enTopic = await translateToEnglishOnline(topicToTranslate);
+        if (mountedRef.current && enTopic.trim()) {
+          persistPrefs({ manualTopic: enTopic.trim() }, targetProjectId);
+        }
       }
-      if (hasPersianScript(manualBrief)) {
-        const enBrief = await translateToEnglishOnline(manualBrief);
-        if (mountedRef.current && enBrief.trim()) setManualBrief(enBrief.trim());
+      if (hasPersianScript(briefToTranslate)) {
+        const enBrief = await translateToEnglishOnline(briefToTranslate);
+        if (mountedRef.current && enBrief.trim()) {
+          persistPrefs({ manualBrief: enBrief.trim() }, targetProjectId);
+        }
       }
       if (mountedRef.current) {
         setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
@@ -935,7 +1011,7 @@ export function ProjectPromptStudio({
           `${geminiResult.counts.youtubeAccepted} یوتیوب`,
           `${geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted} رادار/پایتون`,
           `${geminiResult.counts.channelsAccepted} کانال`,
-          `${geminiResult.counts.webFindingsCount} منبع علمی`,
+          `${geminiResult.counts.webFindingsCount + geminiResult.counts.spaceNewsAccepted + geminiResult.counts.youtubeNewsAccepted} خبر و علم`,
           ...(geminiResult.counts.rejectedTotal > 0
             ? [`${geminiResult.counts.rejectedTotal} نویز حذف‌شده`]
             : []),
@@ -1067,6 +1143,7 @@ export function ProjectPromptStudio({
               accessibilityState={{ selected: !isManualMode }}
               onPress={() => {
                 setPromptSourceMode('research');
+                persistPrefs({ promptSourceMode: 'research' });
                 resetFeedback();
               }}
               style={[styles.segmentOption, !isManualMode && styles.segmentOptionActive]}
@@ -1087,6 +1164,7 @@ export function ProjectPromptStudio({
               accessibilityState={{ selected: isManualMode }}
               onPress={() => {
                 setPromptSourceMode('manual');
+                persistPrefs({ promptSourceMode: 'manual' });
                 resetFeedback();
               }}
               style={[styles.segmentOption, isManualMode && styles.segmentOptionLive]}
@@ -1128,6 +1206,7 @@ export function ProjectPromptStudio({
               value={manualTopic}
               onChangeText={(val) => {
                 setManualTopic(val);
+                persistPrefs({ manualTopic: val });
                 setManualTranslateNote('');
                 resetFeedback();
               }}
@@ -1148,6 +1227,7 @@ export function ProjectPromptStudio({
               value={manualBrief}
               onChangeText={(val) => {
                 setManualBrief(val);
+                persistPrefs({ manualBrief: val });
                 setManualTranslateNote('');
                 resetFeedback();
               }}
@@ -1193,7 +1273,9 @@ export function ProjectPromptStudio({
               accessibilityRole="switch"
               accessibilityState={{ checked: includeProjectLinksInManual }}
               onPress={() => {
-                setIncludeProjectLinksInManual((prev) => !prev);
+                const next = !includeProjectLinksInManual;
+                setIncludeProjectLinksInManual(next);
+                persistPrefs({ includeProjectLinksInManual: next });
                 resetFeedback();
               }}
               style={[styles.toggleChip, includeProjectLinksInManual && styles.toggleChipActive]}
@@ -1255,9 +1337,9 @@ export function ProjectPromptStudio({
           </View>
 
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            موتورهای آفلاین خودکار خاموش هستند. فقط با زدن دکمه بالا، Gemini سرچ یوتیوب، رادار، چنل
-            آنالایزر و پایتون اسکات را اجرا و پالایش کرده و منابع علمی را با Google Search تأیید
-            می‌کند.
+            موتورهای آفلاین خودکار خاموش هستند. با زدن دکمه بالا، Gemini اخبار فضا و یوتیوب، سرچ،
+            رادار، چنل آنالایزر و پایتون اسکات را ممیزی کرده و با Google Search منابع علمی را
+            تأیید می‌کند.
           </Text>
 
           {!geminiConfigured && (
@@ -1308,10 +1390,13 @@ export function ProjectPromptStudio({
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
                 {geminiResult
-                  ? geminiResult.counts.webFindingsCount + geminiResult.counts.groundedSourcesCount
+                  ? geminiResult.counts.webFindingsCount +
+                    geminiResult.counts.spaceNewsAccepted +
+                    geminiResult.counts.youtubeNewsAccepted +
+                    geminiResult.counts.groundedSourcesCount
                   : 0}
               </Text>
-              <Text style={[styles.engineKey, styles.faRtl]}>منابع علمی</Text>
+              <Text style={[styles.engineKey, styles.faRtl]}>اخبار و علم</Text>
             </View>
           </View>
 
@@ -1351,8 +1436,8 @@ export function ProjectPromptStudio({
                         geminiResult.counts.radarRaw === 0 &&
                         geminiResult.counts.channelsRaw === 0 &&
                         geminiResult.warnings.some((w) => w.includes('YouTube Data API'))
-                        ? 'حالت فقط Gemini: پرامپت علمی کامل تولید شد. برای بررسی ویدئو/کانال واقعی، کلید YouTube را هم در تنظیمات اضافه کنید.'
-                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted} یوتیوب · ${geminiResult.counts.radarAccepted} رادار · ${geminiResult.counts.channelsAccepted} کانال · ${geminiResult.counts.pythonAccepted} پایتون | نویز حذف‌شده: ${geminiResult.counts.rejectedTotal}`,
+                        ? `حالت بدون YouTube API: ${geminiResult.counts.webFindingsCount} منبع علمی · ${geminiResult.counts.spaceNewsAccepted} خبر فضا · ${geminiResult.counts.youtubeNewsAccepted} خبر یوتیوب استخراج شد.`
+                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted} یوتیوب · ${geminiResult.counts.radarAccepted} رادار · ${geminiResult.counts.channelsAccepted} کانال · ${geminiResult.counts.spaceNewsAccepted + geminiResult.counts.youtubeNewsAccepted} خبر · ${geminiResult.counts.webFindingsCount} منبع علمی | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
                 </View>
@@ -1366,6 +1451,23 @@ export function ProjectPromptStudio({
                   </Text>
                 </PressableFeedback>
               </View>
+
+              {geminiResult.audit.episodeBrief &&
+                (geminiResult.audit.episodeBrief.unfairAdvantageAngle ||
+                  geminiResult.audit.episodeBrief.persianSummaryFa) && (
+                  <View style={styles.geminiHighlightCard}>
+                    {!!geminiResult.audit.episodeBrief.unfairAdvantageAngle && (
+                      <Text style={[styles.geminiHighlightTitle, styles.enLtr]}>
+                        Angle: {geminiResult.audit.episodeBrief.unfairAdvantageAngle}
+                      </Text>
+                    )}
+                    {!!geminiResult.audit.episodeBrief.persianSummaryFa && (
+                      <Text style={[styles.geminiHighlightSummary, styles.faRtl]}>
+                        {displayFaText(geminiResult.audit.episodeBrief.persianSummaryFa)}
+                      </Text>
+                    )}
+                  </View>
+                )}
 
               {geminiResult.groundingWarning && (
                 <Text style={[styles.liveWarnText, styles.faRtl]}>
@@ -1395,6 +1497,36 @@ export function ProjectPromptStudio({
                         .join(', ')}
                       {geminiResult.fallbackHistory.length > 6 ? ' …' : ''}
                     </Text>
+                  )}
+                  {geminiResult.audit.acceptedNews.length > 0 && (
+                    <View style={{ gap: 4 }}>
+                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                        اخبار فضایی تأییدشده ({geminiResult.audit.acceptedNews.length}):
+                      </Text>
+                      {geminiResult.audit.acceptedNews.slice(0, 5).map((item) => (
+                        <Text
+                          key={`${item.id}-${item.url}`}
+                          style={[styles.checkerFindingDetail, styles.enLtr]}
+                        >
+                          • [{item.source}] {item.title} — {item.keyTakeaway}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                  {geminiResult.audit.acceptedYouTubeUpdates.length > 0 && (
+                    <View style={{ gap: 4 }}>
+                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                        آپدیت‌های مرتبط یوتیوب ({geminiResult.audit.acceptedYouTubeUpdates.length}):
+                      </Text>
+                      {geminiResult.audit.acceptedYouTubeUpdates.slice(0, 4).map((item) => (
+                        <Text
+                          key={`${item.url}-${item.title}`}
+                          style={[styles.checkerFindingDetail, styles.enLtr]}
+                        >
+                          • [{item.source}] {item.title} — {item.relevanceNote}
+                        </Text>
+                      ))}
+                    </View>
                   )}
                   {geminiResult.audit.rejectedItems.length > 0 && (
                     <View style={{ gap: 4 }}>
@@ -1465,6 +1597,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setWorkflow(entry.id);
+                    persistPrefs({ workflow: entry.id });
                     resetFeedback();
                   }}
                   style={[styles.segmentOption, selected && styles.segmentOptionActive]}
@@ -1484,17 +1617,56 @@ export function ProjectPromptStudio({
             })}
           </View>
           {workflow === 'phase2' && (
-            <TextInput
-              value={selectedAngle}
-              onChangeText={(val) => {
-                setSelectedAngle(val);
-                resetFeedback();
-              }}
-              placeholder="تیتر برنده مرحله ۱ را اینجا بچسبان تا سناریو روی همان قفل شود..."
-              placeholderTextColor={palette.quiet}
-              style={[styles.focusInput, styles.faRtl]}
-              maxLength={320}
-            />
+            <View style={{ gap: 7 }}>
+              {!isManualMode &&
+                (geminiResult?.audit.episodeBrief?.recommendedTitles.length ?? 0) > 0 && (
+                  <View style={{ gap: 5 }}>
+                    <Text style={[styles.toneHint, styles.faRtl]}>
+                      انتخاب سریع از تیترهای پیشنهادی Gemini (یا تیتر خودت را پایین بچسبان):
+                    </Text>
+                    <View style={styles.chipRow}>
+                      {geminiResult?.audit.episodeBrief?.recommendedTitles.map((titleSeed) => {
+                        const chosen = selectedAngle.trim() === titleSeed.trim();
+                        return (
+                          <PressableFeedback
+                            key={titleSeed}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: chosen }}
+                            onPress={() => {
+                              setSelectedAngle(titleSeed);
+                              persistPrefs({ selectedAngle: titleSeed });
+                              resetFeedback();
+                            }}
+                            style={[styles.toneChip, chosen && styles.toneChipActive]}
+                          >
+                            <Text
+                              style={[
+                                styles.toneText,
+                                styles.enLtr,
+                                chosen && styles.toneTextActive,
+                              ]}
+                            >
+                              {titleSeed}
+                            </Text>
+                          </PressableFeedback>
+                        );
+                      })}
+                    </View>
+                  </View>
+                )}
+              <TextInput
+                value={selectedAngle}
+                onChangeText={(val) => {
+                  setSelectedAngle(val);
+                  persistPrefs({ selectedAngle: val });
+                  resetFeedback();
+                }}
+                placeholder="تیتر برنده مرحله ۱ را اینجا بچسبان تا سناریو روی همان قفل شود..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.faRtl]}
+                maxLength={320}
+              />
+            </View>
           )}
         </View>
 
@@ -1512,6 +1684,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setMode(entry.id);
+                    persistPrefs({ mode: entry.id });
                     resetFeedback();
                   }}
                   style={[styles.modeTile, selected && styles.modeTileActive]}
@@ -1551,6 +1724,7 @@ export function ProjectPromptStudio({
                           accessibilityState={{ selected }}
                           onPress={() => {
                             setShortLength(opt.id);
+                            persistPrefs({ shortLength: opt.id });
                             resetFeedback();
                           }}
                           style={[styles.segmentOption, selected && styles.segmentOptionLive]}
@@ -1577,6 +1751,7 @@ export function ProjectPromptStudio({
                           accessibilityState={{ selected }}
                           onPress={() => {
                             setLongLength(opt.id);
+                            persistPrefs({ longLength: opt.id });
                             resetFeedback();
                           }}
                           style={[styles.segmentOption, selected && styles.segmentOptionLive]}
@@ -1617,6 +1792,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setTone(entry.id);
+                    persistPrefs({ tone: entry.id });
                     resetFeedback();
                   }}
                   style={[styles.toneTile, selected && styles.toneTileActive]}
@@ -1648,6 +1824,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setAudienceDepth(opt.id);
+                    persistPrefs({ audienceDepth: opt.id });
                     resetFeedback();
                   }}
                   style={[styles.segmentOption, selected && styles.segmentOptionActive]}
@@ -1676,6 +1853,7 @@ export function ProjectPromptStudio({
             value={customFocus}
             onChangeText={(val) => {
               setCustomFocus(val);
+              persistPrefs({ customFocus: val });
               resetFeedback();
             }}
             placeholder="مثلاً: مقایسه دقیق TON 618 با Phoenix A یا تاکید روی مسائل حل‌نشده..."
@@ -1700,7 +1878,9 @@ export function ProjectPromptStudio({
             accessibilityRole="switch"
             accessibilityState={{ checked: includeChannelIdentity }}
             onPress={() => {
-              setIncludeChannelIdentity((prev) => !prev);
+              const next = !includeChannelIdentity;
+              setIncludeChannelIdentity(next);
+              persistPrefs({ includeChannelIdentity: next });
               resetFeedback();
             }}
             style={[styles.toggleChip, includeChannelIdentity && styles.toggleChipActive]}
@@ -1725,7 +1905,9 @@ export function ProjectPromptStudio({
             accessibilityRole="switch"
             accessibilityState={{ checked: includeCosyVoicePlan }}
             onPress={() => {
-              setIncludeCosyVoicePlan((prev) => !prev);
+              const next = !includeCosyVoicePlan;
+              setIncludeCosyVoicePlan(next);
+              persistPrefs({ includeCosyVoicePlan: next });
               resetFeedback();
             }}
             style={[styles.toggleChip, includeCosyVoicePlan && styles.toggleChipActive]}
@@ -1761,6 +1943,7 @@ export function ProjectPromptStudio({
               accessibilityState={{ selected: pillar === 'auto' }}
               onPress={() => {
                 setPillar('auto');
+                persistPrefs({ pillar: 'auto' });
                 resetFeedback();
               }}
               style={[styles.toneChip, pillar === 'auto' && styles.toneChipActive]}
@@ -1780,6 +1963,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setPillar(p.id);
+                    persistPrefs({ pillar: p.id });
                     resetFeedback();
                   }}
                   style={[styles.toneChip, selected && styles.toneChipActive]}
@@ -1826,6 +2010,7 @@ export function ProjectPromptStudio({
               accessibilityState={{ selected: narrativeMode === 'auto' }}
               onPress={() => {
                 setNarrativeMode('auto');
+                persistPrefs({ narrativeMode: 'auto' });
                 resetFeedback();
               }}
               style={[styles.segmentOption, narrativeMode === 'auto' && styles.segmentOptionActive]}
@@ -1850,6 +2035,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setNarrativeMode(nm.id);
+                    persistPrefs({ narrativeMode: nm.id });
                     resetFeedback();
                   }}
                   style={[styles.segmentOption, selected && styles.segmentOptionActive]}
@@ -1882,6 +2068,7 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setProductionLevel(lv.id);
+                    persistPrefs({ productionLevel: lv.id });
                     resetFeedback();
                   }}
                   style={[styles.segmentOption, selected && styles.segmentOptionLive]}
@@ -1914,7 +2101,9 @@ export function ProjectPromptStudio({
             accessibilityRole="switch"
             accessibilityState={{ checked: requireWebVerification }}
             onPress={() => {
-              setRequireWebVerification((prev) => !prev);
+              const next = !requireWebVerification;
+              setRequireWebVerification(next);
+              persistPrefs({ requireWebVerification: next });
               resetFeedback();
             }}
             style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
@@ -1939,7 +2128,9 @@ export function ProjectPromptStudio({
             accessibilityRole="button"
             accessibilityState={{ selected: persianStyle === 'natural' }}
             onPress={() => {
-              setPersianStyle((prev) => (prev === 'natural' ? 'faithful' : 'natural'));
+              const next: PersianOutputStyle = persianStyle === 'natural' ? 'faithful' : 'natural';
+              setPersianStyle(next);
+              persistPrefs({ persianStyle: next });
               resetFeedback();
             }}
             style={styles.langBadge}
@@ -2216,13 +2407,28 @@ export function ProjectPromptStudio({
 
   const renderWorkspacePane = () => (
     <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
+      {!isManualMode && geminiResult && (
+        <View
+          style={[
+            styles.noticeBox,
+            { borderColor: palette.liveBorder, backgroundColor: palette.liveSoft },
+          ]}
+        >
+          <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
+          <Text style={[styles.noticeText, styles.faRtl, { color: palette.live }]}>
+            {displayFaText(
+              `پرامپت متصل به تحقیق تأییدشده Gemini (${geminiResult.modelUsed}) — تغییر تنظیمات پایین پرامپت را آنی به‌روز می‌کند.`,
+            )}
+          </Text>
+        </View>
+      )}
       {!isManualMode && !geminiResult && (
         <View style={styles.noticeBox}>
           <Sparkles size={15} color={palette.nebula} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl]}>
-            تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً فقط بر اساس عنوان پروژه ساخته شده است.
-            برای دریافت مرجع‌های ممیزی‌شده یوتیوب، رادار، کانال‌ها و منابع علمی NASA/arXiv دکمه «تحقیق
-            با Gemini» را بزنید.
+            تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.
+            برای دریافت مرجع‌های ممیزی‌شده یوتیوب، اخبار فضا، رادار، کانال‌ها و منابع علمی دکمه
+            «تحقیق با Gemini» را بزنید.
           </Text>
         </View>
       )}
@@ -3348,6 +3554,26 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       color: palette.amber,
       fontSize: 11,
       lineHeight: 16,
+    },
+    geminiHighlightCard: {
+      marginTop: 4,
+      padding: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.nebulaBorder,
+      backgroundColor: palette.nebulaSoft,
+      gap: 4,
+    },
+    geminiHighlightTitle: {
+      color: palette.text,
+      fontSize: 11.5,
+      fontWeight: '700',
+      lineHeight: 16,
+    },
+    geminiHighlightSummary: {
+      color: palette.faText,
+      fontSize: 11.5,
+      lineHeight: 17,
     },
     hairlineDivider: {
       height: 1,

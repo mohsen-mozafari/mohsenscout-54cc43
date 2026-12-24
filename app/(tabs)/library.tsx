@@ -291,6 +291,9 @@ export default function Library() {
   const projects = useResearch((s) => s.projects);
   const createProject = useResearch((s) => s.createProject);
   const deleteProject = useResearch((s) => s.deleteProject);
+  const geminiResearchByProject = useResearch((s) => s.geminiResearchByProject);
+  const projectStudioPrefsByProject = useResearch((s) => s.projectStudioPrefsByProject);
+  const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
   const glossary = useResearch((s) => s.glossary);
   const addGlossaryEntry = useResearch((s) => s.addGlossaryEntry);
   const removeGlossaryEntry = useResearch((s) => s.removeGlossaryEntry);
@@ -466,12 +469,17 @@ export default function Library() {
   const handleCreateProject = (openPromptAfter = false) => {
     const clean = newProjectTitle.trim();
     if (!clean) return;
+    const manualChosen = startManualMode;
     const created = createProject(clean, newProjectBrief.trim() || undefined);
     setNewProjectTitle('');
     setNewProjectBrief('');
     setShowBriefInput(false);
+    setStartManualMode(false);
+    if (manualChosen) {
+      setProjectStudioPrefs(created.id, { promptSourceMode: 'manual' });
+    }
     if (openPromptAfter) {
-      handleOpenProjectPrompt(created.id, startManualMode ? 'manual' : 'research');
+      handleOpenProjectPrompt(created.id, manualChosen ? 'manual' : 'research');
     }
   };
 
@@ -1364,6 +1372,17 @@ export default function Library() {
                         const briefFa = project.description
                           ? hasPersianScript(project.description)
                           : false;
+                        const savedGemini = geminiResearchByProject[project.id];
+                        const isManualProject =
+                          projectStudioPrefsByProject[project.id]?.promptSourceMode === 'manual';
+                        const geminiSourceTotal = savedGemini
+                          ? savedGemini.counts.youtubeAccepted +
+                            savedGemini.counts.radarAccepted +
+                            savedGemini.counts.channelsAccepted +
+                            savedGemini.counts.webFindingsCount +
+                            (savedGemini.counts.spaceNewsAccepted ?? 0) +
+                            (savedGemini.counts.youtubeNewsAccepted ?? 0)
+                          : 0;
                         return (
                           <View key={project.id} style={styles.projectCard}>
                             <PressableFeedback
@@ -1376,12 +1395,33 @@ export default function Library() {
                               }}
                               style={styles.projectBody}
                             >
-                              <Text
-                                numberOfLines={2}
-                                style={[styles.projectTitle, nameFa && styles.glossaryTargetFa]}
-                              >
-                                {nameFa ? displayFaText(project.name) : project.name}
-                              </Text>
+                              <View style={styles.projectTitleRow}>
+                                <Text
+                                  numberOfLines={2}
+                                  style={[
+                                    styles.projectTitle,
+                                    { flex: 1 },
+                                    nameFa && styles.glossaryTargetFa,
+                                  ]}
+                                >
+                                  {nameFa ? displayFaText(project.name) : project.name}
+                                </Text>
+                                {isManualProject ? (
+                                  <View style={styles.statusPillAmber}>
+                                    <Text style={styles.statusTextAmber}>حالت دستی</Text>
+                                  </View>
+                                ) : savedGemini ? (
+                                  <View style={styles.statusPillLive}>
+                                    <Text style={styles.statusTextLive}>
+                                      {`Gemini · ${geminiSourceTotal} منبع`}
+                                    </Text>
+                                  </View>
+                                ) : (
+                                  <View style={styles.statusPillNeutral}>
+                                    <Text style={styles.statusTextNeutral}>آماده تحقیق</Text>
+                                  </View>
+                                )}
+                              </View>
                               {!!project.description?.trim() && (
                                 <Text
                                   numberOfLines={2}
@@ -1401,7 +1441,12 @@ export default function Library() {
                               <Action
                                 title="Prompt"
                                 primary
-                                onPress={() => handleOpenProjectPrompt(project.id)}
+                                onPress={() =>
+                                  handleOpenProjectPrompt(
+                                    project.id,
+                                    isManualProject ? 'manual' : 'research',
+                                  )
+                                }
                                 icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
                               />
                               <View style={styles.rowActions}>
@@ -1520,7 +1565,30 @@ export default function Library() {
                     <Text accessibilityRole="header" style={styles.sectionLabel}>
                       Connected engines
                     </Text>
-                    <Text style={styles.sectionMeta}>No AI API</Text>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityLabel="Configure Gemini API settings"
+                      onPress={() => {
+                        setSection('settings');
+                        setSecondaryView('settings');
+                        setOpenSetting('api');
+                      }}
+                    >
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.sectionMeta,
+                          geminiConfigured && geminiStatus === 'Connected' && { color: palette.live },
+                          !geminiConfigured && { color: palette.amber },
+                        ]}
+                      >
+                        {geminiConfigured
+                          ? geminiStatus === 'Connected'
+                            ? `Gemini · ${geminiLastUsedModel || (geminiSelectedModel === 'auto' ? 'Auto' : geminiSelectedModel)}`
+                            : `Gemini · ${geminiStatus}`
+                          : 'Setup Gemini API'}
+                      </Text>
+                    </PressableFeedback>
                   </View>
                   <View style={styles.engineGridCard}>
                     {(
@@ -2379,6 +2447,12 @@ const getStyles = createThemedStyles((p) => ({
     paddingTop: 14,
     paddingBottom: 12,
     gap: 5,
+  },
+  projectTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    gap: 8,
   },
   projectBrief: {
     color: p.secondary,

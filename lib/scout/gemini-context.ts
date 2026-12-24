@@ -34,7 +34,7 @@ export function buildGeminiChannelContext(params: {
 export function buildGeminiTabsCatalog(isAndroid: boolean): string {
   return [
     '# AVAILABLE IN-APP RESEARCH TOOLS (YOUR HANDS & FEET)',
-    'NOTE: Offline RSS news feeds are intentionally DISABLED in this workflow. You must verify current science news, NASA/ESA/STScI releases, arXiv/Nature papers, and current YouTube packaging/retention/SEO trends directly via Google Search Grounding.',
+    'NOTE: Blind/unfiltered offline RSS news injection is intentionally DISABLED. Any pre-trimmed Space News or YouTube Creator News candidates provided in Stage 3 MUST pass your strict Channel-Identity noise audit (reject unrelated/clickbait headlines into `rejectedItems`), paired with Google Search Grounding for NASA/ESA/STScI/arXiv verification.',
     '',
     '## TAB 1: YouTube Search (`youtubeSearch`)',
     '- Purpose: Find high-authority space-science explainer videos & documentary benchmarks.',
