@@ -1098,15 +1098,27 @@ export interface TwoFileConsistencyIssue {
     | 'sentence-count-mismatch'
     | 'missing-in-clean'
     | 'extra-in-clean'
-    | 'order-or-wording-mismatch';
+    | 'order-or-wording-mismatch'
+    | 'exact-text-mismatch';
   severity: AuditSeverity;
   titleFa: string;
   detailFa: string;
   examples: string[];
 }
 
+export interface TwoFileTextMismatchDetail {
+  offset: number;
+  cosySnippet: string;
+  cleanSnippet: string;
+  reason: string;
+}
+
 export interface TwoFileNarrationConsistencyReport {
   ok: boolean;
+  exactOrderedMatch: boolean;
+  normalizedCosyLength: number;
+  normalizedCleanLength: number;
+  firstMismatch?: TwoFileTextMismatchDetail;
   cosySectionCount: number;
   cosySentenceCount: number;
   cleanSentenceCount: number;
@@ -1335,6 +1347,44 @@ function isCosyInstructionValid(code: string, instruction: string, allowBrief: b
   return true;
 }
 
+/**
+ * Deterministic normalization for strict exact ordered spoken-text comparison.
+ * Strips ONLY explicitly approved CosyVoice 3 non-spoken control tokens
+ * (`[breath]`, `[laughter]`, `<strong>`/`</strong>`, `<laughter>`/`</laughter>` —
+ * keeping inner spoken words), normalizes line endings, and collapses whitespace runs.
+ * Preserves casing, punctuation, numbers, wording, arbitrary `[...]` tags, and order.
+ */
+function normalizeForExactSpokenComparison(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .replace(/\[(?:breath|laughter)\]/gi, ' ')
+    .replace(/<\/?(?:strong|laughter)>/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findFirstTextMismatch(
+  cosyNorm: string,
+  cleanNorm: string,
+): TwoFileTextMismatchDetail | undefined {
+  if (cosyNorm === cleanNorm) return undefined;
+  const maxShared = Math.min(cosyNorm.length, cleanNorm.length);
+  let offset = 0;
+  while (offset < maxShared && cosyNorm[offset] === cleanNorm[offset]) {
+    offset += 1;
+  }
+  const start = Math.max(0, offset - 20);
+  const cosySnippet = cosyNorm.slice(start, Math.min(cosyNorm.length, offset + 40));
+  const cleanSnippet = cleanNorm.slice(start, Math.min(cleanNorm.length, offset + 40));
+  const reason =
+    offset === cosyNorm.length
+      ? 'Clean TTS contains extra trailing text.'
+      : offset === cleanNorm.length
+        ? 'Clean TTS is missing trailing spoken text from CosyVoice.'
+        : `Character mismatch at offset ${offset} (CosyVoice "${cosyNorm[offset]}" vs Clean "${cleanNorm[offset]}").`;
+  return { offset, cosySnippet, cleanSnippet, reason };
+}
+
 export function validateTwoFileNarrationConsistency(
   cosyText: string,
   cleanTtsText: string,
@@ -1357,6 +1407,11 @@ export function validateTwoFileNarrationConsistency(
     .map((s) => s.spokenText)
     .filter(Boolean)
     .join('\n\n');
+  const cosyExactNorm = normalizeForExactSpokenComparison(cosyCombinedSpoken);
+  const cleanExactNorm = normalizeForExactSpokenComparison(unwrappedClean);
+  const exactOrderedMatch =
+    cosyExactNorm.length > 0 && cleanExactNorm.length > 0 && cosyExactNorm === cleanExactNorm;
+  const firstMismatch = findFirstTextMismatch(cosyExactNorm, cleanExactNorm);
   const cosySentences = extractNormalizedSentences(cosyCombinedSpoken);
   const cleanSentences = extractNormalizedSentences(unwrappedClean);
 
@@ -1544,8 +1599,24 @@ export function validateTwoFileNarrationConsistency(
     });
   }
 
+  if (sections.length > 0 && cleanExactNorm.length > 0 && !exactOrderedMatch && firstMismatch) {
+    issues.push({
+      id: 'exact-text-mismatch',
+      severity: 'critical',
+      titleFa: `عدم تطابق دقیق کاراکتربه‌کاراکتر متن گفتاری دو فایل (آفست ${firstMismatch.offset})`,
+      detailFa:
+        'متن گفتاری `Text to synthesize:` و `clean_tts_script.txt` باید پس از حذف فقط تگ‌های مجاز CosyVoice (`[breath]`, `[laughter]`, `<strong>`, `<laughter>`) و نرمال‌سازی فاصله‌ها دقیقاً برابر و هم‌ترتیب باشد (حروف بزرگ/کوچک، اعداد و علائم نگارشی هم باید کاملاً یکسان باشد).',
+      examples: [
+        firstMismatch.reason,
+        `CosyVoice: "${firstMismatch.cosySnippet}"`,
+        `Clean TTS: "${firstMismatch.cleanSnippet}"`,
+      ],
+    });
+  }
+
   const ok =
     sections.length > 0 &&
+    exactOrderedMatch &&
     cosySentences.length > 0 &&
     cleanSentences.length > 0 &&
     cosySentences.length === cleanSentences.length &&
@@ -1557,11 +1628,15 @@ export function validateTwoFileNarrationConsistency(
     cleanMetadataLeaks.length === 0;
 
   const summaryFa = ok
-    ? `هم‌ترازی دو فایل تأیید شد (${sections.length} بخش CosyVoice، ${matchedSentenceCount}/${cosySentences.length} جمله منطبق، بدون [PAUSE] و بدون نشت متادیتا).`
-    : `ناهماهنگی در دو فایل شناسایی شد (${issues.length} مورد — ${matchedSentenceCount}/${Math.max(cosySentences.length, cleanSentences.length)} جمله هم‌تراز).`;
+    ? `هم‌ترازی دقیق دو فایل تأیید شد (${sections.length} بخش CosyVoice، ${matchedSentenceCount}/${cosySentences.length} جمله منطبق، تطابق کاراکتربه‌کاراکتر 100٪، بدون [PAUSE] و بدون نشت متادیتا).`
+    : `ناهماهنگی در دو فایل شناسایی شد (${issues.length} مورد — ${matchedSentenceCount}/${Math.max(cosySentences.length, cleanSentences.length)} جمله هم‌تراز${exactOrderedMatch ? '' : '، عدم تطابق دقیق متنی'}).`;
 
   return {
     ok,
+    exactOrderedMatch,
+    normalizedCosyLength: cosyExactNorm.length,
+    normalizedCleanLength: cleanExactNorm.length,
+    ...(firstMismatch ? { firstMismatch } : {}),
     cosySectionCount: sections.length,
     cosySentenceCount: cosySentences.length,
     cleanSentenceCount: cleanSentences.length,

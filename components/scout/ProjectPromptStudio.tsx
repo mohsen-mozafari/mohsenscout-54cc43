@@ -1482,10 +1482,17 @@ export function ProjectPromptStudio({
                         }`
                       : ''}
                     {geminiResult.stopReason ? ` · ${geminiResult.stopReason}` : ''}
+                    {geminiResult.sufficiencyStatus
+                      ? ` · ${geminiResult.sufficiencyStatus}`
+                      : ''}
+                    {geminiResult.fallbackUsed ? ' · FALLBACK' : ''}
+                    {geminiResult.researchSnapshot?.freshness
+                      ? ` · ${geminiResult.researchSnapshot.freshness}`
+                      : ''}
                     {geminiResult.budgetSummary
-                      ? ` · ${geminiResult.budgetSummary.httpAttemptsUsed}/${geminiResult.budgetSummary.maxHttpAttempts} req`
+                      ? ` · ${geminiResult.budgetSummary.httpAttemptsUsed}/${geminiResult.budgetSummary.maxHttpAttempts} http · ${geminiResult.budgetSummary.geminiApiCalls ?? geminiResult.budgetSummary.httpAttemptsUsed} api · ${geminiResult.budgetSummary.totalToolCalls} tools`
                       : typeof geminiResult.httpAttempts === 'number'
-                        ? ` · ${geminiResult.httpAttempts} req`
+                        ? ` · ${geminiResult.httpAttempts} http`
                         : ''}
                     {' · '}
                     {geminiResult.liveResearchStatus === 'grounded'
@@ -1558,15 +1565,43 @@ export function ProjectPromptStudio({
                     </Text>
                   )}
                   <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
-                    Plan →{' '}
+                    Plan ({geminiResult.lastPlan.executionSource ?? (geminiResult.fallbackUsed ? 'fallback' : 'gemini')}) →{' '}
                     {geminiResult.lastPlan.scienceSearch
                       ? `Science: "${geminiResult.lastPlan.scienceSearch.newsQuery}" · Papers: "${geminiResult.lastPlan.scienceSearch.paperQuery}" · `
                       : ''}
-                    YT: &quot;{geminiResult.lastPlan.youtubeSearch.query}&quot; · Radar: &quot;
-                    {geminiResult.lastPlan.opportunityRadar.query}&quot; · Python:{' '}
-                    {geminiResult.lastPlan.pythonScout.enabled
-                      ? `"${geminiResult.lastPlan.pythonScout.topic}"`
-                      : 'off'}{' '}
+                    YT:{' '}
+                    {geminiResult.lastPlan.executedYoutubeRuns &&
+                    geminiResult.lastPlan.executedYoutubeRuns.length > 0
+                      ? geminiResult.lastPlan.executedYoutubeRuns
+                          .map(
+                            (r) =>
+                              `"${r.query}"(${r.order}/${r.duration}/n=${r.count}${r.executionSource ? `/${r.executionSource}` : ''})`,
+                          )
+                          .join(' + ')
+                      : `"${geminiResult.lastPlan.youtubeSearch.query}"`}{' '}
+                    · Radar:{' '}
+                    {geminiResult.lastPlan.executedRadarRuns &&
+                    geminiResult.lastPlan.executedRadarRuns.length > 0
+                      ? geminiResult.lastPlan.executedRadarRuns
+                          .map(
+                            (r) =>
+                              `"${r.query}"(${r.order}/${r.duration}/n=${r.count}${r.executionSource ? `/${r.executionSource}` : ''})`,
+                          )
+                          .join(' + ')
+                      : `"${geminiResult.lastPlan.opportunityRadar.query}"`}{' '}
+                    · Python:{' '}
+                    {geminiResult.lastPlan.executedPythonRuns &&
+                    geminiResult.lastPlan.executedPythonRuns.length > 0
+                      ? geminiResult.lastPlan.executedPythonRuns
+                          .map((r) =>
+                            r.enabled
+                              ? `"${r.topic}"(${r.since}/${r.length}/n=${r.maxResults})`
+                              : 'off',
+                          )
+                          .join(' + ')
+                      : geminiResult.lastPlan.pythonScout.enabled
+                        ? `"${geminiResult.lastPlan.pythonScout.topic}"`
+                        : 'off'}{' '}
                     · Channels: {geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
                   </Text>
                   {geminiResult.researchSnapshot?.pythonScout.status === 'skipped' &&

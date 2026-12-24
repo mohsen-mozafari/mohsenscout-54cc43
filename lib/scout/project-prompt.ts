@@ -1377,12 +1377,17 @@ function formatEnrichedDataPacket(params: {
         const stopLabel = geminiResearch.stopReason ?? 'completed';
         const cycles = geminiResearch.refinementCyclesCompleted ?? 0;
         const rounds = geminiResearch.roundsCompleted;
+        const suffLabel = geminiResearch.sufficiencyStatus ?? (geminiResearch.sufficiencyMet ? 'sufficient' : 'incomplete');
+        const execSource = geminiResearch.lastPlan.executionSource ?? (geminiResearch.fallbackUsed ? 'fallback' : 'gemini');
         lines.push(
-          `- **Mode:** \`${modeLabel}\` | **Stop Reason:** \`${stopLabel}\` | **Refinement Cycles:** ${cycles} | **Rounds:** ${rounds} | **Live Web Grounding:** \`${liveStatus}\``,
+          `- **Mode:** \`${modeLabel}\` | **Execution Source:** \`${execSource}\`${geminiResearch.fallbackUsed ? ` (FALLBACK: ${geminiResearch.fallbackReason ?? 'deterministic engine fallback'})` : ''} | **Stop Reason:** \`${stopLabel}\` | **Sufficiency:** \`${suffLabel}\`${geminiResearch.sufficiencyReason ? ` (${geminiResearch.sufficiencyReason})` : ''} | **Refinement Cycles:** ${cycles} | **Rounds:** ${rounds} | **Live Web Grounding:** \`${liveStatus}\``,
         );
         if (budget) {
           const attemptsUsed = budget.httpAttemptsUsed ?? budget.httpAttempts ?? 0;
-          const totalCalls = budget.totalToolCalls ?? budget.toolCallsTotal ?? 0;
+          const geminiCalls = budget.geminiApiCalls ?? attemptsUsed;
+          const turns = budget.logicalGeminiTurns ?? rounds;
+          const fcCount = budget.functionCallInvocations ?? 0;
+          const totalCalls = budget.localToolExecutions ?? budget.totalToolCalls ?? budget.toolCallsTotal ?? 0;
           const counts = budget.toolCounts ?? {};
           const ytCalls = counts.search_youtube_videos ?? budget.youtubeRuns ?? 0;
           const radCalls = counts.run_opportunity_radar ?? budget.radarRuns ?? 0;
@@ -1393,8 +1398,9 @@ function formatEnrichedDataPacket(params: {
           const ytQuotaMax = budget.maxYoutubeSearchCalls ?? 6;
           const extUsed = budget.externalHydrationsUsed ?? budget.externalHydratedCount ?? 0;
           const extMax = budget.maxExternalHydrations ?? 3;
+          const extCalls = budget.externalHydrationCalls ?? extUsed;
           lines.push(
-            `- **Execution Budget:** HTTP attempts ${attemptsUsed}/${budget.maxHttpAttempts} | Tool calls: ${totalCalls} (YT=${ytCalls}, Radar=${radCalls}, Python=${pyCalls}, Channel=${chCalls}, VideoIntel=${viCalls}) | YouTube search calls: ${ytQuotaUsed}/${ytQuotaMax} | External hydrations: ${extUsed}/${extMax}`,
+            `- **Execution Budget:** HTTP transport attempts ${attemptsUsed}/${budget.maxHttpAttempts} | Gemini API calls: ${geminiCalls} (turns: ${turns}, fn invocations: ${fcCount}) | Local tool executions: ${totalCalls} (YT=${ytCalls}, Radar=${radCalls}, Python=${pyCalls}, Channel=${chCalls}, VideoIntel=${viCalls}) | YouTube search calls: ${ytQuotaUsed}/${ytQuotaMax} | External hydrations: ${extUsed}/${extMax} (${extCalls} transport calls)`,
           );
         }
         if (directorPlan) {
@@ -1573,8 +1579,11 @@ function formatEnrichedDataPacket(params: {
         }
       }
       if (geminiResearch.audit.acceptedVideos.length > 0) {
-        lines.push('', '- **Gemini-Filtered Relevant Benchmark Videos:**');
-        for (const v of geminiResearch.audit.acceptedVideos.slice(0, 10)) {
+        lines.push(
+          '',
+          `- **Featured Strategic Shortlist (${geminiResearch.audit.acceptedVideos.length} highlighted by Gemini — complete relevant engine dataset preserved separately in Sections A–D above):**`,
+        );
+        for (const v of geminiResearch.audit.acceptedVideos) {
           lines.push(
             `  * [${v.tab}] **${v.title}** — ${v.channel} (${v.views ?? 'n/a'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${v.reason}`,
           );
@@ -1757,8 +1766,14 @@ function formatEnrichedDataPacket(params: {
                 ? `${c.uploadsPerMonth.toFixed(1)} uploads/mo`
                 : 'cadence n/a';
             const outlierCount = c.topOutliers.length;
+            const subsLabel =
+              c.subscribers != null ? `${c.subscribers.toLocaleString()} subs` : 'subs n/a';
+            const medianLabel =
+              c.medianViews != null
+                ? `median ${c.medianViews.toLocaleString()} views`
+                : 'median views n/a';
             lines.push(
-              `- **${c.title}** (${c.subscribers.toLocaleString()} subs · median ${c.medianViews.toLocaleString()} views · ${cadence} · ${outlierCount} top outlier(s)) | Winning title terms: ${c.winningTitleWords.slice(0, 6).join(', ') || 'n/a'} | Benchmark outliers: ${c.topOutliers.slice(0, 3).join(' ; ') || 'n/a'} — Adapt curiosity framing & pacing without copying titles.`,
+              `- **${c.title}** (${subsLabel} · ${medianLabel} · ${cadence} · ${outlierCount} top outlier(s)) | Winning title terms: ${c.winningTitleWords.slice(0, 6).join(', ') || 'n/a'} | Benchmark outliers: ${c.topOutliers.slice(0, 3).join(' ; ') || 'n/a'} — Adapt curiosity framing & pacing without copying titles.`,
             );
           }
         }

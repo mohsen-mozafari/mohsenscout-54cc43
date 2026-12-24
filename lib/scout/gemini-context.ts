@@ -51,7 +51,7 @@ export function buildGeminiTabsCatalog(
     '  - `order`: "relevance" | "date" | "viewCount"',
     '  - `duration`: "any" | "short" | "medium" | "long" ("medium" or "long" for deep-dives; "short" for Shorts)',
     '  - `days`: 0 | 7 | 30 | 90 | 365',
-    '  - `count`: 5..25',
+    '  - `count`: 5..30',
     '  - `language`: "en" | ""',
     '  - `region`: "" | "US" | "GB"',
     '- Returned record fields: `videoId`, `title`, `url`, `channel`, `channelId`, `views`, `likes`, `comments`, `subscribers`, `viewsPerDay`, `engagementRatePct`, `publishedAt`, `duration`, `relevanceRank`, `query`, `retrievedAt`.',
@@ -63,7 +63,7 @@ export function buildGeminiTabsCatalog(
     '  - `order`: "relevance" | "date" | "viewCount"',
     '  - `duration`: "any" | "short" | "medium" | "long"',
     '  - `days`: 7 | 30 | 90 | 180 | 365',
-    '  - `count`: 8..25',
+    '  - `count`: 8..30',
     '  - `language`: "en" | ""',
     '- OpenOutlier metrics preserved verbatim per run: `views`, `subscribers`, `viewsPerSub`, `viewsPerDay`, `momentumScore` (0–100), `band` (`mega` | `breakout` | `rising` | `steady`), `relativeToMedian` (x baseline), `baselineKind`, `engagementRatePct`, `durationSeconds`, `contentType`, `titleFormat`, `scoreReasons`, `sampleConfidence`, plus run baseline (`medianViews`, `medianViewsPerDay`, `avgEngagementPct`, `marketSignal`).',
     '- CRITICAL: Never fabricate or recalculate `momentumScore` or `band` for external videos outside Opportunity Radar.',
@@ -75,7 +75,7 @@ export function buildGeminiTabsCatalog(
     '  - `since`: "any" | "hour" | "today" | "week" | "month" | "year"',
     '  - `length`: "any" | "short" | "medium" | "long"',
     '  - `sort`: "breakout" | "momentum" | "views" | "engagement" | "likes" | "recent"',
-    '  - `maxResults`: 5..25',
+    '  - `maxResults`: 5..30',
     '- Returned payload preserves ALL columns verbatim (including `Title`, `Creator`, `Views`, `Subscribers`, `Views / Day`, `Views / Subscriber`, `Views / Peer Median`, `Engagement %`, `Momentum Score`, `Score Reasons`, `Top Comment`, plus any custom columns returned by Python), `warnings`, `quota`, and `workbookFileName`.',
     '',
     '## ENGINE 4: Channel Analyzer (`analyze_youtube_channel`)',
@@ -110,6 +110,13 @@ export function buildGeminiQualityPolicy(): string {
   ].join('\n');
 }
 
+/**
+ * LOCAL-ONLY helper retained for legacy/contract inspection.
+ * NON-NEGOTIABLE ARCHITECTURE RULE: NEVER pass this output to ANY Gemini API call
+ * (Research Director, synthesis, retries, fallbacks, or script audit).
+ * The full CosyVoice 3 A–Q master belongs exclusively in the locally compiled
+ * final production prompt (`buildProjectPrompt` / `buildChannelAndCosyVoiceBlock`).
+ */
 export function buildGeminiCosyVoiceContext(
   _codes: readonly CosyVoiceInstructionCode[] = [],
 ): string {

@@ -7,6 +7,11 @@ import {
   createSingleFlightRunner,
   formatFourEngineSnapshotForGemini,
   formatFourEngineSnapshotForPrompt,
+  MAX_CHANNEL_OUTLIERS_IN_SNAPSHOT,
+  MAX_CHANNELS_IN_SNAPSHOT,
+  MAX_PYTHON_RECORDS_IN_SNAPSHOT,
+  MAX_RADAR_RECORDS_IN_SNAPSHOT,
+  MAX_YT_RECORDS_IN_SNAPSHOT,
 } from '../lib/scout/four-engine-research';
 import {
   buildGeminiFallbackChain,
@@ -21,10 +26,13 @@ import {
   generateWithGemini,
 } from '../lib/scout/gemini-client';
 import {
+  createEmptyToolSnapshotCollector,
   createGeminiToolBudget,
+  DEFAULT_MAX_TOOL_EXECUTIONS,
   executeGeminiToolCall,
   GEMINI_TOOL_DECLARATIONS,
   GEMINI_TOOL_NAMES,
+  TOOL_SPECIFIC_MAX_CALLS,
   type GeminiToolExecutionContext,
 } from '../lib/scout/gemini-tools';
 import {
@@ -36,6 +44,7 @@ import {
 } from '../lib/scout/gemini-context';
 import {
   discoverTopChannelsFromSnapshot,
+  evaluateResearchSufficiency,
   runGeminiOrchestratedResearch,
   runGeminiScriptAudit,
   verifyAndFilterUrlsAgainstEvidence,
@@ -54,7 +63,11 @@ import {
   extractCosyVoiceTimedScriptFromAiOutput,
   validateTwoFileNarrationConsistency,
 } from '../lib/scout/humanizer-audit';
-import { COSYVOICE_INSTRUCTIONS } from '../lib/scout/channel-blueprint';
+import {
+  buildOptimizedChannelIdentityMasterText,
+  buildOptimizedCosyVoiceMasterText,
+  COSYVOICE_INSTRUCTIONS,
+} from '../lib/scout/channel-blueprint';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from '../lib/scout/opportunity';
 import { buildProjectPrompt } from '../lib/scout/project-prompt';
 import { selectNewsCandidatesForGemini } from '../lib/scout/prompt-studio';
@@ -4476,4 +4489,821 @@ void test('Director Category K: validateTwoFileNarrationConsistency validates 1-
   assert.ok(badReport.issues.some((i) => i.id === 'short-or-code-only-instruction'));
   assert.ok(badReport.issues.some((i) => i.id === 'pause-tag-present'));
   assert.ok(badReport.issues.some((i) => i.id === 'clean-metadata-leak'));
+});
+
+function countOccurrences(haystack: string, needle: string): number {
+  if (!needle) return 0;
+  let count = 0;
+  let idx = 0;
+  while (true) {
+    const found = haystack.indexOf(needle, idx);
+    if (found < 0) break;
+    count += 1;
+    idx = found + needle.length;
+  }
+  return count;
+}
+
+void test('Repair Category A: Full Channel Identity V2.1 sent to Director, Synthesis & Script Audit; ZERO CosyVoice master sent to Gemini; local compiler embeds both exactly once', async () => {
+  const fullIdentity = buildOptimizedChannelIdentityMasterText({
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'signature',
+  });
+  const fullCosy = buildOptimizedCosyVoiceMasterText();
+  const cosyProbe = COSYVOICE_INSTRUCTIONS.find((i) => i.code === 'K')?.enInstruction ?? '';
+  assert.ok(fullIdentity.length > 500);
+  assert.ok(cosyProbe.length > 40);
+
+  const capturedDirectorAndSynth: Array<{ systemInstruction: string; label: string }> = [];
+  let turn = 0;
+  const fakeVideo = {
+    id: 'vidReal0001',
+    title: 'JWST Spectra of K2-18 b Explained',
+    description: 'Deep science explainer.',
+    channel: 'Space Lab',
+    channelId: 'UCRealChannel0000000001',
+    date: '2026-01-10',
+    stats: [{ label: 'views', count: '120000' }],
+  };
+
+  const res = await runGeminiOrchestratedResearch(
+    {
+      topic: 'K2-18 b biosignature',
+      geminiApiKey: 'TEST_GEMINI_KEY',
+      youtubeApiKey: 'TEST_YT_KEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'signature',
+      voiceCard: 'UNIQUE_VOICE_MARKER_END_987654321',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: true,
+      isAndroid: false,
+    },
+    {
+      maxHttpAttempts: 6,
+      deps: {
+        callGemini: async (opts) => {
+          turn += 1;
+          capturedDirectorAndSynth.push({
+            systemInstruction: opts.systemInstruction ?? '',
+            label: `turn-${turn}`,
+          });
+          if (turn === 1) {
+            return {
+              text: JSON.stringify({
+                initialPlan: {
+                  topicInterpretation: 'K2-18 b exoplanet spectroscopy',
+                  disambiguationRisk: 'none',
+                  initialYoutubeQuery: 'K2-18 b JWST',
+                  initialRadarQuery: 'K2-18 b JWST',
+                  initialPythonTopic: null,
+                  expectedChannelTypes: ['astrophysics'],
+                  groundingQueriesPlanned: ['K2-18 b NASA Webb'],
+                  sufficiencyTarget: 'engines + channels',
+                },
+              }),
+              functionCalls: [
+                { name: 'search_youtube_videos', args: { query: 'K2-18 b JWST' } },
+                { name: 'run_opportunity_radar', args: { query: 'K2-18 b JWST' } },
+              ],
+              model: 'gemini-2.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          // Return synthesis on Phase 5 (force Phase 5 by returning no synthesis JSON in turn 2)
+          if (turn === 2) {
+            return {
+              text: 'Review complete.',
+              model: 'gemini-2.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [{ videoId: 'vidReal0001', reason: 'strong match' }],
+              acceptedChannels: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+            }),
+            model: 'gemini-2.5-flash',
+            grounded: true,
+            groundedSources: [{ title: 'NASA Webb', url: 'https://science.nasa.gov/webb' }],
+            searchQueries: ['K2-18 b NASA Webb'],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => [fakeVideo],
+        runRadarSearch: async () => analyzeOpportunityVideos([fakeVideo], Date.now(), { query: 'K2-18 b JWST' }),
+        runChannelAudit: async () =>
+          ({
+            channelId: 'UCRealChannel0000000001',
+            dataset: {
+              channel: {
+                id: 'UCRealChannel0000000001',
+                title: 'Space Lab',
+                description: '',
+                publishedAt: '2020-01-01',
+                subscriberCount: 50000,
+                totalViewCount: 5000000,
+                videoCount: 40,
+                uploadsPlaylistId: 'UU1',
+                thumbnail: '',
+              },
+              videos: [],
+              summary: {
+                videoCount: 40,
+                totalViews: 5000000,
+                medianViews: 45000,
+                meanViews: 55000,
+                avgUploadGapDays: 7,
+                bestDayOfWeek: 'Thursday',
+                bestHourUTC: 16,
+                topPerformers: [],
+                bottomPerformers: [],
+              },
+              generatedAt: '2026-01-10T00:00:00.000Z',
+            },
+            windowDays: 365,
+            candidates: [],
+            viewsSkew: 1.2,
+            consistencyCV: 0.4,
+            uploadsPerMonth: 4,
+            durationSplit: {
+              shorts: { count: 0, medianViews: null },
+              long: { count: 10, medianViews: 45000 },
+            },
+            distribution: [],
+            uploadHeatmap: [],
+            bestTimes: [],
+            topTags: [],
+            winningTitleWords: [],
+            winningTitleWordsLong: [],
+            winningTitleWordsShort: [],
+            titlePatterns: [],
+            titlePhrases: [],
+            velocityLeaders: [],
+            relatedTitlePairs: [],
+            sampleConfidence: 'medium',
+          }) as unknown as ChannelAnalysis,
+      },
+    },
+  );
+
+  // Director (turn 1) AND Synthesis (turn 3) BOTH get full Channel Identity V2.1 and NO CosyVoice master
+  assert.ok(capturedDirectorAndSynth.length >= 3);
+  assert.ok(capturedDirectorAndSynth[0].systemInstruction.includes(fullIdentity));
+  assert.ok(capturedDirectorAndSynth[0].systemInstruction.includes('UNIQUE_VOICE_MARKER_END_987654321'));
+  assert.equal(capturedDirectorAndSynth[0].systemInstruction.includes(cosyProbe), false);
+  // Ensure voice card is NOT duplicated as truncated prefix
+  assert.equal(capturedDirectorAndSynth[0].systemInstruction.includes('Creator Voice DNA:'), false);
+
+  const synthCall = capturedDirectorAndSynth[capturedDirectorAndSynth.length - 1];
+  assert.ok(synthCall.systemInstruction.includes(fullIdentity));
+  assert.ok(synthCall.systemInstruction.includes('UNIQUE_VOICE_MARKER_END_987654321'));
+  assert.equal(synthCall.systemInstruction.includes(cosyProbe), false);
+
+  // Script audit MUST NOT receive CosyVoice A-Q master even when includeCosyVoicePlan=true
+  let auditSystemInstruction = '';
+  await runGeminiScriptAudit(
+    {
+      scriptText: 'Cassini flew past Saturn and measured the icy plume directly.',
+      topic: 'Enceladus',
+      geminiApiKey: 'TEST_GEMINI_KEY',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'signature',
+      mode: 'long',
+      tone: 'cinematic',
+      workflow: 'single',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      includeCosyVoicePlan: true,
+      cosyVoiceCodes: ['A', 'B', 'K'],
+    },
+    {
+      callGemini: async (opts) => {
+        auditSystemInstruction = opts.systemInstruction ?? '';
+        return {
+          text: JSON.stringify({
+            overallScore: 82,
+            humanScore: 80,
+            rhythmScore: 80,
+            epistemicScore: 85,
+            ttsScore: 88,
+            verdictLabelFa: 'خوب',
+            summaryFa: 'سالم',
+            issues: [],
+            fixPromptEn: '',
+          }),
+          model: 'gemini-2.5-flash',
+          grounded: false,
+          groundedSources: [],
+          searchQueries: [],
+          fallbackHistory: [],
+        };
+      },
+    },
+  );
+  assert.ok(auditSystemInstruction.includes(fullIdentity));
+  assert.equal(auditSystemInstruction.includes(cosyProbe), false);
+  assert.equal(auditSystemInstruction.includes('COSYVOICE 3'), false);
+
+  // Local prompt compiler MUST contain BOTH complete masters EXACTLY ONCE each
+  const compiled = buildProjectPrompt({
+    project: {
+      id: 'proj-1',
+      name: 'K2-18 b biosignature',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1,
+      updatedAt: 2,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    geminiResearch: res,
+    mode: 'long',
+    workflow: 'single',
+    tone: 'cinematic',
+    audienceDepth: 'deep',
+    targetLength: '12-15m',
+    includeChannelIdentity: false,
+    includeCosyVoicePlan: false,
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'signature',
+  });
+  assert.equal(countOccurrences(compiled.prompt, fullIdentity), 1);
+  assert.equal(countOccurrences(compiled.prompt, fullCosy), 1);
+});
+
+void test('Repair Category B: Anti-hallucination gate rejects fabricated videoId/channelId, locks metrics to raw records, keeps nullables null, and blocks YouTube/unverified URLs', async () => {
+  const realVideo = {
+    id: 'realVid0001',
+    title: 'Real Raw Video Title',
+    description: 'desc',
+    channel: 'Real Channel Name',
+    channelId: 'UCRealChannel0000000001',
+    date: '2026-02-01',
+    stats: [{ label: 'views', count: '42000' }],
+  };
+  const realChannelNullSubs = {
+    channelId: 'UCRealChannel0000000001',
+    dataset: {
+      channel: {
+        id: 'UCRealChannel0000000001',
+        title: 'Real Channel Name',
+        description: '',
+        publishedAt: '2020-01-01',
+        subscriberCount: 0,
+        subscriberCountAvailable: false,
+        totalViewCount: 1000000,
+        videoCount: 10,
+        uploadsPlaylistId: 'UU1',
+        thumbnail: '',
+      },
+      videos: [],
+      summary: {
+        videoCount: 10,
+        totalViews: 1000000,
+        medianViews: 25000,
+        meanViews: 30000,
+        avgUploadGapDays: 10,
+        bestDayOfWeek: null,
+        bestHourUTC: null,
+        topPerformers: [],
+        bottomPerformers: [],
+      },
+      generatedAt: '2026-02-01T00:00:00.000Z',
+    },
+    windowDays: 365,
+    candidates: [],
+    viewsSkew: null,
+    consistencyCV: null,
+    uploadsPerMonth: 3,
+    durationSplit: {
+      shorts: { count: 0, medianViews: null },
+      long: { count: 10, medianViews: 25000 },
+    },
+    distribution: [],
+    uploadHeatmap: [],
+    bestTimes: [],
+    topTags: [],
+    winningTitleWords: [{ word: 'jwst', count: 5, avgViews: 50000, medianViews: 45000, lift: 1.8 }],
+    winningTitleWordsLong: [],
+    winningTitleWordsShort: [],
+    titlePatterns: [],
+    titlePhrases: [],
+    velocityLeaders: [],
+    relatedTitlePairs: [],
+    sampleConfidence: 'medium',
+  } as unknown as ChannelAnalysis;
+
+  let turn = 0;
+  const res = await runGeminiOrchestratedResearch(
+    {
+      topic: 'JWST deep field',
+      geminiApiKey: 'TEST_GEMINI_KEY',
+      youtubeApiKey: 'TEST_YT_KEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'cosmic_mysteries',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: true,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        callGemini: async () => {
+          turn += 1;
+          if (turn === 1) {
+            return {
+              text: '',
+              functionCalls: [
+                { name: 'search_youtube_videos', args: { query: 'JWST deep field' } },
+                { name: 'analyze_youtube_channel', args: { targets: ['UCRealChannel0000000001'] } },
+              ],
+              model: 'gemini-2.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                {
+                  videoId: 'realVid0001',
+                  title: 'FAKE OVERWRITTEN TITLE',
+                  channel: 'FAKE CHANNEL',
+                  views: '999999999',
+                  url: 'https://evil.example/fake',
+                  reason: 'real pick',
+                },
+                {
+                  videoId: 'fakeHallucinated999',
+                  title: 'Invented Video',
+                  reason: 'hallucinated',
+                },
+              ],
+              acceptedChannels: [
+                {
+                  channelId: 'UCRealChannel0000000001',
+                  title: 'FAKE CH NAME',
+                  subscribers: 9999999,
+                  medianViews: 8888888,
+                  reason: 'real channel',
+                },
+                {
+                  channelId: 'UCFakeChannel0000000009',
+                  title: 'Invented Channel',
+                  reason: 'hallucinated',
+                },
+              ],
+              webFindings: [
+                {
+                  title: 'YouTube inside webFindings',
+                  url: 'https://www.youtube.com/watch?v=abc12345678',
+                  sourceName: 'YouTube',
+                  publishedOrYear: '2026',
+                  keyFact: 'should be filtered',
+                  epistemicStatus: 'news',
+                },
+                {
+                  title: 'Invented paper URL',
+                  url: 'https://fake-journal.example/paper',
+                  sourceName: 'Fake',
+                  publishedOrYear: '2026',
+                  keyFact: 'should fail closed',
+                  epistemicStatus: 'measured',
+                },
+              ],
+              qualityPassed: true,
+            }),
+            model: 'gemini-2.5-flash',
+            grounded: true,
+            groundedSources: [{ title: 'NASA', url: 'https://science.nasa.gov/jwst' }],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => [realVideo],
+        runChannelAudit: async () => realChannelNullSubs,
+      },
+    },
+  );
+
+  // Only realVid0001 accepted, with RAW title/channel/views/url strictly enforced
+  assert.equal(res.audit.acceptedVideos.length, 1);
+  assert.equal(res.audit.acceptedVideos[0].videoId, 'realVid0001');
+  assert.equal(res.audit.acceptedVideos[0].title, 'Real Raw Video Title');
+  assert.equal(res.audit.acceptedVideos[0].channel, 'Real Channel Name');
+  assert.equal(res.audit.acceptedVideos[0].views, '42000');
+  assert.equal(
+    res.audit.acceptedVideos[0].url,
+    'https://www.youtube.com/watch?v=realVid0001',
+  );
+  // Featured shortlist matches accepted IDs
+  assert.deepEqual(res.audit.featuredVideoIds, ['realVid0001']);
+
+  // Only real channel accepted, with hidden subscribers preserved as null (NOT 0 or Gemini's 9999999)
+  assert.equal(res.audit.acceptedChannels.length, 1);
+  assert.equal(res.audit.acceptedChannels[0].title, 'Real Channel Name');
+  assert.equal(res.audit.acceptedChannels[0].subscribers, null);
+  assert.equal(res.audit.acceptedChannels[0].medianViews, 25000);
+  assert.deepEqual(res.audit.acceptedChannels[0].winningTitleWords, ['jwst']);
+
+  // Both hallucinated video and hallucinated channel logged in rejectedItems
+  assert.ok(res.audit.rejectedItems.some((r) => r.idOrHandle === 'fakeHallucinated999'));
+  assert.ok(res.audit.rejectedItems.some((r) => r.idOrHandle === 'UCFakeChannel0000000009'));
+
+  // YouTube URL & unverified URL excluded from scientific webFindings
+  assert.equal(
+    res.audit.webFindings.some((w) => w.url.includes('youtube.com')),
+    false,
+  );
+  assert.equal(
+    res.audit.webFindings.some((w) => w.url.includes('fake-journal.example')),
+    false,
+  );
+});
+
+void test('Repair Category C: 30-record preservation across engines, tool budget matches sum, duplicate provenance & separate Radar baselines preserved', () => {
+  assert.equal(MAX_YT_RECORDS_IN_SNAPSHOT, 30);
+  assert.equal(MAX_RADAR_RECORDS_IN_SNAPSHOT, 30);
+  assert.equal(MAX_PYTHON_RECORDS_IN_SNAPSHOT, 30);
+  assert.equal(MAX_CHANNEL_OUTLIERS_IN_SNAPSHOT, 30);
+  assert.equal(MAX_CHANNELS_IN_SNAPSHOT, 10);
+  const expectedToolSum = Object.values(TOOL_SPECIFIC_MAX_CALLS).reduce((a, b) => a + b, 0);
+  assert.equal(DEFAULT_MAX_TOOL_EXECUTIONS, expectedToolSum);
+
+  const yt30 = Array.from({ length: 30 }, (_, i) => ({
+    id: `ytVid_${String(i).padStart(2, '0')}abc`,
+    title: `YT Video ${i}`,
+    description: '',
+    channel: `Ch ${i}`,
+    date: '2026-01-15',
+    stats: [{ label: 'views', count: String(10000 + i * 100) }],
+  }));
+  const radarRun1Videos = Array.from({ length: 30 }, (_, i) => ({
+    id: `radVid_${String(i).padStart(2, '0')}ab`,
+    title: `Radar Video ${i}`,
+    description: '',
+    channel: `RCh ${i}`,
+    date: '2026-01-10',
+    stats: [{ label: 'views', count: String(50000 + i * 500) }],
+  }));
+  const py30 = Array.from({ length: 30 }, (_, i) => ({
+    'Video ID': `pyVid_${String(i).padStart(2, '0')}abc`,
+    Title: `Python Video ${i}`,
+    Creator: `PCh ${i}`,
+    Views: 20000 + i,
+    CustomMetricCol: `custom-${i}`,
+  }));
+
+  const sharedVideo = yt30[0];
+  const snap = buildFourEngineSnapshot({
+    youtubeQuery: 'query one',
+    youtubeVideos: yt30,
+    radarQuery: 'radar run 1',
+    radarAnalysis: null,
+    pythonTopic: 'space python',
+    pythonResponse: null,
+    channelTargets: [],
+    channelAnalyses: [],
+    channelErrors: [],
+    youtubeRuns: [
+      { query: 'query one', videos: yt30, fromCache: false },
+      { query: 'query two', videos: [sharedVideo], fromCache: false },
+    ],
+    radarRuns: [
+      {
+        query: 'radar run 1',
+        analysis: analyzeOpportunityVideos(radarRun1Videos, Date.now(), { query: 'radar run 1' }),
+        fromCache: false,
+      },
+      {
+        query: 'radar run 2',
+        analysis: analyzeOpportunityVideos([radarRun1Videos[0]], Date.now(), {
+          query: 'radar run 2',
+        }),
+        fromCache: false,
+      },
+    ],
+    pythonRuns: [
+      {
+        topic: 'space python',
+        response: {
+          ok: true,
+          topic: 'space python',
+          rows: py30,
+          workbookFileName: 'scout.xlsx',
+          quota: { searchCalls: 1, generalUnits: 2 },
+          warnings: [],
+          error: null,
+        },
+        fromCache: false,
+      },
+    ],
+  });
+
+  assert.equal(snap.youtubeSearch.records.length, 30);
+  assert.equal(snap.youtubeSearch.records[0].seenInRunIndexes?.length, 2);
+  assert.deepEqual(snap.youtubeSearch.records[0].seenInQueries, ['query one', 'query two']);
+  assert.equal(snap.opportunityRadar.runs?.length, 2);
+  // Shared Radar video across run 1 & run 2 retains BOTH run records with separate baselines
+  assert.equal(snap.opportunityRadar.records.length, 31);
+  assert.equal(snap.pythonScout.records.length, 30);
+  assert.equal(snap.pythonScout.records[29].CustomMetricCol, 'custom-29');
+});
+
+void test('Repair Category D: Honest sufficiency evaluation never returns sufficient solely for valid JSON', () => {
+  const emptyRaw = {
+    youtubeVideos: [],
+    radarAnalysis: null,
+    channelAnalyses: [],
+    channelErrors: [],
+    pythonResponse: null,
+    scienceResult: null,
+  };
+
+  const incomplete = evaluateResearchSufficiency({
+    snapshot: emptyRaw,
+    youtubeStatus: 'empty',
+    radarStatus: 'empty',
+    pythonStatus: 'skipped',
+    channelStatus: 'empty',
+    hasParsedSynthesis: true,
+    hasYouTubeKey: true,
+    isAndroid: false,
+    requireWebVerification: true,
+    grounded: false,
+    groundedSourcesCount: 0,
+    partialResult: false,
+    stopReason: 'completed',
+  });
+  assert.equal(incomplete.sufficiencyMet, false);
+  assert.equal(incomplete.sufficiencyStatus, 'incomplete');
+
+  const quota = evaluateResearchSufficiency({
+    snapshot: emptyRaw,
+    youtubeStatus: 'failed',
+    radarStatus: 'failed',
+    pythonStatus: 'skipped',
+    channelStatus: 'failed',
+    hasParsedSynthesis: false,
+    hasYouTubeKey: true,
+    isAndroid: false,
+    requireWebVerification: true,
+    grounded: false,
+    groundedSourcesCount: 0,
+    partialResult: true,
+    errorKind: 'quota_daily',
+    stopReason: 'quota_exhausted',
+  });
+  assert.equal(quota.sufficiencyMet, false);
+  assert.equal(quota.sufficiencyStatus, 'quota_limited');
+
+  const skipped = evaluateResearchSufficiency({
+    snapshot: emptyRaw,
+    youtubeStatus: 'skipped',
+    radarStatus: 'skipped',
+    pythonStatus: 'skipped',
+    channelStatus: 'skipped',
+    hasParsedSynthesis: true,
+    hasYouTubeKey: false,
+    isAndroid: false,
+    requireWebVerification: true,
+    grounded: false,
+    groundedSourcesCount: 0,
+    partialResult: false,
+    stopReason: 'completed',
+  });
+  assert.equal(skipped.sufficiencyMet, false);
+  assert.equal(skipped.sufficiencyStatus, 'skipped');
+});
+
+void test('Repair Category E: Fallback labeling, actual executed plan, separated accounting, cache provenance, and unavailable freshness', async () => {
+  // All skipped/failed => freshness is 'unavailable' (never 'live')
+  const unavailableSnap = buildFourEngineSnapshot({
+    youtubeQuery: 'q',
+    youtubeVideos: [],
+    youtubeSkippedReason: 'no key',
+    radarQuery: 'q',
+    radarAnalysis: null,
+    radarSkippedReason: 'no key',
+    pythonTopic: 'q',
+    pythonResponse: null,
+    pythonSkippedReason: 'not android',
+    channelTargets: [],
+    channelAnalyses: [],
+    channelErrors: [],
+    channelSkippedReason: 'no key',
+    youtubeRuns: [{ query: 'q', videos: [], skippedReason: 'no key' }],
+    radarRuns: [{ query: 'q', analysis: null, skippedReason: 'no key' }],
+    pythonRuns: [{ topic: 'q', response: null, skippedReason: 'not android' }],
+    channelRuns: [{ targets: [], analyses: [], errors: [], skippedReason: 'no key' }],
+  });
+  assert.equal(unavailableSnap.freshness, 'unavailable');
+
+  // Fallback path marks fallbackUsed=true, executionSource='fallback', and records actual executed options
+  let ytCalls = 0;
+  const fallbackRes = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Europa Clipper',
+      geminiApiKey: 'TEST_KEY',
+      youtubeApiKey: 'TEST_YT',
+      mode: 'short',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '30-45s',
+      audienceDepth: 'broad',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: false,
+      searchLanguage: 'en',
+      searchDays: 30,
+      isAndroid: false,
+    },
+    {
+      enableFunctionCalling: false,
+      deps: {
+        callGemini: async () => ({
+          text: JSON.stringify({
+            acceptedVideos: [],
+            acceptedChannels: [],
+            rejectedItems: [],
+            webFindings: [],
+            qualityPassed: true,
+          }),
+          model: 'gemini-2.5-flash',
+          grounded: false,
+          groundedSources: [],
+          searchQueries: [],
+          fallbackHistory: [],
+        }),
+        runYouTubeSearch: async () => {
+          ytCalls += 1;
+          return [];
+        },
+        runRadarSearch: async () =>
+          analyzeOpportunityVideos([], Date.now(), { query: 'Europa Clipper' }),
+      },
+    },
+  );
+  assert.equal(ytCalls, 1);
+  assert.equal(fallbackRes.fallbackUsed, true);
+  assert.equal(fallbackRes.lastPlan.executionSource, 'fallback');
+  assert.equal(fallbackRes.lastPlan.youtubeSearch.count, 30);
+  assert.equal(fallbackRes.lastPlan.youtubeSearch.duration, 'short');
+  assert.equal(fallbackRes.budgetSummary?.geminiApiCalls, 1);
+  // Mock callGemini did not perform real HTTP transport
+  assert.equal(fallbackRes.budgetSummary?.httpAttemptsUsed, 0);
+  assert.ok((fallbackRes.budgetSummary?.localToolExecutions ?? 0) >= 3);
+  assert.ok(fallbackRes.toolExecutionLog?.every((e) => e.executionSource === 'fallback' || e.status === 'skipped'));
+});
+
+void test('Repair Category F: Prompt Studio hard constraints enforced at tool execution boundary', async () => {
+  let receivedOpts: { duration?: string; days?: number; language?: string; regionCode?: string } | undefined;
+  const ctx: GeminiToolExecutionContext = {
+    topic: 'Mars dust storms',
+    youtubeApiKey: 'TEST_YT',
+    isAndroid: false,
+    hardConstraints: {
+      duration: 'short',
+      maxDays: 30,
+      language: 'en',
+      regionCode: 'US',
+    },
+    snapshot: createEmptyToolSnapshotCollector(),
+    budget: createGeminiToolBudget(),
+    runYouTubeSearch: async (_q, opts) => {
+      receivedOpts = opts;
+      return [];
+    },
+    runYouTubeSearchWithMeta: async (_q, opts) => {
+      receivedOpts = opts;
+      return { data: [], fromCache: true, retrievedAt: '2026-01-01T00:00:00.000Z' };
+    },
+    runRadarSearch: async () => analyzeOpportunityVideos([], Date.now(), { query: 'mars' }),
+    runChannelAudit: async () => {
+      throw new Error('unused');
+    },
+    runPythonScout: async () => {
+      throw new Error('unused');
+    },
+    fetchVideoIntel: async () => {
+      throw new Error('unused');
+    },
+  };
+
+  const out = await executeGeminiToolCall(
+    {
+      name: 'search_youtube_videos',
+      args: { query: 'Mars dust storms', duration: 'long', days: 365, language: '', region: 'GB' },
+    },
+    ctx,
+    { executionSource: 'gemini' },
+  );
+  assert.equal(receivedOpts?.duration, 'short');
+  assert.equal(receivedOpts?.days, 30);
+  assert.equal(receivedOpts?.language, 'en');
+  assert.equal(receivedOpts?.regionCode, 'US');
+  assert.equal(out.logEntry.status, 'cached');
+  assert.equal(out.logEntry.fromCache, true);
+  assert.equal(out.logEntry.retrievedAt, '2026-01-01T00:00:00.000Z');
+  assert.equal(out.logEntry.executionSource, 'gemini');
+});
+
+void test('Repair Category G: Strengthened validateTwoFileNarrationConsistency catches exact wording, casing, number, punctuation, and order mismatches while allowing approved CosyVoice markup', () => {
+  const fullInstrA = COSYVOICE_INSTRUCTIONS.find((i) => i.code === 'A')?.enInstruction ?? '';
+  const makeCosy = (text: string) =>
+    [
+      '[00:00–00:20] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x',
+      `Instruction: ${fullInstrA}`,
+      `Text to synthesize: ${text}`,
+    ].join('\n');
+
+  // Approved CosyVoice markup ([breath], [laughter], <strong>) passes exact match
+  const withApprovedMarkup = validateTwoFileNarrationConsistency(
+    makeCosy('Cassini measured <strong>125</strong> plumes. [breath] That changed everything!'),
+    'Cassini measured 125 plumes. That changed everything!',
+  );
+  assert.equal(withApprovedMarkup.ok, true);
+  assert.equal(withApprovedMarkup.exactOrderedMatch, true);
+
+  // Changed word fails
+  const changedWord = validateTwoFileNarrationConsistency(
+    makeCosy('Cassini measured 125 plumes. That changed everything.'),
+    'Cassini measured 125 plumes. That altered everything.',
+  );
+  assert.equal(changedWord.ok, false);
+  assert.equal(changedWord.exactOrderedMatch, false);
+  assert.ok(changedWord.firstMismatch);
+  assert.ok(changedWord.issues.some((i) => i.id === 'exact-text-mismatch'));
+
+  // Changed number fails
+  const changedNumber = validateTwoFileNarrationConsistency(
+    makeCosy('Distance is 1.5 million kilometers.'),
+    'Distance is 1.6 million kilometers.',
+  );
+  assert.equal(changedNumber.ok, false);
+  assert.equal(changedNumber.exactOrderedMatch, false);
+
+  // Changed punctuation fails
+  const changedPunct = validateTwoFileNarrationConsistency(
+    makeCosy('Wait, did you see that?'),
+    'Wait did you see that!',
+  );
+  assert.equal(changedPunct.ok, false);
+  assert.equal(changedPunct.exactOrderedMatch, false);
+
+  // Changed casing fails
+  const changedCase = validateTwoFileNarrationConsistency(
+    makeCosy('NASA launched Webb.'),
+    'nasa launched Webb.',
+  );
+  assert.equal(changedCase.ok, false);
+  assert.equal(changedCase.exactOrderedMatch, false);
+
+  // Reordered sentences fail
+  const reordered = validateTwoFileNarrationConsistency(
+    makeCosy('First sentence here. Second sentence here.'),
+    'Second sentence here. First sentence here.',
+  );
+  assert.equal(reordered.ok, false);
+  assert.equal(reordered.exactOrderedMatch, false);
+
+  // Extra sentence fails
+  const extra = validateTwoFileNarrationConsistency(
+    makeCosy('Only one sentence here.'),
+    'Only one sentence here. Sneaky extra line.',
+  );
+  assert.equal(extra.ok, false);
+  assert.equal(extra.exactOrderedMatch, false);
 });

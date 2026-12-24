@@ -77,11 +77,21 @@ export interface GeminiScienceSearchPlan {
 
 export interface GeminiTabExecutionPlan {
   rationaleFa: string;
+  executionSource?: 'gemini' | 'fallback' | 'mixed';
   youtubeSearch: GeminiYouTubeSearchPlan;
   opportunityRadar: GeminiRadarPlan;
   channelAnalyzerTargets: string[];
   pythonScout: GeminiPythonScoutPlan;
   scienceSearch?: GeminiScienceSearchPlan;
+  executedYoutubeRuns?: Array<
+    GeminiYouTubeSearchPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
+  >;
+  executedRadarRuns?: Array<
+    GeminiRadarPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
+  >;
+  executedPythonRuns?: Array<
+    GeminiPythonScoutPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
+  >;
 }
 
 export interface GeminiNewsCandidate {
@@ -115,8 +125,8 @@ export interface GeminiAcceptedChannel {
   input: string;
   channelId: string;
   title: string;
-  subscribers: number;
-  medianViews: number;
+  subscribers: number | null;
+  medianViews: number | null;
   uploadsPerMonth: number | null;
   topOutliers: string[];
   winningTitleWords: string[];
@@ -182,6 +192,7 @@ export interface GeminiEpisodeBrief {
 
 export interface GeminiAuditPacket {
   acceptedVideos: GeminiAcceptedVideo[];
+  featuredVideoIds?: string[];
   acceptedChannels: GeminiAcceptedChannel[];
   acceptedNews: GeminiAcceptedNews[];
   acceptedYouTubeUpdates: GeminiAcceptedYouTubeUpdate[];
@@ -262,6 +273,8 @@ export interface YouTubeSearchEngineRecord {
   relevanceRank: number;
   query: string;
   retrievedAt: string;
+  seenInRunIndexes?: number[];
+  seenInQueries?: string[];
 }
 
 export interface YouTubeSearchRunRecord {
@@ -269,6 +282,8 @@ export interface YouTubeSearchRunRecord {
   status: EngineRunStatus;
   query: string;
   options?: Record<string, unknown>;
+  requestedOptions?: Record<string, unknown>;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   retrievedAt: string;
   fromCache: boolean;
   totalAvailable: number;
@@ -301,6 +316,7 @@ export interface OpportunityRadarEngineRecord {
   sampleConfidence: string | null;
   query: string;
   retrievedAt: string;
+  runIndex?: number;
 }
 
 export interface OpportunityRadarRunRecord {
@@ -308,6 +324,8 @@ export interface OpportunityRadarRunRecord {
   status: EngineRunStatus;
   query: string;
   options?: Record<string, unknown>;
+  requestedOptions?: Record<string, unknown>;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   methodology: string;
   sampleConfidence?: string;
   medianViews: number | null;
@@ -328,6 +346,8 @@ export interface PythonScoutRunRecord {
   status: EngineRunStatus;
   topic: string;
   options?: Record<string, unknown>;
+  requestedOptions?: Record<string, unknown>;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   ok: boolean;
   retrievedAt: string;
   fromCache: boolean;
@@ -392,6 +412,7 @@ export interface ChannelAnalyzerRunRecord {
   runIndex: number;
   status: EngineRunStatus;
   targetIds: string[];
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   retrievedAt: string;
   fromCache: boolean;
   totalAvailable: number;
@@ -441,7 +462,7 @@ export interface ExternalVideoCandidate {
 
 export interface FourEngineResearchSnapshot {
   collectedAt: string;
-  freshness: 'live' | 'cached' | 'mixed';
+  freshness: 'live' | 'cached' | 'mixed' | 'unavailable';
   youtubeSearch: {
     status: EngineRunStatus;
     query: string;
@@ -553,10 +574,25 @@ export type GeminiStopReason =
   | 'aborted'
   | 'completed';
 
+export type GeminiSufficiencyStatus =
+  | 'complete'
+  | 'sufficient'
+  | 'partially_sufficient'
+  | 'incomplete'
+  | 'skipped'
+  | 'failed'
+  | 'quota_limited'
+  | 'unavailable';
+
 export interface GeminiBudgetSummary {
   httpAttemptsUsed: number;
   httpAttempts?: number;
   maxHttpAttempts: number;
+  geminiApiCalls?: number;
+  logicalGeminiTurns?: number;
+  functionCallInvocations?: number;
+  localToolExecutions?: number;
+  externalHydrationCalls?: number;
   totalToolCalls: number;
   toolCallsTotal?: number;
   toolCounts: Record<string, number>;
@@ -582,6 +618,8 @@ export interface GeminiResearchResult {
   roundsCompleted: number;
   refinementCyclesCompleted?: number;
   sufficiencyMet?: boolean;
+  sufficiencyStatus?: GeminiSufficiencyStatus;
+  sufficiencyReason?: string;
   stopReason?: GeminiStopReason;
   combinedToolsSupported?: boolean;
   initialPlan?: GeminiInitialResearchPlan;
@@ -590,6 +628,8 @@ export interface GeminiResearchResult {
   groundingWarning?: string;
   liveResearchStatus?: GeminiLiveResearchStatus;
   fallbackHistory: GeminiFallbackEvent[];
+  fallbackUsed?: boolean;
+  fallbackReason?: string;
   lastPlan: GeminiTabExecutionPlan;
   audit: GeminiAuditPacket;
   researchSnapshot?: FourEngineResearchSnapshot;
@@ -622,6 +662,11 @@ export interface GeminiToolExecutionEntry {
   count?: number;
   durationMs?: number;
   argsSummary?: string;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
+  requestedArgs?: Record<string, unknown>;
+  actualArgs?: Record<string, unknown>;
+  fromCache?: boolean;
+  retrievedAt?: string;
 }
 
 export interface GeminiScriptAuditIssue {

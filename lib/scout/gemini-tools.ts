@@ -44,7 +44,6 @@ export type GeminiToolName = (typeof GEMINI_TOOL_NAMES)[number];
 
 const GEMINI_TOOL_NAME_SET = new Set<string>(GEMINI_TOOL_NAMES);
 
-export const DEFAULT_MAX_TOOL_EXECUTIONS = 10;
 export const DEFAULT_MAX_PER_TOOL = 3;
 export const TOOL_SPECIFIC_MAX_CALLS: Readonly<Record<GeminiToolName, number>> = {
   search_youtube_videos: 3,
@@ -53,6 +52,10 @@ export const TOOL_SPECIFIC_MAX_CALLS: Readonly<Record<GeminiToolName, number>> =
   analyze_youtube_channel: 3,
   fetch_video_intelligence: 3,
 };
+export const DEFAULT_MAX_TOOL_EXECUTIONS = Object.values(TOOL_SPECIFIC_MAX_CALLS).reduce(
+  (sum, n) => sum + n,
+  0,
+);
 const DEFAULT_TOOL_TIMEOUT_MS = 25_000;
 const PYTHON_TOOL_TIMEOUT_MS = 35_000;
 
@@ -84,7 +87,7 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         count: {
           type: 'INTEGER',
-          description: 'Max videos to return (clamped 1..25).',
+          description: 'Max videos to return (clamped 1..30).',
         },
         language: {
           type: 'STRING',
@@ -125,7 +128,7 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         count: {
           type: 'INTEGER',
-          description: 'Max candidate videos (clamped 1..25).',
+          description: 'Max candidate videos (clamped 1..30).',
         },
         language: {
           type: 'STRING',
@@ -160,7 +163,7 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         maxResults: {
           type: 'INTEGER',
-          description: 'Max results (clamped 1..25).',
+          description: 'Max results (clamped 1..30).',
         },
       },
       required: ['topic'],
@@ -341,6 +344,21 @@ export function createGeminiToolBudget(options?: {
   };
 }
 
+export interface GeminiToolHardConstraints {
+  duration?: Options['duration'];
+  length?: GeminiPythonScoutPlan['length'];
+  maxDays?: number;
+  language?: Options['language'];
+  regionCode?: Options['regionCode'];
+  since?: GeminiPythonScoutPlan['since'];
+}
+
+export interface GeminiToolRunWithMeta<T> {
+  data: T;
+  fromCache: boolean;
+  retrievedAt: string;
+}
+
 export interface GeminiToolExecutionContext {
   topic: string;
   manualBrief?: string;
@@ -348,6 +366,7 @@ export interface GeminiToolExecutionContext {
   youtubeApiKey: string;
   geminiApiKey?: string;
   isAndroid: boolean;
+  hardConstraints?: GeminiToolHardConstraints;
   signal?: AbortSignal;
   snapshot: GeminiToolSnapshotCollector;
   budget: GeminiToolBudgetState;
@@ -357,18 +376,40 @@ export interface GeminiToolExecutionContext {
     key: string,
     signal?: AbortSignal,
   ) => Promise<Video[]>;
+  runYouTubeSearchWithMeta?: (
+    query: string,
+    options: Options,
+    key: string,
+    signal?: AbortSignal,
+  ) => Promise<GeminiToolRunWithMeta<Video[]>>;
   runRadarSearch: (
     query: string,
     options: Options,
     key: string,
     signal?: AbortSignal,
   ) => Promise<OpportunityAnalysis>;
+  runRadarSearchWithMeta?: (
+    query: string,
+    options: Options,
+    key: string,
+    signal?: AbortSignal,
+  ) => Promise<GeminiToolRunWithMeta<OpportunityAnalysis>>;
   runChannelAudit: (input: string, key: string, signal?: AbortSignal) => Promise<ChannelAnalysis>;
+  runChannelAuditWithMeta?: (
+    input: string,
+    key: string,
+    signal?: AbortSignal,
+  ) => Promise<GeminiToolRunWithMeta<ChannelAnalysis>>;
   runPythonScout: (
     plan: GeminiPythonScoutPlan,
     key: string,
     signal?: AbortSignal,
   ) => Promise<AndroidPythonScoutResponse>;
+  runPythonScoutWithMeta?: (
+    plan: GeminiPythonScoutPlan,
+    key: string,
+    signal?: AbortSignal,
+  ) => Promise<GeminiToolRunWithMeta<AndroidPythonScoutResponse>>;
   fetchVideoIntel: (
     video: Pick<Video, 'id' | 'description'>,
     opts?: { signal?: AbortSignal; apiKey?: string },
@@ -644,7 +685,7 @@ function buildRadarSnippet(
   const sorted = [...analysis.candidates].sort(
     (a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1),
   );
-  const videos = sorted.slice(0, 20).map((c) => ({
+  const videos = sorted.slice(0, 30).map((c) => ({
     videoId: c.video.id,
     title: c.video.title,
     channel: c.video.channel,
@@ -701,7 +742,7 @@ function buildPythonSnippet(
   retrievedAt: string,
 ): Record<string, unknown> {
   // Preserve EVERY returned column verbatim (Title-Case OWT_COLUMNS plus arbitrary custom columns)
-  const rows = response.rows.slice(0, 20).map((row) => ({ ...row }));
+  const rows = response.rows.slice(0, 30).map((row) => ({ ...row }));
   const colSet = new Set<string>();
   for (const r of rows) {
     for (const k of Object.keys(r)) colSet.add(k);
@@ -723,7 +764,7 @@ function buildPythonSnippet(
     count: rows.length,
     totalAvailable: response.rows.length,
     rows,
-    warnings: response.warnings.slice(0, 5),
+    warnings: response.warnings.slice(0, 20),
     error: response.error ?? null,
   };
 }
@@ -747,8 +788,9 @@ export function isAllowedGeminiToolName(name: string): name is GeminiToolName {
 export async function executeGeminiToolCall(
   call: GeminiFunctionCall,
   ctx: GeminiToolExecutionContext,
-  options?: { timeoutMs?: number },
+  options?: { timeoutMs?: number; executionSource?: 'gemini' | 'fallback' | 'auto' },
 ): Promise<GeminiToolCallOutcome> {
+  const executionSource: 'gemini' | 'fallback' | 'auto' = options?.executionSource ?? 'gemini';
   const secrets = [ctx.youtubeApiKey, ctx.geminiApiKey ?? ''].filter(Boolean);
   const name = call.name.trim();
   const safeArgs = stripSecretsFromArgs(call.args);
@@ -840,6 +882,9 @@ export async function executeGeminiToolCall(
     let count = 0;
     let summary = '';
     let newUniqueItems = 0;
+    let runFromCache = false;
+    let effectiveRetrievedAt = retrievedAt;
+    let actualArgs: Record<string, unknown> | undefined;
 
     switch (name) {
       case 'search_youtube_videos': {
@@ -865,28 +910,67 @@ export async function executeGeminiToolCall(
         ctx.budget.totalExecutions += 1;
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
+        const hc = ctx.hardConstraints;
+        const requestedOpts: Record<string, unknown> = {
+          query: parsed.data.query,
+          order: parsed.data.order ?? 'relevance',
+          duration: parsed.data.duration ?? hc?.duration ?? 'long',
+          days: clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 365),
+          count: clampInt(parsed.data.count, 1, 30, 30),
+          language: parsed.data.language ?? hc?.language ?? 'en',
+          regionCode: parsed.data.region ?? hc?.regionCode ?? '',
+        };
+        const enforcedDuration: Options['duration'] =
+          hc?.duration ?? parsed.data.duration ?? 'long';
+        const rawDays = clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 365);
+        const enforcedDays =
+          typeof hc?.maxDays === 'number' && hc.maxDays > 0
+            ? rawDays === 0
+              ? hc.maxDays
+              : Math.min(rawDays, hc.maxDays)
+            : rawDays;
         const opts: Options = {
           order: parsed.data.order ?? 'relevance',
-          duration: parsed.data.duration ?? 'long',
-          days: clampInt(parsed.data.days, 0, 730, 365),
-          count: clampInt(parsed.data.count, 1, 25, 15),
-          language: parsed.data.language ?? 'en',
-          regionCode: parsed.data.region ?? '',
+          duration: enforcedDuration,
+          days: enforcedDays,
+          count: clampInt(parsed.data.count, 1, 30, 30),
+          language:
+            hc?.language === 'en' || hc?.language === 'fa'
+              ? hc.language
+              : (parsed.data.language ?? 'en'),
+          regionCode: hc?.regionCode ? hc.regionCode : (parsed.data.region ?? ''),
         };
-        const videos = await withTimeout(
-          ctx.runYouTubeSearch(parsed.data.query, opts, ctx.youtubeApiKey, ctx.signal),
-          timeoutMs,
-          name,
-          ctx.signal,
-        );
+        actualArgs = { query: parsed.data.query, ...opts };
+        let videos: Video[];
+        if (ctx.runYouTubeSearchWithMeta) {
+          const metaRes = await withTimeout(
+            ctx.runYouTubeSearchWithMeta(parsed.data.query, opts, ctx.youtubeApiKey, ctx.signal),
+            timeoutMs,
+            name,
+            ctx.signal,
+          );
+          videos = metaRes.data;
+          runFromCache = metaRes.fromCache;
+          effectiveRetrievedAt = metaRes.retrievedAt || retrievedAt;
+        } else {
+          videos = await withTimeout(
+            ctx.runYouTubeSearch(parsed.data.query, opts, ctx.youtubeApiKey, ctx.signal),
+            timeoutMs,
+            name,
+            ctx.signal,
+          );
+        }
         newUniqueItems = mergeVideosUnique(ctx.snapshot.youtubeVideos, videos);
         (ctx.snapshot.youtubeRuns ??= []).push({
           query: parsed.data.query,
           options: opts,
+          requestedOptions: requestedOpts,
+          executionSource,
           videos: [...videos],
-          retrievedAt,
+          fromCache: runFromCache,
+          retrievedAt: effectiveRetrievedAt,
         });
-        const nowMs = Date.now();
+        const nowMs = Date.parse(effectiveRetrievedAt) || Date.now();
         const mapped = videos.slice(0, opts.count).map((v, idx) => {
           const views = readVideoStat(v, 'Views');
           const likes = readVideoStat(v, 'Likes');
@@ -919,14 +1003,16 @@ export async function executeGeminiToolCall(
             description: clipText(v.description, 180),
             url: `https://www.youtube.com/watch?v=${v.id}`,
             query: parsed.data.query,
-            retrievedAt,
+            retrievedAt: effectiveRetrievedAt,
           };
         });
         count = mapped.length;
-        summary = `${count} YouTube videos (${newUniqueItems} new)`;
+        summary = `${count} YouTube videos (${newUniqueItems} new${runFromCache ? ', cached' : ''})`;
         response = {
           status: 'ok',
-          retrievedAt,
+          retrievedAt: effectiveRetrievedAt,
+          fromCache: runFromCache,
+          executionSource,
           query: parsed.data.query,
           options: opts,
           count,
@@ -958,20 +1044,58 @@ export async function executeGeminiToolCall(
         ctx.budget.totalExecutions += 1;
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
+        const hc = ctx.hardConstraints;
+        const requestedOpts: Record<string, unknown> = {
+          query: parsed.data.query,
+          order: parsed.data.order ?? 'viewCount',
+          duration: parsed.data.duration ?? hc?.duration ?? 'long',
+          days: clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 180),
+          count: clampInt(parsed.data.count, 1, 30, 30),
+          language: parsed.data.language ?? hc?.language ?? 'en',
+        };
+        const rawDays = clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 180);
+        const enforcedDays =
+          typeof hc?.maxDays === 'number' && hc.maxDays > 0
+            ? rawDays === 0
+              ? hc.maxDays
+              : Math.min(rawDays, hc.maxDays)
+            : rawDays;
         const opts: Options = {
           order: parsed.data.order ?? 'viewCount',
-          duration: parsed.data.duration ?? 'long',
-          days: clampInt(parsed.data.days, 0, 730, 180),
-          count: clampInt(parsed.data.count, 1, 25, 20),
-          language: parsed.data.language ?? 'en',
+          duration:
+            executionSource === 'fallback' && parsed.data.duration === 'any'
+              ? 'any'
+              : (hc?.duration ?? parsed.data.duration ?? 'long'),
+          days: enforcedDays,
+          count: clampInt(parsed.data.count, 1, 30, 30),
+          language:
+            executionSource === 'fallback' && parsed.data.language === ''
+              ? ''
+              : hc?.language === 'en' || hc?.language === 'fa'
+                ? hc.language
+                : (parsed.data.language ?? 'en'),
           regionCode: '',
         };
-        const analysis = await withTimeout(
-          ctx.runRadarSearch(parsed.data.query, opts, ctx.youtubeApiKey, ctx.signal),
-          timeoutMs,
-          name,
-          ctx.signal,
-        );
+        actualArgs = { query: parsed.data.query, ...opts };
+        let analysis: OpportunityAnalysis;
+        if (ctx.runRadarSearchWithMeta) {
+          const metaRes = await withTimeout(
+            ctx.runRadarSearchWithMeta(parsed.data.query, opts, ctx.youtubeApiKey, ctx.signal),
+            timeoutMs,
+            name,
+            ctx.signal,
+          );
+          analysis = metaRes.data;
+          runFromCache = metaRes.fromCache;
+          effectiveRetrievedAt = metaRes.retrievedAt || retrievedAt;
+        } else {
+          analysis = await withTimeout(
+            ctx.runRadarSearch(parsed.data.query, opts, ctx.youtubeApiKey, ctx.signal),
+            timeoutMs,
+            name,
+            ctx.signal,
+          );
+        }
         // Preserve each Radar run strictly separate in radarRuns[] with its OWN baseline!
         const priorIds = new Set(
           (ctx.snapshot.radarRuns ?? []).flatMap((r) =>
@@ -982,13 +1106,20 @@ export async function executeGeminiToolCall(
         (ctx.snapshot.radarRuns ??= []).push({
           query: parsed.data.query,
           options: opts,
+          requestedOptions: requestedOpts,
+          executionSource,
           analysis,
-          retrievedAt,
+          fromCache: runFromCache,
+          retrievedAt: effectiveRetrievedAt,
         });
         ctx.snapshot.radarAnalysis = analysis;
-        response = buildRadarSnippet(analysis, parsed.data.query, opts, retrievedAt);
+        response = {
+          ...buildRadarSnippet(analysis, parsed.data.query, opts, effectiveRetrievedAt),
+          fromCache: runFromCache,
+          executionSource,
+        };
         count = analysis.candidates.length;
-        summary = `${count} radar candidates (${newUniqueItems} new, med=${analysis.medianViews ?? 'n/a'})`;
+        summary = `${count} radar candidates (${newUniqueItems} new, med=${analysis.medianViews ?? 'n/a'}${runFromCache ? ', cached' : ''})`;
         break;
       }
 
@@ -1011,20 +1142,48 @@ export async function executeGeminiToolCall(
         ctx.budget.totalExecutions += 1;
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
+        const hc = ctx.hardConstraints;
+        const requestedOpts: Record<string, unknown> = {
+          topic: parsed.data.topic,
+          since: parsed.data.since ?? hc?.since ?? 'year',
+          length: parsed.data.length ?? hc?.length ?? 'long',
+          sort: parsed.data.sort ?? 'breakout',
+          maxResults: clampInt(parsed.data.maxResults, 1, 30, 30),
+        };
         const plan: GeminiPythonScoutPlan = {
           enabled: true,
           topic: parsed.data.topic,
-          since: parsed.data.since ?? 'year',
-          length: parsed.data.length ?? 'long',
+          since: hc?.since ?? parsed.data.since ?? 'year',
+          length: hc?.length ?? parsed.data.length ?? 'long',
           sort: parsed.data.sort ?? 'breakout',
-          maxResults: clampInt(parsed.data.maxResults, 1, 25, 15),
+          maxResults: clampInt(parsed.data.maxResults, 1, 30, 30),
         };
-        const pyRes = await withTimeout(
-          ctx.runPythonScout(plan, ctx.youtubeApiKey, ctx.signal),
-          timeoutMs,
-          name,
-          ctx.signal,
-        );
+        actualArgs = {
+          topic: plan.topic,
+          since: plan.since,
+          length: plan.length,
+          sort: plan.sort,
+          maxResults: plan.maxResults,
+        };
+        let pyRes: AndroidPythonScoutResponse;
+        if (ctx.runPythonScoutWithMeta) {
+          const metaRes = await withTimeout(
+            ctx.runPythonScoutWithMeta(plan, ctx.youtubeApiKey, ctx.signal),
+            timeoutMs,
+            name,
+            ctx.signal,
+          );
+          pyRes = metaRes.data;
+          runFromCache = metaRes.fromCache;
+          effectiveRetrievedAt = metaRes.retrievedAt || retrievedAt;
+        } else {
+          pyRes = await withTimeout(
+            ctx.runPythonScout(plan, ctx.youtubeApiKey, ctx.signal),
+            timeoutMs,
+            name,
+            ctx.signal,
+          );
+        }
         const priorIds = new Set(
           (ctx.snapshot.pythonRuns ?? []).flatMap((r) =>
             (r.response?.rows ?? [])
@@ -1044,13 +1203,20 @@ export async function executeGeminiToolCall(
             sort: plan.sort,
             maxResults: plan.maxResults,
           },
+          requestedOptions: requestedOpts,
+          executionSource,
           response: pyRes,
-          retrievedAt,
+          fromCache: runFromCache,
+          retrievedAt: effectiveRetrievedAt,
         });
         ctx.snapshot.pythonResponse = pyRes;
-        response = buildPythonSnippet(pyRes, plan, retrievedAt);
+        response = {
+          ...buildPythonSnippet(pyRes, plan, effectiveRetrievedAt),
+          fromCache: runFromCache,
+          executionSource,
+        };
         count = pyRes.rows.length;
-        summary = `${count} Python Scout rows (${newUniqueItems} new)`;
+        summary = `${count} Python Scout rows (${newUniqueItems} new${runFromCache ? ', cached' : ''})`;
         break;
       }
 
@@ -1087,15 +1253,33 @@ export async function executeGeminiToolCall(
         );
         const runAnalyses: ChannelAnalysis[] = [];
         const runErrors: string[] = [];
+        let chAllFromCache = true;
+        let earliestChRetrievedAt = retrievedAt;
 
         for (const target of targetList) {
           try {
-            const audit = await withTimeout(
-              ctx.runChannelAudit(target, ctx.youtubeApiKey, ctx.signal),
-              timeoutMs,
-              name,
-              ctx.signal,
-            );
+            let audit: ChannelAnalysis;
+            if (ctx.runChannelAuditWithMeta) {
+              const metaRes = await withTimeout(
+                ctx.runChannelAuditWithMeta(target, ctx.youtubeApiKey, ctx.signal),
+                timeoutMs,
+                name,
+                ctx.signal,
+              );
+              audit = metaRes.data;
+              if (!metaRes.fromCache) chAllFromCache = false;
+              if (metaRes.retrievedAt && metaRes.retrievedAt < earliestChRetrievedAt) {
+                earliestChRetrievedAt = metaRes.retrievedAt;
+              }
+            } else {
+              audit = await withTimeout(
+                ctx.runChannelAudit(target, ctx.youtubeApiKey, ctx.signal),
+                timeoutMs,
+                name,
+                ctx.signal,
+              );
+              chAllFromCache = false;
+            }
             runAnalyses.push(audit);
             if (!ctx.snapshot.channelAnalyses.some((c) => c.channelId === audit.channelId)) {
               ctx.snapshot.channelAnalyses.push(audit);
@@ -1111,12 +1295,17 @@ export async function executeGeminiToolCall(
             ctx.snapshot.channelErrors.push(`${target}: ${safeChErr}`);
           }
         }
+        runFromCache = runAnalyses.length > 0 && chAllFromCache;
+        effectiveRetrievedAt = runAnalyses.length > 0 ? earliestChRetrievedAt : retrievedAt;
+        actualArgs = { targets: targetList };
 
         (ctx.snapshot.channelRuns ??= []).push({
           targets: targetList,
+          executionSource,
           analyses: runAnalyses,
           errors: runErrors,
-          retrievedAt,
+          fromCache: runFromCache,
+          retrievedAt: effectiveRetrievedAt,
         });
 
         if (runAnalyses.length === 0 && runErrors.length > 0) {
@@ -1139,7 +1328,7 @@ export async function executeGeminiToolCall(
                 (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
                 (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
             )
-            .slice(0, 6);
+            .slice(0, 30);
           return {
             channelId: audit.channelId,
             title: ch.title,
@@ -1291,11 +1480,16 @@ export async function executeGeminiToolCall(
     ctx.budget.callCache.set(dedupeKey, response);
     const logEntry: GeminiToolExecutionEntry = {
       name,
-      status: 'ok',
+      status: runFromCache ? 'cached' : 'ok',
       summary,
       count,
       durationMs,
       argsSummary,
+      executionSource,
+      requestedArgs: safeArgs,
+      ...(actualArgs ? { actualArgs } : {}),
+      fromCache: runFromCache,
+      retrievedAt: effectiveRetrievedAt,
     };
     ctx.budget.logs.push(logEntry);
     return {
@@ -1303,7 +1497,7 @@ export async function executeGeminiToolCall(
       id: call.id,
       response,
       logEntry,
-      cacheHit: false,
+      cacheHit: runFromCache,
       budgetBlocked: false,
       newUniqueItems,
     };

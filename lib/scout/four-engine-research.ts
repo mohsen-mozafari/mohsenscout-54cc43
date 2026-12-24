@@ -29,10 +29,11 @@ import type { Options, Video } from './youtube';
  * Zero React Native / Expo imports. Zero news-store / SNAPI / arXiv / OpenAlex imports.
  */
 
-export const MAX_YT_RECORDS_IN_SNAPSHOT = 20;
-export const MAX_RADAR_RECORDS_IN_SNAPSHOT = 20;
-export const MAX_PYTHON_RECORDS_IN_SNAPSHOT = 20;
-export const MAX_CHANNELS_IN_SNAPSHOT = 4;
+export const MAX_YT_RECORDS_IN_SNAPSHOT = 30;
+export const MAX_RADAR_RECORDS_IN_SNAPSHOT = 30;
+export const MAX_PYTHON_RECORDS_IN_SNAPSHOT = 30;
+export const MAX_CHANNEL_OUTLIERS_IN_SNAPSHOT = 30;
+export const MAX_CHANNELS_IN_SNAPSHOT = 10;
 
 function parseNumericStat(raw: string | number | undefined | null): number | null {
   if (typeof raw === 'number' && Number.isFinite(raw)) return raw;
@@ -111,6 +112,8 @@ function safeOptionsRecord(options: Options | undefined): Record<string, unknown
 export interface YouTubeRunInput {
   query: string;
   options?: Options;
+  requestedOptions?: Record<string, unknown>;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   videos: readonly Video[];
   fromCache?: boolean;
   error?: string;
@@ -121,6 +124,8 @@ export interface YouTubeRunInput {
 export interface RadarRunInput {
   query: string;
   options?: Options;
+  requestedOptions?: Record<string, unknown>;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   analysis: OpportunityAnalysis | null;
   fromCache?: boolean;
   error?: string;
@@ -131,6 +136,8 @@ export interface RadarRunInput {
 export interface PythonRunInput {
   topic: string;
   options?: Record<string, unknown>;
+  requestedOptions?: Record<string, unknown>;
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   response: AndroidPythonScoutResponse | null;
   fromCache?: boolean;
   error?: string;
@@ -140,6 +147,7 @@ export interface PythonRunInput {
 
 export interface ChannelRunInput {
   targets: readonly string[];
+  executionSource?: 'gemini' | 'fallback' | 'auto';
   analyses: readonly ChannelAnalysis[];
   fromCache?: boolean;
   errors: readonly string[];
@@ -308,7 +316,7 @@ function mapChannelAnalyses(
           (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
           (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
       )
-      .slice(0, 6)
+      .slice(0, MAX_CHANNEL_OUTLIERS_IN_SNAPSHOT)
       .map((c) => ({
         videoId: c.row.videoId,
         title: c.row.title,
@@ -401,6 +409,8 @@ export function buildFourEngineSnapshot(
       status,
       query: run.query,
       options: safeOptionsRecord(run.options),
+      ...(run.requestedOptions ? { requestedOptions: run.requestedOptions } : {}),
+      ...(run.executionSource ? { executionSource: run.executionSource } : {}),
       retrievedAt: runAt,
       fromCache: Boolean(run.fromCache),
       totalAvailable,
@@ -412,12 +422,28 @@ export function buildFourEngineSnapshot(
   });
 
   const allYtRecords: YouTubeSearchEngineRecord[] = [];
-  const seenYtIds = new Set<string>();
+  const seenYtById = new Map<string, YouTubeSearchEngineRecord>();
   for (const run of ytRuns) {
     for (const r of run.records) {
-      if (seenYtIds.has(r.videoId)) continue;
-      seenYtIds.add(r.videoId);
-      allYtRecords.push(r);
+      const existing = seenYtById.get(r.videoId);
+      if (existing) {
+        if (!existing.seenInRunIndexes) existing.seenInRunIndexes = [1];
+        if (!existing.seenInRunIndexes.includes(run.runIndex)) {
+          existing.seenInRunIndexes.push(run.runIndex);
+        }
+        if (!existing.seenInQueries) existing.seenInQueries = [existing.query];
+        if (!existing.seenInQueries.includes(run.query)) {
+          existing.seenInQueries.push(run.query);
+        }
+        continue;
+      }
+      const enriched: YouTubeSearchEngineRecord = {
+        ...r,
+        seenInRunIndexes: [run.runIndex],
+        seenInQueries: [run.query],
+      };
+      seenYtById.set(r.videoId, enriched);
+      allYtRecords.push(enriched);
     }
   }
   const ytTotal =
@@ -468,6 +494,8 @@ export function buildFourEngineSnapshot(
       status,
       query: run.query,
       options: safeOptionsRecord(run.options),
+      ...(run.requestedOptions ? { requestedOptions: run.requestedOptions } : {}),
+      ...(run.executionSource ? { executionSource: run.executionSource } : {}),
       methodology: RADAR_METHODOLOGY,
       sampleConfidence: run.analysis?.sampleConfidence,
       medianViews: finiteOrNull(run.analysis?.medianViews),
@@ -482,7 +510,7 @@ export function buildFourEngineSnapshot(
       includedCount: mapped.records.length,
       omittedCount: mapped.omittedCount,
       error: run.error || run.skippedReason || undefined,
-      records: mapped.records,
+      records: mapped.records.map((rec) => ({ ...rec, runIndex: index + 1 })),
     };
   });
 
@@ -491,7 +519,7 @@ export function buildFourEngineSnapshot(
   const seenRadarPairs = new Set<string>();
   for (const run of radarRuns) {
     for (const r of run.records) {
-      const pairKey = `${r.videoId}::${r.query.toLowerCase()}`;
+      const pairKey = `${r.videoId}::${r.runIndex ?? run.runIndex}::${r.query.toLowerCase()}`;
       if (seenRadarPairs.has(pairKey)) continue;
       seenRadarPairs.add(pairKey);
       allRadarRecords.push(r);
@@ -548,6 +576,8 @@ export function buildFourEngineSnapshot(
       status,
       topic: run.topic,
       options: run.options,
+      ...(run.requestedOptions ? { requestedOptions: run.requestedOptions } : {}),
+      ...(run.executionSource ? { executionSource: run.executionSource } : {}),
       ok: Boolean(run.response?.ok),
       retrievedAt: runAt,
       fromCache: Boolean(run.fromCache),
@@ -619,6 +649,7 @@ export function buildFourEngineSnapshot(
       runIndex: index + 1,
       status,
       targetIds: [...run.targets],
+      ...(run.executionSource ? { executionSource: run.executionSource } : {}),
       retrievedAt: runAt,
       fromCache: Boolean(run.fromCache),
       totalAvailable,
@@ -663,9 +694,9 @@ export function buildFourEngineSnapshot(
     chStatus === 'ok' ? chRuns.every((r) => r.fromCache) : null,
   ].filter((x): x is boolean => x !== null);
 
-  const freshness: 'live' | 'cached' | 'mixed' =
+  const freshness: 'live' | 'cached' | 'mixed' | 'unavailable' =
     cacheFlags.length === 0
-      ? 'live'
+      ? 'unavailable'
       : cacheFlags.every(Boolean)
         ? 'cached'
         : cacheFlags.some(Boolean)
@@ -927,7 +958,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (ytRuns && ytRuns.length > 1) {
     for (const run of ytRuns) {
       lines.push(
-        `- **Run #${run.runIndex}** (status: ${run.status}, ${run.includedCount}/${run.totalAvailable}, query: "${run.query}"${formatOptionsInline(run.options)}):`,
+        `- **Run #${run.runIndex}** (status: ${run.status}, ${run.includedCount}/${run.totalAvailable}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'fallback' ? ', FALLBACK' : ''}, retrieved: ${run.retrievedAt}, query: "${run.query}"${formatOptionsInline(run.options)}):`,
       );
       if (run.records.length === 0) {
         lines.push(`  * No records returned${run.error ? ` (${run.error})` : ''}.`);
@@ -982,7 +1013,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (radarRuns && radarRuns.length > 1) {
     for (const run of radarRuns) {
       lines.push(
-        `- **Radar Run #${run.runIndex}** (query: "${run.query}"${formatOptionsInline(run.options)} | status: ${run.status} | ${run.includedCount}/${run.totalAvailable}) — **Run Baseline:** Median Views: ${fmtNum(run.medianViews)} | Median Views/Day: ${fmtDec(run.medianViewsPerDay, 1)}${run.avgEngagementPct !== null && run.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(run.avgEngagementPct, 2)}%` : ''} | Confidence: ${run.sampleConfidence ?? 'n/a'}${run.marketSignal ? ` | Market Signal: ${run.marketSignal}` : ''}`,
+        `- **Radar Run #${run.runIndex}** (query: "${run.query}"${formatOptionsInline(run.options)} | status: ${run.status} | ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'fallback' ? ' | FALLBACK' : ''} | retrieved: ${run.retrievedAt} | ${run.includedCount}/${run.totalAvailable}) — **Run Baseline:** Median Views: ${fmtNum(run.medianViews)} | Median Views/Day: ${fmtDec(run.medianViewsPerDay, 1)}${run.avgEngagementPct !== null && run.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(run.avgEngagementPct, 2)}%` : ''} | Confidence: ${run.sampleConfidence ?? 'n/a'}${run.marketSignal ? ` | Market Signal: ${run.marketSignal}` : ''}`,
       );
       if (run.records.length === 0) {
         lines.push(`  * No Radar candidates returned${run.error ? ` (${run.error})` : ''}.`);
@@ -1039,7 +1070,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (pyRuns && pyRuns.length > 1) {
     for (const run of pyRuns) {
       lines.push(
-        `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.includedCount}/${run.totalAvailable} rows):`,
+        `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'fallback' ? ', FALLBACK' : ''}, retrieved: ${run.retrievedAt}, ${run.includedCount}/${run.totalAvailable} rows):`,
       );
       if (run.records.length > 0) {
         renderPythonRows(run.records, '  * ');
