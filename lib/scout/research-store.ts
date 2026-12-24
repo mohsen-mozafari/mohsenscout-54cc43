@@ -451,6 +451,23 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
   }),
   warnings: z.array(z.string()),
   discoveredModelsUsed: z.array(z.string()).optional(),
+  orchestrationMode: z.enum(['function_calling', 'json_fallback']).optional(),
+  toolExecutionLog: z
+    .array(
+      z.object({
+        name: z.string(),
+        status: z.enum(['ok', 'skipped', 'failed', 'cached', 'duplicate']),
+        summary: z.string(),
+        count: z.number().optional(),
+        durationMs: z.number().optional(),
+        argsSummary: z.string().optional(),
+      }),
+    )
+    .optional(),
+  httpAttempts: z.number().optional(),
+  sourceMode: z
+    .enum(['google_grounded', 'live_science_apis', 'news_cache', 'model_knowledge'])
+    .optional(),
   completedAt: z.number(),
 });
 

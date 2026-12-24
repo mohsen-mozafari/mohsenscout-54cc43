@@ -11,6 +11,12 @@ import { XMLParser } from 'fast-xml-parser';
  * Zero React Native / Expo imports so unit tests run directly in Node.
  */
 
+export type ScienceEvidenceStatus =
+  | 'preprint'
+  | 'journal_article'
+  | 'institutional_release'
+  | 'news_outlet';
+
 export interface ScienceArticleItem {
   id: string;
   title: string;
@@ -20,6 +26,8 @@ export interface ScienceArticleItem {
   url: string;
   summary: string;
   provider: 'snapi';
+  evidenceStatus?: ScienceEvidenceStatus;
+  retrievedAt?: string;
 }
 
 export interface SciencePaperItem {
@@ -33,6 +41,10 @@ export interface SciencePaperItem {
   citedByCount?: number;
   abstractSnippet: string;
   provider: 'arxiv' | 'openalex';
+  isPreprint?: boolean;
+  peerReviewed?: boolean;
+  evidenceStatus?: ScienceEvidenceStatus;
+  retrievedAt?: string;
 }
 
 export interface ScienceSearchResult {
@@ -41,6 +53,7 @@ export interface ScienceSearchResult {
   articles: ScienceArticleItem[];
   papers: SciencePaperItem[];
   errors: string[];
+  retrievedAt?: string;
 }
 
 export interface ScienceSearchParams {
@@ -59,7 +72,20 @@ const OPENALEX_ENDPOINT = 'https://api.openalex.org/works';
 const OPENALEX_ASTROPHYSICS_CONCEPT = 'C1276947';
 const DEFAULT_TIMEOUT_MS = 12_000;
 
-const OFFICIAL_SITE_RE = /\b(nasa|esa|jpl|stsci|jaxa|csa|cern|eso|noirlab|noaa|space\.gov|science\.nasa|dlr|isro|cnes)\b/i;
+const OFFICIAL_HOST_RE =
+  /(?:^|\.)(?:nasa\.gov|esa\.int|stsci\.edu|webbtelescope\.org|hubblesite\.org|jaxa\.jp|asc-csa\.gc\.ca|cern\.ch|eso\.org|noirlab\.edu|noaa\.gov|dlr\.de|isro\.gov\.in|cnes\.fr)$/i;
+const OFFICIAL_SOURCE_NAME_RE =
+  /^(?:nasa|esa|jpl|stsci|jaxa|csa|cern|eso|noirlab|noaa|dlr|isro|cnes)(?:\b|\s|$)/i;
+
+function isOfficialInstitution(sourceName: string, articleUrl: string): boolean {
+  if (OFFICIAL_SOURCE_NAME_RE.test(sourceName.trim())) return true;
+  try {
+    const parsed = new URL(articleUrl.trim());
+    return OFFICIAL_HOST_RE.test(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
 
 const xmlParser = new XMLParser({
   ignoreAttributes: false,
@@ -227,15 +253,17 @@ async function fetchSnapiArticles(
       const source = asStr(raw.news_site).trim() || 'Spaceflight News';
       const publishedAt = asStr(raw.published_at).trim().slice(0, 10) || undefined;
       const summary = cleanSnippet(asStr(raw.summary), 260);
+      const official = isOfficialInstitution(source, articleUrl);
       items.push({
         id: `snapi:${asStr(raw.id) || articleUrl}`,
         title,
         source,
-        official: OFFICIAL_SITE_RE.test(source) || OFFICIAL_SITE_RE.test(articleUrl),
+        official,
         publishedAt,
         url: articleUrl,
         summary,
         provider: 'snapi',
+        evidenceStatus: official ? 'institutional_release' : 'news_outlet',
       });
     }
     return items;
@@ -290,12 +318,15 @@ async function fetchArxivPapers(
       papers.push({
         id: `arxiv:${idSlug}`,
         title,
-        source: 'arXiv (astro-ph)',
+        source: 'arXiv Preprint (astro-ph)',
         publishedAt,
         url: rawId,
         authors,
         abstractSnippet,
         provider: 'arxiv',
+        isPreprint: true,
+        peerReviewed: false,
+        evidenceStatus: 'preprint',
       });
     }
     return papers;
@@ -353,6 +384,15 @@ async function fetchOpenAlexPapers(
         }
       }
       const abstractSnippet = reconstructOpenAlexAbstract(raw.abstract_inverted_index, 280);
+      const sourceType = sourceObj ? asStr(sourceObj.type).trim().toLowerCase() : '';
+      const isArxivSource =
+        /arxiv/i.test(sourceName) || /arxiv\.org/i.test(candidateUrl) || sourceType === 'repository';
+      const isJournal =
+        !isArxivSource &&
+        (sourceType === 'journal' ||
+          /\b(?:journal|astrophysical|astronomy & astrophysics|monthly notices|nature|science|physical review|icarus)\b/i.test(
+            sourceName,
+          ));
       papers.push({
         id: `openalex:${asStr(raw.id) || candidateUrl}`,
         title,
@@ -364,6 +404,9 @@ async function fetchOpenAlexPapers(
         citedByCount,
         abstractSnippet,
         provider: 'openalex',
+        isPreprint: isArxivSource,
+        peerReviewed: isJournal,
+        evidenceStatus: isJournal ? 'journal_article' : 'preprint',
       });
     }
     return papers;
@@ -451,11 +494,13 @@ export async function searchLiveScienceAndNews(
     papers.push(p);
   }
 
+  const retrievedAt = new Date().toISOString();
   return {
     newsQuery,
     paperQuery,
-    articles,
-    papers,
+    articles: articles.map((a) => ({ ...a, retrievedAt })),
+    papers: papers.map((p) => ({ ...p, retrievedAt })),
     errors,
+    retrievedAt,
   };
 }

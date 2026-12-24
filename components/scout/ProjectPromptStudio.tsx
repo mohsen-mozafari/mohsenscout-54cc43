@@ -99,9 +99,11 @@ import {
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
+import { useNews } from '@/lib/scout/news-store';
 import {
   buildStudioMetaParts,
   resolveWorkflowCopyLabel,
+  selectNewsCandidatesForGemini,
 } from '@/lib/scout/prompt-studio';
 import { useResearch } from '@/lib/scout/research-store';
 import type { GeminiScriptAuditContext, ProjectStudioPrefs } from '@/lib/scout/gemini-types';
@@ -732,6 +734,14 @@ export function ProjectPromptStudio({
 
       const combinedBrief = [project.description, customFocus].filter(Boolean).join('\n').trim();
 
+      const newsState = useNews.getState();
+      const { spaceNewsCandidates, youtubeNewsCandidates } = selectNewsCandidatesForGemini({
+        topic: topicText,
+        brief: combinedBrief,
+        spaceItems: newsState.space.items,
+        youtubeItems: newsState.youtube.items,
+      });
+
       const res = await runGeminiOrchestratedResearch(
         {
           topic: topicText,
@@ -759,8 +769,8 @@ export function ProjectPromptStudio({
           requireWebVerification,
           customFocus,
           selectedAngle,
-          spaceNewsCandidates: [],
-          youtubeNewsCandidates: [],
+          spaceNewsCandidates,
+          youtubeNewsCandidates,
           projectLinkedStories: stories,
           projectLinkedVideos: videos,
           annotations,
@@ -1430,14 +1440,29 @@ export function ProjectPromptStudio({
                 <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[styles.liveQueryText, styles.enLtr]}>
-                    {geminiResult.modelUsed} · R{geminiResult.roundsCompleted} ·{' '}
-                    {geminiResult.grounded
-                      ? 'Google Search'
-                      : (geminiResult.counts.scienceNewsFound ?? 0) +
-                            (geminiResult.counts.sciencePapersFound ?? 0) >
-                          0
+                    {geminiResult.modelUsed} · R{geminiResult.roundsCompleted}
+                    {geminiResult.orchestrationMode
+                      ? ` · ${geminiResult.orchestrationMode === 'function_calling' ? 'Tools' : 'JSON Fallback'}`
+                      : ''}
+                    {typeof geminiResult.httpAttempts === 'number'
+                      ? ` · ${geminiResult.httpAttempts} req`
+                      : ''}
+                    {' · '}
+                    {geminiResult.sourceMode === 'google_grounded'
+                      ? 'Google Grounded'
+                      : geminiResult.sourceMode === 'live_science_apis'
                         ? 'Live Science APIs'
-                        : 'Model Knowledge'}
+                        : geminiResult.sourceMode === 'news_cache'
+                          ? 'News Cache'
+                          : geminiResult.sourceMode === 'model_knowledge'
+                            ? 'Model Knowledge'
+                            : geminiResult.grounded && geminiResult.groundedSources.length > 0
+                              ? 'Google Grounded'
+                              : (geminiResult.counts.scienceNewsFound ?? 0) +
+                                    (geminiResult.counts.sciencePapersFound ?? 0) >
+                                  0
+                                ? 'Live Science APIs'
+                                : 'Model Knowledge'}
                   </Text>
                   <Text style={[styles.liveSummaryText, styles.faRtl]}>
                     {displayFaText(
@@ -1503,6 +1528,30 @@ export function ProjectPromptStudio({
                       : 'off'}{' '}
                     · Channels: {geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
                   </Text>
+                  {geminiResult.toolExecutionLog && geminiResult.toolExecutionLog.length > 0 && (
+                    <View style={{ gap: 2 }}>
+                      <Text style={[styles.checkerFindingTitle, styles.enLtr]}>
+                        Tool calls ({geminiResult.toolExecutionLog.length}):
+                      </Text>
+                      {(() => {
+                        const seen = new Map<string, number>();
+                        return geminiResult.toolExecutionLog.slice(0, 12).map((entry) => {
+                          const base = `${entry.name}-${entry.status}-${entry.argsSummary || entry.summary}`;
+                          const n = (seen.get(base) ?? 0) + 1;
+                          seen.set(base, n);
+                          const stableKey = n === 1 ? base : `${base}#${n}`;
+                          return (
+                            <Text
+                              key={stableKey}
+                              style={[styles.checkerFindingDetail, styles.enLtr]}
+                            >
+                              [{entry.status}] {entry.name}: {entry.summary}
+                            </Text>
+                          );
+                        });
+                      })()}
+                    </View>
+                  )}
                   {geminiResult.fallbackHistory.length > 0 && (
                     <Text style={[styles.liveWarnText, styles.enLtr]}>
                       Fallback ({geminiResult.fallbackHistory.length}):{' '}

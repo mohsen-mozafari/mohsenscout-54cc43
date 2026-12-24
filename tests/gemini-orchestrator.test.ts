@@ -11,7 +11,15 @@ import {
   extractJsonFromGeminiText,
   GeminiApiError,
   generateWithGemini,
+  type GeminiContent,
 } from '../lib/scout/gemini-client';
+import {
+  createGeminiToolBudget,
+  executeGeminiToolCall,
+  GEMINI_TOOL_DECLARATIONS,
+  GEMINI_TOOL_NAMES,
+  type GeminiToolExecutionContext,
+} from '../lib/scout/gemini-tools';
 import {
   buildGeminiChannelContext,
   buildGeminiCosyVoiceContext,
@@ -747,6 +755,7 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
       maxRounds: 2,
     },
     {
+      enableFunctionCalling: false,
       deps: {
         callGemini: async (opts) => {
           geminiCallCount += 1;
@@ -2535,6 +2544,7 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
       isAndroid: false,
     },
     {
+      enableFunctionCalling: false,
       deps: {
         callGemini: async (opts) => {
           callNum += 1;
@@ -3059,3 +3069,726 @@ void test('runGeminiOrchestratedResearch auto-discovers models and injects compe
   assert.match(result.englishPrompt, /Wait why does not the camera melt/);
   assert.ok(result.warnings.some((w) => w.includes('gemini-2.5-flash-lite')));
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// MASTER UPGRADE: NATIVE FUNCTION CALLING, TOOL REGISTRY & SOURCE INTEGRITY
+// ═══════════════════════════════════════════════════════════════════════════════
+
+function buildTestToolContext(
+  overrides?: Partial<GeminiToolExecutionContext>,
+): GeminiToolExecutionContext {
+  return {
+    topic: 'JWST Hycean exoplanets',
+    manualBrief: 'Focus on K2-18 b spectroscopy',
+    selectedAngle: 'Measurement uncertainty vs headline hype',
+    youtubeApiKey: 'YT_SECRET_TEST_KEY_999',
+    geminiApiKey: 'GEM_SECRET_TEST_KEY_888',
+    isAndroid: false,
+    spaceNewsCandidates: [
+      {
+        id: 'sn1',
+        desk: 'space',
+        title: 'JWST K2-18 b atmosphere spectrum update',
+        source: 'NASA',
+        official: true,
+        url: 'https://science.nasa.gov/k2-18b-update',
+        summary: 'Spectroscopic follow-up observations.',
+      },
+    ],
+    youtubeNewsCandidates: [],
+    projectLinkedStories: [
+      {
+        id: 'ps1',
+        title: 'Saved Project Story',
+        summary: 'User saved background',
+        body: '',
+        date: Date.UTC(2026, 1, 10),
+        source: 'ESA',
+        official: true,
+        url: 'https://esa.int/jwst-saved',
+        publisher: 'ESA',
+      },
+    ],
+    projectLinkedVideos: [],
+    annotations: { ps1: { tag: 'Needs Check', note: 'Check error bars' } },
+    timestampNotes: {},
+    glossary: [{ id: 'g1', source: 'DMS', target: 'دی‌متیل سولفاید' }],
+    snapshot: {
+      youtubeVideos: [],
+      radarAnalysis: null,
+      channelAnalyses: [],
+      channelErrors: [],
+      pythonResponse: null,
+      scienceResult: null,
+      videoIntelById: new Map(),
+    },
+    budget: createGeminiToolBudget({ maxTotalExecutions: 8, maxPerTool: 2 }),
+    runScienceSearch: async (params) => ({
+      newsQuery: params.newsQuery,
+      paperQuery: params.paperQuery ?? params.newsQuery,
+      retrievedAt: '2026-03-01T10:00:00.000Z',
+      articles: [
+        {
+          id: 'a1',
+          title: 'Webb revisits K2-18 b',
+          source: 'SpaceNews',
+          official: false,
+          evidenceStatus: 'news_outlet',
+          publishedAt: '2026-02-20T00:00:00Z',
+          retrievedAt: '2026-03-01T10:00:00.000Z',
+          url: 'https://spacenews.com/nasa-webb-k2-18b',
+          summary: 'Independent coverage.',
+          provider: 'snapi',
+        },
+      ],
+      papers: [
+        {
+          id: 'p1',
+          title: 'Constraints on K2-18 b DMS',
+          source: 'arXiv Preprint (astro-ph)',
+          provider: 'arxiv',
+          isPreprint: true,
+          peerReviewed: false,
+          evidenceStatus: 'preprint',
+          publishedAt: '2026-02-15T00:00:00Z',
+          retrievedAt: '2026-03-01T10:00:00.000Z',
+          authors: ['A. Researcher'],
+          url: 'https://arxiv.org/abs/2602.01234',
+          abstractSnippet: 'Preliminary spectral fit.',
+        },
+      ],
+      errors: [],
+    }),
+    runYouTubeSearch: async () => [
+      {
+        id: 'ytVid001abc',
+        title: 'K2-18 b Explained',
+        channel: 'Cool Worlds Lab',
+        channelId: 'UCcoolworlds1234567890',
+        duration: '18:00',
+        date: '2026-02-01T00:00:00Z',
+        description: 'Description text is NOT a transcript',
+        stats: [],
+      },
+    ],
+    runRadarSearch: async () =>
+      analyzeOpportunityVideos([], Date.now(), { query: 'K2-18 b' }),
+    runChannelAudit: async () => {
+      throw new Error('Channel lookup failed with key YT_SECRET_TEST_KEY_999');
+    },
+    runPythonScout: async () => ({
+      ok: true,
+      topic: 'K2-18 b',
+      rows: [{ video_id: 'pyVid001abc', title: 'K2-18 b Breakout', views: 54000 }],
+      workbookFileName: null,
+      quota: { searchCalls: 1, generalUnits: 2 },
+      warnings: [],
+      error: null,
+    }),
+    fetchVideoIntel: async (video) => ({
+      videoId: video.id,
+      openingHook: '',
+      excerpt: '',
+      wordCount: 0,
+      chapters: [],
+      topComments: [],
+      captionsError: 'no-captions',
+      fetchedAt: Date.now(),
+    }),
+    ...overrides,
+  };
+}
+
+void test('gemini-client preserves parallel functionCalls, rawContent thoughtSignature, and skips malformed calls', async () => {
+  const capturedBodies: string[] = [];
+  const fcFetch: typeof fetch = async (_url, init) => {
+    capturedBodies.push(typeof init?.body === 'string' ? init.body : '');
+    return makeJsonResponse(200, {
+      candidates: [
+        {
+          content: {
+            role: 'model',
+            parts: [
+              { text: 'Checking evidence first.' },
+              {
+                functionCall: { name: 'search_scientific_sources', args: { newsQuery: 'K2-18 b' } },
+                thoughtSignature: 'SIG_ALPHA_12345',
+              },
+              {
+                functionCall: { name: 'search_youtube_videos', args: { query: 'K2-18 b JWST' } },
+              },
+              {
+                functionCall: { name: '', args: { bad: true } },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  };
+
+  const session = createGeminiSession({ maxHttpAttempts: 8 });
+  const res = await generateWithGemini({
+    apiKey: 'TEST_KEY',
+    prompt: 'Research K2-18 b',
+    selectedModel: 'gemini-3.6-flash',
+    discoveredModels: ['gemini-3.6-flash'],
+    functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+    toolConfig: { functionCallingConfig: { mode: 'AUTO' } },
+    jsonMode: true,
+    enableGoogleSearch: false,
+    session,
+    fetchImpl: fcFetch,
+  });
+
+  // Never send responseMimeType alongside functionDeclarations.
+  const sentBody: unknown = JSON.parse(capturedBodies[0]);
+  assert.ok(sentBody && typeof sentBody === 'object' && !Array.isArray(sentBody));
+  const bodyObj = sentBody as { tools?: unknown; generationConfig?: Record<string, unknown> };
+  assert.ok(Array.isArray(bodyObj.tools));
+  assert.equal(
+    bodyObj.generationConfig ? 'responseMimeType' in bodyObj.generationConfig : false,
+    false,
+  );
+  assert.equal(res.text, 'Checking evidence first.');
+  assert.equal(res.functionCalls?.length, 2);
+  assert.equal(res.invalidFunctionCalls, 1);
+  assert.equal(res.httpAttempts, 1);
+  assert.equal(res.rawContent?.parts[1]?.thoughtSignature, 'SIG_ALPHA_12345');
+  assert.equal(res.grounded, false);
+});
+
+const emptyGroundingFetch: typeof fetch = async () =>
+  makeJsonResponse(200, {
+    candidates: [
+      {
+        content: { parts: [{ text: '{"webFindings":[]}' }] },
+        groundingMetadata: { webSearchQueries: ['mars water'], groundingChunks: [] },
+      },
+    ],
+  });
+
+void test('gemini-client sets grounded=false when google_search returns zero groundingChunks', async () => {
+  const res = await generateWithGemini({
+    apiKey: 'TEST_KEY',
+    prompt: 'Check mars water',
+    selectedModel: 'gemini-3.6-flash',
+    discoveredModels: ['gemini-3.6-flash'],
+    enableGoogleSearch: true,
+    fetchImpl: emptyGroundingFetch,
+  });
+  assert.equal(res.groundedSources.length, 0);
+  assert.equal(res.grounded, false);
+});
+
+void test('gemini-client enforces maxHttpAttempts budget and throws budget_exhausted', async () => {
+  let called = 0;
+  const session = createGeminiSession({ maxHttpAttempts: 1 });
+  const okFetch: typeof fetch = async () => {
+    called += 1;
+    return makeJsonResponse(200, {
+      candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+    });
+  };
+  await generateWithGemini({
+    apiKey: 'TEST_KEY',
+    prompt: 'First',
+    selectedModel: 'gemini-3.6-flash',
+    discoveredModels: ['gemini-3.6-flash'],
+    session,
+    fetchImpl: okFetch,
+  });
+  await assert.rejects(
+    () =>
+      generateWithGemini({
+        apiKey: 'TEST_KEY',
+        prompt: 'Second',
+        selectedModel: 'gemini-3.6-flash',
+        discoveredModels: ['gemini-3.6-flash'],
+        session,
+        fetchImpl: okFetch,
+      }),
+    (err: unknown) => err instanceof GeminiApiError && err.kind === 'budget_exhausted',
+  );
+  assert.equal(called, 1);
+});
+
+void test('gemini-tools allowlist, validation, secret redaction, dedupe, clamping, and missing metrics', async () => {
+  const declaredNames = GEMINI_TOOL_DECLARATIONS.map((d) => d.name);
+  assert.deepEqual([...declaredNames].sort(), [...GEMINI_TOOL_NAMES].sort());
+  // Ensure no declaration asks for an API key.
+  assert.equal(/apikey|api_key|secret/i.test(JSON.stringify(GEMINI_TOOL_DECLARATIONS)), false);
+
+  const ctx = buildTestToolContext();
+
+  // Unknown tool rejected.
+  const badTool = await executeGeminiToolCall(
+    { name: 'delete_all_projects', args: {} },
+    ctx,
+  );
+  assert.equal(badTool.logEntry.status, 'failed');
+
+  // Invalid Zod args rejected.
+  const badArgs = await executeGeminiToolCall(
+    { name: 'analyze_youtube_channel', args: { channelTarget: 'not a handle' } },
+    ctx,
+  );
+  assert.equal(badArgs.logEntry.status, 'failed');
+
+  // Clamping & source integrity on search_scientific_sources.
+  const sci1 = await executeGeminiToolCall(
+    {
+      name: 'search_scientific_sources',
+      args: { newsQuery: 'K2-18 b', maxArticles: 999, apiKey: 'LEAK_ME' },
+    },
+    ctx,
+  );
+  assert.equal(sci1.logEntry.status, 'ok');
+  assert.equal(sci1.logEntry.argsSummary?.includes('LEAK_ME'), false);
+  assert.ok(Array.isArray(sci1.response.papers));
+  const sciPaper0: unknown = sci1.response.papers[0];
+  assert.ok(sciPaper0 && typeof sciPaper0 === 'object');
+  assert.equal('isPreprint' in sciPaper0 ? sciPaper0.isPreprint : undefined, true);
+  assert.equal('peerReviewed' in sciPaper0 ? sciPaper0.peerReviewed : undefined, false);
+  assert.equal('evidenceStatus' in sciPaper0 ? sciPaper0.evidenceStatus : undefined, 'preprint');
+
+  // Duplicate call reuses cached result without re-running.
+  const sciDup = await executeGeminiToolCall(
+    {
+      name: 'search_scientific_sources',
+      args: { maxArticles: 999, newsQuery: 'K2-18 b' },
+    },
+    ctx,
+  );
+  assert.equal(sciDup.logEntry.status, 'duplicate');
+  assert.equal(sciDup.cacheHit, true);
+
+  // Missing YouTube views stay null (never coerced to 0).
+  const ytRes = await executeGeminiToolCall(
+    { name: 'search_youtube_videos', args: { query: 'K2-18 b', count: 50 } },
+    ctx,
+  );
+  assert.equal(ytRes.logEntry.status, 'ok');
+  assert.ok(Array.isArray(ytRes.response.videos));
+  const ytVideo0: unknown = ytRes.response.videos[0];
+  assert.ok(ytVideo0 && typeof ytVideo0 === 'object');
+  assert.equal('views' in ytVideo0 ? ytVideo0.views : undefined, null);
+
+  // Missing captions reported honestly — never treats description as transcript.
+  const intelRes = await executeGeminiToolCall(
+    { name: 'fetch_video_intelligence', args: { videoId: 'ytVid001abc' } },
+    ctx,
+  );
+  assert.equal(intelRes.response.captionsAvailable, false);
+  assert.equal(intelRes.response.transcriptExcerpt, null);
+
+  // Python Scout skipped on non-Android.
+  const pyRes = await executeGeminiToolCall(
+    { name: 'run_python_scout', args: { topic: 'K2-18 b' } },
+    ctx,
+  );
+  assert.equal(pyRes.logEntry.status, 'skipped');
+
+  // Secret redacted from error messages.
+  const errRes = await executeGeminiToolCall(
+    { name: 'analyze_youtube_channel', args: { channelTarget: '@coolworldslab' } },
+    ctx,
+  );
+  assert.equal(errRes.logEntry.status, 'failed');
+  assert.equal(String(errRes.response.error).includes('YT_SECRET_TEST_KEY_999'), false);
+  assert.ok(String(errRes.response.error).includes('[REDACTED]'));
+
+  // Missing YouTube API key yields skipped.
+  const noYtCtx = buildTestToolContext({ youtubeApiKey: '' });
+  const ytSkipped = await executeGeminiToolCall(
+    { name: 'search_youtube_videos', args: { query: 'K2-18 b' } },
+    noYtCtx,
+  );
+  assert.equal(ytSkipped.logEntry.status, 'skipped');
+
+  // News cache explicitly marked discovery only.
+  const cacheRes = await executeGeminiToolCall(
+    { name: 'search_project_news_cache', args: { query: 'K2-18' } },
+    ctx,
+  );
+  assert.equal(cacheRes.response.retrievedFrom, 'cache');
+  assert.match(String(cacheRes.response.note), /NOT independent scientific verification/i);
+});
+
+void test('runGeminiOrchestratedResearch executes native parallel + multi-turn Function Calling and preserves thoughtSignature', async () => {
+  const seenTurn2Contents: GeminiContent[][] = [];
+  let fcCallIndex = 0;
+
+  const result = await runGeminiOrchestratedResearch(
+    {
+      topic: 'K2-18 b JWST biosignature',
+      geminiApiKey: 'KEY',
+      youtubeApiKey: 'YTKEY',
+      selectedModel: 'gemini-3.6-flash',
+      discoveredModels: ['gemini-3.6-flash'],
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: true,
+      projectLinkedStories: [
+        {
+          id: 'ps1',
+          title: 'Saved ESA release',
+          summary: 'Background',
+          body: '',
+          date: Date.UTC(2026, 1, 10),
+          source: 'ESA',
+          official: true,
+          url: 'https://esa.int/jwst-saved',
+          publisher: 'ESA',
+        },
+      ],
+      maxRounds: 1,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        runScienceSearch: async (params) => ({
+          newsQuery: params.newsQuery,
+          paperQuery: params.paperQuery ?? params.newsQuery,
+          retrievedAt: '2026-03-01T10:00:00.000Z',
+          articles: [
+            {
+              id: 's1',
+              title: 'NASA Webb K2-18 b observations',
+              source: 'NASA',
+              official: true,
+              evidenceStatus: 'institutional_release',
+              url: 'https://science.nasa.gov/webb-k2-18b',
+              summary: 'Observed methane and CO2.',
+              provider: 'snapi',
+            },
+          ],
+          papers: [],
+          errors: [],
+        }),
+        runYouTubeSearch: async () => [
+          {
+            id: 'realVid1234',
+            title: 'K2-18 b Spectrum Analysis',
+            channel: 'Cool Worlds Lab',
+            channelId: 'UCcoolworlds1234567890',
+            duration: '14:00',
+            date: '2026-02-01T00:00:00Z',
+            description: '',
+            stats: [{ label: 'views', count: '120000' }],
+          },
+        ],
+        fetchVideoIntel: async (video) => ({
+          videoId: video.id,
+          openingHook: 'When JWST pointed at K2-18 b, something unexpected stood out.',
+          excerpt: 'Spectral analysis transcript excerpt.',
+          wordCount: 900,
+          chapters: [{ timestamp: '00:00', seconds: 0, title: 'Intro' }],
+          topComments: ['What about the error bars?'],
+          fetchedAt: Date.now(),
+        }),
+        callGemini: async (opts) => {
+          if (opts.functionDeclarations?.length) {
+            fcCallIndex += 1;
+            if (fcCallIndex === 1) {
+              return {
+                text: '',
+                model: 'gemini-3.6-flash',
+                grounded: false,
+                groundedSources: [],
+                searchQueries: [],
+                fallbackHistory: [],
+                functionCalls: [
+                  { name: 'search_scientific_sources', args: { newsQuery: 'K2-18 b JWST' } },
+                  { name: 'search_youtube_videos', args: { query: 'K2-18 b spectrum' } },
+                ],
+                rawContent: {
+                  role: 'model',
+                  parts: [
+                    {
+                      functionCall: {
+                        name: 'search_scientific_sources',
+                        args: { newsQuery: 'K2-18 b JWST' },
+                      },
+                      thoughtSignature: 'PRESERVE_ME_SIG',
+                    },
+                    {
+                      functionCall: {
+                        name: 'search_youtube_videos',
+                        args: { query: 'K2-18 b spectrum' },
+                      },
+                    },
+                  ],
+                },
+              };
+            }
+            if (fcCallIndex === 2) {
+              seenTurn2Contents.push(opts.contents ?? []);
+              return {
+                text: '',
+                model: 'gemini-3.6-flash',
+                grounded: false,
+                groundedSources: [],
+                searchQueries: [],
+                fallbackHistory: [],
+                functionCalls: [
+                  { name: 'fetch_video_intelligence', args: { videoId: 'realVid1234' } },
+                ],
+                rawContent: {
+                  role: 'model',
+                  parts: [
+                    {
+                      functionCall: {
+                        name: 'fetch_video_intelligence',
+                        args: { videoId: 'realVid1234' },
+                      },
+                    },
+                  ],
+                },
+              };
+            }
+            return {
+              text: 'Evidence gathering complete.',
+              model: 'gemini-3.6-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+              functionCalls: [],
+            };
+          }
+          // Stage 3 audit call (separate from Function Calling!)
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                {
+                  videoId: 'realVid1234',
+                  tab: 'youtubeSearch',
+                  reason: 'Direct spectroscopy match',
+                },
+              ],
+              acceptedChannels: [],
+              acceptedNews: [
+                {
+                  id: 's1',
+                  title: 'NASA Webb K2-18 b observations',
+                  source: 'NASA',
+                  official: true,
+                  url: 'https://science.nasa.gov/webb-k2-18b',
+                  keyTakeaway: 'Methane and CO2 detected.',
+                  epistemicStatus: 'measured',
+                },
+                {
+                  id: 'saved-ok',
+                  title: 'Saved ESA release',
+                  source: 'ESA',
+                  official: true,
+                  url: 'https://esa.int/jwst-saved',
+                  keyTakeaway: 'Project context link preserved.',
+                  epistemicStatus: 'news',
+                },
+              ],
+              acceptedYouTubeUpdates: [],
+              rejectedItems: [],
+              webFindings: [
+                {
+                  title: 'Invented Hallucinated Paper',
+                  url: 'https://fake.example/invented',
+                  sourceName: 'Fake Journal',
+                  publishedOrYear: '2026',
+                  keyFact: 'Should be dropped by URL gate',
+                  epistemicStatus: 'measured',
+                },
+              ],
+              qualityPassed: true,
+              completenessNoteFa: 'کامل است.',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-3.6-flash',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+      },
+    },
+  );
+
+  assert.equal(result.orchestrationMode, 'function_calling');
+  assert.equal(result.sourceMode, 'live_science_apis');
+  assert.equal(result.grounded, false);
+  // thoughtSignature preserved verbatim in turn 2 request history.
+  const echoedModelTurn = seenTurn2Contents[0]?.[1];
+  assert.equal(echoedModelTurn?.parts[0]?.thoughtSignature, 'PRESERVE_ME_SIG');
+  // URL gate allowed projectLinkedStories URL & real SNAPI URL, dropped invented URL.
+  assert.equal(result.audit.acceptedNews.length, 2);
+  assert.equal(result.audit.webFindings.length, 0);
+  // Tool execution log recorded parallel + follow-up calls.
+  assert.equal(result.toolExecutionLog?.length, 3);
+  assert.ok(result.audit.acceptedVideos[0]?.openingHook?.includes('K2-18 b'));
+});
+
+void test('runGeminiOrchestratedResearch falls back cleanly to json_fallback on FC bad_request', async () => {
+  let sawPlanCall = false;
+  const result = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Black hole accretion disk',
+      geminiApiKey: 'KEY',
+      selectedModel: 'gemini-2.5-flash',
+      discoveredModels: ['gemini-2.5-flash'],
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      maxRounds: 1,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        callGemini: async (opts) => {
+          if (opts.functionDeclarations?.length) {
+            throw new GeminiApiError('Function declarations not supported', 'bad_request', {
+              status: 400,
+              model: 'gemini-2.5-flash',
+            });
+          }
+          if (!sawPlanCall) {
+            sawPlanCall = true;
+            return {
+              text: JSON.stringify({
+                rationaleFa: 'برنامه fallback',
+                youtubeSearch: { query: 'black hole accretion disk' },
+                opportunityRadar: { query: 'black hole disk' },
+              }),
+              model: 'gemini-2.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [],
+              acceptedChannels: [],
+              acceptedNews: [],
+              acceptedYouTubeUpdates: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+              completenessNoteFa: 'Fallback OK',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-2.5-flash',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+      },
+    },
+  );
+  assert.equal(sawPlanCall, true);
+  assert.equal(result.orchestrationMode, 'json_fallback');
+  assert.equal(result.sourceMode, 'model_knowledge');
+});
+
+const scienceIntegrityMockFetch: typeof fetch = async (input) => {
+  const url = getRequestUrl(input);
+  if (url.includes('spaceflightnewsapi.net')) {
+    return makeJsonResponse(200, {
+      results: [
+        {
+          id: 101,
+          title: 'Third party story mentioning NASA in slug',
+          url: 'https://randomblog.example/nasa-europa-rumor',
+          news_site: 'Random Space Blog',
+          summary: 'Coverage mentioning NASA.',
+          published_at: '2026-02-10T00:00:00Z',
+        },
+        {
+          id: 102,
+          title: 'Official NASA mission update',
+          url: 'https://science.nasa.gov/missions/europa-clipper',
+          news_site: 'SpaceNews Feed',
+          summary: 'Direct official release.',
+          published_at: '2026-02-11T00:00:00Z',
+        },
+      ],
+    });
+  }
+  if (url.includes('export.arxiv.org')) {
+    return new Response(
+      `<?xml version="1.0" encoding="UTF-8"?>
+        <feed xmlns="http://www.w3.org/2005/Atom">
+          <entry>
+            <id>https://arxiv.org/abs/2602.99999</id>
+            <title>Europa Plume Constraints</title>
+            <summary>Preprint abstract text.</summary>
+            <published>2026-02-01T00:00:00Z</published>
+            <author><name>J. Doe</name></author>
+          </entry>
+        </feed>`,
+      { status: 200, headers: { 'Content-Type': 'application/atom+xml' } },
+    );
+  }
+  return makeJsonResponse(200, {
+    results: [
+      {
+        id: 'https://openalex.org/W1',
+        title: 'Peer-Reviewed Europa Ocean Study',
+        publication_date: '2026-01-15',
+        doi: 'https://doi.org/10.1038/s41550-026-00001',
+        cited_by_count: 14,
+        primary_location: {
+          source: { display_name: 'Nature Astronomy', type: 'journal' },
+        },
+        authorships: [{ author: { display_name: 'M. Scientist' } }],
+        abstract_inverted_index: { Europa: [0], ocean: [1] },
+      },
+    ],
+  });
+};
+
+void test('science-search enforces strict institutional official check and marks arXiv as non-peer-reviewed preprint', async () => {
+  const sci = await searchLiveScienceAndNews({
+    newsQuery: 'Europa Clipper',
+    paperQuery: 'Europa plume',
+    fetchImpl: scienceIntegrityMockFetch,
+  });
+
+  assert.ok(sci.retrievedAt);
+  const thirdParty = sci.articles.find((a) => a.id === 'snapi:101');
+  assert.equal(thirdParty?.official, false);
+  assert.equal(thirdParty?.evidenceStatus, 'news_outlet');
+  const officialItem = sci.articles.find((a) => a.id === 'snapi:102');
+  assert.equal(officialItem?.official, true);
+  assert.equal(officialItem?.evidenceStatus, 'institutional_release');
+
+  const arxivPaper = sci.papers.find((p) => p.provider === 'arxiv');
+  assert.equal(arxivPaper?.isPreprint, true);
+  assert.equal(arxivPaper?.peerReviewed, false);
+  assert.equal(arxivPaper?.evidenceStatus, 'preprint');
+
+  const oaPaper = sci.papers.find((p) => p.provider === 'openalex');
+  assert.equal(oaPaper?.isPreprint, false);
+  assert.equal(oaPaper?.peerReviewed, true);
+  assert.equal(oaPaper?.evidenceStatus, 'journal_article');
+});
+

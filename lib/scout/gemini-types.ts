@@ -221,7 +221,26 @@ export interface GeminiResearchResult {
   counts: GeminiTabSummaryCounts;
   warnings: string[];
   discoveredModelsUsed?: string[];
+  orchestrationMode?: 'function_calling' | 'json_fallback';
+  toolExecutionLog?: GeminiToolExecutionEntry[];
+  httpAttempts?: number;
+  sourceMode?: GeminiSourceMode;
   completedAt: number;
+}
+
+export type GeminiSourceMode =
+  | 'google_grounded'
+  | 'live_science_apis'
+  | 'news_cache'
+  | 'model_knowledge';
+
+export interface GeminiToolExecutionEntry {
+  name: string;
+  status: 'ok' | 'skipped' | 'failed' | 'cached' | 'duplicate';
+  summary: string;
+  count?: number;
+  durationMs?: number;
+  argsSummary?: string;
 }
 
 export interface GeminiScriptAuditIssue {

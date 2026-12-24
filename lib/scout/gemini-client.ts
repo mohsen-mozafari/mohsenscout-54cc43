@@ -21,6 +21,7 @@ export type GeminiErrorKind =
   | 'rate_limit'
   | 'model_missing'
   | 'grounding_unavailable'
+  | 'budget_exhausted'
   | 'timeout'
   | 'network'
   | 'server'
@@ -30,20 +31,63 @@ export type GeminiErrorKind =
 
 export type ThinkingMode = 'none' | 'low' | 'balanced';
 
+export interface GeminiFunctionDeclaration {
+  name: string;
+  description: string;
+  parameters?: Record<string, unknown>;
+}
+
+export interface GeminiFunctionCall {
+  name: string;
+  args: Record<string, unknown>;
+  id?: string;
+}
+
+export interface GeminiFunctionResponsePart {
+  name: string;
+  response: Record<string, unknown>;
+  id?: string;
+}
+
+export interface GeminiContentPart {
+  text?: string;
+  thought?: boolean;
+  thoughtSignature?: string;
+  functionCall?: GeminiFunctionCall;
+  functionResponse?: GeminiFunctionResponsePart;
+  [key: string]: unknown;
+}
+
+export interface GeminiContent {
+  role: string;
+  parts: GeminiContentPart[];
+}
+
+export interface GeminiToolConfig {
+  functionCallingConfig?: {
+    mode: 'AUTO' | 'ANY' | 'NONE';
+    allowedFunctionNames?: string[];
+  };
+}
+
 export interface GeminiSessionState {
   preferredWorkingModel?: string;
   exhaustedDailyModels: Set<string>;
   cooldownModels: Map<string, number>;
   groundingBlocked: boolean;
   lastRequestEndedAt: number;
+  httpAttempts: number;
+  maxHttpAttempts?: number;
 }
 
-export function createGeminiSession(): GeminiSessionState {
+export function createGeminiSession(options?: { maxHttpAttempts?: number }): GeminiSessionState {
   return {
     exhaustedDailyModels: new Set<string>(),
     cooldownModels: new Map<string, number>(),
     groundingBlocked: false,
     lastRequestEndedAt: 0,
+    httpAttempts: 0,
+    maxHttpAttempts: options?.maxHttpAttempts,
   };
 }
 
@@ -82,10 +126,13 @@ export interface GroundedSource {
 export interface GeminiCallOptions {
   apiKey: string;
   prompt: string;
+  contents?: GeminiContent[];
   systemInstruction?: string;
   selectedModel?: string;
   discoveredModels?: readonly string[];
   enableGoogleSearch?: boolean;
+  functionDeclarations?: readonly GeminiFunctionDeclaration[];
+  toolConfig?: GeminiToolConfig;
   jsonMode?: boolean;
   thinkingMode?: ThinkingMode;
   taskTier?: GeminiTaskTier;
@@ -116,6 +163,10 @@ export interface GeminiCallResult {
   groundedSources: GroundedSource[];
   searchQueries: string[];
   fallbackHistory: GeminiFallbackEvent[];
+  rawContent?: GeminiContent;
+  functionCalls?: GeminiFunctionCall[];
+  invalidFunctionCalls?: number;
+  httpAttempts?: number;
 }
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
@@ -368,6 +419,29 @@ interface ExtractedPayload {
   finishReason: string;
   blockReason: string;
   thoughtsTokenCount: number;
+  rawContent?: GeminiContent;
+  functionCalls: GeminiFunctionCall[];
+  invalidFunctionCalls: number;
+}
+
+function cloneRawContent(raw: Record<string, unknown>): GeminiContent | undefined {
+  if (!Array.isArray(raw.parts)) return undefined;
+  try {
+    const cloned: unknown = JSON.parse(JSON.stringify(raw));
+    if (!isPlainRecord(cloned) || !Array.isArray(cloned.parts)) return undefined;
+    const parts: GeminiContentPart[] = [];
+    for (const item of cloned.parts) {
+      if (isPlainRecord(item)) {
+        parts.push(item);
+      }
+    }
+    return {
+      role: typeof cloned.role === 'string' && cloned.role.trim() ? cloned.role : 'model',
+      parts,
+    };
+  } catch {
+    return undefined;
+  }
 }
 
 function extractGroundingAndText(payload: unknown): ExtractedPayload {
@@ -376,12 +450,24 @@ function extractGroundingAndText(payload: unknown): ExtractedPayload {
   const queries: string[] = [];
   const seenQueries = new Set<string>();
   const textParts: string[] = [];
+  const functionCalls: GeminiFunctionCall[] = [];
+  let invalidFunctionCalls = 0;
+  let rawContent: GeminiContent | undefined;
   let finishReason = '';
   let blockReason = '';
   let thoughtsTokenCount = 0;
 
   if (!isPlainRecord(payload)) {
-    return { text: '', sources, queries, finishReason, blockReason, thoughtsTokenCount };
+    return {
+      text: '',
+      sources,
+      queries,
+      finishReason,
+      blockReason,
+      thoughtsTokenCount,
+      functionCalls,
+      invalidFunctionCalls,
+    };
   }
 
   if (
@@ -398,7 +484,16 @@ function extractGroundingAndText(payload: unknown): ExtractedPayload {
   }
 
   if (!Array.isArray(payload.candidates)) {
-    return { text: '', sources, queries, finishReason, blockReason, thoughtsTokenCount };
+    return {
+      text: '',
+      sources,
+      queries,
+      finishReason,
+      blockReason,
+      thoughtsTokenCount,
+      functionCalls,
+      invalidFunctionCalls,
+    };
   }
 
   for (let ci = 0; ci < payload.candidates.length; ci += 1) {
@@ -408,8 +503,31 @@ function extractGroundingAndText(payload: unknown): ExtractedPayload {
       finishReason = cand.finishReason;
     }
     if (ci === 0 && isPlainRecord(cand.content) && Array.isArray(cand.content.parts)) {
+      rawContent = cloneRawContent(cand.content);
       for (const part of cand.content.parts) {
-        if (!isPlainRecord(part) || part.thought === true) continue;
+        if (!isPlainRecord(part)) continue;
+        if (isPlainRecord(part.functionCall)) {
+          const fc = part.functionCall;
+          const name = typeof fc.name === 'string' ? fc.name.trim() : '';
+          if (!name) {
+            invalidFunctionCalls += 1;
+            continue;
+          }
+          if (fc.args !== undefined && !isPlainRecord(fc.args)) {
+            invalidFunctionCalls += 1;
+            continue;
+          }
+          const parsedCall: GeminiFunctionCall = {
+            name,
+            args: isPlainRecord(fc.args) ? fc.args : {},
+          };
+          if (typeof fc.id === 'string' && fc.id.trim()) {
+            parsedCall.id = fc.id.trim();
+          }
+          functionCalls.push(parsedCall);
+          continue;
+        }
+        if (part.thought === true) continue;
         if (typeof part.text === 'string') textParts.push(part.text);
       }
     }
@@ -444,6 +562,9 @@ function extractGroundingAndText(payload: unknown): ExtractedPayload {
     finishReason,
     blockReason,
     thoughtsTokenCount,
+    rawContent,
+    functionCalls,
+    invalidFunctionCalls,
   };
 }
 
@@ -511,6 +632,8 @@ function formatFallbackReason(err: GeminiApiError): string {
       return 'محدودیت نرخ موقت (RPM)';
     case 'grounding_unavailable':
       return 'عدم پشتیبانی/سهمیه Google Search';
+    case 'budget_exhausted':
+      return 'اتمام بودجه درخواست‌های این اجرا';
     case 'empty':
       return err.emptyReason === 'max_tokens' ? 'پرشدن سقف توکن تفکر' : 'پاسخ خالی مدل';
     case 'timeout':
@@ -531,18 +654,43 @@ async function callSingleModel(
   model: string,
   options: GeminiCallOptions,
   attempt: SingleModelAttemptConfig,
-): Promise<{ text: string; sources: GroundedSource[]; queries: string[]; sentThinking: boolean }> {
+): Promise<{
+  text: string;
+  sources: GroundedSource[];
+  queries: string[];
+  sentThinking: boolean;
+  rawContent?: GeminiContent;
+  functionCalls: GeminiFunctionCall[];
+  invalidFunctionCalls: number;
+}> {
+  const session = options.session;
+  if (
+    session &&
+    typeof session.maxHttpAttempts === 'number' &&
+    session.httpAttempts >= session.maxHttpAttempts
+  ) {
+    throw new GeminiApiError(
+      `سقف ایمن درخواست‌های Gemini در این اجرا (${session.maxHttpAttempts} درخواست) پر شد؛ نتایج جزئی حفظ می‌شوند.`,
+      'budget_exhausted',
+      { model },
+    );
+  }
+
   const fetchImpl = options.fetchImpl ?? fetch;
   const endpoint = `${GEMINI_API_BASE}/models/${encodeURIComponent(model)}:generateContent`;
   const thinkingMode = options.thinkingMode ?? 'low';
   const maxOutputTokens = attempt.overrideMaxOutputTokens ?? options.maxOutputTokens ?? 4096;
+  const useFunctionDeclarations =
+    !attempt.withGoogleSearch &&
+    Boolean(options.functionDeclarations && options.functionDeclarations.length > 0);
 
   const generationConfig: Record<string, unknown> = {
     temperature: options.temperature ?? 0.35,
     maxOutputTokens,
   };
-  // Gemini API rejects responseMimeType: 'application/json' when combined with google_search tool.
-  if (options.jsonMode && !attempt.withGoogleSearch) {
+  // Gemini API rejects responseMimeType: 'application/json' when combined with google_search
+  // or function calling tool declarations.
+  if (options.jsonMode && !attempt.withGoogleSearch && !useFunctionDeclarations) {
     generationConfig.responseMimeType = 'application/json';
   }
 
@@ -555,8 +703,13 @@ async function callSingleModel(
     }
   }
 
+  const contentsPayload =
+    options.contents && options.contents.length > 0
+      ? options.contents
+      : [{ role: 'user', parts: [{ text: options.prompt }] }];
+
   const body: Record<string, unknown> = {
-    contents: [{ role: 'user', parts: [{ text: options.prompt }] }],
+    contents: contentsPayload,
     generationConfig,
   };
   if (options.systemInstruction?.trim()) {
@@ -564,8 +717,18 @@ async function callSingleModel(
       parts: [{ text: options.systemInstruction.trim() }],
     };
   }
+  // Keep Google Search Grounding and Function Calling strictly separate for free-tier compatibility.
   if (attempt.withGoogleSearch) {
     body.tools = [{ google_search: {} }];
+  } else if (useFunctionDeclarations) {
+    body.tools = [{ functionDeclarations: options.functionDeclarations }];
+    if (options.toolConfig) {
+      body.toolConfig = options.toolConfig;
+    }
+  }
+
+  if (session) {
+    session.httpAttempts += 1;
   }
 
   const merged = mergeSignals(options.signal, options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
@@ -600,7 +763,7 @@ async function callSingleModel(
       );
     }
     const extracted = extractGroundingAndText(payload);
-    if (!extracted.text) {
+    if (!extracted.text && extracted.functionCalls.length === 0) {
       throw buildEmptyDiagnosticError(model, extracted);
     }
     return {
@@ -608,6 +771,9 @@ async function callSingleModel(
       sources: extracted.sources,
       queries: extracted.queries,
       sentThinking,
+      rawContent: extracted.rawContent,
+      functionCalls: extracted.functionCalls,
+      invalidFunctionCalls: extracted.invalidFunctionCalls,
     };
   } catch (err) {
     if (err instanceof GeminiApiError) throw err;
@@ -787,12 +953,17 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         return {
           text: result.text,
           model,
-          grounded: useSearchThisAttempt,
+          // Truthful grounding: only true when Google Search was requested AND returned usable sources.
+          grounded: useSearchThisAttempt && result.sources.length > 0,
           groundingWarning,
           groundingBlocked: wantSearch && !useSearchThisAttempt,
           groundedSources: result.sources,
           searchQueries: result.queries,
           fallbackHistory,
+          rawContent: result.rawContent,
+          functionCalls: result.functionCalls,
+          invalidFunctionCalls: result.invalidFunctionCalls,
+          httpAttempts: session?.httpAttempts ?? 1,
         };
       } catch (err) {
         if (err instanceof Error && err.name === 'AbortError') throw err;
@@ -802,7 +973,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
             : new GeminiApiError('خطای ناشناخته در ارتباط با Gemini.', 'network', { model });
         lastError = gErr;
 
-        if (gErr.kind === 'invalid_key') {
+        if (gErr.kind === 'invalid_key' || gErr.kind === 'budget_exhausted') {
           throw gErr;
         }
 
@@ -810,6 +981,17 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         if (gErr.kind === 'bad_request' && !stripThinking && /thinking/i.test(gErr.message)) {
           stripThinking = true;
           continue;
+        }
+
+        // If a model rejects functionDeclarations outright with HTTP 400, stop immediately so
+        // the caller can fall back to the legacy JSON planner without burning quota across models.
+        if (
+          gErr.kind === 'bad_request' &&
+          !useSearchThisAttempt &&
+          Boolean(options.functionDeclarations?.length) &&
+          /function|declaration|tool|schema/i.test(gErr.message)
+        ) {
+          throw gErr;
         }
 
         // Google Search grounding frequently has separate quota/blocks on free keys.

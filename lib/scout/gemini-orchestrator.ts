@@ -18,15 +18,24 @@ import {
 } from './channel-analysis';
 import type { Story } from './feed';
 import {
+  GeminiApiError,
   createGeminiSession,
   discoverGeminiModels,
   extractJsonFromGeminiText,
   generateWithGemini,
   type GeminiCallOptions,
   type GeminiCallResult,
+  type GeminiContent,
   type GeminiFallbackEvent,
   type GroundedSource,
 } from './gemini-client';
+import {
+  GEMINI_TOOL_DECLARATIONS,
+  createGeminiToolBudget,
+  executeGeminiToolCall,
+  type GeminiToolExecutionContext,
+  type GeminiToolSnapshotCollector,
+} from './gemini-tools';
 import {
   buildGeminiChannelContext,
   buildGeminiCosyVoiceContext,
@@ -58,8 +67,10 @@ import type {
   GeminiScriptAuditContext,
   GeminiScriptAuditIssue,
   GeminiScriptAuditResult,
+  GeminiSourceMode,
   GeminiTabExecutionPlan,
   GeminiTabSummaryCounts,
+  GeminiToolExecutionEntry,
   GeminiVerifiedWebFinding,
   GeminiYouTubeSearchPlan,
 } from './gemini-types';
@@ -1554,6 +1565,7 @@ function collectAllowedEvidenceUrls(
   groundedSources: readonly GroundedSource[],
   spaceNewsCandidates: readonly GeminiNewsCandidate[],
   youtubeNewsCandidates: readonly GeminiNewsCandidate[],
+  projectLinkedStories: readonly Story[] = [],
 ): Set<string> {
   const allowed = new Set<string>();
   const add = (url: string | undefined) => {
@@ -1571,6 +1583,7 @@ function collectAllowedEvidenceUrls(
   for (const g of groundedSources) add(g.url);
   for (const s of spaceNewsCandidates) add(s.url);
   for (const y of youtubeNewsCandidates) add(y.url);
+  for (const p of projectLinkedStories) add(p.url);
   return allowed;
 }
 
@@ -1673,12 +1686,210 @@ function normalizePersianStyle(raw?: string): PersianOutputStyle {
   return raw === 'faithful' ? 'faithful' : 'natural';
 }
 
+const MAX_FC_TURNS = 3;
+const MAX_HTTP_ATTEMPTS_PER_RUN = 8;
+
+interface FunctionCallingLoopResult {
+  supported: boolean;
+  modelUsed: string;
+  fallbackHistory: GeminiFallbackEvent[];
+  legacyPlanText?: string;
+  budgetExhaustedWarning?: string;
+}
+
+function looksLikeLegacyJsonPlan(text: string): boolean {
+  const parsed = asRecord(extractJsonFromGeminiText(text));
+  if (!parsed) return false;
+  return Boolean(parsed.youtubeSearch || parsed.opportunityRadar || parsed.scienceSearch);
+}
+
+function buildFunctionCallingSystemPrompt(
+  resolvedPillar: ResolvedChannelPillarId,
+  resolvedNarrativeMode: ResolvedNarrativeModeId,
+  isAndroid: boolean,
+  hasYouTubeKey: boolean,
+): string {
+  const pillarMeta = getChannelPillarMeta(resolvedPillar);
+  const modeMeta = getNarrativeModeMeta(resolvedNarrativeMode);
+  return [
+    'You are the research orchestrator for MOHSEN SCOUT, a Persian astrophysics & space science YouTube production app.',
+    `Active Channel Pillar: ${pillarMeta.enLabel}. Narrative Mode: ${modeMeta.enLabel}.`,
+    'Use the provided read-only function tools to gather verified evidence BEFORE finalizing.',
+    'Rules:',
+    '- Always call search_scientific_sources for primary space news, arXiv astro-ph preprints (not peer-reviewed), and OpenAlex papers.',
+    hasYouTubeKey
+      ? '- Call search_youtube_videos and/or run_opportunity_radar with focused English queries to find real competitor benchmarks and breakout videos.'
+      : '- YouTube API key is not configured, so skip YouTube/Radar/Channel tools unless explicitly needed.',
+    hasYouTubeKey
+      ? '- After inspecting real video IDs and channels, you may optionally call analyze_youtube_channel (with real @handle or UC... ID) or fetch_video_intelligence on the strongest video IDs.'
+      : '',
+    isAndroid
+      ? '- Android native Python Scout is available via run_python_scout.'
+      : '- Python Scout is Android-only; do NOT call run_python_scout on this platform.',
+    '- You can call search_project_news_cache and get_project_linked_evidence if helpful for discovery/context (remember: cache is discovery only, not independent verification).',
+    '- Call independent tools in parallel in the same turn to conserve free-tier requests.',
+    '- Never fabricate URLs, DOIs, video IDs, metrics, or peer-review status.',
+    '- Once you have gathered sufficient evidence, reply briefly stating you are ready for synthesis (no more tool calls).',
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+async function runFunctionCallingToolLoop(params: {
+  callGemini: (opts: GeminiCallOptions) => Promise<GeminiCallResult>;
+  apiKey: string;
+  selectedModel: string;
+  discoveredModels: readonly string[];
+  session: ReturnType<typeof createGeminiSession>;
+  signal?: AbortSignal;
+  systemInstruction: string;
+  userPrompt: string;
+  toolCtx: GeminiToolExecutionContext;
+  onModelAttempt?: (model: string) => void;
+  onProgress?: (msgFa: string) => void;
+}): Promise<FunctionCallingLoopResult> {
+  const conversation: GeminiContent[] = [
+    { role: 'user', parts: [{ text: params.userPrompt }] },
+  ];
+  const fallbackHistory: GeminiFallbackEvent[] = [];
+  let modelUsed = '';
+  let budgetExhaustedWarning: string | undefined;
+
+  for (let turn = 1; turn <= MAX_FC_TURNS; turn += 1) {
+    if (params.signal?.aborted) {
+      const err = new Error('تحقیق هوشمند Gemini لغو شد.');
+      err.name = 'AbortError';
+      throw err;
+    }
+
+    let res: GeminiCallResult;
+    try {
+      res = await params.callGemini({
+        apiKey: params.apiKey,
+        prompt: params.userPrompt,
+        contents: conversation,
+        systemInstruction: params.systemInstruction,
+        selectedModel: params.selectedModel,
+        discoveredModels: params.discoveredModels,
+        functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+        toolConfig: { functionCallingConfig: { mode: 'AUTO' } },
+        enableGoogleSearch: false,
+        jsonMode: false,
+        thinkingMode: 'low',
+        taskTier: 'balanced',
+        maxOutputTokens: 2048,
+        session: params.session,
+        signal: params.signal,
+        onModelAttempt: (m) => {
+          modelUsed = m;
+          params.onModelAttempt?.(m);
+        },
+      });
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+      if (err instanceof GeminiApiError && err.kind === 'budget_exhausted') {
+        budgetExhaustedWarning = err.message;
+        return {
+          supported: turn > 1,
+          modelUsed,
+          fallbackHistory,
+          budgetExhaustedWarning,
+        };
+      }
+      if (turn === 1 && err instanceof GeminiApiError && err.kind === 'bad_request') {
+        return {
+          supported: false,
+          modelUsed,
+          fallbackHistory,
+        };
+      }
+      throw err;
+    }
+
+    modelUsed = res.model || modelUsed;
+    for (const ev of res.fallbackHistory) {
+      if (fallbackHistory.length < 12) fallbackHistory.push(ev);
+    }
+
+    const calls = res.functionCalls ?? [];
+    if (calls.length === 0) {
+      // Seamless compatibility for models/mocks returning a legacy JSON plan without functionCalls.
+      if (turn === 1 && looksLikeLegacyJsonPlan(res.text)) {
+        return {
+          supported: false,
+          modelUsed,
+          fallbackHistory,
+          legacyPlanText: res.text,
+        };
+      }
+      // If Turn 1 returned neither tool calls nor a JSON plan, fall back cleanly so tools still execute.
+      if (turn === 1) {
+        return {
+          supported: false,
+          modelUsed,
+          fallbackHistory,
+        };
+      }
+      return {
+        supported: true,
+        modelUsed,
+        fallbackHistory,
+      };
+    }
+
+    params.onProgress?.(
+      `مرحله ابزارها (نوبت ${turn}/${MAX_FC_TURNS}): اجرای ${calls.length} ابزار منتخب Gemini…`,
+    );
+
+    const outcomes = await Promise.all(
+      calls.map((fc) => executeGeminiToolCall(fc, params.toolCtx)),
+    );
+
+    // Echo candidates[0].content verbatim to preserve thoughtSignature & sibling fields on Gemini 3/4.
+    const modelContent: GeminiContent = res.rawContent
+      ? res.rawContent
+      : {
+          role: 'model',
+          parts: calls.map((fc) => ({ functionCall: fc })),
+        };
+    conversation.push(modelContent);
+    conversation.push({
+      role: 'user',
+      parts: outcomes.map((o) => ({
+        functionResponse: {
+          name: o.name,
+          response: o.response,
+          ...(o.id ? { id: o.id } : {}),
+        },
+      })),
+    });
+
+    if (outcomes.some((o) => o.budgetBlocked)) {
+      budgetExhaustedWarning =
+        'سقف ایمن اجرای ابزارها در این دور پر شد؛ نتایج جمع‌آوری‌شده جزئی حفظ و ممیزی می‌شوند.';
+      return {
+        supported: true,
+        modelUsed,
+        fallbackHistory,
+        budgetExhaustedWarning,
+      };
+    }
+  }
+
+  return {
+    supported: true,
+    modelUsed,
+    fallbackHistory,
+  };
+}
+
 export async function runGeminiOrchestratedResearch(
   input: GeminiResearchInput,
   options?: {
     signal?: AbortSignal;
     onProgress?: (progress: GeminiResearchProgress) => void;
     deps?: GeminiOrchestratorDeps;
+    enableFunctionCalling?: boolean;
   },
 ): Promise<GeminiResearchResult> {
   const topic = input.topic.trim();
@@ -1715,9 +1926,18 @@ export async function runGeminiOrchestratedResearch(
     mode: input.mode === 'short' ? 'short' : 'long',
   });
 
-  // Share one session object across the entire research run so exhausted/cooldown models
-  // and grounding availability persist across calls (no cascading multi-sweep RPM storms).
-  const session = createGeminiSession();
+  // Share one session object across the entire research run so exhausted/cooldown models,
+  // grounding availability, and outbound HTTP attempt budget persist across all calls.
+  const session = createGeminiSession({ maxHttpAttempts: MAX_HTTP_ATTEMPTS_PER_RUN });
+  let orchestrationMode: 'function_calling' | 'json_fallback' = 'json_fallback';
+  const toolBudget = createGeminiToolBudget({ maxTotalExecutions: 8, maxPerTool: 2 });
+  const toolVideoIntelMap = new Map<string, VideoTranscriptBundle>();
+  const toolExecutionLog: GeminiToolExecutionEntry[] = toolBudget.logs;
+  let localCallCount = 0;
+  const trackedCallGemini: (opts: GeminiCallOptions) => Promise<GeminiCallResult> = (opts) => {
+    localCallCount += 1;
+    return callGemini(opts);
+  };
 
   const planSystemContext = buildPlanSystemContext(
     resolvedPillar,
@@ -1856,72 +2076,201 @@ export async function runGeminiOrchestratedResearch(
       activeModel: modelUsed || undefined,
     });
 
-    if (round === 1 || !mergedAudit?.refinementAdvice) {
-      const planPrompt = [
-        `TOPIC: "${topic}"`,
+    let fcHandledRound1 = false;
+    let legacyPlanTextFromFc: string | undefined;
+
+    if (round === 1 && options?.enableFunctionCalling !== false) {
+      const toolSnapshot: GeminiToolSnapshotCollector = {
+        youtubeVideos: [],
+        radarAnalysis: null,
+        channelAnalyses: [],
+        channelErrors: [],
+        pythonResponse: null,
+        scienceResult: null,
+        videoIntelById: toolVideoIntelMap,
+      };
+      const defaultIntelFn =
+        options?.deps?.fetchVideoIntel ??
+        (options?.deps?.callGemini
+          ? (video: Pick<Video, 'id' | 'description'>) =>
+              Promise.resolve<VideoTranscriptBundle>({
+                videoId: video.id,
+                openingHook: '',
+                excerpt: '',
+                wordCount: 0,
+                chapters: [],
+                topComments: [],
+                captionsError: 'no-captions',
+                fetchedAt: Date.now(),
+              })
+          : fetchYouTubeTranscriptAndChapters);
+
+      const toolCtx: GeminiToolExecutionContext = {
+        topic,
+        manualBrief: input.manualBrief,
+        selectedAngle: input.selectedAngle,
+        youtubeApiKey: input.youtubeApiKey?.trim() ?? '',
+        geminiApiKey: input.geminiApiKey,
+        isAndroid,
+        signal: options?.signal,
+        spaceNewsCandidates: input.spaceNewsCandidates ?? [],
+        youtubeNewsCandidates: input.youtubeNewsCandidates ?? [],
+        projectLinkedStories: input.projectLinkedStories ?? [],
+        projectLinkedVideos: input.projectLinkedVideos ?? [],
+        annotations: input.annotations,
+        timestampNotes: input.timestampNotes,
+        glossary: input.glossary,
+        snapshot: toolSnapshot,
+        budget: toolBudget,
+        runScienceSearch: runScience,
+        runYouTubeSearch: runYT,
+        runRadarSearch: runRadar,
+        runChannelAudit: runChannel,
+        runPythonScout: runPy,
+        fetchVideoIntel: defaultIntelFn,
+      };
+
+      const fcUserPrompt = [
+        `RESEARCH TOPIC: "${topic}"`,
         input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
+        input.selectedAngle?.trim() ? `SELECTED ANGLE: ${input.selectedAngle.trim()}` : '',
         `TARGET FORMAT: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}`,
-        round > 1 && mergedAudit
-          ? `PREVIOUS ROUND SHORTFALL: ${mergedAudit.completenessNoteFa}. Disambiguate even more tightly.`
-          : '',
-        'Return STRICT JSON ONLY with this exact schema:',
-        JSON.stringify({
-          rationaleFa: 'توضیح کوتاه فارسی درباره انتخاب کوئری‌ها و فیلترها',
-          scienceSearch: {
-            enabled: true,
-            newsQuery: 'concise 2-4 word space news query',
-            paperQuery: 'concise 2-4 word astrophysics paper query',
-          },
-          youtubeSearch: {
-            query: 'disambiguated space science English query',
-            order: 'relevance',
-            duration: input.mode === 'short' ? 'short' : 'long',
-            days: 365,
-            count: 15,
-            language: 'en',
-            region: '',
-          },
-          opportunityRadar: {
-            query: 'disambiguated space science English query',
-            order: 'viewCount',
-            duration: input.mode === 'short' ? 'short' : 'long',
-            days: 180,
-            count: 20,
-            language: 'en',
-          },
-          channelAnalyzerTargets: ['@astrumspace', '@coolworldslab'],
-          pythonScout: {
-            enabled: isAndroid,
-            topic: 'disambiguated space science English topic',
-            since: 'month',
-            length: input.mode === 'short' ? 'short' : 'long',
-            sort: 'breakout',
-            maxResults: 15,
-          },
-        }),
+        `PROJECT CONTEXT: ${(input.projectLinkedStories ?? []).length} linked stories, ${(input.projectLinkedVideos ?? []).length} linked videos, ${(input.spaceNewsCandidates ?? []).length} cached space news, ${(input.youtubeNewsCandidates ?? []).length} cached YouTube updates.`,
+        'Plan and call the right read-only tools now (in parallel where independent) to gather verified evidence and real YouTube benchmarks.',
       ]
         .filter(Boolean)
         .join('\n');
 
-      const planRes = await callGemini({
+      const fcResult = await runFunctionCallingToolLoop({
+        callGemini: trackedCallGemini,
         apiKey: input.geminiApiKey,
-        systemInstruction: planSystemContext,
-        prompt: planPrompt,
         selectedModel: effectiveSelectedModel,
         discoveredModels: effectiveDiscoveredModels,
-        jsonMode: true,
-        thinkingMode: 'none',
-        taskTier: 'light',
-        maxOutputTokens: 2048,
         session,
         signal: options?.signal,
+        systemInstruction: buildFunctionCallingSystemPrompt(
+          resolvedPillar,
+          resolvedNarrativeMode,
+          isAndroid,
+          hasYouTubeKey,
+        ),
+        userPrompt: fcUserPrompt,
+        toolCtx,
         onModelAttempt: (m) => {
           modelUsed = m;
         },
+        onProgress: (msgFa) => {
+          options?.onProgress?.({
+            stage: 'execute_tabs',
+            round: 1,
+            maxRounds: effectiveMaxRounds,
+            messageFa: msgFa,
+            progressPct: 35,
+            activeModel: modelUsed || undefined,
+          });
+        },
       });
-      modelUsed = planRes.model;
-      pushFallbackEvents(planRes.fallbackHistory);
-      const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRes.text));
+
+      if (fcResult.modelUsed) modelUsed = fcResult.modelUsed;
+      pushFallbackEvents(fcResult.fallbackHistory);
+      if (fcResult.budgetExhaustedWarning) {
+        warnings.push(fcResult.budgetExhaustedWarning);
+      }
+
+      if (fcResult.supported) {
+        fcHandledRound1 = true;
+        orchestrationMode = 'function_calling';
+        lastRawSnapshot = mergeTabRawSnapshots(lastRawSnapshot, {
+          youtubeVideos: toolSnapshot.youtubeVideos,
+          youtubeError: toolSnapshot.youtubeError,
+          radarAnalysis: toolSnapshot.radarAnalysis,
+          radarError: toolSnapshot.radarError,
+          channelAnalyses: toolSnapshot.channelAnalyses,
+          channelErrors: toolSnapshot.channelErrors,
+          pythonResponse: toolSnapshot.pythonResponse,
+          pythonSkippedReason: toolSnapshot.pythonSkippedReason,
+          pythonError: toolSnapshot.pythonError,
+          scienceResult: toolSnapshot.scienceResult,
+          scienceError: toolSnapshot.scienceError,
+        });
+      } else {
+        orchestrationMode = 'json_fallback';
+        legacyPlanTextFromFc = fcResult.legacyPlanText;
+      }
+    }
+
+    if (fcHandledRound1) {
+      // Evidence was gathered via native Function Calling — proceed directly to Round 1 audit.
+    } else if (round === 1 || !mergedAudit?.refinementAdvice) {
+      let planRawText = legacyPlanTextFromFc;
+      if (!planRawText) {
+        const planPrompt = [
+          `TOPIC: "${topic}"`,
+          input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
+          `TARGET FORMAT: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}`,
+          round > 1 && mergedAudit
+            ? `PREVIOUS ROUND SHORTFALL: ${mergedAudit.completenessNoteFa}. Disambiguate even more tightly.`
+            : '',
+          'Return STRICT JSON ONLY with this exact schema:',
+          JSON.stringify({
+            rationaleFa: 'توضیح کوتاه فارسی درباره انتخاب کوئری‌ها و فیلترها',
+            scienceSearch: {
+              enabled: true,
+              newsQuery: 'concise 2-4 word space news query',
+              paperQuery: 'concise 2-4 word astrophysics paper query',
+            },
+            youtubeSearch: {
+              query: 'disambiguated space science English query',
+              order: 'relevance',
+              duration: input.mode === 'short' ? 'short' : 'long',
+              days: 365,
+              count: 15,
+              language: 'en',
+              region: '',
+            },
+            opportunityRadar: {
+              query: 'disambiguated space science English query',
+              order: 'viewCount',
+              duration: input.mode === 'short' ? 'short' : 'long',
+              days: 180,
+              count: 20,
+              language: 'en',
+            },
+            channelAnalyzerTargets: ['@astrumspace', '@coolworldslab'],
+            pythonScout: {
+              enabled: isAndroid,
+              topic: 'disambiguated space science English topic',
+              since: 'month',
+              length: input.mode === 'short' ? 'short' : 'long',
+              sort: 'breakout',
+              maxResults: 15,
+            },
+          }),
+        ]
+          .filter(Boolean)
+          .join('\n');
+
+        const planRes = await trackedCallGemini({
+          apiKey: input.geminiApiKey,
+          systemInstruction: planSystemContext,
+          prompt: planPrompt,
+          selectedModel: effectiveSelectedModel,
+          discoveredModels: effectiveDiscoveredModels,
+          jsonMode: true,
+          thinkingMode: 'none',
+          taskTier: 'light',
+          maxOutputTokens: 2048,
+          session,
+          signal: options?.signal,
+          onModelAttempt: (m) => {
+            modelUsed = m;
+          },
+        });
+        modelUsed = planRes.model;
+        pushFallbackEvents(planRes.fallbackHistory);
+        planRawText = planRes.text;
+      }
+      const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRawText));
       if (!parsedPlanRaw) {
         warnings.push(
           'پاسخ برنامه‌ریزی مرحله ۱ قالب JSON معتبر نداشت؛ از برنامه پیش‌فرض علمی استفاده شد.',
@@ -1966,18 +2315,6 @@ export async function runGeminiOrchestratedResearch(
       );
     }
 
-    // ── STEP 2: EXECUTE REAL IN-APP TOOLS + LIVE PRIMARY SCIENCE APIS ──
-    options?.onProgress?.({
-      stage: 'execute_tabs',
-      round,
-      maxRounds: effectiveMaxRounds,
-      messageFa: hasYouTubeKey
-        ? `مرحله ۲/۴ (دور ${round}): جستجوی علمی زنده، یوتیوب، رادار، چنل آنالایزر${isAndroid ? ' و پایتون اسکات' : ''}…`
-        : `مرحله ۲/۴ (دور ${round}): جستجوی زنده اخبار فضا و مقالات علمی (SNAPI / arXiv / OpenAlex)…`,
-      progressPct: round === 1 ? 38 : round === 2 ? 70 : 80,
-      activeModel: modelUsed,
-    });
-
     const snapshot: GeminiTabRawSnapshot = {
       youtubeVideos: [],
       radarAnalysis: null,
@@ -1986,6 +2323,19 @@ export async function runGeminiOrchestratedResearch(
       pythonResponse: null,
       scienceResult: null,
     };
+
+    if (!fcHandledRound1) {
+      // ── STEP 2: EXECUTE REAL IN-APP TOOLS + LIVE PRIMARY SCIENCE APIS ──
+      options?.onProgress?.({
+        stage: 'execute_tabs',
+        round,
+        maxRounds: effectiveMaxRounds,
+        messageFa: hasYouTubeKey
+          ? `مرحله ۲/۴ (دور ${round}): جستجوی علمی زنده، یوتیوب، رادار، چنل آنالایزر${isAndroid ? ' و پایتون اسکات' : ''}…`
+          : `مرحله ۲/۴ (دور ${round}): جستجوی زنده اخبار فضا و مقالات علمی (SNAPI / arXiv / OpenAlex)…`,
+        progressPct: round === 1 ? 38 : round === 2 ? 70 : 80,
+        activeModel: modelUsed,
+      });
 
     const pushUniqueWarn = (msg: string) => {
       if (!warnings.includes(msg)) warnings.push(msg);
@@ -2232,6 +2582,7 @@ export async function runGeminiOrchestratedResearch(
 
     lastRawSnapshot =
       round === 1 ? snapshot : mergeTabRawSnapshots(lastRawSnapshot, snapshot);
+    }
 
     // ── STEP 3: AUDIT NOISE + SCIENCE/PAPER EVIDENCE + EPISODE STRATEGY PACKET ──
     options?.onProgress?.({
@@ -2284,7 +2635,7 @@ export async function runGeminiOrchestratedResearch(
         ? '2. Strictly audit live Space News (Tab 5 / SNAPI) and any additional candidates: keep ONLY articles directly relevant to THIS exact topic angle in `acceptedNews` with concrete `keyTakeaway` and exact URL (reject off-topic headlines into `rejectedItems` with `tab="spaceNews"`). Keep ONLY concrete 2025/2026 YouTube creator/policy updates in `acceptedYouTubeUpdates` (if any were supplied).'
         : '2. Leave acceptedNews/acceptedYouTubeUpdates empty.',
       hasScienceItems
-        ? '3. Extract the strongest peer-reviewed astrophysics papers from Tab 6 (arXiv astro-ph & OpenAlex) directly into `webFindings` using their EXACT URL/DOI, sourceName, publication date/year, concrete measured/hypothesized `keyFact` from the abstract, and accurate `epistemicStatus`. Supplement with Google Search findings if available.'
+        ? '3. Extract the strongest astrophysics findings from Tab 6 into `webFindings` using their EXACT URL/DOI, sourceName, publication date/year, concrete measured/hypothesized `keyFact` from the abstract, and accurate `epistemicStatus`. Clearly distinguish arXiv preprints (not peer-reviewed) from peer-reviewed OpenAlex journal articles. Supplement with Google Search findings if available.'
         : input.requireWebVerification !== false
           ? '3. Use Google Search to verify official space-science releases (NASA, ESA, STScI, JPL) and papers (arXiv, Nature, Science) for THIS exact topic. Cite real URLs in `webFindings` with accurate `epistemicStatus`.'
           : '3. Summarize known verified primary sources and exact `[SEARCH QUERY]` lookups in `webFindings` / `episodeBrief`.',
@@ -2400,22 +2751,32 @@ export async function runGeminiOrchestratedResearch(
       !groundingAttemptedInRun;
     if (allowSearchGrounding) groundingAttemptedInRun = true;
 
-    const auditRes = await callGemini({
-      apiKey: input.geminiApiKey,
-      systemInstruction: auditSystemContext,
-      prompt: auditPrompt,
-      selectedModel: effectiveSelectedModel,
-      discoveredModels: effectiveDiscoveredModels,
-      enableGoogleSearch: allowSearchGrounding,
-      jsonMode: !allowSearchGrounding,
-      thinkingMode: 'low',
-      taskTier: 'balanced',
-      maxOutputTokens: 8192,
-      session,
-      signal: options?.signal,
-    });
+    let auditRes: GeminiCallResult | null = null;
+    try {
+      auditRes = await trackedCallGemini({
+        apiKey: input.geminiApiKey,
+        systemInstruction: auditSystemContext,
+        prompt: auditPrompt,
+        selectedModel: effectiveSelectedModel,
+        discoveredModels: effectiveDiscoveredModels,
+        enableGoogleSearch: allowSearchGrounding,
+        jsonMode: !allowSearchGrounding,
+        thinkingMode: 'low',
+        taskTier: 'balanced',
+        maxOutputTokens: 8192,
+        session,
+        signal: options?.signal,
+      });
+    } catch (auditErr) {
+      if (auditErr instanceof Error && auditErr.name === 'AbortError') throw auditErr;
+      if (auditErr instanceof GeminiApiError && auditErr.kind === 'budget_exhausted') {
+        warnings.push(auditErr.message);
+        break;
+      }
+      throw auditErr;
+    }
     modelUsed = auditRes.model;
-    grounded = grounded || auditRes.grounded;
+    grounded = grounded || (auditRes.grounded && auditRes.groundedSources.length > 0);
     if (auditRes.groundingWarning && !groundingWarning) {
       groundingWarning = auditRes.groundingWarning;
     }
@@ -2427,7 +2788,7 @@ export async function runGeminiOrchestratedResearch(
     if (!parsedAuditRaw) {
       // Retry once cleanly with strict JSON mode (light tier, no Google Search) to avoid silently dropping audit results.
       try {
-        const repairRes = await callGemini({
+        const repairRes = await trackedCallGemini({
           apiKey: input.geminiApiKey,
           systemInstruction:
             'Convert the provided research audit output into ONE valid, compact JSON object matching the requested schema. Return STRICT JSON ONLY with no markdown fences and concise rejectedItems (max 15).',
@@ -2511,6 +2872,7 @@ export async function runGeminiOrchestratedResearch(
     allGroundedSources,
     input.spaceNewsCandidates ?? [],
     input.youtubeNewsCandidates ?? [],
+    input.projectLinkedStories ?? [],
   );
   const urlGate = verifyAndFilterUrlsAgainstEvidence(rawFinalAudit, allowedUrls);
   let finalAudit = urlGate.audit;
@@ -2520,15 +2882,23 @@ export async function runGeminiOrchestratedResearch(
     );
   }
 
-  // Enrich top 3 accepted benchmark videos with opening hooks, chapters & audience comment gaps.
+  // Enrich top 3 accepted benchmark videos with opening hooks, chapters & audience comment gaps
+  // (reusing any video intelligence already fetched during Function Calling).
   const videoIntelFn =
     options?.deps?.fetchVideoIntel ??
     (options?.deps?.callGemini ? undefined : fetchYouTubeTranscriptAndChapters);
-  if (videoIntelFn && finalAudit.acceptedVideos.length > 0 && !options?.signal?.aborted) {
+  if (
+    (videoIntelFn || toolVideoIntelMap.size > 0) &&
+    finalAudit.acceptedVideos.length > 0 &&
+    !options?.signal?.aborted
+  ) {
     const descLookup = buildVideoDescriptionLookup(lastRawSnapshot);
     const targets = finalAudit.acceptedVideos.slice(0, 3);
     const intelResults = await Promise.all(
       targets.map(async (vid) => {
+        const cachedIntel = toolVideoIntelMap.get(vid.videoId);
+        if (cachedIntel) return { videoId: vid.videoId, bundle: cachedIntel };
+        if (!videoIntelFn) return null;
         try {
           const bundle = await withTimeout(
             videoIntelFn(
@@ -2594,6 +2964,19 @@ export async function runGeminiOrchestratedResearch(
     activeModel: modelUsed,
   });
 
+  const hasLiveScienceEvidence =
+    (counts.scienceNewsFound ?? 0) + (counts.sciencePapersFound ?? 0) > 0;
+  const hasCachedNewsEvidence = counts.spaceNewsAccepted + counts.youtubeNewsAccepted > 0;
+  const sourceMode: GeminiSourceMode =
+    grounded && allGroundedSources.length > 0
+      ? 'google_grounded'
+      : hasLiveScienceEvidence
+        ? 'live_science_apis'
+        : hasCachedNewsEvidence
+          ? 'news_cache'
+          : 'model_knowledge';
+  const httpAttempts = Math.max(session.httpAttempts, localCallCount);
+
   const preliminaryResult: GeminiResearchResult = {
     topic,
     englishPrompt: '',
@@ -2603,7 +2986,7 @@ export async function runGeminiOrchestratedResearch(
     selectedCosyCodes,
     roundsCompleted,
     modelUsed,
-    grounded,
+    grounded: grounded && allGroundedSources.length > 0,
     groundingWarning,
     fallbackHistory,
     lastPlan,
@@ -2613,6 +2996,10 @@ export async function runGeminiOrchestratedResearch(
     counts,
     warnings,
     ...(discoveredModelsUsed ? { discoveredModelsUsed } : {}),
+    orchestrationMode,
+    toolExecutionLog,
+    httpAttempts,
+    sourceMode,
     completedAt,
   };
 
