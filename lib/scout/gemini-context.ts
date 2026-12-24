@@ -1,10 +1,7 @@
 import {
-  CHANNEL_IDENTITY,
-  CHANNEL_PILLARS,
-  COSYVOICE_INSTRUCTIONS,
-  COSYVOICE_META,
-  NARRATIVE_MODES,
-  PRODUCTION_LEVELS,
+  buildOptimizedChannelIdentityMasterText,
+  buildOptimizedCosyVoiceMasterText,
+  buildSharedExactConstraintsText,
   type CosyVoiceInstructionCode,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
@@ -22,33 +19,22 @@ export function buildGeminiChannelContext(params: {
   productionLevel: ProductionLevelId;
   voiceCard?: string;
 }): string {
-  const pillar = CHANNEL_PILLARS.find((p) => p.id === params.pillar);
-  const mode = NARRATIVE_MODES.find((m) => m.id === params.narrativeMode);
-  const level = PRODUCTION_LEVELS.find((l) => l.id === params.productionLevel);
+  const identityMaster = buildOptimizedChannelIdentityMasterText({
+    pillar: params.pillar,
+    narrativeMode: params.narrativeMode,
+    productionLevel: params.productionLevel,
+  });
   const voiceBlock = params.voiceCard?.trim()
-    ? `\nCREATOR VOICE CARD:\n${params.voiceCard.trim()}`
+    ? `\n\nCREATOR VOICE CARD:\n${params.voiceCard.trim()}`
     : '';
 
-  return [
-    `# CHANNEL IDENTITY (${CHANNEL_IDENTITY.workingName} — ${CHANNEL_IDENTITY.niche})`,
-    `Positioning: ${CHANNEL_IDENTITY.positioning} | Angle: ${CHANNEL_IDENTITY.angle}`,
-    `Promise: ${CHANNEL_IDENTITY.promise} | Philosophy: ${CHANNEL_IDENTITY.philosophy}`,
-    `Visual/Narrative Signature: ${CHANNEL_IDENTITY.visualPipeline2D}`,
-    `Active Content Pillar: ${pillar ? `${pillar.enLabel} (${pillar.labelFa}) — ${pillar.enDirective}` : params.pillar}`,
-    `Active Narrative Mode: ${mode ? `${mode.enLabel} (${mode.labelFa}) — ${mode.enDirective}` : params.narrativeMode}`,
-    `Production Level: ${level ? `${level.enLabel} (${level.labelFa}) — ${level.enDirective}` : params.productionLevel}`,
-    `Epistemic Rule ("${CHANNEL_IDENTITY.editorialRule}"): ${CHANNEL_IDENTITY.epistemicStandard} — layers: ${CHANNEL_IDENTITY.epistemicLayers.join(' → ')}. Never state speculation as proven fact.`,
-    `Humor Rule: ${CHANNEL_IDENTITY.humorRule}`,
-    voiceBlock,
-  ]
-    .filter(Boolean)
-    .join('\n');
+  return `${identityMaster}${voiceBlock}`;
 }
 
 export function buildGeminiTabsCatalog(isAndroid: boolean): string {
   return [
     '# AVAILABLE IN-APP RESEARCH TOOLS (YOUR HANDS & FEET)',
-    'NOTE: Offline RSS news feeds are intentionally DISABLED in this workflow. You must verify current science news, NASA/ESA/STScI releases, and arXiv/Nature papers directly via Google Search Grounding.',
+    'NOTE: Offline RSS news feeds are intentionally DISABLED in this workflow. You must verify current science news, NASA/ESA/STScI releases, arXiv/Nature papers, and current YouTube packaging/retention/SEO trends directly via Google Search Grounding.',
     '',
     '## TAB 1: YouTube Search (`youtubeSearch`)',
     '- Purpose: Find high-authority space-science explainer videos & documentary benchmarks.',
@@ -89,7 +75,7 @@ export function buildGeminiTabsCatalog(isAndroid: boolean): string {
 export function buildGeminiQualityPolicy(): string {
   return [
     '# STRICT CHANNEL-IDENTITY RELEVANCE & NOISE REJECTION POLICY',
-    '1. Relevance is defined STRICTLY by the Channel Identity above: real space science, astronomy, astrophysics, planetary science, cosmology, astrobiology (evidence-led), and space exploration missions/telescopes.',
+    '1. Relevance is defined STRICTLY by Channel Identity V2.1 above: real space science, astronomy, astrophysics, planetary science, cosmology, astrobiology (evidence-led), and space exploration missions/telescopes.',
     '2. REJECT ANY item whose core subject is outside space science — regardless of matching keywords or homonyms! Examples of unrelated noise to reject and log in `rejectedItems`:',
     '   - Music, songs, lyrics, music videos, soundtracks, ambient sleep music',
     '   - Visual art/paintings/drawings/decor/wallpapers/tattoos sharing a cosmic name',
@@ -102,35 +88,35 @@ export function buildGeminiQualityPolicy(): string {
   ].join('\n');
 }
 
-export function buildGeminiCosyVoiceContext(codes: readonly CosyVoiceInstructionCode[]): string {
-  const details = codes
-    .map((code) => {
-      const item = COSYVOICE_INSTRUCTIONS.find((c) => c.code === code);
-      return item
-        ? `- [${item.code}] ${item.useForEn} (${item.labelFa}): ${item.enInstruction}`
-        : `- [${code}]`;
-    })
-    .join('\n');
-
+export function buildGeminiCosyVoiceContext(
+  _codes: readonly CosyVoiceInstructionCode[] = [],
+): string {
   return [
-    `# COSYVOICE 3 VOICE-DELIVERY CONTRACT (${COSYVOICE_META.version})`,
-    'Selected instruction presets:',
-    details,
-    'HARD TTS RULES:',
-    '- The external AI MUST output TWO separate downloadable text files:',
-    '  1. `clean_tts_script.txt` — pure spoken English narration ONLY (zero timestamps, zero markdown headings, zero stage directions, zero brackets).',
-    '  2. `cosyvoice_production_script.txt` — timestamped production script matching every line with exact CosyVoice instruction codes and breath/pacing cues.',
-    '- NEVER write `[PAUSE]` anywhere inside spoken text. Use punctuation (em-dashes, ellipses, short sentences, paragraph breaks) for pacing.',
+    buildOptimizedCosyVoiceMasterText(),
+    '',
+    '# EXACT 2-FILE FINAL DELIVERY CONTRACT (ZERO CHAT DUPLICATION)',
+    '- The external LLM MUST attach EXACTLY TWO downloadable UTF-8 `.txt` files (do NOT echo full scripts inline in chat):',
+    '  1. `cosyvoice_production_script.txt` — Master Production File with this exact 3-part layout:',
+    '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Alternates (<60 chars, keyword in first 3–5 words), Thumbnail Visual + 2–4 Word Overlay (zero overlap with Title), 0–5s Spoken Hook, and concise AI recommendations.',
+    '     - **BODY (Timed Script + CosyVoice A–Q):** Complete `00:00`-to-end sections. Each section pairs `[00:00–00:35] | Section: ... | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`, the FULL verbatim `Instruction:` copied from codes `A`–`Q` above (chosen autonomously by the AI), and `Text to synthesize:` matching File 2 verbatim.',
+    '     - **BOTTOM (2025/2026 SEO Package):** Natural 200–250 word Description (primary keyword in first 100–150 chars, source/license/ESA-Webb credit reminder, `00:00` Chapters), 3–5 focused Tags only, and 3–5 Hashtags max (never >60).',
+    '  2. `clean_tts_script.txt` — Raw Spoken English Narration ONLY for in-app `Test AI`:',
+    '     - PURE spoken English prose ONLY: ZERO timestamps, ZERO titles, ZERO thumbnails, ZERO descriptions, ZERO tags/hashtags, ZERO markdown headers (`#`, `**`), ZERO URLs, ZERO `[COSYVOICE X]`/`[B-ROLL]`/`[SFX]`/`[PAUSE]` tags, ZERO parentheses.',
+    '- NEVER write `[PAUSE]` anywhere inside spoken text. Use punctuation and paragraph breaks for pacing.',
+    '- In chat (outside both files), output ONE concise Audit & Suggestions Summary Report covering web-search status, verified claims vs. `[NEEDS VERIFICATION]`, Red Team 10-dimension scores, YouTube 2025/2026 policy verdict (Inauthentic Content, Altered/Synthetic disclosure YES/NO, EDSA, ESA/Webb CC BY 4.0 on-screen/end-credit), and a compact 2D Visual Cue Map.',
   ].join('\n');
 }
 
 export function buildGeminiHumanizerRules(): string {
   return [
-    '# HUMAN-SOUNDING SPOKEN SCRIPT RULES',
-    '- Write like a curious, grounded science storyteller speaking to ONE friend — never a textbook or press release.',
-    '- Vary sentence length aggressively (burstiness): mix punchy 3–6 word beats with vivid 18–26 word explanations.',
-    "- Use natural spoken contractions (it's, don't, we're, didn't, that's).",
-    '- BANNED AI CLICHÉS: "dive into", "tapestry", "ever-evolving", "in the vast expanse", "buckled up", "buckle up", "it\'s worth noting", "at the end of the day", "testament to", "mind-boggling", "jaw-dropping", "unlock the secrets", "delve".',
-    '- Hook must open with a concrete visual/physical tension inside the first 2 sentences, never "Hello everyone" or "In this video".',
+    '# HUMAN-SOUNDING SPOKEN SCRIPT, VERIFICATION, 2025/2026 SEO & RED TEAM RULES',
+    '- Voice & Personality: Write Space Science Entertainment — investigative, cinematic, curiosity-led, and occasionally wry when earned, talking to ONE curious friend. NEVER write like a dry academic textbook or press release.',
+    '- Pass B Internal Gate: Rewrite internally if a 50-point audit on Directness, Rhythm, Trust, Authenticity, and TTS Speakability scores below 40/50.',
+    '- BANNED AI CLICHÉS: "dive into", "let\'s dive in", "tapestry", "ever-evolving", "in the vast expanse", "buckle up", "it\'s worth noting", "at the end of the day", "testament to", "mind-boggling", "jaw-dropping", "unlock the secrets", "delve", "game-changer", "paradigm shift", "breathtaking", "enigmatic", "unravel", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "it\'s not just X — it\'s Y", "here\'s the kicker", "This changes everything", "But that\'s not all", "Let that sink in".',
+    '- Hook must open with a concrete visual/physical tension inside the first 2 sentences — never "Hello everyone" or "In this video".',
+    buildSharedExactConstraintsText(),
+    '- Multi-Topic Scientific Verification (Applies to EVERY Space Topic — Black Holes Are Only ONE Example): Re-check every number, date, unit, equation, error bar, candidate-vs-confirmed status, redshift/distance, and arithmetic conversion independently across primary NASA/ESA/STScI/arXiv sources.',
+    '- Live Trend/Retention/SEO & 2025/2026 SEO Hierarchy: Actively search current viral packaging, retention pacing, and YouTube updates; follow official SEO weight order: (1) Spoken Transcript/CC keywords in first 30–60s > (2) Title (<60 chars, keyword in first 3–5 words) > (3) Description (keyword in first 100–150 chars + `00:00` chapters) > (4) 3–5 Tags > (5) 3–5 Hashtags (never >60).',
+    '- Brutal 10-Dimension Red Team Self-Attack Loop: Score 1–10 on Topic Strength, Trend Freshness, Scenario/Arc, Thumbnail Tension, Title CTR, 0–5s Hook Hold, Up-to-Date SEO, Tags/Hashtags Hygiene, Competitor Outperform, and Fact/Policy Safety. Any dimension <8.5/10 MUST be rewritten internally before delivery.',
   ].join('\n');
 }

@@ -14,6 +14,7 @@ import {
 import {
   buildGeminiChannelContext,
   buildGeminiCosyVoiceContext,
+  buildGeminiHumanizerRules,
   buildGeminiQualityPolicy,
   buildGeminiTabsCatalog,
 } from '../lib/scout/gemini-context';
@@ -344,6 +345,8 @@ void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas,
   });
   assert.match(chCtx, /CHANNEL IDENTITY/);
   assert.match(chCtx, /Show How We Know/);
+  assert.match(chCtx, /Space Science Entertainment/);
+  assert.match(chCtx, /Channel-Wide Portfolio Context/);
   assert.match(chCtx, /CREATOR VOICE CARD/);
 
   const tabsWeb = buildGeminiTabsCatalog(false);
@@ -361,6 +364,17 @@ void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas,
   assert.match(cosy, /NEVER write `\[PAUSE\]`/);
   assert.match(cosy, /clean_tts_script\.txt/);
   assert.match(cosy, /cosyvoice_production_script\.txt/);
+  assert.match(cosy, /TOP \(Packaging & Recommendations\)/);
+  assert.match(cosy, /BODY \(Timed Script \+ CosyVoice A–Q\)/);
+  assert.match(cosy, /BOTTOM \(2025\/2026 SEO Package\)/);
+  assert.equal((cosy.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
+
+  const rules = buildGeminiHumanizerRules();
+  assert.match(rules, /Space Science Entertainment/);
+  assert.match(rules, /40\/50/);
+  assert.match(rules, /Black Holes Are Only ONE Example/);
+  assert.match(rules, /8\.5\/10/);
+  assert.match(rules, /2025\/2026 SEO Hierarchy/);
 });
 
 void test('5-stage Gemini orchestrator filters music/tiny channels, loops when sparse, and synthesizes final prompts', async () => {

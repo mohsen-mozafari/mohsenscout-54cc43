@@ -98,14 +98,14 @@ void test('Project Prompt — injects context-scoped V2.1 identity, CosyVoice 3 
   assert.ok(europaBuilt.prompt.includes('CC BY 4.0'));
   assert.ok(europaBuilt.prompt.includes('Cavalry'));
 
-  // CosyVoice 3 v4.0 context-scoped (includes N for Worlds Beyond Earth & G for Investigation, NOT all 17)
+  // CosyVoice 3 v4.0 FULL MASTER (ALL 17 instructions A–Q + Usage Guide — zero fragmented subset)
   assert.ok(europaBuilt.embeddedCosyVoiceCodes.includes('N'));
   assert.ok(europaBuilt.embeddedCosyVoiceCodes.includes('G'));
   assert.ok(europaBuilt.prompt.includes('Fun-CosyVoice3-0.5B-2512'));
   assert.ok(europaBuilt.prompt.includes('Speaker: `Mohsen`'));
   const cosyMarkerCount = (europaBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length;
-  assert.equal(cosyMarkerCount, europaBuilt.embeddedCosyVoiceCodes.length);
-  assert.ok(cosyMarkerCount <= 5);
+  assert.equal(cosyMarkerCount, 17);
+  assert.equal(europaBuilt.prompt.includes('Pilot 1'), false);
 
   // Output Isolation Contract + downloadable .txt option
   assert.ok(europaBuilt.prompt.includes(OUTPUT_DELIMITERS.cleanScriptStart));
@@ -118,10 +118,12 @@ void test('Project Prompt — injects context-scoped V2.1 identity, CosyVoice 3 
   assert.ok(europaBuilt.prompt.includes('Exact Numeric Pass-100 Constraints'));
   assert.ok(europaBuilt.prompt.includes('This changes everything'));
 
-  // Persian Audit prompt covers V2.1 & CosyVoice 3
+  // Persian Audit prompt covers V2.1, Red Team, SEO 2025/2026 & CosyVoice 3
   assert.ok(europaBuilt.persianAuditPrompt.includes('Show How We Know'));
   assert.ok(europaBuilt.persianAuditPrompt.includes('ESA / ESA-Webb'));
   assert.ok(europaBuilt.persianAuditPrompt.includes('Fun-CosyVoice3'));
+  assert.ok(europaBuilt.persianAuditPrompt.includes('Red Team'));
+  assert.ok(europaBuilt.persianAuditPrompt.includes('Inauthentic Content'));
 
   // Toggling OFF actually omits Channel Identity & CosyVoice 3 blocks
   const minimalBuilt = buildProjectPrompt({
@@ -143,8 +145,8 @@ void test('Project Prompt — injects context-scoped V2.1 identity, CosyVoice 3 
     includeCosyVoicePlan: false,
     capturedAt: NOW,
   });
-  assert.equal(minimalBuilt.prompt.includes('CHANNEL IDENTITY & EDITORIAL DNA'), false);
-  assert.equal(minimalBuilt.prompt.includes('COSYVOICE 3 VOICE SYNTHESIS PROFILE'), false);
+  assert.equal(minimalBuilt.prompt.includes('MASTER REFERENCE 1 — CHANNEL IDENTITY'), false);
+  assert.equal(minimalBuilt.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3'), false);
 });
 
 void test('Clean Script Extractor — strips AI chatter, packaging, source tables, and editing cues cleanly', () => {
@@ -543,17 +545,14 @@ void test('Pinpoint First-Pass Fix Prompt & Two-File CosyVoice Workflow', () => 
     capturedAt: NOW,
   });
   assert.equal(recoilBuilt.isLarge, false);
-  assert.ok(recoilBuilt.charCount < 24_000);
+  assert.ok(recoilBuilt.charCount < 48_000);
   assert.ok(recoilBuilt.prompt.includes('clean_tts_script.txt'));
   assert.ok(recoilBuilt.prompt.includes('cosyvoice_production_script.txt'));
   assert.ok(recoilBuilt.prompt.includes(OUTPUT_DELIMITERS.cosyTimedScriptStart));
   assert.ok(recoilBuilt.prompt.includes(OUTPUT_DELIMITERS.cosyTimedScriptEnd));
   assert.ok(recoilBuilt.prompt.includes('Per-paragraph rhythm rule'));
   assert.ok(recoilBuilt.prompt.includes('Broad Appeal, Intellectual Depth'));
-  assert.equal(
-    (recoilBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
-    recoilBuilt.embeddedCosyVoiceCodes.length,
-  );
+  assert.equal((recoilBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
   assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(recoilBuilt.prompt), false);
   assert.ok(recoilBuilt.persianAuditPrompt.includes('cosyvoice_production_script.txt'));
   assert.ok(recoilBuilt.persianAuditPrompt.includes('چک ۲ فایل خروجی'));
@@ -767,7 +766,7 @@ void test('Compound/plural/Persian pillar detection, manual topic-only mode, and
   assert.equal(manualBuilt.audit.readinessScore, 100);
   assert.equal(manualBuilt.audit.readinessLevel, 'strong');
   assert.equal(manualBuilt.isLarge, false);
-  assert.ok(manualBuilt.charCount < 24_000);
+  assert.ok(manualBuilt.charCount < 48_000);
   assert.ok(manualBuilt.prompt.includes('Manual Topic-Only'));
   assert.ok(manualBuilt.prompt.includes('Rogue Black Holes Drifting Through Intergalactic Space'));
   assert.ok(manualBuilt.prompt.includes('Deep Primary-Source Research From Scratch'));
@@ -780,10 +779,7 @@ void test('Compound/plural/Persian pillar detection, manual topic-only mode, and
   assert.equal(manualBuilt.prompt.includes('Channel Analyzer'), false);
   assert.equal(manualBuilt.prompt.includes('clean_tts_script.txt'), true);
   assert.equal(manualBuilt.prompt.includes('cosyvoice_production_script.txt'), true);
-  assert.equal(
-    (manualBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
-    manualBuilt.embeddedCosyVoiceCodes.length,
-  );
+  assert.equal((manualBuilt.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
   assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(manualBuilt.prompt), false);
   assert.ok(manualBuilt.persianAuditPrompt.includes('موضوع دستی'));
 
@@ -849,8 +845,8 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
       ],
       capturedAt: NOW,
     });
-    assert.ok(out.prompt.includes('FILE-ONLY TWO-FILE DELIVERY'));
-    assert.ok(out.prompt.includes('DO NOT paste, echo, or put code-blocks'));
+    assert.ok(out.prompt.includes('EXACT 2-FILE FINAL DELIVERY CONTRACT'));
+    assert.ok(out.prompt.includes('do NOT paste full scripts inline in chat'));
     assert.ok(out.prompt.includes('clean_tts_script.txt'));
     assert.ok(out.prompt.includes('cosyvoice_production_script.txt'));
     assert.ok(out.prompt.includes('never both files AND inline text'));
@@ -861,10 +857,7 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
     assert.equal(out.persianAuditPrompt.includes('cosyvoice_production_script.txt'), true);
     assert.equal(out.isLarge, false);
     assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(out.prompt), false);
-    assert.equal(
-      (out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
-      out.embeddedCosyVoiceCodes.length,
-    );
+    assert.equal((out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
   }
 
   // 2) includeCosyVoicePlan=false asks for ONLY 1 clean file (zero contradiction)
@@ -1010,4 +1003,57 @@ void test('Manual topic mode extracts creator YouTube & paper URLs into Verified
   assert.ok(out.prompt.includes('cosyvoice_production_script.txt'));
   assert.equal(out.isLarge, false);
   assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(out.prompt), false);
+});
+
+void test('16-point overhaul — Full, Phase 1 & Phase 2 embed complete Identity V2.1 + all 17 CosyVoice A-Q, SEO 2025/2026, monetization policies, Red Team gate & Data Packet Glossary', () => {
+  const proj = {
+    id: 'p-overhaul',
+    name: 'K2-18b Biosignature Debate',
+    description: 'Testing DMS spectral claims and JWST error bars.',
+    storyIds: [],
+    videoIds: [],
+    createdAt: NOW,
+    updatedAt: NOW,
+  };
+
+  for (const workflow of ['single', 'phase1', 'phase2'] as const) {
+    const out = buildProjectPrompt({
+      project: proj,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow,
+      tone: 'scientific',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      capturedAt: NOW,
+    });
+    assert.equal(out.prompt.includes('Pilot 1'), false, `${workflow} must not leak Pilot 1`);
+    assert.ok(out.prompt.includes('MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA'));
+    assert.ok(out.prompt.includes('HOW TO USE THIS REFERENCE'));
+    assert.ok(out.prompt.includes('Channel-Wide Portfolio Context'));
+    assert.ok(out.prompt.includes("This Single Video's Active Brief"));
+    assert.ok(out.prompt.includes('Space Science Entertainment'));
+    assert.ok(out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'));
+    assert.equal(
+      (out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
+      17,
+      `${workflow} must embed all 17 CosyVoice instructions`,
+    );
+    assert.ok(out.prompt.includes('Inauthentic Content'));
+    assert.ok(out.prompt.includes('Altered / Synthetic Content'));
+    assert.ok(out.prompt.includes('EDSA'));
+    assert.ok(out.prompt.includes('Black Holes Are Just ONE Example'));
+    assert.ok(out.prompt.includes('Brutal Red Team Self-Attack Loop'));
+    assert.ok(out.prompt.includes('2025/2026 Official YouTube SEO Hierarchy'));
+    assert.ok(out.prompt.includes('Live-Search Current Retention Engineering Best Practices'));
+    assert.ok(out.prompt.includes('In-App Data Packet Glossary & Reliability Limits'));
+    assert.ok(out.prompt.includes('Channel Analyzer'));
+    assert.ok(out.prompt.includes('Opportunity Radar'));
+    assert.ok(out.prompt.includes('Python Scout'));
+    assert.ok(out.prompt.includes('YouTube Search'));
+    assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(out.prompt), false);
+  }
 });

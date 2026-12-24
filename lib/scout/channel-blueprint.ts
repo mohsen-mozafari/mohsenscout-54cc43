@@ -90,9 +90,10 @@ export const CHANNEL_IDENTITY = {
     'The Viewer Is the Investigator (off-camera narrator guide; no visual host or mandatory mascot)',
   coreValues: ['Wonder', 'Knowledge', 'Trust'] as const,
   epistemicStandard: 'Epistemic Honesty',
-  personality: 'Scientific at Its Core, Cinematic in Experience, Playful When Appropriate',
+  personality:
+    'Scientific at its core, cinematic in experience, conversational and occasionally wry when earned — space-science ENTERTAINMENT with real curiosity and warmth, NEVER a dry academic textbook, university lecture, or press release.',
   evergreenFreshMix:
-    '~75% evergreen / ~25% timely discoveries (every fresh topic still delivers lasting scientific value)',
+    'Channel-wide long-term portfolio target across ALL uploads (NOT a rule for any single video): ~75% evergreen / ~25% timely discoveries. Each fresh discovery video should still carry lasting scientific insight.',
   epistemicLayers: ['What We Know', 'What It Means', "What We Still Don't Know"] as const,
   narrativeArc: [
     'Wonder',
@@ -108,13 +109,15 @@ export const CHANNEL_IDENTITY = {
     "ARTIST'S CONCEPT / RECONSTRUCTION",
   ] as const,
   visualPipeline2D:
-    '2D-first pipeline (Cavalry vector/motion graphics, Natron compositing, Affinity assets, Filmora edit, Audacity audio — NO Blender or 3D dependency).',
+    '2D-first solo pipeline (Cavalry vector/motion graphics, Natron compositing, Affinity assets, Filmora edit, Audacity audio, Shutter Encoder, HandBrake — NO Blender or 3D dependency).',
   humorRule:
-    'Occasional dry, intelligent, understated verbal or situational humor only when it clarifies science or rhythm. Never mock viewers/scientists, never weaken accuracy, never turn planets into permanent mascots, and skip humor on tragic or sensitive topics.',
+    'Occasional dry, intelligent, understated verbal or situational humor only when it clarifies science or sharpens pacing. Never mock viewers/scientists, never weaken accuracy, never turn planets into permanent mascots, and skip humor on tragic or sensitive topics.',
   uapBoundary:
     'Search for life is core science; never declare life confirmed without sufficient evidence. Cover UAP only when real scientific data/questions exist — unknown never equals alien.',
   licenseRule:
-    'Always verify each asset license individually (never assume all NASA/ESA media is free for monetized use). ESA general terms exclude commercial/entertainment use without permission unless explicitly CC BY-SA 3.0 IGO. ESA/Webb assets are generally CC BY 4.0 and REQUIRE full on-screen or end-credit attribution (description alone is NOT enough).',
+    'Verify each asset license individually (never assume all NASA/ESA media is free for monetized use). ESA general terms exclude commercial/entertainment use without permission unless explicitly CC BY-SA 3.0 IGO. ESA/Webb assets are generally CC BY 4.0 and REQUIRE full on-screen or end-credit attribution (description alone is NOT enough).',
+  monetizationPolicy:
+    'YouTube 2025/2026 standards: (1) Inauthentic Content policy replaced old repetitious-content rules — AI tools are allowed, mass-produced template slop is demonetized; every video requires original human insight, research depth, and a distinct narrative arc (no unverified AI avatars on sensitive topics). (2) Altered/Synthetic Content disclosure in Studio is required for realistic AI-generated scenes, altered real footage, or deepfakes — NOT required for clearly stylized 2D graphics, script/outline aids, captions, audio cleanup, or self-voice clone alone; disclosure does NOT reduce reach/monetization. (3) Advertiser-Friendly EDSA (Educational, Documentary, Scientific, Artistic) context framing protects space catastrophe/destruction language; human review is available if misflagged.',
 } as const;
 
 export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
@@ -369,7 +372,7 @@ export const PRODUCTION_LEVELS: readonly ProductionLevelMeta[] = [
     enLabel: 'Standard Production',
     shortHintFa: 'ترکیب متعادل فوتیج واقعی، نمودار و انیمیشن ۲D قابل‌استفاده مجدد',
     enDirective:
-      'Default balanced scope (Pilot 1 standard): mix real telescope/mission footage, crisp data charts, and reusable 2D Cavalry motion-graphic templates. Keep visual cues practical for a solo creator.',
+      'Default balanced scope: mix real telescope/mission footage, crisp data charts, and reusable 2D Cavalry motion-graphic templates. Keep visual cues practical for a solo creator.',
   },
   {
     id: 'signature',
@@ -1087,6 +1090,75 @@ export const FILLER_DISFLUENCY_RE = /\b(?:um+|uh+|er+|ah+|hmm+)\b/gi;
 export const CONTRACTION_RE =
   /\b(?:it's|it’s|don't|don’t|doesn't|doesn’t|didn't|didn’t|we're|we’re|they're|they’re|you're|you’re|that's|that’s|what's|what’s|here's|here’s|there's|there’s|can't|can’t|won't|won’t|couldn't|couldn’t|wouldn't|wouldn’t|shouldn't|shouldn’t|isn't|isn’t|aren't|aren’t|wasn't|wasn’t|weren't|weren’t|haven't|haven’t|hasn't|hasn’t|i'm|i’m|i've|i’ve|we've|we’ve|you've|you’ve|you'd|you’d|we'd|we’d|they'll|they’ll|we'll|we’ll|you'll|you’ll|it'll|it’ll)\b/gi;
 
+export function buildOptimizedChannelIdentityMasterText(params: {
+  pillar: ResolvedChannelPillarId;
+  narrativeMode: ResolvedNarrativeModeId;
+  productionLevel: ProductionLevelId;
+}): string {
+  const pillarMeta = getChannelPillarMeta(params.pillar);
+  const modeMeta = getNarrativeModeMeta(params.narrativeMode);
+  const levelMeta = getProductionLevelMeta(params.productionLevel);
+  return [
+    '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
+    '**HOW TO USE THIS REFERENCE:** Do NOT copy internal labels into narration or treat this as a dry academic textbook. You are writing **Space Science Entertainment** — investigative, cinematic, curiosity-driven, and genuinely fun to watch, with rock-solid science underneath. Read the entire identity below and decide independently how to balance wonder, pacing, humor, evidence, and 2D visual storytelling for this specific video.',
+    '',
+    '### Core Identity & Tone Balance',
+    `- **Channel:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning}`,
+    `- **Angle & Narrative Style:** ${CHANNEL_IDENTITY.angle} — ${CHANNEL_IDENTITY.narrativeStyle}`,
+    `- **Editorial Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise}`,
+    `- **Philosophy:** ${CHANNEL_IDENTITY.philosophy}`,
+    `- **Viewer Experience:** ${CHANNEL_IDENTITY.viewerExperience}`,
+    `- **Core Values:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** operationalizes Trust)`,
+    `- **True Personality (No Contradiction):** ${CHANNEL_IDENTITY.personality}`,
+    '',
+    '### Channel-Wide Portfolio Context (Long-Term Planning ONLY — NOT This Single Video)',
+    `- **Upload Mix:** ${CHANNEL_IDENTITY.evergreenFreshMix}`,
+    '- **Three Channel Pillars (≠ YouTube Playlists; long-term mix across the channel):** Defies Expectations (~40% of channel catalog) · Worlds Beyond Earth (~35%) · Cosmic Mysteries & New Evidence (~25%).',
+    '',
+    "### This Single Video's Active Brief (May Be Overridden Only With Clear Reason)",
+    `- **Pillar Focus:** **${pillarMeta.enLabel}** — ${pillarMeta.enDirective}`,
+    `- **Narrative Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective}`,
+    `- **Production Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective}`,
+    '',
+    '### Story, Epistemics & Visual Integrity',
+    `- **Arc:** ${CHANNEL_IDENTITY.narrativeArc.join(' → ')}`,
+    `- **Three Epistemic Layers (Keep Distinct):** ${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}`,
+    `- **Evidence Overlay Labels (Tag Key Visuals ONLY as):** ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}`,
+    `- **2D Solo Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D}`,
+    `- **Humor Rule:** ${CHANNEL_IDENTITY.humorRule}`,
+    `- **Life & UAP Boundary:** ${CHANNEL_IDENTITY.uapBoundary}`,
+    '',
+    '### Licensing, Disclosure & Monetization Standards (2025/2026)',
+    `- **Asset Licensing:** ${CHANNEL_IDENTITY.licenseRule}`,
+    `- **YouTube Policies:** ${CHANNEL_IDENTITY.monetizationPolicy}`,
+    '',
+    '### 100-Point Topic Selection Gate (+ Scientific Veto)',
+    '- Evidence/Verifiability (25), Curiosity (20), Storytelling (20), Fresh Angle (10), 2D Visual Potential (10), Evergreen/Timeliness (10), Solo Capacity (5). Score **<70** = skip/re-angle; weak primary evidence = **VETO** regardless of viral hype.',
+  ].join('\n');
+}
+
+export function buildOptimizedCosyVoiceMasterText(): string {
+  return [
+    `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FULL A–Q)`,
+    '**HOW TO USE THIS REFERENCE:** Do NOT rely on any pre-picked subset. Review ALL 17 instructions (`A`–`Q`) below and **autonomously select the single best matching code for each semantic section** of the video (Hook, Question, Mechanism, Scale, Reveal, Uncertainty, Humor, Conclusion, etc.) inside `cosyvoice_production_script.txt`. Copy the chosen instruction **VERBATIM** into that section’s `Instruction:` line (never just the letter code, never concatenate two full instructions together).',
+    `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
+    `- **Settings:** ${COSYVOICE_META.settingsNote}`,
+    `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
+    '- **Hard Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (unsupported; may be spoken aloud — use punctuation and paragraph breaks). Verified inline tokens: `[breath]`, `[laughter]`, `<strong>short 2–5 word phrase</strong>` (use sparingly: max 1–2 per ~300 words).',
+    '',
+    '### Section-to-Code Selection Map',
+    ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
+    '',
+    '### Complete Ready-to-Copy Instruction Library (A–Q)',
+    ...COSYVOICE_INSTRUCTIONS.map(
+      (e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`,
+    ),
+    '',
+    '### One-Line Audio Fix Snippets (Append ONE only if a real synthesis flaw occurs)',
+    ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
+  ].join('\n');
+}
+
 export function buildChannelAndCosyVoiceBlock(params: {
   mode: string;
   tone: string;
@@ -1098,9 +1170,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
   workflow: string;
 }): { text: string; selectedCosyCodes: CosyVoiceInstructionCode[] } {
   const parts: string[] = [];
-  const pillarMeta = getChannelPillarMeta(params.pillar);
-  const modeMeta = getNarrativeModeMeta(params.narrativeMode);
-  const levelMeta = getProductionLevelMeta(params.productionLevel);
+  // Retained for UI badge / backward-compatibility display only; full A–Q master is ALWAYS embedded below.
   const selectedCosyCodes = selectContextCosyVoiceCodes({
     tone: params.tone,
     pillar: params.pillar,
@@ -1109,63 +1179,18 @@ export function buildChannelAndCosyVoiceBlock(params: {
   });
 
   if (params.includeChannelIdentity) {
-    parts.push('## CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — CONTEXT-SCOPED)');
     parts.push(
-      `- **Identity:** ${CHANNEL_IDENTITY.workingName} (*${CHANNEL_IDENTITY.positioning}*) | **Promise:** ${CHANNEL_IDENTITY.promise} | **Viewer Role:** The Viewer Is the Investigator (off-camera guide, no host/mascot).`,
-      `- **Rule — ${CHANNEL_IDENTITY.editorialRule}:** Separate *${CHANNEL_IDENTITY.epistemicLayers.join('* / *')}* (*${CHANNEL_IDENTITY.epistemicStandard}* governs Trust). No fake competing hypotheses or invented personal anecdotes.`,
-      `- **Pillar:** **${pillarMeta.enLabel}** (~${pillarMeta.planningRatioPct}%) · **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective}`,
-      `- **Production:** **${levelMeta.enLabel}** — ${levelMeta.enDirective}`,
-      `- **Mix:** ${CHANNEL_IDENTITY.evergreenFreshMix} (Pillars ≠ YouTube Playlists; keep every fresh news video anchored in lasting science).`,
+      buildOptimizedChannelIdentityMasterText({
+        pillar: params.pillar,
+        narrativeMode: params.narrativeMode,
+        productionLevel: params.productionLevel,
+      }),
     );
-    if (params.workflow === 'phase1' || params.mode === 'audit') {
-      parts.push(
-        '- **100-Pt Topic Gate + Scientific Veto:** Evidence (25), Curiosity (20), Storytelling (20), Angle (10), 2D Visuals (10), Evergreen/Fresh (10), Solo Capacity (5). Score <70 = skip; weak primary evidence = VETO regardless of hype.',
-      );
-    }
-    if (params.workflow !== 'phase1') {
-      if (params.mode === 'long' || params.mode === 'short' || params.mode === 'audit') {
-        parts.push(
-          `- **Solo 2D Pipeline & Overlays:** Cavalry/Natron/Affinity/Filmora/Audacity/Shutter Encoder/HandBrake (no Blender/3D). Label key shots ONLY as: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}.`,
-        );
-      }
-      parts.push(
-        '- **Humor, Licenses & AI Disclosure:** Dry occasional humor only (never mock/weaken science). Log every asset license — ESA general terms exclude commercial use unless `CC BY-SA 3.0 IGO`; **ESA/Webb** (`CC BY 4.0`) needs **on-screen/end-credit** attribution. Self-voice clone alone normally needs no YouTube AI disclosure; realistic synthetic scenes, altered real footage, or AI music require review.',
-      );
-    }
-    if (params.pillar === 'cosmic_mysteries') {
-      parts.push(`- **UAP/Life Boundary:** ${CHANNEL_IDENTITY.uapBoundary}`);
-    }
   }
 
-  if (params.includeCosyVoicePlan && params.workflow !== 'phase1' && params.mode !== 'titles') {
-    const primaryCode = selectedCosyCodes[0] ?? 'A';
-    const primaryEntry = getCosyVoiceInstruction(primaryCode);
-    const companionCodes = selectedCosyCodes.slice(1);
-    parts.push('', '## COSYVOICE 3 VOICE SYNTHESIS PROFILE (v4.0 — CONTEXT-SCOPED)');
-    parts.push(
-      `- **Engine:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
-      `- **Active Section Codes (assign ONE per semantic section in Director Script — NEVER combine two full instructions in one TTS box):** ${selectedCosyCodes
-        .map((c) => {
-          const e = getCosyVoiceInstruction(c);
-          return `\`[COSYVOICE ${e.code} — ${e.useForEn}]\``;
-        })
-        .join(' · ')}`,
-      `- **Primary Instruction (${primaryEntry.code}):** ${primaryEntry.enInstruction}`,
-    );
-    if (companionCodes.length > 0) {
-      parts.push(
-        `- **Companion Direction Guide:** ${companionCodes
-          .map((c) => {
-            const e = getCosyVoiceInstruction(c);
-            const firstSentence = e.enInstruction.split('.')[0] ?? e.useForEn;
-            return `\`${c}\` (${e.useForEn}: "${firstSentence}.")`;
-          })
-          .join(' | ')}`,
-      );
-    }
-    parts.push(
-      '- **CRITICAL Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (CosyVoice 3 does NOT support it and may read it aloud — use punctuation/paragraph breaks). Sparse `[breath]` or `<strong>2–5 key words</strong>` only (max 1–2 per ~300 words). Put `[COSYVOICE X]` codes, timestamps, and full ready-to-copy `Instruction:` lines ONLY inside `cosyvoice_production_script.txt` (never inside `clean_tts_script.txt`), and keep `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]` cues strictly inside the Director Script block.',
-    );
+  if (params.includeCosyVoicePlan) {
+    if (parts.length > 0) parts.push('');
+    parts.push(buildOptimizedCosyVoiceMasterText());
   }
 
   return {
@@ -1179,54 +1204,22 @@ export function buildChannelIdentityExportText(params: {
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
 }): string {
-  const pillarMeta = getChannelPillarMeta(params.pillar);
-  const modeMeta = getNarrativeModeMeta(params.narrativeMode);
-  const levelMeta = getProductionLevelMeta(params.productionLevel);
-  return [
+  return buildOptimizedChannelIdentityMasterText(params).replace(
+    '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
     `# ${CHANNEL_IDENTITY.workingName} — Channel Identity Reference (V2.1)`,
-    `Niche: ${CHANNEL_IDENTITY.niche}`,
-    `Positioning: ${CHANNEL_IDENTITY.positioning}`,
-    `Angle: ${CHANNEL_IDENTITY.angle}`,
-    `Editorial Signature: ${CHANNEL_IDENTITY.editorialRule}`,
-    `Promise: ${CHANNEL_IDENTITY.promise}`,
-    `Philosophy: ${CHANNEL_IDENTITY.philosophy}`,
-    `Viewer Experience: ${CHANNEL_IDENTITY.viewerExperience}`,
-    `Core Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} (${CHANNEL_IDENTITY.epistemicStandard} operationalizes Trust)`,
-    `Personality: ${CHANNEL_IDENTITY.personality}`,
-    `Evergreen / Fresh Mix: ${CHANNEL_IDENTITY.evergreenFreshMix}`,
-    '',
-    '## Active Video Context',
-    `Pillar: ${pillarMeta.enLabel} (~${pillarMeta.planningRatioPct}%) — ${pillarMeta.enDirective}`,
-    `Narrative Mode: ${modeMeta.enLabel} — ${modeMeta.enDirective}`,
-    `Production Level: ${levelMeta.enLabel} — ${levelMeta.enDirective}`,
-    '',
-    '## Three Epistemic Layers',
-    ...CHANNEL_IDENTITY.epistemicLayers.map((l) => `- ${l}`),
-    '',
-    '## Four Evidence Overlay Labels',
-    ...CHANNEL_IDENTITY.evidenceOverlays.map((l) => `- [${l}]`),
-    '',
-    '## Solo 2D Pipeline',
-    CHANNEL_IDENTITY.visualPipeline2D,
-    'Extra tools: Shutter Encoder, HandBrake.',
-    '',
-    '## Humor, UAP & Licensing Boundaries',
-    `- Humor: ${CHANNEL_IDENTITY.humorRule}`,
-    `- UAP/Life: ${CHANNEL_IDENTITY.uapBoundary}`,
-    `- Licenses: ${CHANNEL_IDENTITY.licenseRule}`,
-    '',
-    '## 100-Point Topic Selection Gate (+ Scientific Veto)',
-    'Evidence/Verifiability (25), Curiosity (20), Storytelling (20), Fresh Angle (10), Visual Potential (10), Evergreen/Timeliness (10), Solo Capacity (5). Below 70 = defer; weak primary evidence = VETO.',
-  ].join('\n');
+  );
 }
 
 export function buildCosyVoiceExportText(
   activeCodes?: readonly CosyVoiceInstructionCode[],
 ): string {
-  const entries =
-    activeCodes && activeCodes.length > 0
-      ? COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code))
-      : COSYVOICE_INSTRUCTIONS;
+  if (!activeCodes || activeCodes.length === 0) {
+    return buildOptimizedCosyVoiceMasterText().replace(
+      `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FULL A–Q)`,
+      `# CosyVoice 3 Channel Voice Master — ${COSYVOICE_META.version}`,
+    );
+  }
+  const entries = COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code));
   return [
     `# CosyVoice 3 Channel Voice Master — ${COSYVOICE_META.version}`,
     `Runtime: ${COSYVOICE_META.runtime}`,

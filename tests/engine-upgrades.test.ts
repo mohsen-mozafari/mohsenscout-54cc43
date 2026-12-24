@@ -786,7 +786,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     assert.equal(built.isEmpty, false);
     assert.ok(built.prompt.includes('INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL'));
     assert.ok(built.prompt.includes('20 minutes by watching the attached reference videos'));
-    assert.ok(built.prompt.includes('UNDETECTABLE HUMAN-VOICE & VIRAL RETENTION RULES'));
+    assert.ok(built.prompt.includes('UNDETECTABLE HUMAN-VOICE & RETENTION RULES'));
     assert.ok(built.prompt.includes('BANNED AI vocabulary & clichés'));
     assert.ok(built.prompt.includes('Mandatory 2-Pass Internal Rewrite'));
     assert.ok(built.prompt.includes('Link Allowlist Rule'));
@@ -828,8 +828,8 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.ok(longSci.prompt.includes('views/day'));
   assert.ok(longSci.prompt.includes('engagement'));
   assert.ok(longSci.prompt.includes('Official Agency/Institution'));
-  assert.ok(longSci.prompt.includes('Pattern-Interrupt Self-Audit'));
-  assert.ok(longSci.prompt.includes('Angle Delta'));
+  assert.ok(longSci.prompt.includes('Brutal Red Team Self-Attack Loop'));
+  assert.ok(longSci.prompt.includes('TOP (Packaging & Recommendations)'));
   assert.ok(longSci.prompt.includes('James Webb Space Telescope'));
   assert.ok(!longSci.prompt.includes('تلسکوپ جیمز وب'));
   assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
@@ -1787,8 +1787,8 @@ void test('Final Audit Fixes — strict topic matching, Google News wrapper dete
   assert.ok(!built.prompt.includes('NO research articles/news stories are attached'));
   assert.ok(built.prompt.includes('do NOT claim the packet has zero sources'));
 
-  assert.ok(built.prompt.includes('TOKEN-BUDGET RULE (SCRIPT-FIRST'));
-  assert.ok(built.prompt.includes('~75%+ of your entire response'));
+  assert.ok(built.prompt.includes('SCRIPT-FIRST PRIORITY'));
+  assert.ok(built.prompt.includes('~75%+ of your effort'));
   assert.ok(built.prompt.includes('NO markdown image embeds'));
   assert.ok(built.prompt.includes('that number needs one important footnote'));
   assert.ok(built.prompt.includes('that is where the next mystery begins'));
@@ -2048,7 +2048,7 @@ void test('Final Engineering Audit — arXiv AND query builder, quota/key/channe
 
   const promptSrc = readFileSync(resolvePath(process.cwd(), 'lib/scout/project-prompt.ts'), 'utf8');
   assert.ok(promptSrc.includes('No False Agency & No Inflated `-ing` Tails'));
-  assert.ok(promptSrc.includes('Hard Em-Dash Cap & No Mic-Drop Slop'));
+  assert.ok(promptSrc.includes('Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop'));
 
   const imgSrc = readFileSync(
     resolvePath(process.cwd(), 'components/scout/NewsStoryImage.tsx'),
@@ -2139,7 +2139,7 @@ void test('Icon-Method Radar viewsPerSub, marketSignal verdict, and stop-slop 50
   assert.ok(built.prompt.includes('Market Signal:'));
   assert.ok(built.prompt.includes('Blue-Ocean Breakout'));
   assert.ok(built.prompt.includes('10.00x subs'));
-  assert.ok(built.prompt.includes('below 38/50'));
+  assert.ok(built.prompt.includes('below 40/50'));
   assert.ok(built.prompt.includes('No Staging, Hollow Pivots, or Vague Attributions'));
   assert.ok(built.persianAuditPrompt.includes('جمع امتیاز از ۵۰'));
 });

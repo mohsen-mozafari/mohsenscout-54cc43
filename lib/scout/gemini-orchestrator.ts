@@ -846,7 +846,13 @@ function buildFallbackPersianAuditPrompt(params: {
     params.groundingWarning ? `هشدار جستجوی زنده: ${params.groundingWarning}` : '',
     findingsPreview ? `\nیافته‌های علمی و منابع تأییدشده:\n${findingsPreview}` : '',
     rejectedPreview ? `\nنمونه نویزهای حذف‌شده:\n${rejectedPreview}` : '',
-    '\nلطفاً این پرامپت را از نظر وفاداری به هویت کانال، صداقت علمی (Show How We Know)، لحن انسانی و رعایت قرارداد ۲ فایل TTS بدون [PAUSE] ممیزی کن.',
+    '',
+    'لطفاً خروجی انگلیسی را دقیقاً روی این محورها ممیزی کن:',
+    '۱. وفاداری کامل به هویت کانال V2.1 (لحن سرگرم‌کننده-علمی سینمایی و کنجکاو، نه کتاب درسی خشک)، جداسازی «What We Know / What It Means / What We Still Don’t Know»، اصل Show How We Know و برچسب‌های شواهد.',
+    '۲. راستی‌آزمایی اعداد، تاریخ‌ها، واحدها و فیزیک متناسب با همین موضوع (سیاه‌چاله‌ها فقط یک مثال است، نه کل استاندارد).',
+    '۳. چک کردن سلسله‌مراتب سئوی ۲۰۲۵–۲۰۲۶ یوتیوب (زیرنویس گفتاری > تیتر زیر ۶۰ کاراکتر با کلیدواژه در ۳–۵ کلمه اول > دیسکریپشن با کلیدواژه در ۱۵۰ کاراکتر اول و چپترهای `00:00` > ۳–۵ تگ > ۳–۵ هشتگ و هرگز بیشتر از ۶۰)، و سیاست‌های Inauthentic Content، افشای Altered/Synthetic Content (بله/خیر)، EDSA و اعتباردهی ESA/ESA-Webb CC BY 4.0 روی تصویر یا تیتراژ پایانی.',
+    '۴. گزارش امتیاز Red Team روی ۱۰ بعد (قدرت موضوع، تازگی ترند، سناریو، تامنیل، تیتر، قلاب، سئوی به‌روز، تگ/هشتگ، مقایسه با رقبا، ایمنی فکت/سیاست) و بازنویسی هر بعد زیر ۸.۵/۱۰.',
+    '۵. تأیید دقیق چیدمان ۲ فایل خروجی بدون [PAUSE]: فایل ۱ (`cosyvoice_production_script.txt` با بالا: پکیجینگ، بدنه: تایم‌استمپ‌شده با کد انتخابی از کل A–Q و متن کامل `Instruction:`، پایین: دیسکریپشن/تگ/هشتگ) و فایل ۲ (`clean_tts_script.txt` فقط نریشن خالص انگلیسی برای Test AI بدون تکرار در چت).',
   ]
     .filter(Boolean)
     .join('\n');
@@ -893,9 +899,10 @@ function buildFallbackEnglishPrompt(params: {
         })
       : '',
     input.manualBrief?.trim() ? `\n# CREATOR BRIEF\n${input.manualBrief.trim()}` : '',
-    `\n# VERIFIED PRIMARY WEB & PAPER FINDINGS\n${webBlock || '- Verify all measurements against NASA/ESA/arXiv before claiming specifics.'}`,
+    `\n# VERIFIED PRIMARY WEB & PAPER FINDINGS\n${webBlock || '- Verify all measurements against NASA/ESA/STScI/arXiv before claiming specifics.'}`,
     `\n# CURATED YOUTUBE BENCHMARKS (NOISE-FILTERED)\n${acceptedVideosBlock || '- None accepted.'}`,
     `\n# VERIFIED AUTHORITY CHANNELS\n${acceptedChannelsBlock || '- None accepted.'}`,
+    `\n# MULTI-STAGE VERIFICATION, LIVE TRENDS & YOUTUBE 2025/2026 COMPLIANCE\n- Run live web search (when available) for CURRENT viral packaging/scenario trends, retention pacing, YouTube SEO/policy updates, and primary science sources strictly serving Channel Identity V2.1 (declare [WEB SEARCH UNAVAILABLE] + exact [SEARCH QUERY] items if search is unavailable).\n- Verify all numbers, dates, units, error bars, and physics for THIS specific topic (black holes are only one example).\n- Check Inauthentic Content safety, Altered/Synthetic Content disclosure (YES/NO), EDSA framing, and ESA/ESA-Webb CC BY 4.0 on-screen/end-credit attribution.`,
     `\n${buildGeminiHumanizerRules()}`,
     input.includeCosyVoicePlan ? `\n${buildGeminiCosyVoiceContext(params.cosyCodes)}` : '',
   ]
@@ -1388,9 +1395,9 @@ export async function runGeminiOrchestratedResearch(
     'Return STRICT JSON ONLY with exactly these 2 keys:',
     JSON.stringify({
       englishPrompt:
-        'A complete, copy-paste-ready PURE ENGLISH prompt for an external LLM to write a human-sounding, high-retention space documentary script (following Channel Identity V2.1, Show How We Know, curated video/channel benchmarks or exact disambiguated search queries when YT key is absent, humanizer rules, and the 2-file delivery contract clean_tts_script.txt + cosyvoice_production_script.txt with ZERO [PAUSE]).',
+        'A complete, copy-paste-ready PURE ENGLISH prompt for an external LLM containing the FULL optimized Channel Identity V2.1 (Space Science Entertainment, channel-wide portfolio vs active brief, Show How We Know, 2025/2026 Inauthentic/Altered/EDSA/ESA-Webb policies), the FULL optimized CosyVoice 3 A-Q Master Library + Usage Guide (letting the external AI pick codes per section), live trend/retention/SEO search requirements anchored to Channel Identity, topic-specific verification, humanizer Pass B >=40/50 + exact numeric constraints, 10-dimension Brutal Red Team Self-Attack (<8.5/10 rewrite), 2025/2026 YouTube SEO hierarchy, and the EXACT 2-file contract: cosyvoice_production_script.txt (Top Packaging -> Body timed A-Q verbatim Instruction -> Bottom SEO with 00:00 chapters + 3-5 tags + 3-5 hashtags) + clean_tts_script.txt (PURE spoken narration ONLY for Test AI, ZERO [PAUSE]) + concise Audit Summary Report.',
       persianAuditPrompt:
-        'A clear, structured PERSIAN (fa) audit prompt summarizing the verified sources or research checklist, rejected noise, Channel Identity alignment, epistemic honesty checks, human voice checks, and 2-file CosyVoice delivery checklist.',
+        'A clear, structured PERSIAN (fa) audit prompt summarizing verified sources or research checklist, rejected noise, Channel Identity V2.1 fidelity, multi-topic verification, 2025/2026 YouTube SEO hierarchy & Inauthentic/Altered/EDSA/ESA-Webb compliance, 10-dimension Red Team scores check, Pass B/TTS readiness, and strict check of the 2-file layout (cosyvoice_production_script.txt Top/Body/Bottom with A-Q + clean_tts_script.txt pure spoken narration ONLY, ZERO [PAUSE]).',
     }),
   ]
     .filter(Boolean)
@@ -1520,6 +1527,7 @@ export async function runGeminiScriptAudit(
   const prompt = [
     `Deeply audit this YouTube space-science script${input.topic ? ` for topic "${input.topic}"` : ''}.`,
     `Expected format: mode=${input.mode}, tone=${input.tone}, workflow=${input.workflow}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}, includeCosyVoicePlan=${String(input.includeCosyVoicePlan)}.`,
+    'Check Channel Identity V2.1 fidelity (cinematic Space Science Entertainment, NOT dry textbook), epistemic honesty (Show How We Know + What We Know/Means/Still Don’t Know), multi-topic numbers/units/error-bars accuracy, 10-dimension Red Team weaknesses, 2025/2026 YouTube SEO/monetization safety (Inauthentic Content, Altered disclosure, EDSA, ESA-Webb attribution), humanizer/burstiness thresholds, and strict TTS speakability without [PAUSE].',
     localSummary,
     '',
     'SCRIPT TO AUDIT:',
@@ -1544,7 +1552,7 @@ export async function runGeminiScriptAudit(
         },
       ],
       fixPromptEn:
-        'Complete, surgical, ready-to-paste English prompt telling the external AI exactly what lines/issues to fix while returning clean_tts_script.txt and cosyvoice_production_script.txt with ZERO [PAUSE].',
+        'Complete, surgical, ready-to-paste English prompt telling the external AI exactly what lines/issues to fix while passing all 10 Red Team dimensions (>=8.5/10), 2025/2026 YouTube SEO hierarchy, and returning cosyvoice_production_script.txt (Top Packaging -> Body timed A-Q verbatim Instruction -> Bottom SEO) and clean_tts_script.txt (PURE spoken narration ONLY) with ZERO [PAUSE] + concise Audit Summary Report.',
     }),
   ].join('\n');
 
