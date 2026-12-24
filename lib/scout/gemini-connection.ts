@@ -7,10 +7,13 @@ import {
   AUTO_GEMINI_FALLBACK_MODELS,
   CURATED_GEMINI_MODELS,
   DEPRECATED_GEMINI_MODEL_RE,
+  MAX_AUTO_FALLBACK_MODELS,
   NON_TEXT_GEMINI_MODEL_RE,
   buildGeminiFallbackChain,
+  getGeminiModelStrengthScore,
   isSupportedGeminiTextModelId,
   normalizeGeminiModelId,
+  sortGeminiModelsByStrength,
   type GeminiModelOption,
   type GeminiModelTier,
 } from './gemini-models';
@@ -19,10 +22,13 @@ export {
   AUTO_GEMINI_FALLBACK_MODELS,
   CURATED_GEMINI_MODELS,
   DEPRECATED_GEMINI_MODEL_RE,
+  MAX_AUTO_FALLBACK_MODELS,
   NON_TEXT_GEMINI_MODEL_RE,
   buildGeminiFallbackChain,
+  getGeminiModelStrengthScore,
   isSupportedGeminiTextModelId,
   normalizeGeminiModelId,
+  sortGeminiModelsByStrength,
   type GeminiModelOption,
   type GeminiModelTier,
 };
@@ -58,22 +64,28 @@ async function readPrefs(): Promise<PersistedGeminiPrefs> {
   try {
     const raw = await AsyncStorage.getItem(GEMINI_PREFS_STORAGE_KEY);
     if (!raw) return { selectedModel: 'auto', discoveredModels: [] };
-    const parsed = JSON.parse(raw) as Partial<PersistedGeminiPrefs>;
-    const selected =
-      typeof parsed.selectedModel === 'string' &&
-      (parsed.selectedModel === 'auto' || isSupportedGeminiTextModelId(parsed.selectedModel))
-        ? parsed.selectedModel === 'auto'
-          ? 'auto'
-          : normalizeGeminiModelId(parsed.selectedModel)
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { selectedModel: 'auto', discoveredModels: [] };
+    }
+    const rawSelected =
+      'selectedModel' in parsed && typeof parsed.selectedModel === 'string'
+        ? parsed.selectedModel
         : 'auto';
-    const discovered = Array.isArray(parsed.discoveredModels)
-      ? parsed.discoveredModels
-          .filter((item): item is string => typeof item === 'string')
-          .map(normalizeGeminiModelId)
-          .filter(isSupportedGeminiTextModelId)
-          .slice(0, 20)
-      : [];
-    return { selectedModel: selected, discoveredModels: [...new Set(discovered)] };
+    const selected =
+      rawSelected === 'auto' || isSupportedGeminiTextModelId(rawSelected)
+        ? rawSelected === 'auto'
+          ? 'auto'
+          : normalizeGeminiModelId(rawSelected)
+        : 'auto';
+    const rawDiscovered =
+      'discoveredModels' in parsed && Array.isArray(parsed.discoveredModels)
+        ? parsed.discoveredModels
+        : [];
+    const discovered = sortGeminiModelsByStrength(
+      rawDiscovered.filter((item): item is string => typeof item === 'string'),
+    ).slice(0, 12);
+    return { selectedModel: selected, discoveredModels: discovered };
   } catch {
     return { selectedModel: 'auto', discoveredModels: [] };
   }
@@ -206,9 +218,7 @@ export const useGeminiConnection = create<GeminiConnectionState>((set, get) => (
   },
 
   async setDiscoveredModels(models) {
-    const clean = [
-      ...new Set(models.map(normalizeGeminiModelId).filter(isSupportedGeminiTextModelId)),
-    ].slice(0, 20);
+    const clean = sortGeminiModelsByStrength(models).slice(0, 12);
     set({ discoveredModels: clean });
     await writePrefs({
       selectedModel: get().selectedModel,

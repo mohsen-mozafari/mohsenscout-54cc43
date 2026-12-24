@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { buildGeminiFallbackChain, isSupportedGeminiTextModelId } from '../lib/scout/gemini-models';
+import {
+  buildGeminiFallbackChain,
+  isSupportedGeminiTextModelId,
+  sortGeminiModelsByStrength,
+} from '../lib/scout/gemini-models';
 import {
   discoverGeminiModels,
   extractJsonFromGeminiText,
@@ -10,6 +14,7 @@ import {
 import {
   buildGeminiChannelContext,
   buildGeminiCosyVoiceContext,
+  buildGeminiQualityPolicy,
   buildGeminiTabsCatalog,
 } from '../lib/scout/gemini-context';
 import {
@@ -32,31 +37,122 @@ function getRequestUrl(input: RequestInfo | URL): string {
   return input.url;
 }
 
-void test('gemini-models blocks deprecated and non-text models and builds ordered fallback chain', () => {
+const groundingVerifyFetch: typeof fetch = async (_input, init) => {
+  const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+  const parsed: unknown = JSON.parse(rawBody);
+  assert.ok(parsed && typeof parsed === 'object');
+  const hasSearch =
+    'tools' in parsed &&
+    Array.isArray(parsed.tools) &&
+    parsed.tools.some((t: unknown) => t !== null && typeof t === 'object' && 'google_search' in t);
+  assert.equal(hasSearch, true);
+  const hasMime =
+    'generationConfig' in parsed &&
+    parsed.generationConfig !== null &&
+    typeof parsed.generationConfig === 'object' &&
+    'responseMimeType' in parsed.generationConfig;
+  assert.equal(hasMime, false);
+  return makeJsonResponse(200, {
+    candidates: [
+      {
+        content: { parts: [{ text: '{"webFindings":[]}' }] },
+        groundingMetadata: {
+          webSearchQueries: ['NASA solar flare 2026'],
+          groundingChunks: [
+            { web: { uri: 'https://science.nasa.gov/sun/', title: 'NASA Sun Overview' } },
+            { web: { uri: 'https://science.nasa.gov/sun/', title: 'Duplicate URL' } },
+            { web: { uri: 'https://arxiv.org/abs/2601.00001', title: 'Solar Core Paper' } },
+          ],
+        },
+      },
+    ],
+  });
+};
+
+const discoverModelsFetch: typeof fetch = async () =>
+  makeJsonResponse(200, {
+    models: [
+      { name: 'models/gemini-1.5-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['embedContent'] },
+      { name: 'models/gemini-3-pro-image', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.5-pro', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.1-pro-preview', supportedGenerationMethods: ['generateContent'] },
+      {
+        name: 'models/gemini-3.1-pro-preview-customtools',
+        supportedGenerationMethods: ['generateContent'],
+      },
+      { name: 'models/gemini-nano-banana-2.1', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/nano-banana-pro-preview', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemma-4-31b-it', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-flash-latest', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.5-flash-lite', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-3.5-flash', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-helium', supportedGenerationMethods: ['generateContent'] },
+      { name: 'models/gemini-2.5-flash', supportedGenerationMethods: ['generateContent'] },
+    ],
+  });
+
+void test('gemini-models blocks deprecated, paid/pro, image, gemma, and alias models and orders free models strongest -> lightest', () => {
   assert.equal(isSupportedGeminiTextModelId('gemini-helium'), true);
   assert.equal(isSupportedGeminiTextModelId('gemini-4-hydrogen'), true);
+  assert.equal(isSupportedGeminiTextModelId('gemini-3.5-flash'), true);
   assert.equal(isSupportedGeminiTextModelId('gemini-3.5-flash-lite'), true);
   assert.equal(isSupportedGeminiTextModelId('gemini-1.5-flash'), false);
   assert.equal(isSupportedGeminiTextModelId('gemini-1.5-pro'), false);
   assert.equal(isSupportedGeminiTextModelId('gemini-2.0-flash'), false);
   assert.equal(isSupportedGeminiTextModelId('gemini-pro'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-2.5-pro'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-3.1-pro-preview'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-3.1-pro-preview-customtools'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-4-neon'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-4-carbon'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-flash-latest'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-nano-banana-2.1'), false);
+  assert.equal(isSupportedGeminiTextModelId('nano-banana-pro-preview'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemma-4-31b-it'), false);
   assert.equal(isSupportedGeminiTextModelId('gemini-3-pro-image'), false);
   assert.equal(isSupportedGeminiTextModelId('gemini-3.8-flash-tts'), false);
   assert.equal(isSupportedGeminiTextModelId('gemini-embedding-2'), false);
   assert.equal(isSupportedGeminiTextModelId('lyria-4'), false);
 
+  const sorted = sortGeminiModelsByStrength([
+    'gemini-2.5-flash-lite',
+    'gemini-3.5-flash',
+    'gemini-4-hydrogen',
+    'gemini-2.5-flash',
+    'gemini-helium',
+    'gemini-3.5-flash-lite',
+  ]);
+  assert.deepEqual(sorted, [
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+    'gemini-3.5-flash-lite',
+    'gemini-2.5-flash-lite',
+  ]);
+
   const chain = buildGeminiFallbackChain('gemini-4-hydrogen', [
     'gemini-1.5-flash',
     'gemini-2.0-flash',
     'gemini-3.1-pro-preview',
+    'gemini-nano-banana-3',
+    'gemma-4-26b-a4b-it',
+    'gemini-3.7-flash',
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
     'gemini-helium',
   ]);
   assert.equal(chain[0], 'gemini-4-hydrogen');
-  assert.equal(chain.includes('gemini-1.5-flash'), false);
-  assert.equal(chain.includes('gemini-2.0-flash'), false);
-  assert.equal(chain.includes('gemini-helium'), true);
-  assert.equal(chain.includes('gemini-3.5-flash-lite'), true);
-  assert.equal(chain.includes('gemini-3.1-pro-preview'), true);
+  assert.equal(chain[1], 'gemini-helium');
+  assert.equal(chain.length, 6);
+  assert.equal(chain.includes('gemini-3.1-pro-preview'), false);
+  assert.equal(chain.includes('gemini-nano-banana-3'), false);
+  assert.equal(chain.includes('gemma-4-26b-a4b-it'), false);
   assert.equal(new Set(chain).size, chain.length);
 });
 
@@ -156,37 +252,12 @@ void test('gemini-client aborts immediately on invalid API key without trying fa
 });
 
 void test('gemini-client extracts google_search grounding metadata citations cleanly', async () => {
-  const fakeFetch: typeof fetch = async (_input, init) => {
-    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
-    const body = JSON.parse(rawBody) as {
-      tools?: Array<{ google_search?: Record<string, never> }>;
-      generationConfig?: { responseMimeType?: string };
-    };
-    assert.ok(Array.isArray(body.tools) && body.tools.some((t) => Boolean(t.google_search)));
-    assert.equal(body.generationConfig?.responseMimeType, undefined);
-    return makeJsonResponse(200, {
-      candidates: [
-        {
-          content: { parts: [{ text: '{"webFindings":[]}' }] },
-          groundingMetadata: {
-            webSearchQueries: ['NASA solar flare 2026'],
-            groundingChunks: [
-              { web: { uri: 'https://science.nasa.gov/sun/', title: 'NASA Sun Overview' } },
-              { web: { uri: 'https://science.nasa.gov/sun/', title: 'Duplicate URL' } },
-              { web: { uri: 'https://arxiv.org/abs/2601.00001', title: 'Solar Core Paper' } },
-            ],
-          },
-        },
-      ],
-    });
-  };
-
   const res = await generateWithGemini({
     apiKey: 'KEY',
     prompt: 'check sun',
     enableGoogleSearch: true,
     jsonMode: true,
-    fetchImpl: fakeFetch,
+    fetchImpl: groundingVerifyFetch,
   });
 
   assert.equal(res.grounded, true);
@@ -194,28 +265,74 @@ void test('gemini-client extracts google_search grounding metadata citations cle
   assert.equal(res.searchQueries[0], 'NASA solar flare 2026');
 });
 
-void test('discoverGeminiModels filters out deprecated and non-text models', async () => {
-  const fakeFetch: typeof fetch = async () =>
-    makeJsonResponse(200, {
-      models: [
-        { name: 'models/gemini-1.5-flash', supportedGenerationMethods: ['generateContent'] },
-        { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
-        { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['embedContent'] },
-        { name: 'models/gemini-3-pro-image', supportedGenerationMethods: ['generateContent'] },
-        { name: 'models/gemini-helium', supportedGenerationMethods: ['generateContent'] },
-        { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
-      ],
+void test('gemini-client falls back to ungrounded on the SAME model on google_search 429 without 20-model storm', async () => {
+  const calls: Array<{ model: string; hasSearch: boolean }> = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = getRequestUrl(input);
+    const match = url.match(/\/models\/([^:]+):generateContent/);
+    const model = decodeURIComponent(match?.[1] ?? '');
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+    const hasSearch = rawBody.includes('google_search');
+    calls.push({ model, hasSearch });
+    if (hasSearch) {
+      return makeJsonResponse(429, {
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: 'Quota exceeded for metric: grounding',
+        },
+      });
+    }
+    return makeJsonResponse(200, {
+      candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
     });
+  };
 
-  const models = await discoverGeminiModels('KEY', { fetchImpl: fakeFetch });
-  assert.deepEqual(models, ['gemini-helium', 'gemini-4-hydrogen']);
+  const res = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'audit topic',
+    selectedModel: 'auto',
+    discoveredModels: ['gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'],
+    enableGoogleSearch: true,
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.deepEqual(calls, [
+    { model: 'gemini-helium', hasSearch: true },
+    { model: 'gemini-helium', hasSearch: false },
+  ]);
+  assert.equal(res.model, 'gemini-helium');
+  assert.equal(res.grounded, false);
+  assert.equal(res.groundingBlocked, true);
+  assert.equal(res.fallbackHistory.length, 0);
+  assert.ok(res.groundingWarning);
+});
+
+void test('discoverGeminiModels filters out deprecated, paid, image, gemma, and alias models and sorts strongest -> lightest', async () => {
+  const models = await discoverGeminiModels('KEY', { fetchImpl: discoverModelsFetch });
+  assert.deepEqual(models, [
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-3.5-flash',
+    'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
+  ]);
 });
 
 void test('extractJsonFromGeminiText handles fenced JSON and trailing text', () => {
-  const parsed = extractJsonFromGeminiText<{ ok: boolean; count: number }>(
+  const parsed = extractJsonFromGeminiText(
     'Here you go:\n```json\n{"ok":true,"count":3}\n```\nDone!',
   );
   assert.deepEqual(parsed, { ok: true, count: 3 });
+});
+
+void test('gemini-context enforces universal Channel-Identity noise rejection beyond music', () => {
+  const policy = buildGeminiQualityPolicy();
+  assert.match(policy, /paintings/i);
+  assert.match(policy, /Cities/i);
+  assert.match(policy, /skincare/i);
+  assert.match(policy, /Music/i);
 });
 
 void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas, and forbids [PAUSE]', () => {
@@ -285,16 +402,14 @@ void test('5-stage Gemini orchestrator filters music/tiny channels, loops when s
     consistencyCV: null,
     uploadsPerMonth: 6,
     durationSplit: {
-      shorts: 0,
-      long: 100,
-    } as unknown as ChannelAnalysis['durationSplit'],
-    distribution: [] as ChannelAnalysis['distribution'],
+      shorts: { count: 0, medianViews: 0, measurableCount: 0 },
+      long: { count: 30, medianViews: 450_000, measurableCount: 30 },
+    },
+    distribution: [],
     uploadHeatmap: [],
     bestTimes: [],
     topTags: [],
-    winningTitleWords: [
-      { word: 'sun', count: 5 },
-    ] as unknown as ChannelAnalysis['winningTitleWords'],
+    winningTitleWords: [{ word: 'sun', count: 5 }],
     winningTitleWordsLong: [],
     winningTitleWordsShort: [],
     titlePatterns: [],
@@ -317,10 +432,22 @@ void test('5-stage Gemini orchestrator filters music/tiny channels, loops when s
           stats: [{ label: 'Views', count: '1200000' }],
         },
         views: 1_200_000,
+        likes: null,
+        comments: null,
+        viewsPerDay: 24_000,
+        viewsDelta: null,
+        deltaHours: null,
+        velocityDeltaPerDay: null,
+        engagementRatePct: null,
+        relativeToMedian: 2,
+        baselineKind: 'long',
         channelSubscribers: 2_100_000,
         viewsPerSub: 0.57,
         momentumScore: 84,
         band: 'fire',
+        scoreReasons: [],
+        confidence: 'high',
+        titleFormat: 'question',
         durationSeconds: 900,
         contentType: 'long',
       },
@@ -335,15 +462,55 @@ void test('5-stage Gemini orchestrator filters music/tiny channels, loops when s
           stats: [{ label: 'Views', count: '400' }],
         },
         views: 400,
+        likes: null,
+        comments: null,
+        viewsPerDay: 10,
+        viewsDelta: null,
+        deltaHours: null,
+        velocityDeltaPerDay: null,
+        engagementRatePct: null,
+        relativeToMedian: 0.1,
+        baselineKind: 'long',
         channelSubscribers: 200,
         viewsPerSub: 2.0,
         momentumScore: 30,
         band: 'warm',
+        scoreReasons: [],
+        confidence: 'low',
+        titleFormat: 'statement',
         durationSeconds: 300,
         contentType: 'long',
       },
     ],
-  } as unknown as OpportunityAnalysis;
+    medianViews: 600_200,
+    medianViewsPerDay: 12_005,
+    avgEngagementPct: null,
+    titleFormats: {
+      'number-led': 0,
+      question: 1,
+      'how-to': 0,
+      'personal-story': 0,
+      statement: 1,
+    },
+    bandCounts: { fire: 1, hot: 0, warm: 1, unscored: 0 },
+    lengthSplit: {
+      shortCount: 0,
+      longCount: 2,
+      shortMedianViews: null,
+      longMedianViews: 600_200,
+    },
+    topPatterns: [],
+    topPhrases: [],
+    topChannels: [],
+    similarPairs: [],
+    analyzedVideos: 2,
+    scoredVideos: 2,
+    sampleConfidence: 'low',
+    sampleNote: 'mock',
+    marketSignal: { kind: 'active', label: 'Active', rationale: 'mock' },
+    subscribersLoaded: true,
+    shortDurationIsEstimate: true,
+  };
 
   const result = await runGeminiOrchestratedResearch(
     {

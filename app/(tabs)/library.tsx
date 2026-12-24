@@ -73,10 +73,12 @@ import { discoverGeminiModels, testGeminiKey } from '@/lib/scout/gemini-client';
 import {
   AUTO_GEMINI_FALLBACK_MODELS,
   CURATED_GEMINI_MODELS,
+  MAX_AUTO_FALLBACK_MODELS,
   geminiWebSession,
   getGeminiKey,
   isSupportedGeminiTextModelId,
   normalizeGeminiModelId,
+  sortGeminiModelsByStrength,
   useGeminiConnection,
 } from '@/lib/scout/gemini-connection';
 import {
@@ -679,35 +681,19 @@ export default function Library() {
   };
 
   const geminiModelOptions = useMemo(() => {
-    const seen = new Set<string>();
-    const opts: Array<{ label: string; value: string }> = [
-      { label: 'Auto (Fallback)', value: 'auto' },
+    const curatedMap = new Map(CURATED_GEMINI_MODELS.map((m) => [m.id, m.label]));
+    const orderedIds = sortGeminiModelsByStrength([
+      ...CURATED_GEMINI_MODELS.map((m) => m.id),
+      ...geminiDiscoveredModels,
+      ...(geminiSelectedModel && geminiSelectedModel !== 'auto' ? [geminiSelectedModel] : []),
+    ]);
+    return [
+      { label: 'Auto (قوی‌ترین رایگان → سبک‌ترین)', value: 'auto' },
+      ...orderedIds.map((id) => ({
+        label: curatedMap.get(id) ?? id,
+        value: id,
+      })),
     ];
-    seen.add('auto');
-    for (const model of CURATED_GEMINI_MODELS) {
-      if (!seen.has(model.id)) {
-        seen.add(model.id);
-        opts.push({
-          label: `${model.label}${model.tier === 'paid' ? ' (Paid)' : ''}`,
-          value: model.id,
-        });
-      }
-    }
-    for (const id of geminiDiscoveredModels) {
-      if (!seen.has(id) && isSupportedGeminiTextModelId(id)) {
-        seen.add(id);
-        opts.push({ label: id, value: id });
-      }
-    }
-    if (
-      geminiSelectedModel &&
-      geminiSelectedModel !== 'auto' &&
-      !seen.has(geminiSelectedModel) &&
-      isSupportedGeminiTextModelId(geminiSelectedModel)
-    ) {
-      opts.push({ label: geminiSelectedModel, value: geminiSelectedModel });
-    }
-    return opts;
   }, [geminiDiscoveredModels, geminiSelectedModel]);
 
   const geminiKeyAction = async (action: 'save' | 'test' | 'discover' | 'remove') => {
@@ -744,8 +730,8 @@ export default function Library() {
           await setGeminiDiscoveredModels(models);
           setGeminiKeyNotice(
             models.length > 0
-              ? `${models.length} مدل متنی فعال از حساب شما شناسایی شد.`
-              : 'مدل متنی جدیدی یافت نشد؛ لیست پیش‌فرض فعال است.',
+              ? `${models.length} مدل رایگان و متنی (مرتب‌شده از قوی‌ترین به سبک‌ترین) شناسایی شد. مدل‌های پولی، تصویری و نامناسب خودکار حذف شدند.`
+              : 'مدل رایگان متنی جدیدی یافت نشد؛ لیست پیش‌فرض رایگان فعال است.',
           );
         } else {
           const res = await testGeminiKey(current, { selectedModel: geminiSelectedModel });
@@ -1943,15 +1929,15 @@ export default function Library() {
                   </View>
 
                   <Choices
-                    label="Gemini Model (Auto tries next free-tier model on 429/404)"
+                    label={`Gemini Model (فقط مدل‌های رایگان · حداکثر ${MAX_AUTO_FALLBACK_MODELS} سوییچ هوشمند از قوی‌ترین به سبک‌ترین)`}
                     choices={geminiModelOptions}
                     value={geminiSelectedModel}
                     onChange={(next) => {
                       void setGeminiSelectedModel(next);
                       setGeminiKeyNotice(
                         next === 'auto'
-                          ? `حالت خودکار فعال است: ${AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}`
-                          : `مدل انتخابی: ${next} (در صورت اتمام سهمیه به مدل بعدی سوییچ می‌شود)`,
+                          ? `حالت خودکار رایگان فعال است (قوی‌ترین به سبک‌ترین): ${AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}`
+                          : `مدل انتخابی: ${next} (در صورت اتمام سهمیه به مدل رایگان بعدی سوییچ می‌شود)`,
                       );
                     }}
                     scrollable
@@ -1975,7 +1961,8 @@ export default function Library() {
                   </View>
 
                   <Text style={[ui.small, deskUi.small]}>
-                    Auto fallback order: {AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}
+                    Auto free-tier order (strongest → lightest):{' '}
+                    {AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}
                   </Text>
                   {!!geminiLastUsedModel && (
                     <Text style={[ui.small, deskUi.small]}>

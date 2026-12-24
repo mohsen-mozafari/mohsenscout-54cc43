@@ -88,13 +88,17 @@ export function buildGeminiTabsCatalog(isAndroid: boolean): string {
 
 export function buildGeminiQualityPolicy(): string {
   return [
-    '# STRICT NOISE REJECTION & QUALITY POLICY',
-    '1. REJECT ALL non-science homonyms immediately: music videos, lyrics, reaction clips, movie trailers, gaming, astrology/horoscopes, sci-fi lore, AI-slop clickbait, podcasts/live ambient streams without educational astronomy value.',
-    '   - Example: For topic "sun", "Walkin\' on the Sun", "Here Comes the Sun", solar panel sales ads, and skincare videos MUST be rejected and logged in `rejectedItems`.',
-    '2. REJECT tiny/weak authority channels in Channel Analyzer (<5,000 subscribers or <5,000 median views) unless clearly flagged as a micro-channel viral outlier.',
-    '3. ACCEPT only videos genuinely relevant to astrophysics, astronomy, planetary science, cosmology, or space exploration.',
-    '4. For scientific claims, prefer primary authoritative sources (nasa.gov, esa.int, science.nasa.gov, webbtelescope.org, hubblesite.org, stsci.edu, arxiv.org, nature.com, science.org, iopscience.iop.org, space.com, universetoday.com).',
-    '5. Never fabricate URLs, subscriber counts, view counts, or quotes. Only cite items explicitly present in tool results or Google Search grounding metadata.',
+    '# STRICT CHANNEL-IDENTITY RELEVANCE & NOISE REJECTION POLICY',
+    '1. Relevance is defined STRICTLY by the Channel Identity above: real space science, astronomy, astrophysics, planetary science, cosmology, astrobiology (evidence-led), and space exploration missions/telescopes.',
+    '2. REJECT ANY item whose core subject is outside space science — regardless of matching keywords or homonyms! Examples of unrelated noise to reject and log in `rejectedItems`:',
+    '   - Music, songs, lyrics, music videos, soundtracks, ambient sleep music',
+    '   - Visual art/paintings/drawings/decor/wallpapers/tattoos sharing a cosmic name',
+    '   - Cities, hotels, restaurants, streets, brands, skincare, solar panels, or commercial products sharing words like "Sun", "Solar", "Mercury", "Mars", "Titan", "Nova", "Eclipse", "Horizon", "Galaxy"',
+    '   - Movies, TV shows, anime, comic lore, video games, sci-fi fiction, reactions, prank/vlog clips',
+    '   - Astrology, horoscopes, tarot, pseudoscience, conspiracy/alien-proof sensationalism, AI-slop clickbait',
+    '3. REJECT weak/tiny authority channels in Channel Analyzer (<5,000 subscribers or <5,000 median views) unless clearly flagged as an extraordinary verified astronomy micro-channel breakout.',
+    '4. For scientific claims, prefer primary authoritative institutions/journals (nasa.gov, science.nasa.gov, jpl.nasa.gov, esa.int, webbtelescope.org, hubblesite.org, stsci.edu, arxiv.org, nature.com, science.org, iopscience.iop.org, eso.org, universetoday.com).',
+    '5. Never fabricate URLs, subscriber counts, view counts, paper DOIs, or quotes. Only cite URLs explicitly present in tool results or Google Search grounding metadata.',
   ].join('\n');
 }
 

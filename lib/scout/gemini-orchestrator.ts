@@ -273,6 +273,26 @@ const PY_SORTS = ['breakout', 'momentum', 'views', 'engagement', 'likes', 'recen
 
 const DEFAULT_FALLBACK_CHANNELS = ['@astrumspace', '@coolworldslab', '@drbecky'];
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value)) {
+    out[k] = v;
+  }
+  return out;
+}
+
+function dedupeBy<T>(items: T[], keyFn: (x: T) => string): T[] {
+  const map = new Map<string, T>();
+  for (const item of items) map.set(keyFn(item), item);
+  return [...map.values()];
+}
+
+function clampScore(n: unknown, fallback: number): number {
+  const val = Number(n);
+  return Number.isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : fallback;
+}
+
 function safeStr(val: unknown, fallback = ''): string {
   if (typeof val === 'string') return val;
   if (typeof val === 'number' || typeof val === 'boolean' || typeof val === 'bigint') {
@@ -288,7 +308,11 @@ function clampInt(raw: unknown, min: number, max: number, fallback: number): num
 }
 
 function pickOne<T extends string>(raw: unknown, allowed: readonly T[], fallback: T): T {
-  return typeof raw === 'string' && allowed.includes(raw as T) ? (raw as T) : fallback;
+  if (typeof raw !== 'string') return fallback;
+  for (const item of allowed) {
+    if (item === raw) return item;
+  }
+  return fallback;
 }
 
 function buildDisambiguatedTopicQuery(topic: string): string {
@@ -353,17 +377,17 @@ function buildFallbackPlan(
 }
 
 function sanitizePlan(
-  raw: Partial<GeminiTabExecutionPlan> | null,
+  raw: Record<string, unknown> | null,
   topic: string,
   mode: string,
   isAndroid: boolean,
 ): GeminiTabExecutionPlan {
   const fallback = buildFallbackPlan(topic, mode, isAndroid);
-  if (!raw || typeof raw !== 'object') return fallback;
+  if (!raw) return fallback;
 
-  const yt = raw.youtubeSearch;
-  const rd = raw.opportunityRadar;
-  const py = raw.pythonScout;
+  const yt = asRecord(raw.youtubeSearch);
+  const rd = asRecord(raw.opportunityRadar);
+  const py = asRecord(raw.pythonScout);
   const rawTargets = Array.isArray(raw.channelAnalyzerTargets)
     ? raw.channelAnalyzerTargets.map(sanitizeChannelTarget).filter((x): x is string => Boolean(x))
     : [];
@@ -400,7 +424,7 @@ function sanitizePlan(
     channelAnalyzerTargets:
       uniqueTargets.length > 0 ? uniqueTargets : fallback.channelAnalyzerTargets,
     pythonScout: {
-      enabled: isAndroid ? (py?.enabled ?? true) : false,
+      enabled: isAndroid ? (typeof py?.enabled === 'boolean' ? py.enabled : true) : false,
       topic:
         typeof py?.topic === 'string' && py.topic.trim()
           ? buildDisambiguatedTopicQuery(py.topic)
@@ -605,12 +629,12 @@ async function defaultRunPythonScout(
 }
 
 function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): GeminiAuditPacket {
-  const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+  const obj = asRecord(raw) ?? {};
   const acceptedVideos: GeminiAcceptedVideo[] = [];
   if (Array.isArray(obj.acceptedVideos)) {
     for (const item of obj.acceptedVideos) {
-      if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = asRecord(item);
+      if (!r) continue;
       const videoId = safeStr(r.videoId).trim();
       const title = safeStr(r.title).trim();
       if (!videoId || !title) continue;
@@ -639,8 +663,8 @@ function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): 
   const acceptedChannels: GeminiAcceptedChannel[] = [];
   if (Array.isArray(obj.acceptedChannels)) {
     for (const item of obj.acceptedChannels) {
-      if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = asRecord(item);
+      if (!r) continue;
       const title = safeStr(r.title).trim();
       const channelId = safeStr(r.channelId).trim();
       if (!title || !channelId) continue;
@@ -673,8 +697,8 @@ function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): 
   const rejectedItems: GeminiRejectedItem[] = [];
   if (Array.isArray(obj.rejectedItems)) {
     for (const item of obj.rejectedItems) {
-      if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = asRecord(item);
+      if (!r) continue;
       const label = safeStr(r.label).trim();
       if (!label) continue;
       const tabRaw = safeStr(r.tab, 'youtubeSearch');
@@ -694,8 +718,8 @@ function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): 
   const webFindings: GeminiVerifiedWebFinding[] = [];
   if (Array.isArray(obj.webFindings)) {
     for (const item of obj.webFindings) {
-      if (!item || typeof item !== 'object') continue;
-      const r = item as Record<string, unknown>;
+      const r = asRecord(item);
+      if (!r) continue;
       const title = safeStr(r.title).trim();
       const url = safeStr(r.url).trim();
       if (!title || !/^https?:\/\//i.test(url)) continue;
@@ -727,10 +751,7 @@ function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): 
     }
   }
 
-  const refObj =
-    obj.refinementAdvice && typeof obj.refinementAdvice === 'object'
-      ? (obj.refinementAdvice as Record<string, unknown>)
-      : null;
+  const refObj = asRecord(obj.refinementAdvice);
 
   return {
     acceptedVideos,
@@ -766,11 +787,6 @@ function mergeAuditPackets(
   next: GeminiAuditPacket,
 ): GeminiAuditPacket {
   if (!prev) return next;
-  const dedupeBy = <T>(items: T[], keyFn: (x: T) => string): T[] => {
-    const map = new Map<string, T>();
-    for (const item of items) map.set(keyFn(item), item);
-    return [...map.values()];
-  };
   return {
     acceptedVideos: dedupeBy([...prev.acceptedVideos, ...next.acceptedVideos], (v) => v.videoId),
     acceptedChannels: dedupeBy(
@@ -937,9 +953,19 @@ export async function runGeminiOrchestratedResearch(
   ].join('\n\n');
 
   const fallbackHistory: GeminiFallbackEvent[] = [];
+  const pushFallbackEvents = (events: GeminiFallbackEvent[]) => {
+    for (const ev of events) {
+      if (fallbackHistory.length >= 12) break;
+      const exists = fallbackHistory.some(
+        (e) => e.fromModel === ev.fromModel && e.toModel === ev.toModel && e.reason === ev.reason,
+      );
+      if (!exists) fallbackHistory.push(ev);
+    }
+  };
   const warnings: string[] = [];
   let modelUsed = '';
   let grounded = false;
+  let groundingBlockedForRun = false;
   let groundingWarning: string | undefined;
   const allGroundedSources: GroundedSource[] = [];
   const allSearchQueries: string[] = [];
@@ -976,11 +1002,13 @@ export async function runGeminiOrchestratedResearch(
 
   if (!hasYouTubeKey) {
     warnings.push(
-      'کلید YouTube Data API تنظیم نشده است؛ تحقیق فقط با جستجوی وب زنده Gemini انجام می‌شود و تب‌های یوتیوب/رادار/آنالایزر رد شدند.',
+      'کلید YouTube Data API تنظیم نشده است؛ تب‌های یوتیوب/رادار/آنالایزر اجرا نشدند و خروجی بر پایه تحقیق و دانش علمی Gemini ساخته شد.',
     );
   }
 
-  for (let round = 1; round <= maxRounds; round += 1) {
+  const effectiveMaxRounds = hasYouTubeKey ? maxRounds : 1;
+
+  for (let round = 1; round <= effectiveMaxRounds; round += 1) {
     if (options?.signal?.aborted) {
       const err = new Error('تحقیق هوشمند Gemini لغو شد.');
       err.name = 'AbortError';
@@ -1057,9 +1085,9 @@ export async function runGeminiOrchestratedResearch(
         },
       });
       modelUsed = planRes.model;
-      fallbackHistory.push(...planRes.fallbackHistory);
-      const parsedPlan = extractJsonFromGeminiText<Partial<GeminiTabExecutionPlan>>(planRes.text);
-      lastPlan = sanitizePlan(parsedPlan, topic, input.mode, isAndroid);
+      pushFallbackEvents(planRes.fallbackHistory);
+      const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRes.text));
+      lastPlan = sanitizePlan(parsedPlanRaw, topic, input.mode, isAndroid);
     } else {
       const adv = mergedAudit.refinementAdvice;
       lastPlan = sanitizePlan(
@@ -1285,20 +1313,24 @@ export async function runGeminiOrchestratedResearch(
       prompt: auditPrompt,
       selectedModel: input.selectedModel,
       discoveredModels: input.discoveredModels,
-      enableGoogleSearch: true,
+      enableGoogleSearch: !groundingBlockedForRun,
+      jsonMode: groundingBlockedForRun,
       maxOutputTokens: 4096,
       signal: options?.signal,
     });
     modelUsed = auditRes.model;
     grounded = grounded || auditRes.grounded;
+    if (auditRes.groundingBlocked) {
+      groundingBlockedForRun = true;
+    }
     if (auditRes.groundingWarning && !groundingWarning) {
       groundingWarning = auditRes.groundingWarning;
     }
-    fallbackHistory.push(...auditRes.fallbackHistory);
+    pushFallbackEvents(auditRes.fallbackHistory);
     pushUniqueSources(auditRes.groundedSources);
     pushUniqueQueries(auditRes.searchQueries);
 
-    const parsedAuditRaw = extractJsonFromGeminiText<Record<string, unknown>>(auditRes.text);
+    const parsedAuditRaw = asRecord(extractJsonFromGeminiText(auditRes.text));
     const roundAudit = normalizeAuditPacket(parsedAuditRaw, auditRes.groundedSources);
     mergedAudit = mergeAuditPackets(mergedAudit, roundAudit);
 
@@ -1307,7 +1339,7 @@ export async function runGeminiOrchestratedResearch(
       !hasYouTubeKey ||
       (mergedAudit.acceptedVideos.length >= 4 && mergedAudit.acceptedChannels.length >= 1);
     if (
-      round >= maxRounds ||
+      round >= effectiveMaxRounds ||
       (mergedAudit.qualityPassed && enoughAccepted && !mergedAudit.refinementNeeded)
     ) {
       break;
@@ -1339,9 +1371,13 @@ export async function runGeminiOrchestratedResearch(
     `Create the final production package for topic: "${topic}"`,
     input.manualBrief?.trim() ? `Creator brief: ${input.manualBrief.trim()}` : '',
     `Settings: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}, includeChannelIdentity=${String(input.includeChannelIdentity)}, includeCosyVoicePlan=${String(input.includeCosyVoicePlan)}, persianOutputStyle=${input.persianOutputStyle ?? 'compact'}`,
+    hasYouTubeKey
+      ? ''
+      : 'NOTE: YouTube Data API is NOT configured in this run. Do NOT leave the prompt thin! Include a rich, space-science-accurate research checklist (key observations, physical mechanisms, common misconceptions to debunk, and exact open questions), disambiguated YouTube/Google search queries for the creator, and authoritative NASA/ESA/STScI/arXiv source targets to verify — WITHOUT inventing fake URLs or fake view counts.',
     '',
     'CURATED & NOISE-FILTERED DATA PACKET (use ONLY these verified facts/URLs — do NOT invent any URL or rejected noise item):',
     JSON.stringify({
+      recommendedPlan: lastPlan,
       acceptedVideos: finalAudit.acceptedVideos.slice(0, 16),
       acceptedChannels: finalAudit.acceptedChannels,
       rejectedNoiseCount: finalAudit.rejectedItems.length,
@@ -1352,9 +1388,9 @@ export async function runGeminiOrchestratedResearch(
     'Return STRICT JSON ONLY with exactly these 2 keys:',
     JSON.stringify({
       englishPrompt:
-        'A complete, copy-paste-ready PURE ENGLISH prompt for an external LLM to write a human-sounding, high-retention space documentary script (following Channel Identity V2.1, Show How We Know, curated video/channel benchmarks, verified NASA/arXiv URLs, humanizer rules, and the 2-file delivery contract clean_tts_script.txt + cosyvoice_production_script.txt with ZERO [PAUSE]).',
+        'A complete, copy-paste-ready PURE ENGLISH prompt for an external LLM to write a human-sounding, high-retention space documentary script (following Channel Identity V2.1, Show How We Know, curated video/channel benchmarks or exact disambiguated search queries when YT key is absent, humanizer rules, and the 2-file delivery contract clean_tts_script.txt + cosyvoice_production_script.txt with ZERO [PAUSE]).',
       persianAuditPrompt:
-        'A clear, structured PERSIAN (fa) audit prompt summarizing the verified sources, rejected noise, Channel Identity alignment, epistemic honesty checks, human voice checks, and 2-file CosyVoice delivery checklist.',
+        'A clear, structured PERSIAN (fa) audit prompt summarizing the verified sources or research checklist, rejected noise, Channel Identity alignment, epistemic honesty checks, human voice checks, and 2-file CosyVoice delivery checklist.',
     }),
   ]
     .filter(Boolean)
@@ -1371,16 +1407,17 @@ export async function runGeminiOrchestratedResearch(
     signal: options?.signal,
   });
   modelUsed = synthRes.model;
-  fallbackHistory.push(...synthRes.fallbackHistory);
+  pushFallbackEvents(synthRes.fallbackHistory);
 
-  const parsedSynth = extractJsonFromGeminiText<{
-    englishPrompt?: string;
-    persianAuditPrompt?: string;
-  }>(synthRes.text);
+  const parsedSynth = asRecord(extractJsonFromGeminiText(synthRes.text));
+  const rawEnglish =
+    typeof parsedSynth?.englishPrompt === 'string' ? parsedSynth.englishPrompt : '';
+  const rawPersian =
+    typeof parsedSynth?.persianAuditPrompt === 'string' ? parsedSynth.persianAuditPrompt : '';
 
   const englishPrompt =
-    typeof parsedSynth?.englishPrompt === 'string' && parsedSynth.englishPrompt.trim().length > 120
-      ? parsedSynth.englishPrompt.trim()
+    rawEnglish.trim().length > 120
+      ? rawEnglish.trim()
       : buildFallbackEnglishPrompt({
           input,
           resolvedPillar,
@@ -1390,9 +1427,8 @@ export async function runGeminiOrchestratedResearch(
         });
 
   const persianAuditPrompt =
-    typeof parsedSynth?.persianAuditPrompt === 'string' &&
-    parsedSynth.persianAuditPrompt.trim().length > 40
-      ? parsedSynth.persianAuditPrompt.trim()
+    rawPersian.trim().length > 40
+      ? rawPersian.trim()
       : buildFallbackPersianAuditPrompt({
           topic,
           modelUsed,
@@ -1523,44 +1559,45 @@ export async function runGeminiScriptAudit(
     signal: options?.signal,
   });
 
-  const parsed = extractJsonFromGeminiText<Partial<GeminiScriptAuditResult>>(res.text);
-  const clamp = (n: unknown, fallback: number) => {
-    const val = Number(n);
-    return Number.isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : fallback;
-  };
+  const parsed = asRecord(extractJsonFromGeminiText(res.text));
 
   const issues: GeminiScriptAuditIssue[] = Array.isArray(parsed?.issues)
     ? parsed.issues
-        .filter((i): i is GeminiScriptAuditIssue =>
-          Boolean(i && typeof i === 'object' && i.titleFa),
-        )
-        .map((i): GeminiScriptAuditIssue => {
+        .map((item): GeminiScriptAuditIssue | null => {
+          const r = asRecord(item);
+          if (!r) return null;
+          const titleFa = safeStr(r.titleFa).trim();
+          if (!titleFa) return null;
+          const severityRaw = safeStr(r.severity, 'warning');
           const severity: GeminiScriptAuditIssue['severity'] =
-            i.severity === 'critical' || i.severity === 'info' ? i.severity : 'warning';
+            severityRaw === 'critical' || severityRaw === 'info' ? severityRaw : 'warning';
+          const categoryRaw = safeStr(r.category, 'human');
           const category: GeminiScriptAuditIssue['category'] =
-            i.category === 'rhythm' ||
-            i.category === 'epistemic' ||
-            i.category === 'cosyvoice' ||
-            i.category === 'structure'
-              ? i.category
+            categoryRaw === 'rhythm' ||
+            categoryRaw === 'epistemic' ||
+            categoryRaw === 'cosyvoice' ||
+            categoryRaw === 'structure'
+              ? categoryRaw
               : 'human';
+          const example = safeStr(r.example).trim();
           return {
             severity,
             category,
-            titleFa: i.titleFa.trim(),
-            detailFa: (i.detailFa ?? '').trim(),
-            example: i.example ? i.example.trim() : undefined,
+            titleFa,
+            detailFa: safeStr(r.detailFa).trim(),
+            example: example || undefined,
           };
         })
+        .filter((x): x is GeminiScriptAuditIssue => x !== null)
         .slice(0, 12)
     : [];
 
   return {
-    overallScore: clamp(parsed?.overallScore, input.localReport?.overallScore ?? 70),
-    humanScore: clamp(parsed?.humanScore, input.localReport?.humanScore ?? 70),
-    rhythmScore: clamp(parsed?.rhythmScore, input.localReport?.rhythmScore ?? 70),
-    epistemicScore: clamp(parsed?.epistemicScore, input.localReport?.epistemicScore ?? 70),
-    ttsScore: clamp(parsed?.ttsScore, input.localReport?.ttsScore ?? 70),
+    overallScore: clampScore(parsed?.overallScore, input.localReport?.overallScore ?? 70),
+    humanScore: clampScore(parsed?.humanScore, input.localReport?.humanScore ?? 70),
+    rhythmScore: clampScore(parsed?.rhythmScore, input.localReport?.rhythmScore ?? 70),
+    epistemicScore: clampScore(parsed?.epistemicScore, input.localReport?.epistemicScore ?? 70),
+    ttsScore: clampScore(parsed?.ttsScore, input.localReport?.ttsScore ?? 70),
     verdictLabelFa:
       typeof parsed?.verdictLabelFa === 'string' && parsed.verdictLabelFa.trim()
         ? parsed.verdictLabelFa.trim()

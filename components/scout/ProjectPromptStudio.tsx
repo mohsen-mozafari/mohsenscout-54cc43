@@ -873,6 +873,7 @@ export function ProjectPromptStudio({
         },
       }));
       setOutputSourceByProject((prev) => ({ ...prev, [targetProjectId]: 'gemini' }));
+      setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
       setGeminiProofExpanded(true);
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
@@ -1479,7 +1480,12 @@ export function ProjectPromptStudio({
                   </Text>
                   <Text style={[styles.liveSummaryText, styles.faRtl]}>
                     {displayFaText(
-                      `تأییدشده: ${geminiResult.counts.youtubeAccepted} یوتیوب · ${geminiResult.counts.radarAccepted} رادار · ${geminiResult.counts.channelsAccepted} کانال · ${geminiResult.counts.pythonAccepted} پایتون | نویز حذف‌شده: ${geminiResult.counts.rejectedTotal}`,
+                      geminiResult.counts.youtubeRaw === 0 &&
+                        geminiResult.counts.radarRaw === 0 &&
+                        geminiResult.counts.channelsRaw === 0 &&
+                        geminiResult.warnings.some((w) => w.includes('YouTube Data API'))
+                        ? 'حالت فقط Gemini: پرامپت علمی کامل تولید شد. برای بررسی ویدئو/کانال واقعی، کلید YouTube را هم در تنظیمات اضافه کنید.'
+                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted} یوتیوب · ${geminiResult.counts.radarAccepted} رادار · ${geminiResult.counts.channelsAccepted} کانال · ${geminiResult.counts.pythonAccepted} پایتون | نویز حذف‌شده: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
                 </View>
@@ -1515,10 +1521,12 @@ export function ProjectPromptStudio({
                   </Text>
                   {geminiResult.fallbackHistory.length > 0 && (
                     <Text style={[styles.liveWarnText, styles.enLtr]}>
-                      Fallback:{' '}
+                      Fallback ({geminiResult.fallbackHistory.length}):{' '}
                       {geminiResult.fallbackHistory
+                        .slice(0, 6)
                         .map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`)
                         .join(', ')}
+                      {geminiResult.fallbackHistory.length > 6 ? ' …' : ''}
                     </Text>
                   )}
                   {geminiResult.audit.rejectedItems.length > 0 && (
@@ -1527,9 +1535,9 @@ export function ProjectPromptStudio({
                         موارد نامرتبط حذف‌شده توسط Gemini ({geminiResult.audit.rejectedItems.length}
                         ):
                       </Text>
-                      {geminiResult.audit.rejectedItems.slice(0, 8).map((item, idx) => (
+                      {geminiResult.audit.rejectedItems.slice(0, 8).map((item) => (
                         <Text
-                          key={`${item.tab}-${item.label}-${idx}`}
+                          key={`${item.tab}-${item.idOrHandle || item.label}-${item.reason}`}
                           style={[styles.checkerExampleText, styles.faRtl]}
                         >
                           {displayFaText(`[${item.tab}] ${item.label} — ${item.reason}`)}
@@ -1542,9 +1550,9 @@ export function ProjectPromptStudio({
                       <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
                         یافته‌های علمی تأییدشده ({geminiResult.audit.webFindings.length}):
                       </Text>
-                      {geminiResult.audit.webFindings.slice(0, 6).map((wf, idx) => (
+                      {geminiResult.audit.webFindings.slice(0, 6).map((wf) => (
                         <Text
-                          key={`${wf.url}-${idx}`}
+                          key={`${wf.url}-${wf.title}`}
                           style={[styles.checkerFindingDetail, styles.enLtr]}
                         >
                           • {wf.title} ({wf.sourceName}) — {wf.url}
@@ -2872,8 +2880,11 @@ export function ProjectPromptStudio({
                     </Text>
                   </View>
                 </View>
-                {activeGeminiScriptAudit.issues.map((issue, idx) => (
-                  <View key={`${issue.category}-${idx}`} style={styles.checkerFinding}>
+                {activeGeminiScriptAudit.issues.map((issue) => (
+                  <View
+                    key={`${issue.category}-${issue.severity}-${issue.titleFa}-${issue.example ?? ''}`}
+                    style={styles.checkerFinding}
+                  >
                     <View style={styles.auditRow}>
                       {issue.severity === 'critical' ? (
                         <AlertCircle size={14} color={palette.danger} strokeWidth={2} />

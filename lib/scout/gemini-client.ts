@@ -2,6 +2,7 @@ import {
   buildGeminiFallbackChain,
   isSupportedGeminiTextModelId,
   normalizeGeminiModelId,
+  sortGeminiModelsByStrength,
 } from './gemini-models';
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
@@ -71,9 +72,14 @@ export interface GeminiCallResult {
   model: string;
   grounded: boolean;
   groundingWarning?: string;
+  groundingBlocked?: boolean;
   groundedSources: GroundedSource[];
   searchQueries: string[];
   fallbackHistory: GeminiFallbackEvent[];
+}
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 }
 
 function makeAbortError(): Error {
@@ -123,41 +129,53 @@ function mergeSignals(callerSignal: AbortSignal | undefined, timeoutMs: number):
   };
 }
 
-interface GeminiErrorBody {
-  error?: {
-    code?: number;
-    message?: string;
-    status?: string;
-    details?: Array<{
-      '@type'?: string;
-      reason?: string;
-      violations?: Array<{ quotaId?: string; quotaMetric?: string }>;
-    }>;
-  };
+interface ParsedErrorDetails {
+  message: string;
+  status: string;
+  reasons: string;
+  quotaInfo: string;
 }
 
-function parseErrorBody(rawText: string): GeminiErrorBody {
+function parseErrorBody(rawText: string): ParsedErrorDetails {
+  const empty: ParsedErrorDetails = { message: '', status: '', reasons: '', quotaInfo: '' };
   try {
-    return JSON.parse(rawText) as GeminiErrorBody;
+    const parsed: unknown = JSON.parse(rawText);
+    if (!isPlainRecord(parsed) || !isPlainRecord(parsed.error)) return empty;
+    const errObj = parsed.error;
+    const details = Array.isArray(errObj.details) ? errObj.details : [];
+    const reasons: string[] = [];
+    const quotaParts: string[] = [];
+    for (const d of details) {
+      if (!isPlainRecord(d)) continue;
+      if (typeof d.reason === 'string') reasons.push(d.reason);
+      if (Array.isArray(d.violations)) {
+        for (const v of d.violations) {
+          if (!isPlainRecord(v)) continue;
+          if (typeof v.quotaId === 'string') quotaParts.push(v.quotaId);
+          if (typeof v.quotaMetric === 'string') quotaParts.push(v.quotaMetric);
+        }
+      }
+    }
+    return {
+      message: typeof errObj.message === 'string' ? errObj.message : '',
+      status: typeof errObj.status === 'string' ? errObj.status : '',
+      reasons: reasons.join(' '),
+      quotaInfo: quotaParts.join(' '),
+    };
   } catch {
-    return {};
+    return empty;
   }
 }
 
 function classifyHttpError(
   status: number,
-  body: GeminiErrorBody,
+  body: ParsedErrorDetails,
   model: string,
   apiKey: string,
+  withGoogleSearch: boolean,
 ): GeminiApiError {
-  const rawMsg = redactSecret(body.error?.message ?? '', apiKey);
-  const errorStatus = body.error?.status ?? '';
-  const reasons = (body.error?.details ?? []).map((d) => d.reason ?? '').join(' ');
-  const quotaIds = (body.error?.details ?? [])
-    .flatMap((d) => d.violations ?? [])
-    .map((v) => `${v.quotaId ?? ''} ${v.quotaMetric ?? ''}`)
-    .join(' ');
-  const combined = `${errorStatus} ${reasons} ${quotaIds} ${rawMsg}`.toLowerCase();
+  const rawMsg = redactSecret(body.message, apiKey);
+  const combined = `${body.status} ${body.reasons} ${body.quotaInfo} ${rawMsg}`.toLowerCase();
 
   if (
     status === 401 ||
@@ -177,15 +195,36 @@ function classifyHttpError(
         model,
       });
     }
+    if (withGoogleSearch && (combined.includes('search') || combined.includes('grounding'))) {
+      return new GeminiApiError(
+        'جستجوی زنده Google Search برای این کلید در دسترس نیست.',
+        'grounding_unavailable',
+        { status, model },
+      );
+    }
     return new GeminiApiError(rawMsg || 'دسترسی به این مدل Gemini مسدود است.', 'model_missing', {
       status,
       model,
     });
   }
+  if (withGoogleSearch && (combined.includes('google_search') || combined.includes('grounding'))) {
+    if (
+      status === 400 ||
+      status === 404 ||
+      status === 429 ||
+      body.status === 'RESOURCE_EXHAUSTED'
+    ) {
+      return new GeminiApiError(
+        'سهمیه یا پشتیبانی جستجوی زنده Google Search در دسترس نیست.',
+        'grounding_unavailable',
+        { status, model },
+      );
+    }
+  }
   if (status === 404 || combined.includes('not found') || combined.includes('is not supported')) {
     return new GeminiApiError(`مدل ${model} در دسترس نیست.`, 'model_missing', { status, model });
   }
-  if (status === 429 || errorStatus === 'RESOURCE_EXHAUSTED') {
+  if (status === 429 || body.status === 'RESOURCE_EXHAUSTED') {
     if (
       combined.includes('perday') ||
       combined.includes('per_day') ||
@@ -203,13 +242,6 @@ function classifyHttpError(
       model,
     });
   }
-  if (status === 400 && combined.includes('google_search')) {
-    return new GeminiApiError(
-      'جستجوی زنده Google Search برای این مدل در دسترس نیست.',
-      'grounding_unavailable',
-      { status, model },
-    );
-  }
   if (status >= 500) {
     return new GeminiApiError(`سرور Gemini موقتاً در دسترس نیست (HTTP ${status}).`, 'server', {
       status,
@@ -222,21 +254,8 @@ function classifyHttpError(
   });
 }
 
-interface GeminiGeneratePayload {
-  candidates?: Array<{
-    content?: {
-      parts?: Array<{ text?: string; thought?: boolean }>;
-    };
-    groundingMetadata?: {
-      webSearchQueries?: string[];
-      groundingChunks?: Array<{
-        web?: { uri?: string; title?: string };
-      }>;
-    };
-  }>;
-}
-
-function extractGroundingMetadata(payload: GeminiGeneratePayload): {
+function extractGroundingAndText(payload: unknown): {
+  text: string;
   sources: GroundedSource[];
   queries: string[];
 } {
@@ -244,38 +263,46 @@ function extractGroundingMetadata(payload: GeminiGeneratePayload): {
   const seenUrls = new Set<string>();
   const queries: string[] = [];
   const seenQueries = new Set<string>();
+  const textParts: string[] = [];
 
-  for (const cand of payload.candidates ?? []) {
-    const meta = cand.groundingMetadata;
-    if (!meta) continue;
-    for (const q of meta.webSearchQueries ?? []) {
-      const clean = q.trim();
-      if (clean && !seenQueries.has(clean.toLowerCase())) {
-        seenQueries.add(clean.toLowerCase());
-        queries.push(clean);
+  if (!isPlainRecord(payload) || !Array.isArray(payload.candidates)) {
+    return { text: '', sources, queries };
+  }
+
+  for (let ci = 0; ci < payload.candidates.length; ci += 1) {
+    const cand = payload.candidates[ci];
+    if (!isPlainRecord(cand)) continue;
+    if (ci === 0 && isPlainRecord(cand.content) && Array.isArray(cand.content.parts)) {
+      for (const part of cand.content.parts) {
+        if (!isPlainRecord(part) || part.thought === true) continue;
+        if (typeof part.text === 'string') textParts.push(part.text);
       }
     }
-    for (const chunk of meta.groundingChunks ?? []) {
-      const rawUrl = chunk.web?.uri?.trim() ?? '';
-      if (!/^https?:\/\//i.test(rawUrl)) continue;
-      if (seenUrls.has(rawUrl)) continue;
-      seenUrls.add(rawUrl);
-      sources.push({
-        title: chunk.web?.title?.trim() || rawUrl,
-        url: rawUrl,
-      });
+    if (isPlainRecord(cand.groundingMetadata)) {
+      const meta = cand.groundingMetadata;
+      if (Array.isArray(meta.webSearchQueries)) {
+        for (const q of meta.webSearchQueries) {
+          if (typeof q !== 'string') continue;
+          const clean = q.trim();
+          if (clean && !seenQueries.has(clean.toLowerCase())) {
+            seenQueries.add(clean.toLowerCase());
+            queries.push(clean);
+          }
+        }
+      }
+      if (Array.isArray(meta.groundingChunks)) {
+        for (const chunk of meta.groundingChunks) {
+          if (!isPlainRecord(chunk) || !isPlainRecord(chunk.web)) continue;
+          const rawUrl = typeof chunk.web.uri === 'string' ? chunk.web.uri.trim() : '';
+          if (!/^https?:\/\//i.test(rawUrl) || seenUrls.has(rawUrl)) continue;
+          seenUrls.add(rawUrl);
+          const title = typeof chunk.web.title === 'string' ? chunk.web.title.trim() : '';
+          sources.push({ title: title || rawUrl, url: rawUrl });
+        }
+      }
     }
   }
-  return { sources, queries };
-}
-
-function extractCandidateText(payload: GeminiGeneratePayload): string {
-  const parts = payload.candidates?.[0]?.content?.parts ?? [];
-  return parts
-    .filter((p) => !p.thought && typeof p.text === 'string')
-    .map((p) => p.text ?? '')
-    .join('')
-    .trim();
+  return { text: textParts.join('').trim(), sources, queries };
 }
 
 function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
@@ -294,6 +321,23 @@ function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
     };
     signal?.addEventListener('abort', onAbort, { once: true });
   });
+}
+
+function formatFallbackReason(err: GeminiApiError): string {
+  switch (err.kind) {
+    case 'quota_daily':
+      return 'اتمام سهمیه روزانه';
+    case 'model_missing':
+      return 'مدل در دسترس نبود';
+    case 'rate_limit':
+      return 'محدودیت نرخ (429)';
+    case 'grounding_unavailable':
+      return 'عدم پشتیبانی/سهمیه Google Search';
+    case 'timeout':
+      return 'وقفه زمانی';
+    default:
+      return 'خطای موقت';
+  }
 }
 
 async function callSingleModel(
@@ -338,15 +382,20 @@ async function callSingleModel(
     });
     if (!res.ok) {
       const rawText = await res.text().catch(() => '');
-      throw classifyHttpError(res.status, parseErrorBody(rawText), model, options.apiKey);
+      throw classifyHttpError(
+        res.status,
+        parseErrorBody(rawText),
+        model,
+        options.apiKey,
+        withGoogleSearch,
+      );
     }
-    const payload = (await res.json()) as GeminiGeneratePayload;
-    const text = extractCandidateText(payload);
-    if (!text) {
+    const payload: unknown = await res.json();
+    const extracted = extractGroundingAndText(payload);
+    if (!extracted.text) {
       throw new GeminiApiError(`پاسخ مدل ${model} خالی بود.`, 'empty', { model });
     }
-    const grounding = extractGroundingMetadata(payload);
-    return { text, sources: grounding.sources, queries: grounding.queries };
+    return extracted;
   } catch (err) {
     if (err instanceof GeminiApiError) throw err;
     if (options.signal?.aborted) throw makeAbortError();
@@ -368,21 +417,35 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
   const wantSearch = Boolean(options.enableGoogleSearch);
   const fallbackHistory: GeminiFallbackEvent[] = [];
   let lastError: GeminiApiError | null = null;
+  let searchDisabled = false;
+  let groundingWarning: string | undefined;
+
+  const pushFallback = (fromModel: string, toModel: string, reason: string) => {
+    const exists = fallbackHistory.some(
+      (e) => e.fromModel === fromModel && e.toModel === toModel && e.reason === reason,
+    );
+    if (!exists) {
+      fallbackHistory.push({ fromModel, toModel, reason });
+    }
+  };
 
   for (let i = 0; i < chain.length; i += 1) {
     if (options.signal?.aborted) throw makeAbortError();
     const model = chain[i];
     options.onModelAttempt?.(model, i, chain.length);
 
+    let useSearchThisAttempt = wantSearch && !searchDisabled;
     let attemptsForModel = 0;
     while (attemptsForModel < 2) {
       attemptsForModel += 1;
       try {
-        const result = await callSingleModel(model, options, wantSearch);
+        const result = await callSingleModel(model, options, useSearchThisAttempt);
         return {
           text: result.text,
           model,
-          grounded: wantSearch,
+          grounded: useSearchThisAttempt,
+          groundingWarning,
+          groundingBlocked: wantSearch && !useSearchThisAttempt,
           groundedSources: result.sources,
           searchQueries: result.queries,
           fallbackHistory,
@@ -398,70 +461,49 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         if (gErr.kind === 'invalid_key') {
           throw gErr;
         }
-        const canRetrySameModel =
-          attemptsForModel === 1 &&
-          (gErr.kind === 'rate_limit' || gErr.kind === 'server' || gErr.kind === 'timeout');
-        if (canRetrySameModel) {
-          await waitAbortable(900, options.signal);
+
+        // CRITICAL: On free-tier keys, Google Search grounding often returns 429/400/403
+        // across ALL models. Immediately retry the SAME model WITHOUT google_search
+        // instead of burning RPM quota cascading through every model twice!
+        if (
+          useSearchThisAttempt &&
+          (gErr.kind === 'grounding_unavailable' ||
+            gErr.kind === 'rate_limit' ||
+            gErr.kind === 'quota_daily' ||
+            gErr.kind === 'bad_request')
+        ) {
+          useSearchThisAttempt = false;
+          searchDisabled = true;
+          groundingWarning =
+            'جستجوی زنده Google Search روی این کلید رایگان در دسترس یا دارای سهمیه نبود؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.';
           continue;
         }
+
+        // On transient server error or timeout, retry the same model once.
+        // On 429 rate_limit, jump straight to the next free model if one exists to save RPM.
+        const hasNextModel = i + 1 < chain.length;
+        const canRetrySameModel =
+          attemptsForModel === 1 &&
+          (gErr.kind === 'server' ||
+            gErr.kind === 'timeout' ||
+            (gErr.kind === 'rate_limit' && !hasNextModel));
+        if (canRetrySameModel) {
+          await waitAbortable(750, options.signal);
+          continue;
+        }
+
         const nextModel = chain[i + 1];
         if (nextModel) {
-          fallbackHistory.push({
-            fromModel: model,
-            toModel: nextModel,
-            reason:
-              gErr.kind === 'quota_daily'
-                ? 'اتمام سهمیه روزانه'
-                : gErr.kind === 'model_missing'
-                  ? 'مدل در دسترس نبود'
-                  : gErr.kind === 'rate_limit'
-                    ? 'محدودیت نرخ (429)'
-                    : gErr.kind === 'grounding_unavailable'
-                      ? 'عدم پشتیبانی Google Search'
-                      : gErr.kind === 'timeout'
-                        ? 'وقفه زمانی'
-                        : 'خطای موقت',
-          });
+          pushFallback(model, nextModel, formatFallbackReason(gErr));
         }
         break;
       }
     }
   }
 
-  // Only after every model fails with grounding enabled, retry transparently without grounding
-  if (
-    wantSearch &&
-    lastError &&
-    (lastError.kind === 'grounding_unavailable' ||
-      lastError.kind === 'quota_daily' ||
-      lastError.kind === 'bad_request' ||
-      lastError.kind === 'model_missing')
-  ) {
-    for (let i = 0; i < chain.length; i += 1) {
-      if (options.signal?.aborted) throw makeAbortError();
-      const model = chain[i];
-      try {
-        const result = await callSingleModel(model, options, false);
-        return {
-          text: result.text,
-          model,
-          grounded: false,
-          groundingWarning:
-            'جستجوی زنده Google Search در دسترس نبود؛ این مرحله بدون تأیید وب زنده اجرا شد و منابع وب باید دستی تأیید شوند.',
-          groundedSources: [],
-          searchQueries: [],
-          fallbackHistory,
-        };
-      } catch (err) {
-        if (err instanceof Error && err.name === 'AbortError') throw err;
-        if (err instanceof GeminiApiError && err.kind === 'invalid_key') throw err;
-        if (err instanceof GeminiApiError) lastError = err;
-      }
-    }
-  }
-
-  throw lastError ?? new GeminiApiError('هیچ‌یک از مدل‌های Gemini در دسترس نبودند.', 'quota_daily');
+  throw (
+    lastError ?? new GeminiApiError('هیچ‌یک از مدل‌های رایگان Gemini در دسترس نبودند.', 'quota_daily')
+  );
 }
 
 export async function discoverGeminiModels(
@@ -482,24 +524,22 @@ export async function discoverGeminiModels(
     });
     if (!res.ok) {
       const rawText = await res.text().catch(() => '');
-      throw classifyHttpError(res.status, parseErrorBody(rawText), 'models', cleanKey);
+      throw classifyHttpError(res.status, parseErrorBody(rawText), 'models', cleanKey, false);
     }
-    const payload = (await res.json()) as {
-      models?: Array<{
-        name?: string;
-        supportedGenerationMethods?: string[];
-      }>;
-    };
+    const payload: unknown = await res.json();
+    const rawModels = isPlainRecord(payload) && Array.isArray(payload.models) ? payload.models : [];
     const found: string[] = [];
-    for (const item of payload.models ?? []) {
-      if (!item.name) continue;
-      const methods = item.supportedGenerationMethods ?? [];
+    for (const item of rawModels) {
+      if (!isPlainRecord(item) || typeof item.name !== 'string') continue;
+      const methods = Array.isArray(item.supportedGenerationMethods)
+        ? item.supportedGenerationMethods
+        : [];
       if (!methods.includes('generateContent')) continue;
       const id = normalizeGeminiModelId(item.name);
       if (!isSupportedGeminiTextModelId(id)) continue;
-      if (!found.includes(id)) found.push(id);
+      found.push(id);
     }
-    return found.slice(0, 20);
+    return sortGeminiModelsByStrength(found).slice(0, 12);
   } catch (err) {
     if (err instanceof GeminiApiError) throw err;
     if (options?.signal?.aborted) throw makeAbortError();
@@ -554,19 +594,21 @@ export async function testGeminiKey(
   };
 }
 
-export function extractJsonFromGeminiText<T>(rawText: string): T | null {
+export function extractJsonFromGeminiText(rawText: string): unknown {
   const trimmed = rawText.trim();
   if (!trimmed) return null;
   const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : trimmed;
   try {
-    return JSON.parse(candidate) as T;
+    const parsed: unknown = JSON.parse(candidate);
+    return parsed;
   } catch {
     const startObj = candidate.indexOf('{');
     const endObj = candidate.lastIndexOf('}');
     if (startObj !== -1 && endObj > startObj) {
       try {
-        return JSON.parse(candidate.slice(startObj, endObj + 1)) as T;
+        const parsed: unknown = JSON.parse(candidate.slice(startObj, endObj + 1));
+        return parsed;
       } catch {
         return null;
       }
