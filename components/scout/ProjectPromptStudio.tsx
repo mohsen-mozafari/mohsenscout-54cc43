@@ -65,7 +65,11 @@ import {
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
 import { getKey } from '@/lib/scout/connection';
-import { getGeminiKey, useGeminiConnection } from '@/lib/scout/gemini-connection';
+import {
+  getGeminiKey,
+  persistGeminiQuotaLedger,
+  useGeminiConnection,
+} from '@/lib/scout/gemini-connection';
 import {
   runGeminiOrchestratedResearch,
   runGeminiScriptAudit,
@@ -277,6 +281,7 @@ export function ProjectPromptStudio({
   const geminiSelectedModel = useGeminiConnection((s) => s.selectedModel);
   const geminiDiscoveredModels = useGeminiConnection((s) => s.discoveredModels);
   const markGemini = useGeminiConnection((s) => s.mark);
+  const setGeminiDiscoveredModels = useGeminiConnection((s) => s.setDiscoveredModels);
   const recordGeminiTelemetry = useGeminiConnection((s) => s.recordRunTelemetry);
 
   useEffect(() => {
@@ -778,6 +783,10 @@ export function ProjectPromptStudio({
         res.fallbackHistory.length > 0
           ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
           : '';
+      if (res.discoveredModelsUsed && res.discoveredModelsUsed.length > 0) {
+        void setGeminiDiscoveredModels(res.discoveredModelsUsed);
+      }
+      void persistGeminiQuotaLedger();
       markGemini('Connected');
       recordGeminiTelemetry(res.modelUsed, fallbackNote);
       setProjectGeminiResearch(targetProjectId, res);
@@ -795,9 +804,11 @@ export function ProjectPromptStudio({
         if (mountedRef.current) setGeminiProgress(null);
         return;
       }
+      void persistGeminiQuotaLedger();
       const msg = err instanceof Error ? err.message : 'تحقیق هوشمند Gemini کامل نشد.';
       if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
-      else if (msg.includes('سهمیه') || msg.includes('Quota')) markGemini('Quota');
+      else if (msg.includes('سهمیه روزانه')) markGemini('Quota');
+      else if (geminiStatus === 'Quota') markGemini('Not tested');
       if (mountedRef.current) {
         setGeminiByProject((prev) => ({
           ...prev,
@@ -898,6 +909,7 @@ export function ProjectPromptStudio({
         res.fallbackHistory.length > 0
           ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
           : '';
+      void persistGeminiQuotaLedger();
       markGemini('Connected');
       recordGeminiTelemetry(res.modelUsed, fallbackNote);
       setGeminiScriptAuditByProject((prev) => ({
@@ -910,9 +922,11 @@ export function ProjectPromptStudio({
       }));
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
+      void persistGeminiQuotaLedger();
       const msg = err instanceof Error ? err.message : 'تحلیل عمیق با Gemini ناموفق بود.';
       if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
-      else if (msg.includes('سهمیه') || msg.includes('Quota')) markGemini('Quota');
+      else if (msg.includes('سهمیه روزانه')) markGemini('Quota');
+      else if (geminiStatus === 'Quota') markGemini('Not tested');
       if (mountedRef.current) {
         setGeminiScriptAuditByProject((prev) => ({
           ...prev,

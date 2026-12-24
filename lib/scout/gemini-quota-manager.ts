@@ -14,6 +14,7 @@ export type GeminiTaskTier = 'light' | 'balanced';
 export interface SerializedQuotaLedger {
   day: string;
   exhaustedDailyModels: string[];
+  unavailableModelsToday?: string[];
   cooldownUntilMs: Record<string, number>;
   lastWorkingModel?: string;
 }
@@ -23,6 +24,7 @@ const SLIDING_WINDOW_MS = 60_000;
 export class GeminiQuotaLedger {
   private day: string;
   private exhaustedDaily = new Set<string>();
+  private unavailableToday = new Set<string>();
   private cooldownUntil = new Map<string, number>();
   private requestHistory = new Map<string, number[]>();
   private lastWorkingModel?: string;
@@ -36,6 +38,7 @@ export class GeminiQuotaLedger {
     if (current !== this.day) {
       this.day = current;
       this.exhaustedDaily.clear();
+      this.unavailableToday.clear();
       this.cooldownUntil.clear();
       this.requestHistory.clear();
     }
@@ -54,6 +57,26 @@ export class GeminiQuotaLedger {
   getExhaustedModels(now = Date.now()): string[] {
     this.ensureCurrentDay(now);
     return [...this.exhaustedDaily];
+  }
+
+  isModelUnavailableToday(model: string, now = Date.now()): boolean {
+    this.ensureCurrentDay(now);
+    return this.unavailableToday.has(model);
+  }
+
+  markModelUnavailableToday(model: string, now = Date.now()): void {
+    this.ensureCurrentDay(now);
+    if (model) this.unavailableToday.add(model);
+  }
+
+  getUnavailableModels(now = Date.now()): string[] {
+    this.ensureCurrentDay(now);
+    return [...this.unavailableToday];
+  }
+
+  clearUnavailableModels(now = Date.now()): void {
+    this.ensureCurrentDay(now);
+    this.unavailableToday.clear();
   }
 
   getModelCooldownMs(model: string, now = Date.now()): number {
@@ -136,7 +159,11 @@ export class GeminiQuotaLedger {
 
   getLastWorkingModel(now = Date.now()): string | undefined {
     this.ensureCurrentDay(now);
-    if (this.lastWorkingModel && this.exhaustedDaily.has(this.lastWorkingModel)) {
+    if (
+      this.lastWorkingModel &&
+      (this.exhaustedDaily.has(this.lastWorkingModel) ||
+        this.unavailableToday.has(this.lastWorkingModel))
+    ) {
       return undefined;
     }
     return this.lastWorkingModel;
@@ -150,6 +177,7 @@ export class GeminiQuotaLedger {
   reset(now = Date.now()): void {
     this.day = todayKey(now);
     this.exhaustedDaily.clear();
+    this.unavailableToday.clear();
     this.cooldownUntil.clear();
     this.requestHistory.clear();
     this.lastWorkingModel = undefined;
@@ -164,6 +192,7 @@ export class GeminiQuotaLedger {
     return {
       day: this.day,
       exhaustedDailyModels: [...this.exhaustedDaily],
+      unavailableModelsToday: [...this.unavailableToday],
       cooldownUntilMs,
       lastWorkingModel: this.lastWorkingModel,
     };
@@ -175,6 +204,11 @@ export class GeminiQuotaLedger {
     if (Array.isArray(raw.exhaustedDailyModels)) {
       for (const m of raw.exhaustedDailyModels) {
         if (typeof m === 'string' && m.trim()) this.exhaustedDaily.add(m.trim());
+      }
+    }
+    if (Array.isArray(raw.unavailableModelsToday)) {
+      for (const m of raw.unavailableModelsToday) {
+        if (typeof m === 'string' && m.trim()) this.unavailableToday.add(m.trim());
       }
     }
     if (raw.cooldownUntilMs && typeof raw.cooldownUntilMs === 'object') {

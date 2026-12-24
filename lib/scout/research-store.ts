@@ -332,6 +332,9 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
         publishedAt: z.string().optional(),
         reason: z.string(),
         url: z.string(),
+        openingHook: z.string().optional(),
+        topComments: z.array(z.string()).optional(),
+        chapters: z.array(z.string()).optional(),
       }),
     ),
     acceptedChannels: z.array(
@@ -447,6 +450,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     sciencePapersFound: z.number().optional(),
   }),
   warnings: z.array(z.string()),
+  discoveredModelsUsed: z.array(z.string()).optional(),
   completedAt: z.number(),
 });
 

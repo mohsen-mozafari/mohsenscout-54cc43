@@ -48,7 +48,7 @@ export const AUTO_GEMINI_FALLBACK_MODELS: readonly string[] = [
  * Maximum number of distinct free models tried inside a single Auto fallback run.
  * Keeps requests bounded and prevents 20-model 429 storms on free-tier keys.
  */
-export const MAX_AUTO_FALLBACK_MODELS = 6;
+export const MAX_AUTO_FALLBACK_MODELS = 8;
 
 export const CURATED_GEMINI_MODELS: readonly GeminiModelOption[] = [
   {
@@ -108,7 +108,8 @@ export function isSupportedGeminiTextModelId(rawId: string): boolean {
  */
 export function getGeminiModelStrengthScore(rawId: string): number {
   const id = normalizeGeminiModelId(rawId).toLowerCase();
-  if (/^gemini-helium$/.test(id)) return 1000;
+  if (/^gemini-4-helium$/.test(id)) return 1000;
+  if (/^gemini-helium$/.test(id)) return 990;
   if (/^gemini-4-hydrogen$/.test(id)) return 960;
   if (id.includes('helium')) return 950;
   if (id.includes('hydrogen')) return 930;
@@ -172,11 +173,14 @@ export function buildGeminiFallbackChain(
     pushUnique(selectedModel);
   }
 
-  // Merge baseline defaults + discovered free models, then sort strongest -> weakest.
-  const candidatePool = sortGeminiModelsByStrength([
-    ...AUTO_GEMINI_FALLBACK_MODELS,
-    ...discoveredModels,
-  ]);
+  // CRITICAL: When real models have been discovered for THIS API key, build the
+  // fallback chain STRICTLY from discovered models so unverified/dead hardcoded IDs
+  // never pollute the chain or mask real errors with trailing 404s.
+  const validDiscovered = sortGeminiModelsByStrength(discoveredModels);
+  const candidatePool =
+    validDiscovered.length > 0
+      ? validDiscovered
+      : sortGeminiModelsByStrength(AUTO_GEMINI_FALLBACK_MODELS);
   for (const id of candidatePool) {
     pushUnique(id);
   }

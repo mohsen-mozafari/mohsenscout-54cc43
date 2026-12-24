@@ -19,6 +19,7 @@ import {
 import type { Story } from './feed';
 import {
   createGeminiSession,
+  discoverGeminiModels,
   extractJsonFromGeminiText,
   generateWithGemini,
   type GeminiCallOptions,
@@ -83,6 +84,10 @@ import {
   type Options,
   type Video,
 } from './youtube';
+import {
+  fetchYouTubeTranscriptAndChapters,
+  type VideoTranscriptBundle,
+} from './youtube-transcripts';
 
 export type {
   GeminiAcceptedChannel,
@@ -180,6 +185,11 @@ export interface GeminiOrchestratorDeps {
     signal?: AbortSignal,
   ) => Promise<AndroidPythonScoutResponse>;
   runScienceSearch?: (params: ScienceSearchParams) => Promise<ScienceSearchResult>;
+  discoverModels?: (apiKey: string, opts?: { signal?: AbortSignal }) => Promise<string[]>;
+  fetchVideoIntel?: (
+    video: Pick<Video, 'id' | 'description'>,
+    opts?: { signal?: AbortSignal; apiKey?: string },
+  ) => Promise<VideoTranscriptBundle>;
 }
 
 const YT_ORDERS = ['relevance', 'date', 'viewCount'] as const;
@@ -1514,6 +1524,119 @@ function summarizeCounts(
   };
 }
 
+function canonicalizeVerificationUrl(rawUrl: string): string {
+  const clean = rawUrl.trim();
+  if (!/^https?:\/\//i.test(clean)) return '';
+  try {
+    const hashIdx = clean.indexOf('#');
+    const withoutHash = hashIdx >= 0 ? clean.slice(0, hashIdx) : clean;
+    const [base, queryStr] = withoutHash.split('?');
+    let normalizedBase = (base ?? withoutHash).toLowerCase().replace(/\/+$/, '');
+    if (normalizedBase.startsWith('http://')) {
+      normalizedBase = `https://${normalizedBase.slice(7)}`;
+    }
+    if (!queryStr) return normalizedBase;
+    const kept = queryStr
+      .split('&')
+      .filter((pair) => {
+        const key = (pair.split('=')[0] ?? '').toLowerCase();
+        return key && !key.startsWith('utm_') && key !== 'fbclid' && key !== 'gclid';
+      })
+      .sort();
+    return kept.length > 0 ? `${normalizedBase}?${kept.join('&')}` : normalizedBase;
+  } catch {
+    return clean.toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+function collectAllowedEvidenceUrls(
+  snapshot: GeminiTabRawSnapshot,
+  groundedSources: readonly GroundedSource[],
+  spaceNewsCandidates: readonly GeminiNewsCandidate[],
+  youtubeNewsCandidates: readonly GeminiNewsCandidate[],
+): Set<string> {
+  const allowed = new Set<string>();
+  const add = (url: string | undefined) => {
+    if (!url) return;
+    const c = canonicalizeVerificationUrl(url);
+    if (c) allowed.add(c);
+  };
+  for (const a of snapshot.scienceResult?.articles ?? []) add(a.url);
+  for (const p of snapshot.scienceResult?.papers ?? []) {
+    add(p.url);
+    if (p.doi) {
+      add(p.doi.startsWith('http') ? p.doi : `https://doi.org/${p.doi}`);
+    }
+  }
+  for (const g of groundedSources) add(g.url);
+  for (const s of spaceNewsCandidates) add(s.url);
+  for (const y of youtubeNewsCandidates) add(y.url);
+  return allowed;
+}
+
+/**
+ * Deterministic zero-quota URL anti-hallucination gate.
+ * When a real evidence pool exists (SNAPI / arXiv / OpenAlex / Google Search grounding / candidates),
+ * drops any `acceptedNews` or `webFindings` entries whose URL was invented or altered by the LLM.
+ */
+export function verifyAndFilterUrlsAgainstEvidence(
+  audit: GeminiAuditPacket,
+  allowedUrls: ReadonlySet<string>,
+): { audit: GeminiAuditPacket; droppedCount: number } {
+  if (allowedUrls.size === 0) return { audit, droppedCount: 0 };
+
+  let droppedCount = 0;
+  const acceptedNews = audit.acceptedNews.filter((item) => {
+    const ok = allowedUrls.has(canonicalizeVerificationUrl(item.url));
+    if (!ok) droppedCount += 1;
+    return ok;
+  });
+  const webFindings = audit.webFindings.filter((item) => {
+    const ok = allowedUrls.has(canonicalizeVerificationUrl(item.url));
+    if (!ok) droppedCount += 1;
+    return ok;
+  });
+
+  if (droppedCount === 0) return { audit, droppedCount: 0 };
+  return {
+    audit: {
+      ...audit,
+      acceptedNews,
+      webFindings,
+    },
+    droppedCount,
+  };
+}
+
+function buildVideoDescriptionLookup(snapshot: GeminiTabRawSnapshot): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const v of snapshot.youtubeVideos) {
+    if (v.id) map.set(v.id, v.description ?? '');
+  }
+  for (const c of snapshot.radarAnalysis?.candidates ?? []) {
+    if (c.video.id && !map.has(c.video.id)) {
+      map.set(c.video.id, c.video.description ?? '');
+    }
+  }
+  return map;
+}
+
+function withTimeout<T>(promise: Promise<T>, timeoutMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('timeout')), timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err: unknown) => {
+        clearTimeout(timer);
+        reject(err);
+      },
+    );
+  });
+}
+
 function normalizePromptMode(raw: string): ProjectPromptMode {
   if (raw === 'short' || raw === 'titles' || raw === 'audit') return raw;
   return 'long';
@@ -1627,6 +1750,37 @@ export async function runGeminiOrchestratedResearch(
   };
 
   const warnings: string[] = [];
+  let effectiveDiscoveredModels: string[] = [...(input.discoveredModels ?? [])];
+  let discoveredModelsUsed: string[] | undefined;
+  let effectiveSelectedModel = input.selectedModel ?? 'auto';
+
+  const discoverFn =
+    options?.deps?.discoverModels ??
+    (options?.deps?.callGemini ? undefined : discoverGeminiModels);
+
+  if (effectiveDiscoveredModels.length === 0 && discoverFn) {
+    try {
+      const found = await discoverFn(input.geminiApiKey, { signal: options?.signal });
+      if (found.length > 0) {
+        effectiveDiscoveredModels = found;
+        discoveredModelsUsed = found;
+      }
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') throw err;
+    }
+  }
+
+  if (
+    effectiveSelectedModel !== 'auto' &&
+    effectiveDiscoveredModels.length > 0 &&
+    !effectiveDiscoveredModels.includes(effectiveSelectedModel)
+  ) {
+    warnings.push(
+      `مدل انتخابی (${effectiveSelectedModel}) روی این کلید فعال نبود؛ اجرا به‌صورت خودکار روی مدل‌های فعال انجام شد.`,
+    );
+    effectiveSelectedModel = 'auto';
+  }
+
   let modelUsed = '';
   let grounded = false;
   let groundingWarning: string | undefined;
@@ -1753,8 +1907,8 @@ export async function runGeminiOrchestratedResearch(
         apiKey: input.geminiApiKey,
         systemInstruction: planSystemContext,
         prompt: planPrompt,
-        selectedModel: input.selectedModel,
-        discoveredModels: input.discoveredModels,
+        selectedModel: effectiveSelectedModel,
+        discoveredModels: effectiveDiscoveredModels,
         jsonMode: true,
         thinkingMode: 'none',
         taskTier: 'light',
@@ -2124,7 +2278,7 @@ export async function runGeminiOrchestratedResearch(
         : '',
       'TASK:',
       hasYouTubeKey
-        ? '1. Audit EVERY item across YouTube/Radar/Channel/Python tabs below. Keep semantically relevant videos matching THIS exact topic angle and Channel Identity V2.1 — copy each video\'s exact `videoId` and exact `tab` ("youtubeSearch" | "opportunityRadar" | "pythonScout"). Reject music videos, lyrics, homonyms, ads, surface-keyword-only coincidences, clickbait, and tiny weak channels (<5,000 subscribers), keeping `rejectedItems` concise (max 25 entries, short 1-line reasons) so JSON never truncates.'
+        ? '1. Audit EVERY item across YouTube/Radar/Channel/Python tabs below. Keep semantically relevant videos matching THIS exact topic angle and Channel Identity V2.1 — copy each video\'s exact `videoId` and exact `tab` ("youtubeSearch" | "opportunityRadar" | "pythonScout"). For TAB 4 (pythonScout), KEEP relevant space-science breakout/momentum videos with >= 2,000 views OR Views/Sub >= 1.5x (do not discard solid science Python Scout rows solely for being from smaller channels). Reject music videos, lyrics, homonyms, ads, surface-keyword-only coincidences, and clickbait, keeping `rejectedItems` concise (max 25 entries, short 1-line reasons) so JSON never truncates.'
         : '1. Leave acceptedVideos/acceptedChannels empty because YouTube API was not run.',
       hasNewsCandidates
         ? '2. Strictly audit live Space News (Tab 5 / SNAPI) and any additional candidates: keep ONLY articles directly relevant to THIS exact topic angle in `acceptedNews` with concrete `keyTakeaway` and exact URL (reject off-topic headlines into `rejectedItems` with `tab="spaceNews"`). Keep ONLY concrete 2025/2026 YouTube creator/policy updates in `acceptedYouTubeUpdates` (if any were supplied).'
@@ -2250,8 +2404,8 @@ export async function runGeminiOrchestratedResearch(
       apiKey: input.geminiApiKey,
       systemInstruction: auditSystemContext,
       prompt: auditPrompt,
-      selectedModel: input.selectedModel,
-      discoveredModels: input.discoveredModels,
+      selectedModel: effectiveSelectedModel,
+      discoveredModels: effectiveDiscoveredModels,
       enableGoogleSearch: allowSearchGrounding,
       jsonMode: !allowSearchGrounding,
       thinkingMode: 'low',
@@ -2278,8 +2432,8 @@ export async function runGeminiOrchestratedResearch(
           systemInstruction:
             'Convert the provided research audit output into ONE valid, compact JSON object matching the requested schema. Return STRICT JSON ONLY with no markdown fences and concise rejectedItems (max 15).',
           prompt: `SOURCE DRAFT TO REPAIR INTO VALID JSON:\n${auditRes.text.slice(0, 12000)}`,
-          selectedModel: input.selectedModel,
-          discoveredModels: input.discoveredModels,
+          selectedModel: effectiveSelectedModel,
+          discoveredModels: effectiveDiscoveredModels,
           enableGoogleSearch: false,
           jsonMode: true,
           thinkingMode: 'none',
@@ -2347,8 +2501,80 @@ export async function runGeminiOrchestratedResearch(
     }
   }
 
-  const finalAudit =
+  const rawFinalAudit =
     mergedAudit ?? normalizeAuditPacket({}, allGroundedSources, lastRawSnapshot);
+
+  // Zero-quota deterministic URL anti-hallucination gate: drop fabricated news/paper URLs
+  // whenever real evidence URLs were returned during this run.
+  const allowedUrls = collectAllowedEvidenceUrls(
+    lastRawSnapshot,
+    allGroundedSources,
+    input.spaceNewsCandidates ?? [],
+    input.youtubeNewsCandidates ?? [],
+  );
+  const urlGate = verifyAndFilterUrlsAgainstEvidence(rawFinalAudit, allowedUrls);
+  let finalAudit = urlGate.audit;
+  if (urlGate.droppedCount > 0) {
+    warnings.push(
+      `${urlGate.droppedCount} لینک تأییدنشده یا ساختگی توسط فیلتر ضد-توهم حذف شد تا فقط منابع واقعی باقی بمانند.`,
+    );
+  }
+
+  // Enrich top 3 accepted benchmark videos with opening hooks, chapters & audience comment gaps.
+  const videoIntelFn =
+    options?.deps?.fetchVideoIntel ??
+    (options?.deps?.callGemini ? undefined : fetchYouTubeTranscriptAndChapters);
+  if (videoIntelFn && finalAudit.acceptedVideos.length > 0 && !options?.signal?.aborted) {
+    const descLookup = buildVideoDescriptionLookup(lastRawSnapshot);
+    const targets = finalAudit.acceptedVideos.slice(0, 3);
+    const intelResults = await Promise.all(
+      targets.map(async (vid) => {
+        try {
+          const bundle = await withTimeout(
+            videoIntelFn(
+              { id: vid.videoId, description: descLookup.get(vid.videoId) ?? '' },
+              {
+                signal: options?.signal,
+                apiKey: input.youtubeApiKey?.trim() || undefined,
+              },
+            ),
+            8_000,
+          );
+          return { videoId: vid.videoId, bundle };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    const intelByVideoId = new Map<string, VideoTranscriptBundle>();
+    for (const entry of intelResults) {
+      if (entry) intelByVideoId.set(entry.videoId, entry.bundle);
+    }
+    if (intelByVideoId.size > 0) {
+      finalAudit = {
+        ...finalAudit,
+        acceptedVideos: finalAudit.acceptedVideos.map((vid) => {
+          const bundle = intelByVideoId.get(vid.videoId);
+          if (!bundle) return vid;
+          const openingHook = bundle.openingHook.trim().slice(0, 240) || undefined;
+          const topComments = bundle.topComments
+            .map((c) => c.trim().replace(/\s+/g, ' ').slice(0, 180))
+            .filter(Boolean)
+            .slice(0, 4);
+          const chapters = bundle.chapters
+            .slice(0, 6)
+            .map((ch) => `${ch.timestamp} ${ch.title}`);
+          return {
+            ...vid,
+            ...(openingHook ? { openingHook } : {}),
+            ...(topComments.length > 0 ? { topComments } : {}),
+            ...(chapters.length > 0 ? { chapters } : {}),
+          };
+        }),
+      };
+    }
+  }
+
   const counts = summarizeCounts(
     lastRawSnapshot,
     finalAudit,
@@ -2386,6 +2612,7 @@ export async function runGeminiOrchestratedResearch(
     searchQueries: allSearchQueries,
     counts,
     warnings,
+    ...(discoveredModelsUsed ? { discoveredModelsUsed } : {}),
     completedAt,
   };
 

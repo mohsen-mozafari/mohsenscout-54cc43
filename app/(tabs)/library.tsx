@@ -71,16 +71,18 @@ import { useNews, useSaved } from '@/lib/scout/news-store';
 import { getKey, useConnection, webSession } from '@/lib/scout/connection';
 import { discoverGeminiModels, testGeminiKey } from '@/lib/scout/gemini-client';
 import {
-  AUTO_GEMINI_FALLBACK_MODELS,
   CURATED_GEMINI_MODELS,
   MAX_AUTO_FALLBACK_MODELS,
+  buildGeminiFallbackChain,
   geminiWebSession,
   getGeminiKey,
   isSupportedGeminiTextModelId,
   normalizeGeminiModelId,
+  persistGeminiQuotaLedger,
   sortGeminiModelsByStrength,
   useGeminiConnection,
 } from '@/lib/scout/gemini-connection';
+import { getGlobalGeminiQuotaLedger } from '@/lib/scout/gemini-quota-manager';
 import {
   formatProjectMarkdown,
   formatVideoBrief,
@@ -688,15 +690,23 @@ export default function Library() {
     }
   };
 
+  const activeFallbackChain = useMemo(
+    () => buildGeminiFallbackChain('auto', geminiDiscoveredModels),
+    [geminiDiscoveredModels],
+  );
+
   const geminiModelOptions = useMemo(() => {
     const curatedMap = new Map(CURATED_GEMINI_MODELS.map((m) => [m.id, m.label]));
+    const baseList =
+      geminiDiscoveredModels.length > 0
+        ? geminiDiscoveredModels
+        : CURATED_GEMINI_MODELS.map((m) => m.id);
     const orderedIds = sortGeminiModelsByStrength([
-      ...CURATED_GEMINI_MODELS.map((m) => m.id),
-      ...geminiDiscoveredModels,
+      ...baseList,
       ...(geminiSelectedModel && geminiSelectedModel !== 'auto' ? [geminiSelectedModel] : []),
     ]);
     return [
-      { label: 'Auto (قوی‌ترین رایگان → سبک‌ترین)', value: 'auto' },
+      { label: 'Auto (قوی‌ترین فعال → سبک‌ترین)', value: 'auto' },
       ...orderedIds.map((id) => ({
         label: curatedMap.get(id) ?? id,
         value: id,
@@ -735,10 +745,24 @@ export default function Library() {
         if (action === 'discover') {
           const models = await discoverGeminiModels(current);
           if (!mountedRef.current) return;
+          getGlobalGeminiQuotaLedger().clearUnavailableModels();
+          await persistGeminiQuotaLedger();
           await setGeminiDiscoveredModels(models);
+          if (geminiStatus === 'Quota') {
+            markGemini('Not tested');
+          }
+          let switchedNote = '';
+          if (
+            models.length > 0 &&
+            geminiSelectedModel !== 'auto' &&
+            !models.includes(geminiSelectedModel)
+          ) {
+            await setGeminiSelectedModel('auto');
+            switchedNote = ` مدل قبلی (${geminiSelectedModel}) روی این کلید فعال نبود و روی Auto قرار گرفت.`;
+          }
           setGeminiKeyNotice(
             models.length > 0
-              ? `${models.length} مدل رایگان و متنی (مرتب‌شده از قوی‌ترین به سبک‌ترین) شناسایی شد. مدل‌های پولی، تصویری و نامناسب خودکار حذف شدند.`
+              ? `${models.length} مدل رایگان و متنی فعال شناسایی شد (مرتب‌شده از قوی‌ترین به سبک‌ترین).${switchedNote}`
               : 'مدل رایگان متنی جدیدی یافت نشد؛ لیست پیش‌فرض رایگان فعال است.',
           );
         } else {
@@ -746,7 +770,14 @@ export default function Library() {
           if (!mountedRef.current) return;
           if (res.discoveredModels.length > 0) {
             await setGeminiDiscoveredModels(res.discoveredModels);
+            if (
+              geminiSelectedModel !== 'auto' &&
+              !res.discoveredModels.includes(geminiSelectedModel)
+            ) {
+              await setGeminiSelectedModel('auto');
+            }
           }
+          await persistGeminiQuotaLedger();
           const fallbackNote =
             res.fallbackHistory.length > 0
               ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
@@ -758,9 +789,11 @@ export default function Library() {
       }
     } catch (err) {
       if (!mountedRef.current) return;
+      void persistGeminiQuotaLedger();
       const msg = err instanceof Error ? err.message : 'بررسی کلید Gemini ناموفق بود.';
       if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
-      else if (msg.includes('سهمیه') || msg.includes('Quota')) markGemini('Quota');
+      else if (msg.includes('سهمیه روزانه')) markGemini('Quota');
+      else if (geminiStatus === 'Quota') markGemini('Not tested');
       setGeminiKeyError(msg);
     } finally {
       if (mountedRef.current) setGeminiKeyBusy('');
@@ -2004,8 +2037,8 @@ export default function Library() {
                       void setGeminiSelectedModel(next);
                       setGeminiKeyNotice(
                         next === 'auto'
-                          ? `حالت خودکار رایگان فعال است (قوی‌ترین به سبک‌ترین): ${AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}`
-                          : `مدل انتخابی: ${next} (در صورت اتمام سهمیه به مدل رایگان بعدی سوییچ می‌شود)`,
+                          ? `حالت خودکار فعال است (قوی‌ترین به سبک‌ترین): ${activeFallbackChain.join(' → ')}`
+                          : `مدل انتخابی: ${next} (در صورت خطا یا محدودیت به مدل فعال بعدی سوییچ می‌شود)`,
                       );
                     }}
                     scrollable
@@ -2015,7 +2048,7 @@ export default function Library() {
                     <Input
                       style={[styles.keyInput, { flex: 1 }]}
                       value={geminiCustomModel}
-                      placeholder="Custom model ID (e.g. gemini-helium)"
+                      placeholder="Custom model ID (e.g. gemini-4-helium)"
                       placeholderTextColor={palette.quiet}
                       onChangeText={setGeminiCustomModel}
                       autoCorrect={false}
@@ -2029,8 +2062,10 @@ export default function Library() {
                   </View>
 
                   <Text style={[ui.small, deskUi.small]}>
-                    Auto free-tier order (strongest → lightest):{' '}
-                    {AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}
+                    {geminiDiscoveredModels.length > 0
+                      ? 'Active key fallback order (strongest → lightest): '
+                      : 'Default order — tap Discover models (strongest → lightest): '}
+                    {activeFallbackChain.join(' → ')}
                   </Text>
                   {!!geminiLastUsedModel && (
                     <Text style={[ui.small, deskUi.small]}>

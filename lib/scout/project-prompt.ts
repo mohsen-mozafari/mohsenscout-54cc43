@@ -1388,7 +1388,7 @@ function formatEnrichedDataPacket(params: {
       '### Verified Primary Papers & Web Findings (arXiv / OpenAlex / Gemini Search)',
     );
     if (geminiResearch.audit.webFindings.length > 0) {
-      for (const wf of geminiResearch.audit.webFindings.slice(0, 12)) {
+      for (const wf of geminiResearch.audit.webFindings.slice(0, 6)) {
         lines.push(
           `- [${wf.epistemicStatus}] **${wf.title}** (${wf.sourceName}${wf.publishedOrYear ? `, ${wf.publishedOrYear}` : ''}): ${wf.keyFact} | ${wf.url}`,
         );
@@ -1402,7 +1402,7 @@ function formatEnrichedDataPacket(params: {
     const acceptedNews = geminiResearch.audit.acceptedNews ?? [];
     if (acceptedNews.length > 0) {
       lines.push('', '### Live Audited Space & Science News (NASA / ESA / SNAPI — Gemini Filtered)');
-      for (const item of acceptedNews.slice(0, 10)) {
+      for (const item of acceptedNews.slice(0, 5)) {
         lines.push(
           `- [${item.epistemicStatus}] **${item.title}** — ${item.source}${item.official ? ' (Official)' : ''}${item.publishedAt ? ` · ${item.publishedAt}` : ''}: ${item.keyTakeaway} | ${item.url}`,
         );
@@ -1412,7 +1412,7 @@ function formatEnrichedDataPacket(params: {
     const acceptedYtUpdates = geminiResearch.audit.acceptedYouTubeUpdates ?? [];
     if (acceptedYtUpdates.length > 0) {
       lines.push('', '### Relevant YouTube Platform & Creator Updates (Gemini Filtered)');
-      for (const u of acceptedYtUpdates.slice(0, 6)) {
+      for (const u of acceptedYtUpdates.slice(0, 4)) {
         lines.push(
           `- **${u.title}** (${u.source}${u.publishedAt ? ` · ${u.publishedAt}` : ''}): ${u.relevanceNote} | ${u.url}`,
         );
@@ -1433,7 +1433,7 @@ function formatEnrichedDataPacket(params: {
         `- **Planned Queries:** YouTube Search "${geminiResearch.lastPlan.youtubeSearch.query}" · Radar "${geminiResearch.lastPlan.opportunityRadar.query}"`,
       );
       if (geminiResearch.audit.acceptedVideos.length > 0) {
-        for (const v of geminiResearch.audit.acceptedVideos.slice(0, 14)) {
+        for (const v of geminiResearch.audit.acceptedVideos.slice(0, 8)) {
           lines.push(
             `- [${v.tab}] **${v.title}** — ${v.channel} (${v.views ?? '?'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${v.reason}`,
           );
@@ -1443,11 +1443,45 @@ function formatEnrichedDataPacket(params: {
           '- No high-authority YouTube benchmarks passed strict noise filtering; beat generic explainers using deeper primary physics and sharper visual curiosity.',
         );
       }
+
+      const videosWithIntel = geminiResearch.audit.acceptedVideos.filter(
+        (v) =>
+          Boolean(v.openingHook?.trim()) ||
+          (v.topComments?.length ?? 0) > 0 ||
+          (v.chapters?.length ?? 0) > 0,
+      );
+      if (videosWithIntel.length > 0) {
+        lines.push(
+          '',
+          '### Competitor Opening Hooks & Audience Comment Gaps (Beat These Directly)',
+        );
+        for (const v of videosWithIntel.slice(0, 3)) {
+          lines.push(`- **${v.title}** (${v.channel}):`);
+          if (v.openingHook?.trim()) {
+            lines.push(`  * Opening Hook (0–20s): "${v.openingHook.trim()}"`);
+          }
+          if (v.chapters && v.chapters.length > 0) {
+            lines.push(`  * Structure / Chapters: ${v.chapters.slice(0, 6).join(' · ')}`);
+          }
+          if (v.topComments && v.topComments.length > 0) {
+            lines.push(
+              `  * Top Audience Comments / Unanswered Questions: ${v.topComments
+                .slice(0, 4)
+                .map((c) => `"${c}"`)
+                .join(' | ')}`,
+            );
+          }
+        }
+      }
+
       if (geminiResearch.audit.acceptedChannels.length > 0) {
-        lines.push('', '### Verified Authority Channels (Gemini Audited)');
-        for (const c of geminiResearch.audit.acceptedChannels) {
+        lines.push('', '### Verified Authority Channels (Gemini Audited Packaging Metrics)');
+        for (const c of geminiResearch.audit.acceptedChannels.slice(0, 2)) {
+          const cadence =
+            c.uploadsPerMonth != null ? `${c.uploadsPerMonth.toFixed(1)} uploads/mo` : 'cadence n/a';
+          const outlierCount = c.topOutliers.length;
           lines.push(
-            `- **${c.title}** (${c.subscribers.toLocaleString()} subs, median ${c.medianViews.toLocaleString()} views) | Winning words: ${c.winningTitleWords.join(', ') || 'n/a'} | Outliers: ${c.topOutliers.join(' ; ') || 'n/a'}`,
+            `- **${c.title}** (${c.subscribers.toLocaleString()} subs · median ${c.medianViews.toLocaleString()} views · ${cadence} · ${outlierCount} top outlier(s)) | Winning title terms: ${c.winningTitleWords.slice(0, 6).join(', ') || 'n/a'} | Benchmark outliers: ${c.topOutliers.slice(0, 3).join(' ; ') || 'n/a'} — Adapt curiosity framing & pacing without copying titles.`,
           );
         }
       }
@@ -1455,7 +1489,7 @@ function formatEnrichedDataPacket(params: {
 
     if (geminiResearch.audit.rejectedItems.length > 0) {
       lines.push('', '### Filtered Noise & Homonyms to Strictly Avoid');
-      for (const r of geminiResearch.audit.rejectedItems.slice(0, 10)) {
+      for (const r of geminiResearch.audit.rejectedItems.slice(0, 8)) {
         lines.push(`- Rejected [${r.tab}] "${r.label}" — Reason: ${r.reason}`);
       }
     }

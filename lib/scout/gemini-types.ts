@@ -90,6 +90,9 @@ export interface GeminiAcceptedVideo {
   publishedAt?: string;
   reason: string;
   url: string;
+  openingHook?: string;
+  topComments?: string[];
+  chapters?: string[];
 }
 
 export interface GeminiAcceptedChannel {
@@ -217,6 +220,7 @@ export interface GeminiResearchResult {
   searchQueries: string[];
   counts: GeminiTabSummaryCounts;
   warnings: string[];
+  discoveredModelsUsed?: string[];
   completedAt: number;
 }
 

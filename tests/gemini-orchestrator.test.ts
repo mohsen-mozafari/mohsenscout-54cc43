@@ -23,6 +23,7 @@ import {
   discoverTopChannelsFromSnapshot,
   runGeminiOrchestratedResearch,
   runGeminiScriptAudit,
+  verifyAndFilterUrlsAgainstEvidence,
 } from '../lib/scout/gemini-orchestrator';
 import {
   createTtlCache,
@@ -418,7 +419,7 @@ void test('gemini-models blocks deprecated, paid/pro, image, gemma, and alias mo
   ]);
   assert.equal(chain[0], 'gemini-4-hydrogen');
   assert.equal(chain[1], 'gemini-helium');
-  assert.equal(chain.length, 6);
+  assert.equal(chain.length, 7);
   assert.equal(chain.includes('gemini-3.1-pro-preview'), false);
   assert.equal(chain.includes('gemini-nano-banana-3'), false);
   assert.equal(chain.includes('gemma-4-26b-a4b-it'), false);
@@ -647,10 +648,10 @@ void test('gemini-client falls back to ungrounded on the SAME model on google_se
   });
 
   assert.deepEqual(calls, [
-    { model: 'gemini-helium', hasSearch: true },
-    { model: 'gemini-helium', hasSearch: false },
+    { model: 'gemini-3.5-flash', hasSearch: true },
+    { model: 'gemini-3.5-flash', hasSearch: false },
   ]);
-  assert.equal(res.model, 'gemini-helium');
+  assert.equal(res.model, 'gemini-3.5-flash');
   assert.equal(res.grounded, false);
   assert.equal(res.groundingBlocked, true);
   assert.equal(res.fallbackHistory.length, 0);
@@ -2762,4 +2763,299 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
   assert.equal(result.counts.sciencePapersFound, 1);
   assert.match(result.englishPrompt, /Live Audited Space & Science News/);
   assert.match(result.englishPrompt, /arxiv\.org\/abs\/2602\.12345v1/);
+});
+
+void test('buildGeminiFallbackChain strictly respects discoveredModels without injecting dead hardcoded IDs', () => {
+  const chain = buildGeminiFallbackChain('auto', [
+    'gemini-3.6-flash',
+    'gemini-4-helium',
+    'gemini-3.1-flash-lite',
+  ]);
+  assert.deepEqual(chain, ['gemini-4-helium', 'gemini-3.6-flash', 'gemini-3.1-flash-lite']);
+  assert.equal(chain.includes('gemini-2.5-flash-lite'), false);
+  assert.equal(chain.includes('gemini-3.5-flash-lite'), false);
+  assert.equal(chain.includes('gemini-helium'), false);
+
+  const selectedChain = buildGeminiFallbackChain('gemini-3.6-flash', [
+    'gemini-3.6-flash',
+    'gemini-4-helium',
+  ]);
+  assert.deepEqual(selectedChain, ['gemini-3.6-flash', 'gemini-4-helium']);
+});
+
+void test('GeminiQuotaLedger tracks unavailableModelsToday separately from exhaustedDailyModels and round-trips', () => {
+  const now = Date.UTC(2026, 5, 10, 18, 0, 0);
+  const ledger = new GeminiQuotaLedger(now);
+  ledger.markModelUnavailableToday('gemini-2.5-flash-lite', now);
+  ledger.markModelExhaustedToday('gemini-3.6-flash', now);
+  ledger.setLastWorkingModel('gemini-2.5-flash-lite', now);
+
+  assert.equal(ledger.isModelUnavailableToday('gemini-2.5-flash-lite', now), true);
+  assert.equal(ledger.isModelExhaustedToday('gemini-2.5-flash-lite', now), false);
+  assert.equal(ledger.getLastWorkingModel(now), undefined);
+
+  const serialized = ledger.serialize(now);
+  const restored = new GeminiQuotaLedger(now);
+  restored.hydrate(serialized, now);
+  assert.deepEqual(restored.getUnavailableModels(now), ['gemini-2.5-flash-lite']);
+  assert.deepEqual(restored.getExhaustedModels(now), ['gemini-3.6-flash']);
+
+  restored.clearUnavailableModels(now);
+  assert.deepEqual(restored.getUnavailableModels(now), []);
+  assert.deepEqual(restored.getExhaustedModels(now), ['gemini-3.6-flash']);
+});
+
+const rpmThen404Fetch: typeof fetch = async (input) => {
+  const model = getModelFromUrl(getRequestUrl(input));
+  if (model === 'gemini-4-helium') {
+    return makeJsonResponse(429, {
+      error: {
+        code: 429,
+        status: 'RESOURCE_EXHAUSTED',
+        message: 'Quota exceeded for metric: RequestsPerMinute',
+      },
+    });
+  }
+  return makeJsonResponse(404, {
+    error: { code: 404, status: 'NOT_FOUND', message: 'Model not found' },
+  });
+};
+
+void test('generateWithGemini never lets a trailing 404 mask an earlier 429 RPM error', async () => {
+  await assert.rejects(
+    () =>
+      generateWithGemini({
+        apiKey: 'KEY',
+        prompt: 'hello',
+        selectedModel: 'auto',
+        discoveredModels: ['gemini-4-helium', 'gemini-3.5-flash-lite'],
+        fetchImpl: rpmThen404Fetch,
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof GeminiApiError);
+      assert.equal(err.kind, 'rate_limit');
+      assert.match(err.message, /RPM/);
+      assert.match(err.message, /gemini-4-helium/);
+      assert.match(err.message, /gemini-3\.5-flash-lite/);
+      return true;
+    },
+  );
+});
+
+void test('generateWithGemini omits thinkingConfig when thinkingMode is none on Gemini 3/4 models', async () => {
+  let hasThinkingConfig = true;
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    const raw = typeof init?.body === 'string' ? init.body : '{}';
+    hasThinkingConfig = raw.includes('thinkingConfig');
+    return makeJsonResponse(200, {
+      candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+    });
+  };
+
+  await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'Reply OK',
+    selectedModel: 'gemini-4-helium',
+    discoveredModels: ['gemini-4-helium'],
+    thinkingMode: 'none',
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(hasThinkingConfig, false);
+});
+
+void test('verifyAndFilterUrlsAgainstEvidence drops hallucinated URLs and keeps canonicalized real sources', () => {
+  const allowed = new Set(['https://arxiv.org/abs/2602.12345v1', 'https://science.nasa.gov/sun']);
+  const auditPacket = {
+    acceptedVideos: [],
+    acceptedChannels: [],
+    acceptedNews: [
+      {
+        id: 'n1',
+        title: 'Real NASA story',
+        source: 'NASA',
+        official: true,
+        url: 'https://science.nasa.gov/sun/?utm_source=test',
+        keyTakeaway: 'Real finding',
+        epistemicStatus: 'measured' as const,
+      },
+      {
+        id: 'n2',
+        title: 'Fake hallucinated URL',
+        source: 'NASA',
+        official: true,
+        url: 'https://science.nasa.gov/made-up-discovery-9999',
+        keyTakeaway: 'Invented',
+        epistemicStatus: 'measured' as const,
+      },
+    ],
+    acceptedYouTubeUpdates: [],
+    rejectedItems: [],
+    webFindings: [
+      {
+        title: 'Real arXiv Paper',
+        url: 'https://arxiv.org/abs/2602.12345v1',
+        sourceName: 'arXiv',
+        publishedOrYear: '2026',
+        keyFact: 'Measured magnetic reconnection.',
+        epistemicStatus: 'measured' as const,
+      },
+      {
+        title: 'Hallucinated Paper',
+        url: 'https://arxiv.org/abs/9999.99999',
+        sourceName: 'arXiv',
+        publishedOrYear: '2026',
+        keyFact: 'Fake.',
+        epistemicStatus: 'hypothesis' as const,
+      },
+    ],
+    qualityPassed: true,
+    completenessNoteFa: 'ok',
+    refinementNeeded: false,
+  };
+
+  const filtered = verifyAndFilterUrlsAgainstEvidence(auditPacket, allowed);
+  assert.equal(filtered.droppedCount, 2);
+  assert.equal(filtered.audit.acceptedNews.length, 1);
+  assert.equal(filtered.audit.webFindings.length, 1);
+  assert.equal(filtered.audit.acceptedNews[0]?.id, 'n1');
+  assert.equal(filtered.audit.webFindings[0]?.title, 'Real arXiv Paper');
+});
+
+void test('runGeminiOrchestratedResearch auto-discovers models and injects competitor hooks/comments', async () => {
+  let stageCall = 0;
+  const result = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Parker Solar Probe Alfvén boundary',
+      geminiApiKey: 'TEST_GEMINI_KEY',
+      youtubeApiKey: 'TEST_YT_KEY',
+      selectedModel: 'gemini-2.5-flash-lite',
+      discoveredModels: [],
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15m',
+      audienceDepth: 'broad',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      maxRounds: 1,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        discoverModels: async () => ['gemini-4-helium', 'gemini-3.6-flash'],
+        callGemini: async (opts) => {
+          stageCall += 1;
+          assert.deepEqual(opts.discoveredModels, ['gemini-4-helium', 'gemini-3.6-flash']);
+          assert.equal(opts.selectedModel, 'auto');
+          if (stageCall === 1) {
+            return {
+              text: JSON.stringify({
+                rationaleFa: 'برنامه علمی',
+                youtubeSearch: {
+                  query: 'Parker Solar Probe corona',
+                  order: 'relevance',
+                  duration: 'long',
+                  days: 365,
+                  count: 15,
+                  language: 'en',
+                  region: '',
+                },
+                opportunityRadar: {
+                  query: 'Parker Solar Probe corona',
+                  order: 'viewCount',
+                  duration: 'long',
+                  days: 180,
+                  count: 15,
+                  language: 'en',
+                },
+                channelAnalyzerTargets: [],
+                pythonScout: {
+                  enabled: false,
+                  topic: 'solar corona',
+                  since: 'month',
+                  length: 'long',
+                  sort: 'breakout',
+                  maxResults: 15,
+                },
+              }),
+              model: 'gemini-3.6-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                {
+                  videoId: 'vidHook123',
+                  title: 'Touching the Sun Explained',
+                  channel: 'Solar Lab',
+                  tab: 'youtubeSearch',
+                  views: '420K',
+                  reason: 'Direct mission physics',
+                  url: 'https://www.youtube.com/watch?v=vidHook123',
+                },
+              ],
+              acceptedChannels: [],
+              acceptedNews: [],
+              acceptedYouTubeUpdates: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+              completenessNoteFa: 'خوب',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-4-helium',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => [
+          {
+            id: 'vidHook123',
+            title: 'Touching the Sun Explained',
+            channel: 'Solar Lab',
+            channelId: 'UCrealS0larChannel123456',
+            duration: '12:00',
+            date: '2026-02-01T00:00:00Z',
+            description: '00:00 Intro\n04:20 Alfven boundary',
+            stats: [{ label: 'views', count: '420000' }],
+          },
+        ],
+        runRadarSearch: async () =>
+          analyzeOpportunityVideos([], Date.now(), {
+            query: 'Parker Solar Probe corona',
+          }),
+        runChannelAudit: async () => {
+          throw new Error('skip');
+        },
+        fetchVideoIntel: async () => ({
+          videoId: 'vidHook123',
+          openingHook: 'At 430,000 miles per hour, the heat shield glows cherry red.',
+          excerpt: 'Sample transcript excerpt',
+          wordCount: 1500,
+          chapters: [
+            { timestamp: '00:00', seconds: 0, title: 'Intro' },
+            { timestamp: '04:20', seconds: 260, title: 'Alfven boundary' },
+          ],
+          topComments: ['Wait why does not the camera melt?'],
+          fetchedAt: Date.now(),
+        }),
+      },
+    },
+  );
+
+  assert.deepEqual(result.discoveredModelsUsed, ['gemini-4-helium', 'gemini-3.6-flash']);
+  assert.match(result.englishPrompt, /Competitor Opening Hooks & Audience Comment Gaps/);
+  assert.match(result.englishPrompt, /heat shield glows cherry red/);
+  assert.match(result.englishPrompt, /Wait why does not the camera melt/);
+  assert.ok(result.warnings.some((w) => w.includes('gemini-2.5-flash-lite')));
 });

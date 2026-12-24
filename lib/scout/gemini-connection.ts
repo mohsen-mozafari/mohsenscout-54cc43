@@ -17,6 +17,10 @@ import {
   type GeminiModelOption,
   type GeminiModelTier,
 } from './gemini-models';
+import {
+  getGlobalGeminiQuotaLedger,
+  resetGlobalGeminiQuotaLedger,
+} from './gemini-quota-manager';
 
 export {
   AUTO_GEMINI_FALLBACK_MODELS,
@@ -35,6 +39,7 @@ export {
 
 const GEMINI_KEY_STORAGE_ID = 'scout.gemini.apiKey';
 const GEMINI_PREFS_STORAGE_KEY = 'scout:gemini:prefs:v1';
+const GEMINI_QUOTA_STORAGE_KEY = 'scout:gemini:quota:v1';
 
 let sessionKey = '';
 let mutationEpoch = 0;
@@ -84,7 +89,7 @@ async function readPrefs(): Promise<PersistedGeminiPrefs> {
         : [];
     const discovered = sortGeminiModelsByStrength(
       rawDiscovered.filter((item): item is string => typeof item === 'string'),
-    ).slice(0, 12);
+    ).slice(0, 16);
     return { selectedModel: selected, discoveredModels: discovered };
   } catch {
     return { selectedModel: 'auto', discoveredModels: [] };
@@ -100,6 +105,40 @@ async function writePrefs(prefs: PersistedGeminiPrefs): Promise<void> {
       'Gemini model prefs write failed',
       err instanceof Error ? err.message : String(err),
     );
+  }
+}
+
+export async function hydrateGeminiQuotaLedger(): Promise<void> {
+  try {
+    const raw = await AsyncStorage.getItem(GEMINI_QUOTA_STORAGE_KEY);
+    if (!raw) return;
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+    getGlobalGeminiQuotaLedger().hydrate(parsed);
+  } catch {
+    // Non-fatal: fresh in-memory ledger stays active.
+  }
+}
+
+export async function persistGeminiQuotaLedger(): Promise<void> {
+  try {
+    const snapshot = getGlobalGeminiQuotaLedger().serialize();
+    await AsyncStorage.setItem(GEMINI_QUOTA_STORAGE_KEY, JSON.stringify(snapshot));
+  } catch (err) {
+    recordDiagnostic(
+      'storage',
+      'Gemini quota ledger write failed',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+export async function resetGeminiQuotaLedgerForNewKey(): Promise<void> {
+  resetGlobalGeminiQuotaLedger();
+  try {
+    await AsyncStorage.removeItem(GEMINI_QUOTA_STORAGE_KEY);
+  } catch {
+    // Non-fatal.
   }
 }
 
@@ -134,7 +173,11 @@ export const useGeminiConnection = create<GeminiConnectionState>((set, get) => (
   async initialize() {
     const startEpoch = mutationEpoch;
     try {
-      const [key, prefs] = await Promise.all([getGeminiKey(), readPrefs()]);
+      const [key, prefs] = await Promise.all([
+        getGeminiKey(),
+        readPrefs(),
+        hydrateGeminiQuotaLedger(),
+      ]);
       if (mutationEpoch !== startEpoch) return;
       set((state) => ({
         storageError: '',
@@ -167,9 +210,15 @@ export const useGeminiConnection = create<GeminiConnectionState>((set, get) => (
         set({ storageError: msg });
         throw new Error('ذخیره کلید Gemini در حافظه امن ممکن نشد.', { cause: err });
       }
+      await resetGeminiQuotaLedgerForNewKey();
+      await writePrefs({ selectedModel: 'auto', discoveredModels: [] });
       set((state) => ({
         configured: true,
         status: 'Not tested',
+        selectedModel: 'auto',
+        discoveredModels: [],
+        lastUsedModel: '',
+        lastFallbackNote: '',
         storageError: '',
         revision: state.revision + 1,
       }));
@@ -188,9 +237,13 @@ export const useGeminiConnection = create<GeminiConnectionState>((set, get) => (
         set({ storageError: msg });
         throw new Error('حذف کلید Gemini از حافظه امن ممکن نشد.', { cause: err });
       }
+      await resetGeminiQuotaLedgerForNewKey();
+      await writePrefs({ selectedModel: 'auto', discoveredModels: [] });
       set((state) => ({
         configured: false,
         status: 'Not configured',
+        selectedModel: 'auto',
+        discoveredModels: [],
         lastUsedModel: '',
         lastFallbackNote: '',
         storageError: '',
@@ -218,7 +271,7 @@ export const useGeminiConnection = create<GeminiConnectionState>((set, get) => (
   },
 
   async setDiscoveredModels(models) {
-    const clean = sortGeminiModelsByStrength(models).slice(0, 12);
+    const clean = sortGeminiModelsByStrength(models).slice(0, 16);
     set({ discoveredModels: clean });
     await writePrefs({
       selectedModel: get().selectedModel,

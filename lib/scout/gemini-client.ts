@@ -345,9 +345,9 @@ function buildThinkingConfig(
     }
     return { thinkingBudget: 1024 };
   }
-  // Gemini 3 / Gemini 4 Hydrogen / Helium: use bounded thinkingLevel 'LOW' (never 'MINIMAL' on 4-hydrogen).
-  // When recovering from empty MAX_TOKENS or 400 errors, omit thinkingConfig completely.
-  if (forceDisable) {
+  // Gemini 3 / Gemini 4 Hydrogen / Helium: omit thinkingConfig when disabled or 'none'.
+  // When active ('low' | 'balanced'), use bounded thinkingLevel 'LOW' (never 'MINIMAL' on 4-hydrogen).
+  if (forceDisable || thinkingMode === 'none') {
     return undefined;
   }
   if (
@@ -641,7 +641,10 @@ function buildOrderedCandidatesForSession(
 
   const now = Date.now();
   const nonExhausted = base.filter(
-    (m) => !session?.exhaustedDailyModels.has(m) && !ledger?.isModelExhaustedToday(m, now),
+    (m) =>
+      !session?.exhaustedDailyModels.has(m) &&
+      !ledger?.isModelExhaustedToday(m, now) &&
+      !ledger?.isModelUnavailableToday(m, now),
   );
   if (nonExhausted.length === 0) return [];
 
@@ -692,8 +695,21 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     },
   );
   if (candidates.length === 0) {
+    const baseChain = buildGeminiFallbackChain(
+      options.selectedModel ?? 'auto',
+      options.discoveredModels,
+    );
+    const now = Date.now();
+    const allUnavailable =
+      baseChain.length > 0 && baseChain.every((m) => ledger?.isModelUnavailableToday(m, now));
+    if (allUnavailable) {
+      throw new GeminiApiError(
+        'هیچ‌یک از مدل‌های شناسایی‌شده روی این کلید فعال نیستند. در تنظیمات روی «Discover models» بزنید تا مدل‌های فعال دوباره خوانده شوند.',
+        'model_missing',
+      );
+    }
     throw new GeminiApiError(
-      'سهمیه روزانه همه مدل‌های رایگان لیست‌شده در این نشست تمام شده است.',
+      'سهمیه روزانه همه مدل‌های رایگان فعال در این روز به پایان رسیده است.',
       'quota_daily',
     );
   }
@@ -704,6 +720,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     ? 'جستجوی زنده Google Search در مرحله قبل برای این کلید در دسترس نبود؛ بدون وب زنده ادامه داده شد.'
     : undefined;
   const fallbackHistory: GeminiFallbackEvent[] = [];
+  const attemptSummaries: Array<{ model: string; kind: GeminiErrorKind; reason: string }> = [];
   let lastError: GeminiApiError | null = null;
 
   const pushFallback = (fromModel: string, toModel: string, reason: string) => {
@@ -849,6 +866,8 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         if (gErr.kind === 'quota_daily') {
           if (session) session.exhaustedDailyModels.add(model);
           ledger?.markModelExhaustedToday(model);
+        } else if (gErr.kind === 'model_missing') {
+          ledger?.markModelUnavailableToday(model);
         }
 
         const nextModel = candidates[i + 1];
@@ -866,6 +885,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
             await waitAbortable(waitMs, options.signal);
             continue;
           }
+          attemptSummaries.push({ model, kind: gErr.kind, reason: formatFallbackReason(gErr) });
           if (nextModel) {
             pushFallback(model, nextModel, formatFallbackReason(gErr));
             if (pacingMs > 0) {
@@ -880,6 +900,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           continue;
         }
 
+        attemptSummaries.push({ model, kind: gErr.kind, reason: formatFallbackReason(gErr) });
         if (nextModel) {
           pushFallback(model, nextModel, formatFallbackReason(gErr));
         }
@@ -888,8 +909,46 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     }
   }
 
+  if (attemptSummaries.length > 0) {
+    const allDaily = attemptSummaries.every((a) => a.kind === 'quota_daily');
+    const allMissing = attemptSummaries.every((a) => a.kind === 'model_missing');
+    const anyRateLimit = attemptSummaries.some((a) => a.kind === 'rate_limit');
+    const anyDaily = attemptSummaries.some((a) => a.kind === 'quota_daily');
+    const summaryLine = attemptSummaries
+      .slice(0, 4)
+      .map((a) => `${a.model}: ${a.reason}`)
+      .join(' · ');
+    const extraCount = attemptSummaries.length > 4 ? ` (+${attemptSummaries.length - 4} مدل دیگر)` : '';
+
+    if (allDaily) {
+      throw new GeminiApiError(
+        `سهمیه روزانه همه مدل‌های امتحان شده تمام شده است (${summaryLine}${extraCount}).`,
+        'quota_daily',
+      );
+    }
+    if (allMissing) {
+      throw new GeminiApiError(
+        `مدل‌های امتحان شده روی این کلید در دسترس نیستند (${summaryLine}${extraCount}). دکمه Discover models را بزنید.`,
+        'model_missing',
+      );
+    }
+    if (anyRateLimit) {
+      throw new GeminiApiError(
+        `محدودیت نرخ موقت (RPM) یا خطای ترکیبی رخ داد؛ سهمیه روزانه شما لزوماً تمام نشده است (${summaryLine}${extraCount}).`,
+        'rate_limit',
+      );
+    }
+    const chosenKind: GeminiErrorKind = anyDaily
+      ? 'server'
+      : (lastError?.kind ?? 'network');
+    throw new GeminiApiError(
+      `پاسخی از مدل‌های رایگان دریافت نشد (${summaryLine}${extraCount}).`,
+      chosenKind,
+    );
+  }
+
   throw (
-    lastError ?? new GeminiApiError('هیچ‌یک از مدل‌های رایگان Gemini در دسترس نبودند.', 'quota_daily')
+    lastError ?? new GeminiApiError('هیچ‌یک از مدل‌های رایگان Gemini در دسترس نبودند.', 'network')
   );
 }
 
@@ -931,7 +990,7 @@ export async function discoverGeminiModels(
       if (!isSupportedGeminiTextModelId(id)) continue;
       found.push(id);
     }
-    return sortGeminiModelsByStrength(found).slice(0, 12);
+    return sortGeminiModelsByStrength(found).slice(0, 16);
   } catch (err) {
     if (err instanceof GeminiApiError) throw err;
     if (options?.signal?.aborted) throw makeAbortError();
@@ -968,12 +1027,23 @@ export async function testGeminiKey(
       throw err;
     }
   }
+  if (discovered.length > 0 && !options?.fetchImpl) {
+    getGlobalGeminiQuotaLedger().clearUnavailableModels();
+  }
+  const requested = options?.selectedModel ?? 'auto';
+  const effectiveModel =
+    requested !== 'auto' && discovered.length > 0 && !discovered.includes(normalizeGeminiModelId(requested))
+      ? 'auto'
+      : requested;
+
   const probe = await generateWithGemini({
     apiKey,
     prompt: 'Reply with exactly: OK',
-    selectedModel: options?.selectedModel ?? 'auto',
+    selectedModel: effectiveModel,
     discoveredModels: discovered,
     thinkingMode: 'none',
+    taskTier: 'balanced',
+    pacingMs: 0,
     maxOutputTokens: 1024,
     timeoutMs: 25_000,
     signal: options?.signal,
