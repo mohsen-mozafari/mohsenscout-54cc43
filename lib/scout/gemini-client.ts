@@ -25,6 +25,7 @@ export type GeminiErrorKind =
   | 'resource_exhausted_unknown'
   | 'model_missing'
   | 'function_calling_unsupported'
+  | 'function_calling_schema_error'
   | 'grounding_unavailable'
   | 'budget_exhausted'
   | 'timeout'
@@ -297,6 +298,217 @@ function parseErrorBody(rawText: string): ParsedErrorDetails {
   }
 }
 
+/**
+ * Recursively normalizes a Gemini Function Calling parameter JSON schema:
+ * - Removes null, undefined, non-finite numbers, objects, and empty/whitespace-only strings from `enum`.
+ * - Trims valid string enum values and deduplicates while preserving order.
+ * - Never emits an empty `enum: []` array; omits `enum` when no valid values remain.
+ * - Never fabricates replacement defaults; preserves types, descriptions, defaults, and required semantics.
+ */
+export function normalizeGeminiSchema(schema: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema)) {
+    if (key === 'enum') {
+      if (!Array.isArray(value)) continue;
+      const cleaned: unknown[] = [];
+      const seen = new Set<string>();
+      for (const entry of value) {
+        if (entry === null || entry === undefined) continue;
+        if (typeof entry === 'string') {
+          const trimmed = entry.trim();
+          if (!trimmed) continue;
+          const dedupeKey = `s:${trimmed}`;
+          if (!seen.has(dedupeKey)) {
+            seen.add(dedupeKey);
+            cleaned.push(trimmed);
+          }
+          continue;
+        }
+        if (typeof entry === 'number') {
+          if (!Number.isFinite(entry)) continue;
+          const dedupeKey = `n:${entry}`;
+          if (!seen.has(dedupeKey)) {
+            seen.add(dedupeKey);
+            cleaned.push(entry);
+          }
+          continue;
+        }
+        if (typeof entry === 'boolean') {
+          const dedupeKey = `b:${String(entry)}`;
+          if (!seen.has(dedupeKey)) {
+            seen.add(dedupeKey);
+            cleaned.push(entry);
+          }
+        }
+      }
+      if (cleaned.length > 0) {
+        out.enum = cleaned;
+      }
+      continue;
+    }
+
+    if (key === 'properties' && isPlainRecord(value)) {
+      const nextProps: Record<string, unknown> = {};
+      for (const [propName, propSchema] of Object.entries(value)) {
+        nextProps[propName] = isPlainRecord(propSchema)
+          ? normalizeGeminiSchema(propSchema)
+          : propSchema;
+      }
+      out.properties = nextProps;
+      continue;
+    }
+
+    if (key === 'items' && isPlainRecord(value)) {
+      out.items = normalizeGeminiSchema(value);
+      continue;
+    }
+
+    if ((key === 'anyOf' || key === 'oneOf' || key === 'allOf') && Array.isArray(value)) {
+      out[key] = value.map((item) => (isPlainRecord(item) ? normalizeGeminiSchema(item) : item));
+      continue;
+    }
+
+    if (key === 'additionalProperties' && isPlainRecord(value)) {
+      out.additionalProperties = normalizeGeminiSchema(value);
+      continue;
+    }
+
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Applies `normalizeGeminiSchema()` to every Function Calling declaration without mutating inputs.
+ */
+export function normalizeGeminiFunctionDeclarations(
+  declarations: readonly GeminiFunctionDeclaration[],
+): GeminiFunctionDeclaration[] {
+  return declarations.map((decl) => {
+    if (!decl.parameters || !isPlainRecord(decl.parameters)) {
+      return { ...decl };
+    }
+    return {
+      ...decl,
+      parameters: normalizeGeminiSchema(decl.parameters),
+    };
+  });
+}
+
+function collectInvalidSchemaEnums(
+  schema: Record<string, unknown>,
+  path: string,
+  issues: string[],
+): void {
+  if ('enum' in schema) {
+    const rawEnum = schema.enum;
+    if (!Array.isArray(rawEnum) || rawEnum.length === 0) {
+      issues.push(`${path}.enum: cannot be empty`);
+    } else {
+      for (let i = 0; i < rawEnum.length; i += 1) {
+        const entry = rawEnum[i];
+        if (entry === null || entry === undefined) {
+          issues.push(`${path}.enum[${i}]: cannot be null/undefined`);
+        } else if (typeof entry === 'string' && !entry.trim()) {
+          issues.push(`${path}.enum[${i}]: cannot be empty`);
+        } else if (typeof entry === 'number' && !Number.isFinite(entry)) {
+          issues.push(`${path}.enum[${i}]: invalid number`);
+        } else if (
+          typeof entry !== 'string' &&
+          typeof entry !== 'number' &&
+          typeof entry !== 'boolean'
+        ) {
+          issues.push(`${path}.enum[${i}]: invalid enum value type`);
+        }
+      }
+    }
+  }
+
+  if (isPlainRecord(schema.properties)) {
+    for (const [propName, propSchema] of Object.entries(schema.properties)) {
+      if (isPlainRecord(propSchema)) {
+        collectInvalidSchemaEnums(propSchema, `${path}.properties[${propName}]`, issues);
+      }
+    }
+  }
+  if (isPlainRecord(schema.items)) {
+    collectInvalidSchemaEnums(schema.items, `${path}.items`, issues);
+  }
+  for (const compositeKey of ['anyOf', 'oneOf', 'allOf'] as const) {
+    const list = schema[compositeKey];
+    if (Array.isArray(list)) {
+      for (let i = 0; i < list.length; i += 1) {
+        const item = list[i];
+        if (isPlainRecord(item)) {
+          collectInvalidSchemaEnums(item, `${path}.${compositeKey}[${i}]`, issues);
+        }
+      }
+    }
+  }
+  if (isPlainRecord(schema.additionalProperties)) {
+    collectInvalidSchemaEnums(
+      schema.additionalProperties,
+      `${path}.additionalProperties`,
+      issues,
+    );
+  }
+}
+
+/**
+ * Validates serialized Function Calling declarations for any empty or invalid `enum` constraints.
+ * Returns exact diagnostic paths (empty array when all declarations are valid).
+ */
+export function findInvalidGeminiSchemaEnums(
+  declarations: readonly GeminiFunctionDeclaration[],
+): string[] {
+  const issues: string[] = [];
+  for (let i = 0; i < declarations.length; i += 1) {
+    const decl = declarations[i];
+    if (!decl?.parameters || !isPlainRecord(decl.parameters)) continue;
+    collectInvalidSchemaEnums(
+      decl.parameters,
+      `${decl.name || `function_declarations[${i}]`}.parameters`,
+      issues,
+    );
+  }
+  return issues;
+}
+
+function extractSchemaErrorDetail(
+  rawMsg: string,
+  declarations?: readonly GeminiFunctionDeclaration[],
+): string | undefined {
+  if (!rawMsg) return undefined;
+  const fnMatch = rawMsg.match(/function_?declarations\[(\d+)\]/i);
+  const propBracketMatch = rawMsg.match(/properties\[([^\]]+)\]/i);
+  const propDotMatch = rawMsg.match(/properties\.([A-Za-z0-9_]+)/i);
+  const fnIdx = fnMatch ? Number(fnMatch[1]) : undefined;
+  const fnName =
+    fnIdx !== undefined && Number.isInteger(fnIdx) && declarations?.[fnIdx]?.name
+      ? declarations[fnIdx].name
+      : fnIdx !== undefined
+        ? `function_declarations[${fnIdx}]`
+        : undefined;
+  const paramName = propBracketMatch?.[1] ?? propDotMatch?.[1];
+  if (fnName && paramName) return `${fnName}.${paramName}`;
+  if (fnName) return fnName;
+  if (paramName) return paramName;
+  return undefined;
+}
+
+function isFunctionSchemaValidationMessage(combined: string): boolean {
+  return (
+    /\b(?:invalid json schema|unknown field|cannot find field|missing type|expected object|invalid property|invalid parameter|enum value|malformed|cannot be empty)\b/i.test(
+      combined,
+    ) ||
+    combined.includes('parameters.properties[') ||
+    combined.includes('parameters.properties.') ||
+    combined.includes('parameters.') ||
+    combined.includes('function_declarations[') ||
+    combined.includes('functiondeclarations[')
+  );
+}
+
 export function classifyHttpError(
   status: number,
   body: ParsedErrorDetails,
@@ -304,6 +516,7 @@ export function classifyHttpError(
   apiKey: string,
   withGoogleSearch: boolean,
   withFunctionDeclarations = false,
+  functionDeclarations?: readonly GeminiFunctionDeclaration[],
 ): GeminiApiError {
   const rawMsg = redactSecret(body.message, apiKey);
   const combined = `${body.status} ${body.reasons} ${body.quotaInfo} ${rawMsg}`.toLowerCase();
@@ -314,6 +527,17 @@ export function classifyHttpError(
       (combined.includes('api_key_invalid') || combined.includes('api key not valid')))
   ) {
     return new GeminiApiError('کلید Gemini API نامعتبر است.', 'invalid_key', { status, model });
+  }
+  // Detect Function Calling schema/parameter validation bugs BEFORE billing, combined-tool,
+  // grounding, or model-capability checks so they are never mislabeled or retried across models.
+  if (status === 400 && withFunctionDeclarations && isFunctionSchemaValidationMessage(combined)) {
+    const detail = extractSchemaErrorDetail(rawMsg, functionDeclarations);
+    const label = detail ? ` (${detail})` : '';
+    return new GeminiApiError(
+      `خطای اسکیما در تعریف ابزار Function Calling${label}: ${rawMsg || 'ساختار پارامترها نامعتبر است.'}`,
+      'function_calling_schema_error',
+      { status, model },
+    );
   }
   if (status === 402 || combined.includes('billing') || combined.includes('payment required')) {
     return new GeminiApiError(
@@ -732,6 +956,8 @@ function formatFallbackReason(err: GeminiApiError): string {
       return 'مدل در دسترس نبود';
     case 'function_calling_unsupported':
       return 'عدم پشتیبانی از Function Calling';
+    case 'function_calling_schema_error':
+      return 'خطای اسکیما در تعریف ابزار Function Calling';
     case 'rate_limit':
       return 'محدودیت نرخ موقت (RPM)';
     case 'tpm_exceeded':
@@ -831,8 +1057,18 @@ async function callSingleModel(
     };
   }
   const tools: Array<Record<string, unknown>> = [];
-  if (useFunctionDeclarations) {
-    tools.push({ functionDeclarations: options.functionDeclarations });
+  let normalizedDeclarations: GeminiFunctionDeclaration[] | undefined;
+  if (useFunctionDeclarations && options.functionDeclarations) {
+    normalizedDeclarations = normalizeGeminiFunctionDeclarations(options.functionDeclarations);
+    const invalidEnums = findInvalidGeminiSchemaEnums(normalizedDeclarations);
+    if (invalidEnums.length > 0) {
+      throw new GeminiApiError(
+        `خطای اسکیما در تعریف ابزار Function Calling (${invalidEnums[0]})`,
+        'function_calling_schema_error',
+        { status: 400, model },
+      );
+    }
+    tools.push({ functionDeclarations: normalizedDeclarations });
   }
   if (attempt.withGoogleSearch) {
     tools.push({ google_search: {} });
@@ -868,6 +1104,7 @@ async function callSingleModel(
         options.apiKey,
         attempt.withGoogleSearch,
         useFunctionDeclarations,
+        normalizedDeclarations,
       );
     }
     let payload: unknown;
@@ -1143,7 +1380,8 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         if (
           gErr.kind === 'invalid_key' ||
           gErr.kind === 'billing_restriction' ||
-          gErr.kind === 'budget_exhausted'
+          gErr.kind === 'budget_exhausted' ||
+          gErr.kind === 'function_calling_schema_error'
         ) {
           throw gErr;
         }

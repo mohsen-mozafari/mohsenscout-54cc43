@@ -1,7 +1,11 @@
 import { z } from 'zod';
 
 import type { ChannelAnalysis } from './channel-analysis';
-import type { GeminiFunctionCall, GeminiFunctionDeclaration } from './gemini-client';
+import {
+  normalizeGeminiFunctionDeclarations,
+  type GeminiFunctionCall,
+  type GeminiFunctionDeclaration,
+} from './gemini-client';
 import type {
   ChannelRunInput,
   PythonRunInput,
@@ -59,7 +63,7 @@ export const DEFAULT_MAX_TOOL_EXECUTIONS = Object.values(TOOL_SPECIFIC_MAX_CALLS
 const DEFAULT_TOOL_TIMEOUT_MS = 25_000;
 const PYTHON_TOOL_TIMEOUT_MS = 35_000;
 
-export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
+const RAW_GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'search_youtube_videos',
     description:
@@ -91,13 +95,13 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         language: {
           type: 'STRING',
-          enum: ['en', ''],
-          description: 'Preferred language code.',
+          enum: ['en'],
+          description: 'Optional preferred language code (omit for any language).',
         },
         region: {
           type: 'STRING',
-          enum: ['', 'US', 'GB'],
-          description: 'Optional region code.',
+          enum: ['US', 'GB'],
+          description: 'Optional region code (omit for global).',
         },
       },
       required: ['query'],
@@ -132,7 +136,8 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         language: {
           type: 'STRING',
-          enum: ['en', ''],
+          enum: ['en'],
+          description: 'Optional preferred language code (omit for any language).',
         },
       },
       required: ['query'],
@@ -204,6 +209,9 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
     },
   },
 ];
+
+export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] =
+  normalizeGeminiFunctionDeclarations(RAW_GEMINI_TOOL_DECLARATIONS);
 
 function clampInt(val: number | undefined, min: number, max: number, fallback: number): number {
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;

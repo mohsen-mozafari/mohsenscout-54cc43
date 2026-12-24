@@ -2844,6 +2844,18 @@ export async function runGeminiOrchestratedResearch(
         );
       } else if (
         err instanceof GeminiApiError &&
+        err.kind === 'function_calling_schema_error'
+      ) {
+        partialResult = true;
+        liveResearchStatus = 'failed';
+        functionCallingOutcome = 'gemini_failed';
+        errorKind = 'function_calling_schema_error';
+        errorMessage = err.message;
+        pushUniqueWarn(
+          `خطای اسکیما در تعریف ابزار Function Calling (خطای داخلی برنامه، نه Billing و نه عدم پشتیبانی مدل): ${errorMessage}. هیچ مدل جایگزینی امتحان نشد و داده‌های جمع‌آوری‌شده حفظ شدند.`,
+        );
+      } else if (
+        err instanceof GeminiApiError &&
         err.kind === 'bad_request' &&
         /function|declaration|tool|schema|unknown field|invalid property|invalid parameter|missing type/i.test(
           err.message,

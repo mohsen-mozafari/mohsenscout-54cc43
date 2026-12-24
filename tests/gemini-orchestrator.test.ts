@@ -23,8 +23,11 @@ import {
   createGeminiSession,
   discoverGeminiModels,
   extractJsonFromGeminiText,
+  findInvalidGeminiSchemaEnums,
   GeminiApiError,
   generateWithGemini,
+  normalizeGeminiFunctionDeclarations,
+  normalizeGeminiSchema,
 } from '../lib/scout/gemini-client';
 import {
   createEmptyToolSnapshotCollector,
@@ -5314,7 +5317,7 @@ void test('Final Pass 1: Function Calling capability rejection switches to next 
     false,
     true,
   );
-  assert.equal(schemaErr.kind, 'bad_request');
+  assert.equal(schemaErr.kind, 'function_calling_schema_error');
 
   const rateErr = classifyHttpError(
     429,
@@ -5405,7 +5408,7 @@ void test('Final Pass 1: Function Calling capability rejection switches to next 
         });
       },
     }),
-    (err: unknown) => err instanceof GeminiApiError && err.kind === 'bad_request',
+    (err: unknown) => err instanceof GeminiApiError && err.kind === 'function_calling_schema_error',
   );
   assert.deepEqual(schemaCalls, ['gemini-4-helium']);
 
@@ -5972,5 +5975,363 @@ void test('Final Pass 6: ProjectPromptStudio renders all actual executed filters
   assert.ok(studioSource.includes('No FC Model → Fallback'));
   assert.ok(studioSource.includes('Project Billing Blocked'));
   assert.ok(studioSource.includes('Grounding Billing Blocked'));
+});
+
+function isTestRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function getTestRecordProp(obj: unknown, key: string): Record<string, unknown> {
+  assert.ok(isTestRecord(obj), `Expected object when reading "${key}"`);
+  const val = obj[key];
+  assert.ok(isTestRecord(val), `Expected "${key}" to be an object`);
+  return val;
+}
+
+void test('Schema Bug Fix 1: normalizeGeminiSchema strips empty/whitespace/null/undefined/invalid enums without fabricating defaults and preserves valid constraints', () => {
+  const rawInput: Record<string, unknown> = {
+    type: 'OBJECT',
+    required: ['query'],
+    properties: {
+      query: { type: 'STRING', description: 'Search query' },
+      language: { type: 'STRING', enum: ['en', ''], description: 'Language code', default: 'en' },
+      region: { type: 'STRING', enum: ['', 'US'], description: 'Region code' },
+      whitespaceOnly: { type: 'STRING', enum: ['en', '   ', '\t', '\n', ' en '] },
+      nullAndInvalid: {
+        type: 'STRING',
+        enum: [null, undefined, 'US', Number.NaN, Number.POSITIVE_INFINITY, { bad: true }, 'GB'],
+      },
+      becomesEmpty: { type: 'STRING', enum: ['', '   ', null, undefined], description: 'Optional filter' },
+      nested: {
+        type: 'ARRAY',
+        items: { type: 'STRING', enum: ['', 'valid', '   '] },
+      },
+    },
+  };
+  const snapshotBefore = JSON.stringify(rawInput);
+  const normalized = normalizeGeminiSchema(rawInput);
+  // Input must not be mutated
+  assert.equal(JSON.stringify(rawInput), snapshotBefore);
+
+  assert.equal(normalized.type, 'OBJECT');
+  assert.deepEqual(normalized.required, ['query']);
+
+  const props = getTestRecordProp(normalized, 'properties');
+  assert.deepEqual(props.query, { type: 'STRING', description: 'Search query' });
+  assert.deepEqual(props.language, {
+    type: 'STRING',
+    enum: ['en'],
+    description: 'Language code',
+    default: 'en',
+  });
+  assert.deepEqual(props.region, {
+    type: 'STRING',
+    enum: ['US'],
+    description: 'Region code',
+  });
+  assert.deepEqual(getTestRecordProp(props, 'whitespaceOnly').enum, ['en']);
+  assert.deepEqual(getTestRecordProp(props, 'nullAndInvalid').enum, ['US', 'GB']);
+  // Empty enum after normalization must be omitted entirely (never enum: [], no fake default)
+  const becomesEmpty = getTestRecordProp(props, 'becomesEmpty');
+  assert.equal('enum' in becomesEmpty, false);
+  assert.equal('default' in becomesEmpty, false);
+  assert.equal(becomesEmpty.type, 'STRING');
+  assert.equal(becomesEmpty.description, 'Optional filter');
+  const nestedItems = getTestRecordProp(getTestRecordProp(props, 'nested'), 'items');
+  assert.deepEqual(nestedItems.enum, ['valid']);
+
+  // Multiple declarations with the same invalid values are all normalized
+  const rawDeclarations = [
+    {
+      name: 'tool_a',
+      description: 'First tool',
+      parameters: {
+        type: 'OBJECT',
+        required: ['query'],
+        properties: {
+          query: { type: 'STRING' },
+          language: { type: 'STRING', enum: ['en', ''] },
+          region: { type: 'STRING', enum: ['', 'US'] },
+        },
+      },
+    },
+    {
+      name: 'tool_b',
+      description: 'Second tool',
+      parameters: {
+        type: 'OBJECT',
+        properties: {
+          language: { type: 'STRING', enum: ['en', '   ', null] },
+          region: { type: 'STRING', enum: ['', '  '] },
+        },
+      },
+    },
+  ];
+  assert.ok(findInvalidGeminiSchemaEnums(rawDeclarations).length >= 4);
+  const normalizedDecls = normalizeGeminiFunctionDeclarations(rawDeclarations);
+  assert.deepEqual(findInvalidGeminiSchemaEnums(normalizedDecls), []);
+  const declAProps = getTestRecordProp(normalizedDecls[0].parameters, 'properties');
+  const declBProps = getTestRecordProp(normalizedDecls[1].parameters, 'properties');
+  assert.deepEqual(getTestRecordProp(declAProps, 'language').enum, ['en']);
+  assert.deepEqual(getTestRecordProp(declAProps, 'region').enum, ['US']);
+  assert.deepEqual(getTestRecordProp(declBProps, 'language').enum, ['en']);
+  assert.equal('enum' in getTestRecordProp(declBProps, 'region'), false);
+});
+
+void test('Schema Bug Fix 2: exported GEMINI_TOOL_DECLARATIONS contain zero empty/invalid enums and preserve legitimate options', () => {
+  assert.deepEqual(findInvalidGeminiSchemaEnums(GEMINI_TOOL_DECLARATIONS), []);
+
+  const byName = new Map(GEMINI_TOOL_DECLARATIONS.map((d) => [d.name, d]));
+  const ytDecl = byName.get('search_youtube_videos');
+  assert.ok(ytDecl?.parameters);
+  const ytProps = getTestRecordProp(ytDecl.parameters, 'properties');
+  assert.deepEqual(getTestRecordProp(ytProps, 'language').enum, ['en']);
+  assert.deepEqual(getTestRecordProp(ytProps, 'region').enum, ['US', 'GB']);
+  assert.deepEqual(getTestRecordProp(ytProps, 'order').enum, ['relevance', 'date', 'viewCount']);
+  assert.deepEqual(getTestRecordProp(ytProps, 'duration').enum, ['any', 'short', 'medium', 'long']);
+  assert.deepEqual(ytDecl.parameters.required, ['query']);
+
+  const radarDecl = byName.get('run_opportunity_radar');
+  assert.ok(radarDecl?.parameters);
+  const radarProps = getTestRecordProp(radarDecl.parameters, 'properties');
+  assert.deepEqual(getTestRecordProp(radarProps, 'language').enum, ['en']);
+  assert.deepEqual(getTestRecordProp(radarProps, 'order').enum, ['relevance', 'date', 'viewCount']);
+  assert.deepEqual(getTestRecordProp(radarProps, 'duration').enum, ['any', 'short', 'medium', 'long']);
+  assert.deepEqual(radarDecl.parameters.required, ['query']);
+
+  const pyDecl = byName.get('run_python_scout');
+  assert.ok(pyDecl?.parameters);
+  const pyProps = getTestRecordProp(pyDecl.parameters, 'properties');
+  assert.deepEqual(getTestRecordProp(pyProps, 'since').enum, ['any', 'hour', 'today', 'week', 'month', 'year']);
+  assert.deepEqual(getTestRecordProp(pyProps, 'length').enum, ['any', 'short', 'medium', 'long']);
+  assert.deepEqual(getTestRecordProp(pyProps, 'sort').enum, ['breakout', 'momentum', 'views', 'engagement', 'likes', 'recent']);
+});
+
+void test('Schema Bug Fix 3: final serialized HTTP request body sent by generateWithGemini contains zero invalid enums even for malformed raw declarations', async () => {
+  let capturedBody: Record<string, unknown> | undefined;
+  const malformedDeclarations = [
+    {
+      name: 'search_youtube_videos',
+      description: 'Search videos',
+      parameters: {
+        type: 'OBJECT',
+        required: ['query'],
+        properties: {
+          query: { type: 'STRING', description: 'Query text' },
+          language: { type: 'STRING', enum: ['en', ''], description: 'Optional lang' },
+          region: { type: 'STRING', enum: ['', 'US', '   '], description: 'Optional region' },
+          emptyOpt: { type: 'STRING', enum: ['', '  ', null], description: 'Empty optional enum' },
+        },
+      },
+    },
+    {
+      name: 'run_opportunity_radar',
+      description: 'Run radar',
+      parameters: {
+        type: 'OBJECT',
+        required: ['query'],
+        properties: {
+          query: { type: 'STRING' },
+          language: { type: 'STRING', enum: ['en', ''] },
+        },
+      },
+    },
+  ];
+
+  await generateWithGemini({
+    apiKey: 'TEST_KEY',
+    prompt: 'Analyze Europa ocean',
+    selectedModel: 'auto',
+    discoveredModels: ['gemini-3.5-flash'],
+    functionDeclarations: malformedDeclarations,
+    enableGoogleSearch: true,
+    pacingMs: 0,
+    useGlobalQuotaLedger: false,
+    fetchImpl: async (_input, init) => {
+      const parsed: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+      assert.ok(isTestRecord(parsed));
+      capturedBody = parsed;
+      return makeJsonResponse(200, {
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ text: '{"ok":true}' }],
+            },
+          },
+        ],
+      });
+    },
+  });
+
+  assert.ok(capturedBody);
+  const rawTools = capturedBody.tools;
+  assert.ok(Array.isArray(rawTools) && rawTools.length >= 1);
+  const fnTool = rawTools.find(
+    (t): t is Record<string, unknown> => isTestRecord(t) && Array.isArray(t.functionDeclarations),
+  );
+  assert.ok(fnTool);
+  const serializedDecls = fnTool.functionDeclarations;
+  assert.ok(Array.isArray(serializedDecls));
+  assert.equal(serializedDecls.length, 2);
+
+  // Recursively confirm no enum anywhere in the outgoing payload is empty or contains blank/null/undefined values
+  const foundEnums: unknown[][] = [];
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item);
+      return;
+    }
+    if (!isTestRecord(node)) return;
+    if ('enum' in node) {
+      assert.ok(Array.isArray(node.enum), 'enum must be an array when present');
+      assert.ok(node.enum.length > 0, 'enum array must never be empty');
+      for (const v of node.enum) {
+        assert.notEqual(v, null);
+        assert.notEqual(v, undefined);
+        if (typeof v === 'string') {
+          assert.ok(v.trim().length > 0, 'enum string must not be empty or whitespace-only');
+        }
+      }
+      foundEnums.push(node.enum);
+    }
+    for (const val of Object.values(node)) walk(val);
+  };
+  walk(capturedBody);
+  assert.equal(foundEnums.length, 3);
+
+  const ytSerializedProps = getTestRecordProp(getTestRecordProp(serializedDecls[0], 'parameters'), 'properties');
+  assert.deepEqual(getTestRecordProp(ytSerializedProps, 'language').enum, ['en']);
+  assert.deepEqual(getTestRecordProp(ytSerializedProps, 'region').enum, ['US']);
+  const emptyOpt = getTestRecordProp(ytSerializedProps, 'emptyOpt');
+  assert.equal('enum' in emptyOpt, false);
+  assert.equal(emptyOpt.description, 'Empty optional enum');
+
+  const radarSerializedProps = getTestRecordProp(getTestRecordProp(serializedDecls[1], 'parameters'), 'properties');
+  assert.deepEqual(getTestRecordProp(radarSerializedProps, 'language').enum, ['en']);
+});
+
+void test('Schema Bug Fix 4: exact reported enum error classifies as function_calling_schema_error, names tool/param, never blames Billing, and does not drop google_search or switch models', async () => {
+  const exactLanguageMsg =
+    'GenerateContentRequest.tools[0].function_declarations[0].parameters.properties[language].enum[1]: cannot be empty';
+  const exactRegionMsg =
+    'GenerateContentRequest.tools[0].function_declarations[0].parameters.properties[region].enum[0]: cannot be empty';
+
+  const langClassified = classifyHttpError(
+    400,
+    { message: exactLanguageMsg, status: 'INVALID_ARGUMENT', reasons: '', quotaInfo: '' },
+    'gemini-3.5-flash',
+    'KEY',
+    true,
+    true,
+    GEMINI_TOOL_DECLARATIONS,
+  );
+  assert.equal(langClassified.kind, 'function_calling_schema_error');
+  assert.ok(langClassified.message.includes('search_youtube_videos.language'));
+  assert.ok(!/billing/i.test(langClassified.message));
+
+  const regionClassified = classifyHttpError(
+    400,
+    { message: exactRegionMsg, status: 'INVALID_ARGUMENT', reasons: '', quotaInfo: '' },
+    'gemini-3.5-flash',
+    'KEY',
+    true,
+    true,
+    GEMINI_TOOL_DECLARATIONS,
+  );
+  assert.equal(regionClassified.kind, 'function_calling_schema_error');
+  assert.ok(regionClassified.message.includes('search_youtube_videos.region'));
+
+  const session = createGeminiSession({ maxHttpAttempts: 6 });
+  const calls: Array<{ model: string; hasSearch: boolean }> = [];
+  await assert.rejects(
+    generateWithGemini({
+      apiKey: 'TEST_KEY',
+      prompt: 'Analyze Europa ocean',
+      selectedModel: 'auto',
+      discoveredModels: ['gemini-4-helium', 'gemini-3.5-flash'],
+      functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+      enableGoogleSearch: true,
+      session,
+      pacingMs: 0,
+      useGlobalQuotaLedger: false,
+      fetchImpl: async (input, init) => {
+        const parsed: unknown = JSON.parse(typeof init?.body === 'string' ? init.body : '{}');
+        const rawTools = isTestRecord(parsed) && Array.isArray(parsed.tools) ? parsed.tools : [];
+        calls.push({
+          model: getModelFromUrl(getRequestUrl(input)),
+          hasSearch: rawTools.some((t) => isTestRecord(t) && 'google_search' in t),
+        });
+        return makeJsonResponse(400, {
+          error: {
+            code: 400,
+            status: 'INVALID_ARGUMENT',
+            message: exactLanguageMsg,
+          },
+        });
+      },
+    }),
+    (err: unknown) =>
+      err instanceof GeminiApiError &&
+      err.kind === 'function_calling_schema_error' &&
+      err.message.includes('search_youtube_videos.language'),
+  );
+  // Single HTTP attempt only: must NOT drop google_search and retry, and must NOT switch models
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].model, 'gemini-4-helium');
+  assert.equal(calls[0].hasSearch, true);
+  assert.equal(session.combinedToolsUnsupported, false);
+  assert.equal(session.functionCallingUnsupportedModels.size, 0);
+  assert.equal(session.groundingBlocked, false);
+  assert.equal(session.groundingBillingBlocked, false);
+
+  // Orchestrator surfaces function_calling_schema_error honestly (never Billing or no_fc_model)
+  const orchRes = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Europa ocean plumes',
+      geminiApiKey: 'TEST_KEY',
+      youtubeApiKey: 'TEST_YT',
+      discoveredModels: ['gemini-4-helium', 'gemini-3.5-flash'],
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: true,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        callGemini: async () => {
+          throw new GeminiApiError(
+            `خطای اسکیما در تعریف ابزار Function Calling (search_youtube_videos.language): ${exactLanguageMsg}`,
+            'function_calling_schema_error',
+            { status: 400, model: 'gemini-4-helium' },
+          );
+        },
+        runYouTubeSearch: async () => {
+          throw new Error('Must not run fallback search on schema bug');
+        },
+        runRadarSearch: async () => {
+          throw new Error('Must not run fallback radar on schema bug');
+        },
+        runPythonScout: async () => {
+          throw new Error('Must not run fallback python scout on schema bug');
+        },
+      },
+    },
+  );
+  assert.equal(orchRes.partialResult, true);
+  assert.equal(orchRes.liveResearchStatus, 'failed');
+  assert.equal(orchRes.functionCallingOutcome, 'gemini_failed');
+  assert.equal(orchRes.errorKind, 'function_calling_schema_error');
+  assert.ok(orchRes.errorMessage?.includes('search_youtube_videos.language'));
+  assert.ok(orchRes.warnings.some((w) => w.includes('اسکیما') && !w.includes('no_fc_model')));
+  assert.notEqual(orchRes.stopReason, 'billing_restricted');
 });
 
