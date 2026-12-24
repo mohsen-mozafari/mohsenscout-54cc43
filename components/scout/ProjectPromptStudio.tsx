@@ -2,12 +2,10 @@ import * as Clipboard from 'expo-clipboard';
 import { useRouter } from 'expo-router';
 import { PressableFeedback } from 'heroui-native';
 import {
-  Activity,
   AlertCircle,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  BarChart3,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -79,8 +77,6 @@ import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
 } from '@/lib/scout/humanizer-audit';
-import { useNews, useSaved } from '@/lib/scout/news-store';
-import { collectOfflineProjectIntel } from '@/lib/scout/offline-prompt-intel';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';
 import {
   AUDIENCE_DEPTH_OPTIONS,
@@ -100,7 +96,6 @@ import {
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
 import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
-import { useResearch } from '@/lib/scout/research-store';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -172,9 +167,6 @@ export function ProjectPromptStudio({
   const [longLength, setLongLength] = useState<LongPromptLength>('12-15m');
   const [shortLength, setShortLength] = useState<ShortPromptLength>('45-60s');
   const [requireWebVerification, setRequireWebVerification] = useState(true);
-  const [includeOfflineNewsIntel, setIncludeOfflineNewsIntel] = useState(true);
-  const [includeRadarIntel, setIncludeRadarIntel] = useState(true);
-  const [includeChannelIntel, setIncludeChannelIntel] = useState(true);
   const [includeChannelIdentity, setIncludeChannelIdentity] = useState(true);
   const [includeCosyVoicePlan, setIncludeCosyVoicePlan] = useState(true);
   const [pillar, setPillar] = useState<ChannelPillarId>('auto');
@@ -192,10 +184,6 @@ export function ProjectPromptStudio({
   const [useRawAuditInput, setUseRawAuditInput] = useState(false);
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
-  const [intelAuditExpanded, setIntelAuditExpanded] = useState(false);
-  const [excludedAutoStoryIdsByProject, setExcludedAutoStoryIdsByProject] = useState<
-    Record<string, string[]>
-  >({});
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
   const router = useRouter();
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
@@ -208,9 +196,6 @@ export function ProjectPromptStudio({
   const [geminiRunningProjectId, setGeminiRunningProjectId] = useState<string | null>(null);
   const [geminiProgress, setGeminiProgress] = useState<GeminiResearchProgress | null>(null);
   const [geminiProofExpanded, setGeminiProofExpanded] = useState(false);
-  const [outputSourceByProject, setOutputSourceByProject] = useState<
-    Record<string, 'gemini' | 'offline'>
-  >({});
   const [geminiScriptAuditByProject, setGeminiScriptAuditByProject] = useState<
     Record<string, { result: GeminiScriptAuditResult | null; error: string; busy: boolean }>
   >({});
@@ -250,22 +235,6 @@ export function ProjectPromptStudio({
     setSelectedAngleByProject((prev) => ({ ...prev, [project.id]: value }));
   const setScriptCheckInput = (value: string) =>
     setScriptCheckByProject((prev) => ({ ...prev, [project.id]: value }));
-  const excludedAutoStoryIds = useMemo(
-    () => excludedAutoStoryIdsByProject[project.id] ?? [],
-    [excludedAutoStoryIdsByProject, project.id],
-  );
-  const excludeAutoStory = (storyId: string) => {
-    setExcludedAutoStoryIdsByProject((prev) => {
-      const current = prev[project.id] ?? [];
-      if (current.includes(storyId)) return prev;
-      return { ...prev, [project.id]: [...current, storyId] };
-    });
-    resetFeedback();
-  };
-  const resetExcludedAutoStories = () => {
-    setExcludedAutoStoryIdsByProject((prev) => ({ ...prev, [project.id]: [] }));
-    resetFeedback();
-  };
 
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -275,16 +244,6 @@ export function ProjectPromptStudio({
   const geminiScriptAbortRef = useRef<AbortController | null>(null);
   const mobileScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const spaceDeskStories = useNews((s) => s.space.items);
-  const youtubeDeskStories = useNews((s) => s.youtube.items);
-  const savedStoriesAll = useSaved((s) => s.items);
-  const savedVideosAll = useResearch((s) => s.savedVideos);
-  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
-  const radarHistory = useResearch((s) => s.radarHistory);
-  const lastPythonScout = useResearch((s) => s.lastPythonScout);
-  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
-  const lastSearch = useResearch((s) => s.lastSearch);
-  const projectLiveCache = useResearch((s) => s.projectLiveCache);
   const geminiConfigured = useGeminiConnection((s) => s.configured);
   const geminiStatus = useGeminiConnection((s) => s.status);
   const geminiSelectedModel = useGeminiConnection((s) => s.selectedModel);
@@ -314,64 +273,16 @@ export function ProjectPromptStudio({
     };
   }, []);
 
-  const persistedLiveState = projectLiveCache[project.id];
-  const liveStories = useMemo(
-    () => persistedLiveState?.stories ?? [],
-    [persistedLiveState?.stories],
-  );
-  const liveSummary = persistedLiveState?.summary ?? null;
   const currentGeminiState = geminiByProject[project.id];
   const geminiResult = currentGeminiState?.result ?? null;
   const geminiError = currentGeminiState?.error ?? '';
   const geminiRunning = geminiRunningProjectId === project.id;
   const activeOutputSource: 'gemini' | 'offline' =
-    geminiResult && !isManualMode ? (outputSourceByProject[project.id] ?? 'gemini') : 'offline';
+    geminiResult && !isManualMode ? 'gemini' : 'offline';
   const currentGeminiScriptState = geminiScriptAuditByProject[project.id];
   const activeGeminiScriptAudit = currentGeminiScriptState?.result ?? null;
   const geminiScriptBusy = currentGeminiScriptState?.busy ?? false;
   const geminiScriptError = currentGeminiScriptState?.error ?? '';
-
-  const offlineIntel = useMemo(() => {
-    const mergedSpace = [...spaceDeskStories, ...savedStoriesAll];
-    return collectOfflineProjectIntel({
-      project,
-      projectStories: stories,
-      projectVideos: videos,
-      annotations,
-      glossary,
-      customFocus,
-      spaceDeskStories: mergedSpace,
-      liveStories,
-      youtubeDeskStories,
-      savedVideos: savedVideosAll,
-      videoTranscripts,
-      lastRadarSearch,
-      radarHistory,
-      lastPythonScout,
-      lastChannelAnalysis,
-      lastSearch,
-      excludedAutoStoryIds,
-    });
-  }, [
-    annotations,
-    customFocus,
-    excludedAutoStoryIds,
-    glossary,
-    lastChannelAnalysis,
-    lastPythonScout,
-    lastRadarSearch,
-    lastSearch,
-    liveStories,
-    project,
-    radarHistory,
-    savedStoriesAll,
-    savedVideosAll,
-    spaceDeskStories,
-    stories,
-    videoTranscripts,
-    videos,
-    youtubeDeskStories,
-  ]);
 
   const storiesToHydrate = useMemo(() => {
     const seen = new Set<string>();
@@ -382,14 +293,8 @@ export function ProjectPromptStudio({
         out.push(s);
       }
     }
-    for (const m of offlineIntel.matchedSpaceStories) {
-      if (m.story.id && !seen.has(m.story.id)) {
-        seen.add(m.story.id);
-        out.push(m.story);
-      }
-    }
     return out;
-  }, [offlineIntel.matchedSpaceStories, stories]);
+  }, [stories]);
 
   const videoIdsKey = useMemo(() => {
     const seen = new Set<string>();
@@ -400,31 +305,8 @@ export function ProjectPromptStudio({
         ids.push(v.id);
       }
     }
-    for (const c of offlineIntel.radarIntel?.topCandidates ?? []) {
-      if (c.id && !seen.has(c.id)) {
-        seen.add(c.id);
-        ids.push(c.id);
-      }
-    }
-    for (const r of offlineIntel.pythonScoutIntel?.topRows ?? []) {
-      if (r.videoId && !seen.has(r.videoId)) {
-        seen.add(r.videoId);
-        ids.push(r.videoId);
-      }
-    }
-    for (const sv of offlineIntel.searchIntel?.topVideos ?? []) {
-      if (sv.id && !seen.has(sv.id)) {
-        seen.add(sv.id);
-        ids.push(sv.id);
-      }
-    }
     return ids.join(',');
-  }, [
-    offlineIntel.pythonScoutIntel?.topRows,
-    offlineIntel.radarIntel?.topCandidates,
-    offlineIntel.searchIntel?.topVideos,
-    videos,
-  ]);
+  }, [videos]);
 
   useEffect(() => {
     if (storiesToHydrate.length === 0) return undefined;
@@ -502,11 +384,11 @@ export function ProjectPromptStudio({
         glossary,
         cachedArticles: activeCachedArticles,
         videoTranscripts,
-        liveResearchSummary: liveSummary,
-        offlineIntel,
-        includeOfflineNewsIntel,
-        includeRadarIntel,
-        includeChannelIntel,
+        liveResearchSummary: null,
+        offlineIntel: null,
+        includeOfflineNewsIntel: false,
+        includeRadarIntel: false,
+        includeChannelIntel: false,
         includeChannelIdentity,
         includeCosyVoicePlan,
         pillar,
@@ -535,17 +417,12 @@ export function ProjectPromptStudio({
       customFocus,
       glossary,
       includeChannelIdentity,
-      includeChannelIntel,
       includeCosyVoicePlan,
-      includeOfflineNewsIntel,
       includeProjectLinksInManual,
-      includeRadarIntel,
-      liveSummary,
       manualBrief,
       manualTopic,
       mode,
       narrativeMode,
-      offlineIntel,
       persianStyle,
       pillar,
       productionLevel,
@@ -803,8 +680,8 @@ export function ProjectPromptStudio({
       stage: 'plan',
       round: 1,
       maxRounds: 2,
-      messageFa: 'مرحله ۱/۵: برنامه‌ریزی هوشمند با Gemini…',
-      progressPct: 8,
+      messageFa: 'مرحله ۱/۴: طراحی کوئری‌های دقیق و فیلتر ۴ تب با Gemini…',
+      progressPct: 10,
     });
 
     const voiceSummary = hasVoiceCardContent(voiceCard)
@@ -872,7 +749,6 @@ export function ProjectPromptStudio({
           error: '',
         },
       }));
-      setOutputSourceByProject((prev) => ({ ...prev, [targetProjectId]: 'gemini' }));
       setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
       setGeminiProofExpanded(true);
     } catch (err) {
@@ -1053,42 +929,38 @@ export function ProjectPromptStudio({
           ? [`${built.storyCount} خبر · ${built.videoCount} ویدئو پروژه`]
           : []),
       ]
-    : buildStudioMetaParts({
-        storyCount: built.storyCount,
-        videoCount: built.videoCount,
-        cachedArticleCount: built.cachedArticleCount,
-        transcriptVideoCount: built.transcriptVideoCount,
-        liveMatchCount: built.offlineIntelSummary.liveMatchCount,
-        matchedSpaceCount: built.offlineIntelSummary.matchedSpaceCount,
-        gapCount: built.offlineIntelSummary.gapCount,
-        radarVideoCount: built.offlineIntelSummary.radarVideoCount,
-        pythonRowCount: built.offlineIntelSummary.pythonRowCount,
-        channelVideoCount: built.offlineIntelSummary.channelVideoCount,
-        searchVideoCount: built.offlineIntelSummary.searchVideoCount,
-        noteCount: built.noteCount,
-        quoteCount: built.quoteCount,
-        timestampCount: built.timestampCount,
-        glossaryCount: built.glossaryCount,
-        verifiedUrlCount: built.audit.verifiedUrlCount,
-      });
-
-  const newsIntelCount =
-    offlineIntel.counts.matchedSpaceCount +
-    offlineIntel.counts.gapCount +
-    offlineIntel.counts.youtubeUpdateCount;
-  const radarIntelCount =
-    offlineIntel.counts.radarVideoCount +
-    offlineIntel.counts.pythonRowCount +
-    offlineIntel.counts.searchVideoCount;
-  const channelIntelCount = offlineIntel.counts.channelVideoCount;
-  const hasAnyLocalSource = newsIntelCount > 0 || radarIntelCount > 0 || channelIntelCount > 0;
-  const brainSynthesis = offlineIntel.brainSynthesis;
-  const brainVerdictFa =
-    brainSynthesis.formatVerdict === 'long'
-      ? 'اولویت سناریوی بلند'
-      : brainSynthesis.formatVerdict === 'short'
-        ? 'اولویت Shorts'
-        : 'ترکیب بلند + Shorts';
+    : geminiResult
+      ? [
+          `مدل Gemini: ${geminiResult.modelUsed}`,
+          `${geminiResult.counts.youtubeAccepted} یوتیوب`,
+          `${geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted} رادار/پایتون`,
+          `${geminiResult.counts.channelsAccepted} کانال`,
+          `${geminiResult.counts.webFindingsCount} منبع علمی`,
+          ...(geminiResult.counts.rejectedTotal > 0
+            ? [`${geminiResult.counts.rejectedTotal} نویز حذف‌شده`]
+            : []),
+        ]
+      : [
+          ...buildStudioMetaParts({
+            storyCount: built.storyCount,
+            videoCount: built.videoCount,
+            cachedArticleCount: built.cachedArticleCount,
+            transcriptVideoCount: built.transcriptVideoCount,
+            liveMatchCount: 0,
+            matchedSpaceCount: 0,
+            gapCount: 0,
+            radarVideoCount: 0,
+            pythonRowCount: 0,
+            channelVideoCount: 0,
+            searchVideoCount: 0,
+            noteCount: built.noteCount,
+            quoteCount: built.quoteCount,
+            timestampCount: built.timestampCount,
+            glossaryCount: built.glossaryCount,
+            verifiedUrlCount: built.audit.verifiedUrlCount,
+          }),
+          'موتور تحقیق آفلاین خاموش است — در انتظار «تحقیق با Gemini»',
+        ];
 
   const titleIsFa = hasPersianScript(project.name);
   const briefText = project.description?.trim() ?? '';
@@ -1344,12 +1216,12 @@ export function ProjectPromptStudio({
           )}
         </View>
       ) : (
-        /* Gemini 5-Stage Research Orchestrator */
+        /* Gemini Research Orchestrator */
         <View style={styles.glassCard}>
           <View style={styles.cardHeaderRow}>
             <View style={styles.cardTitleGroup}>
               <Sparkles size={16} color={palette.nebula} strokeWidth={2} />
-              <Text style={[styles.cardTitle, styles.faRtl]}>دستیار هوشمند Gemini (۵ مرحله‌ای)</Text>
+              <Text style={[styles.cardTitle, styles.faRtl]}>دستیار هوشمند تحقیق Gemini</Text>
             </View>
             {geminiRunning ? (
               <PressableFeedback
@@ -1366,7 +1238,7 @@ export function ProjectPromptStudio({
             ) : (
               <PressableFeedback
                 accessibilityRole="button"
-                accessibilityLabel="اجرای تحقیق ۵ مرحله‌ای با Gemini"
+                accessibilityLabel="اجرای تحقیق هوشمند با Gemini"
                 onPress={() => void handleStartGeminiResearch()}
                 style={[styles.liveBtn, styles.liveBtnStart]}
               >
@@ -1383,9 +1255,9 @@ export function ProjectPromptStudio({
           </View>
 
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            خبرخوان آفلاین غیرفعال است. Gemini سرچ یوتیوب، رادار، چنل آنالایزر و پایتون اسکات را
-            مدیریت کرده، موزیک و کانال‌های ریز را حذف می‌کند و اخبار/مقالات علمی را با Google Search
-            تأیید می‌نماید.
+            موتورهای آفلاین خودکار خاموش هستند. فقط با زدن دکمه بالا، Gemini سرچ یوتیوب، رادار، چنل
+            آنالایزر و پایتون اسکات را اجرا و پالایش کرده و منابع علمی را با Google Search تأیید
+            می‌کند.
           </Text>
 
           {!geminiConfigured && (
@@ -1408,13 +1280,11 @@ export function ProjectPromptStudio({
             </View>
           )}
 
-          {/* 4-column summary strip */}
+          {/* 4-column summary strip (strictly 0 until Gemini runs) */}
           <View style={styles.engineStrip}>
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
-                {geminiResult
-                  ? geminiResult.counts.youtubeAccepted
-                  : built.offlineIntelSummary.searchVideoCount}
+                {geminiResult ? geminiResult.counts.youtubeAccepted : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>یوتیوب</Text>
             </View>
@@ -1423,17 +1293,14 @@ export function ProjectPromptStudio({
               <Text style={styles.engineVal}>
                 {geminiResult
                   ? geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted
-                  : built.offlineIntelSummary.radarVideoCount +
-                    built.offlineIntelSummary.pythonRowCount}
+                  : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>رادار/پایتون</Text>
             </View>
             <View style={styles.engineDivider} />
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
-                {geminiResult
-                  ? geminiResult.counts.channelsAccepted
-                  : built.offlineIntelSummary.channelVideoCount}
+                {geminiResult ? geminiResult.counts.channelsAccepted : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>کانال‌ها</Text>
             </View>
@@ -1442,7 +1309,7 @@ export function ProjectPromptStudio({
               <Text style={styles.engineVal}>
                 {geminiResult
                   ? geminiResult.counts.webFindingsCount + geminiResult.counts.groundedSourcesCount
-                  : built.audit.verifiedUrlCount}
+                  : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>منابع علمی</Text>
             </View>
@@ -2042,226 +1909,6 @@ export function ProjectPromptStudio({
 
       {/* Sources, Verification & Voice Card */}
       <View style={styles.glassCard}>
-        {!isManualMode && (
-          <View style={styles.group}>
-            <Text style={[styles.groupLabel, styles.faRtl]}>
-              ۴. منابع آفلاین و بررسی کیفیت (۰ مصرف API)
-            </Text>
-            {hasAnyLocalSource ? (
-              <View style={styles.optionsRow}>
-                {newsIntelCount > 0 && (
-                  <PressableFeedback
-                    accessibilityRole="switch"
-                    accessibilityState={{ checked: includeOfflineNewsIntel }}
-                    onPress={() => {
-                      setIncludeOfflineNewsIntel((prev) => !prev);
-                      resetFeedback();
-                    }}
-                    style={[styles.toggleChip, includeOfflineNewsIntel && styles.toggleChipActive]}
-                  >
-                    <Newspaper
-                      size={14}
-                      color={includeOfflineNewsIntel ? palette.live : palette.quiet}
-                      strokeWidth={2}
-                    />
-                    <Text
-                      style={[
-                        styles.toggleText,
-                        styles.faRtl,
-                        includeOfflineNewsIntel && styles.toggleTextActive,
-                      ]}
-                    >
-                      اخبار + شکاف محتوا ({newsIntelCount})
-                    </Text>
-                  </PressableFeedback>
-                )}
-                {radarIntelCount > 0 && (
-                  <PressableFeedback
-                    accessibilityRole="switch"
-                    accessibilityState={{ checked: includeRadarIntel }}
-                    onPress={() => {
-                      setIncludeRadarIntel((prev) => !prev);
-                      resetFeedback();
-                    }}
-                    style={[styles.toggleChip, includeRadarIntel && styles.toggleChipActive]}
-                  >
-                    <Activity
-                      size={14}
-                      color={includeRadarIntel ? palette.live : palette.quiet}
-                      strokeWidth={2}
-                    />
-                    <Text
-                      style={[
-                        styles.toggleText,
-                        styles.faRtl,
-                        includeRadarIntel && styles.toggleTextActive,
-                      ]}
-                    >
-                      رادار + پایتون + سرچ ({radarIntelCount})
-                    </Text>
-                  </PressableFeedback>
-                )}
-                {channelIntelCount > 0 && (
-                  <PressableFeedback
-                    accessibilityRole="switch"
-                    accessibilityState={{ checked: includeChannelIntel }}
-                    onPress={() => {
-                      setIncludeChannelIntel((prev) => !prev);
-                      resetFeedback();
-                    }}
-                    style={[styles.toggleChip, includeChannelIntel && styles.toggleChipActive]}
-                  >
-                    <BarChart3
-                      size={14}
-                      color={includeChannelIntel ? palette.live : palette.quiet}
-                      strokeWidth={2}
-                    />
-                    <Text
-                      style={[
-                        styles.toggleText,
-                        styles.faRtl,
-                        includeChannelIntel && styles.toggleTextActive,
-                      ]}
-                    >
-                      تحلیل کانال ({channelIntelCount})
-                    </Text>
-                  </PressableFeedback>
-                )}
-              </View>
-            ) : (
-              <Text style={[styles.toneHint, styles.faRtl]}>
-                هنوز کش آفلاین خبری یا رادار/تحلیل کانالی در حافظه نیست؛ دکمه تحقیق خودکار بالا را
-                بزنی یا تب‌های خبر، سرچ یا رادار را باز کنی خودکار اضافه می‌شوند.
-              </Text>
-            )}
-            {brainSynthesis.activeEngines.length > 0 && (
-              <Text style={[styles.brainSummaryText, styles.faRtl]}>
-                {displayFaText(
-                  `جمع‌بندی مغز برنامه (${brainSynthesis.activeEngines.length} موتور مرتبط): ${brainVerdictFa}` +
-                    (brainSynthesis.provenHookWords.length > 0
-                      ? ` · الگوهای برنده: ${brainSynthesis.provenHookWords.slice(0, 4).join('، ')}`
-                      : ''),
-                )}
-              </Text>
-            )}
-            {(hasAnyLocalSource || excludedAutoStoryIds.length > 0) && (
-              <View style={styles.voiceBox}>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded: intelAuditExpanded }}
-                  onPress={() => setIntelAuditExpanded((prev) => !prev)}
-                  style={styles.voiceHeader}
-                >
-                  <View style={styles.voiceTitleRow}>
-                    <Activity size={14} color={palette.accent} strokeWidth={2} />
-                    <Text style={[styles.voiceTitle, styles.faRtl]}>
-                      شفافیت و کنترل دقیق داده‌های خودکار
-                      {excludedAutoStoryIds.length > 0
-                        ? ` (${excludedAutoStoryIds.length} حذف‌شده)`
-                        : ''}
-                    </Text>
-                  </View>
-                  {intelAuditExpanded ? (
-                    <ChevronUp size={15} color={palette.secondary} strokeWidth={2} />
-                  ) : (
-                    <ChevronDown size={15} color={palette.secondary} strokeWidth={2} />
-                  )}
-                </PressableFeedback>
-                {intelAuditExpanded && (
-                  <View style={styles.voiceFields}>
-                    {offlineIntel.matchedSpaceStories.map((m) => (
-                      <View key={m.story.id} style={styles.cosyRow}>
-                        <View style={styles.cosyMeta}>
-                          <Text numberOfLines={2} style={[styles.cosyTitle, styles.enLtr]}>
-                            {m.story.title}
-                          </Text>
-                          <Text style={[styles.cosySub, styles.faRtl]}>
-                            {`${m.matchedFromLive ? 'جست‌وجوی زنده' : 'آرشیو خبری'} · ${m.story.source} · کلید: ${m.matchedTerms.slice(0, 3).join('، ')}`}
-                          </Text>
-                        </View>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => excludeAutoStory(m.story.id)}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.faRtl]}>حذف</Text>
-                        </PressableFeedback>
-                      </View>
-                    ))}
-                    {offlineIntel.radarIntel && (
-                      <Text
-                        style={[
-                          styles.toneHint,
-                          styles.faRtl,
-                          !offlineIntel.radarIntel.topicMatchesProject && { color: palette.amber },
-                        ]}
-                      >
-                        {offlineIntel.radarIntel.topicMatchesProject
-                          ? `✓ رادار («${offlineIntel.radarIntel.query}»): مرتبط و وارد پرامپت شد (${offlineIntel.radarIntel.analyzedVideos} ویدئو).`
-                          : `⊘ رادار («${offlineIntel.radarIntel.query}»): نامرتبط با پروژه بود و خودکار فیلتر شد.`}
-                      </Text>
-                    )}
-                    {offlineIntel.pythonScoutIntel && (
-                      <Text
-                        style={[
-                          styles.toneHint,
-                          styles.faRtl,
-                          !offlineIntel.pythonScoutIntel.topicMatchesProject && {
-                            color: palette.amber,
-                          },
-                        ]}
-                      >
-                        {offlineIntel.pythonScoutIntel.topicMatchesProject
-                          ? `✓ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): مرتبط (${offlineIntel.pythonScoutIntel.rowCount} سطر).`
-                          : `⊘ پایتون اسکواد («${offlineIntel.pythonScoutIntel.topic}»): نامرتبط بود و فیلتر شد.`}
-                      </Text>
-                    )}
-                    {offlineIntel.channelIntel && (
-                      <Text
-                        style={[
-                          styles.toneHint,
-                          styles.faRtl,
-                          !offlineIntel.channelIntel.topicMatchesProject && {
-                            color: palette.amber,
-                          },
-                        ]}
-                      >
-                        {offlineIntel.channelIntel.topicMatchesProject
-                          ? `✓ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): مرتبط (${offlineIntel.channelIntel.videoCount} ویدئو).`
-                          : `⊘ تحلیل کانال (${offlineIntel.channelIntel.channelTitle}): نامرتبط بود و فیلتر شد.`}
-                      </Text>
-                    )}
-                    {offlineIntel.searchIntel && (
-                      <Text
-                        style={[
-                          styles.toneHint,
-                          styles.faRtl,
-                          !offlineIntel.searchIntel.topicMatchesProject && { color: palette.amber },
-                        ]}
-                      >
-                        {offlineIntel.searchIntel.topicMatchesProject
-                          ? `✓ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): مرتبط (${offlineIntel.searchIntel.totalItems} نتیجه).`
-                          : `⊘ سرچ یوتیوب («${offlineIntel.searchIntel.query}»): نامرتبط بود و فیلتر شد.`}
-                      </Text>
-                    )}
-                    {excludedAutoStoryIds.length > 0 && (
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={resetExcludedAutoStories}
-                        style={styles.lenChip}
-                      >
-                        <Text style={[styles.lenText, styles.faRtl]}>
-                          بازگردانی {excludedAutoStoryIds.length} مورد حذف‌شده
-                        </Text>
-                      </PressableFeedback>
-                    )}
-                  </View>
-                )}
-              </View>
-            )}
-          </View>
-        )}
-
         <View style={styles.optionsRow}>
           <PressableFeedback
             accessibilityRole="switch"
@@ -2569,12 +2216,22 @@ export function ProjectPromptStudio({
 
   const renderWorkspacePane = () => (
     <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
-      {built.isEmpty && (
+      {!isManualMode && !geminiResult && (
+        <View style={styles.noticeBox}>
+          <Sparkles size={15} color={palette.nebula} strokeWidth={2} />
+          <Text style={[styles.noticeText, styles.faRtl]}>
+            تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً فقط بر اساس عنوان پروژه ساخته شده است.
+            برای دریافت مرجع‌های ممیزی‌شده یوتیوب، رادار، کانال‌ها و منابع علمی NASA/arXiv دکمه «تحقیق
+            با Gemini» را بزنید.
+          </Text>
+        </View>
+      )}
+      {isManualMode && built.isEmpty && (
         <View style={styles.noticeBox}>
           <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl]}>
-            هنوز خبر یا ویدئویی به این پروژه متصل نیست؛ پرامپت از عنوان پروژه نقشه پژوهش و زاویه
-            وایرال اولیه می‌سازد.
+            هنوز توضیح یا موضوع مشخصی وارد نشده؛ پرامپت بر پایه عنوان پروژه و استاندارد کانال آماده
+            شده است.
           </Text>
         </View>
       )}
@@ -2663,47 +2320,10 @@ export function ProjectPromptStudio({
             {previewTab !== 'check' ? (
               <>
                 {geminiResult && !isManualMode && (
-                  <View style={styles.checkerActionsRow}>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() =>
-                        setOutputSourceByProject((prev) => ({ ...prev, [project.id]: 'gemini' }))
-                      }
-                      style={[
-                        styles.lenChip,
-                        activeOutputSource === 'gemini' && styles.lenChipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.lenText,
-                          styles.faRtl,
-                          activeOutputSource === 'gemini' && styles.lenTextActive,
-                        ]}
-                      >
-                        خروجی Gemini
-                      </Text>
-                    </PressableFeedback>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() =>
-                        setOutputSourceByProject((prev) => ({ ...prev, [project.id]: 'offline' }))
-                      }
-                      style={[
-                        styles.lenChip,
-                        activeOutputSource === 'offline' && styles.lenChipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.lenText,
-                          styles.faRtl,
-                          activeOutputSource === 'offline' && styles.lenTextActive,
-                        ]}
-                      >
-                        نسخه آفلاین
-                      </Text>
-                    </PressableFeedback>
+                  <View style={[styles.lenChip, styles.lenChipActive]}>
+                    <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
+                      خروجی تأییدشده Gemini
+                    </Text>
                   </View>
                 )}
                 <Text style={styles.previewCount}>

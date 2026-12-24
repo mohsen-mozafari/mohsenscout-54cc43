@@ -1,6 +1,9 @@
 import {
   detectChannelPillarDetailed,
   detectNarrativeMode,
+  getChannelPillarMeta,
+  getNarrativeModeMeta,
+  getProductionLevelMeta,
   selectContextCosyVoiceCodes,
   type ChannelPillarId,
   type CosyVoiceInstructionCode,
@@ -15,6 +18,7 @@ import {
   type ChannelAnalysis,
 } from './channel-analysis';
 import {
+  createGeminiSession,
   extractJsonFromGeminiText,
   generateWithGemini,
   type GeminiCallOptions,
@@ -134,11 +138,24 @@ export interface GeminiVerifiedWebFinding {
   epistemicStatus: 'measured' | 'hypothesis' | 'open_question' | 'news';
 }
 
+export interface GeminiEpisodeBrief {
+  unfairAdvantageAngle: string;
+  keyPhysicalMechanisms: string[];
+  commonMisconceptions: string[];
+  openQuestions: string[];
+  recommendedTitles: string[];
+  recommendedHooks: string[];
+  seoPrimaryKeywords: string[];
+  disambiguatedSearchQueries: string[];
+  persianSummaryFa: string;
+}
+
 export interface GeminiAuditPacket {
   acceptedVideos: GeminiAcceptedVideo[];
   acceptedChannels: GeminiAcceptedChannel[];
   rejectedItems: GeminiRejectedItem[];
   webFindings: GeminiVerifiedWebFinding[];
+  episodeBrief?: GeminiEpisodeBrief;
   qualityPassed: boolean;
   completenessNoteFa: string;
   refinementNeeded: boolean;
@@ -288,6 +305,22 @@ function dedupeBy<T>(items: T[], keyFn: (x: T) => string): T[] {
   return [...map.values()];
 }
 
+function dedupeStrings(items: string[], limit: number): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of items) {
+    const clean = raw.trim();
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(clean);
+      if (out.length >= limit) break;
+    }
+  }
+  return out;
+}
+
 function clampScore(n: unknown, fallback: number): number {
   const val = Number(n);
   return Number.isFinite(val) ? Math.max(0, Math.min(100, Math.round(val))) : fallback;
@@ -315,6 +348,14 @@ function pickOne<T extends string>(raw: unknown, allowed: readonly T[], fallback
   return fallback;
 }
 
+function toStringList(raw: unknown, limit: number): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .map((item) => safeStr(item).trim())
+    .filter(Boolean)
+    .slice(0, limit);
+}
+
 function buildDisambiguatedTopicQuery(topic: string): string {
   const clean = topic.trim();
   if (!clean) return 'space astronomy astrophysics';
@@ -336,6 +377,45 @@ function sanitizeChannelTarget(raw: unknown): string | null {
   if (/^@[a-zA-Z0-9._-]{3,40}$/.test(clean)) return clean;
   if (/^[a-zA-Z0-9._-]{3,35}$/.test(clean) && !/\s/.test(clean)) return `@${clean}`;
   return null;
+}
+
+function buildPlanSystemContext(
+  resolvedPillar: ResolvedChannelPillarId,
+  resolvedNarrativeMode: ResolvedNarrativeModeId,
+  isAndroid: boolean,
+): string {
+  const pillarMeta = getChannelPillarMeta(resolvedPillar);
+  const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeMode);
+  return [
+    '# ROLE: YOUTUBE SPACE-SCIENCE RESEARCH PLANNER',
+    'You manage the in-app research tools for MOHSEN SCOUT — a Space Science Entertainment channel ("Show How We Know", evidence-first, accessible wonder).',
+    `Active Pillar: ${pillarMeta.enLabel} (${pillarMeta.id}) | Narrative Mode: ${narrativeMeta.enLabel} (${narrativeMeta.id})`,
+    'CRITICAL QUERY RULE: Always disambiguate homonyms (e.g., add astronomy/astrophysics/NASA/JWST terms for words like "Sun", "Moon", "Eclipse", "Titan", "Nova", "Mercury", "Horizon") so music videos, movies, skincare, or cities NEVER pollute results.',
+    '',
+    buildGeminiTabsCatalog(isAndroid),
+  ].join('\n');
+}
+
+function buildAuditSystemContext(params: {
+  pillar: ResolvedChannelPillarId;
+  narrativeMode: ResolvedNarrativeModeId;
+  productionLevel: ProductionLevelId;
+  mode: string;
+  tone: string;
+  lengthLabel: string;
+  audienceDepth: string;
+}): string {
+  const pillarMeta = getChannelPillarMeta(params.pillar);
+  const narrativeMeta = getNarrativeModeMeta(params.narrativeMode);
+  const prodMeta = getProductionLevelMeta(params.productionLevel);
+  return [
+    '# ROLE: SENIOR SPACE-SCIENCE AUDITOR, WEB RESEARCHER & EPISODE STRATEGIST',
+    'Channel Identity V2.1 Core: Space Science Entertainment (cinematic, curiosity-led, human tone — NEVER dry textbook, NEVER sensationalist conspiracy).',
+    `Active Lens: Pillar=${pillarMeta.enLabel} | Narrative=${narrativeMeta.enLabel} | Visuals=${prodMeta.enLabel} | Format=${params.mode}, Tone=${params.tone}, Length=${params.lengthLabel}, Depth=${params.audienceDepth}`,
+    'Epistemic Pillars: "Show How We Know" + strict separation of What We Know / What It Means / What We Still Don\'t Know + primary institutional rigor (NASA/ESA/STScI/arXiv/Nature/Science).',
+    '',
+    buildGeminiQualityPolicy(),
+  ].join('\n');
 }
 
 function buildFallbackPlan(
@@ -391,7 +471,7 @@ function sanitizePlan(
   const rawTargets = Array.isArray(raw.channelAnalyzerTargets)
     ? raw.channelAnalyzerTargets.map(sanitizeChannelTarget).filter((x): x is string => Boolean(x))
     : [];
-  const uniqueTargets = [...new Set(rawTargets)].slice(0, 3);
+  const uniqueTargets = [...new Set(rawTargets)].slice(0, 2);
 
   return {
     rationaleFa:
@@ -628,6 +708,69 @@ async function defaultRunPythonScout(
   return res;
 }
 
+function normalizeEpisodeBrief(raw: unknown): GeminiEpisodeBrief | undefined {
+  const b = asRecord(raw);
+  if (!b) return undefined;
+  const unfairAdvantageAngle = safeStr(b.unfairAdvantageAngle).trim();
+  const keyPhysicalMechanisms = toStringList(b.keyPhysicalMechanisms, 6);
+  const commonMisconceptions = toStringList(b.commonMisconceptions, 5);
+  const openQuestions = toStringList(b.openQuestions, 4);
+  const recommendedTitles = toStringList(b.recommendedTitles, 5);
+  const recommendedHooks = toStringList(b.recommendedHooks, 4);
+  const seoPrimaryKeywords = toStringList(b.seoPrimaryKeywords, 8);
+  const disambiguatedSearchQueries = toStringList(b.disambiguatedSearchQueries, 6);
+  const persianSummaryFa = safeStr(b.persianSummaryFa).trim();
+
+  if (
+    !unfairAdvantageAngle &&
+    keyPhysicalMechanisms.length === 0 &&
+    recommendedTitles.length === 0 &&
+    !persianSummaryFa
+  ) {
+    return undefined;
+  }
+
+  return {
+    unfairAdvantageAngle,
+    keyPhysicalMechanisms,
+    commonMisconceptions,
+    openQuestions,
+    recommendedTitles,
+    recommendedHooks,
+    seoPrimaryKeywords,
+    disambiguatedSearchQueries,
+    persianSummaryFa,
+  };
+}
+
+function mergeEpisodeBriefs(
+  prev: GeminiEpisodeBrief | undefined,
+  next: GeminiEpisodeBrief | undefined,
+): GeminiEpisodeBrief | undefined {
+  if (!prev) return next;
+  if (!next) return prev;
+  return {
+    unfairAdvantageAngle: next.unfairAdvantageAngle || prev.unfairAdvantageAngle,
+    keyPhysicalMechanisms: dedupeStrings(
+      [...prev.keyPhysicalMechanisms, ...next.keyPhysicalMechanisms],
+      6,
+    ),
+    commonMisconceptions: dedupeStrings(
+      [...prev.commonMisconceptions, ...next.commonMisconceptions],
+      5,
+    ),
+    openQuestions: dedupeStrings([...prev.openQuestions, ...next.openQuestions], 4),
+    recommendedTitles: dedupeStrings([...next.recommendedTitles, ...next.recommendedTitles], 5),
+    recommendedHooks: dedupeStrings([...next.recommendedHooks, ...next.recommendedHooks], 4),
+    seoPrimaryKeywords: dedupeStrings([...next.seoPrimaryKeywords, ...next.seoPrimaryKeywords], 8),
+    disambiguatedSearchQueries: dedupeStrings(
+      [...prev.disambiguatedSearchQueries, ...next.disambiguatedSearchQueries],
+      6,
+    ),
+    persianSummaryFa: next.persianSummaryFa || prev.persianSummaryFa,
+  };
+}
+
 function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): GeminiAuditPacket {
   const obj = asRecord(raw) ?? {};
   const acceptedVideos: GeminiAcceptedVideo[] = [];
@@ -758,6 +901,7 @@ function normalizeAuditPacket(raw: unknown, fallbackSources: GroundedSource[]): 
     acceptedChannels,
     rejectedItems,
     webFindings,
+    episodeBrief: normalizeEpisodeBrief(obj.episodeBrief),
     qualityPassed: Boolean(obj.qualityPassed),
     completenessNoteFa:
       typeof obj.completenessNoteFa === 'string' && obj.completenessNoteFa.trim()
@@ -797,6 +941,7 @@ function mergeAuditPackets(
       `${r.tab}:${r.idOrHandle || r.label}`.toLowerCase(),
     ),
     webFindings: dedupeBy([...prev.webFindings, ...next.webFindings], (w) => w.url.toLowerCase()),
+    episodeBrief: mergeEpisodeBriefs(prev.episodeBrief, next.episodeBrief),
     qualityPassed: next.qualityPassed,
     completenessNoteFa: next.completenessNoteFa,
     refinementNeeded: next.refinementNeeded,
@@ -824,48 +969,84 @@ function summarizeCounts(
   };
 }
 
-function buildFallbackPersianAuditPrompt(params: {
+function compilePersianAuditPrompt(params: {
   topic: string;
   modelUsed: string;
   counts: GeminiTabSummaryCounts;
   audit: GeminiAuditPacket;
   groundingWarning?: string;
+  hasYouTubeKey: boolean;
+  includeCosyVoicePlan: boolean;
 }): string {
+  const brief = params.audit.episodeBrief;
   const rejectedPreview = params.audit.rejectedItems
     .slice(0, 8)
     .map((r) => `- [${r.tab}] ${r.label}: ${r.reason}`)
     .join('\n');
   const findingsPreview = params.audit.webFindings
     .slice(0, 8)
-    .map((f) => `- ${f.title} (${f.sourceName}) — ${f.url}`)
+    .map(
+      (f) =>
+        `- [${f.epistemicStatus}] ${f.title} (${f.sourceName}${f.publishedOrYear ? ` · ${f.publishedOrYear}` : ''})${f.keyFact ? `: ${f.keyFact}` : ''} — ${f.url}`,
+    )
     .join('\n');
+  const acceptedVideosPreview = params.audit.acceptedVideos
+    .slice(0, 6)
+    .map((v) => `- ${v.title} (${v.channel}) — ${v.reason}`)
+    .join('\n');
+
   return [
-    `ممیزی فارسی پرامپت نهایی (${params.topic})`,
-    `مدل استفاده‌شده: ${params.modelUsed}`,
-    `وضعیت تأیید منابع: یوتیوب ${params.counts.youtubeAccepted} · رادار ${params.counts.radarAccepted} · کانال‌های مرجع ${params.counts.channelsAccepted} · پایتون ${params.counts.pythonAccepted} · موارد نامرتبط حذف‌شده ${params.counts.rejectedTotal}`,
-    params.groundingWarning ? `هشدار جستجوی زنده: ${params.groundingWarning}` : '',
-    findingsPreview ? `\nیافته‌های علمی و منابع تأییدشده:\n${findingsPreview}` : '',
-    rejectedPreview ? `\nنمونه نویزهای حذف‌شده:\n${rejectedPreview}` : '',
+    `# ممیزی فارسی پرامپت نهایی (${params.topic})`,
+    `مدل استفاده‌شده Gemini: ${params.modelUsed}`,
+    params.hasYouTubeKey
+      ? `وضعیت منابع ممیزی‌شده: یوتیوب ${params.counts.youtubeAccepted} · رادار ${params.counts.radarAccepted} · پایتون ${params.counts.pythonAccepted} · کانال‌های مرجع ${params.counts.channelsAccepted} · یافته‌های وب ${params.counts.webFindingsCount} · موارد نامرتبط حذف‌شده ${params.counts.rejectedTotal}`
+      : `حالت تحلیل مستقیم Gemini (بدون کلید یوتیوب) · یافته‌های علمی وب: ${params.counts.webFindingsCount}`,
+    params.audit.completenessNoteFa ? `ارزیابی داده: ${params.audit.completenessNoteFa}` : '',
+    params.groundingWarning ? `هشدار جستجوی وب: ${params.groundingWarning}` : '',
+    brief?.persianSummaryFa ? `\n## جمع‌بندی تحلیلی Gemini\n${brief.persianSummaryFa}` : '',
+    brief?.unfairAdvantageAngle ? `\nزاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}` : '',
+    brief && brief.recommendedTitles.length > 0
+      ? `\nتیترهای پیشنهادی اولیه:\n${brief.recommendedTitles.map((t) => `- ${t}`).join('\n')}`
+      : '',
+    acceptedVideosPreview ? `\n## مرجع‌های ویدئویی تأییدشده\n${acceptedVideosPreview}` : '',
+    findingsPreview ? `\n## یافته‌های علمی و منابع تأییدشده\n${findingsPreview}` : '',
+    rejectedPreview ? `\n## نمونه نویزهای حذف‌شده\n${rejectedPreview}` : '',
     '',
-    'لطفاً خروجی انگلیسی را دقیقاً روی این محورها ممیزی کن:',
-    '۱. وفاداری کامل به هویت کانال V2.1 (لحن سرگرم‌کننده-علمی سینمایی و کنجکاو، نه کتاب درسی خشک)، جداسازی «What We Know / What It Means / What We Still Don’t Know»، اصل Show How We Know و برچسب‌های شواهد.',
-    '۲. راستی‌آزمایی اعداد، تاریخ‌ها، واحدها و فیزیک متناسب با همین موضوع (سیاه‌چاله‌ها فقط یک مثال است، نه کل استاندارد).',
-    '۳. چک کردن سلسله‌مراتب سئوی ۲۰۲۵–۲۰۲۶ یوتیوب (زیرنویس گفتاری > تیتر زیر ۶۰ کاراکتر با کلیدواژه در ۳–۵ کلمه اول > دیسکریپشن با کلیدواژه در ۱۵۰ کاراکتر اول و چپترهای `00:00` > ۳–۵ تگ > ۳–۵ هشتگ و هرگز بیشتر از ۶۰)، و سیاست‌های Inauthentic Content، افشای Altered/Synthetic Content (بله/خیر)، EDSA و اعتباردهی ESA/ESA-Webb CC BY 4.0 روی تصویر یا تیتراژ پایانی.',
-    '۴. گزارش امتیاز Red Team روی ۱۰ بعد (قدرت موضوع، تازگی ترند، سناریو، تامنیل، تیتر، قلاب، سئوی به‌روز، تگ/هشتگ، مقایسه با رقبا، ایمنی فکت/سیاست) و بازنویسی هر بعد زیر ۸.۵/۱۰.',
-    '۵. تأیید دقیق چیدمان ۲ فایل خروجی بدون [PAUSE]: فایل ۱ (`cosyvoice_production_script.txt` با بالا: پکیجینگ، بدنه: تایم‌استمپ‌شده با کد انتخابی از کل A–Q و متن کامل `Instruction:`، پایین: دیسکریپشن/تگ/هشتگ) و فایل ۲ (`clean_tts_script.txt` فقط نریشن خالص انگلیسی برای Test AI بدون تکرار در چت).',
+    '## چک‌لیست ممیزی خروجی انگلیسی هوش مصنوعی مقصد',
+    '۱. وفاداری به هویت کانال V2.1: لحن سرگرم‌کننده-علمی سینمایی و کنجکاو برای یک بیننده باهوش (نه کتاب درسی خشک)، اجرای اصل «Show How We Know» و تفکیک روشن «What We Know / What It Means / What We Still Don’t Know».',
+    '۲. راستی‌آزمایی موضوعی (نه فقط مثال سیاه‌چاله‌ها): تمام اعداد، تاریخ‌ها، واحدها، بازه خطا، تبدیل‌ها و فیزیک همین موضوع روی منابع NASA / ESA / STScI / arXiv چک شده باشند.',
+    '۳. سئوی ۲۰۲۵–۲۰۲۶ و سیاست‌های یوتیوب: رعایت ترتیب وزن (زیرنویس گفتاری در ۳۰–۶۰ ثانیه اول > تیتر زیر ۶۰ کاراکتر با کلیدواژه در ۳–۵ کلمه اول > دیسکریپشن با کلیدواژه در ۱۵۰ کاراکتر اول و چپترهای `00:00` > ۳–۵ تگ > ۳–۵ هشتگ حداکثر، هرگز >۶۰)، ایمنی Inauthentic Content، افشای Altered/Synthetic (بله/خیر)، EDSA و اعتباردهی ESA/ESA-Webb CC BY 4.0 روی تصویر یا تیتراژ.',
+    '۴. گزارش ۱۰ بعدی Red Team: بررسی امتیاز هر ۱۰ محور و بازنویسی هر محور زیر ۸.۵/۱۰ پیش از تحویل.',
+    params.includeCosyVoicePlan
+      ? '۵. کنترل دقیق چیدمان ۲ فایل خروجی بدون `[PAUSE]`: فایل ۱ (`cosyvoice_production_script.txt` با بالا: پکیجینگ و تیترها، بدنه: بخش‌های تایم‌استمپ‌شده همراه با کد انتخابی از A–Q و متن کامل `Instruction:`، پایین: دیسکریپشن/چپتر/تگ/هشتگ) و فایل ۲ (`clean_tts_script.txt` فقط نریشن خالص انگلیسی بدون تایم‌استمپ و برچسب برای بخش تست AI و گویندگی، بدون تکرار متن کامل در چت).'
+      : '۵. کنترل نریشن خالص انگلیسی (`clean_tts_script.txt`) بدون `[PAUSE]` و بدون تکرار در چت.',
   ]
     .filter(Boolean)
     .join('\n');
 }
 
-function buildFallbackEnglishPrompt(params: {
+function resolveWorkflowDirective(workflow: string): string {
+  if (workflow === 'phase1') {
+    return 'PHASE 1 ONLY (Packaging & Concept Lock): Produce 3 sharpest title + thumbnail + 0–5s hook concepts anchored to verified science and competitor gaps, plus brief outline options. Pause for creator angle selection before drafting full narration.';
+  }
+  if (workflow === 'phase2') {
+    return 'PHASE 2 (Full Script Execution): Assume title/angle direction is approved below and deliver the complete, publication-grade production package and both `.txt` deliverables directly.';
+  }
+  return 'SINGLE-PASS MASTER PRODUCTION: Deliver full viral packaging, timed production script, SEO package, and clean TTS narration in one clean pass adhering strictly to the 2-file contract below.';
+}
+
+function compileFinalEnglishPrompt(params: {
   input: GeminiResearchInput;
   resolvedPillar: ResolvedChannelPillarId;
   resolvedNarrativeMode: ResolvedNarrativeModeId;
   cosyCodes: readonly CosyVoiceInstructionCode[];
+  plan: GeminiTabExecutionPlan;
   audit: GeminiAuditPacket;
+  hasYouTubeKey: boolean;
 }): string {
-  const { input, audit } = params;
+  const { input, audit, plan } = params;
+  const brief = audit.episodeBrief;
+
   const acceptedVideosBlock = audit.acceptedVideos
     .slice(0, 14)
     .map(
@@ -873,23 +1054,74 @@ function buildFallbackEnglishPrompt(params: {
         `- [${v.tab}] ${v.title} — ${v.channel} (${v.views ?? '?'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${v.reason}`,
     )
     .join('\n');
+
   const acceptedChannelsBlock = audit.acceptedChannels
     .map(
       (c) =>
-        `- ${c.title} (${c.subscribers.toLocaleString()} subs, median ${c.medianViews.toLocaleString()} views) | Winning words: ${c.winningTitleWords.join(', ')} | Outliers: ${c.topOutliers.join(' ; ')}`,
+        `- ${c.title} (${c.subscribers.toLocaleString()} subs, median ${c.medianViews.toLocaleString()} views) | Winning words: ${c.winningTitleWords.join(', ') || 'n/a'} | Outliers: ${c.topOutliers.join(' ; ') || 'n/a'}`,
     )
     .join('\n');
+
   const webBlock = audit.webFindings
-    .slice(0, 10)
+    .slice(0, 12)
     .map(
       (w) =>
         `- [${w.epistemicStatus}] ${w.title} (${w.sourceName}${w.publishedOrYear ? `, ${w.publishedOrYear}` : ''}): ${w.keyFact} | ${w.url}`,
     )
     .join('\n');
 
+  const rejectedNoiseBlock =
+    audit.rejectedItems.length > 0
+      ? audit.rejectedItems
+          .slice(0, 8)
+          .map((r) => `- Rejected [${r.tab}] "${r.label}" — Reason: ${r.reason}`)
+          .join('\n')
+      : '';
+
+  const briefLines: string[] = [];
+  if (brief) {
+    if (brief.unfairAdvantageAngle) {
+      briefLines.push(`- Differentiated Angle: ${brief.unfairAdvantageAngle}`);
+    }
+    if (brief.keyPhysicalMechanisms.length > 0) {
+      briefLines.push(
+        `- Core Physical Mechanisms & Evidence to Explain:\n${brief.keyPhysicalMechanisms.map((m) => `  * ${m}`).join('\n')}`,
+      );
+    }
+    if (brief.commonMisconceptions.length > 0) {
+      briefLines.push(
+        `- Misconceptions / Clickbait Myths to Address Calmly:\n${brief.commonMisconceptions.map((m) => `  * ${m}`).join('\n')}`,
+      );
+    }
+    if (brief.openQuestions.length > 0) {
+      briefLines.push(
+        `- Honest Open Questions ("What We Still Don't Know"):\n${brief.openQuestions.map((q) => `  * ${q}`).join('\n')}`,
+      );
+    }
+    if (brief.recommendedTitles.length > 0) {
+      briefLines.push(
+        `- Seed Title Directions (<60 chars target — refine & score in Red Team):\n${brief.recommendedTitles.map((t) => `  * ${t}`).join('\n')}`,
+      );
+    }
+    if (brief.recommendedHooks.length > 0) {
+      briefLines.push(
+        `- Seed 0–5s Visual/Tension Hooks:\n${brief.recommendedHooks.map((h) => `  * ${h}`).join('\n')}`,
+      );
+    }
+    if (brief.seoPrimaryKeywords.length > 0) {
+      briefLines.push(`- Primary Spoken & SEO Keywords: ${brief.seoPrimaryKeywords.join(', ')}`);
+    }
+    if (brief.disambiguatedSearchQueries.length > 0) {
+      briefLines.push(
+        `- Clean Verification Search Queries: ${brief.disambiguatedSearchQueries.join(' | ')}`,
+      );
+    }
+  }
+
   return [
     `# PRODUCTION SCRIPT BRIEF — ${input.topic}`,
     `Mode: ${input.mode} | Workflow: ${input.workflow} | Tone: ${input.tone} | Target Length: ${input.lengthLabel} | Audience Depth: ${input.audienceDepth}`,
+    `Workflow Execution Directive: ${resolveWorkflowDirective(input.workflow)}`,
     input.includeChannelIdentity
       ? buildGeminiChannelContext({
           pillar: params.resolvedPillar,
@@ -898,13 +1130,21 @@ function buildFallbackEnglishPrompt(params: {
           voiceCard: input.voiceCard,
         })
       : '',
-    input.manualBrief?.trim() ? `\n# CREATOR BRIEF\n${input.manualBrief.trim()}` : '',
-    `\n# VERIFIED PRIMARY WEB & PAPER FINDINGS\n${webBlock || '- Verify all measurements against NASA/ESA/STScI/arXiv before claiming specifics.'}`,
-    `\n# CURATED YOUTUBE BENCHMARKS (NOISE-FILTERED)\n${acceptedVideosBlock || '- None accepted.'}`,
-    `\n# VERIFIED AUTHORITY CHANNELS\n${acceptedChannelsBlock || '- None accepted.'}`,
-    `\n# MULTI-STAGE VERIFICATION, LIVE TRENDS & YOUTUBE 2025/2026 COMPLIANCE\n- Run live web search (when available) for CURRENT viral packaging/scenario trends, retention pacing, YouTube SEO/policy updates, and primary science sources strictly serving Channel Identity V2.1 (declare [WEB SEARCH UNAVAILABLE] + exact [SEARCH QUERY] items if search is unavailable).\n- Verify all numbers, dates, units, error bars, and physics for THIS specific topic (black holes are only one example).\n- Check Inauthentic Content safety, Altered/Synthetic Content disclosure (YES/NO), EDSA framing, and ESA/ESA-Webb CC BY 4.0 on-screen/end-credit attribution.`,
-    `\n${buildGeminiHumanizerRules()}`,
-    input.includeCosyVoicePlan ? `\n${buildGeminiCosyVoiceContext(params.cosyCodes)}` : '',
+    input.manualBrief?.trim() ? `# CREATOR BRIEF\n${input.manualBrief.trim()}` : '',
+    briefLines.length > 0
+      ? `# GEMINI STRATEGIC & SCIENTIFIC INTELLIGENCE PACKET\n${briefLines.join('\n')}`
+      : '',
+    `# VERIFIED PRIMARY WEB & PAPER FINDINGS\n${webBlock || `- Search/verify primary announcements and papers from NASA, ESA, STScI, JPL, and arXiv specifically for "${input.topic}" before citing exact error bars or dates.`}`,
+    params.hasYouTubeKey
+      ? `# CURATED YOUTUBE BENCHMARKS (NOISE-FILTERED BY GEMINI)\nPlanned Queries -> YouTube: "${plan.youtubeSearch.query}" | Radar: "${plan.opportunityRadar.query}"\n${acceptedVideosBlock || '- No high-authority YouTube benchmarks passed strict noise filtering; beat generic explainers using deeper primary physics and sharper visual curiosity.'}`
+      : `# RESEARCH & BENCHMARK SEARCH PROTOCOL (NO YOUTUBE API KEY IN SESSION)\nExecute live web search (or clearly emit [WEB SEARCH UNAVAILABLE] + exact [SEARCH QUERY] items) for top-performing English space-science documentaries on "${plan.youtubeSearch.query}", NASA/ESA/STScI press releases, and current arXiv findings. NEVER invent URLs, view counts, or quotes.`,
+    acceptedChannelsBlock ? `# VERIFIED AUTHORITY CHANNELS\n${acceptedChannelsBlock}` : '',
+    rejectedNoiseBlock
+      ? `# FILTERED NOISE & HOMONYMS TO STRICTLY AVOID\n${rejectedNoiseBlock}`
+      : '',
+    `# MULTI-STAGE VERIFICATION, LIVE TRENDS & YOUTUBE 2025/2026 COMPLIANCE\n- Active Web Check: If you have live browsing/search enabled, verify current viral space-science packaging, retention pacing, and primary mission updates right now; if search is disabled in your session, declare [WEB SEARCH UNAVAILABLE] and list exact unverified items cleanly instead of fabricating URLs.\n- Subject-Specific Fact Audit: Independently verify EVERY measurement, instrument, date, physical unit, and arithmetic conversion for "${input.topic}" (black holes are only an illustration).\n- Policy & Attribution Gate: Ensure Inauthentic Content originality (human synthesis + transformative commentary), state Altered/Synthetic Content disclosure (YES if realistic AI visuals/voice clone scenes depict real people/places, NO if pure 2D educational diagrams/animations + voice guidance), pass EDSA framing, and attach ESA / ESA-Webb CC BY 4.0 credit text for any ESA imagery.`,
+    buildGeminiHumanizerRules(),
+    input.includeCosyVoicePlan ? buildGeminiCosyVoiceContext(params.cosyCodes) : '',
   ]
     .filter(Boolean)
     .join('\n\n');
@@ -931,7 +1171,7 @@ export async function runGeminiOrchestratedResearch(
   const runPy = options?.deps?.runPythonScout ?? defaultRunPythonScout;
 
   const isAndroid = Boolean(input.isAndroid);
-  const maxRounds = Math.max(1, Math.min(3, Math.round(input.maxRounds ?? 2)));
+  const maxRounds = Math.max(1, Math.min(2, Math.round(input.maxRounds ?? 2)));
   const hasYouTubeKey = Boolean(input.youtubeApiKey?.trim());
 
   const combinedTopicText = [topic, input.manualBrief].filter(Boolean).join(' ');
@@ -948,16 +1188,24 @@ export async function runGeminiOrchestratedResearch(
     mode: input.mode === 'short' ? 'short' : 'long',
   });
 
-  const sharedContext = [
-    buildGeminiChannelContext({
-      pillar: resolvedPillar,
-      narrativeMode: resolvedNarrativeMode,
-      productionLevel: input.productionLevel,
-      voiceCard: input.voiceCard,
-    }),
-    buildGeminiTabsCatalog(isAndroid),
-    buildGeminiQualityPolicy(),
-  ].join('\n\n');
+  // Share one session object across the entire research run so exhausted/cooldown models
+  // and grounding availability persist across calls (no cascading multi-sweep RPM storms).
+  const session = createGeminiSession();
+
+  const planSystemContext = buildPlanSystemContext(
+    resolvedPillar,
+    resolvedNarrativeMode,
+    isAndroid,
+  );
+  const auditSystemContext = buildAuditSystemContext({
+    pillar: resolvedPillar,
+    narrativeMode: resolvedNarrativeMode,
+    productionLevel: input.productionLevel,
+    mode: input.mode,
+    tone: input.tone,
+    lengthLabel: input.lengthLabel,
+    audienceDepth: input.audienceDepth,
+  });
 
   const fallbackHistory: GeminiFallbackEvent[] = [];
   const pushFallbackEvents = (events: GeminiFallbackEvent[]) => {
@@ -969,10 +1217,10 @@ export async function runGeminiOrchestratedResearch(
       if (!exists) fallbackHistory.push(ev);
     }
   };
+
   const warnings: string[] = [];
   let modelUsed = '';
   let grounded = false;
-  let groundingBlockedForRun = false;
   let groundingWarning: string | undefined;
   const allGroundedSources: GroundedSource[] = [];
   const allSearchQueries: string[] = [];
@@ -1009,7 +1257,7 @@ export async function runGeminiOrchestratedResearch(
 
   if (!hasYouTubeKey) {
     warnings.push(
-      'کلید YouTube Data API تنظیم نشده است؛ تب‌های یوتیوب/رادار/آنالایزر اجرا نشدند و خروجی بر پایه تحقیق و دانش علمی Gemini ساخته شد.',
+      'کلید YouTube Data API تنظیم نشده است؛ تب‌های یوتیوب/رادار/آنالایزر اجرا نشدند و تحقیق بر پایه دانش علمی و جستجوی وب Gemini ساخته شد.',
     );
   }
 
@@ -1023,78 +1271,82 @@ export async function runGeminiOrchestratedResearch(
     }
     roundsCompleted = round;
 
-    // ── STAGE 1: PLAN ──
+    // ── STEP 1: LIGHTWEIGHT QUERY & TARGET PLAN ──
     options?.onProgress?.({
       stage: round === 1 ? 'plan' : 'refine_loop',
       round,
-      maxRounds,
+      maxRounds: effectiveMaxRounds,
       messageFa:
         round === 1
-          ? 'مرحله ۱/۵: برنامه‌ریزی کوئری و فیلترهای ۴ تب با Gemini…'
-          : `دور ${round}/${maxRounds}: اصلاح کوئری‌ها و تکمیل منابع ضعیف…`,
-      progressPct: round === 1 ? 14 : 62,
+          ? 'مرحله ۱/۴: طراحی کوئری‌های دقیق و فیلتر ۴ تب با Gemini…'
+          : `دور ${round}/${effectiveMaxRounds}: اصلاح کوئری‌ها و جستجوی دقیق‌تر…`,
+      progressPct: round === 1 ? 15 : 62,
       activeModel: modelUsed || undefined,
     });
 
     if (round === 1 || !mergedAudit?.refinementAdvice) {
-      const planPrompt = [
-        `TOPIC: "${topic}"`,
-        input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
-        `TARGET FORMAT: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}`,
-        round > 1 && mergedAudit
-          ? `PREVIOUS ROUND SHORTFALL: ${mergedAudit.completenessNoteFa}. Avoid previous weak queries and disambiguate even more tightly.`
-          : '',
-        'Return STRICT JSON ONLY with this exact schema (no markdown fences needed):',
-        JSON.stringify({
-          rationaleFa: 'توضیح کوتاه فارسی درباره استراتژی انتخاب کوئری و کانال‌ها',
-          youtubeSearch: {
-            query: 'disambiguated space science English query',
-            order: 'relevance',
-            duration: input.mode === 'short' ? 'short' : 'long',
-            days: 365,
-            count: 15,
-            language: 'en',
-            region: '',
-          },
-          opportunityRadar: {
-            query: 'disambiguated space science English query',
-            order: 'viewCount',
-            duration: input.mode === 'short' ? 'short' : 'long',
-            days: 180,
-            count: 20,
-            language: 'en',
-          },
-          channelAnalyzerTargets: ['@astrumspace', '@coolworldslab'],
-          pythonScout: {
-            enabled: isAndroid,
-            topic: 'disambiguated space science English topic',
-            since: 'month',
-            length: input.mode === 'short' ? 'short' : 'long',
-            sort: 'breakout',
-            maxResults: 15,
-          },
-        }),
-      ]
-        .filter(Boolean)
-        .join('\n');
+      if (hasYouTubeKey || round === 1) {
+        const planPrompt = [
+          `TOPIC: "${topic}"`,
+          input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
+          `TARGET FORMAT: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}`,
+          round > 1 && mergedAudit
+            ? `PREVIOUS ROUND SHORTFALL: ${mergedAudit.completenessNoteFa}. Disambiguate even more tightly.`
+            : '',
+          'Return STRICT JSON ONLY with this exact schema:',
+          JSON.stringify({
+            rationaleFa: 'توضیح کوتاه فارسی درباره انتخاب کوئری و کانال‌ها',
+            youtubeSearch: {
+              query: 'disambiguated space science English query',
+              order: 'relevance',
+              duration: input.mode === 'short' ? 'short' : 'long',
+              days: 365,
+              count: 15,
+              language: 'en',
+              region: '',
+            },
+            opportunityRadar: {
+              query: 'disambiguated space science English query',
+              order: 'viewCount',
+              duration: input.mode === 'short' ? 'short' : 'long',
+              days: 180,
+              count: 20,
+              language: 'en',
+            },
+            channelAnalyzerTargets: ['@astrumspace', '@coolworldslab'],
+            pythonScout: {
+              enabled: isAndroid,
+              topic: 'disambiguated space science English topic',
+              since: 'month',
+              length: input.mode === 'short' ? 'short' : 'long',
+              sort: 'breakout',
+              maxResults: 15,
+            },
+          }),
+        ]
+          .filter(Boolean)
+          .join('\n');
 
-      const planRes = await callGemini({
-        apiKey: input.geminiApiKey,
-        systemInstruction: sharedContext,
-        prompt: planPrompt,
-        selectedModel: input.selectedModel,
-        discoveredModels: input.discoveredModels,
-        jsonMode: true,
-        maxOutputTokens: 1536,
-        signal: options?.signal,
-        onModelAttempt: (m) => {
-          modelUsed = m;
-        },
-      });
-      modelUsed = planRes.model;
-      pushFallbackEvents(planRes.fallbackHistory);
-      const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRes.text));
-      lastPlan = sanitizePlan(parsedPlanRaw, topic, input.mode, isAndroid);
+        const planRes = await callGemini({
+          apiKey: input.geminiApiKey,
+          systemInstruction: planSystemContext,
+          prompt: planPrompt,
+          selectedModel: input.selectedModel,
+          discoveredModels: input.discoveredModels,
+          jsonMode: true,
+          thinkingMode: 'none',
+          maxOutputTokens: 2048,
+          session,
+          signal: options?.signal,
+          onModelAttempt: (m) => {
+            modelUsed = m;
+          },
+        });
+        modelUsed = planRes.model;
+        pushFallbackEvents(planRes.fallbackHistory);
+        const parsedPlanRaw = asRecord(extractJsonFromGeminiText(planRes.text));
+        lastPlan = sanitizePlan(parsedPlanRaw, topic, input.mode, isAndroid);
+      }
     } else {
       const adv = mergedAudit.refinementAdvice;
       lastPlan = sanitizePlan(
@@ -1123,13 +1375,15 @@ export async function runGeminiOrchestratedResearch(
       );
     }
 
-    // ── STAGE 2: EXECUTE REAL IN-APP TABS ──
+    // ── STEP 2: EXECUTE REAL IN-APP TABS ──
     options?.onProgress?.({
       stage: 'execute_tabs',
       round,
-      maxRounds,
-      messageFa: `مرحله ۲/۵ (دور ${round}): اجرای واقعی یوتیوب، رادار، چنل آنالایزر${isAndroid ? ' و پایتون اسکات' : ''}…`,
-      progressPct: round === 1 ? 34 : 72,
+      maxRounds: effectiveMaxRounds,
+      messageFa: hasYouTubeKey
+        ? `مرحله ۲/۴ (دور ${round}): اجرای واقعی یوتیوب، رادار، چنل آنالایزر${isAndroid ? ' و پایتون اسکات' : ''}…`
+        : 'مرحله ۲/۴: آماده‌سازی زمینه علمی و استخراج منابع با Gemini…',
+      progressPct: round === 1 ? 38 : 72,
       activeModel: modelUsed,
     });
 
@@ -1201,8 +1455,7 @@ export async function runGeminiOrchestratedResearch(
 
       await Promise.all(tasks);
 
-      // Run Channel Analyzer sequentially on up to 2–3 strong targets
-      for (const target of lastPlan.channelAnalyzerTargets.slice(0, 3)) {
+      for (const target of lastPlan.channelAnalyzerTargets.slice(0, 2)) {
         if (options?.signal?.aborted) break;
         try {
           const ch = await runChannel(target, ytKey, options?.signal);
@@ -1231,28 +1484,36 @@ export async function runGeminiOrchestratedResearch(
 
     lastRawSnapshot = snapshot;
 
-    // ── STAGE 3: AUDIT & GOOGLE SEARCH GROUNDING ──
+    // ── STEP 3: AUDIT NOISE + GOOGLE SEARCH GROUNDING + EPISODE STRATEGY PACKET ──
     options?.onProgress?.({
       stage: 'audit_ground',
       round,
-      maxRounds,
-      messageFa: `مرحله ۳/۵ (دور ${round}): ممیزی نویز و جستجوی زنده NASA/arXiv با Google Search…`,
-      progressPct: round === 1 ? 54 : 82,
+      maxRounds: effectiveMaxRounds,
+      messageFa: `مرحله ۳/۴ (دور ${round}): ممیزی نویز، فکت‌چک Google Search و استخراج زاویه علمی…`,
+      progressPct: round === 1 ? 66 : 86,
       activeModel: modelUsed,
     });
 
-    const rawDump = summarizeRawTabsForAudit(snapshot);
+    const rawDump = hasYouTubeKey
+      ? summarizeRawTabsForAudit(snapshot)
+      : 'YouTube Data API tabs were NOT executed in this run (no YouTube key). Focus heavily on scientific web findings and `episodeBrief` mechanics, misconceptions, open questions, hooks, titles, and clean search queries.';
+
     const auditPrompt = [
       `TOPIC: "${topic}"`,
       input.manualBrief?.trim() ? `CREATOR BRIEF: ${input.manualBrief.trim()}` : '',
       'TASK:',
-      '1. Audit EVERY item across all 4 tabs below. Strictly reject music videos, lyrics, homonyms, ads, clickbait, and weak/tiny channels (<5,000 subscribers). Log every rejection in `rejectedItems` with a clear reason.',
-      '2. Use Google Search to verify recent official space-science news, NASA/ESA/STScI announcements, and peer-reviewed papers (arXiv/Nature/Science) for this topic. Include exact source URLs in `webFindings` and label each `epistemicStatus`.',
-      '3. Decide whether quality/quantity is strong enough (`qualityPassed`: true when you have solid relevant science references + primary web findings). If sparse/noisy and refinement can improve it, set `refinementNeeded`: true and provide tighter `refinementAdvice`.',
+      hasYouTubeKey
+        ? '1. Audit EVERY item across all 4 tabs below. Reject music videos, lyrics, homonyms, ads, clickbait, and tiny weak channels (<5,000 subscribers) and log each rejection in `rejectedItems`.'
+        : '1. Leave acceptedVideos/acceptedChannels/rejectedItems empty because YouTube API was not run.',
+      '2. Use Google Search to verify official space-science releases (NASA, ESA, STScI, JPL) and papers (arXiv, Nature, Science) for THIS exact topic. Cite real URLs in `webFindings` with accurate `epistemicStatus`.',
+      '3. Build a sharp `episodeBrief` (curiosity angle, key physical mechanisms, popular myths to debunk calmly, honest open questions, 3 concrete non-clickbait <60-char titles, 2 0-5s visual hooks, SEO keywords, clean search queries, and a crisp `persianSummaryFa`).',
+      hasYouTubeKey
+        ? '4. Set `qualityPassed`: true if relevant science references + web findings are solid; set `refinementNeeded`: true ONLY if accepted references are empty/extremely sparse and better queries would materially fix it.'
+        : '4. Set `qualityPassed`: true and `refinementNeeded`: false.',
       '',
       rawDump,
       '',
-      'Return STRICT JSON ONLY (no prose outside JSON) matching this schema:',
+      'Return STRICT JSON ONLY matching this schema:',
       JSON.stringify({
         acceptedVideos: [
           {
@@ -1299,6 +1560,17 @@ export async function runGeminiOrchestratedResearch(
             epistemicStatus: 'measured',
           },
         ],
+        episodeBrief: {
+          unfairAdvantageAngle: 'Single compelling Show-How-We-Know angle',
+          keyPhysicalMechanisms: ['3 to 5 concrete mechanisms or telescope measurements'],
+          commonMisconceptions: ['2 to 3 popular myths to clarify'],
+          openQuestions: ['2 honest unknowns'],
+          recommendedTitles: ['3 sharp <60-char non-clickbait titles'],
+          recommendedHooks: ['2 concrete 0-5s visual tension openers'],
+          seoPrimaryKeywords: ['4 to 6 primary keywords'],
+          disambiguatedSearchQueries: ['3 clean NASA/arXiv/YouTube search strings'],
+          persianSummaryFa: 'جمع‌بندی کوتاه و کاربردی فارسی از زاویه علمی و کیفیت منابع',
+        },
         qualityPassed: true,
         completenessNoteFa: 'ارزیابی کوتاه فارسی از کفایت و کیفیت داده‌ها',
         refinementNeeded: false,
@@ -1316,20 +1588,19 @@ export async function runGeminiOrchestratedResearch(
 
     const auditRes = await callGemini({
       apiKey: input.geminiApiKey,
-      systemInstruction: sharedContext,
+      systemInstruction: auditSystemContext,
       prompt: auditPrompt,
       selectedModel: input.selectedModel,
       discoveredModels: input.discoveredModels,
-      enableGoogleSearch: !groundingBlockedForRun,
-      jsonMode: groundingBlockedForRun,
-      maxOutputTokens: 4096,
+      enableGoogleSearch: !session.groundingBlocked,
+      jsonMode: session.groundingBlocked,
+      thinkingMode: 'low',
+      maxOutputTokens: 8192,
+      session,
       signal: options?.signal,
     });
     modelUsed = auditRes.model;
     grounded = grounded || auditRes.grounded;
-    if (auditRes.groundingBlocked) {
-      groundingBlockedForRun = true;
-    }
     if (auditRes.groundingWarning && !groundingWarning) {
       groundingWarning = auditRes.groundingWarning;
     }
@@ -1341,14 +1612,15 @@ export async function runGeminiOrchestratedResearch(
     const roundAudit = normalizeAuditPacket(parsedAuditRaw, auditRes.groundedSources);
     mergedAudit = mergeAuditPackets(mergedAudit, roundAudit);
 
-    // ── STAGE 4: BOUNDED QUALITY LOOP ──
-    const enoughAccepted =
-      !hasYouTubeKey ||
-      (mergedAudit.acceptedVideos.length >= 4 && mergedAudit.acceptedChannels.length >= 1);
-    if (
-      round >= effectiveMaxRounds ||
-      (mergedAudit.qualityPassed && enoughAccepted && !mergedAudit.refinementNeeded)
-    ) {
+    // Sparse-only loop guard: avoid unnecessary Round 2 API burn when Round 1 already yielded usable references.
+    const shouldRefine =
+      hasYouTubeKey &&
+      round < effectiveMaxRounds &&
+      ((mergedAudit.acceptedVideos.length === 0 &&
+        (mergedAudit.refinementNeeded || !mergedAudit.qualityPassed)) ||
+        (mergedAudit.acceptedVideos.length < 2 && mergedAudit.refinementNeeded));
+
+    if (!shouldRefine) {
       break;
     }
   }
@@ -1356,99 +1628,43 @@ export async function runGeminiOrchestratedResearch(
   const finalAudit = mergedAudit ?? normalizeAuditPacket({}, allGroundedSources);
   const counts = summarizeCounts(lastRawSnapshot, finalAudit, allGroundedSources);
 
-  // ── STAGE 5: SYNTHESIZE FINAL PROMPTS ──
+  // ── STEP 4: INSTANT DETERMINISTIC FULL PROMPT COMPILER ──
+  // Preserves complete untruncated Channel Identity V2.1 + CosyVoice A–Q + Red Team + 2-File Contract
+  // without burning an extra slow/fragile JSON synthesis call on Gemini free-tier RPM.
   options?.onProgress?.({
     stage: 'synthesize',
     round: roundsCompleted,
-    maxRounds,
-    messageFa: 'مرحله ۵/۵: تولید پرامپت نهایی انگلیسی + ممیزی فارسی…',
-    progressPct: 92,
+    maxRounds: effectiveMaxRounds,
+    messageFa: 'مرحله ۴/۴: ترکیب نهایی پرامپت کامل انگلیسی + ممیزی فارسی…',
+    progressPct: 94,
     activeModel: modelUsed,
   });
 
-  const synthSystem = [
-    sharedContext,
-    buildGeminiHumanizerRules(),
-    input.includeCosyVoicePlan ? buildGeminiCosyVoiceContext(selectedCosyCodes) : '',
-  ]
-    .filter(Boolean)
-    .join('\n\n');
-
-  const synthPrompt = [
-    `Create the final production package for topic: "${topic}"`,
-    input.manualBrief?.trim() ? `Creator brief: ${input.manualBrief.trim()}` : '',
-    `Settings: mode=${input.mode}, workflow=${input.workflow}, tone=${input.tone}, length=${input.lengthLabel}, audienceDepth=${input.audienceDepth}, includeChannelIdentity=${String(input.includeChannelIdentity)}, includeCosyVoicePlan=${String(input.includeCosyVoicePlan)}, persianOutputStyle=${input.persianOutputStyle ?? 'compact'}`,
-    hasYouTubeKey
-      ? ''
-      : 'NOTE: YouTube Data API is NOT configured in this run. Do NOT leave the prompt thin! Include a rich, space-science-accurate research checklist (key observations, physical mechanisms, common misconceptions to debunk, and exact open questions), disambiguated YouTube/Google search queries for the creator, and authoritative NASA/ESA/STScI/arXiv source targets to verify — WITHOUT inventing fake URLs or fake view counts.',
-    '',
-    'CURATED & NOISE-FILTERED DATA PACKET (use ONLY these verified facts/URLs — do NOT invent any URL or rejected noise item):',
-    JSON.stringify({
-      recommendedPlan: lastPlan,
-      acceptedVideos: finalAudit.acceptedVideos.slice(0, 16),
-      acceptedChannels: finalAudit.acceptedChannels,
-      rejectedNoiseCount: finalAudit.rejectedItems.length,
-      rejectedExamples: finalAudit.rejectedItems.slice(0, 8),
-      webFindings: finalAudit.webFindings.slice(0, 12),
-    }),
-    '',
-    'Return STRICT JSON ONLY with exactly these 2 keys:',
-    JSON.stringify({
-      englishPrompt:
-        'A complete, copy-paste-ready PURE ENGLISH prompt for an external LLM containing the FULL optimized Channel Identity V2.1 (Space Science Entertainment, channel-wide portfolio vs active brief, Show How We Know, 2025/2026 Inauthentic/Altered/EDSA/ESA-Webb policies), the FULL optimized CosyVoice 3 A-Q Master Library + Usage Guide (letting the external AI pick codes per section), live trend/retention/SEO search requirements anchored to Channel Identity, topic-specific verification, humanizer Pass B >=40/50 + exact numeric constraints, 10-dimension Brutal Red Team Self-Attack (<8.5/10 rewrite), 2025/2026 YouTube SEO hierarchy, and the EXACT 2-file contract: cosyvoice_production_script.txt (Top Packaging -> Body timed A-Q verbatim Instruction -> Bottom SEO with 00:00 chapters + 3-5 tags + 3-5 hashtags) + clean_tts_script.txt (PURE spoken narration ONLY for Test AI, ZERO [PAUSE]) + concise Audit Summary Report.',
-      persianAuditPrompt:
-        'A clear, structured PERSIAN (fa) audit prompt summarizing verified sources or research checklist, rejected noise, Channel Identity V2.1 fidelity, multi-topic verification, 2025/2026 YouTube SEO hierarchy & Inauthentic/Altered/EDSA/ESA-Webb compliance, 10-dimension Red Team scores check, Pass B/TTS readiness, and strict check of the 2-file layout (cosyvoice_production_script.txt Top/Body/Bottom with A-Q + clean_tts_script.txt pure spoken narration ONLY, ZERO [PAUSE]).',
-    }),
-  ]
-    .filter(Boolean)
-    .join('\n');
-
-  const synthRes = await callGemini({
-    apiKey: input.geminiApiKey,
-    systemInstruction: synthSystem,
-    prompt: synthPrompt,
-    selectedModel: input.selectedModel,
-    discoveredModels: input.discoveredModels,
-    jsonMode: true,
-    maxOutputTokens: 6144,
-    signal: options?.signal,
+  const englishPrompt = compileFinalEnglishPrompt({
+    input,
+    resolvedPillar,
+    resolvedNarrativeMode,
+    cosyCodes: selectedCosyCodes,
+    plan: lastPlan,
+    audit: finalAudit,
+    hasYouTubeKey,
   });
-  modelUsed = synthRes.model;
-  pushFallbackEvents(synthRes.fallbackHistory);
 
-  const parsedSynth = asRecord(extractJsonFromGeminiText(synthRes.text));
-  const rawEnglish =
-    typeof parsedSynth?.englishPrompt === 'string' ? parsedSynth.englishPrompt : '';
-  const rawPersian =
-    typeof parsedSynth?.persianAuditPrompt === 'string' ? parsedSynth.persianAuditPrompt : '';
-
-  const englishPrompt =
-    rawEnglish.trim().length > 120
-      ? rawEnglish.trim()
-      : buildFallbackEnglishPrompt({
-          input,
-          resolvedPillar,
-          resolvedNarrativeMode,
-          cosyCodes: selectedCosyCodes,
-          audit: finalAudit,
-        });
-
-  const persianAuditPrompt =
-    rawPersian.trim().length > 40
-      ? rawPersian.trim()
-      : buildFallbackPersianAuditPrompt({
-          topic,
-          modelUsed,
-          counts,
-          audit: finalAudit,
-          groundingWarning,
-        });
+  const persianAuditPrompt = compilePersianAuditPrompt({
+    topic,
+    modelUsed,
+    counts,
+    audit: finalAudit,
+    groundingWarning,
+    hasYouTubeKey,
+    includeCosyVoicePlan: input.includeCosyVoicePlan,
+  });
 
   options?.onProgress?.({
     stage: 'done',
     round: roundsCompleted,
-    maxRounds,
-    messageFa: 'تحقیق هوشمند ۵ مرحله‌ای با Gemini تکمیل شد.',
+    maxRounds: effectiveMaxRounds,
+    messageFa: 'تحقیق هوشمند Gemini و ترکیب پرامپت نهایی تکمیل شد.',
     progressPct: 100,
     activeModel: modelUsed,
   });
@@ -1508,6 +1724,7 @@ export async function runGeminiScriptAudit(
   }
 
   const callGemini = options?.callGemini ?? generateWithGemini;
+  const session = createGeminiSession();
   const systemInstruction = [
     buildGeminiChannelContext({
       pillar: input.pillar,
@@ -1563,7 +1780,9 @@ export async function runGeminiScriptAudit(
     selectedModel: input.selectedModel,
     discoveredModels: input.discoveredModels,
     jsonMode: true,
-    maxOutputTokens: 4096,
+    thinkingMode: 'low',
+    maxOutputTokens: 6144,
+    session,
     signal: options?.signal,
   });
 
