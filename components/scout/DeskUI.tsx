@@ -8,6 +8,7 @@ import {
   Orbit,
   Search,
   SlidersHorizontal,
+  Sparkles,
   Telescope,
   X,
 } from 'lucide-react-native';
@@ -360,6 +361,73 @@ export function ApiKeyStatusPill({
       ]}
     >
       <Icon size={12.5} color={color} strokeWidth={2} />
+      <Text numberOfLines={1} style={[ui.keyPillText, { color }]}>
+        {label}
+      </Text>
+    </PressableFeedback>
+  );
+}
+
+export function GeminiApiStatusPill({
+  configured,
+  status,
+  onPress,
+  compact = false,
+  accessibilityLabel = 'Configure Gemini API key in Settings',
+}: {
+  configured: boolean;
+  status: string;
+  onPress: () => void;
+  compact?: boolean;
+  accessibilityLabel?: string;
+}) {
+  const palette = useScoutPalette();
+  const deskUi = useDeskUi();
+  const isInvalid = configured && status === 'Invalid';
+  const isQuota = configured && status === 'Quota';
+  const isReady = configured && !isInvalid && !isQuota;
+  const color = isReady
+    ? palette.nebula
+    : isInvalid
+      ? palette.danger
+      : isQuota
+        ? palette.amber
+        : palette.quiet;
+  const Icon = isReady ? Sparkles : isInvalid ? AlertTriangle : isQuota ? AlertCircle : Sparkles;
+  const label = isReady
+    ? compact
+      ? 'AI'
+      : 'Gemini Ready'
+    : isInvalid
+      ? compact
+        ? 'AI!'
+        : 'Gemini Invalid'
+      : isQuota
+        ? compact
+          ? 'Quota'
+          : 'Gemini Quota'
+        : compact
+          ? 'Set AI'
+          : 'Set Gemini';
+  return (
+    <PressableFeedback
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      hitSlop={6}
+      onPress={onPress}
+      style={[
+        ui.keyPill,
+        compact && ui.keyPillCompact,
+        isReady
+          ? { backgroundColor: palette.nebulaSoft, borderColor: palette.nebulaBorder }
+          : isInvalid
+            ? [ui.keyPillInvalid, deskUi.keyPillInvalid]
+            : isQuota
+              ? [ui.keyPillMissing, deskUi.keyPillMissing]
+              : { backgroundColor: palette.glass, borderColor: palette.lineStrong },
+      ]}
+    >
+      <Icon size={12} color={color} strokeWidth={2} />
       <Text numberOfLines={1} style={[ui.keyPillText, { color }]}>
         {label}
       </Text>
@@ -764,6 +832,10 @@ export const ui = StyleSheet.create({
     minHeight: 36,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  keyPillCompact: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
   },
   keyPillReady: {
     backgroundColor: ink.liveSoft,

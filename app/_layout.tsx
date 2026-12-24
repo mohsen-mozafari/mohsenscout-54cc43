@@ -35,6 +35,7 @@ import { reportErrorToParent } from '@/lib/reportPreviewError';
 import { InstallPrompt } from '@/components/InstallPrompt';
 import { VideoPlayerPortalHost } from '@/components/scout/VideoPlayerModal';
 import { recordDiagnostic, recordException } from '@/lib/scout/crash-log';
+import { useGeminiConnection } from '@/lib/scout/gemini-connection';
 import { useNews } from '@/lib/scout/news-store';
 import { flushResolvedPhotosNow } from '@/lib/scout/resolved-photos';
 import { flushResearchStoreNow, useResearch } from '@/lib/scout/research-store';
@@ -173,6 +174,10 @@ export default function RootLayout() {
       .catch((err: unknown) => {
         recordException('runtime', err, 'Bootstrap session failed');
       });
+    void useGeminiConnection
+      .getState()
+      .initialize()
+      .catch(() => undefined);
     const timer = setTimeout(() => {
       void runStorageMaintenance().catch(() => undefined);
     }, 8000);

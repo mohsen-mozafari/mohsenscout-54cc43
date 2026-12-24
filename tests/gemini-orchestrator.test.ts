@@ -1,0 +1,616 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildGeminiFallbackChain, isSupportedGeminiTextModelId } from '../lib/scout/gemini-models';
+import {
+  discoverGeminiModels,
+  extractJsonFromGeminiText,
+  GeminiApiError,
+  generateWithGemini,
+} from '../lib/scout/gemini-client';
+import {
+  buildGeminiChannelContext,
+  buildGeminiCosyVoiceContext,
+  buildGeminiTabsCatalog,
+} from '../lib/scout/gemini-context';
+import {
+  runGeminiOrchestratedResearch,
+  runGeminiScriptAudit,
+} from '../lib/scout/gemini-orchestrator';
+import type { ChannelAnalysis } from '../lib/scout/channel-analysis';
+import type { OpportunityAnalysis } from '../lib/scout/opportunity';
+
+function makeJsonResponse(status: number, payload: unknown): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+function getRequestUrl(input: RequestInfo | URL): string {
+  if (typeof input === 'string') return input;
+  if (input instanceof URL) return input.toString();
+  return input.url;
+}
+
+void test('gemini-models blocks deprecated and non-text models and builds ordered fallback chain', () => {
+  assert.equal(isSupportedGeminiTextModelId('gemini-helium'), true);
+  assert.equal(isSupportedGeminiTextModelId('gemini-4-hydrogen'), true);
+  assert.equal(isSupportedGeminiTextModelId('gemini-3.5-flash-lite'), true);
+  assert.equal(isSupportedGeminiTextModelId('gemini-1.5-flash'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-1.5-pro'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-2.0-flash'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-pro'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-3-pro-image'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-3.8-flash-tts'), false);
+  assert.equal(isSupportedGeminiTextModelId('gemini-embedding-2'), false);
+  assert.equal(isSupportedGeminiTextModelId('lyria-4'), false);
+
+  const chain = buildGeminiFallbackChain('gemini-4-hydrogen', [
+    'gemini-1.5-flash',
+    'gemini-2.0-flash',
+    'gemini-3.1-pro-preview',
+    'gemini-helium',
+  ]);
+  assert.equal(chain[0], 'gemini-4-hydrogen');
+  assert.equal(chain.includes('gemini-1.5-flash'), false);
+  assert.equal(chain.includes('gemini-2.0-flash'), false);
+  assert.equal(chain.includes('gemini-helium'), true);
+  assert.equal(chain.includes('gemini-3.5-flash-lite'), true);
+  assert.equal(chain.includes('gemini-3.1-pro-preview'), true);
+  assert.equal(new Set(chain).size, chain.length);
+});
+
+void test('gemini-client uses x-goog-api-key header exclusively and never leaks key in URL', async () => {
+  const seen: Array<{ url: string; headerKey: string | null }> = [];
+  const fakeFetch: typeof fetch = async (input, init) => {
+    const url = getRequestUrl(input);
+    const headers = new Headers(init?.headers);
+    seen.push({ url, headerKey: headers.get('x-goog-api-key') });
+    return makeJsonResponse(200, {
+      candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+    });
+  };
+
+  const res = await generateWithGemini({
+    apiKey: 'SECRET_TEST_KEY_123',
+    prompt: 'Say OK',
+    selectedModel: 'gemini-helium',
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(res.text, 'OK');
+  assert.equal(res.model, 'gemini-helium');
+  assert.equal(seen[0]?.headerKey, 'SECRET_TEST_KEY_123');
+  assert.equal(seen[0]?.url.includes('SECRET_TEST_KEY_123'), false);
+  assert.equal(seen[0]?.url.includes('key='), false);
+});
+
+void test('gemini-client immediately falls back on PerDay 429 quota exhaustion and 404 model missing', async () => {
+  const attemptedModels: string[] = [];
+  const fakeFetch: typeof fetch = async (input) => {
+    const url = getRequestUrl(input);
+    const match = url.match(/\/models\/([^:]+):generateContent/);
+    const model = decodeURIComponent(match?.[1] ?? '');
+    attemptedModels.push(model);
+    if (model === 'gemini-helium') {
+      return makeJsonResponse(429, {
+        error: {
+          code: 429,
+          status: 'RESOURCE_EXHAUSTED',
+          message: 'Quota exceeded for metric: generate_content_free_tier_requests PerDay',
+        },
+      });
+    }
+    if (model === 'gemini-4-hydrogen') {
+      return makeJsonResponse(404, {
+        error: { code: 404, status: 'NOT_FOUND', message: 'Model not found' },
+      });
+    }
+    return makeJsonResponse(200, {
+      candidates: [{ content: { parts: [{ text: 'Recovered via fallback' }] } }],
+    });
+  };
+
+  const res = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'hello',
+    selectedModel: 'auto',
+    fetchImpl: fakeFetch,
+  });
+
+  assert.deepEqual(attemptedModels, [
+    'gemini-helium',
+    'gemini-4-hydrogen',
+    'gemini-3.5-flash-lite',
+  ]);
+  assert.equal(res.model, 'gemini-3.5-flash-lite');
+  assert.equal(res.text, 'Recovered via fallback');
+  assert.equal(res.fallbackHistory.length, 2);
+});
+
+void test('gemini-client aborts immediately on invalid API key without trying fallback models', async () => {
+  let calls = 0;
+  const fakeFetch: typeof fetch = async () => {
+    calls += 1;
+    return makeJsonResponse(400, {
+      error: {
+        code: 400,
+        status: 'INVALID_ARGUMENT',
+        message: 'API key not valid. Please pass a valid API key.',
+        details: [{ reason: 'API_KEY_INVALID' }],
+      },
+    });
+  };
+
+  await assert.rejects(
+    () =>
+      generateWithGemini({
+        apiKey: 'BAD_KEY',
+        prompt: 'hello',
+        selectedModel: 'auto',
+        fetchImpl: fakeFetch,
+      }),
+    (err: unknown) => err instanceof GeminiApiError && err.kind === 'invalid_key',
+  );
+  assert.equal(calls, 1);
+});
+
+void test('gemini-client extracts google_search grounding metadata citations cleanly', async () => {
+  const fakeFetch: typeof fetch = async (_input, init) => {
+    const rawBody = typeof init?.body === 'string' ? init.body : '{}';
+    const body = JSON.parse(rawBody) as {
+      tools?: Array<{ google_search?: Record<string, never> }>;
+      generationConfig?: { responseMimeType?: string };
+    };
+    assert.ok(Array.isArray(body.tools) && body.tools.some((t) => Boolean(t.google_search)));
+    assert.equal(body.generationConfig?.responseMimeType, undefined);
+    return makeJsonResponse(200, {
+      candidates: [
+        {
+          content: { parts: [{ text: '{"webFindings":[]}' }] },
+          groundingMetadata: {
+            webSearchQueries: ['NASA solar flare 2026'],
+            groundingChunks: [
+              { web: { uri: 'https://science.nasa.gov/sun/', title: 'NASA Sun Overview' } },
+              { web: { uri: 'https://science.nasa.gov/sun/', title: 'Duplicate URL' } },
+              { web: { uri: 'https://arxiv.org/abs/2601.00001', title: 'Solar Core Paper' } },
+            ],
+          },
+        },
+      ],
+    });
+  };
+
+  const res = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'check sun',
+    enableGoogleSearch: true,
+    jsonMode: true,
+    fetchImpl: fakeFetch,
+  });
+
+  assert.equal(res.grounded, true);
+  assert.equal(res.groundedSources.length, 2);
+  assert.equal(res.searchQueries[0], 'NASA solar flare 2026');
+});
+
+void test('discoverGeminiModels filters out deprecated and non-text models', async () => {
+  const fakeFetch: typeof fetch = async () =>
+    makeJsonResponse(200, {
+      models: [
+        { name: 'models/gemini-1.5-flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-2.0-flash', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-embedding-2', supportedGenerationMethods: ['embedContent'] },
+        { name: 'models/gemini-3-pro-image', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-helium', supportedGenerationMethods: ['generateContent'] },
+        { name: 'models/gemini-4-hydrogen', supportedGenerationMethods: ['generateContent'] },
+      ],
+    });
+
+  const models = await discoverGeminiModels('KEY', { fetchImpl: fakeFetch });
+  assert.deepEqual(models, ['gemini-helium', 'gemini-4-hydrogen']);
+});
+
+void test('extractJsonFromGeminiText handles fenced JSON and trailing text', () => {
+  const parsed = extractJsonFromGeminiText<{ ok: boolean; count: number }>(
+    'Here you go:\n```json\n{"ok":true,"count":3}\n```\nDone!',
+  );
+  assert.deepEqual(parsed, { ok: true, count: 3 });
+});
+
+void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas, and forbids [PAUSE]', () => {
+  const chCtx = buildGeminiChannelContext({
+    pillar: 'defies_expectations',
+    narrativeMode: 'mechanism_scale',
+    productionLevel: 'standard',
+    voiceCard: 'Sharp visual metaphors, calm pace.',
+  });
+  assert.match(chCtx, /CHANNEL IDENTITY/);
+  assert.match(chCtx, /Show How We Know/);
+  assert.match(chCtx, /CREATOR VOICE CARD/);
+
+  const tabsWeb = buildGeminiTabsCatalog(false);
+  assert.match(tabsWeb, /youtubeSearch/);
+  assert.match(tabsWeb, /opportunityRadar/);
+  assert.match(tabsWeb, /channelAnalyzerTargets/);
+  assert.match(tabsWeb, /pythonScout/);
+  assert.match(tabsWeb, /UNAVAILABLE on Web\/iOS/);
+  assert.match(tabsWeb, /Offline RSS news feeds are intentionally DISABLED/);
+
+  const tabsAndroid = buildGeminiTabsCatalog(true);
+  assert.match(tabsAndroid, /AVAILABLE on this Android device/);
+
+  const cosy = buildGeminiCosyVoiceContext(['A', 'D', 'P']);
+  assert.match(cosy, /NEVER write `\[PAUSE\]`/);
+  assert.match(cosy, /clean_tts_script\.txt/);
+  assert.match(cosy, /cosyvoice_production_script\.txt/);
+});
+
+void test('5-stage Gemini orchestrator filters music/tiny channels, loops when sparse, and synthesizes final prompts', async () => {
+  let geminiCallCount = 0;
+  let ytCalls = 0;
+  let auditCalls = 0;
+
+  const mockChannel: ChannelAnalysis = {
+    channelId: 'UCastrum12345678901234',
+    dataset: {
+      channel: {
+        id: 'UCastrum12345678901234',
+        title: 'Astrum',
+        description: 'Space science documentaries',
+        publishedAt: '2014-01-01T00:00:00Z',
+        subscriberCount: 2_100_000,
+        totalViewCount: 300_000_000,
+        videoCount: 400,
+        uploadsPlaylistId: 'UUastrum12345678901234',
+        thumbnail: '',
+      },
+      summary: {
+        videoCount: 30,
+        totalViews: 15_600_000,
+        medianViews: 450_000,
+        meanViews: 520_000,
+        avgUploadGapDays: 5,
+        bestDayOfWeek: 'Saturday',
+        bestHourUTC: 18,
+        topPerformers: [],
+        bottomPerformers: [],
+      },
+      videos: [],
+      generatedAt: '2026-12-20T00:00:00Z',
+    },
+    windowDays: null,
+    candidates: [],
+    viewsSkew: null,
+    consistencyCV: null,
+    uploadsPerMonth: 6,
+    durationSplit: {
+      shorts: 0,
+      long: 100,
+    } as unknown as ChannelAnalysis['durationSplit'],
+    distribution: [] as ChannelAnalysis['distribution'],
+    uploadHeatmap: [],
+    bestTimes: [],
+    topTags: [],
+    winningTitleWords: [
+      { word: 'sun', count: 5 },
+    ] as unknown as ChannelAnalysis['winningTitleWords'],
+    winningTitleWordsLong: [],
+    winningTitleWordsShort: [],
+    titlePatterns: [],
+    titlePhrases: [],
+    velocityLeaders: [],
+    relatedTitlePairs: [],
+    sampleConfidence: 'high',
+  };
+
+  const mockRadar: OpportunityAnalysis = {
+    candidates: [
+      {
+        video: {
+          id: 'vidRealSun1',
+          title: 'What NASA Just Discovered Inside the Sun',
+          description: 'Astrophysics explainer about solar probes.',
+          channel: 'Astrum',
+          channelId: 'UCastrum12345678901234',
+          date: '2026-11-01T00:00:00Z',
+          stats: [{ label: 'Views', count: '1200000' }],
+        },
+        views: 1_200_000,
+        channelSubscribers: 2_100_000,
+        viewsPerSub: 0.57,
+        momentumScore: 84,
+        band: 'fire',
+        durationSeconds: 900,
+        contentType: 'long',
+      },
+      {
+        video: {
+          id: 'vidTiny200',
+          title: 'Sun vlog',
+          description: 'Random vlog',
+          channel: 'TinyRandom',
+          channelId: 'UCtiny0000000000000000',
+          date: '2026-11-05T00:00:00Z',
+          stats: [{ label: 'Views', count: '400' }],
+        },
+        views: 400,
+        channelSubscribers: 200,
+        viewsPerSub: 2.0,
+        momentumScore: 30,
+        band: 'warm',
+        durationSeconds: 300,
+        contentType: 'long',
+      },
+    ],
+  } as unknown as OpportunityAnalysis;
+
+  const result = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Sun',
+      geminiApiKey: 'GEMINI_KEY',
+      youtubeApiKey: 'YT_KEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'investigative',
+      lengthLabel: '8-12 min',
+      audienceDepth: 'intermediate',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      isAndroid: false,
+      maxRounds: 2,
+    },
+    {
+      deps: {
+        callGemini: async (_opts) => {
+          geminiCallCount += 1;
+          if (geminiCallCount === 1) {
+            return {
+              text: JSON.stringify({
+                rationaleFa: 'اضافه کردن واژه‌های اخترفیزیک برای حذف موزیک',
+                youtubeSearch: {
+                  query: 'Sun solar astrophysics documentary',
+                  order: 'relevance',
+                  duration: 'long',
+                  days: 365,
+                  count: 15,
+                  language: 'en',
+                  region: '',
+                },
+                opportunityRadar: {
+                  query: 'Sun Parker Solar Probe NASA',
+                  order: 'viewCount',
+                  duration: 'long',
+                  days: 180,
+                  count: 20,
+                  language: 'en',
+                },
+                channelAnalyzerTargets: ['@astrumspace'],
+                pythonScout: {
+                  enabled: false,
+                  topic: 'Sun astrophysics',
+                  since: 'month',
+                  length: 'long',
+                  sort: 'breakout',
+                  maxResults: 15,
+                },
+              }),
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (geminiCallCount === 2) {
+            auditCalls += 1;
+            return {
+              text: JSON.stringify({
+                acceptedVideos: [
+                  {
+                    videoId: 'vidRealSun1',
+                    title: 'What NASA Just Discovered Inside the Sun',
+                    channel: 'Astrum',
+                    tab: 'opportunityRadar',
+                    reason: 'Strong astrophysics documentary',
+                    url: 'https://www.youtube.com/watch?v=vidRealSun1',
+                  },
+                ],
+                acceptedChannels: [
+                  {
+                    input: '@astrumspace',
+                    channelId: 'UCastrum12345678901234',
+                    title: 'Astrum',
+                    subscribers: 2_100_000,
+                    medianViews: 450_000,
+                    uploadsPerMonth: 6,
+                    topOutliers: ['What NASA Just Discovered Inside the Sun'],
+                    winningTitleWords: ['sun'],
+                    reason: '2.1M space authority channel',
+                  },
+                ],
+                rejectedItems: [
+                  {
+                    tab: 'youtubeSearch',
+                    label: 'Walkin on the Sun (Official Music Video)',
+                    idOrHandle: 'vidMusic1',
+                    reason: 'Music homonym unrelated to astrophysics',
+                  },
+                  {
+                    tab: 'opportunityRadar',
+                    label: 'Sun vlog (200 subs)',
+                    idOrHandle: 'vidTiny200',
+                    reason: 'Channel too small (<5,000 subscribers)',
+                  },
+                ],
+                webFindings: [
+                  {
+                    title: 'NASA Parker Solar Probe Close Approach',
+                    url: 'https://science.nasa.gov/mission/parker-solar-probe/',
+                    sourceName: 'NASA',
+                    publishedOrYear: '2026',
+                    keyFact: 'Collected coronal magnetic reconnection data.',
+                    epistemicStatus: 'measured',
+                  },
+                ],
+                qualityPassed: false,
+                completenessNoteFa: 'تعداد ویدئوی تأییدشده کافی نیست؛ نیاز به دور دوم.',
+                refinementNeeded: true,
+                refinementAdvice: {
+                  reasonFa: 'جستجوی دقیق‌تر با Parker Solar Probe',
+                  youtubeQuery: 'Parker Solar Probe corona physics',
+                },
+              }),
+              model: 'gemini-4-hydrogen',
+              grounded: true,
+              groundedSources: [
+                {
+                  title: 'NASA Parker Solar Probe',
+                  url: 'https://science.nasa.gov/mission/parker-solar-probe/',
+                },
+              ],
+              searchQueries: ['NASA Parker Solar Probe 2026'],
+              fallbackHistory: [
+                {
+                  fromModel: 'gemini-helium',
+                  toModel: 'gemini-4-hydrogen',
+                  reason: 'اتمام سهمیه روزانه',
+                },
+              ],
+            };
+          }
+          if (geminiCallCount === 3) {
+            auditCalls += 1;
+            return {
+              text: JSON.stringify({
+                acceptedVideos: [
+                  {
+                    videoId: 'vidRealSun2',
+                    title: 'Why the Sun Corona Is Hotter Than Its Surface',
+                    channel: 'PBS Space Time',
+                    tab: 'youtubeSearch',
+                    reason: 'Direct physics mechanism explanation',
+                    url: 'https://www.youtube.com/watch?v=vidRealSun2',
+                  },
+                ],
+                acceptedChannels: [],
+                rejectedItems: [],
+                webFindings: [],
+                qualityPassed: true,
+                completenessNoteFa: 'کیفیت کامل شد.',
+                refinementNeeded: false,
+              }),
+              model: 'gemini-4-hydrogen',
+              grounded: true,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              englishPrompt: `${'Write a gripping, human-sounding science documentary script grounded ONLY in NASA Parker Solar Probe measurements and verified astrophysics benchmarks. '.repeat(3)}Deliver clean_tts_script.txt and cosyvoice_production_script.txt with ZERO [PAUSE].`,
+              persianAuditPrompt:
+                'ممیزی فارسی: تمام موزیک ویدئوها و کانال‌های ریز حذف شدند و منابع NASA/PBS Space Time تأیید شدند.',
+            }),
+            model: 'gemini-4-hydrogen',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => {
+          ytCalls += 1;
+          return [
+            {
+              id: ytCalls === 1 ? 'vidMusic1' : 'vidRealSun2',
+              title:
+                ytCalls === 1
+                  ? 'Walkin on the Sun (Official Music Video)'
+                  : 'Why the Sun Corona Is Hotter Than Its Surface',
+              channel: ytCalls === 1 ? 'Smash Mouth VEVO' : 'PBS Space Time',
+              duration: '12:00',
+              date: '2026-09-01T00:00:00Z',
+              description: '',
+              stats: [{ label: 'Views', count: '500K' }],
+            },
+          ];
+        },
+        runRadarSearch: async () => mockRadar,
+        runChannelAudit: async () => mockChannel,
+      },
+    },
+  );
+
+  assert.equal(result.roundsCompleted, 2);
+  assert.equal(auditCalls, 2);
+  assert.equal(result.counts.rejectedTotal, 2);
+  assert.equal(result.counts.youtubeAccepted, 1);
+  assert.equal(result.counts.radarAccepted, 1);
+  assert.equal(result.counts.channelsAccepted, 1);
+  assert.equal(result.grounded, true);
+  assert.equal(result.fallbackHistory.length, 1);
+  assert.match(result.englishPrompt, /clean_tts_script\.txt/);
+  assert.match(result.persianAuditPrompt, /ممیزی فارسی/);
+});
+
+void test('runGeminiScriptAudit returns structured scores and copyable surgical fix prompt', async () => {
+  const out = await runGeminiScriptAudit(
+    {
+      scriptText:
+        'Let us dive into the vast expanse of the sun! It is 100% certain aliens live there.',
+      topic: 'Sun',
+      geminiApiKey: 'GEMINI_KEY',
+      pillar: 'defies_expectations',
+      narrativeMode: 'mechanism_scale',
+      productionLevel: 'standard',
+      mode: 'long',
+      tone: 'investigative',
+      workflow: 'single',
+      lengthLabel: '8-12 min',
+      audienceDepth: 'intermediate',
+      includeCosyVoicePlan: true,
+      cosyVoiceCodes: ['A', 'D', 'P'],
+    },
+    {
+      callGemini: async () => ({
+        text: JSON.stringify({
+          overallScore: 42,
+          humanScore: 38,
+          rhythmScore: 55,
+          epistemicScore: 20,
+          ttsScore: 70,
+          verdictLabelFa: 'نیاز به بازنویسی جدی',
+          summaryFa: 'متن دارای کلیشه‌های هوش مصنوعی و ادعای غیرعلمی است.',
+          issues: [
+            {
+              severity: 'critical',
+              category: 'epistemic',
+              titleFa: 'ادعای اثبات‌نشده',
+              detailFa: 'وجود بیگانگان در خورشید هیچ پشتوانه علمی ندارد.',
+              example: 'It is 100% certain aliens live there.',
+            },
+          ],
+          fixPromptEn:
+            'Rewrite the opening removing AI clichés and unsupported claims. Output clean_tts_script.txt and cosyvoice_production_script.txt with ZERO [PAUSE].',
+        }),
+        model: 'gemini-helium',
+        grounded: false,
+        groundedSources: [],
+        searchQueries: [],
+        fallbackHistory: [],
+      }),
+    },
+  );
+
+  assert.equal(out.overallScore, 42);
+  assert.equal(out.epistemicScore, 20);
+  assert.equal(out.issues.length, 1);
+  assert.equal(out.issues[0]?.severity, 'critical');
+  assert.match(out.fixPromptEn, /clean_tts_script\.txt/);
+  assert.match(out.fixPromptEn, /ZERO \[PAUSE\]/);
+});

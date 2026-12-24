@@ -14,12 +14,20 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Action, ApiKeyStatusPill, ErrorBanner, ui, useDeskUi } from '@/components/scout/DeskUI';
+import {
+  Action,
+  ApiKeyStatusPill,
+  ErrorBanner,
+  GeminiApiStatusPill,
+  ui,
+  useDeskUi,
+} from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
+import { useGeminiConnection } from '@/lib/scout/gemini-connection';
 import { createKeyRevisionController } from '@/lib/scout/key-revision';
 import {
   currentQuotaDay,
@@ -135,6 +143,8 @@ export default function YouTubeSearchScreen() {
   const replaceKey = useConnection((s) => s.replace);
   const removeKey = useConnection((s) => s.remove);
   const markConnection = useConnection((s) => s.mark);
+  const geminiConfigured = useGeminiConnection((s) => s.configured);
+  const geminiStatus = useGeminiConnection((s) => s.status);
 
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
@@ -846,11 +856,22 @@ export default function YouTubeSearchScreen() {
           <Text accessibilityRole="header" style={styles.pageTitle}>
             YouTube
           </Text>
-          <ApiKeyStatusPill
-            configured={configured}
-            status={status}
-            onPress={() => setShowKeyEditor((v) => !v)}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+            <GeminiApiStatusPill
+              compact
+              configured={geminiConfigured}
+              status={geminiStatus}
+              accessibilityLabel="Configure Gemini API key in Settings"
+              onPress={() =>
+                router.navigate({ pathname: '/library', params: { setupGemini: '1' } })
+              }
+            />
+            <ApiKeyStatusPill
+              configured={configured}
+              status={status}
+              onPress={() => setShowKeyEditor((v) => !v)}
+            />
+          </View>
         </View>
         {searching && (
           <View pointerEvents="none" style={styles.searchProgressTrack}>

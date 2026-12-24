@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
-import { useFocusEffect, useNavigation, useRouter } from 'expo-router';
+import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import {
   Bell,
   Bookmark,
@@ -69,6 +69,16 @@ import { pruneCachedArticles } from '@/lib/scout/db';
 import { type Story } from '@/lib/scout/feed';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { getKey, useConnection, webSession } from '@/lib/scout/connection';
+import { discoverGeminiModels, testGeminiKey } from '@/lib/scout/gemini-client';
+import {
+  AUTO_GEMINI_FALLBACK_MODELS,
+  CURATED_GEMINI_MODELS,
+  geminiWebSession,
+  getGeminiKey,
+  isSupportedGeminiTextModelId,
+  normalizeGeminiModelId,
+  useGeminiConnection,
+} from '@/lib/scout/gemini-connection';
 import {
   formatProjectMarkdown,
   formatVideoBrief,
@@ -205,14 +215,27 @@ const SavedLibraryVideoCard = memo(function SavedLibraryVideoCard({
 export default function Library() {
   const router = useRouter();
   const navigation = useNavigation();
+  const { setupGemini } = useLocalSearchParams<{ setupGemini?: string }>();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<LibraryEntry>>(null);
   const notesListRef = useRef<FlatList<UnifiedNoteItem> | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
-  const [section, setSection] = useState<SectionView>('projects');
+  const [section, setSection] = useState<SectionView>(() =>
+    setupGemini === '1' ? 'settings' : 'projects',
+  );
   const [secondaryView, setSecondaryView] = useState<SecondaryToolView>('settings');
   const [openSetting, setOpenSetting] = useState<SettingsPanelKey | null>('api');
+
+  useFocusEffect(
+    useCallback(() => {
+      if (setupGemini === '1') {
+        setSection('settings');
+        setSecondaryView('settings');
+        setOpenSetting('api');
+      }
+    }, [setupGemini]),
+  );
 
   useEffect(() => {
     return subscribeActiveTabPress(navigation, () => {
@@ -240,6 +263,19 @@ export default function Library() {
   const mark = useConnection((s) => s.mark);
   const remove = useConnection((s) => s.remove);
   const replace = useConnection((s) => s.replace);
+  const geminiConfigured = useGeminiConnection((s) => s.configured);
+  const geminiStatus = useGeminiConnection((s) => s.status);
+  const geminiSelectedModel = useGeminiConnection((s) => s.selectedModel);
+  const geminiDiscoveredModels = useGeminiConnection((s) => s.discoveredModels);
+  const geminiLastUsedModel = useGeminiConnection((s) => s.lastUsedModel);
+  const geminiLastFallbackNote = useGeminiConnection((s) => s.lastFallbackNote);
+  const initGemini = useGeminiConnection((s) => s.initialize);
+  const replaceGeminiKey = useGeminiConnection((s) => s.replaceKey);
+  const removeGeminiKey = useGeminiConnection((s) => s.removeKey);
+  const markGemini = useGeminiConnection((s) => s.mark);
+  const setGeminiSelectedModel = useGeminiConnection((s) => s.setSelectedModel);
+  const setGeminiDiscoveredModels = useGeminiConnection((s) => s.setDiscoveredModels);
+  const recordGeminiTelemetry = useGeminiConnection((s) => s.recordRunTelemetry);
   const spaceAt = useNews((s) => s.space.updated);
   const youtubeAt = useNews((s) => s.youtube.updated);
   const clearFeed = useNews((s) => s.clear);
@@ -305,6 +341,11 @@ export default function Library() {
   const [key, setKey] = useState('');
   const [keyBusy, setKeyBusy] = useState('');
   const [keyError, setKeyError] = useState('');
+  const [geminiKeyInput, setGeminiKeyInput] = useState('');
+  const [geminiKeyBusy, setGeminiKeyBusy] = useState('');
+  const [geminiKeyError, setGeminiKeyError] = useState('');
+  const [geminiKeyNotice, setGeminiKeyNotice] = useState('');
+  const [geminiCustomModel, setGeminiCustomModel] = useState('');
   const [cacheState, setCacheState] = useState('');
   const [cacheBusy, setCacheBusy] = useState(false);
   const [clearingWorkbooks, setClearingWorkbooks] = useState(false);
@@ -345,13 +386,16 @@ export default function Library() {
           void initialize().catch(() => {
             if (mountedRef.current) setKeyError('Could not read the saved key.');
           });
+          void initGemini().catch(() => {
+            if (mountedRef.current) setGeminiKeyError('خطا در خواندن کلید ذخیره‌شده Gemini.');
+          });
         }, 0);
       });
       return () => {
         cancelAnimationFrame(frame);
         if (tailTimer !== null) clearTimeout(tailTimer);
       };
-    }, [load, loadResearch, check, initialize]),
+    }, [load, loadResearch, check, initialize, initGemini]),
   );
 
   // Load storage stats lazily only when the user actually opens the Storage settings accordion.
@@ -632,6 +676,117 @@ export default function Library() {
     } finally {
       if (mountedRef.current) setKeyBusy('');
     }
+  };
+
+  const geminiModelOptions = useMemo(() => {
+    const seen = new Set<string>();
+    const opts: Array<{ label: string; value: string }> = [
+      { label: 'Auto (Fallback)', value: 'auto' },
+    ];
+    seen.add('auto');
+    for (const model of CURATED_GEMINI_MODELS) {
+      if (!seen.has(model.id)) {
+        seen.add(model.id);
+        opts.push({
+          label: `${model.label}${model.tier === 'paid' ? ' (Paid)' : ''}`,
+          value: model.id,
+        });
+      }
+    }
+    for (const id of geminiDiscoveredModels) {
+      if (!seen.has(id) && isSupportedGeminiTextModelId(id)) {
+        seen.add(id);
+        opts.push({ label: id, value: id });
+      }
+    }
+    if (
+      geminiSelectedModel &&
+      geminiSelectedModel !== 'auto' &&
+      !seen.has(geminiSelectedModel) &&
+      isSupportedGeminiTextModelId(geminiSelectedModel)
+    ) {
+      opts.push({ label: geminiSelectedModel, value: geminiSelectedModel });
+    }
+    return opts;
+  }, [geminiDiscoveredModels, geminiSelectedModel]);
+
+  const geminiKeyAction = async (action: 'save' | 'test' | 'discover' | 'remove') => {
+    if (geminiKeyBusy) return;
+    setGeminiKeyError('');
+    setGeminiKeyNotice('');
+    setGeminiKeyBusy(action);
+    try {
+      if (action === 'save') {
+        const trimmed = geminiKeyInput.trim();
+        if (!trimmed) {
+          setGeminiKeyError('ابتدا کلید Gemini API را وارد کنید.');
+          return;
+        }
+        await replaceGeminiKey(trimmed);
+        if (!mountedRef.current) return;
+        setGeminiKeyInput('');
+        setGeminiKeyNotice('کلید Gemini با موفقیت ذخیره شد. برای اطمینان دکمه Test را بزنید.');
+      } else if (action === 'remove') {
+        await removeGeminiKey();
+        if (!mountedRef.current) return;
+        setGeminiKeyInput('');
+        setGeminiKeyNotice('کلید Gemini حذف شد.');
+      } else {
+        const current = await getGeminiKey();
+        if (!mountedRef.current) return;
+        if (!current) {
+          setGeminiKeyError('ابتدا کلید Gemini API را ذخیره کنید.');
+          return;
+        }
+        if (action === 'discover') {
+          const models = await discoverGeminiModels(current);
+          if (!mountedRef.current) return;
+          await setGeminiDiscoveredModels(models);
+          setGeminiKeyNotice(
+            models.length > 0
+              ? `${models.length} مدل متنی فعال از حساب شما شناسایی شد.`
+              : 'مدل متنی جدیدی یافت نشد؛ لیست پیش‌فرض فعال است.',
+          );
+        } else {
+          const res = await testGeminiKey(current, { selectedModel: geminiSelectedModel });
+          if (!mountedRef.current) return;
+          if (res.discoveredModels.length > 0) {
+            await setGeminiDiscoveredModels(res.discoveredModels);
+          }
+          const fallbackNote =
+            res.fallbackHistory.length > 0
+              ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
+              : '';
+          markGemini('Connected');
+          recordGeminiTelemetry(res.model, fallbackNote);
+          setGeminiKeyNotice(`اتصال برقرار شد (${res.model}).`);
+        }
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const msg = err instanceof Error ? err.message : 'بررسی کلید Gemini ناموفق بود.';
+      if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
+      else if (msg.includes('سهمیه') || msg.includes('Quota')) markGemini('Quota');
+      setGeminiKeyError(msg);
+    } finally {
+      if (mountedRef.current) setGeminiKeyBusy('');
+    }
+  };
+
+  const applyCustomGeminiModel = async () => {
+    setGeminiKeyError('');
+    setGeminiKeyNotice('');
+    const normalized = normalizeGeminiModelId(geminiCustomModel);
+    if (!normalized || !isSupportedGeminiTextModelId(normalized)) {
+      setGeminiKeyError(
+        'شناسه مدل پشتیبانی نمی‌شود یا قدیمی است (مدل‌های 1.5 / 2.0 / imagen / tts مجاز نیستند).',
+      );
+      return;
+    }
+    await setGeminiSelectedModel(normalized);
+    if (!mountedRef.current) return;
+    setGeminiCustomModel('');
+    setGeminiKeyNotice(`مدل دستی روی ${normalized} تنظیم شد.`);
   };
 
   const clearCache = async () => {
@@ -1668,6 +1823,166 @@ export default function Library() {
                       />
                     )}
                   </View>
+
+                  <View style={[ui.divider, deskUi.divider, { marginVertical: 10 }]} />
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      <Sparkles color={palette.nebula} size={16} strokeWidth={2} />
+                      <Text style={[ui.label, deskUi.label]}>Gemini API (Research & Test AI)</Text>
+                    </View>
+                    <Text
+                      style={[
+                        ui.small,
+                        {
+                          color:
+                            geminiStatus === 'Connected'
+                              ? palette.live
+                              : geminiStatus === 'Invalid'
+                                ? palette.danger
+                                : geminiStatus === 'Quota'
+                                  ? palette.amber
+                                  : palette.quiet,
+                          fontWeight: '700',
+                        },
+                      ]}
+                    >
+                      {geminiStatus}
+                    </Text>
+                  </View>
+
+                  <Text
+                    style={[
+                      ui.small,
+                      deskUi.small,
+                      {
+                        fontFamily: faFont.regular,
+                        writingDirection: 'rtl',
+                        textAlign: 'right',
+                      },
+                    ]}
+                  >
+                    کلید Gemini فقط با هدر x-goog-api-key ارسال می‌شود و برای تحقیق هوشمند ۵ مرحله‌ای
+                    (هماهنگی با رادار، یوتیوب، چنل آنالایزر و پایتون اسکات)، جستجوی زنده اخبار NASA /
+                    arXiv و تحلیل عمیق «تست AI» استفاده می‌شود.
+                  </Text>
+
+                  <TextField>
+                    <Label>
+                      <Text style={[ui.label, deskUi.label]}>Gemini API Key</Text>
+                    </Label>
+                    <Input
+                      style={styles.keyInput}
+                      value={geminiKeyInput}
+                      placeholder={
+                        geminiConfigured ? 'Enter a replacement Gemini key' : 'AIza... (BYOK)'
+                      }
+                      placeholderTextColor={palette.quiet}
+                      onChangeText={setGeminiKeyInput}
+                      secureTextEntry
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                    />
+                  </TextField>
+                  {geminiWebSession && (
+                    <Text style={[ui.small, deskUi.small]}>
+                      Web mode keeps your Gemini key in memory for this tab only until reload.
+                    </Text>
+                  )}
+                  {!!geminiKeyError && <ErrorBanner>{geminiKeyError}</ErrorBanner>}
+                  {!!geminiKeyNotice && (
+                    <Text
+                      style={[
+                        ui.small,
+                        {
+                          color: palette.live,
+                          fontFamily: faFont.regular,
+                          writingDirection: 'rtl',
+                          textAlign: 'right',
+                        },
+                      ]}
+                    >
+                      {displayFaText(geminiKeyNotice)}
+                    </Text>
+                  )}
+                  <View style={ui.wrap}>
+                    <Action
+                      title={geminiConfigured ? 'Replace Gemini' : 'Save Gemini'}
+                      primary
+                      onPress={() => void geminiKeyAction('save')}
+                      busy={geminiKeyBusy === 'save'}
+                      disabled={!geminiKeyInput.trim() || !!geminiKeyBusy}
+                    />
+                    <Action
+                      title="Test Gemini"
+                      onPress={() => void geminiKeyAction('test')}
+                      busy={geminiKeyBusy === 'test'}
+                      disabled={!geminiConfigured || !!geminiKeyBusy}
+                    />
+                    <Action
+                      title="Discover models"
+                      onPress={() => void geminiKeyAction('discover')}
+                      busy={geminiKeyBusy === 'discover'}
+                      disabled={!geminiConfigured || !!geminiKeyBusy}
+                    />
+                    {geminiConfigured && (
+                      <Action
+                        title="Remove Gemini"
+                        onPress={() => void geminiKeyAction('remove')}
+                        busy={geminiKeyBusy === 'remove'}
+                        disabled={!!geminiKeyBusy}
+                      />
+                    )}
+                  </View>
+
+                  <Choices
+                    label="Gemini Model (Auto tries next free-tier model on 429/404)"
+                    choices={geminiModelOptions}
+                    value={geminiSelectedModel}
+                    onChange={(next) => {
+                      void setGeminiSelectedModel(next);
+                      setGeminiKeyNotice(
+                        next === 'auto'
+                          ? `حالت خودکار فعال است: ${AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}`
+                          : `مدل انتخابی: ${next} (در صورت اتمام سهمیه به مدل بعدی سوییچ می‌شود)`,
+                      );
+                    }}
+                    scrollable
+                  />
+
+                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+                    <Input
+                      style={[styles.keyInput, { flex: 1 }]}
+                      value={geminiCustomModel}
+                      placeholder="Custom model ID (e.g. gemini-helium)"
+                      placeholderTextColor={palette.quiet}
+                      onChangeText={setGeminiCustomModel}
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                    />
+                    <Action
+                      title="Use model"
+                      onPress={() => void applyCustomGeminiModel()}
+                      disabled={!geminiCustomModel.trim()}
+                    />
+                  </View>
+
+                  <Text style={[ui.small, deskUi.small]}>
+                    Auto fallback order: {AUTO_GEMINI_FALLBACK_MODELS.join(' → ')}
+                  </Text>
+                  {!!geminiLastUsedModel && (
+                    <Text style={[ui.small, deskUi.small]}>
+                      Last used: {geminiLastUsedModel}
+                      {geminiLastFallbackNote ? ` · ${geminiLastFallbackNote}` : ''}
+                    </Text>
+                  )}
                 </AccordionCard>
 
                 <AccordionCard

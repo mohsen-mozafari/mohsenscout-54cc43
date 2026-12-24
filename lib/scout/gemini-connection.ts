@@ -1,0 +1,233 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+import { create } from 'zustand';
+import { recordDiagnostic } from './crash-log';
+import {
+  AUTO_GEMINI_FALLBACK_MODELS,
+  CURATED_GEMINI_MODELS,
+  DEPRECATED_GEMINI_MODEL_RE,
+  NON_TEXT_GEMINI_MODEL_RE,
+  buildGeminiFallbackChain,
+  isSupportedGeminiTextModelId,
+  normalizeGeminiModelId,
+  type GeminiModelOption,
+  type GeminiModelTier,
+} from './gemini-models';
+
+export {
+  AUTO_GEMINI_FALLBACK_MODELS,
+  CURATED_GEMINI_MODELS,
+  DEPRECATED_GEMINI_MODEL_RE,
+  NON_TEXT_GEMINI_MODEL_RE,
+  buildGeminiFallbackChain,
+  isSupportedGeminiTextModelId,
+  normalizeGeminiModelId,
+  type GeminiModelOption,
+  type GeminiModelTier,
+};
+
+const GEMINI_KEY_STORAGE_ID = 'scout.gemini.apiKey';
+const GEMINI_PREFS_STORAGE_KEY = 'scout:gemini:prefs:v1';
+
+let sessionKey = '';
+let mutationEpoch = 0;
+let mutationChain: Promise<void> = Promise.resolve();
+
+export const geminiWebSession = Platform.OS === 'web';
+
+export type GeminiConnectionStatus =
+  | 'Not configured'
+  | 'Not tested'
+  | 'Connected'
+  | 'Invalid'
+  | 'Quota';
+
+function serializeMutation(task: () => Promise<void>): Promise<void> {
+  const next = mutationChain.then(task, task);
+  mutationChain = next.catch(() => undefined);
+  return next;
+}
+
+interface PersistedGeminiPrefs {
+  selectedModel: string;
+  discoveredModels: string[];
+}
+
+async function readPrefs(): Promise<PersistedGeminiPrefs> {
+  try {
+    const raw = await AsyncStorage.getItem(GEMINI_PREFS_STORAGE_KEY);
+    if (!raw) return { selectedModel: 'auto', discoveredModels: [] };
+    const parsed = JSON.parse(raw) as Partial<PersistedGeminiPrefs>;
+    const selected =
+      typeof parsed.selectedModel === 'string' &&
+      (parsed.selectedModel === 'auto' || isSupportedGeminiTextModelId(parsed.selectedModel))
+        ? parsed.selectedModel === 'auto'
+          ? 'auto'
+          : normalizeGeminiModelId(parsed.selectedModel)
+        : 'auto';
+    const discovered = Array.isArray(parsed.discoveredModels)
+      ? parsed.discoveredModels
+          .filter((item): item is string => typeof item === 'string')
+          .map(normalizeGeminiModelId)
+          .filter(isSupportedGeminiTextModelId)
+          .slice(0, 20)
+      : [];
+    return { selectedModel: selected, discoveredModels: [...new Set(discovered)] };
+  } catch {
+    return { selectedModel: 'auto', discoveredModels: [] };
+  }
+}
+
+async function writePrefs(prefs: PersistedGeminiPrefs): Promise<void> {
+  try {
+    await AsyncStorage.setItem(GEMINI_PREFS_STORAGE_KEY, JSON.stringify(prefs));
+  } catch (err) {
+    recordDiagnostic(
+      'storage',
+      'Gemini model prefs write failed',
+      err instanceof Error ? err.message : String(err),
+    );
+  }
+}
+
+export interface GeminiConnectionState {
+  configured: boolean;
+  status: GeminiConnectionStatus;
+  selectedModel: string;
+  discoveredModels: string[];
+  lastUsedModel: string;
+  lastFallbackNote: string;
+  storageError: string;
+  revision: number;
+  initialize: () => Promise<void>;
+  replaceKey: (key: string) => Promise<void>;
+  removeKey: () => Promise<void>;
+  mark: (status: GeminiConnectionStatus) => void;
+  setSelectedModel: (model: string) => Promise<void>;
+  setDiscoveredModels: (models: string[]) => Promise<void>;
+  recordRunTelemetry: (lastUsedModel: string, fallbackNote: string) => void;
+}
+
+export const useGeminiConnection = create<GeminiConnectionState>((set, get) => ({
+  configured: false,
+  status: 'Not configured',
+  selectedModel: 'auto',
+  discoveredModels: [],
+  lastUsedModel: '',
+  lastFallbackNote: '',
+  storageError: '',
+  revision: 0,
+
+  async initialize() {
+    const startEpoch = mutationEpoch;
+    try {
+      const [key, prefs] = await Promise.all([getGeminiKey(), readPrefs()]);
+      if (mutationEpoch !== startEpoch) return;
+      set((state) => ({
+        storageError: '',
+        selectedModel: prefs.selectedModel,
+        discoveredModels: prefs.discoveredModels,
+        ...(key && !state.configured ? { configured: true, status: 'Not tested' as const } : {}),
+      }));
+    } catch (err) {
+      if (mutationEpoch !== startEpoch) return;
+      const msg =
+        err instanceof Error ? err.message : 'Could not access secure Gemini key storage.';
+      recordDiagnostic('storage', 'Gemini SecureStore read failed during initialize', msg);
+      set({ storageError: msg });
+    }
+  },
+
+  async replaceKey(rawKey) {
+    const cleanKey = rawKey.trim();
+    if (!cleanKey || /\s/.test(cleanKey)) {
+      throw new Error('کلید Gemini نباید شامل فاصله باشد.');
+    }
+    return serializeMutation(async () => {
+      mutationEpoch += 1;
+      try {
+        if (geminiWebSession) sessionKey = cleanKey;
+        else await SecureStore.setItemAsync(GEMINI_KEY_STORAGE_ID, cleanKey);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Secure storage write failed.';
+        recordDiagnostic('storage', 'Gemini SecureStore setItemAsync failed', msg);
+        set({ storageError: msg });
+        throw new Error('ذخیره کلید Gemini در حافظه امن ممکن نشد.', { cause: err });
+      }
+      set((state) => ({
+        configured: true,
+        status: 'Not tested',
+        storageError: '',
+        revision: state.revision + 1,
+      }));
+    });
+  },
+
+  async removeKey() {
+    return serializeMutation(async () => {
+      mutationEpoch += 1;
+      try {
+        if (geminiWebSession) sessionKey = '';
+        else await SecureStore.deleteItemAsync(GEMINI_KEY_STORAGE_ID);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Secure storage delete failed.';
+        recordDiagnostic('storage', 'Gemini SecureStore deleteItemAsync failed', msg);
+        set({ storageError: msg });
+        throw new Error('حذف کلید Gemini از حافظه امن ممکن نشد.', { cause: err });
+      }
+      set((state) => ({
+        configured: false,
+        status: 'Not configured',
+        lastUsedModel: '',
+        lastFallbackNote: '',
+        storageError: '',
+        revision: state.revision + 1,
+      }));
+    });
+  },
+
+  mark(status) {
+    set({ status });
+  },
+
+  async setSelectedModel(rawModel) {
+    const normalized =
+      rawModel === 'auto'
+        ? 'auto'
+        : isSupportedGeminiTextModelId(rawModel)
+          ? normalizeGeminiModelId(rawModel)
+          : 'auto';
+    set({ selectedModel: normalized });
+    await writePrefs({
+      selectedModel: normalized,
+      discoveredModels: get().discoveredModels,
+    });
+  },
+
+  async setDiscoveredModels(models) {
+    const clean = [
+      ...new Set(models.map(normalizeGeminiModelId).filter(isSupportedGeminiTextModelId)),
+    ].slice(0, 20);
+    set({ discoveredModels: clean });
+    await writePrefs({
+      selectedModel: get().selectedModel,
+      discoveredModels: clean,
+    });
+  },
+
+  recordRunTelemetry(lastUsedModel, fallbackNote) {
+    set({ lastUsedModel, lastFallbackNote: fallbackNote });
+  },
+}));
+
+export async function getGeminiKey(): Promise<string> {
+  if (geminiWebSession) return sessionKey;
+  try {
+    return (await SecureStore.getItemAsync(GEMINI_KEY_STORAGE_ID)) ?? '';
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'Secure storage unavailable.';
+    recordDiagnostic('storage', 'Gemini SecureStore getItemAsync failed', msg);
+    throw new Error('خواندن کلید Gemini از حافظه امن ممکن نشد.', { cause: err });
+  }
+}

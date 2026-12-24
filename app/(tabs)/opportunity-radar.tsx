@@ -32,7 +32,14 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
+import {
+  Action,
+  ApiKeyStatusPill,
+  Choices,
+  ErrorBanner,
+  GeminiApiStatusPill,
+  ui,
+} from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import {
@@ -42,6 +49,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SafeAreaView } from '@/components/ui/primitives/SafeAreaView';
 import { getKey, useConnection } from '@/lib/scout/connection';
+import { useGeminiConnection } from '@/lib/scout/gemini-connection';
 import { classifyNewsContentGaps } from '@/lib/scout/content-gap';
 import { useNews } from '@/lib/scout/news-store';
 import {
@@ -279,6 +287,8 @@ export default function OpportunityRadarScreen() {
   const connectionRevision = useConnection((state) => state.revision);
   const initializeConnection = useConnection((state) => state.initialize);
   const markConnection = useConnection((state) => state.mark);
+  const geminiConfigured = useGeminiConnection((state) => state.configured);
+  const geminiStatus = useGeminiConnection((state) => state.status);
   const savedVideos = useResearch((state) => state.savedVideos);
   const glossary = useResearch((state) => state.glossary);
   const lastSearchItems = useResearch((state) => state.lastSearch?.items);
@@ -797,14 +807,23 @@ export default function OpportunityRadarScreen() {
             Radar
           </Text>
         </View>
-        <ApiKeyStatusPill
-          configured={configured}
-          status={connectionStatus}
-          accessibilityLabel="Configure YouTube API key in YouTube Search"
-          onPress={() =>
-            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-          }
-        />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+          <GeminiApiStatusPill
+            compact
+            configured={geminiConfigured}
+            status={geminiStatus}
+            accessibilityLabel="Configure Gemini API key in Settings"
+            onPress={() => router.navigate({ pathname: '/library', params: { setupGemini: '1' } })}
+          />
+          <ApiKeyStatusPill
+            configured={configured}
+            status={connectionStatus}
+            accessibilityLabel="Configure YouTube API key in YouTube Search"
+            onPress={() =>
+              router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+            }
+          />
+        </View>
       </View>
 
       {/* Glass Search Capsule + Filter + Scan */}
