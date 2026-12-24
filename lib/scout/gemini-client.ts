@@ -24,6 +24,7 @@ export type GeminiErrorKind =
   | 'tpm_exceeded'
   | 'resource_exhausted_unknown'
   | 'model_missing'
+  | 'function_calling_unsupported'
   | 'grounding_unavailable'
   | 'budget_exhausted'
   | 'timeout'
@@ -77,8 +78,10 @@ export interface GeminiToolConfig {
 export interface GeminiSessionState {
   preferredWorkingModel?: string;
   exhaustedDailyModels: Set<string>;
+  functionCallingUnsupportedModels: Set<string>;
   cooldownModels: Map<string, number>;
   groundingBlocked: boolean;
+  groundingBillingBlocked?: boolean;
   combinedToolsUnsupported?: boolean;
   lastRequestEndedAt: number;
   httpAttempts: number;
@@ -88,8 +91,10 @@ export interface GeminiSessionState {
 export function createGeminiSession(options?: { maxHttpAttempts?: number }): GeminiSessionState {
   return {
     exhaustedDailyModels: new Set<string>(),
+    functionCallingUnsupportedModels: new Set<string>(),
     cooldownModels: new Map<string, number>(),
     groundingBlocked: false,
+    groundingBillingBlocked: false,
     combinedToolsUnsupported: false,
     lastRequestEndedAt: 0,
     httpAttempts: 0,
@@ -177,6 +182,8 @@ export interface GeminiCallResult {
   grounded: boolean;
   groundingWarning?: string;
   groundingBlocked?: boolean;
+  groundingBillingError?: boolean;
+  functionCallingStatus?: 'supported' | 'model_switched' | 'not_attempted';
   groundedSources: GroundedSource[];
   searchQueries: string[];
   fallbackHistory: GeminiFallbackEvent[];
@@ -377,6 +384,35 @@ export function classifyHttpError(
       status,
       model,
     });
+  }
+  // Distinctly classify model-level Function Calling capability rejection vs malformed tool schema/arguments.
+  if (withFunctionDeclarations && !withGoogleSearch && (status === 400 || status === 404)) {
+    const looksLikeSchemaBug =
+      /\b(?:invalid json schema|unknown field|cannot find field|missing type|expected object|invalid property|invalid parameter|enum value|malformed)\b/i.test(
+        combined,
+      ) ||
+      (combined.includes('parameters.') ||
+        combined.includes('function_declarations[') ||
+        combined.includes('functiondeclarations['));
+    const looksLikeCapabilityUnsupported =
+      !looksLikeSchemaBug &&
+      (/function[ _-]?calling.{0,40}(?:not enabled|not supported|unsupported|unavailable|disabled)/i.test(
+        combined,
+      ) ||
+        /(?:does not|doesn't|do not|cannot|can't)\s+support\s+(?:function[ _-]?calling|function declarations?|tool[ _-]?use|tools)/i.test(
+          combined,
+        ) ||
+        /tool[ _-]?(?:use|calling|declarations?).{0,40}(?:not enabled|not supported|unsupported|unavailable|disabled)/i.test(
+          combined,
+        ) ||
+        /tools?\s+(?:are|is)\s+(?:not supported|unsupported|not enabled)/i.test(combined));
+    if (looksLikeCapabilityUnsupported) {
+      return new GeminiApiError(
+        rawMsg || `مدل ${model} از Function Calling پشتیبانی نمی‌کند.`,
+        'function_calling_unsupported',
+        { status, model },
+      );
+    }
   }
   if (status === 404 || combined.includes('not found') || combined.includes('is not supported')) {
     return new GeminiApiError(`مدل ${model} در دسترس نیست.`, 'model_missing', { status, model });
@@ -694,6 +730,8 @@ function formatFallbackReason(err: GeminiApiError): string {
       return 'اتمام سهمیه روزانه (RPD)';
     case 'model_missing':
       return 'مدل در دسترس نبود';
+    case 'function_calling_unsupported':
+      return 'عدم پشتیبانی از Function Calling';
     case 'rate_limit':
       return 'محدودیت نرخ موقت (RPM)';
     case 'tpm_exceeded':
@@ -931,7 +969,10 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
   const pacingMs = options.pacingMs ?? (options.fetchImpl ? 0 : 1400);
   const rateLimitRetryMs = options.rateLimitRetryMs ?? (options.fetchImpl ? 0 : 2200);
 
-  const candidates = buildOrderedCandidatesForSession(
+  const hasFunctionsRequested = Boolean(
+    options.functionDeclarations && options.functionDeclarations.length > 0,
+  );
+  const rawCandidates = buildOrderedCandidatesForSession(
     options.selectedModel ?? 'auto',
     options.discoveredModels,
     session,
@@ -940,7 +981,21 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
       useGlobalLedger,
     },
   );
+  // Skip only models actually verified as Function Calling unsupported (never filter by model name).
+  const candidates = hasFunctionsRequested
+    ? rawCandidates.filter(
+        (m) =>
+          !session?.functionCallingUnsupportedModels?.has(m) &&
+          ledger?.getFunctionCallingCapability(m) !== 'unsupported',
+      )
+    : rawCandidates;
   if (candidates.length === 0) {
+    if (hasFunctionsRequested && rawCandidates.length > 0) {
+      throw new GeminiApiError(
+        'هیچ‌یک از مدل‌های در دسترس روی این کلید از Function Calling پشتیبانی نمی‌کنند.',
+        'function_calling_unsupported',
+      );
+    }
     const baseChain = buildGeminiFallbackChain(
       options.selectedModel ?? 'auto',
       options.discoveredModels,
@@ -978,14 +1033,15 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     }
   };
 
+  let groundingBillingError = Boolean(session?.groundingBillingBlocked);
+  let sawFcUnsupportedSwitch = false;
+
   for (let i = 0; i < candidates.length; i += 1) {
     if (options.signal?.aborted) throw makeAbortError();
     const model = candidates[i];
     options.onModelAttempt?.(model, i, candidates.length);
 
-    const hasFunctions = Boolean(
-      options.functionDeclarations && options.functionDeclarations.length > 0,
-    );
+    const hasFunctions = hasFunctionsRequested;
     const useFunctionsThisAttempt = hasFunctions;
     let useSearchThisAttempt =
       wantSearch &&
@@ -1031,6 +1087,9 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         }
         if (ledger) {
           ledger.clearModelCooldown(model);
+          if (useFunctionsThisAttempt) {
+            ledger.setFunctionCallingCapability(model, 'supported');
+          }
           if (options.taskTier !== 'light') {
             ledger.setLastWorkingModel(model);
           }
@@ -1042,6 +1101,12 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           grounded: useSearchThisAttempt && result.sources.length > 0,
           groundingWarning,
           groundingBlocked: Boolean(session?.groundingBlocked) || (wantSearch && searchDisabled),
+          groundingBillingError,
+          functionCallingStatus: !useFunctionsThisAttempt
+            ? 'not_attempted'
+            : sawFcUnsupportedSwitch
+              ? 'model_switched'
+              : 'supported',
           groundedSources: result.sources,
           searchQueries: result.queries,
           fallbackHistory,
@@ -1057,6 +1122,23 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
             ? err
             : new GeminiApiError('خطای ناشناخته در ارتباط با Gemini.', 'network', { model });
         lastError = gErr;
+
+        // Grounding-only Billing recovery: if Billing fails on a request CONTAINING google_search,
+        // block Grounding for the current session and retry the SAME model once WITHOUT google_search
+        // (preserving Function Calling if present). If the retry WITHOUT google_search also fails
+        // with billing_restriction, fall through below and hard-stop immediately.
+        if (gErr.kind === 'billing_restriction' && useSearchThisAttempt) {
+          useSearchThisAttempt = false;
+          searchDisabled = true;
+          groundingBillingError = true;
+          if (session) {
+            session.groundingBlocked = true;
+            session.groundingBillingBlocked = true;
+          }
+          groundingWarning =
+            'محدودیت صورتحساب (Billing) فقط هنگام اجرای جستجوی زنده Google Search رخ داد؛ همان مدل یک بار بدون Google Search ادامه یافت.';
+          continue;
+        }
 
         if (
           gErr.kind === 'invalid_key' ||
@@ -1082,13 +1164,34 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           continue;
         }
 
-        // If a model rejects functionDeclarations outright with HTTP 400, stop immediately so
-        // the caller can fall back cleanly without burning quota across models.
+        // Controlled model switching when a specific model does not support Function Calling.
+        // Never cache from rate-limit/quota/billing/network errors — only explicit capability rejection.
+        if (
+          gErr.kind === 'function_calling_unsupported' &&
+          useFunctionsThisAttempt &&
+          !useSearchThisAttempt
+        ) {
+          if (session) {
+            session.functionCallingUnsupportedModels.add(model);
+          }
+          ledger?.setFunctionCallingCapability(model, 'unsupported');
+          sawFcUnsupportedSwitch = true;
+          attemptSummaries.push({ model, kind: gErr.kind, reason: formatFallbackReason(gErr) });
+          const nextFcModel = candidates[i + 1];
+          if (nextFcModel) {
+            pushFallback(model, nextFcModel, formatFallbackReason(gErr));
+          }
+          break;
+        }
+
+        // Genuine tool schema / parameter bug -> fail immediately without burning quota across models.
         if (
           gErr.kind === 'bad_request' &&
           !useSearchThisAttempt &&
           useFunctionsThisAttempt &&
-          /function|declaration|tool|schema/i.test(gErr.message)
+          /function|declaration|tool|schema|unknown field|invalid property|invalid parameter|missing type/i.test(
+            gErr.message,
+          )
         ) {
           throw gErr;
         }
@@ -1199,6 +1302,9 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
   if (attemptSummaries.length > 0) {
     const allDaily = attemptSummaries.every((a) => a.kind === 'quota_daily');
     const allMissing = attemptSummaries.every((a) => a.kind === 'model_missing');
+    const allFcUnsupported = attemptSummaries.every(
+      (a) => a.kind === 'function_calling_unsupported',
+    );
     const anyRateLimit = attemptSummaries.some(
       (a) => a.kind === 'rate_limit' || a.kind === 'tpm_exceeded',
     );
@@ -1206,6 +1312,9 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
       (a) => a.kind === 'resource_exhausted_unknown',
     );
     const anyDaily = attemptSummaries.some((a) => a.kind === 'quota_daily');
+    const anyFcUnsupported = attemptSummaries.some(
+      (a) => a.kind === 'function_calling_unsupported',
+    );
     const summaryLine = attemptSummaries
       .slice(0, 4)
       .map((a) => `${a.model}: ${a.reason}`)
@@ -1213,6 +1322,12 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     const extraCount =
       attemptSummaries.length > 4 ? ` (+${attemptSummaries.length - 4} مدل دیگر)` : '';
 
+    if (allFcUnsupported) {
+      throw new GeminiApiError(
+        `هیچ‌یک از مدل‌های در دسترس روی این کلید از Function Calling پشتیبانی نکردند (${summaryLine}${extraCount}).`,
+        'function_calling_unsupported',
+      );
+    }
     if (allDaily) {
       throw new GeminiApiError(
         `سهمیه روزانه (RPD) همه مدل‌های امتحان شده تمام شده است (${summaryLine}${extraCount}).`,
@@ -1237,7 +1352,12 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         'resource_exhausted_unknown',
       );
     }
-    const chosenKind: GeminiErrorKind = anyDaily ? 'server' : (lastError?.kind ?? 'network');
+    const chosenKind: GeminiErrorKind =
+      anyFcUnsupported && lastError?.kind === 'function_calling_unsupported'
+        ? 'function_calling_unsupported'
+        : anyDaily
+          ? 'server'
+          : (lastError?.kind ?? 'network');
     throw new GeminiApiError(
       `پاسخی از مدل‌های رایگان دریافت نشد (${summaryLine}${extraCount}).`,
       chosenKind,
@@ -1283,6 +1403,8 @@ export async function discoverGeminiModels(
         ? item.supportedGenerationMethods
         : [];
       if (!methods.includes('generateContent')) continue;
+      // Note: generateContent support does NOT guarantee Function Calling support;
+      // real Function Calling capability is verified dynamically per exact model ID.
       const id = normalizeGeminiModelId(item.name);
       if (!isSupportedGeminiTextModelId(id)) continue;
       found.push(id);

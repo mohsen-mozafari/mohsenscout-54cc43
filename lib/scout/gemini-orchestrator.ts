@@ -1909,9 +1909,38 @@ export function evaluateResearchSufficiency(params: {
   }
   const ytCount = params.snapshot.youtubeVideos.length;
   const radCount = params.snapshot.radarAnalysis?.candidates.length ?? 0;
-  const pyCount = params.snapshot.pythonResponse?.rows.length ?? 0;
+  const pyRows = params.snapshot.pythonResponse?.rows ?? [];
+  const pyCount = pyRows.length;
   const chCount = params.snapshot.channelAnalyses.length;
-  const totalUniqueVideos = ytCount + radCount + pyCount;
+
+  // Deduplicate exact video IDs across engines purely for coverage counting.
+  // Source records and per-engine metrics stay completely intact and unmerged.
+  const uniqueVideoIds = new Set<string>();
+  let fallbackUnkeyedCount = 0;
+  for (const v of params.snapshot.youtubeVideos) {
+    const id = v.id?.trim();
+    if (id) uniqueVideoIds.add(id);
+    else fallbackUnkeyedCount += 1;
+  }
+  for (const c of params.snapshot.radarAnalysis?.candidates ?? []) {
+    const id = c.video?.id?.trim();
+    if (id) uniqueVideoIds.add(id);
+    else fallbackUnkeyedCount += 1;
+  }
+  for (const row of pyRows) {
+    const rawId =
+      typeof row['Video ID'] === 'string'
+        ? row['Video ID']
+        : typeof row.videoId === 'string'
+          ? row.videoId
+          : typeof row.id === 'string'
+            ? row.id
+            : '';
+    const id = rawId.trim();
+    if (id) uniqueVideoIds.add(id);
+    else fallbackUnkeyedCount += 1;
+  }
+  const totalUniqueVideos = uniqueVideoIds.size + fallbackUnkeyedCount;
 
   const coreStatuses = [
     params.youtubeStatus,
@@ -1975,19 +2004,22 @@ export function evaluateResearchSufficiency(params: {
     return {
       sufficiencyMet: true,
       sufficiencyStatus: 'complete',
-      sufficiencyReason: `All required engines returned real records (YT=${ytCount}, Radar=${radCount}${params.isAndroid ? `, Python=${pyCount}` : ''}, Channels=${chCount}) with ${params.groundedSourcesCount} grounded web source(s).`,
+      sufficiencyReason: `All required engines returned real records (${totalUniqueVideos} unique videos across YT=${ytCount}, Radar=${radCount}${params.isAndroid ? `, Python=${pyCount}` : ''}; Channels=${chCount}) with ${params.groundedSourcesCount} grounded web source(s).`,
     };
   }
 
+  // Mandatory Web Verification is a hard sufficiency gate: never mark 'sufficient' when
+  // requireWebVerification === true and Grounding did not return verified web sources.
   if (
     params.hasParsedSynthesis &&
     enginesWithDataCount >= 2 &&
-    totalUniqueVideos >= 5
+    totalUniqueVideos >= 5 &&
+    webRequirementMet
   ) {
     return {
       sufficiencyMet: true,
       sufficiencyStatus: 'sufficient',
-      sufficiencyReason: `Synthesis completed with ${enginesWithDataCount} active engine(s) and ${totalUniqueVideos} records${webRequirementMet ? '' : ' (web grounding incomplete)'}.`,
+      sufficiencyReason: `Synthesis completed with ${enginesWithDataCount} active engine(s), ${totalUniqueVideos} unique videos, ${chCount} channel profile(s), and ${params.groundedSourcesCount} grounded web source(s).`,
     };
   }
 
@@ -2002,11 +2034,11 @@ export function evaluateResearchSufficiency(params: {
     if (params.channelStatus !== 'ok' || chCount === 0) {
       missing.push(`Channels(${params.channelStatus})`);
     }
-    if (!webRequirementMet) missing.push('web grounding');
+    if (!webRequirementMet) missing.push('mandatory web grounding');
     return {
       sufficiencyMet: false,
       sufficiencyStatus: 'partially_sufficient',
-      sufficiencyReason: `Partial research evidence collected (${totalUniqueVideos} records, ${params.groundedSourcesCount} web sources); gaps: ${missing.join(', ') || 'sample depth'}.`,
+      sufficiencyReason: `Partial research evidence collected (${totalUniqueVideos} unique videos, ${chCount} channel profile(s), ${params.groundedSourcesCount} web sources); gaps: ${missing.join(', ') || 'sample depth'}.`,
     };
   }
 
@@ -2060,13 +2092,16 @@ export async function runGeminiOrchestratedResearch(
   const preferredDuration: Options['duration'] = input.mode === 'short' ? 'short' : 'long';
   const hasExplicitDuration = input.mode === 'short' || input.mode === 'long';
   const hasExplicitLanguage = input.searchLanguage === 'en' || input.searchLanguage === 'fa';
-  const hasExplicitDays =
+  const explicitDays =
     typeof input.searchDays === 'number' &&
     Number.isFinite(input.searchDays) &&
-    input.searchDays > 0;
+    input.searchDays > 0
+      ? Math.round(input.searchDays)
+      : undefined;
+  const hasExplicitDays = explicitDays !== undefined;
   const searchLang: Options['language'] = hasExplicitLanguage ? input.searchLanguage : 'en';
   const searchRegion: Options['regionCode'] = input.searchRegion ?? '';
-  const searchDays = hasExplicitDays ? Math.round(input.searchDays as number) : 365;
+  const searchDays = explicitDays ?? 365;
 
   const ytOptions: Options = {
     order: 'relevance',
@@ -2312,6 +2347,8 @@ export async function runGeminiOrchestratedResearch(
   let callSucceeded = false;
   let fallbackUsed = false;
   let fallbackReason: string | undefined;
+  let functionCallingOutcome: GeminiResearchResult['functionCallingOutcome'];
+  let projectBillingBlocked = false;
   let logicalGeminiTurns = 0;
   let functionCallInvocations = 0;
 
@@ -2545,6 +2582,17 @@ export async function runGeminiOrchestratedResearch(
           activeModel: modelUsed || undefined,
         });
 
+        const missingInitialTools: string[] = [];
+        if (hasYouTubeKey) {
+          if (collector.youtubeRuns.length === 0) missingInitialTools.push('search_youtube_videos');
+          if (collector.radarRuns.length === 0) missingInitialTools.push('run_opportunity_radar');
+          if (isAndroid && collector.pythonRuns.length === 0) {
+            missingInitialTools.push('run_python_scout');
+          }
+        }
+        const enforceInitialDispatch =
+          missingInitialTools.length > 0 && turn <= 1 && !parsedObj;
+
         const res = await trackedCallGemini({
           apiKey: input.geminiApiKey,
           systemInstruction: directorSystemPrompt,
@@ -2552,10 +2600,16 @@ export async function runGeminiOrchestratedResearch(
           contents: conversation,
           selectedModel: effectiveSelectedModel,
           discoveredModels: effectiveDiscoveredModels,
-          enableGoogleSearch: allowSearchGrounding,
+          enableGoogleSearch: allowSearchGrounding && !session.groundingBlocked,
           functionDeclarations: GEMINI_TOOL_DECLARATIONS,
-          toolConfig:
-            turn === 0 && hasYouTubeKey ? { functionCallingConfig: { mode: 'AUTO' } } : undefined,
+          toolConfig: enforceInitialDispatch
+            ? {
+                functionCallingConfig: {
+                  mode: 'ANY',
+                  allowedFunctionNames: missingInitialTools,
+                },
+              }
+            : undefined,
           jsonMode: false,
           thinkingMode: 'low',
           taskTier: 'balanced',
@@ -2611,14 +2665,14 @@ export async function runGeminiOrchestratedResearch(
         const calls = res.functionCalls ?? [];
         functionCallInvocations += calls.length;
         if (calls.length === 0) {
-          if (!hasInitialEngines && hasYouTubeKey) {
-            // Model skipped calling tools before running internal engines; nudge once or fall back deterministically.
+          if (hasYouTubeKey && missingInitialTools.length > 0) {
+            // Model skipped calling required initial engines; nudge once for the exact missing tools before falling back.
             if (turn === 0 && session.httpAttempts < maxHttpAttempts - 2) {
               conversation.push({
                 role: 'user',
                 parts: [
                   {
-                    text: 'You have not executed the internal engines yet. Call `search_youtube_videos` and `run_opportunity_radar` now via function calling before finalizing.',
+                    text: `You have not executed all required internal engines yet. Call ${missingInitialTools.join(', ')} now via function calling before finalizing.`,
                   },
                 ],
               });
@@ -2626,8 +2680,9 @@ export async function runGeminiOrchestratedResearch(
             }
             orchestrationMode = 'json_fallback';
             stopReason = 'unsupported_fallback';
+            functionCallingOutcome = 'deterministic_fallback';
             await runDeterministicInternalFallbackEngines(
-              'Gemini skipped calling internal engines via Function Calling',
+              `Gemini skipped calling required internal engines: ${missingInitialTools.join(', ')}`,
             );
             break;
           }
@@ -2701,6 +2756,26 @@ export async function runGeminiOrchestratedResearch(
           })),
         });
 
+        // If turn 0 ran only a subset of required initial engines, explicitly request the remaining ones on turn 1.
+        if (turn === 0 && hasYouTubeKey) {
+          const remainingAfterTurn0: string[] = [];
+          if (collector.youtubeRuns.length === 0) remainingAfterTurn0.push('search_youtube_videos');
+          if (collector.radarRuns.length === 0) remainingAfterTurn0.push('run_opportunity_radar');
+          if (isAndroid && collector.pythonRuns.length === 0) {
+            remainingAfterTurn0.push('run_python_scout');
+          }
+          if (remainingAfterTurn0.length > 0) {
+            conversation.push({
+              role: 'user',
+              parts: [
+                {
+                  text: `Initial dispatch is incomplete. Now call the remaining required internal engine tool(s): ${remainingAfterTurn0.join(', ')}. Do not re-call engines already executed above.`,
+                },
+              ],
+            });
+          }
+        }
+
         if (toolBudget.totalExecutions >= toolBudget.maxTotalExecutions) {
           stopReason = 'tool_budget_reached';
           break;
@@ -2709,11 +2784,17 @@ export async function runGeminiOrchestratedResearch(
         if (!isInitialDispatch && hasSearchOrRadarOrPython) {
           const totalYield = outcomes.reduce((sum, o) => sum + (o.newUniqueItems ?? 0), 0);
           const allBlockedOrDup = outcomes.every((o) => o.cacheHit || o.budgetBlocked);
+          const gainedOtherEvidence =
+            outcomes.some(
+              (o) =>
+                (o.name === 'analyze_youtube_channel' || o.name === 'fetch_video_intelligence') &&
+                !o.budgetBlocked,
+            ) || res.groundedSources.length > 0;
           const hasComplementaryWorkRemaining =
             hasYouTubeKey &&
             (collector.channelRuns.length === 0 || collector.videoIntelRecords.length === 0) &&
             toolBudget.totalExecutions < toolBudget.maxTotalExecutions;
-          if (totalYield === 0 || allBlockedOrDup) {
+          if ((totalYield === 0 && !gainedOtherEvidence) || allBlockedOrDup) {
             zeroNewYieldStreak += 1;
             if (
               zeroNewYieldStreak >= 2 ||
@@ -2727,29 +2808,60 @@ export async function runGeminiOrchestratedResearch(
           }
         }
       }
+      if (!functionCallingOutcome) {
+        functionCallingOutcome = fallbackHistory.some((e) =>
+          e.reason.includes('Function Calling'),
+        )
+          ? 'model_switched'
+          : 'gemini_directed';
+      }
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') throw err;
       if (err instanceof GeminiApiError && err.kind === 'no_key') throw err;
 
-      // If model rejected Function Calling schema outright -> fallback cleanly to json_fallback
-      if (
-        err instanceof GeminiApiError &&
-        err.kind === 'bad_request' &&
-        /function|declaration|tool|schema/i.test(err.message)
-      ) {
+      if (err instanceof GeminiApiError && err.kind === 'function_calling_unsupported') {
         orchestrationMode = 'json_fallback';
-        stopReason = 'unsupported_fallback';
+        stopReason = 'no_fc_model';
+        functionCallingOutcome = 'no_fc_model';
         pushUniqueWarn(
-          'مدل از Function Calling پشتیبانی نکرد؛ اجرای خودکار با مسیر Fallback انجام شد.',
+          'هیچ‌یک از مدل‌های شناسایی‌شده روی این کلید از Function Calling پشتیبانی نکردند؛ مسیر Fallback قطعی به‌عنوان آخرین راهکار اجرا شد.',
         );
         if (collector.youtubeRuns.length === 0 && collector.radarRuns.length === 0) {
           await runDeterministicInternalFallbackEngines(
-            'Model rejected Function Calling tool schema',
+            'No available discovered model supported Function Calling',
           );
+        }
+      } else if (err instanceof GeminiApiError && err.kind === 'billing_restriction') {
+        projectBillingBlocked = true;
+        partialResult = true;
+        liveResearchStatus = 'failed';
+        stopReason = 'billing_restricted';
+        functionCallingOutcome = 'gemini_failed';
+        errorKind = 'billing_restriction';
+        errorMessage = err.message;
+        pushUniqueWarn(
+          `محدودیت صورتحساب (Billing) در سطح پروژه Gemini API فعال است (${errorMessage})؛ پردازش عادی Gemini متوقف شد و داده‌های جمع‌آوری‌شده حفظ شدند.`,
+        );
+      } else if (
+        err instanceof GeminiApiError &&
+        err.kind === 'bad_request' &&
+        /function|declaration|tool|schema|unknown field|invalid property|invalid parameter|missing type/i.test(
+          err.message,
+        )
+      ) {
+        orchestrationMode = 'json_fallback';
+        stopReason = 'unsupported_fallback';
+        functionCallingOutcome = 'gemini_failed';
+        pushUniqueWarn(
+          `خطای ساختار ابزار/اسکیما در Function Calling رخ داد (${err.message})؛ مدل جایگزین آزمایش نشد تا سهمیه هدر نرود و Fallback اجرا شد.`,
+        );
+        if (collector.youtubeRuns.length === 0 && collector.radarRuns.length === 0) {
+          await runDeterministicInternalFallbackEngines('Tool schema rejected (bad_request)');
         }
       } else {
         partialResult = true;
         liveResearchStatus = 'failed';
+        functionCallingOutcome = 'gemini_failed';
         errorKind = err instanceof GeminiApiError ? err.kind : 'unknown';
         errorMessage = err instanceof Error ? err.message : 'Gemini live research failed';
         if (err instanceof GeminiApiError && err.kind === 'budget_exhausted') {
@@ -2765,6 +2877,7 @@ export async function runGeminiOrchestratedResearch(
   } else {
     orchestrationMode = 'json_fallback';
     stopReason = 'unsupported_fallback';
+    functionCallingOutcome = 'deterministic_fallback';
     await runDeterministicInternalFallbackEngines('Function Calling explicitly disabled');
   }
 
@@ -2860,6 +2973,25 @@ export async function runGeminiOrchestratedResearch(
       if (groundErr instanceof Error && groundErr.name === 'AbortError') throw groundErr;
       if (groundErr instanceof GeminiApiError && groundErr.kind === 'budget_exhausted') {
         stopReason = 'http_budget_reserved';
+      } else if (
+        groundErr instanceof GeminiApiError &&
+        groundErr.kind === 'billing_restriction'
+      ) {
+        if (session.groundingBillingBlocked) {
+          groundingWarning =
+            'محدودیت صورتحساب (Billing) فقط روی Google Search Grounding فعال بود؛ جستجوی زنده در این جلسه مسدود شد و تلفیق عادی Gemini ادامه می‌یابد.';
+          pushUniqueWarn(groundingWarning);
+        } else {
+          projectBillingBlocked = true;
+          partialResult = true;
+          liveResearchStatus = 'failed';
+          stopReason = 'billing_restricted';
+          errorKind = 'billing_restriction';
+          errorMessage = groundErr.message;
+          pushUniqueWarn(
+            `محدودیت صورتحساب (Billing) در سطح پروژه Gemini API فعال است (${errorMessage})؛ پردازش عادی Gemini متوقف شد و داده‌های جمع‌آوری‌شده حفظ شدند.`,
+          );
+        }
       }
     }
   }
@@ -2959,6 +3091,7 @@ export async function runGeminiOrchestratedResearch(
   if (
     !parsedObj &&
     !partialResult &&
+    !projectBillingBlocked &&
     session.httpAttempts < maxHttpAttempts &&
     !options?.signal?.aborted
   ) {
@@ -3056,7 +3189,10 @@ export async function runGeminiOrchestratedResearch(
       liveResearchStatus = 'failed';
       errorKind = synthErr instanceof GeminiApiError ? synthErr.kind : 'unknown';
       errorMessage = synthErr instanceof Error ? synthErr.message : 'Gemini synthesis failed';
-      if (synthErr instanceof GeminiApiError && synthErr.kind === 'budget_exhausted') {
+      if (synthErr instanceof GeminiApiError && synthErr.kind === 'billing_restriction') {
+        projectBillingBlocked = true;
+        stopReason = 'billing_restricted';
+      } else if (synthErr instanceof GeminiApiError && synthErr.kind === 'budget_exhausted') {
         stopReason = 'http_budget_reserved';
       }
       pushUniqueWarn(
@@ -3333,6 +3469,20 @@ export async function runGeminiOrchestratedResearch(
         ? 'fallback'
         : 'gemini';
 
+  const channelAnalyzerSources: NonNullable<GeminiTabExecutionPlan['channelAnalyzerSources']> =
+    [];
+  const seenChannelSource = new Set<string>();
+  for (const run of collector.channelRuns) {
+    const src = run.executionSource ?? 'auto';
+    for (const target of run.targets) {
+      const clean = target.trim();
+      const key = `${clean.toLowerCase()}::${src}`;
+      if (!clean || seenChannelSource.has(key)) continue;
+      seenChannelSource.add(key);
+      channelAnalyzerSources.push({ target: clean, executionSource: src });
+    }
+  }
+
   const lastPlan: GeminiTabExecutionPlan = {
     rationaleFa:
       initialPlan.rationaleFa ||
@@ -3369,6 +3519,7 @@ export async function runGeminiOrchestratedResearch(
       language: radarOptions.language === 'en' ? 'en' : '',
     },
     channelAnalyzerTargets: researchSnapshot.channelAnalyzer.targetIds,
+    ...(channelAnalyzerSources.length > 0 ? { channelAnalyzerSources } : {}),
     pythonScout: executedPythonRuns[0] ?? pythonPlan,
     ...(executedYoutubeRuns.length > 0 ? { executedYoutubeRuns } : {}),
     ...(executedRadarRuns.length > 0 ? { executedRadarRuns } : {}),
@@ -3473,6 +3624,9 @@ export async function runGeminiOrchestratedResearch(
     warnings,
     ...(discoveredModelsUsed ? { discoveredModelsUsed } : {}),
     orchestrationMode,
+    ...(functionCallingOutcome ? { functionCallingOutcome } : {}),
+    ...(session.groundingBillingBlocked ? { groundingBillingBlocked: true } : {}),
+    ...(projectBillingBlocked ? { projectBillingBlocked: true } : {}),
     toolExecutionLog: toolBudget.logs,
     httpAttempts,
     budgetSummary,

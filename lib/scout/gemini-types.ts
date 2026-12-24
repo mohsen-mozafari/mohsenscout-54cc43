@@ -83,6 +83,10 @@ export interface GeminiTabExecutionPlan {
   channelAnalyzerTargets: string[];
   pythonScout: GeminiPythonScoutPlan;
   scienceSearch?: GeminiScienceSearchPlan;
+  channelAnalyzerSources?: Array<{
+    target: string;
+    executionSource: 'gemini' | 'fallback' | 'auto';
+  }>;
   executedYoutubeRuns?: Array<
     GeminiYouTubeSearchPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
   >;
@@ -570,9 +574,18 @@ export type GeminiStopReason =
   | 'diminishing_returns'
   | 'http_budget_reserved'
   | 'quota_exhausted'
+  | 'no_fc_model'
+  | 'billing_restricted'
   | 'unsupported_fallback'
   | 'aborted'
   | 'completed';
+
+export type GeminiFunctionCallingOutcome =
+  | 'gemini_directed'
+  | 'model_switched'
+  | 'deterministic_fallback'
+  | 'no_fc_model'
+  | 'gemini_failed';
 
 export type GeminiSufficiencyStatus =
   | 'complete'
@@ -645,6 +658,9 @@ export interface GeminiResearchResult {
   warnings: string[];
   discoveredModelsUsed?: string[];
   orchestrationMode?: 'function_calling' | 'json_fallback' | 'four_engine_direct';
+  functionCallingOutcome?: GeminiFunctionCallingOutcome;
+  groundingBillingBlocked?: boolean;
+  projectBillingBlocked?: boolean;
   toolExecutionLog?: GeminiToolExecutionEntry[];
   httpAttempts?: number;
   budgetSummary?: GeminiBudgetSummary;

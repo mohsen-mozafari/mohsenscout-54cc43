@@ -19,6 +19,7 @@ import {
   sortGeminiModelsByStrength,
 } from '../lib/scout/gemini-models';
 import {
+  classifyHttpError,
   createGeminiSession,
   discoverGeminiModels,
   extractJsonFromGeminiText,
@@ -4609,56 +4610,15 @@ void test('Repair Category A: Full Channel Identity V2.1 sent to Director, Synth
         runYouTubeSearch: async () => [fakeVideo],
         runRadarSearch: async () => analyzeOpportunityVideos([fakeVideo], Date.now(), { query: 'K2-18 b JWST' }),
         runChannelAudit: async () =>
-          ({
+          buildTypedTestChannelAnalysis({
             channelId: 'UCRealChannel0000000001',
-            dataset: {
-              channel: {
-                id: 'UCRealChannel0000000001',
-                title: 'Space Lab',
-                description: '',
-                publishedAt: '2020-01-01',
-                subscriberCount: 50000,
-                totalViewCount: 5000000,
-                videoCount: 40,
-                uploadsPlaylistId: 'UU1',
-                thumbnail: '',
-              },
-              videos: [],
-              summary: {
-                videoCount: 40,
-                totalViews: 5000000,
-                medianViews: 45000,
-                meanViews: 55000,
-                avgUploadGapDays: 7,
-                bestDayOfWeek: 'Thursday',
-                bestHourUTC: 16,
-                topPerformers: [],
-                bottomPerformers: [],
-              },
-              generatedAt: '2026-01-10T00:00:00.000Z',
-            },
-            windowDays: 365,
-            candidates: [],
-            viewsSkew: 1.2,
-            consistencyCV: 0.4,
+            title: 'Space Lab',
+            subscriberCount: 50000,
+            subscriberCountAvailable: true,
+            medianViews: 45000,
             uploadsPerMonth: 4,
-            durationSplit: {
-              shorts: { count: 0, medianViews: null },
-              long: { count: 10, medianViews: 45000 },
-            },
-            distribution: [],
-            uploadHeatmap: [],
-            bestTimes: [],
-            topTags: [],
             winningTitleWords: [],
-            winningTitleWordsLong: [],
-            winningTitleWordsShort: [],
-            titlePatterns: [],
-            titlePhrases: [],
-            velocityLeaders: [],
-            relatedTitlePairs: [],
-            sampleConfidence: 'medium',
-          }) as unknown as ChannelAnalysis,
+          }),
       },
     },
   );
@@ -4762,57 +4722,15 @@ void test('Repair Category B: Anti-hallucination gate rejects fabricated videoId
     date: '2026-02-01',
     stats: [{ label: 'views', count: '42000' }],
   };
-  const realChannelNullSubs = {
+  const realChannelNullSubs = buildTypedTestChannelAnalysis({
     channelId: 'UCRealChannel0000000001',
-    dataset: {
-      channel: {
-        id: 'UCRealChannel0000000001',
-        title: 'Real Channel Name',
-        description: '',
-        publishedAt: '2020-01-01',
-        subscriberCount: 0,
-        subscriberCountAvailable: false,
-        totalViewCount: 1000000,
-        videoCount: 10,
-        uploadsPlaylistId: 'UU1',
-        thumbnail: '',
-      },
-      videos: [],
-      summary: {
-        videoCount: 10,
-        totalViews: 1000000,
-        medianViews: 25000,
-        meanViews: 30000,
-        avgUploadGapDays: 10,
-        bestDayOfWeek: null,
-        bestHourUTC: null,
-        topPerformers: [],
-        bottomPerformers: [],
-      },
-      generatedAt: '2026-02-01T00:00:00.000Z',
-    },
-    windowDays: 365,
-    candidates: [],
-    viewsSkew: null,
-    consistencyCV: null,
+    title: 'Real Channel Name',
+    subscriberCount: 0,
+    subscriberCountAvailable: false,
+    medianViews: 25000,
     uploadsPerMonth: 3,
-    durationSplit: {
-      shorts: { count: 0, medianViews: null },
-      long: { count: 10, medianViews: 25000 },
-    },
-    distribution: [],
-    uploadHeatmap: [],
-    bestTimes: [],
-    topTags: [],
-    winningTitleWords: [{ word: 'jwst', count: 5, avgViews: 50000, medianViews: 45000, lift: 1.8 }],
-    winningTitleWordsLong: [],
-    winningTitleWordsShort: [],
-    titlePatterns: [],
-    titlePhrases: [],
-    velocityLeaders: [],
-    relatedTitlePairs: [],
-    sampleConfidence: 'medium',
-  } as unknown as ChannelAnalysis;
+    winningTitleWords: [{ word: 'jwst', count: 5 }],
+  });
 
   let turn = 0;
   const res = await runGeminiOrchestratedResearch(
@@ -5307,3 +5225,752 @@ void test('Repair Category G: Strengthened validateTwoFileNarrationConsistency c
   assert.equal(extra.ok, false);
   assert.equal(extra.exactOrderedMatch, false);
 });
+
+function buildTypedTestChannelAnalysis(params: {
+  channelId: string;
+  title: string;
+  subscriberCount: number;
+  subscriberCountAvailable: boolean;
+  medianViews: number;
+  uploadsPerMonth: number;
+  winningTitleWords?: ChannelAnalysis['winningTitleWords'];
+  candidates?: ChannelAnalysis['candidates'];
+}): ChannelAnalysis {
+  const candidates = params.candidates ?? [];
+  return {
+    channelId: params.channelId,
+    dataset: {
+      channel: {
+        id: params.channelId,
+        title: params.title,
+        description: 'Space science channel',
+        publishedAt: '2020-01-01T00:00:00.000Z',
+        subscriberCount: params.subscriberCount,
+        subscriberCountAvailable: params.subscriberCountAvailable,
+        totalViewCount: 1_000_000,
+        videoCount: Math.max(10, candidates.length),
+        uploadsPlaylistId: `UU${params.channelId.slice(2)}`,
+        thumbnail: '',
+      },
+      videos: candidates.map((c) => c.row),
+      summary: {
+        videoCount: Math.max(10, candidates.length),
+        totalViews: 1_000_000,
+        medianViews: params.medianViews,
+        meanViews: Math.round(params.medianViews * 1.2),
+        avgUploadGapDays: 7,
+        bestDayOfWeek: 'Thursday',
+        bestHourUTC: 16,
+        topPerformers: candidates.slice(0, 3).map((c) => c.row),
+        bottomPerformers: [],
+      },
+      generatedAt: '2026-02-01T00:00:00.000Z',
+    },
+    windowDays: 365,
+    candidates,
+    viewsSkew: 1.2,
+    consistencyCV: 0.4,
+    uploadsPerMonth: params.uploadsPerMonth,
+    durationSplit: {
+      shorts: { count: 0, medianViews: 0, measurableCount: 0 },
+      long: {
+        count: Math.max(10, candidates.length),
+        medianViews: params.medianViews,
+        measurableCount: Math.max(10, candidates.length),
+      },
+    },
+    distribution: [],
+    uploadHeatmap: [],
+    bestTimes: [],
+    topTags: [],
+    winningTitleWords: params.winningTitleWords ?? [],
+    winningTitleWordsLong: [],
+    winningTitleWordsShort: [],
+    titlePatterns: [],
+    titlePhrases: [],
+    velocityLeaders: [],
+    relatedTitlePairs: [],
+    sampleConfidence: 'medium',
+  };
+}
+
+void test('Final Pass 1: Function Calling capability rejection switches to next discovered model, preserves error taxonomy, and caches safely', async () => {
+  // Capability rejection vs schema bug vs transient errors
+  const capErr = classifyHttpError(
+    400,
+    { message: 'Function calling is not enabled for this model.', status: 'INVALID_ARGUMENT', reasons: '', quotaInfo: '' },
+    'gemini-4-helium',
+    'KEY',
+    false,
+    true,
+  );
+  assert.equal(capErr.kind, 'function_calling_unsupported');
+
+  const schemaErr = classifyHttpError(
+    400,
+    { message: 'Invalid JSON schema at parameters.properties.count: missing type', status: 'INVALID_ARGUMENT', reasons: '', quotaInfo: '' },
+    'gemini-4-helium',
+    'KEY',
+    false,
+    true,
+  );
+  assert.equal(schemaErr.kind, 'bad_request');
+
+  const rateErr = classifyHttpError(
+    429,
+    { message: 'Quota exceeded for quota metric RequestsPerMinute', status: 'RESOURCE_EXHAUSTED', reasons: '', quotaInfo: '' },
+    'gemini-4-helium',
+    'KEY',
+    false,
+    true,
+  );
+  assert.equal(rateErr.kind, 'rate_limit');
+
+  const quotaErr = classifyHttpError(
+    429,
+    { message: 'Quota exceeded for quota metric RequestsPerDay', status: 'RESOURCE_EXHAUSTED', reasons: '', quotaInfo: '' },
+    'gemini-4-helium',
+    'KEY',
+    false,
+    true,
+  );
+  assert.equal(quotaErr.kind, 'quota_daily');
+
+  // Switch from first discovered model rejecting FC to second discovered model supporting FC
+  const calledModels: string[] = [];
+  const session = createGeminiSession({ maxHttpAttempts: 6 });
+  const result = await generateWithGemini({
+    apiKey: 'TEST_KEY',
+    prompt: 'Analyze topic',
+    selectedModel: 'auto',
+    discoveredModels: ['gemini-4-helium', 'gemini-3.5-flash'],
+    functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+    session,
+    pacingMs: 0,
+    rateLimitRetryMs: 0,
+    useGlobalQuotaLedger: false,
+    fetchImpl: async (input) => {
+      const m = getModelFromUrl(getRequestUrl(input));
+      calledModels.push(m);
+      if (m === 'gemini-4-helium') {
+        return makeJsonResponse(400, {
+          error: {
+            code: 400,
+            status: 'INVALID_ARGUMENT',
+            message: 'Function calling is not supported for this model.',
+          },
+        });
+      }
+      return makeJsonResponse(200, {
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ functionCall: { name: 'search_youtube_videos', args: { query: 'Europa' } } }],
+            },
+          },
+        ],
+      });
+    },
+  });
+
+  assert.deepEqual(calledModels, ['gemini-4-helium', 'gemini-3.5-flash']);
+  assert.equal(result.model, 'gemini-3.5-flash');
+  assert.equal(result.functionCallingStatus, 'model_switched');
+  assert.equal(result.functionCalls?.[0]?.name, 'search_youtube_videos');
+  assert.ok(session.functionCallingUnsupportedModels.has('gemini-4-helium'));
+  assert.equal(result.fallbackHistory.length, 1);
+  assert.equal(result.fallbackHistory[0].fromModel, 'gemini-4-helium');
+  assert.equal(result.fallbackHistory[0].toModel, 'gemini-3.5-flash');
+
+  // Schema error must NOT retry across other discovered models
+  const schemaCalls: string[] = [];
+  await assert.rejects(
+    generateWithGemini({
+      apiKey: 'TEST_KEY',
+      prompt: 'Analyze topic',
+      selectedModel: 'auto',
+      discoveredModels: ['gemini-4-helium', 'gemini-3.5-flash'],
+      functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+      pacingMs: 0,
+      useGlobalQuotaLedger: false,
+      fetchImpl: async (input) => {
+        schemaCalls.push(getModelFromUrl(getRequestUrl(input)));
+        return makeJsonResponse(400, {
+          error: {
+            code: 400,
+            status: 'INVALID_ARGUMENT',
+            message: 'Invalid JSON schema in functionDeclarations[0].parameters.count',
+          },
+        });
+      },
+    }),
+    (err: unknown) => err instanceof GeminiApiError && err.kind === 'bad_request',
+  );
+  assert.deepEqual(schemaCalls, ['gemini-4-helium']);
+
+  // Capability cache respects TTL and exact model ID (never conflates gemini-4-helium with gemini-helium)
+  const ledger = new GeminiQuotaLedger(1_000_000);
+  ledger.setFunctionCallingCapability('gemini-4-helium', 'unsupported', 1_000_000, 60_000);
+  assert.equal(ledger.getFunctionCallingCapability('gemini-4-helium', 1_005_000), 'unsupported');
+  assert.equal(ledger.getFunctionCallingCapability('gemini-helium', 1_005_000), undefined);
+  assert.equal(ledger.getFunctionCallingCapability('gemini-4-helium', 1_070_000), undefined);
+});
+
+void test('Final Pass 2: Exhausted FC models produce honest no_fc_model fallback; initial dispatch enforces ANY + allowedFunctionNames and follow-up turns restore AUTO', async () => {
+  // All discovered models reject FC -> honest no_fc_model fallback (NOT disguised as Gemini-directed)
+  let fallbackYtCalled = 0;
+  const noFcRes = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Enceladus plumes',
+      geminiApiKey: 'TEST_KEY',
+      youtubeApiKey: 'TEST_YT',
+      discoveredModels: ['gemini-4-helium', 'gemini-3.5-flash'],
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: false,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        callGemini: async (opts) => {
+          if (opts.functionDeclarations && opts.functionDeclarations.length > 0) {
+            throw new GeminiApiError(
+              'No models support function calling',
+              'function_calling_unsupported',
+            );
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [],
+              acceptedChannels: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+            }),
+            model: 'gemini-3.5-flash',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => {
+          fallbackYtCalled += 1;
+          return [];
+        },
+        runRadarSearch: async () => analyzeOpportunityVideos([], Date.now(), { query: 'Enceladus' }),
+      },
+    },
+  );
+  assert.equal(fallbackYtCalled, 1);
+  assert.equal(noFcRes.stopReason, 'no_fc_model');
+  assert.equal(noFcRes.functionCallingOutcome, 'no_fc_model');
+  assert.equal(noFcRes.fallbackUsed, true);
+
+  // Mandatory initial dispatch uses ANY + allowedFunctionNames; partial turn 0 requests remaining engine on turn 1; turn 2 restores AUTO
+  const observedToolConfigs: Array<{ mode?: string; allowed?: string[] } | undefined> = [];
+  let turnIdx = 0;
+  const fcRes = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Europa Ocean',
+      geminiApiKey: 'TEST_KEY',
+      youtubeApiKey: 'TEST_YT',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: false,
+      isAndroid: false,
+    },
+    {
+      maxHttpAttempts: 6,
+      deps: {
+        callGemini: async (opts) => {
+          const fcCfg = opts.toolConfig?.functionCallingConfig;
+          observedToolConfigs.push(
+            fcCfg ? { mode: fcCfg.mode, allowed: fcCfg.allowedFunctionNames } : undefined,
+          );
+          turnIdx += 1;
+          if (turnIdx === 1) {
+            return {
+              text: '',
+              functionCalls: [{ name: 'search_youtube_videos', args: { query: 'Europa ocean' } }],
+              model: 'gemini-3.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (turnIdx === 2) {
+            return {
+              text: '',
+              functionCalls: [{ name: 'run_opportunity_radar', args: { query: 'Europa ocean' } }],
+              model: 'gemini-3.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [],
+              acceptedChannels: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+            }),
+            model: 'gemini-3.5-flash',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => [],
+        runRadarSearch: async () => analyzeOpportunityVideos([], Date.now(), { query: 'Europa ocean' }),
+      },
+    },
+  );
+  assert.equal(fcRes.functionCallingOutcome, 'gemini_directed');
+  assert.equal(observedToolConfigs[0]?.mode, 'ANY');
+  assert.deepEqual(observedToolConfigs[0]?.allowed, [
+    'search_youtube_videos',
+    'run_opportunity_radar',
+  ]);
+  assert.equal(observedToolConfigs[1]?.mode, 'ANY');
+  assert.deepEqual(observedToolConfigs[1]?.allowed, ['run_opportunity_radar']);
+  assert.equal(observedToolConfigs[2], undefined);
+});
+
+void test('Final Pass 3: Grounding-only Billing recovers same model without Search; project-wide Billing hard-stops honestly; mandatory web verification blocks false sufficiency', async () => {
+  const session = createGeminiSession({ maxHttpAttempts: 5 });
+  const requestBodies: Array<{ model: string; hasSearch: boolean; hasFunctions: boolean }> = [];
+  const recovered = await generateWithGemini({
+    apiKey: 'TEST_KEY',
+    prompt: 'Research Mars',
+    selectedModel: 'gemini-3.5-flash',
+    discoveredModels: ['gemini-3.5-flash', 'gemini-2.5-flash'],
+    enableGoogleSearch: true,
+    functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+    session,
+    pacingMs: 0,
+    useGlobalQuotaLedger: false,
+    fetchImpl: async (input, init) => {
+      const m = getModelFromUrl(getRequestUrl(input));
+      const bodyStr = typeof init?.body === 'string' ? init.body : '';
+      const hasSearch = bodyStr.includes('google_search');
+      const hasFunctions = bodyStr.includes('functionDeclarations');
+      requestBodies.push({ model: m, hasSearch, hasFunctions });
+      if (hasSearch) {
+        return makeJsonResponse(402, {
+          error: {
+            code: 402,
+            status: 'FAILED_PRECONDITION',
+            message: 'Billing must be enabled for Google Search grounding.',
+          },
+        });
+      }
+      return makeJsonResponse(200, {
+        candidates: [
+          {
+            content: {
+              role: 'model',
+              parts: [{ functionCall: { name: 'search_youtube_videos', args: { query: 'Mars' } } }],
+            },
+          },
+        ],
+      });
+    },
+  });
+
+  // Same model retried once without google_search, preserving Function Calling!
+  assert.equal(requestBodies.length, 2);
+  assert.equal(requestBodies[0].model, 'gemini-3.5-flash');
+  assert.equal(requestBodies[0].hasSearch, true);
+  assert.equal(requestBodies[0].hasFunctions, true);
+  assert.equal(requestBodies[1].model, 'gemini-3.5-flash');
+  assert.equal(requestBodies[1].hasSearch, false);
+  assert.equal(requestBodies[1].hasFunctions, true);
+  assert.equal(session.groundingBlocked, true);
+  assert.equal(session.groundingBillingBlocked, true);
+  assert.equal(recovered.groundingBillingError, true);
+  assert.equal(recovered.grounded, false);
+
+  // Project-wide billing error (no google_search) hard-stops without cycling models
+  const hardBillingModels: string[] = [];
+  await assert.rejects(
+    generateWithGemini({
+      apiKey: 'TEST_KEY',
+      prompt: 'Research Mars',
+      selectedModel: 'auto',
+      discoveredModels: ['gemini-3.5-flash', 'gemini-2.5-flash'],
+      enableGoogleSearch: false,
+      pacingMs: 0,
+      useGlobalQuotaLedger: false,
+      fetchImpl: async (input) => {
+        hardBillingModels.push(getModelFromUrl(getRequestUrl(input)));
+        return makeJsonResponse(402, {
+          error: { code: 402, status: 'FAILED_PRECONDITION', message: 'Billing disabled on project' },
+        });
+      },
+    }),
+    (err: unknown) => err instanceof GeminiApiError && err.kind === 'billing_restriction',
+  );
+  assert.deepEqual(hardBillingModels, ['gemini-3.5-flash']);
+
+  // Orchestrator preserves internal records and reports billing_restricted honestly on project billing failure
+  const billingRun = await runGeminiOrchestratedResearch(
+    {
+      topic: 'JWST billing test',
+      geminiApiKey: 'TEST_KEY',
+      youtubeApiKey: 'TEST_YT',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'cosmic_mysteries',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      requireWebVerification: true,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        callGemini: async () => {
+          throw new GeminiApiError('Billing disabled on project', 'billing_restriction', {
+            status: 402,
+          });
+        },
+      },
+    },
+  );
+  assert.equal(billingRun.projectBillingBlocked, true);
+  assert.equal(billingRun.stopReason, 'billing_restricted');
+  assert.equal(billingRun.partialResult, true);
+});
+
+void test('Final Pass 4: Sufficiency deduplicates video IDs across engines without deleting records and blocks sufficient when mandatory web verification fails', () => {
+  const sharedVideos = Array.from({ length: 4 }, (_, i) => ({
+    id: `dupVid_000${i}`,
+    title: `Shared Video ${i}`,
+    description: '',
+    channel: 'Space Lab',
+    date: '2026-01-10',
+    stats: [{ label: 'views', count: '10000' }],
+  }));
+  const rawWithDupes = {
+    youtubeVideos: sharedVideos, // 4 records
+    radarAnalysis: analyzeOpportunityVideos(sharedVideos, Date.now(), { query: 'shared' }), // same 4 IDs -> only 4 unique total!
+    channelAnalyses: [],
+    channelErrors: [],
+    pythonResponse: null,
+    scienceResult: null,
+  };
+
+  // Even without web verification, 4 unique IDs across 2 engines MUST NOT count as 8 records!
+  const dedupeEval = evaluateResearchSufficiency({
+    snapshot: rawWithDupes,
+    youtubeStatus: 'ok',
+    radarStatus: 'ok',
+    pythonStatus: 'skipped',
+    channelStatus: 'empty',
+    hasParsedSynthesis: true,
+    hasYouTubeKey: true,
+    isAndroid: false,
+    requireWebVerification: false,
+    grounded: false,
+    groundedSourcesCount: 0,
+    partialResult: false,
+    stopReason: 'completed',
+  });
+  assert.equal(dedupeEval.sufficiencyMet, false);
+  assert.equal(dedupeEval.sufficiencyStatus, 'partially_sufficient');
+  assert.ok(dedupeEval.sufficiencyReason.includes('4 unique videos'));
+
+  // 2 engines with 6 UNIQUE videos CANNOT bypass mandatory Web Verification
+  const sixUniqueYt = Array.from({ length: 3 }, (_, i) => ({
+    id: `ytUniq_000${i}`,
+    title: `YT ${i}`,
+    description: '',
+    channel: 'Space Lab',
+    date: '2026-01-10',
+    stats: [{ label: 'views', count: '10000' }],
+  }));
+  const sixUniqueRad = Array.from({ length: 3 }, (_, i) => ({
+    id: `radUniq_00${i}`,
+    title: `Rad ${i}`,
+    description: '',
+    channel: 'Space Lab',
+    date: '2026-01-10',
+    stats: [{ label: 'views', count: '20000' }],
+  }));
+  const webBlocked = evaluateResearchSufficiency({
+    snapshot: {
+      youtubeVideos: sixUniqueYt,
+      radarAnalysis: analyzeOpportunityVideos(sixUniqueRad, Date.now(), { query: 'q' }),
+      channelAnalyses: [],
+      channelErrors: [],
+      pythonResponse: null,
+      scienceResult: null,
+    },
+    youtubeStatus: 'ok',
+    radarStatus: 'ok',
+    pythonStatus: 'skipped',
+    channelStatus: 'empty',
+    hasParsedSynthesis: true,
+    hasYouTubeKey: true,
+    isAndroid: false,
+    requireWebVerification: true,
+    grounded: false,
+    groundedSourcesCount: 0,
+    partialResult: false,
+    stopReason: 'completed',
+  });
+  assert.equal(webBlocked.sufficiencyMet, false);
+  assert.equal(webBlocked.sufficiencyStatus, 'partially_sufficient');
+  assert.ok(webBlocked.sufficiencyReason.includes('mandatory web grounding'));
+
+  // Same 6 unique videos pass as 'sufficient' when requireWebVerification is false
+  const webOptional = evaluateResearchSufficiency({
+    snapshot: {
+      youtubeVideos: sixUniqueYt,
+      radarAnalysis: analyzeOpportunityVideos(sixUniqueRad, Date.now(), { query: 'q' }),
+      channelAnalyses: [],
+      channelErrors: [],
+      pythonResponse: null,
+      scienceResult: null,
+    },
+    youtubeStatus: 'ok',
+    radarStatus: 'ok',
+    pythonStatus: 'skipped',
+    channelStatus: 'empty',
+    hasParsedSynthesis: true,
+    hasYouTubeKey: true,
+    isAndroid: false,
+    requireWebVerification: false,
+    grounded: false,
+    groundedSourcesCount: 0,
+    partialResult: false,
+    stopReason: 'completed',
+  });
+  assert.equal(webOptional.sufficiencyMet, true);
+  assert.equal(webOptional.sufficiencyStatus, 'sufficient');
+});
+
+function makeTestChannelOutliers(prefix: string): ChannelAnalysis['candidates'] {
+  return Array.from({ length: 32 }, (_, i) => ({
+    row: {
+      videoId: `${prefix}_${String(i).padStart(2, '0')}x`,
+      title: `${prefix} Outlier Video ${i}`,
+      publishedAt: '2026-01-10T00:00:00.000Z',
+      viewCount: 50000 - i * 1000,
+      likeCount: 2500 - i * 20,
+      commentCount: 200 - i,
+      durationSeconds: 720,
+      definition: 'hd',
+      caption: true,
+      tags: ['jwst', 'exoplanet'],
+      categoryId: '28',
+      thumbnail: '',
+      viewsAvailable: true,
+      likesAvailable: true,
+      commentsAvailable: true,
+      ageDays: 30,
+      viewsPerDay: Math.round((50000 - i * 1000) / 30),
+      engagementRate: 0.05,
+      likeRatio: 0.04,
+      outlierScore: Number((4.5 - i * 0.05).toFixed(2)),
+      peerOutlierScore: Number((3.8 - i * 0.04).toFixed(2)),
+      peerBaselineKind: 'long',
+    },
+    momentumScore: 95 - i,
+    band: i < 5 ? 'fire' : i < 15 ? 'hot' : 'warm',
+    contentType: 'long',
+    baselineKind: 'long',
+    titleFormat: 'statement',
+  }));
+}
+
+void test('Final Pass 5: Arbitrary 5,000-channel cutoff removed from policy; 30 real Channel Analyzer outlier records survive snapshot, formatter, and final compiled prompt', () => {
+  const policy = buildGeminiQualityPolicy();
+  assert.equal(/REJECT\s+weak\/off-topic\s+channels/i.test(policy), false);
+  assert.ok(policy.includes('NEVER reject a channel solely because it has fewer than 5,000'));
+
+  // Small relevant space-science channel (1,200 subs) with 32 real outlier videos
+  const smallRelevantChannel = buildTypedTestChannelAnalysis({
+    channelId: 'UCSmallSpace0000000001',
+    title: 'Small Space Lab',
+    subscriberCount: 1200,
+    subscriberCountAvailable: true,
+    medianViews: 850,
+    uploadsPerMonth: 2,
+    winningTitleWords: [{ word: 'europa', count: 6 }],
+    candidates: makeTestChannelOutliers('smCh'),
+  });
+
+  const snap = buildFourEngineSnapshot({
+    youtubeQuery: 'Europa ocean',
+    youtubeVideos: [],
+    radarQuery: 'Europa ocean',
+    radarAnalysis: null,
+    pythonTopic: 'Europa ocean',
+    pythonResponse: null,
+    channelTargets: ['UCSmallSpace0000000001'],
+    channelAnalyses: [smallRelevantChannel],
+    channelErrors: [],
+  });
+
+  assert.equal(snap.channelAnalyzer.channels.length, 1);
+  assert.equal(snap.channelAnalyzer.channels[0].subscriberCount, 1200);
+  assert.equal(snap.channelAnalyzer.channels[0].topOutliers.length, 30);
+  assert.equal(snap.channelAnalyzer.channels[0].topOutliers[29].videoId, 'smCh_29x');
+
+  const geminiText = formatFourEngineSnapshotForGemini(snap);
+  assert.ok(geminiText.includes('smCh_00x'));
+  assert.ok(geminiText.includes('smCh_29x'));
+
+  const promptText = formatFourEngineSnapshotForPrompt(snap).join('\n');
+  assert.ok(promptText.includes('smCh_00x'));
+  assert.ok(promptText.includes('smCh_29x'));
+  assert.ok(promptText.includes('Small Space Lab'));
+
+  const fakeResult: GeminiResearchResult = {
+    topic: 'Europa ocean',
+    englishPrompt: '',
+    persianAuditPrompt: '',
+    resolvedPillar: 'worlds_beyond_earth',
+    resolvedNarrativeMode: 'investigation',
+    selectedCosyCodes: ['A', 'B'],
+    roundsCompleted: 1,
+    modelUsed: 'gemini-3.5-flash',
+    grounded: false,
+    liveResearchStatus: 'ungrounded',
+    fallbackHistory: [],
+    lastPlan: {
+      rationaleFa: 'test',
+      youtubeSearch: {
+        query: 'Europa ocean',
+        order: 'relevance',
+        duration: 'long',
+        days: 365,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'Europa ocean',
+        order: 'viewCount',
+        duration: 'long',
+        days: 180,
+        count: 30,
+        language: 'en',
+      },
+      channelAnalyzerTargets: ['UCSmallSpace0000000001'],
+      channelAnalyzerSources: [{ target: 'UCSmallSpace0000000001', executionSource: 'gemini' }],
+      pythonScout: {
+        enabled: false,
+        topic: 'Europa ocean',
+        since: 'year',
+        length: 'long',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+    },
+    audit: {
+      acceptedVideos: [],
+      featuredVideoIds: [],
+      acceptedChannels: [],
+      acceptedNews: [],
+      acceptedYouTubeUpdates: [],
+      rejectedItems: [],
+      webFindings: [],
+      qualityPassed: true,
+      completenessNoteFa: '',
+      refinementNeeded: false,
+    },
+    researchSnapshot: snap,
+    groundedSources: [],
+    searchQueries: [],
+    counts: {
+      youtubeRaw: 0,
+      youtubeAccepted: 0,
+      radarRaw: 0,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 1,
+      channelsAccepted: 1,
+      spaceNewsRaw: 0,
+      spaceNewsAccepted: 0,
+      youtubeNewsRaw: 0,
+      youtubeNewsAccepted: 0,
+      rejectedTotal: 0,
+      webFindingsCount: 0,
+      groundedSourcesCount: 0,
+    },
+    warnings: [],
+    completedAt: Date.now(),
+  };
+
+  const compiled = buildProjectPrompt({
+    project: { id: 'p1', name: 'Europa ocean', storyIds: [], videoIds: [], createdAt: 1, updatedAt: 2 },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    geminiResearch: fakeResult,
+    mode: 'long',
+    workflow: 'single',
+    tone: 'cinematic',
+    audienceDepth: 'deep',
+    targetLength: '12-15m',
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
+  });
+  assert.ok(compiled.prompt.includes('smCh_00x'));
+  assert.ok(compiled.prompt.includes('smCh_29x'));
+});
+
+void test('Final Pass 6: ProjectPromptStudio renders all actual executed filters and execution sources without reconstructed defaults', () => {
+  const studioSource = fs.readFileSync(
+    path.join(process.cwd(), 'components/scout/ProjectPromptStudio.tsx'),
+    'utf8',
+  );
+  // YouTube Search filters
+  assert.ok(studioSource.includes('order=${r.order}, duration=${r.duration}, days=${r.days}, count=${r.count}, lang=${r.language || \'any\'}, region=${r.region || \'global\'}, src=${r.executionSource'));
+  // Opportunity Radar filters
+  assert.ok(studioSource.includes('order=${r.order}, duration=${r.duration}, days=${r.days}, count=${r.count}, lang=${r.language || \'any\'}, src=${r.executionSource'));
+  // Python Scout filters
+  assert.ok(studioSource.includes('since=${r.since}, length=${r.length}, sort=${r.sort}, maxResults=${r.maxResults}, src=${r.executionSource'));
+  // Channel Analyzer sources
+  assert.ok(studioSource.includes('channelAnalyzerSources'));
+  // Distinct FC/Billing badges
+  assert.ok(studioSource.includes('Function Calling (Model Switched)'));
+  assert.ok(studioSource.includes('No FC Model → Fallback'));
+  assert.ok(studioSource.includes('Project Billing Blocked'));
+  assert.ok(studioSource.includes('Grounding Billing Blocked'));
+});
+

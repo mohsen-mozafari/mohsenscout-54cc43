@@ -1472,20 +1472,33 @@ export function ProjectPromptStudio({
                     {typeof geminiResult.refinementCyclesCompleted === 'number'
                       ? ` (refine ${geminiResult.refinementCyclesCompleted})`
                       : ''}
-                    {geminiResult.orchestrationMode
-                      ? ` · ${
-                          geminiResult.orchestrationMode === 'four_engine_direct'
-                            ? '4-Engine Direct'
-                            : geminiResult.orchestrationMode === 'function_calling'
-                              ? 'Function Calling'
-                              : 'JSON Fallback'
-                        }`
-                      : ''}
+                    {geminiResult.functionCallingOutcome === 'model_switched'
+                      ? ' · Function Calling (Model Switched)'
+                      : geminiResult.functionCallingOutcome === 'no_fc_model'
+                        ? ' · No FC Model → Fallback'
+                        : geminiResult.functionCallingOutcome === 'deterministic_fallback'
+                          ? ' · Deterministic Fallback'
+                          : geminiResult.functionCallingOutcome === 'gemini_failed'
+                            ? ' · Gemini Failed'
+                            : geminiResult.orchestrationMode
+                              ? ` · ${
+                                  geminiResult.orchestrationMode === 'four_engine_direct'
+                                    ? '4-Engine Direct'
+                                    : geminiResult.orchestrationMode === 'function_calling'
+                                      ? 'Function Calling'
+                                      : 'JSON Fallback'
+                                }`
+                              : ''}
                     {geminiResult.stopReason ? ` · ${geminiResult.stopReason}` : ''}
                     {geminiResult.sufficiencyStatus
                       ? ` · ${geminiResult.sufficiencyStatus}`
                       : ''}
                     {geminiResult.fallbackUsed ? ' · FALLBACK' : ''}
+                    {geminiResult.projectBillingBlocked
+                      ? ' · Project Billing Blocked'
+                      : geminiResult.groundingBillingBlocked
+                        ? ' · Grounding Billing Blocked'
+                        : ''}
                     {geminiResult.researchSnapshot?.freshness
                       ? ` · ${geminiResult.researchSnapshot.freshness}`
                       : ''}
@@ -1575,34 +1588,38 @@ export function ProjectPromptStudio({
                       ? geminiResult.lastPlan.executedYoutubeRuns
                           .map(
                             (r) =>
-                              `"${r.query}"(${r.order}/${r.duration}/n=${r.count}${r.executionSource ? `/${r.executionSource}` : ''})`,
+                              `"${r.query}" (order=${r.order}, duration=${r.duration}, days=${r.days}, count=${r.count}, lang=${r.language || 'any'}, region=${r.region || 'global'}, src=${r.executionSource ?? 'auto'})`,
                           )
                           .join(' + ')
-                      : `"${geminiResult.lastPlan.youtubeSearch.query}"`}{' '}
+                      : 'not executed'}{' '}
                     · Radar:{' '}
                     {geminiResult.lastPlan.executedRadarRuns &&
                     geminiResult.lastPlan.executedRadarRuns.length > 0
                       ? geminiResult.lastPlan.executedRadarRuns
                           .map(
                             (r) =>
-                              `"${r.query}"(${r.order}/${r.duration}/n=${r.count}${r.executionSource ? `/${r.executionSource}` : ''})`,
+                              `"${r.query}" (order=${r.order}, duration=${r.duration}, days=${r.days}, count=${r.count}, lang=${r.language || 'any'}, src=${r.executionSource ?? 'auto'})`,
                           )
                           .join(' + ')
-                      : `"${geminiResult.lastPlan.opportunityRadar.query}"`}{' '}
+                      : 'not executed'}{' '}
                     · Python:{' '}
                     {geminiResult.lastPlan.executedPythonRuns &&
                     geminiResult.lastPlan.executedPythonRuns.length > 0
                       ? geminiResult.lastPlan.executedPythonRuns
                           .map((r) =>
                             r.enabled
-                              ? `"${r.topic}"(${r.since}/${r.length}/n=${r.maxResults})`
-                              : 'off',
+                              ? `"${r.topic}" (since=${r.since}, length=${r.length}, sort=${r.sort}, maxResults=${r.maxResults}, src=${r.executionSource ?? 'auto'})`
+                              : `off (src=${r.executionSource ?? 'auto'})`,
                           )
                           .join(' + ')
-                      : geminiResult.lastPlan.pythonScout.enabled
-                        ? `"${geminiResult.lastPlan.pythonScout.topic}"`
-                        : 'off'}{' '}
-                    · Channels: {geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
+                      : 'not executed'}{' '}
+                    · Channels:{' '}
+                    {geminiResult.lastPlan.channelAnalyzerSources &&
+                    geminiResult.lastPlan.channelAnalyzerSources.length > 0
+                      ? geminiResult.lastPlan.channelAnalyzerSources
+                          .map((c) => `${c.target} (${c.executionSource})`)
+                          .join(', ')
+                      : geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
                   </Text>
                   {geminiResult.researchSnapshot?.pythonScout.status === 'skipped' &&
                     geminiResult.researchSnapshot.pythonScout.skippedReason && (

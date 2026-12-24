@@ -315,6 +315,8 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
       'diminishing_returns',
       'http_budget_reserved',
       'quota_exhausted',
+      'no_fc_model',
+      'billing_restricted',
       'unsupported_fallback',
       'aborted',
       'completed',
@@ -352,6 +354,14 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     youtubeSearch: geminiYouTubeSearchPlanSchema,
     opportunityRadar: geminiRadarPlanSchema,
     channelAnalyzerTargets: z.array(z.string()),
+    channelAnalyzerSources: z
+      .array(
+        z.object({
+          target: z.string(),
+          executionSource: z.enum(['gemini', 'fallback', 'auto']),
+        }),
+      )
+      .optional(),
     pythonScout: geminiPythonScoutPlanSchema,
     scienceSearch: z
       .object({
@@ -533,6 +543,17 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
   warnings: z.array(z.string()),
   discoveredModelsUsed: z.array(z.string()).optional(),
   orchestrationMode: z.enum(['function_calling', 'json_fallback', 'four_engine_direct']).optional(),
+  functionCallingOutcome: z
+    .enum([
+      'gemini_directed',
+      'model_switched',
+      'deterministic_fallback',
+      'no_fc_model',
+      'gemini_failed',
+    ])
+    .optional(),
+  groundingBillingBlocked: z.boolean().optional(),
+  projectBillingBlocked: z.boolean().optional(),
   toolExecutionLog: z
     .array(
       z.object({

@@ -11,13 +11,24 @@ import { todayKey } from './research-utils';
 
 export type GeminiTaskTier = 'light' | 'balanced';
 
+export type GeminiFunctionCallingCapability = 'supported' | 'unsupported';
+
+export interface GeminiCapabilityEntry {
+  status: GeminiFunctionCallingCapability;
+  checkedAtMs: number;
+  expiresAtMs: number;
+}
+
 export interface SerializedQuotaLedger {
   day: string;
   exhaustedDailyModels: string[];
   unavailableModelsToday?: string[];
   cooldownUntilMs: Record<string, number>;
+  functionCallingCapabilities?: Record<string, GeminiCapabilityEntry>;
   lastWorkingModel?: string;
 }
+
+const FUNCTION_CALLING_CAPABILITY_TTL_MS = 24 * 60 * 60_000;
 
 const SLIDING_WINDOW_MS = 60_000;
 
@@ -27,6 +38,7 @@ export class GeminiQuotaLedger {
   private unavailableToday = new Set<string>();
   private cooldownUntil = new Map<string, number>();
   private requestHistory = new Map<string, number[]>();
+  private functionCallingCapabilities = new Map<string, GeminiCapabilityEntry>();
   private lastWorkingModel?: string;
 
   constructor(now = Date.now()) {
@@ -77,6 +89,39 @@ export class GeminiQuotaLedger {
   clearUnavailableModels(now = Date.now()): void {
     this.ensureCurrentDay(now);
     this.unavailableToday.clear();
+  }
+
+  getFunctionCallingCapability(
+    model: string,
+    now = Date.now(),
+  ): GeminiFunctionCallingCapability | undefined {
+    if (!model) return undefined;
+    const entry = this.functionCallingCapabilities.get(model);
+    if (!entry) return undefined;
+    if (entry.expiresAtMs <= now) {
+      this.functionCallingCapabilities.delete(model);
+      return undefined;
+    }
+    return entry.status;
+  }
+
+  setFunctionCallingCapability(
+    model: string,
+    status: GeminiFunctionCallingCapability,
+    now = Date.now(),
+    ttlMs: number = FUNCTION_CALLING_CAPABILITY_TTL_MS,
+  ): void {
+    if (!model) return;
+    const safeTtl = Math.max(60_000, Math.min(7 * 24 * 60 * 60_000, Math.round(ttlMs)));
+    this.functionCallingCapabilities.set(model, {
+      status,
+      checkedAtMs: now,
+      expiresAtMs: now + safeTtl,
+    });
+  }
+
+  clearFunctionCallingCapabilities(): void {
+    this.functionCallingCapabilities.clear();
   }
 
   getModelCooldownMs(model: string, now = Date.now()): number {
@@ -180,6 +225,7 @@ export class GeminiQuotaLedger {
     this.unavailableToday.clear();
     this.cooldownUntil.clear();
     this.requestHistory.clear();
+    this.functionCallingCapabilities.clear();
     this.lastWorkingModel = undefined;
   }
 
@@ -189,17 +235,36 @@ export class GeminiQuotaLedger {
     for (const [m, until] of this.cooldownUntil.entries()) {
       if (until > now) cooldownUntilMs[m] = until;
     }
+    const functionCallingCapabilities: Record<string, GeminiCapabilityEntry> = {};
+    for (const [m, entry] of this.functionCallingCapabilities.entries()) {
+      if (entry.expiresAtMs > now) functionCallingCapabilities[m] = entry;
+    }
     return {
       day: this.day,
       exhaustedDailyModels: [...this.exhaustedDaily],
       unavailableModelsToday: [...this.unavailableToday],
       cooldownUntilMs,
+      functionCallingCapabilities,
       lastWorkingModel: this.lastWorkingModel,
     };
   }
 
   hydrate(raw: Partial<SerializedQuotaLedger> | null | undefined, now = Date.now()): void {
     this.ensureCurrentDay(now);
+    if (raw?.functionCallingCapabilities && typeof raw.functionCallingCapabilities === 'object') {
+      for (const [m, entry] of Object.entries(raw.functionCallingCapabilities)) {
+        if (
+          m &&
+          entry &&
+          (entry.status === 'supported' || entry.status === 'unsupported') &&
+          typeof entry.expiresAtMs === 'number' &&
+          Number.isFinite(entry.expiresAtMs) &&
+          entry.expiresAtMs > now
+        ) {
+          this.functionCallingCapabilities.set(m, entry);
+        }
+      }
+    }
     if (!raw || raw.day !== this.day) return;
     if (Array.isArray(raw.exhaustedDailyModels)) {
       for (const m of raw.exhaustedDailyModels) {
