@@ -655,3 +655,68 @@ export async function searchVideos(
   }
   return value;
 }
+
+/**
+ * Batch-hydrates up to 50 unique 11-character YouTube video IDs via a single
+ * `videos.list` request (1 general `direct` unit, 0 Search Queries calls).
+ */
+export async function fetchVideoDetailsBatch(
+  videoIds: readonly string[],
+  key: string,
+  options?: {
+    signal?: AbortSignal;
+    onQuotaCharge?: (units: number, buckets: QuotaBucketDelta) => void;
+    beforeApiRequest?: (kind: 'direct') => boolean;
+    onQuotaRelease?: (kind: 'direct') => void;
+  },
+): Promise<Video[]> {
+  const signal = options?.signal;
+  if (signal?.aborted) throw makeAbortError();
+  const uniqueIds = [
+    ...new Set(videoIds.map((raw) => raw.trim()).filter((id) => videoId.test(id))),
+  ].slice(0, 50);
+  if (uniqueIds.length === 0 || !key.trim()) return [];
+
+  if (options?.beforeApiRequest?.('direct') === false) {
+    throw new YouTubeQuotaLimitError(
+      'The daily YouTube API quota has been reached. Try again after it resets.',
+    );
+  }
+
+  let charged = false;
+  const chargeOnce = (units: number, buckets: QuotaBucketDelta) => {
+    if (charged) return;
+    charged = true;
+    options?.onQuotaCharge?.(units, buckets);
+  };
+
+  let detail: { items?: Details[]; nextPageToken?: string };
+  try {
+    detail = await api(
+      detailsSchema,
+      'videos',
+      { part: 'snippet,statistics,contentDetails', id: uniqueIds.join(',') },
+      key,
+      signal,
+    );
+    chargeOnce(1, { directLookups: 1 });
+  } catch (err) {
+    if (!signal?.aborted) {
+      if (err instanceof HttpError || err instanceof UnexpectedApiResponse) {
+        chargeOnce(1, { directLookups: 1 });
+      } else if (!(err instanceof Error && err.name === 'AbortError')) {
+        chargeOnce(0, { uncertainRequests: 1, uncertainGeneralRequests: 1 });
+      }
+    }
+    throw err;
+  } finally {
+    options?.onQuotaRelease?.('direct');
+  }
+
+  if (signal?.aborted) throw makeAbortError();
+  const hits: Hit[] = (detail.items ?? []).map((d) => ({
+    id: { videoId: d.id },
+    snippet: d.snippet,
+  }));
+  return mapVideos(hits, detail.items ?? []);
+}

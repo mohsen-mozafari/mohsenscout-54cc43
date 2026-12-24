@@ -10,10 +10,13 @@ import type { GeminiFallbackEvent, GroundedSource } from './gemini-client';
 
 export type GeminiResearchStage =
   | 'plan'
-  | 'execute_tabs'
-  | 'audit_ground'
+  | 'execute_engines'
+  | 'inspect_results'
+  | 'channel_analysis'
   | 'refine_loop'
+  | 'live_grounding'
   | 'synthesize'
+  | 'compile_prompt'
   | 'done';
 
 export interface GeminiResearchProgress {
@@ -23,6 +26,19 @@ export interface GeminiResearchProgress {
   messageFa: string;
   progressPct: number;
   activeModel?: string;
+  activeTool?: string;
+}
+
+export interface GeminiInitialResearchPlan {
+  topicInterpretation: string;
+  disambiguationRisk: string;
+  initialYoutubeQuery: string;
+  initialRadarQuery: string;
+  initialPythonTopic: string | null;
+  expectedChannelTypes: string[];
+  groundingQueriesPlanned: string[];
+  sufficiencyTarget: string;
+  rationaleFa?: string;
 }
 
 export interface GeminiYouTubeSearchPlan {
@@ -83,7 +99,7 @@ export interface GeminiAcceptedVideo {
   videoId: string;
   title: string;
   channel: string;
-  tab: 'youtubeSearch' | 'opportunityRadar' | 'pythonScout';
+  tab: 'youtubeSearch' | 'opportunityRadar' | 'pythonScout' | 'externalWebDiscovery';
   views?: string;
   subscribers?: string;
   viewsPerSub?: string;
@@ -133,7 +149,8 @@ export interface GeminiRejectedItem {
     | 'pythonScout'
     | 'channelAnalyzer'
     | 'spaceNews'
-    | 'youtubeNews';
+    | 'youtubeNews'
+    | 'externalWebDiscovery';
   label: string;
   idOrHandle: string;
   reason: string;
@@ -203,6 +220,7 @@ export interface GeminiTabSummaryCounts {
   groundedSourcesCount: number;
   scienceNewsFound?: number;
   sciencePapersFound?: number;
+  externalVideoCandidatesCount?: number;
 }
 
 export type GeminiSourceMode =
@@ -212,11 +230,7 @@ export type GeminiSourceMode =
   | 'model_knowledge'
   | 'four_engines_only';
 
-export type GeminiLiveResearchStatus =
-  | 'grounded'
-  | 'unavailable'
-  | 'ungrounded'
-  | 'failed';
+export type GeminiLiveResearchStatus = 'grounded' | 'unavailable' | 'ungrounded' | 'failed';
 
 export type EngineRunStatus = 'ok' | 'skipped' | 'failed' | 'empty';
 
@@ -238,12 +252,30 @@ export interface YouTubeSearchEngineRecord {
   channel: string;
   channelId: string | null;
   views: number | null;
+  likes?: number | null;
+  comments?: number | null;
   subscribers: number | null;
+  viewsPerDay?: number | null;
+  engagementRatePct?: number | null;
   publishedAt: string | null;
   duration: string | null;
   relevanceRank: number;
   query: string;
   retrievedAt: string;
+}
+
+export interface YouTubeSearchRunRecord {
+  runIndex: number;
+  status: EngineRunStatus;
+  query: string;
+  options?: Record<string, unknown>;
+  retrievedAt: string;
+  fromCache: boolean;
+  totalAvailable: number;
+  includedCount: number;
+  omittedCount: number;
+  error?: string;
+  records: YouTubeSearchEngineRecord[];
 }
 
 export interface OpportunityRadarEngineRecord {
@@ -260,10 +292,55 @@ export interface OpportunityRadarEngineRecord {
   band: string | null;
   relativeToMedian: number | null;
   baselineKind: string | null;
+  engagementRatePct?: number | null;
+  durationSeconds?: number | null;
+  contentType?: string | null;
+  titleFormat?: string | null;
+  scoreReasons?: string[];
   publishedAt: string | null;
   sampleConfidence: string | null;
   query: string;
   retrievedAt: string;
+}
+
+export interface OpportunityRadarRunRecord {
+  runIndex: number;
+  status: EngineRunStatus;
+  query: string;
+  options?: Record<string, unknown>;
+  methodology: string;
+  sampleConfidence?: string;
+  medianViews: number | null;
+  medianViewsPerDay: number | null;
+  avgEngagementPct?: number | null;
+  marketSignal?: string;
+  retrievedAt: string;
+  fromCache: boolean;
+  totalAvailable: number;
+  includedCount: number;
+  omittedCount: number;
+  error?: string;
+  records: OpportunityRadarEngineRecord[];
+}
+
+export interface PythonScoutRunRecord {
+  runIndex: number;
+  status: EngineRunStatus;
+  topic: string;
+  options?: Record<string, unknown>;
+  ok: boolean;
+  retrievedAt: string;
+  fromCache: boolean;
+  totalAvailable: number;
+  includedCount: number;
+  omittedCount: number;
+  warnings: string[];
+  error?: string;
+  skippedReason?: string;
+  workbookFileName?: string | null;
+  quota?: { searchCalls: number; generalUnits: number } | null;
+  columns?: string[];
+  records: Array<Record<string, unknown>>;
 }
 
 export interface ChannelAnalyzerOutlierRecord {
@@ -276,8 +353,12 @@ export interface ChannelAnalyzerOutlierRecord {
   viewsPerDay: number | null;
   outlierScore: number | null;
   peerOutlierScore: number | null;
+  baselineKind?: string | null;
   momentumScore: number | null;
   band: string | null;
+  contentType?: string | null;
+  duration?: string | null;
+  titleFormat?: string | null;
   publishedAt: string | null;
 }
 
@@ -290,10 +371,72 @@ export interface ChannelAnalyzerEngineRecord {
   uploadsPerMonth: number | null;
   sampleSize: number;
   sampleConfidence: string;
+  viewsSkew?: number | null;
+  consistencyCV?: number | null;
+  durationSplit?: {
+    shortCount: number;
+    longCount: number;
+    shortMedianViews: number | null;
+    longMedianViews: number | null;
+  };
+  bestTimes?: Array<{ day: string; hourUtc: number; medianViews: number }>;
   winningTitleWords: string[];
   titlePatterns: string[];
+  titlePhrases?: string[];
+  topTags?: string[];
   topOutliers: ChannelAnalyzerOutlierRecord[];
   retrievedAt: string;
+}
+
+export interface ChannelAnalyzerRunRecord {
+  runIndex: number;
+  status: EngineRunStatus;
+  targetIds: string[];
+  retrievedAt: string;
+  fromCache: boolean;
+  totalAvailable: number;
+  includedCount: number;
+  omittedCount: number;
+  errors: string[];
+  channels: ChannelAnalyzerEngineRecord[];
+}
+
+export interface VideoIntelligenceRecord {
+  videoId: string;
+  title: string;
+  url: string;
+  channel: string;
+  description: string;
+  transcriptSource: 'captions' | 'none';
+  openingHook: string | null;
+  transcriptExcerpt: string | null;
+  wordCount: number;
+  chapters: Array<{ timestamp: string; title: string }>;
+  topComments: string[];
+  retrievedAt: string;
+  fromCache: boolean;
+  error?: string;
+}
+
+export interface ExternalVideoCandidate {
+  videoId: string;
+  title: string;
+  url: string;
+  channel: string;
+  channelId: string | null;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  subscribers: number | null;
+  viewsPerSub: number | null;
+  viewsPerDay: number | null;
+  publishedAt: string | null;
+  duration: string | null;
+  sourceEngine: 'gemini_web_discovery';
+  discoverySourceUrl?: string;
+  verifiedByYouTubeApi: boolean;
+  unverifiedReason?: string;
+  note?: string;
 }
 
 export interface FourEngineResearchSnapshot {
@@ -311,6 +454,7 @@ export interface FourEngineResearchSnapshot {
     selectionRule?: string;
     error?: string;
     records: YouTubeSearchEngineRecord[];
+    runs?: YouTubeSearchRunRecord[];
   };
   opportunityRadar: {
     status: EngineRunStatus;
@@ -320,6 +464,7 @@ export interface FourEngineResearchSnapshot {
     sampleConfidence?: string;
     medianViews: number | null;
     medianViewsPerDay: number | null;
+    avgEngagementPct?: number | null;
     marketSignal?: string;
     retrievedAt: string;
     fromCache: boolean;
@@ -329,6 +474,7 @@ export interface FourEngineResearchSnapshot {
     selectionRule?: string;
     error?: string;
     records: OpportunityRadarEngineRecord[];
+    runs?: OpportunityRadarRunRecord[];
   };
   pythonScout: {
     status: EngineRunStatus;
@@ -344,7 +490,11 @@ export interface FourEngineResearchSnapshot {
     warnings: string[];
     error?: string;
     skippedReason?: string;
+    workbookFileName?: string | null;
+    quota?: { searchCalls: number; generalUnits: number } | null;
+    columns?: string[];
     records: Array<Record<string, unknown>>;
+    runs?: PythonScoutRunRecord[];
   };
   channelAnalyzer: {
     status: EngineRunStatus;
@@ -356,6 +506,12 @@ export interface FourEngineResearchSnapshot {
     omittedCount: number;
     errors: string[];
     channels: ChannelAnalyzerEngineRecord[];
+    runs?: ChannelAnalyzerRunRecord[];
+  };
+  videoIntelligence?: {
+    status: EngineRunStatus;
+    records: VideoIntelligenceRecord[];
+    errors: string[];
   };
 }
 
@@ -386,6 +542,36 @@ export interface GeminiRecommendedPackaging {
   seoKeywords: string[];
 }
 
+export type GeminiStopReason =
+  | 'sufficiency_met'
+  | 'max_refinement_cycles'
+  | 'tool_budget_reached'
+  | 'diminishing_returns'
+  | 'http_budget_reserved'
+  | 'quota_exhausted'
+  | 'unsupported_fallback'
+  | 'aborted'
+  | 'completed';
+
+export interface GeminiBudgetSummary {
+  httpAttemptsUsed: number;
+  httpAttempts?: number;
+  maxHttpAttempts: number;
+  totalToolCalls: number;
+  toolCallsTotal?: number;
+  toolCounts: Record<string, number>;
+  youtubeSearchCallsUsed: number;
+  maxYoutubeSearchCalls: number;
+  externalHydrationsUsed: number;
+  maxExternalHydrations: number;
+  youtubeRuns?: number;
+  radarRuns?: number;
+  pythonRuns?: number;
+  channelRuns?: number;
+  videoIntelCalls?: number;
+  externalHydratedCount?: number;
+}
+
 export interface GeminiResearchResult {
   topic: string;
   englishPrompt: string;
@@ -394,6 +580,11 @@ export interface GeminiResearchResult {
   resolvedNarrativeMode: ResolvedNarrativeModeId;
   selectedCosyCodes: CosyVoiceInstructionCode[];
   roundsCompleted: number;
+  refinementCyclesCompleted?: number;
+  sufficiencyMet?: boolean;
+  stopReason?: GeminiStopReason;
+  combinedToolsSupported?: boolean;
+  initialPlan?: GeminiInitialResearchPlan;
   modelUsed: string;
   grounded: boolean;
   groundingWarning?: string;
@@ -402,6 +593,7 @@ export interface GeminiResearchResult {
   lastPlan: GeminiTabExecutionPlan;
   audit: GeminiAuditPacket;
   researchSnapshot?: FourEngineResearchSnapshot;
+  externalVideoCandidates?: ExternalVideoCandidate[];
   competitorAnalysis?: GeminiCompetitorAnalysis;
   contentOpportunity?: GeminiContentOpportunity;
   recommendedPackaging?: GeminiRecommendedPackaging;
@@ -415,6 +607,7 @@ export interface GeminiResearchResult {
   orchestrationMode?: 'function_calling' | 'json_fallback' | 'four_engine_direct';
   toolExecutionLog?: GeminiToolExecutionEntry[];
   httpAttempts?: number;
+  budgetSummary?: GeminiBudgetSummary;
   sourceMode?: GeminiSourceMode;
   partialResult?: boolean;
   errorKind?: string;

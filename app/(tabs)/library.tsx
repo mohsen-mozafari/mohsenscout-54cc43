@@ -1611,7 +1611,8 @@ export default function Library() {
                         numberOfLines={1}
                         style={[
                           styles.sectionMeta,
-                          geminiConfigured && geminiStatus === 'Connected' && { color: palette.live },
+                          geminiConfigured &&
+                            geminiStatus === 'Connected' && { color: palette.live },
                           !geminiConfigured && { color: palette.amber },
                         ]}
                       >

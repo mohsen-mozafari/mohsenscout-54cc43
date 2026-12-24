@@ -1,7 +1,4 @@
-import {
-  collectSnapshotUrls,
-  formatFourEngineSnapshotForPrompt,
-} from './four-engine-research';
+import { collectSnapshotUrls, formatFourEngineSnapshotForPrompt } from './four-engine-research';
 import type { GeminiResearchResult } from './gemini-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
@@ -627,7 +624,8 @@ function buildDataAudit(params: {
     geminiAcceptedNews.filter((n) => n.official).length +
     geminiWebFindings.filter((w) => isOfficialSpaceFindingUrl(w.url, w.sourceName)).length;
   const geminiSourceTotal = geminiWebFindings.length + geminiAcceptedNews.length;
-  const geminiMechanismsCount = geminiResearch?.audit.episodeBrief?.keyPhysicalMechanisms.length ?? 0;
+  const geminiMechanismsCount =
+    geminiResearch?.audit.episodeBrief?.keyPhysicalMechanisms.length ?? 0;
 
   if (stories.length > 0) {
     score += 20;
@@ -824,10 +822,7 @@ function buildDataAudit(params: {
       promptNoteEn: `0 directly linked reference videos, BUT ${autoMatchedBenchmarkVideoCount} auto-matched benchmark video(s)${autoTranscriptCount > 0 ? ` (${autoTranscriptCount} with spoken transcripts)` : ''} from Radar/Python/Channel/Search are included in Section 6.`,
     });
   } else if (geminiAcceptedVideos.length > 0 || geminiAcceptedChannels.length > 0) {
-    score += Math.min(
-      24,
-      10 + geminiAcceptedVideos.length * 3 + geminiAcceptedChannels.length * 4,
-    );
+    score += Math.min(24, 10 + geminiAcceptedVideos.length * 3 + geminiAcceptedChannels.length * 4);
     gaps.push({
       id: 'no-videos',
       severity: 'info',
@@ -891,7 +886,10 @@ function buildDataAudit(params: {
     autoMatchedBenchmarkVideoCount +
     geminiSourceTotal +
     geminiAcceptedVideos.length;
-  if (verifiedUrlsPreviewCount >= 8 && autoMatchedOfficialCount + officialStoryCount + geminiOfficialCount >= 2) {
+  if (
+    verifiedUrlsPreviewCount >= 8 &&
+    autoMatchedOfficialCount + officialStoryCount + geminiOfficialCount >= 2
+  ) {
     score += 6;
   }
 
@@ -1099,7 +1097,10 @@ function formatEnrichedDataPacket(params: {
         pushAllowUrl(wf.url, `Gemini Web Finding: ${wf.sourceName}`);
       }
       for (const news of geminiResearch.audit.acceptedNews ?? []) {
-        pushAllowUrl(news.url, `Gemini Space News: ${news.source}${news.official ? ' (Official)' : ''}`);
+        pushAllowUrl(
+          news.url,
+          `Gemini Space News: ${news.source}${news.official ? ' (Official)' : ''}`,
+        );
       }
       for (const ytUp of geminiResearch.audit.acceptedYouTubeUpdates ?? []) {
         pushAllowUrl(ytUp.url, `Gemini YT News: ${ytUp.source}`);
@@ -1368,17 +1369,105 @@ function formatEnrichedDataPacket(params: {
           ? 'grounded'
           : 'ungrounded');
 
+      const directorPlan = geminiResearch.initialPlan;
+      const budget = geminiResearch.budgetSummary;
+      if (directorPlan || budget || geminiResearch.stopReason || geminiResearch.orchestrationMode) {
+        lines.push('', '### Research Director Orchestration & Execution Telemetry');
+        const modeLabel = geminiResearch.orchestrationMode ?? 'function_calling';
+        const stopLabel = geminiResearch.stopReason ?? 'completed';
+        const cycles = geminiResearch.refinementCyclesCompleted ?? 0;
+        const rounds = geminiResearch.roundsCompleted;
+        lines.push(
+          `- **Mode:** \`${modeLabel}\` | **Stop Reason:** \`${stopLabel}\` | **Refinement Cycles:** ${cycles} | **Rounds:** ${rounds} | **Live Web Grounding:** \`${liveStatus}\``,
+        );
+        if (budget) {
+          const attemptsUsed = budget.httpAttemptsUsed ?? budget.httpAttempts ?? 0;
+          const totalCalls = budget.totalToolCalls ?? budget.toolCallsTotal ?? 0;
+          const counts = budget.toolCounts ?? {};
+          const ytCalls = counts.search_youtube_videos ?? budget.youtubeRuns ?? 0;
+          const radCalls = counts.run_opportunity_radar ?? budget.radarRuns ?? 0;
+          const pyCalls = counts.run_python_scout ?? budget.pythonRuns ?? 0;
+          const chCalls = counts.analyze_youtube_channel ?? budget.channelRuns ?? 0;
+          const viCalls = counts.fetch_video_intelligence ?? budget.videoIntelCalls ?? 0;
+          const ytQuotaUsed = budget.youtubeSearchCallsUsed ?? ytCalls + radCalls;
+          const ytQuotaMax = budget.maxYoutubeSearchCalls ?? 6;
+          const extUsed = budget.externalHydrationsUsed ?? budget.externalHydratedCount ?? 0;
+          const extMax = budget.maxExternalHydrations ?? 3;
+          lines.push(
+            `- **Execution Budget:** HTTP attempts ${attemptsUsed}/${budget.maxHttpAttempts} | Tool calls: ${totalCalls} (YT=${ytCalls}, Radar=${radCalls}, Python=${pyCalls}, Channel=${chCalls}, VideoIntel=${viCalls}) | YouTube search calls: ${ytQuotaUsed}/${ytQuotaMax} | External hydrations: ${extUsed}/${extMax}`,
+          );
+        }
+        if (directorPlan) {
+          lines.push(
+            `- **Topic Interpretation:** ${directorPlan.topicInterpretation}`,
+            ...(directorPlan.disambiguationRisk
+              ? [`- **Disambiguation Risk:** ${directorPlan.disambiguationRisk}`]
+              : []),
+            ...(directorPlan.initialYoutubeQuery
+              ? [`- **Planned YT Query:** "${directorPlan.initialYoutubeQuery}"`]
+              : []),
+            ...(directorPlan.initialRadarQuery
+              ? [`- **Planned Radar Query:** "${directorPlan.initialRadarQuery}"`]
+              : []),
+            ...(directorPlan.initialPythonTopic
+              ? [`- **Planned Python Topic:** "${directorPlan.initialPythonTopic}"`]
+              : []),
+            ...(Array.isArray(directorPlan.expectedChannelTypes) &&
+            directorPlan.expectedChannelTypes.length > 0
+              ? [`- **Expected Channel Types:** ${directorPlan.expectedChannelTypes.join(', ')}`]
+              : []),
+            ...(Array.isArray(directorPlan.groundingQueriesPlanned) &&
+            directorPlan.groundingQueriesPlanned.length > 0
+              ? [
+                  `- **Planned Grounding Queries:** ${directorPlan.groundingQueriesPlanned.join(' | ')}`,
+                ]
+              : []),
+            ...(directorPlan.sufficiencyTarget
+              ? [`- **Sufficiency Target:** ${directorPlan.sufficiencyTarget}`]
+              : []),
+          );
+        }
+      }
+
       lines.push(
         '',
         '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
         ...formatFourEngineSnapshotForPrompt(snap),
       );
 
-      // E. Gemini Independent Scientific Findings
+      // E0. External YouTube Video Discovery Candidates (Strict separation from internal 4 engines)
+      const extVideos = geminiResearch.externalVideoCandidates ?? [];
       lines.push(
         '',
-        `#### E. Gemini Independent Scientific Findings (live status: ${liveStatus})`,
+        `#### E0. External YouTube Video Discovery Candidates (Web-Discovered — Zero Fake Radar Scores)`,
       );
+      if (extVideos.length > 0) {
+        lines.push(
+          '- _Note: These candidates were discovered via Gemini live web search outside the internal YouTube Search / Opportunity Radar / Python Scout engines and hydrated strictly via public YouTube Data API stats. They have NO Opportunity Radar `momentumScore`, `band`, or `relativeToMedian`._',
+        );
+        for (const ev of extVideos) {
+          const viewsStr =
+            typeof ev.views === 'number' && Number.isFinite(ev.views)
+              ? ev.views.toLocaleString('en-US')
+              : 'n/a';
+          const subsStr =
+            typeof ev.subscribers === 'number' && Number.isFinite(ev.subscribers)
+              ? ev.subscribers.toLocaleString('en-US')
+              : 'n/a';
+          const likesStr =
+            typeof ev.likes === 'number' && Number.isFinite(ev.likes)
+              ? ev.likes.toLocaleString('en-US')
+              : 'n/a';
+          lines.push(
+            `- **${ev.title}** | ID: \`${ev.videoId}\` | Channel: ${ev.channel}${ev.channelId ? ` (\`${ev.channelId}\`)` : ''} | Views: ${viewsStr} | Subs: ${subsStr} | Likes: ${likesStr} | Duration: ${ev.duration ?? 'n/a'} | Date: ${ev.publishedAt ?? 'n/a'} | YouTube API Verified: ${ev.verifiedByYouTubeApi ? 'yes' : 'no'}${ev.discoverySourceUrl ? ` | Discovery Source: ${ev.discoverySourceUrl}` : ''} | ${ev.url}`,
+          );
+        }
+      } else {
+        lines.push('- No external web-discovered YouTube candidates hydrated in this run.');
+      }
+
+      // E. Gemini Independent Scientific Findings
+      lines.push('', `#### E. Gemini Independent Scientific Findings (live status: ${liveStatus})`);
       if (geminiResearch.audit.webFindings.length > 0) {
         for (const wf of geminiResearch.audit.webFindings.slice(0, 12)) {
           const label = wf.evidenceClassification ?? wf.epistemicStatus;
@@ -1426,7 +1515,9 @@ function formatEnrichedDataPacket(params: {
       const co = geminiResearch.contentOpportunity;
       if (co) {
         if (co.competitorsAlreadyCovered.length > 0) {
-          lines.push(`- **Competitors Already Covered:** ${co.competitorsAlreadyCovered.join(' · ')}`);
+          lines.push(
+            `- **Competitors Already Covered:** ${co.competitorsAlreadyCovered.join(' · ')}`,
+          );
         }
         if (co.oversimplifiedAreas.length > 0) {
           lines.push(`- **Oversimplified Areas:** ${co.oversimplifiedAreas.join(' · ')}`);
@@ -1451,7 +1542,8 @@ function formatEnrichedDataPacket(params: {
           lines.push(`- **Alternative Titles:** ${rp.alternativeTitles.join(' | ')}`);
         }
         if (rp.thumbnailTension) lines.push(`- **Thumbnail Tension:** ${rp.thumbnailTension}`);
-        if (rp.openingHookConcept) lines.push(`- **Opening Hook Concept:** ${rp.openingHookConcept}`);
+        if (rp.openingHookConcept)
+          lines.push(`- **Opening Hook Concept:** ${rp.openingHookConcept}`);
         if (rp.firstScientificReveal) {
           lines.push(`- **First Scientific Reveal:** ${rp.firstScientificReveal}`);
         }
@@ -1495,14 +1587,19 @@ function formatEnrichedDataPacket(params: {
         }
       }
 
-      // G. Verified URL Allowlist (strictly ONLY 4-engine URLs + Gemini groundedSources)
-      const verifiedUrls = [...new Set([
-        ...collectSnapshotUrls(snap),
-        ...geminiResearch.groundedSources.map((g) => g.url),
-      ].filter((u) => /^https?:\/\//i.test(u)))];
+      // G. Verified URL Allowlist (strictly ONLY 4-engine URLs + hydrated external videos + Gemini groundedSources)
+      const verifiedUrls = [
+        ...new Set(
+          [
+            ...collectSnapshotUrls(snap),
+            ...extVideos.map((v) => v.url),
+            ...geminiResearch.groundedSources.map((g) => g.url),
+          ].filter((u) => /^https?:\/\//i.test(u)),
+        ),
+      ];
       lines.push('', '#### G. Verified URL Allowlist (Do Not Cite Unverified Links)');
       if (verifiedUrls.length > 0) {
-        for (const u of verifiedUrls.slice(0, 40)) {
+        for (const u of verifiedUrls.slice(0, 48)) {
           lines.push(`- ${u}`);
         }
       } else {
@@ -1523,6 +1620,19 @@ function formatEnrichedDataPacket(params: {
       if (extQ.length > 0) {
         lines.push(`- **External Search Queries:** ${extQ.map((q) => `\`${q}\``).join(' | ')}`);
       }
+
+      // Section-by-Section (A-H) Independent External-AI Web Research Mandates
+      lines.push(
+        '',
+        '#### Independent External-AI Web Research Mandates (Section-by-Section A–H)',
+        '- **Section A (YouTube Search Data):** Treat these search results as a baseline relevance snapshot only. Run live web/YouTube searches for newer breakthroughs, fresh mission announcements, and higher-performing framing published after these captures.',
+        '- **Section B (Opportunity Radar Data):** Respect each Radar Run’s OWN independent sample baseline (`Median Views`, `Median Views/Day`, `Avg Eng`); never pool or compare `momentumScore` / `relativeToMedian` across separate query runs. Independently verify why the top breakout titles outperformed and search audience curiosity gaps not covered in the sample.',
+        '- **Section C (Python Scout Data):** Inspect every preserved Title-Case and custom workbook column (or note if Python Scout was `skipped` on non-Android/web); cross-check high-ratio keywords and format trends via live search.',
+        "- **Section D & D2 (Channel Analyzer & Video Intelligence):** Use channel outlier ratios, upload cadence, winning title words/2-word phrases, duration splits, best upload windows, and `transcriptSource` (`captions` vs `none`) as empirical packaging benchmarks. Whenever `transcriptSource === 'none'`, NEVER treat the video description snippet as a spoken transcript.",
+        '- **Section E0 (External Video Discovery Candidates):** Treat web-discovered YouTube candidates as supplemental competitive references only (they carry zero internal Radar scores); inspect their public hooks/angles independently via web search without inventing metrics.',
+        '- **Section E (Primary Scientific Sources — Preprints vs. Peer-Reviewed):** Independently search NASA, ESA, JPL, STScI, NSO, EHT, CERN, Nature, ApJ, NASA ADS, and arXiv (`PREPRINT` vs `Peer-reviewed`) to verify exact measurements, error bars, instrument specs, dates, and competing physical explanations.',
+        '- **Sections F, G & H (Synthesis, Allowlist & Limitations):** Cite ONLY URLs present in Section G’s Verified URL Allowlist OR URLs you confirm directly via live web search right now. Address every limitation in Section H, run every listed external verification query, and emit exact `[SEARCH QUERY: ...]` lookups wherever web browsing is unavailable.',
+      );
     } else {
       const brief = geminiResearch.audit.episodeBrief;
       if (brief) {
@@ -1556,7 +1666,9 @@ function formatEnrichedDataPacket(params: {
           );
         }
         if (brief.seoPrimaryKeywords.length > 0) {
-          briefLines.push(`- **Primary Spoken & SEO Keywords:** ${brief.seoPrimaryKeywords.join(', ')}`);
+          briefLines.push(
+            `- **Primary Spoken & SEO Keywords:** ${brief.seoPrimaryKeywords.join(', ')}`,
+          );
         }
         if (brief.disambiguatedSearchQueries.length > 0) {
           briefLines.push(
@@ -1641,7 +1753,9 @@ function formatEnrichedDataPacket(params: {
           lines.push('', '### Verified Authority Channels (Gemini Audited Packaging Metrics)');
           for (const c of geminiResearch.audit.acceptedChannels.slice(0, 2)) {
             const cadence =
-              c.uploadsPerMonth != null ? `${c.uploadsPerMonth.toFixed(1)} uploads/mo` : 'cadence n/a';
+              c.uploadsPerMonth != null
+                ? `${c.uploadsPerMonth.toFixed(1)} uploads/mo`
+                : 'cadence n/a';
             const outlierCount = c.topOutliers.length;
             lines.push(
               `- **${c.title}** (${c.subscribers.toLocaleString()} subs · median ${c.medianViews.toLocaleString()} views · ${cadence} · ${outlierCount} top outlier(s)) | Winning title terms: ${c.winningTitleWords.slice(0, 6).join(', ') || 'n/a'} | Benchmark outliers: ${c.topOutliers.slice(0, 3).join(' ; ') || 'n/a'} — Adapt curiosity framing & pacing without copying titles.`,
@@ -2290,7 +2404,7 @@ function buildHumanEnglishAndViralRules(
 ): string {
   const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
-    '# 3. UNDETECTABLE HUMAN-VOICE & RETENTION RULES (ZERO AI FINGERPRINT)',
+    '# 3. NATURAL HUMAN-VOICE & RETENTION RULES (AUTHENTIC SPOKEN CRAFT)',
     '- **100% Native Spoken English & ZERO Image Embeds:** Spoken **ENGLISH** only (zero Persian commentary, zero `![...](...)` image embeds or image URLs).',
     '- **Sound Like a Smart Human Creator — NOT a Lecturer or Chatbot:** Talk to one curious friend using natural contractions, concrete physical imagery, varied rhythm, and earned dry wit. Cut academic throat-clearing, press-release phrasing, and fake excitement.',
     '- **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "echoes through time", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "seamlessly", "intricately", "ultimately", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "what if I told you", "brace yourself", "This changes everything", "But that\'s not all", "The truth is more shocking than you think", "The universe has a secret", "But the biggest mystery is still ahead", "so what does this actually mean"*.',
@@ -2628,10 +2742,14 @@ export function buildPersianAuditFollowUpPrompt(params: {
           return [
             `\n## خلاصه تحقیق ممیزی‌شده با Gemini (مدل: ${gemini.modelUsed})`,
             countsSummaryLine,
-            gemini.audit.completenessNoteFa ? `ارزیابی داده: ${gemini.audit.completenessNoteFa}` : '',
+            gemini.audit.completenessNoteFa
+              ? `ارزیابی داده: ${gemini.audit.completenessNoteFa}`
+              : '',
             gemini.groundingWarning ? `هشدار جستجوی وب: ${gemini.groundingWarning}` : '',
             brief?.persianSummaryFa ? `جمع‌بندی تحلیلی Gemini: ${brief.persianSummaryFa}` : '',
-            brief?.unfairAdvantageAngle ? `زاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}` : '',
+            brief?.unfairAdvantageAngle
+              ? `زاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}`
+              : '',
             brief && brief.recommendedTitles.length > 0
               ? `تیترهای پیشنهادی اولیه:\n${brief.recommendedTitles.map((t) => `- ${t}`).join('\n')}`
               : '',
@@ -2657,9 +2775,9 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - اول صادقانه بگو آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
     '   - **هشدار قرمز لینک‌ها و منابع:** فقط ادعاها، اعداد، تاریخ‌ها و لینک‌های مهم را در یک جدول کوتاه بررسی کن: `ادعا/عدد | وضعیت ([قطعی] / [تخمینی] / [نیاز به بررسی]) | منبع در Allowlist یا [SEARCH QUERY] | اصلاح پیشنهادی`. لینک ساختگی را معتبر ننویس.',
     '',
-    '۲. **جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی + چک تخصصی TTS (از ۱۰):**',
+    '۲. **جراحی ۴ نقطهٔ ماشینی‌شدن متن + چک تخصصی TTS (از ۱۰):**',
     '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
-    '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که بوی هوش مصنوعی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی ماشینی می‌دهد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
+    '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که لحن ماشینی و قالبی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی تکراری دارد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
     ...(hasScriptOutput
       ? [
           '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
@@ -2698,7 +2816,7 @@ function matchesGlossaryTerm(haystack: string, term: string): boolean {
  * - Real project data enrichment (publish dates, descriptions, captions metadata, cached article text, real velocity benchmarks, Verified URL Allowlist)
  * - Automatic data-gap readiness audit (flags missing transcripts, official sources, timestamps, quotes, etc.)
  * - Independent 4-track deep-research, current trend packaging & competitor outperform protocol (beyond manual 20-minute work)
- * - 8 distinct human-sounding creator tones & forensic anti-AI-detection 2-pass rewrite rules
+ * - 8 distinct human-sounding creator tones & natural spoken-voice 2-pass rewrite rules
  * - 3-pass scientific accuracy, ZERO fake links & YouTube monetization safety protocol
  */
 export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProjectPrompt {
@@ -2784,12 +2902,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   // Channel Identity V2.1, CosyVoice 3 A-Q, and exact 2-file delivery cannot be disabled.
   const isFullProductionWorkflow =
     !isManualMode && workflow === 'single' && mode === 'long' && Boolean(effectiveGemini);
-  const effectiveIncludeChannelIdentity = isFullProductionWorkflow
-    ? true
-    : includeChannelIdentity;
-  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow
-    ? true
-    : includeCosyVoicePlan;
+  const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
+  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
 
   const capturedAtMs =
     typeof capturedAt === 'number' && Number.isFinite(capturedAt) ? capturedAt : Date.now();
@@ -2958,11 +3072,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
 
   const hasGeminiIntel = Boolean(
     effectiveGemini &&
-      (Boolean(effectiveGemini.researchSnapshot) ||
-        effectiveGemini.audit.webFindings.length > 0 ||
-        (effectiveGemini.audit.acceptedNews?.length ?? 0) > 0 ||
-        effectiveGemini.audit.acceptedVideos.length > 0 ||
-        Boolean(effectiveGemini.audit.episodeBrief)),
+    (Boolean(effectiveGemini.researchSnapshot) ||
+      effectiveGemini.audit.webFindings.length > 0 ||
+      (effectiveGemini.audit.acceptedNews?.length ?? 0) > 0 ||
+      effectiveGemini.audit.acceptedVideos.length > 0 ||
+      Boolean(effectiveGemini.audit.episodeBrief)),
   );
 
   const isEmpty =

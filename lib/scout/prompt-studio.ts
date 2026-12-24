@@ -202,7 +202,8 @@ function mapStoryToNewsCandidate(story: Story, desk: 'space' | 'youtube'): Gemin
     official: story.official,
     publishedAt,
     url: story.url,
-    summary: summaryClean.length > 260 ? `${summaryClean.slice(0, 257)}…` : summaryClean || undefined,
+    summary:
+      summaryClean.length > 260 ? `${summaryClean.slice(0, 257)}…` : summaryClean || undefined,
   };
 }
 

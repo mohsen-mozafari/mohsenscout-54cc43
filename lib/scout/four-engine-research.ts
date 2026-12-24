@@ -1,10 +1,15 @@
 import type { ChannelAnalysis } from './channel-analysis';
 import type {
   ChannelAnalyzerEngineRecord,
+  ChannelAnalyzerRunRecord,
   EngineRunStatus,
   FourEngineResearchSnapshot,
   OpportunityRadarEngineRecord,
+  OpportunityRadarRunRecord,
+  PythonScoutRunRecord,
+  VideoIntelligenceRecord,
   YouTubeSearchEngineRecord,
+  YouTubeSearchRunRecord,
 } from './gemini-types';
 import type { OpportunityAnalysis } from './opportunity';
 import type { AndroidPythonScoutResponse } from './python-scout';
@@ -13,11 +18,13 @@ import type { Options, Video } from './youtube';
 /**
  * Pure four-engine research snapshot builder, formatter, and single-flight deduplicator.
  *
- * Strictly handles ONLY the 4 authorized internal research engines:
- *   1. YouTube Search
- *   2. Opportunity Radar
- *   3. Python Scout (Android Chaquopy)
- *   4. Channel Analyzer
+ * Strictly handles ONLY the 4 authorized internal research engines + optional
+ * strategic video intelligence:
+ *   1. YouTube Search (with multi-run preservation)
+ *   2. Opportunity Radar (with per-run baseline preservation — never mixes baselines)
+ *   3. Python Scout (Android Chaquopy — preserves ALL Title-Case + custom columns)
+ *   4. Channel Analyzer (preserves full summary + per-video breakout metrics)
+ *   5. Video Intelligence (explicitly distinguishes captions from missing captions)
  *
  * Zero React Native / Expo imports. Zero news-store / SNAPI / arXiv / OpenAlex imports.
  */
@@ -68,6 +75,27 @@ function fmtDec(n: number | null | undefined, digits = 2): string {
   return n.toFixed(digits);
 }
 
+function computeViewsPerDayOrNull(
+  views: number | null,
+  dateStr: string | undefined,
+  nowMs: number,
+): number | null {
+  if (views === null || !dateStr) return null;
+  const publishedMs = Date.parse(dateStr);
+  if (!Number.isFinite(publishedMs)) return null;
+  const ageDays = Math.max(1 / 24, (nowMs - publishedMs) / 86_400_000);
+  return roundOrNull(views / ageDays, 1);
+}
+
+function computeEngagementRateOrNull(
+  views: number | null,
+  likes: number | null,
+  comments: number | null,
+): number | null {
+  if (views === null || views <= 0 || (likes === null && comments === null)) return null;
+  return roundOrNull((((likes ?? 0) + (comments ?? 0)) / views) * 100, 2);
+}
+
 function safeOptionsRecord(options: Options | undefined): Record<string, unknown> | undefined {
   if (!options) return undefined;
   return {
@@ -80,6 +108,45 @@ function safeOptionsRecord(options: Options | undefined): Record<string, unknown
   };
 }
 
+export interface YouTubeRunInput {
+  query: string;
+  options?: Options;
+  videos: readonly Video[];
+  fromCache?: boolean;
+  error?: string;
+  skippedReason?: string;
+  retrievedAt?: string;
+}
+
+export interface RadarRunInput {
+  query: string;
+  options?: Options;
+  analysis: OpportunityAnalysis | null;
+  fromCache?: boolean;
+  error?: string;
+  skippedReason?: string;
+  retrievedAt?: string;
+}
+
+export interface PythonRunInput {
+  topic: string;
+  options?: Record<string, unknown>;
+  response: AndroidPythonScoutResponse | null;
+  fromCache?: boolean;
+  error?: string;
+  skippedReason?: string;
+  retrievedAt?: string;
+}
+
+export interface ChannelRunInput {
+  targets: readonly string[];
+  analyses: readonly ChannelAnalysis[];
+  fromCache?: boolean;
+  errors: readonly string[];
+  skippedReason?: string;
+  retrievedAt?: string;
+}
+
 export interface BuildFourEngineSnapshotInput {
   collectedAt?: string;
   youtubeQuery: string;
@@ -88,169 +155,512 @@ export interface BuildFourEngineSnapshotInput {
   youtubeFromCache?: boolean;
   youtubeError?: string;
   youtubeSkippedReason?: string;
+  youtubeRuns?: readonly YouTubeRunInput[];
   radarQuery: string;
   radarOptions?: Options;
   radarAnalysis: OpportunityAnalysis | null;
   radarFromCache?: boolean;
   radarError?: string;
   radarSkippedReason?: string;
+  radarRuns?: readonly RadarRunInput[];
   pythonTopic: string;
   pythonOptions?: Record<string, unknown>;
   pythonResponse: AndroidPythonScoutResponse | null;
   pythonFromCache?: boolean;
   pythonError?: string;
   pythonSkippedReason?: string;
+  pythonRuns?: readonly PythonRunInput[];
   channelTargets: readonly string[];
   channelAnalyses: readonly ChannelAnalysis[];
   channelFromCache?: boolean;
   channelErrors: readonly string[];
   channelSkippedReason?: string;
+  channelRuns?: readonly ChannelRunInput[];
+  videoIntelligence?: readonly VideoIntelligenceRecord[];
+  videoIntelligenceErrors?: readonly string[];
 }
+
+function mapYouTubeVideos(
+  videos: readonly Video[],
+  query: string,
+  retrievedAt: string,
+  limit: number,
+): YouTubeSearchEngineRecord[] {
+  const nowMs = Date.parse(retrievedAt) || Date.now();
+  return videos.slice(0, limit).map((v, idx) => {
+    const views = readVideoStatOrNull(v, 'Views');
+    const likes = readVideoStatOrNull(v, 'Likes');
+    const comments = readVideoStatOrNull(v, 'Comments');
+    const subscribers = readVideoStatOrNull(v, 'Subscribers');
+    return {
+      videoId: v.id,
+      title: v.title,
+      url: `https://www.youtube.com/watch?v=${v.id}`,
+      channel: v.channel,
+      channelId: v.channelId ?? null,
+      views,
+      likes,
+      comments,
+      subscribers,
+      viewsPerDay: computeViewsPerDayOrNull(views, v.date, nowMs),
+      engagementRatePct: computeEngagementRateOrNull(views, likes, comments),
+      publishedAt: v.date || null,
+      duration: v.duration || null,
+      relevanceRank: idx + 1,
+      query,
+      retrievedAt,
+    };
+  });
+}
+
+function mapRadarCandidates(
+  analysis: OpportunityAnalysis | null,
+  query: string,
+  retrievedAt: string,
+  limit: number,
+): { records: OpportunityRadarEngineRecord[]; totalAvailable: number; omittedCount: number } {
+  const radarCandidates = analysis?.candidates ?? [];
+  const sortedRadar = [...radarCandidates].sort(
+    (a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1),
+  );
+  const totalAvailable = sortedRadar.length;
+  const records: OpportunityRadarEngineRecord[] = sortedRadar.slice(0, limit).map((c) => ({
+    videoId: c.video.id,
+    title: c.video.title,
+    url: `https://www.youtube.com/watch?v=${c.video.id}`,
+    channel: c.video.channel,
+    channelId: c.video.channelId ?? null,
+    views: finiteOrNull(c.views),
+    subscribers: finiteOrNull(c.channelSubscribers),
+    viewsPerSub: roundOrNull(c.viewsPerSub, 2),
+    viewsPerDay: roundOrNull(c.viewsPerDay, 1),
+    momentumScore: roundOrNull(c.momentumScore, 1),
+    band: c.band ?? null,
+    relativeToMedian: roundOrNull(c.relativeToMedian, 2),
+    baselineKind: c.baselineKind ?? null,
+    engagementRatePct: roundOrNull(c.engagementRatePct, 2),
+    durationSeconds: finiteOrNull(c.durationSeconds),
+    contentType: c.contentType ?? null,
+    titleFormat: c.titleFormat ?? null,
+    scoreReasons: Array.isArray(c.scoreReasons) ? [...c.scoreReasons] : undefined,
+    publishedAt: c.video.date || null,
+    sampleConfidence: c.confidence ?? null,
+    query,
+    retrievedAt,
+  }));
+  return {
+    records,
+    totalAvailable,
+    omittedCount: Math.max(0, totalAvailable - records.length),
+  };
+}
+
+function strCell(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value).trim();
+  return '';
+}
+
+function findLatestOkRun<T extends { status: EngineRunStatus }>(runs: readonly T[]): T | undefined {
+  for (let i = runs.length - 1; i >= 0; i -= 1) {
+    if (runs[i]?.status === 'ok') return runs[i];
+  }
+  return runs[runs.length - 1];
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function formatDurationSeconds(seconds: number | undefined): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
+}
+
+function collectColumnsFromRows(rows: ReadonlyArray<Record<string, unknown>>): string[] {
+  const cols: string[] = [];
+  const seen = new Set<string>();
+  for (const row of rows) {
+    for (const key of Object.keys(row)) {
+      if (!seen.has(key)) {
+        seen.add(key);
+        cols.push(key);
+      }
+    }
+  }
+  return cols;
+}
+
+function mapChannelAnalyses(
+  analyses: readonly ChannelAnalysis[],
+  retrievedAt: string,
+  limit: number,
+): ChannelAnalyzerEngineRecord[] {
+  return analyses.slice(0, limit).map((audit) => {
+    const ch = audit.dataset.channel;
+    const topOutliers = [...audit.candidates]
+      .sort(
+        (a, b) =>
+          (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
+          (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
+      )
+      .slice(0, 6)
+      .map((c) => ({
+        videoId: c.row.videoId,
+        title: c.row.title,
+        url: `https://www.youtube.com/watch?v=${c.row.videoId}`,
+        views: c.row.viewsAvailable === false ? null : finiteOrNull(c.row.viewCount),
+        likes: c.row.likesAvailable === false ? null : finiteOrNull(c.row.likeCount),
+        comments: c.row.commentsAvailable === false ? null : finiteOrNull(c.row.commentCount),
+        viewsPerDay: roundOrNull(c.row.viewsPerDay, 1),
+        outlierScore: roundOrNull(c.row.outlierScore, 2),
+        peerOutlierScore: roundOrNull(c.row.peerOutlierScore, 2),
+        baselineKind: c.baselineKind ?? c.row.peerBaselineKind ?? null,
+        momentumScore: roundOrNull(c.momentumScore, 1),
+        band: c.band ?? null,
+        contentType: c.contentType ?? null,
+        duration: formatDurationSeconds(c.row.durationSeconds),
+        titleFormat: c.titleFormat ?? null,
+        publishedAt: c.row.publishedAt || null,
+      }));
+    return {
+      channelId: audit.channelId,
+      title: ch.title,
+      subscriberCount:
+        ch.subscriberCountAvailable === false ? null : finiteOrNull(ch.subscriberCount),
+      medianViews: finiteOrNull(audit.dataset.summary.medianViews),
+      meanViews: finiteOrNull(audit.dataset.summary.meanViews),
+      uploadsPerMonth: roundOrNull(audit.uploadsPerMonth, 2),
+      sampleSize: audit.dataset.summary.videoCount,
+      sampleConfidence: audit.sampleConfidence,
+      viewsSkew: roundOrNull(audit.viewsSkew, 2),
+      consistencyCV: roundOrNull(audit.consistencyCV, 2),
+      durationSplit: {
+        shortCount: audit.durationSplit.shorts.count,
+        longCount: audit.durationSplit.long.count,
+        shortMedianViews: finiteOrNull(audit.durationSplit.shorts.medianViews),
+        longMedianViews: finiteOrNull(audit.durationSplit.long.medianViews),
+      },
+      bestTimes: audit.bestTimes.slice(0, 4).map((t) => ({
+        day: t.day,
+        hourUtc: t.hourUtc,
+        medianViews: Math.round(t.medianViews),
+      })),
+      winningTitleWords: audit.winningTitleWords.slice(0, 10).map((w) => w.word),
+      titlePatterns: audit.titlePatterns.slice(0, 6),
+      titlePhrases: audit.titlePhrases.slice(0, 6),
+      topTags: audit.topTags.slice(0, 10).map((t) => t.tag),
+      topOutliers,
+      retrievedAt,
+    };
+  });
+}
+
+const RADAR_METHODOLOGY =
+  'OpenOutlier momentumScore (views/sub breakout ratio, views/day velocity, peer-baseline median relative ratio; missing metrics remain null; each query run keeps its own independent baseline).';
 
 export function buildFourEngineSnapshot(
   input: BuildFourEngineSnapshotInput,
 ): FourEngineResearchSnapshot {
   const collectedAt = input.collectedAt ?? new Date().toISOString();
 
-  // ── 1. YouTube Search ──
-  const ytTotal = input.youtubeVideos.length;
-  const ytRecords: YouTubeSearchEngineRecord[] = input.youtubeVideos
-    .slice(0, MAX_YT_RECORDS_IN_SNAPSHOT)
-    .map((v, idx) => ({
-      videoId: v.id,
-      title: v.title,
-      url: `https://www.youtube.com/watch?v=${v.id}`,
-      channel: v.channel,
-      channelId: v.channelId ?? null,
-      views: readVideoStatOrNull(v, 'Views'),
-      subscribers: readVideoStatOrNull(v, 'Subscribers'),
-      publishedAt: v.date || null,
-      duration: v.duration || null,
-      relevanceRank: idx + 1,
-      query: input.youtubeQuery,
-      retrievedAt: collectedAt,
-    }));
-  const ytOmitted = Math.max(0, ytTotal - ytRecords.length);
-  const ytStatus: EngineRunStatus = input.youtubeSkippedReason
-    ? 'skipped'
-    : input.youtubeError && ytTotal === 0
-      ? 'failed'
-      : ytTotal > 0
-        ? 'ok'
-        : 'empty';
+  // ── 1. YouTube Search (Multi-run preserved) ──
+  const ytRunInputs: readonly YouTubeRunInput[] =
+    input.youtubeRuns && input.youtubeRuns.length > 0
+      ? input.youtubeRuns
+      : [
+          {
+            query: input.youtubeQuery,
+            options: input.youtubeOptions,
+            videos: input.youtubeVideos,
+            fromCache: input.youtubeFromCache,
+            error: input.youtubeError,
+            skippedReason: input.youtubeSkippedReason,
+            retrievedAt: collectedAt,
+          },
+        ];
 
-  // ── 2. Opportunity Radar ──
-  const radarCandidates = input.radarAnalysis?.candidates ?? [];
-  const sortedRadar = [...radarCandidates].sort(
-    (a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1),
-  );
-  const radarTotal = sortedRadar.length;
-  const radarRecords: OpportunityRadarEngineRecord[] = sortedRadar
-    .slice(0, MAX_RADAR_RECORDS_IN_SNAPSHOT)
-    .map((c) => ({
-      videoId: c.video.id,
-      title: c.video.title,
-      url: `https://www.youtube.com/watch?v=${c.video.id}`,
-      channel: c.video.channel,
-      channelId: c.video.channelId ?? null,
-      views: finiteOrNull(c.views),
-      subscribers: finiteOrNull(c.channelSubscribers),
-      viewsPerSub: roundOrNull(c.viewsPerSub, 2),
-      viewsPerDay: roundOrNull(c.viewsPerDay, 1),
-      momentumScore: roundOrNull(c.momentumScore, 1),
-      band: c.band ?? null,
-      relativeToMedian: roundOrNull(c.relativeToMedian, 2),
-      baselineKind: c.baselineKind ?? null,
-      publishedAt: c.video.date || null,
-      sampleConfidence: c.confidence ?? null,
-      query: input.radarQuery,
-      retrievedAt: collectedAt,
-    }));
-  const radarOmitted = Math.max(0, radarTotal - radarRecords.length);
-  const radarStatus: EngineRunStatus = input.radarSkippedReason
-    ? 'skipped'
-    : input.radarError && radarTotal === 0
-      ? 'failed'
-      : radarTotal > 0
-        ? 'ok'
-        : 'empty';
-
-  // ── 3. Python Scout (preserve ALL returned columns) ──
-  const pyRows = input.pythonResponse?.rows ?? [];
-  const pyTotal = pyRows.length;
-  const pyRecords: Array<Record<string, unknown>> = pyRows
-    .slice(0, MAX_PYTHON_RECORDS_IN_SNAPSHOT)
-    .map((row) => ({ ...row }));
-  const pyOmitted = Math.max(0, pyTotal - pyRecords.length);
-  const pyStatus: EngineRunStatus = input.pythonSkippedReason
-    ? 'skipped'
-    : input.pythonError && pyTotal === 0
-      ? 'failed'
-      : input.pythonResponse && !input.pythonResponse.ok && pyTotal === 0
+  const ytRuns: YouTubeSearchRunRecord[] = ytRunInputs.map((run, index) => {
+    const runAt = run.retrievedAt ?? collectedAt;
+    const totalAvailable = run.videos.length;
+    const records = mapYouTubeVideos(run.videos, run.query, runAt, MAX_YT_RECORDS_IN_SNAPSHOT);
+    const omittedCount = Math.max(0, totalAvailable - records.length);
+    const status: EngineRunStatus = run.skippedReason
+      ? 'skipped'
+      : run.error && totalAvailable === 0
         ? 'failed'
-        : pyTotal > 0
+        : totalAvailable > 0
           ? 'ok'
-          : input.pythonResponse
-            ? 'empty'
-            : 'skipped';
+          : 'empty';
+    return {
+      runIndex: index + 1,
+      status,
+      query: run.query,
+      options: safeOptionsRecord(run.options),
+      retrievedAt: runAt,
+      fromCache: Boolean(run.fromCache),
+      totalAvailable,
+      includedCount: records.length,
+      omittedCount,
+      error: run.error || run.skippedReason || undefined,
+      records,
+    };
+  });
 
-  // ── 4. Channel Analyzer ──
-  const chTotal = input.channelAnalyses.length;
-  const chRecords: ChannelAnalyzerEngineRecord[] = input.channelAnalyses
-    .slice(0, MAX_CHANNELS_IN_SNAPSHOT)
-    .map((audit) => {
-      const ch = audit.dataset.channel;
-      const topOutliers = [...audit.candidates]
-        .sort(
-          (a, b) =>
-            (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
-            (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
-        )
-        .slice(0, 6)
-        .map((c) => ({
-          videoId: c.row.videoId,
-          title: c.row.title,
-          url: `https://www.youtube.com/watch?v=${c.row.videoId}`,
-          views: c.row.viewsAvailable === false ? null : finiteOrNull(c.row.viewCount),
-          likes: c.row.likesAvailable === false ? null : finiteOrNull(c.row.likeCount),
-          comments: c.row.commentsAvailable === false ? null : finiteOrNull(c.row.commentCount),
-          viewsPerDay: roundOrNull(c.row.viewsPerDay, 1),
-          outlierScore: roundOrNull(c.row.outlierScore, 2),
-          peerOutlierScore: roundOrNull(c.row.peerOutlierScore, 2),
-          momentumScore: roundOrNull(c.momentumScore, 1),
-          band: c.band ?? null,
-          publishedAt: c.row.publishedAt || null,
-        }));
-      return {
-        channelId: audit.channelId,
-        title: ch.title,
-        subscriberCount:
-          ch.subscriberCountAvailable === false ? null : finiteOrNull(ch.subscriberCount),
-        medianViews: finiteOrNull(audit.dataset.summary.medianViews),
-        meanViews: finiteOrNull(audit.dataset.summary.meanViews),
-        uploadsPerMonth: roundOrNull(audit.uploadsPerMonth, 2),
-        sampleSize: audit.dataset.summary.videoCount,
-        sampleConfidence: audit.sampleConfidence,
-        winningTitleWords: audit.winningTitleWords.slice(0, 10).map((w) => w.word),
-        titlePatterns: audit.titlePatterns.slice(0, 6),
-        topOutliers,
-        retrievedAt: collectedAt,
-      };
-    });
-  const chOmitted = Math.max(0, chTotal - chRecords.length);
-  const chStatus: EngineRunStatus = input.channelSkippedReason
-    ? 'skipped'
-    : chTotal > 0
-      ? 'ok'
-      : input.channelErrors.length > 0
+  const allYtRecords: YouTubeSearchEngineRecord[] = [];
+  const seenYtIds = new Set<string>();
+  for (const run of ytRuns) {
+    for (const r of run.records) {
+      if (seenYtIds.has(r.videoId)) continue;
+      seenYtIds.add(r.videoId);
+      allYtRecords.push(r);
+    }
+  }
+  const ytTotal =
+    ytRuns.reduce((sum, r) => sum + r.totalAvailable, 0) || input.youtubeVideos.length;
+  const ytOmitted = Math.max(0, ytTotal - allYtRecords.length);
+  const ytStatus: EngineRunStatus = ytRuns.some((r) => r.status === 'ok')
+    ? 'ok'
+    : ytRuns.every((r) => r.status === 'skipped')
+      ? 'skipped'
+      : ytRuns.some((r) => r.status === 'failed')
         ? 'failed'
         : 'empty';
+  const latestYtRun = ytRuns[ytRuns.length - 1];
+
+  // ── 2. Opportunity Radar (Multi-run preserved with STRICT per-run baseline separation) ──
+  const radarRunInputs: readonly RadarRunInput[] =
+    input.radarRuns && input.radarRuns.length > 0
+      ? input.radarRuns
+      : [
+          {
+            query: input.radarQuery,
+            options: input.radarOptions,
+            analysis: input.radarAnalysis,
+            fromCache: input.radarFromCache,
+            error: input.radarError,
+            skippedReason: input.radarSkippedReason,
+            retrievedAt: collectedAt,
+          },
+        ];
+
+  const radarRuns: OpportunityRadarRunRecord[] = radarRunInputs.map((run, index) => {
+    const runAt = run.retrievedAt ?? collectedAt;
+    const mapped = mapRadarCandidates(
+      run.analysis,
+      run.query,
+      runAt,
+      MAX_RADAR_RECORDS_IN_SNAPSHOT,
+    );
+    const status: EngineRunStatus = run.skippedReason
+      ? 'skipped'
+      : run.error && mapped.totalAvailable === 0
+        ? 'failed'
+        : mapped.totalAvailable > 0
+          ? 'ok'
+          : 'empty';
+    return {
+      runIndex: index + 1,
+      status,
+      query: run.query,
+      options: safeOptionsRecord(run.options),
+      methodology: RADAR_METHODOLOGY,
+      sampleConfidence: run.analysis?.sampleConfidence,
+      medianViews: finiteOrNull(run.analysis?.medianViews),
+      medianViewsPerDay: roundOrNull(run.analysis?.medianViewsPerDay, 1),
+      avgEngagementPct: roundOrNull(run.analysis?.avgEngagementPct, 2),
+      marketSignal: run.analysis?.marketSignal
+        ? `${run.analysis.marketSignal.label}: ${run.analysis.marketSignal.rationale}`
+        : undefined,
+      retrievedAt: runAt,
+      fromCache: Boolean(run.fromCache),
+      totalAvailable: mapped.totalAvailable,
+      includedCount: mapped.records.length,
+      omittedCount: mapped.omittedCount,
+      error: run.error || run.skippedReason || undefined,
+      records: mapped.records,
+    };
+  });
+
+  // Preserve every run's own record annotations; keep primary records from highest-count/latest run or deduped across runs while `runs[]` holds exact per-run baselines.
+  const allRadarRecords: OpportunityRadarEngineRecord[] = [];
+  const seenRadarPairs = new Set<string>();
+  for (const run of radarRuns) {
+    for (const r of run.records) {
+      const pairKey = `${r.videoId}::${r.query.toLowerCase()}`;
+      if (seenRadarPairs.has(pairKey)) continue;
+      seenRadarPairs.add(pairKey);
+      allRadarRecords.push(r);
+    }
+  }
+  const radarTotal = radarRuns.reduce((sum, r) => sum + r.totalAvailable, 0);
+  const radarOmitted = radarRuns.reduce((sum, r) => sum + r.omittedCount, 0);
+  const radarStatus: EngineRunStatus = radarRuns.some((r) => r.status === 'ok')
+    ? 'ok'
+    : radarRuns.every((r) => r.status === 'skipped')
+      ? 'skipped'
+      : radarRuns.some((r) => r.status === 'failed')
+        ? 'failed'
+        : 'empty';
+  const primaryRadarRun = findLatestOkRun(radarRuns);
+
+  // ── 3. Python Scout (Multi-run preserved + ALL returned Title-Case and custom columns) ──
+  const pyRunInputs: readonly PythonRunInput[] =
+    input.pythonRuns && input.pythonRuns.length > 0
+      ? input.pythonRuns
+      : [
+          {
+            topic: input.pythonTopic,
+            options: input.pythonOptions,
+            response: input.pythonResponse,
+            fromCache: input.pythonFromCache,
+            error: input.pythonError,
+            skippedReason: input.pythonSkippedReason,
+            retrievedAt: collectedAt,
+          },
+        ];
+
+  const pyRuns: PythonScoutRunRecord[] = pyRunInputs.map((run, index) => {
+    const runAt = run.retrievedAt ?? collectedAt;
+    const pyRows = run.response?.rows ?? [];
+    const totalAvailable = pyRows.length;
+    const records: Array<Record<string, unknown>> = pyRows
+      .slice(0, MAX_PYTHON_RECORDS_IN_SNAPSHOT)
+      .map((row) => ({ ...row }));
+    const omittedCount = Math.max(0, totalAvailable - records.length);
+    const status: EngineRunStatus = run.skippedReason
+      ? 'skipped'
+      : run.error && totalAvailable === 0
+        ? 'failed'
+        : run.response && !run.response.ok && totalAvailable === 0
+          ? 'failed'
+          : totalAvailable > 0
+            ? 'ok'
+            : run.response
+              ? 'empty'
+              : 'skipped';
+    return {
+      runIndex: index + 1,
+      status,
+      topic: run.topic,
+      options: run.options,
+      ok: Boolean(run.response?.ok),
+      retrievedAt: runAt,
+      fromCache: Boolean(run.fromCache),
+      totalAvailable,
+      includedCount: records.length,
+      omittedCount,
+      warnings: run.response?.warnings ?? [],
+      error: run.error || run.response?.error || undefined,
+      skippedReason: run.skippedReason,
+      workbookFileName: run.response?.workbookFileName ?? null,
+      quota: run.response?.quota ?? null,
+      columns: collectColumnsFromRows(records),
+      records,
+    };
+  });
+
+  const combinedPyRecords: Array<Record<string, unknown>> = [];
+  const seenPyKeys = new Set<string>();
+  for (const run of pyRuns) {
+    for (const row of run.records) {
+      const id = strCell(row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id);
+      const title = strCell(row['Title'] ?? row.title);
+      const k = id ? `id:${id}` : title ? `t:${title}` : JSON.stringify(row);
+      if (seenPyKeys.has(k)) continue;
+      seenPyKeys.add(k);
+      combinedPyRecords.push({ ...row });
+    }
+  }
+  const pyTotal = pyRuns.reduce((sum, r) => sum + r.totalAvailable, 0);
+  const pyOmitted = pyRuns.reduce((sum, r) => sum + r.omittedCount, 0);
+  const pyStatus: EngineRunStatus = pyRuns.some((r) => r.status === 'ok')
+    ? 'ok'
+    : pyRuns.every((r) => r.status === 'skipped')
+      ? 'skipped'
+      : pyRuns.some((r) => r.status === 'failed')
+        ? 'failed'
+        : 'empty';
+  const primaryPyRun = findLatestOkRun(pyRuns);
+  const combinedPyWarnings = Array.from(new Set(pyRuns.flatMap((r) => r.warnings)));
+
+  // ── 4. Channel Analyzer (Multi-run preserved + full channel & per-video metrics) ──
+  const chRunInputs: readonly ChannelRunInput[] =
+    input.channelRuns && input.channelRuns.length > 0
+      ? input.channelRuns
+      : [
+          {
+            targets: input.channelTargets,
+            analyses: input.channelAnalyses,
+            fromCache: input.channelFromCache,
+            errors: input.channelErrors,
+            skippedReason: input.channelSkippedReason,
+            retrievedAt: collectedAt,
+          },
+        ];
+
+  const chRuns: ChannelAnalyzerRunRecord[] = chRunInputs.map((run, index) => {
+    const runAt = run.retrievedAt ?? collectedAt;
+    const totalAvailable = run.analyses.length;
+    const channels = mapChannelAnalyses(run.analyses, runAt, MAX_CHANNELS_IN_SNAPSHOT);
+    const omittedCount = Math.max(0, totalAvailable - channels.length);
+    const status: EngineRunStatus = run.skippedReason
+      ? 'skipped'
+      : totalAvailable > 0
+        ? 'ok'
+        : run.errors.length > 0
+          ? 'failed'
+          : 'empty';
+    return {
+      runIndex: index + 1,
+      status,
+      targetIds: [...run.targets],
+      retrievedAt: runAt,
+      fromCache: Boolean(run.fromCache),
+      totalAvailable,
+      includedCount: channels.length,
+      omittedCount,
+      errors: [...run.errors],
+      channels,
+    };
+  });
+
+  const combinedChannels: ChannelAnalyzerEngineRecord[] = [];
+  const seenChannelIds = new Set<string>();
+  for (const run of chRuns) {
+    for (const ch of run.channels) {
+      if (seenChannelIds.has(ch.channelId)) continue;
+      seenChannelIds.add(ch.channelId);
+      combinedChannels.push(ch);
+    }
+  }
+  const chTotal = combinedChannels.length;
+  const chOmitted = chRuns.reduce((sum, r) => sum + r.omittedCount, 0);
+  const chStatus: EngineRunStatus = chRuns.some((r) => r.status === 'ok')
+    ? 'ok'
+    : chRuns.every((r) => r.status === 'skipped')
+      ? 'skipped'
+      : chRuns.some((r) => r.status === 'failed')
+        ? 'failed'
+        : 'empty';
+  const combinedChTargets = Array.from(new Set(chRuns.flatMap((r) => r.targetIds)));
+  const combinedChErrors = Array.from(new Set(chRuns.flatMap((r) => r.errors)));
+
+  // ── 5. Video Intelligence ──
+  const viRecords = [...(input.videoIntelligence ?? [])];
+  const viErrors = [...(input.videoIntelligenceErrors ?? [])];
+  const viStatus: EngineRunStatus =
+    viRecords.length > 0 ? 'ok' : viErrors.length > 0 ? 'failed' : 'skipped';
 
   const cacheFlags = [
-    ytStatus === 'ok' ? Boolean(input.youtubeFromCache) : null,
-    radarStatus === 'ok' ? Boolean(input.radarFromCache) : null,
-    pyStatus === 'ok' ? Boolean(input.pythonFromCache) : null,
-    chStatus === 'ok' ? Boolean(input.channelFromCache) : null,
+    ytStatus === 'ok' ? ytRuns.every((r) => r.fromCache) : null,
+    radarStatus === 'ok' ? radarRuns.every((r) => r.fromCache) : null,
+    pyStatus === 'ok' ? pyRuns.every((r) => r.fromCache) : null,
+    chStatus === 'ok' ? chRuns.every((r) => r.fromCache) : null,
   ].filter((x): x is boolean => x !== null);
 
   const freshness: 'live' | 'cached' | 'mixed' =
@@ -267,74 +677,103 @@ export function buildFourEngineSnapshot(
     freshness,
     youtubeSearch: {
       status: ytStatus,
-      query: input.youtubeQuery,
-      options: safeOptionsRecord(input.youtubeOptions),
-      retrievedAt: collectedAt,
-      fromCache: Boolean(input.youtubeFromCache),
+      query: latestYtRun?.query ?? input.youtubeQuery,
+      options: latestYtRun?.options ?? safeOptionsRecord(input.youtubeOptions),
+      retrievedAt: latestYtRun?.retrievedAt ?? collectedAt,
+      fromCache: ytRuns.length > 0 && ytRuns.every((r) => r.fromCache),
       totalAvailable: ytTotal,
-      includedCount: ytRecords.length,
+      includedCount: allYtRecords.length,
       omittedCount: ytOmitted,
       selectionRule:
         ytOmitted > 0
-          ? `Top ${ytRecords.length} by YouTube relevance rank (omitted ${ytOmitted}).`
+          ? `Top ${allYtRecords.length} across ${ytRuns.length} run(s) by YouTube relevance rank (omitted ${ytOmitted}).`
           : undefined,
-      error: input.youtubeError || input.youtubeSkippedReason || undefined,
-      records: ytRecords,
+      error:
+        ytRuns
+          .map((r) => r.error)
+          .filter(Boolean)
+          .join(' ; ') || undefined,
+      records: allYtRecords,
+      runs: ytRuns,
     },
     opportunityRadar: {
       status: radarStatus,
-      query: input.radarQuery,
-      options: safeOptionsRecord(input.radarOptions),
-      methodology:
-        'OpenOutlier momentumScore (views/sub breakout ratio, views/day velocity, peer-baseline median relative ratio; missing metrics remain null).',
-      sampleConfidence: input.radarAnalysis?.sampleConfidence,
-      medianViews: finiteOrNull(input.radarAnalysis?.medianViews),
-      medianViewsPerDay: roundOrNull(input.radarAnalysis?.medianViewsPerDay, 1),
-      marketSignal: input.radarAnalysis?.marketSignal
-        ? `${input.radarAnalysis.marketSignal.label}: ${input.radarAnalysis.marketSignal.rationale}`
-        : undefined,
-      retrievedAt: collectedAt,
-      fromCache: Boolean(input.radarFromCache),
+      query: primaryRadarRun?.query ?? input.radarQuery,
+      options: primaryRadarRun?.options ?? safeOptionsRecord(input.radarOptions),
+      methodology: RADAR_METHODOLOGY,
+      sampleConfidence: primaryRadarRun?.sampleConfidence,
+      medianViews: primaryRadarRun?.medianViews ?? null,
+      medianViewsPerDay: primaryRadarRun?.medianViewsPerDay ?? null,
+      avgEngagementPct: primaryRadarRun?.avgEngagementPct ?? null,
+      marketSignal: primaryRadarRun?.marketSignal,
+      retrievedAt: primaryRadarRun?.retrievedAt ?? collectedAt,
+      fromCache: radarRuns.length > 0 && radarRuns.every((r) => r.fromCache),
       totalAvailable: radarTotal,
-      includedCount: radarRecords.length,
+      includedCount: allRadarRecords.length,
       omittedCount: radarOmitted,
       selectionRule:
         radarOmitted > 0
-          ? `Top ${radarRecords.length} sorted by momentumScore descending (omitted ${radarOmitted}).`
+          ? `Top ${allRadarRecords.length} sorted by momentumScore per run across ${radarRuns.length} run(s) (omitted ${radarOmitted}).`
           : undefined,
-      error: input.radarError || input.radarSkippedReason || undefined,
-      records: radarRecords,
+      error:
+        radarRuns
+          .map((r) => r.error)
+          .filter(Boolean)
+          .join(' ; ') || undefined,
+      records: allRadarRecords,
+      runs: radarRuns,
     },
     pythonScout: {
       status: pyStatus,
-      topic: input.pythonTopic,
-      options: input.pythonOptions,
-      ok: Boolean(input.pythonResponse?.ok),
-      retrievedAt: collectedAt,
-      fromCache: Boolean(input.pythonFromCache),
+      topic: primaryPyRun?.topic ?? input.pythonTopic,
+      options: primaryPyRun?.options ?? input.pythonOptions,
+      ok: pyRuns.some((r) => r.ok),
+      retrievedAt: primaryPyRun?.retrievedAt ?? collectedAt,
+      fromCache: pyRuns.length > 0 && pyRuns.every((r) => r.fromCache),
       totalAvailable: pyTotal,
-      includedCount: pyRecords.length,
+      includedCount: combinedPyRecords.length,
       omittedCount: pyOmitted,
       selectionRule:
         pyOmitted > 0
-          ? `First ${pyRecords.length} rows in Python Scout sort order (omitted ${pyOmitted}).`
+          ? `First ${combinedPyRecords.length} rows in Python Scout sort order (omitted ${pyOmitted}).`
           : undefined,
-      warnings: input.pythonResponse?.warnings ?? [],
-      error: input.pythonError || input.pythonResponse?.error || undefined,
-      skippedReason: input.pythonSkippedReason,
-      records: pyRecords,
+      warnings: combinedPyWarnings,
+      error:
+        pyRuns
+          .map((r) => r.error)
+          .filter(Boolean)
+          .join(' ; ') || undefined,
+      skippedReason:
+        pyStatus === 'skipped'
+          ? (primaryPyRun?.skippedReason ?? input.pythonSkippedReason)
+          : undefined,
+      workbookFileName: primaryPyRun?.workbookFileName ?? null,
+      quota: primaryPyRun?.quota ?? null,
+      columns: collectColumnsFromRows(combinedPyRecords),
+      records: combinedPyRecords,
+      runs: pyRuns,
     },
     channelAnalyzer: {
       status: chStatus,
-      targetIds: [...input.channelTargets],
-      retrievedAt: collectedAt,
-      fromCache: Boolean(input.channelFromCache),
+      targetIds: combinedChTargets,
+      retrievedAt: chRuns[chRuns.length - 1]?.retrievedAt ?? collectedAt,
+      fromCache: chRuns.length > 0 && chRuns.every((r) => r.fromCache),
       totalAvailable: chTotal,
-      includedCount: chRecords.length,
+      includedCount: combinedChannels.length,
       omittedCount: chOmitted,
-      errors: [...input.channelErrors],
-      channels: chRecords,
+      errors: combinedChErrors,
+      channels: combinedChannels,
+      runs: chRuns,
     },
+    ...(viRecords.length > 0 || viErrors.length > 0
+      ? {
+          videoIntelligence: {
+            status: viStatus,
+            records: viRecords,
+            errors: viErrors,
+          },
+        }
+      : {}),
   };
 }
 
@@ -342,27 +781,40 @@ export function collectSnapshotUrls(snapshot: FourEngineResearchSnapshot | undef
   if (!snapshot) return [];
   const urls: string[] = [];
   for (const v of snapshot.youtubeSearch.records) urls.push(v.url);
+  for (const run of snapshot.youtubeSearch.runs ?? []) {
+    for (const v of run.records) urls.push(v.url);
+  }
   for (const r of snapshot.opportunityRadar.records) urls.push(r.url);
-  for (const row of snapshot.pythonScout.records) {
-    const rawUrl = row.url ?? row.URL ?? row.video_url ?? row.videoUrl;
-    if (typeof rawUrl === 'string' && /^https?:\/\//i.test(rawUrl.trim())) {
-      urls.push(rawUrl.trim());
+  for (const run of snapshot.opportunityRadar.runs ?? []) {
+    for (const r of run.records) urls.push(r.url);
+  }
+  const collectPythonRows = (rows: ReadonlyArray<Record<string, unknown>>) => {
+    for (const row of rows) {
+      const rawUrl = row['Video Link'] ?? row.url ?? row.URL ?? row.video_url ?? row.videoUrl;
+      if (typeof rawUrl === 'string' && /^https?:\/\//i.test(rawUrl.trim())) {
+        urls.push(rawUrl.trim());
+      }
+      const vid = row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id;
+      if (typeof vid === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(vid.trim())) {
+        urls.push(`https://www.youtube.com/watch?v=${vid.trim()}`);
+      }
     }
-    const vid = row.video_id ?? row.videoId ?? row.id;
-    if (typeof vid === 'string' && /^[A-Za-z0-9_-]{6,20}$/.test(vid.trim())) {
-      urls.push(`https://www.youtube.com/watch?v=${vid.trim()}`);
-    }
+  };
+  collectPythonRows(snapshot.pythonScout.records);
+  for (const run of snapshot.pythonScout.runs ?? []) {
+    collectPythonRows(run.records);
   }
   for (const ch of snapshot.channelAnalyzer.channels) {
     urls.push(`https://www.youtube.com/channel/${ch.channelId}`);
     for (const o of ch.topOutliers) urls.push(o.url);
   }
-  return urls;
+  for (const vi of snapshot.videoIntelligence?.records ?? []) {
+    if (vi.url) urls.push(vi.url);
+  }
+  return Array.from(new Set(urls));
 }
 
-export function formatFourEngineSnapshotForGemini(
-  snapshot: FourEngineResearchSnapshot,
-): string {
+export function formatFourEngineSnapshotForGemini(snapshot: FourEngineResearchSnapshot): string {
   const payload = {
     collectedAt: snapshot.collectedAt,
     freshness: snapshot.freshness,
@@ -376,6 +828,7 @@ export function formatFourEngineSnapshotForGemini(
       omittedCount: snapshot.youtubeSearch.omittedCount,
       selectionRule: snapshot.youtubeSearch.selectionRule,
       error: snapshot.youtubeSearch.error,
+      runs: snapshot.youtubeSearch.runs,
       records: snapshot.youtubeSearch.records,
     },
     engine2_opportunityRadar: {
@@ -385,6 +838,7 @@ export function formatFourEngineSnapshotForGemini(
       sampleConfidence: snapshot.opportunityRadar.sampleConfidence,
       medianViews: snapshot.opportunityRadar.medianViews,
       medianViewsPerDay: snapshot.opportunityRadar.medianViewsPerDay,
+      avgEngagementPct: snapshot.opportunityRadar.avgEngagementPct,
       marketSignal: snapshot.opportunityRadar.marketSignal,
       fromCache: snapshot.opportunityRadar.fromCache,
       totalAvailable: snapshot.opportunityRadar.totalAvailable,
@@ -392,6 +846,7 @@ export function formatFourEngineSnapshotForGemini(
       omittedCount: snapshot.opportunityRadar.omittedCount,
       selectionRule: snapshot.opportunityRadar.selectionRule,
       error: snapshot.opportunityRadar.error,
+      runs: snapshot.opportunityRadar.runs,
       records: snapshot.opportunityRadar.records,
     },
     engine3_pythonScout: {
@@ -404,8 +859,12 @@ export function formatFourEngineSnapshotForGemini(
       omittedCount: snapshot.pythonScout.omittedCount,
       selectionRule: snapshot.pythonScout.selectionRule,
       skippedReason: snapshot.pythonScout.skippedReason,
+      workbookFileName: snapshot.pythonScout.workbookFileName,
+      quota: snapshot.pythonScout.quota,
+      columns: snapshot.pythonScout.columns,
       error: snapshot.pythonScout.error,
       warnings: snapshot.pythonScout.warnings,
+      runs: snapshot.pythonScout.runs,
       records: snapshot.pythonScout.records,
     },
     engine4_channelAnalyzer: {
@@ -416,8 +875,14 @@ export function formatFourEngineSnapshotForGemini(
       includedCount: snapshot.channelAnalyzer.includedCount,
       omittedCount: snapshot.channelAnalyzer.omittedCount,
       errors: snapshot.channelAnalyzer.errors,
+      runs: snapshot.channelAnalyzer.runs,
       channels: snapshot.channelAnalyzer.channels,
     },
+    ...(snapshot.videoIntelligence
+      ? {
+          videoIntelligence: snapshot.videoIntelligence,
+        }
+      : {}),
   };
   return JSON.stringify(payload);
 }
@@ -434,13 +899,23 @@ function formatPythonCell(v: unknown): string {
   }
 }
 
-export function formatFourEngineSnapshotForPrompt(
-  snapshot: FourEngineResearchSnapshot,
-): string[] {
+function formatOptionsInline(options: Record<string, unknown> | undefined): string {
+  if (!options) return '';
+  const bits = Object.entries(options)
+    .filter(([, v]) => v !== undefined && v !== '')
+    .map(([k, v]) => `${k}=${String(v)}`);
+  return bits.length > 0 ? ` (${bits.join(', ')})` : '';
+}
+
+export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSnapshot): string[] {
+  const ytRuns = snapshot.youtubeSearch.runs;
+  const radarRuns = snapshot.opportunityRadar.runs;
+  const pyRuns = snapshot.pythonScout.runs;
+
   const lines: string[] = [
-    `_Snapshot collected: ${snapshot.collectedAt} · Freshness: ${snapshot.freshness} (missing metrics remain \`n/a\`, never zero)._`,
+    `_Snapshot collected: ${snapshot.collectedAt} · Freshness: ${snapshot.freshness} (missing metrics remain \`n/a\`, never zero; multi-run Radar baselines are kept strictly separate)._`,
     '',
-    `#### A. YouTube Search Data (status: ${snapshot.youtubeSearch.status}, ${snapshot.youtubeSearch.includedCount}/${snapshot.youtubeSearch.totalAvailable} records${snapshot.youtubeSearch.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### A. YouTube Search Data (status: ${snapshot.youtubeSearch.status}, ${snapshot.youtubeSearch.includedCount}/${snapshot.youtubeSearch.totalAvailable} records${ytRuns && ytRuns.length > 1 ? ` across ${ytRuns.length} runs` : ''}${snapshot.youtubeSearch.fromCache ? ', CACHED' : ', LIVE'})`,
   ];
 
   if (snapshot.youtubeSearch.error) {
@@ -449,11 +924,28 @@ export function formatFourEngineSnapshotForPrompt(
   if (snapshot.youtubeSearch.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.youtubeSearch.selectionRule}`);
   }
-  if (snapshot.youtubeSearch.records.length > 0) {
-    lines.push(`- Query: "${snapshot.youtubeSearch.query}"`);
+  if (ytRuns && ytRuns.length > 1) {
+    for (const run of ytRuns) {
+      lines.push(
+        `- **Run #${run.runIndex}** (status: ${run.status}, ${run.includedCount}/${run.totalAvailable}, query: "${run.query}"${formatOptionsInline(run.options)}):`,
+      );
+      if (run.records.length === 0) {
+        lines.push(`  * No records returned${run.error ? ` (${run.error})` : ''}.`);
+        continue;
+      }
+      for (const r of run.records) {
+        lines.push(
+          `  * #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+        );
+      }
+    }
+  } else if (snapshot.youtubeSearch.records.length > 0) {
+    lines.push(
+      `- Query: "${snapshot.youtubeSearch.query}"${formatOptionsInline(snapshot.youtubeSearch.options)}`,
+    );
     for (const r of snapshot.youtubeSearch.records) {
       lines.push(
-        `- #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+        `- #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
       );
     }
   } else {
@@ -462,9 +954,8 @@ export function formatFourEngineSnapshotForPrompt(
 
   lines.push(
     '',
-    `#### B. Opportunity Radar Data (status: ${snapshot.opportunityRadar.status}, ${snapshot.opportunityRadar.includedCount}/${snapshot.opportunityRadar.totalAvailable} records${snapshot.opportunityRadar.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### B. Opportunity Radar Data (status: ${snapshot.opportunityRadar.status}, ${snapshot.opportunityRadar.includedCount}/${snapshot.opportunityRadar.totalAvailable} records${radarRuns && radarRuns.length > 1 ? ` across ${radarRuns.length} independent runs` : ''}${snapshot.opportunityRadar.fromCache ? ', CACHED' : ', LIVE'})`,
     `- Methodology: ${snapshot.opportunityRadar.methodology}`,
-    `- Sample Median Views: ${fmtNum(snapshot.opportunityRadar.medianViews)} | Median Views/Day: ${fmtDec(snapshot.opportunityRadar.medianViewsPerDay, 1)} | Confidence: ${snapshot.opportunityRadar.sampleConfidence ?? 'n/a'}${snapshot.opportunityRadar.marketSignal ? ` | Market Signal: ${snapshot.opportunityRadar.marketSignal}` : ''}`,
   );
   if (snapshot.opportunityRadar.error) {
     lines.push(`- Note/Error: ${snapshot.opportunityRadar.error}`);
@@ -472,19 +963,51 @@ export function formatFourEngineSnapshotForPrompt(
   if (snapshot.opportunityRadar.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.opportunityRadar.selectionRule}`);
   }
-  if (snapshot.opportunityRadar.records.length > 0) {
-    for (const r of snapshot.opportunityRadar.records) {
+
+  const renderRadarRecordLine = (r: OpportunityRadarEngineRecord, prefix: string) => {
+    const extras: string[] = [];
+    if (r.engagementRatePct !== null && r.engagementRatePct !== undefined) {
+      extras.push(`Eng: ${fmtDec(r.engagementRatePct, 2)}%`);
+    }
+    if (r.contentType) extras.push(`Type: ${r.contentType}`);
+    if (r.titleFormat) extras.push(`Format: ${r.titleFormat}`);
+    if (r.scoreReasons && r.scoreReasons.length > 0) {
+      extras.push(`Reasons: ${r.scoreReasons.join('; ')}`);
+    }
+    lines.push(
+      `${prefix}**${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtDec(r.viewsPerSub, 2)}x | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${fmtDec(r.relativeToMedian, 2)}x (${r.baselineKind ?? 'n/a'})${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+    );
+  };
+
+  if (radarRuns && radarRuns.length > 1) {
+    for (const run of radarRuns) {
       lines.push(
-        `- **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtDec(r.viewsPerSub, 2)}x | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${fmtDec(r.relativeToMedian, 2)}x (${r.baselineKind ?? 'n/a'}) | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+        `- **Radar Run #${run.runIndex}** (query: "${run.query}"${formatOptionsInline(run.options)} | status: ${run.status} | ${run.includedCount}/${run.totalAvailable}) — **Run Baseline:** Median Views: ${fmtNum(run.medianViews)} | Median Views/Day: ${fmtDec(run.medianViewsPerDay, 1)}${run.avgEngagementPct !== null && run.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(run.avgEngagementPct, 2)}%` : ''} | Confidence: ${run.sampleConfidence ?? 'n/a'}${run.marketSignal ? ` | Market Signal: ${run.marketSignal}` : ''}`,
       );
+      if (run.records.length === 0) {
+        lines.push(`  * No Radar candidates returned${run.error ? ` (${run.error})` : ''}.`);
+        continue;
+      }
+      for (const r of run.records) {
+        renderRadarRecordLine(r, '  * ');
+      }
     }
   } else {
-    lines.push('- No Opportunity Radar records collected.');
+    lines.push(
+      `- Query: "${snapshot.opportunityRadar.query}"${formatOptionsInline(snapshot.opportunityRadar.options)} | Sample Median Views: ${fmtNum(snapshot.opportunityRadar.medianViews)} | Median Views/Day: ${fmtDec(snapshot.opportunityRadar.medianViewsPerDay, 1)}${snapshot.opportunityRadar.avgEngagementPct !== null && snapshot.opportunityRadar.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(snapshot.opportunityRadar.avgEngagementPct, 2)}%` : ''} | Confidence: ${snapshot.opportunityRadar.sampleConfidence ?? 'n/a'}${snapshot.opportunityRadar.marketSignal ? ` | Market Signal: ${snapshot.opportunityRadar.marketSignal}` : ''}`,
+    );
+    if (snapshot.opportunityRadar.records.length > 0) {
+      for (const r of snapshot.opportunityRadar.records) {
+        renderRadarRecordLine(r, '- ');
+      }
+    } else {
+      lines.push('- No Opportunity Radar records collected.');
+    }
   }
 
   lines.push(
     '',
-    `#### C. Python Scout Data (status: ${snapshot.pythonScout.status}, ${snapshot.pythonScout.includedCount}/${snapshot.pythonScout.totalAvailable} rows${snapshot.pythonScout.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### C. Python Scout Data (status: ${snapshot.pythonScout.status}, ${snapshot.pythonScout.includedCount}/${snapshot.pythonScout.totalAvailable} rows${pyRuns && pyRuns.length > 1 ? ` across ${pyRuns.length} runs` : ''}${snapshot.pythonScout.fromCache ? ', CACHED' : ', LIVE'})`,
   );
   if (snapshot.pythonScout.skippedReason) {
     lines.push(`- Skipped: ${snapshot.pythonScout.skippedReason}`);
@@ -495,17 +1018,39 @@ export function formatFourEngineSnapshotForPrompt(
   if (snapshot.pythonScout.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.pythonScout.selectionRule}`);
   }
+  if (snapshot.pythonScout.workbookFileName || snapshot.pythonScout.quota) {
+    const q = snapshot.pythonScout.quota;
+    lines.push(
+      `- Workbook: ${snapshot.pythonScout.workbookFileName ?? 'n/a'}${q ? ` | Quota used: ${q.searchCalls} search call(s), ${q.generalUnits} general unit(s)` : ''}`,
+    );
+  }
   if (snapshot.pythonScout.warnings.length > 0) {
     lines.push(`- Warnings: ${snapshot.pythonScout.warnings.slice(0, 4).join(' ; ')}`);
   }
-  if (snapshot.pythonScout.records.length > 0) {
-    for (const row of snapshot.pythonScout.records) {
+  const renderPythonRows = (rows: ReadonlyArray<Record<string, unknown>>, prefix: string) => {
+    for (const row of rows) {
       const pairs = Object.entries(row)
         .map(([k, v]) => [k, formatPythonCell(v)] as const)
         .filter(([, text]) => text !== '')
         .map(([k, text]) => `${k}: ${text.slice(0, 140)}`);
-      lines.push(`- ${pairs.join(' | ')}`);
+      lines.push(`${prefix}${pairs.join(' | ')}`);
     }
+  };
+  if (pyRuns && pyRuns.length > 1) {
+    for (const run of pyRuns) {
+      lines.push(
+        `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.includedCount}/${run.totalAvailable} rows):`,
+      );
+      if (run.records.length > 0) {
+        renderPythonRows(run.records, '  * ');
+      } else {
+        lines.push(
+          `  * No rows${run.skippedReason ? ` (${run.skippedReason})` : run.error ? ` (${run.error})` : ''}.`,
+        );
+      }
+    }
+  } else if (snapshot.pythonScout.records.length > 0) {
+    renderPythonRows(snapshot.pythonScout.records, '- ');
   } else {
     lines.push('- No Python Scout rows collected.');
   }
@@ -519,24 +1064,75 @@ export function formatFourEngineSnapshotForPrompt(
   }
   if (snapshot.channelAnalyzer.channels.length > 0) {
     for (const ch of snapshot.channelAnalyzer.channels) {
+      const splitStr = ch.durationSplit
+        ? ` | Split: ${ch.durationSplit.longCount} long (med ${fmtNum(ch.durationSplit.longMedianViews)}) vs ${ch.durationSplit.shortCount} shorts (med ${fmtNum(ch.durationSplit.shortMedianViews)})`
+        : '';
+      const skewStr =
+        ch.viewsSkew !== null && ch.viewsSkew !== undefined
+          ? ` | Skew: ${fmtDec(ch.viewsSkew, 2)}`
+          : '';
+      const cvStr =
+        ch.consistencyCV !== null && ch.consistencyCV !== undefined
+          ? ` | Consistency CV: ${fmtDec(ch.consistencyCV, 2)}`
+          : '';
       lines.push(
-        `- **${ch.title}** (\`${ch.channelId}\`) | Subs: ${fmtNum(ch.subscriberCount)} | Median Views: ${fmtNum(ch.medianViews)} | Mean Views: ${fmtNum(ch.meanViews)} | Cadence: ${ch.uploadsPerMonth !== null ? `${ch.uploadsPerMonth}/mo` : 'n/a'} | Sample: ${ch.sampleSize} (${ch.sampleConfidence})`,
+        `- **${ch.title}** (\`${ch.channelId}\`) | Subs: ${fmtNum(ch.subscriberCount)} | Median Views: ${fmtNum(ch.medianViews)} | Mean Views: ${fmtNum(ch.meanViews)} | Cadence: ${ch.uploadsPerMonth !== null ? `${ch.uploadsPerMonth}/mo` : 'n/a'} | Sample: ${ch.sampleSize} (${ch.sampleConfidence})${splitStr}${skewStr}${cvStr}`,
         `  * Winning Title Words: ${ch.winningTitleWords.join(', ') || 'n/a'}`,
         ...(ch.titlePatterns.length > 0
           ? [`  * Title Patterns: ${ch.titlePatterns.join(' · ')}`]
+          : []),
+        ...(ch.titlePhrases && ch.titlePhrases.length > 0
+          ? [`  * Winning 2-Word Phrases: ${ch.titlePhrases.join(', ')}`]
+          : []),
+        ...(ch.bestTimes && ch.bestTimes.length > 0
+          ? [
+              `  * Best Upload Times (UTC): ${ch.bestTimes.map((t) => `${t.day} ${String(t.hourUtc).padStart(2, '0')}:00 (${fmtNum(t.medianViews)} med)`).join(' · ')}`,
+            ]
           : []),
       );
       if (ch.topOutliers.length > 0) {
         lines.push('  * Top Outlier Videos:');
         for (const o of ch.topOutliers) {
           lines.push(
-            `    - **${o.title}** (\`${o.videoId}\`) | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
+            `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
           );
         }
       }
     }
   } else {
     lines.push('- No Channel Analyzer records collected.');
+  }
+
+  if (snapshot.videoIntelligence && snapshot.videoIntelligence.records.length > 0) {
+    lines.push(
+      '',
+      `#### D2. Strategic Video Intelligence (Chapters, Captions vs. Description, Top Comments)`,
+    );
+    for (const vi of snapshot.videoIntelligence.records) {
+      lines.push(
+        `- **${vi.title}** (\`${vi.videoId}\` · ${vi.channel}) | Transcript Source: \`${vi.transcriptSource}\`${vi.transcriptSource === 'captions' ? ` (~${vi.wordCount} words)` : ' (captions unavailable — description is NOT treated as spoken transcript)'}`,
+      );
+      if (vi.openingHook) lines.push(`  * Opening Hook (0–20s): "${vi.openingHook}"`);
+      if (vi.chapters.length > 0) {
+        lines.push(
+          `  * Chapters: ${vi.chapters
+            .slice(0, 8)
+            .map((c) => `${c.timestamp} ${c.title}`)
+            .join(' · ')}`,
+        );
+      }
+      if (vi.topComments.length > 0) {
+        lines.push(
+          `  * Top Comments: ${vi.topComments
+            .slice(0, 4)
+            .map((c) => `"${c}"`)
+            .join(' | ')}`,
+        );
+      }
+      if (vi.transcriptSource === 'none' && vi.description) {
+        lines.push(`  * Video Description Snippet: ${vi.description.slice(0, 260)}`);
+      }
+    }
   }
 
   return lines;

@@ -17,10 +17,7 @@ import {
   type GeminiModelOption,
   type GeminiModelTier,
 } from './gemini-models';
-import {
-  getGlobalGeminiQuotaLedger,
-  resetGlobalGeminiQuotaLedger,
-} from './gemini-quota-manager';
+import { getGlobalGeminiQuotaLedger, resetGlobalGeminiQuotaLedger } from './gemini-quota-manager';
 
 export {
   AUTO_GEMINI_FALLBACK_MODELS,

@@ -1,88 +1,72 @@
 import { z } from 'zod';
 
 import type { ChannelAnalysis } from './channel-analysis';
-import type { Story } from './feed';
 import type { GeminiFunctionCall, GeminiFunctionDeclaration } from './gemini-client';
 import type {
-  GeminiNewsCandidate,
+  ChannelRunInput,
+  PythonRunInput,
+  RadarRunInput,
+  YouTubeRunInput,
+} from './four-engine-research';
+import type {
   GeminiPythonScoutPlan,
   GeminiToolExecutionEntry,
+  VideoIntelligenceRecord,
 } from './gemini-types';
 import type { OpportunityAnalysis } from './opportunity';
 import type { AndroidPythonScoutResponse } from './python-scout';
-import type { GlossaryEntry, ItemAnnotation, TimestampNote } from './research-utils';
-import type { ScienceSearchParams, ScienceSearchResult } from './science-search';
 import type { Options, Video } from './youtube';
 import type { VideoTranscriptBundle } from './youtube-transcripts';
 
 /**
- * Central, typed, read-only Gemini Function Calling tool registry.
+ * Central, typed, read-only Gemini Function Calling tool registry for MOHSEN SCOUT.
  *
- * Exposes the 8 existing MOHSEN SCOUT research engines with strict Zod validation,
- * bounded per-run / per-tool execution caps, canonical duplicate call prevention,
- * per-tool timeouts, secret redaction, and explicit source-integrity metadata.
+ * Exposes ONLY the 4 authorized internal research engines + strategic video intelligence:
+ *   1. search_youtube_videos (max 3/run)
+ *   2. run_opportunity_radar (max 3/run)
+ *   3. run_python_scout (Android Chaquopy only; skipped cleanly on Web/iOS; max 2/run)
+ *   4. analyze_youtube_channel (max 3 calls / channels per run)
+ *   5. fetch_video_intelligence (max 3 videos per run; explicitly separates captions vs none)
  *
+ * App Space News & YouTube News tabs / caches / link-evidence tools are STRICTLY EXCLUDED.
  * Zero React Native / Expo imports so Node unit tests execute directly.
  */
 
 export const GEMINI_TOOL_NAMES = [
-  'search_scientific_sources',
   'search_youtube_videos',
   'run_opportunity_radar',
   'run_python_scout',
   'analyze_youtube_channel',
   'fetch_video_intelligence',
-  'search_project_news_cache',
-  'get_project_linked_evidence',
 ] as const;
 
 export type GeminiToolName = (typeof GEMINI_TOOL_NAMES)[number];
 
 const GEMINI_TOOL_NAME_SET = new Set<string>(GEMINI_TOOL_NAMES);
 
-export const DEFAULT_MAX_TOOL_EXECUTIONS = 8;
-export const DEFAULT_MAX_PER_TOOL = 2;
+export const DEFAULT_MAX_TOOL_EXECUTIONS = 10;
+export const DEFAULT_MAX_PER_TOOL = 3;
+export const TOOL_SPECIFIC_MAX_CALLS: Readonly<Record<GeminiToolName, number>> = {
+  search_youtube_videos: 3,
+  run_opportunity_radar: 3,
+  run_python_scout: 2,
+  analyze_youtube_channel: 3,
+  fetch_video_intelligence: 3,
+};
 const DEFAULT_TOOL_TIMEOUT_MS = 25_000;
 const PYTHON_TOOL_TIMEOUT_MS = 35_000;
 
 export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
-    name: 'search_scientific_sources',
-    description:
-      'Search live keyless astrophysics APIs (Spaceflight News API v4, arXiv astro-ph preprints, and OpenAlex works) for primary evidence, DOIs, dates, and official releases. Preprints are explicitly distinguished from peer-reviewed journal articles.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        newsQuery: {
-          type: 'STRING',
-          description: 'Short English search query (2-5 words) for spaceflight/agency news.',
-        },
-        paperQuery: {
-          type: 'STRING',
-          description: 'Short English astrophysics query for arXiv/OpenAlex papers.',
-        },
-        maxArticles: {
-          type: 'INTEGER',
-          description: 'Max news articles to return (clamped 1..8).',
-        },
-        maxPapersPerSource: {
-          type: 'INTEGER',
-          description: 'Max papers per source (clamped 1..5).',
-        },
-      },
-      required: ['newsQuery'],
-    },
-  },
-  {
     name: 'search_youtube_videos',
     description:
-      'Search YouTube Data API for competitor and benchmark videos on a topic. Returns real video IDs, channels, views (null when unavailable), dates, and durations.',
+      'Search YouTube Data API for competitor and benchmark videos on a topic. Preserves complete metrics per query run (videoId, title, url, channel, channelId, views, likes, comments, subscribers, viewsPerDay, engagementRatePct, publishedAt, duration, relevanceRank).',
     parameters: {
       type: 'OBJECT',
       properties: {
         query: {
           type: 'STRING',
-          description: 'Focused English YouTube search query (3-6 words).',
+          description: 'Focused disambiguated English YouTube search query (3-7 words).',
         },
         order: {
           type: 'STRING',
@@ -100,7 +84,7 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         count: {
           type: 'INTEGER',
-          description: 'Max videos to return (clamped 1..20).',
+          description: 'Max videos to return (clamped 1..25).',
         },
         language: {
           type: 'STRING',
@@ -119,13 +103,13 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'run_opportunity_radar',
     description:
-      'Find breakout / outlier YouTube videos where views strongly outperform channel subscriber count using Opportunity Radar scoring (views/sub, views/day, momentumScore, band).',
+      'Run the OpenOutlier Opportunity Radar engine to find breakout YouTube videos for a query with its OWN independent run baseline (medianViews, medianViewsPerDay, avgEngagementPct, marketSignal, sampleConfidence) and full per-video metrics (viewsPerSub, viewsPerDay, momentumScore, band, relativeToMedian, baselineKind, engagementRatePct, durationSeconds, contentType, titleFormat, scoreReasons).',
     parameters: {
       type: 'OBJECT',
       properties: {
         query: {
           type: 'STRING',
-          description: 'Focused English search query for breakout detection.',
+          description: 'Focused disambiguated English search query for breakout detection.',
         },
         order: {
           type: 'STRING',
@@ -141,7 +125,7 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         count: {
           type: 'INTEGER',
-          description: 'Max candidate videos (clamped 1..20).',
+          description: 'Max candidate videos (clamped 1..25).',
         },
         language: {
           type: 'STRING',
@@ -154,13 +138,13 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'run_python_scout',
     description:
-      'Run the Android-only native Chaquopy Python Scout engine for breakout video discovery and engagement metrics. Automatically returns status=skipped on Web/iOS.',
+      'Run the Android-only native Chaquopy Python Scout scraper leaderboard for breakout discovery and full multi-metric columns (including Title, Creator, Views, Subscribers, Views/Day, Views/Sub, Views/Peer, Engagement %, Momentum Score, Score Reasons, Top Comment, and custom columns). Automatically returns status=skipped on Web/iOS.',
     parameters: {
       type: 'OBJECT',
       properties: {
         topic: {
           type: 'STRING',
-          description: 'English topic query.',
+          description: 'Disambiguated English topic query.',
         },
         since: {
           type: 'STRING',
@@ -176,7 +160,7 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         maxResults: {
           type: 'INTEGER',
-          description: 'Max results (clamped 1..20).',
+          description: 'Max results (clamped 1..25).',
         },
       },
       required: ['topic'],
@@ -185,71 +169,35 @@ export const GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
   {
     name: 'analyze_youtube_channel',
     description:
-      'Analyze a real YouTube channel (by @handle or UC... channel ID) to extract subscriber count, median views, upload cadence, top outlier titles, and winning title words.',
+      'Analyze 1 to 3 relevant YouTube channels (by UC... channel ID or @handle) to extract full channel statistics (subscriberCount, medianViews, meanViews, uploadsPerMonth, sampleSize, sampleConfidence, viewsSkew, consistencyCV, durationSplit, bestTimes, winningTitleWords, titlePatterns, titlePhrases) AND full per-video breakout metrics (views, likes, comments, viewsPerDay, outlierScore, peerOutlierScore, momentumScore, band, contentType, duration, titleFormat).',
     parameters: {
       type: 'OBJECT',
       properties: {
         channelTarget: {
           type: 'STRING',
-          description: 'A single @handle (e.g. @astrumspace) or UC... channel ID.',
+          description: 'Single @handle (e.g. @astrumspace) or UC... channel ID.',
+        },
+        targets: {
+          type: 'ARRAY',
+          items: { type: 'STRING' },
+          description: 'Optional list of 1 to 3 @handles or UC... channel IDs to analyze.',
         },
       },
-      required: ['channelTarget'],
     },
   },
   {
     name: 'fetch_video_intelligence',
     description:
-      'Fetch opening hook, chapters, transcript excerpt, and top audience comments for a real YouTube video ID. Explicitly reports missing captions rather than treating description as transcript.',
+      'Fetch opening hook, chapters, transcript excerpt, description, and top audience comments for a real YouTube video ID returned by a search engine. Explicitly distinguishes transcriptSource="captions" from transcriptSource="none" (missing captions + description only).',
     parameters: {
       type: 'OBJECT',
       properties: {
         videoId: {
           type: 'STRING',
-          description: 'Valid 11-character YouTube video ID returned by a search tool.',
+          description: 'Valid 11-character YouTube video ID.',
         },
       },
       required: ['videoId'],
-    },
-  },
-  {
-    name: 'search_project_news_cache',
-    description:
-      'Search cached Space News and YouTube News items stored locally in the app. Returned items are discovery hints only, not independent scientific verification.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        query: {
-          type: 'STRING',
-          description: 'Optional topic keywords to filter cached news.',
-        },
-        desk: {
-          type: 'STRING',
-          enum: ['all', 'space', 'youtube'],
-        },
-        maxItems: {
-          type: 'INTEGER',
-          description: 'Max cached items to return (clamped 1..10).',
-        },
-      },
-    },
-  },
-  {
-    name: 'get_project_linked_evidence',
-    description:
-      'Read the active project context: linked news stories, linked benchmark videos, user brief, selected angle, annotations, timestamp notes, and glossary. Treat as user/project context rather than automatically verified science.',
-    parameters: {
-      type: 'OBJECT',
-      properties: {
-        includeAnnotations: {
-          type: 'BOOLEAN',
-          description: 'Include saved annotations and timestamp notes.',
-        },
-        maxItems: {
-          type: 'INTEGER',
-          description: 'Max linked stories/videos per list (clamped 1..12).',
-        },
-      },
     },
   },
 ];
@@ -258,13 +206,6 @@ function clampInt(val: number | undefined, min: number, max: number, fallback: n
   if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
   return Math.max(min, Math.min(max, Math.round(val)));
 }
-
-const searchScienceArgsSchema = z.object({
-  newsQuery: z.string().trim().min(1).max(160),
-  paperQuery: z.string().trim().max(160).optional(),
-  maxArticles: z.number().finite().optional(),
-  maxPapersPerSource: z.number().finite().optional(),
-});
 
 const searchYouTubeArgsSchema = z.object({
   query: z.string().trim().min(1).max(160),
@@ -295,16 +236,38 @@ const runPythonArgsSchema = z.object({
 
 const channelTargetRe = /^(?:@[A-Za-z0-9._-]{2,64}|UC[A-Za-z0-9_-]{20,28})$/;
 
-const analyzeChannelArgsSchema = z.object({
-  channelTarget: z
-    .string()
-    .trim()
-    .min(3)
-    .max(80)
-    .refine((v) => channelTargetRe.test(v), {
-      message: 'channelTarget must be an @handle or UC... channel ID',
-    }),
-});
+const analyzeChannelArgsSchema = z
+  .object({
+    channelTarget: z
+      .string()
+      .trim()
+      .min(3)
+      .max(80)
+      .refine((v) => channelTargetRe.test(v), {
+        message: 'channelTarget must be an @handle or UC... channel ID',
+      })
+      .optional(),
+    targets: z
+      .array(
+        z
+          .string()
+          .trim()
+          .min(3)
+          .max(80)
+          .refine((v) => channelTargetRe.test(v), {
+            message: 'Each target must be an @handle or UC... channel ID',
+          }),
+      )
+      .min(1)
+      .max(3)
+      .optional(),
+  })
+  .refine(
+    (data) => Boolean(data.channelTarget) || Boolean(data.targets && data.targets.length > 0),
+    {
+      message: 'Provide channelTarget or targets[]',
+    },
+  );
 
 const videoIdRe = /^[A-Za-z0-9_-]{6,20}$/;
 
@@ -317,30 +280,40 @@ const fetchVideoIntelArgsSchema = z.object({
     }),
 });
 
-const searchNewsCacheArgsSchema = z.object({
-  query: z.string().trim().max(160).optional(),
-  desk: z.enum(['all', 'space', 'youtube']).optional(),
-  maxItems: z.number().finite().optional(),
-});
-
-const projectEvidenceArgsSchema = z.object({
-  includeAnnotations: z.boolean().optional(),
-  maxItems: z.number().finite().optional(),
-});
-
 export interface GeminiToolSnapshotCollector {
   youtubeVideos: Video[];
+  youtubeRuns: YouTubeRunInput[];
   youtubeError?: string;
   radarAnalysis: OpportunityAnalysis | null;
+  radarRuns: RadarRunInput[];
   radarError?: string;
   channelAnalyses: ChannelAnalysis[];
+  channelRuns: ChannelRunInput[];
   channelErrors: string[];
   pythonResponse: AndroidPythonScoutResponse | null;
+  pythonRuns: PythonRunInput[];
   pythonSkippedReason?: string;
   pythonError?: string;
-  scienceResult: ScienceSearchResult | null;
-  scienceError?: string;
   videoIntelById: Map<string, VideoTranscriptBundle>;
+  videoIntelRecords: VideoIntelligenceRecord[];
+  videoIntelErrors: string[];
+}
+
+export function createEmptyToolSnapshotCollector(): GeminiToolSnapshotCollector {
+  return {
+    youtubeVideos: [],
+    youtubeRuns: [],
+    radarAnalysis: null,
+    radarRuns: [],
+    channelAnalyses: [],
+    channelRuns: [],
+    channelErrors: [],
+    pythonResponse: null,
+    pythonRuns: [],
+    videoIntelById: new Map<string, VideoTranscriptBundle>(),
+    videoIntelRecords: [],
+    videoIntelErrors: [],
+  };
 }
 
 export interface GeminiToolBudgetState {
@@ -348,6 +321,7 @@ export interface GeminiToolBudgetState {
   maxTotalExecutions: number;
   perToolExecutions: Map<string, number>;
   maxPerTool: number;
+  hasExplicitMaxPerTool: boolean;
   callCache: Map<string, Record<string, unknown>>;
   logs: GeminiToolExecutionEntry[];
 }
@@ -361,6 +335,7 @@ export function createGeminiToolBudget(options?: {
     maxTotalExecutions: options?.maxTotalExecutions ?? DEFAULT_MAX_TOOL_EXECUTIONS,
     perToolExecutions: new Map<string, number>(),
     maxPerTool: options?.maxPerTool ?? DEFAULT_MAX_PER_TOOL,
+    hasExplicitMaxPerTool: typeof options?.maxPerTool === 'number',
     callCache: new Map<string, Record<string, unknown>>(),
     logs: [],
   };
@@ -374,16 +349,8 @@ export interface GeminiToolExecutionContext {
   geminiApiKey?: string;
   isAndroid: boolean;
   signal?: AbortSignal;
-  spaceNewsCandidates: readonly GeminiNewsCandidate[];
-  youtubeNewsCandidates: readonly GeminiNewsCandidate[];
-  projectLinkedStories: readonly Story[];
-  projectLinkedVideos: readonly Video[];
-  annotations?: Record<string, ItemAnnotation>;
-  timestampNotes?: Record<string, TimestampNote[]>;
-  glossary?: GlossaryEntry[];
   snapshot: GeminiToolSnapshotCollector;
   budget: GeminiToolBudgetState;
-  runScienceSearch: (params: ScienceSearchParams) => Promise<ScienceSearchResult>;
   runYouTubeSearch: (
     query: string,
     options: Options,
@@ -415,6 +382,7 @@ export interface GeminiToolCallOutcome {
   logEntry: GeminiToolExecutionEntry;
   cacheHit: boolean;
   budgetBlocked: boolean;
+  newUniqueItems?: number;
 }
 
 function redactSecrets(text: string, secrets: readonly string[]): string {
@@ -474,6 +442,12 @@ function toFiniteOrNull(raw: unknown): number | null {
   return null;
 }
 
+function roundOrNull(value: number | null | undefined, digits: number): number | null {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return null;
+  const factor = 10 ** digits;
+  return Math.round(value * factor) / factor;
+}
+
 function clipText(raw: string | undefined, maxLen: number): string {
   const clean = (raw ?? '').replace(/\s+/g, ' ').trim();
   if (!clean) return '';
@@ -521,57 +495,16 @@ function formatZodIssues(err: z.ZodError): string {
     .join('; ');
 }
 
-function mergeVideosUnique(target: Video[], incoming: readonly Video[]): void {
+function mergeVideosUnique(target: Video[], incoming: readonly Video[]): number {
   const seen = new Set(target.map((v) => v.id));
+  let added = 0;
   for (const v of incoming) {
     if (!v.id || seen.has(v.id)) continue;
     seen.add(v.id);
     target.push(v);
+    added += 1;
   }
-}
-
-function mergeScienceResults(
-  existing: ScienceSearchResult | null,
-  incoming: ScienceSearchResult,
-): ScienceSearchResult {
-  if (!existing) return incoming;
-  const seenArticles = new Set(existing.articles.map((a) => a.url));
-  const seenPapers = new Set(existing.papers.map((p) => p.url));
-  return {
-    newsQuery: existing.newsQuery || incoming.newsQuery,
-    paperQuery: existing.paperQuery || incoming.paperQuery,
-    articles: [
-      ...existing.articles,
-      ...incoming.articles.filter((a) => {
-        if (seenArticles.has(a.url)) return false;
-        seenArticles.add(a.url);
-        return true;
-      }),
-    ],
-    papers: [
-      ...existing.papers,
-      ...incoming.papers.filter((p) => {
-        if (seenPapers.has(p.url)) return false;
-        seenPapers.add(p.url);
-        return true;
-      }),
-    ],
-    errors: Array.from(new Set([...existing.errors, ...incoming.errors])),
-    retrievedAt: incoming.retrievedAt ?? existing.retrievedAt,
-  };
-}
-
-function tokenizeQuery(query: string): string[] {
-  return query
-    .toLowerCase()
-    .split(/[^a-z0-9\u0600-\u06ff]+/)
-    .filter((t) => t.length >= 3);
-}
-
-function matchesTokens(haystack: string, tokens: readonly string[]): boolean {
-  if (tokens.length === 0) return true;
-  const lower = haystack.toLowerCase();
-  return tokens.some((tok) => lower.includes(tok));
+  return added;
 }
 
 function readVideoStat(video: Video, label: string): number | null {
@@ -579,33 +512,77 @@ function readVideoStat(video: Video, label: string): number | null {
   return entry ? toFiniteOrNull(entry.count) : null;
 }
 
-function readRowString(row: Record<string, unknown>, keys: readonly string[]): string {
-  for (const k of keys) {
-    const v = row[k];
-    if (typeof v === 'string' && v.trim()) return v.trim();
+function findVideoInfoInSnapshot(
+  snapshot: GeminiToolSnapshotCollector,
+  videoId: string,
+): { title: string; channel: string; url: string; description: string } {
+  const fromYt = snapshot.youtubeVideos.find((v) => v.id === videoId);
+  if (fromYt) {
+    return {
+      title: fromYt.title,
+      channel: fromYt.channel,
+      url: `https://www.youtube.com/watch?v=${fromYt.id}`,
+      description: fromYt.description,
+    };
   }
+  for (const run of snapshot.radarRuns ?? []) {
+    const c = run.analysis?.candidates.find((cand) => cand.video.id === videoId);
+    if (c) {
+      return {
+        title: c.video.title,
+        channel: c.video.channel,
+        url: `https://www.youtube.com/watch?v=${c.video.id}`,
+        description: c.video.description,
+      };
+    }
+  }
+  const fromRadar = snapshot.radarAnalysis?.candidates.find((c) => c.video.id === videoId);
+  if (fromRadar) {
+    return {
+      title: fromRadar.video.title,
+      channel: fromRadar.video.channel,
+      url: `https://www.youtube.com/watch?v=${fromRadar.video.id}`,
+      description: fromRadar.video.description,
+    };
+  }
+  for (const run of snapshot.pythonRuns ?? []) {
+    for (const row of run.response?.rows ?? []) {
+      const id = strCell(row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id);
+      if (id === videoId) {
+        return {
+          title: strCell(row['Title'] ?? row.title) || videoId,
+          channel: strCell(row['Creator'] ?? row.channel ?? row.Channel),
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          description: '',
+        };
+      }
+    }
+  }
+  return {
+    title: videoId,
+    channel: '',
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+    description: '',
+  };
+}
+
+function strCell(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value).trim();
   return '';
 }
 
-function readRowNumber(row: Record<string, unknown>, keys: readonly string[]): number | null {
-  for (const k of keys) {
-    const n = toFiniteOrNull(row[k]);
-    if (n !== null) return n;
-  }
-  return null;
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
 }
 
-function findVideoDescriptionInSnapshot(
-  snapshot: GeminiToolSnapshotCollector,
-  linkedVideos: readonly Video[],
-  videoId: string,
-): string {
-  const fromYt = snapshot.youtubeVideos.find((v) => v.id === videoId);
-  if (fromYt?.description) return fromYt.description;
-  const fromRadar = snapshot.radarAnalysis?.candidates.find((c) => c.video.id === videoId);
-  if (fromRadar?.video.description) return fromRadar.video.description;
-  const fromLinked = linkedVideos.find((v) => v.id === videoId);
-  return fromLinked?.description ?? '';
+function formatDurationSeconds(seconds: number | undefined): string | null {
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  return h > 0 ? `${h}:${pad2(m)}:${pad2(s)}` : `${m}:${pad2(s)}`;
 }
 
 function makeSkippedOutcome(
@@ -658,8 +635,16 @@ function makeFailedOutcome(
   };
 }
 
-function buildRadarSnippet(analysis: OpportunityAnalysis, retrievedAt: string): Record<string, unknown> {
-  const videos = analysis.candidates.slice(0, 12).map((c) => ({
+function buildRadarSnippet(
+  analysis: OpportunityAnalysis,
+  query: string,
+  options: Options,
+  retrievedAt: string,
+): Record<string, unknown> {
+  const sorted = [...analysis.candidates].sort(
+    (a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1),
+  );
+  const videos = sorted.slice(0, 20).map((c) => ({
     videoId: c.video.id,
     title: c.video.title,
     channel: c.video.channel,
@@ -669,59 +654,77 @@ function buildRadarSnippet(analysis: OpportunityAnalysis, retrievedAt: string): 
       typeof c.channelSubscribers === 'number' && Number.isFinite(c.channelSubscribers)
         ? c.channelSubscribers
         : null,
-    viewsPerSub:
-      typeof c.viewsPerSub === 'number' && Number.isFinite(c.viewsPerSub)
-        ? Number(c.viewsPerSub.toFixed(2))
-        : null,
-    viewsPerDay:
-      typeof c.viewsPerDay === 'number' && Number.isFinite(c.viewsPerDay)
-        ? Math.round(c.viewsPerDay)
-        : null,
-    momentumScore:
-      typeof c.momentumScore === 'number' && Number.isFinite(c.momentumScore)
-        ? Math.round(c.momentumScore)
-        : null,
+    viewsPerSub: roundOrNull(c.viewsPerSub, 2),
+    viewsPerDay: roundOrNull(c.viewsPerDay, 1),
+    momentumScore: roundOrNull(c.momentumScore, 1),
     band: c.band ?? null,
+    relativeToMedian: roundOrNull(c.relativeToMedian, 2),
+    baselineKind: c.baselineKind ?? null,
+    engagementRatePct: roundOrNull(c.engagementRatePct, 2),
+    durationSeconds:
+      typeof c.durationSeconds === 'number' && Number.isFinite(c.durationSeconds)
+        ? c.durationSeconds
+        : null,
+    contentType: c.contentType ?? null,
+    titleFormat: c.titleFormat ?? null,
+    scoreReasons: Array.isArray(c.scoreReasons) ? c.scoreReasons : [],
+    sampleConfidence: c.confidence ?? analysis.sampleConfidence,
     publishedAt: c.video.date || null,
     url: `https://www.youtube.com/watch?v=${c.video.id}`,
+    query,
     retrievedAt,
   }));
   return {
     status: 'ok',
     retrievedAt,
+    query,
+    options,
+    baseline: {
+      medianViews: Number.isFinite(analysis.medianViews) ? analysis.medianViews : null,
+      medianViewsPerDay: roundOrNull(analysis.medianViewsPerDay, 1),
+      avgEngagementPct: roundOrNull(analysis.avgEngagementPct, 2),
+      sampleConfidence: analysis.sampleConfidence,
+      marketSignal: analysis.marketSignal
+        ? `${analysis.marketSignal.label}: ${analysis.marketSignal.rationale}`
+        : null,
+      baselineNote: 'Metrics in this run are relative strictly to THIS query run baseline.',
+    },
     count: videos.length,
+    totalAvailable: analysis.candidates.length,
     videos,
   };
 }
 
 function buildPythonSnippet(
   response: AndroidPythonScoutResponse,
+  plan: GeminiPythonScoutPlan,
   retrievedAt: string,
 ): Record<string, unknown> {
-  const items = response.rows.slice(0, 12).map((row) => {
-    const videoId = readRowString(row, ['video_id', 'videoId', 'id']);
-    return {
-      videoId: videoId || null,
-      title: readRowString(row, ['title', 'Title']) || null,
-      channel: readRowString(row, ['channel', 'channel_title', 'Channel']) || null,
-      views: readRowNumber(row, ['views', 'view_count', 'Views']),
-      likes: readRowNumber(row, ['likes', 'like_count', 'Likes']),
-      comments: readRowNumber(row, ['comments', 'comment_count', 'Comments']),
-      subscribers: readRowNumber(row, ['subscribers', 'subscriber_count', 'Subscribers']),
-      viewsPerSub: readRowNumber(row, ['views_per_sub', 'viewsPerSub', 'breakout']),
-      engagementPct: readRowNumber(row, ['engagement_pct', 'engagement_rate', 'engagement']),
-      publishedAt: readRowString(row, ['published_at', 'publishedAt', 'date']) || null,
-      url: videoId ? `https://www.youtube.com/watch?v=${videoId}` : null,
-      retrievedAt,
-    };
-  });
+  // Preserve EVERY returned column verbatim (Title-Case OWT_COLUMNS plus arbitrary custom columns)
+  const rows = response.rows.slice(0, 20).map((row) => ({ ...row }));
+  const colSet = new Set<string>();
+  for (const r of rows) {
+    for (const k of Object.keys(r)) colSet.add(k);
+  }
   return {
-    status: 'ok',
+    status: response.ok || rows.length > 0 ? 'ok' : 'failed',
     retrievedAt,
+    topic: response.topic || plan.topic,
+    options: {
+      since: plan.since,
+      length: plan.length,
+      sort: plan.sort,
+      maxResults: plan.maxResults,
+    },
     ok: response.ok,
-    count: items.length,
-    videos: items,
-    warnings: response.warnings.slice(0, 3),
+    workbookFileName: response.workbookFileName ?? null,
+    quota: response.quota ?? null,
+    columns: Array.from(colSet),
+    count: rows.length,
+    totalAvailable: response.rows.length,
+    rows,
+    warnings: response.warnings.slice(0, 5),
+    error: response.error ?? null,
   };
 }
 
@@ -755,7 +758,7 @@ export async function executeGeminiToolCall(
     return makeFailedOutcome(
       name || 'unknown',
       call.id,
-      `Tool "${name || 'unknown'}" is not in the read-only allowlist.`,
+      `Tool "${name || 'unknown'}" is not in the Research Director allowlist.`,
       argsSummary,
       ctx.budget,
     );
@@ -778,6 +781,7 @@ export async function executeGeminiToolCall(
       logEntry,
       cacheHit: true,
       budgetBlocked: false,
+      newUniqueItems: 0,
     };
   }
 
@@ -798,10 +802,15 @@ export async function executeGeminiToolCall(
       logEntry,
       cacheHit: false,
       budgetBlocked: true,
+      newUniqueItems: 0,
     };
   }
-  if (toolCount >= ctx.budget.maxPerTool) {
-    const msg = `Per-tool limit reached for ${name} (${ctx.budget.maxPerTool}); skipped.`;
+
+  const effectivePerToolLimit = ctx.budget.hasExplicitMaxPerTool
+    ? ctx.budget.maxPerTool
+    : TOOL_SPECIFIC_MAX_CALLS[name];
+  if (toolCount >= effectivePerToolLimit) {
+    const msg = `Per-tool limit reached for ${name} (${effectivePerToolLimit}); skipped.`;
     const logEntry: GeminiToolExecutionEntry = {
       name,
       status: 'skipped',
@@ -816,89 +825,23 @@ export async function executeGeminiToolCall(
       logEntry,
       cacheHit: false,
       budgetBlocked: true,
+      newUniqueItems: 0,
     };
   }
 
   const startedAt = Date.now();
   const retrievedAt = new Date().toISOString();
   const timeoutMs =
-    options?.timeoutMs ?? (name === 'run_python_scout' ? PYTHON_TOOL_TIMEOUT_MS : DEFAULT_TOOL_TIMEOUT_MS);
+    options?.timeoutMs ??
+    (name === 'run_python_scout' ? PYTHON_TOOL_TIMEOUT_MS : DEFAULT_TOOL_TIMEOUT_MS);
 
   try {
     let response: Record<string, unknown>;
     let count = 0;
     let summary = '';
+    let newUniqueItems = 0;
 
     switch (name) {
-      case 'search_scientific_sources': {
-        const parsed = searchScienceArgsSchema.safeParse(safeArgs);
-        if (!parsed.success) {
-          return makeFailedOutcome(
-            name,
-            call.id,
-            `Invalid arguments: ${formatZodIssues(parsed.error)}`,
-            argsSummary,
-            ctx.budget,
-          );
-        }
-        ctx.budget.totalExecutions += 1;
-        ctx.budget.perToolExecutions.set(name, toolCount + 1);
-
-        const maxArticles = clampInt(parsed.data.maxArticles, 1, 8, 6);
-        const maxPapersPerSource = clampInt(parsed.data.maxPapersPerSource, 1, 5, 4);
-        const sci = await withTimeout(
-          ctx.runScienceSearch({
-            newsQuery: parsed.data.newsQuery,
-            paperQuery: parsed.data.paperQuery ?? parsed.data.newsQuery,
-            maxArticles,
-            maxPapersPerSource,
-            signal: ctx.signal,
-          }),
-          timeoutMs,
-          name,
-          ctx.signal,
-        );
-        ctx.snapshot.scienceResult = mergeScienceResults(ctx.snapshot.scienceResult, sci);
-        const articles = sci.articles.slice(0, maxArticles).map((a) => ({
-          id: a.id,
-          title: a.title,
-          source: a.source,
-          official: a.official,
-          evidenceStatus: a.evidenceStatus ?? (a.official ? 'institutional_release' : 'news_outlet'),
-          publishedAt: a.publishedAt || null,
-          retrievedAt: a.retrievedAt ?? sci.retrievedAt ?? retrievedAt,
-          url: a.url,
-          summary: clipText(a.summary, 280),
-        }));
-        const papers = sci.papers.slice(0, maxPapersPerSource * 2).map((p) => ({
-          id: p.id,
-          title: p.title,
-          source: p.source,
-          provider: p.provider,
-          isPreprint: p.isPreprint ?? p.provider === 'arxiv',
-          peerReviewed: p.peerReviewed ?? false,
-          evidenceStatus:
-            p.evidenceStatus ?? (p.provider === 'arxiv' ? 'preprint' : 'journal_article'),
-          publishedAt: p.publishedAt || null,
-          retrievedAt: p.retrievedAt ?? sci.retrievedAt ?? retrievedAt,
-          doi: p.doi ?? null,
-          citedByCount: typeof p.citedByCount === 'number' ? p.citedByCount : null,
-          authors: p.authors.slice(0, 4),
-          url: p.url,
-          abstractSnippet: clipText(p.abstractSnippet, 280),
-        }));
-        count = articles.length + papers.length;
-        summary = `${articles.length} articles, ${papers.length} papers${sci.errors.length ? ` (${sci.errors.length} warnings)` : ''}`;
-        response = {
-          status: 'ok',
-          retrievedAt: sci.retrievedAt ?? retrievedAt,
-          articles,
-          papers,
-          errors: sci.errors.map((e) => redactSecrets(e, secrets)),
-        };
-        break;
-      }
-
       case 'search_youtube_videos': {
         const parsed = searchYouTubeArgsSchema.safeParse(safeArgs);
         if (!parsed.success) {
@@ -925,8 +868,8 @@ export async function executeGeminiToolCall(
         const opts: Options = {
           order: parsed.data.order ?? 'relevance',
           duration: parsed.data.duration ?? 'long',
-          days: clampInt(parsed.data.days, 0, 730, 180),
-          count: clampInt(parsed.data.count, 1, 20, 12),
+          days: clampInt(parsed.data.days, 0, 730, 365),
+          count: clampInt(parsed.data.count, 1, 25, 15),
           language: parsed.data.language ?? 'en',
           regionCode: parsed.data.region ?? '',
         };
@@ -936,25 +879,56 @@ export async function executeGeminiToolCall(
           name,
           ctx.signal,
         );
-        mergeVideosUnique(ctx.snapshot.youtubeVideos, videos);
-        const mapped = videos.slice(0, opts.count).map((v) => ({
-          videoId: v.id,
-          title: v.title,
-          channel: v.channel,
-          channelId: v.channelId ?? null,
-          views: readVideoStat(v, 'Views'),
-          publishedAt: v.date || null,
-          duration: v.duration || null,
-          description: clipText(v.description, 180),
-          url: `https://www.youtube.com/watch?v=${v.id}`,
+        newUniqueItems = mergeVideosUnique(ctx.snapshot.youtubeVideos, videos);
+        (ctx.snapshot.youtubeRuns ??= []).push({
+          query: parsed.data.query,
+          options: opts,
+          videos: [...videos],
           retrievedAt,
-        }));
+        });
+        const nowMs = Date.now();
+        const mapped = videos.slice(0, opts.count).map((v, idx) => {
+          const views = readVideoStat(v, 'Views');
+          const likes = readVideoStat(v, 'Likes');
+          const comments = readVideoStat(v, 'Comments');
+          const subscribers = readVideoStat(v, 'Subscribers');
+          const pubMs = v.date ? Date.parse(v.date) : NaN;
+          const ageDays = Number.isFinite(pubMs)
+            ? Math.max(1 / 24, (nowMs - pubMs) / 86_400_000)
+            : null;
+          const viewsPerDay =
+            views !== null && ageDays !== null ? roundOrNull(views / ageDays, 1) : null;
+          const engagementRatePct =
+            views !== null && views > 0 && (likes !== null || comments !== null)
+              ? roundOrNull((((likes ?? 0) + (comments ?? 0)) / views) * 100, 2)
+              : null;
+          return {
+            videoId: v.id,
+            title: v.title,
+            channel: v.channel,
+            channelId: v.channelId ?? null,
+            views,
+            likes,
+            comments,
+            subscribers,
+            viewsPerDay,
+            engagementRatePct,
+            publishedAt: v.date || null,
+            duration: v.duration || null,
+            relevanceRank: idx + 1,
+            description: clipText(v.description, 180),
+            url: `https://www.youtube.com/watch?v=${v.id}`,
+            query: parsed.data.query,
+            retrievedAt,
+          };
+        });
         count = mapped.length;
-        summary = `${count} YouTube videos`;
+        summary = `${count} YouTube videos (${newUniqueItems} new)`;
         response = {
           status: 'ok',
           retrievedAt,
           query: parsed.data.query,
+          options: opts,
           count,
           videos: mapped,
         };
@@ -985,10 +959,10 @@ export async function executeGeminiToolCall(
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
         const opts: Options = {
-          order: parsed.data.order ?? 'relevance',
+          order: parsed.data.order ?? 'viewCount',
           duration: parsed.data.duration ?? 'long',
-          days: clampInt(parsed.data.days, 0, 730, 120),
-          count: clampInt(parsed.data.count, 1, 20, 12),
+          days: clampInt(parsed.data.days, 0, 730, 180),
+          count: clampInt(parsed.data.count, 1, 25, 20),
           language: parsed.data.language ?? 'en',
           regionCode: '',
         };
@@ -998,25 +972,23 @@ export async function executeGeminiToolCall(
           name,
           ctx.signal,
         );
-        if (!ctx.snapshot.radarAnalysis) {
-          ctx.snapshot.radarAnalysis = analysis;
-        } else {
-          const seen = new Set(ctx.snapshot.radarAnalysis.candidates.map((c) => c.video.id));
-          ctx.snapshot.radarAnalysis = {
-            ...ctx.snapshot.radarAnalysis,
-            candidates: [
-              ...ctx.snapshot.radarAnalysis.candidates,
-              ...analysis.candidates.filter((c) => {
-                if (seen.has(c.video.id)) return false;
-                seen.add(c.video.id);
-                return true;
-              }),
-            ],
-          };
-        }
-        response = buildRadarSnippet(analysis, retrievedAt);
+        // Preserve each Radar run strictly separate in radarRuns[] with its OWN baseline!
+        const priorIds = new Set(
+          (ctx.snapshot.radarRuns ?? []).flatMap((r) =>
+            (r.analysis?.candidates ?? []).map((c) => c.video.id),
+          ),
+        );
+        newUniqueItems = analysis.candidates.filter((c) => !priorIds.has(c.video.id)).length;
+        (ctx.snapshot.radarRuns ??= []).push({
+          query: parsed.data.query,
+          options: opts,
+          analysis,
+          retrievedAt,
+        });
+        ctx.snapshot.radarAnalysis = analysis;
+        response = buildRadarSnippet(analysis, parsed.data.query, opts, retrievedAt);
         count = analysis.candidates.length;
-        summary = `${count} radar candidates`;
+        summary = `${count} radar candidates (${newUniqueItems} new, med=${analysis.medianViews ?? 'n/a'})`;
         break;
       }
 
@@ -1032,15 +1004,9 @@ export async function executeGeminiToolCall(
           );
         }
         if (!ctx.isAndroid) {
-          ctx.snapshot.pythonSkippedReason =
-            'Android-only (Chaquopy Python unavailable on this platform)';
-          return makeSkippedOutcome(
-            name,
-            call.id,
-            ctx.snapshot.pythonSkippedReason,
-            argsSummary,
-            ctx.budget,
-          );
+          const reason = 'Android-only (Chaquopy Python unavailable on this platform)';
+          ctx.snapshot.pythonSkippedReason = reason;
+          return makeSkippedOutcome(name, call.id, reason, argsSummary, ctx.budget);
         }
         ctx.budget.totalExecutions += 1;
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
@@ -1048,10 +1014,10 @@ export async function executeGeminiToolCall(
         const plan: GeminiPythonScoutPlan = {
           enabled: true,
           topic: parsed.data.topic,
-          since: parsed.data.since ?? 'month',
+          since: parsed.data.since ?? 'year',
           length: parsed.data.length ?? 'long',
           sort: parsed.data.sort ?? 'breakout',
-          maxResults: clampInt(parsed.data.maxResults, 1, 20, 12),
+          maxResults: clampInt(parsed.data.maxResults, 1, 25, 15),
         };
         const pyRes = await withTimeout(
           ctx.runPythonScout(plan, ctx.youtubeApiKey, ctx.signal),
@@ -1059,10 +1025,32 @@ export async function executeGeminiToolCall(
           name,
           ctx.signal,
         );
+        const priorIds = new Set(
+          (ctx.snapshot.pythonRuns ?? []).flatMap((r) =>
+            (r.response?.rows ?? [])
+              .map((row) => strCell(row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id))
+              .filter(Boolean),
+          ),
+        );
+        newUniqueItems = pyRes.rows.filter((row) => {
+          const id = strCell(row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id);
+          return !id || !priorIds.has(id);
+        }).length;
+        (ctx.snapshot.pythonRuns ??= []).push({
+          topic: plan.topic,
+          options: {
+            since: plan.since,
+            length: plan.length,
+            sort: plan.sort,
+            maxResults: plan.maxResults,
+          },
+          response: pyRes,
+          retrievedAt,
+        });
         ctx.snapshot.pythonResponse = pyRes;
-        response = buildPythonSnippet(pyRes, retrievedAt);
+        response = buildPythonSnippet(pyRes, plan, retrievedAt);
         count = pyRes.rows.length;
-        summary = `${count} Python Scout rows`;
+        summary = `${count} Python Scout rows (${newUniqueItems} new)`;
         break;
       }
 
@@ -1089,45 +1077,132 @@ export async function executeGeminiToolCall(
         ctx.budget.totalExecutions += 1;
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
-        const audit = await withTimeout(
-          ctx.runChannelAudit(parsed.data.channelTarget, ctx.youtubeApiKey, ctx.signal),
-          timeoutMs,
-          name,
-          ctx.signal,
+        const targetList = Array.from(
+          new Set(
+            [
+              ...(parsed.data.targets ?? []),
+              ...(parsed.data.channelTarget ? [parsed.data.channelTarget] : []),
+            ].slice(0, 3),
+          ),
         );
-        if (!ctx.snapshot.channelAnalyses.some((c) => c.channelId === audit.channelId)) {
-          ctx.snapshot.channelAnalyses.push(audit);
+        const runAnalyses: ChannelAnalysis[] = [];
+        const runErrors: string[] = [];
+
+        for (const target of targetList) {
+          try {
+            const audit = await withTimeout(
+              ctx.runChannelAudit(target, ctx.youtubeApiKey, ctx.signal),
+              timeoutMs,
+              name,
+              ctx.signal,
+            );
+            runAnalyses.push(audit);
+            if (!ctx.snapshot.channelAnalyses.some((c) => c.channelId === audit.channelId)) {
+              ctx.snapshot.channelAnalyses.push(audit);
+              newUniqueItems += 1;
+            }
+          } catch (chErr) {
+            if (chErr instanceof Error && chErr.name === 'AbortError') throw chErr;
+            const safeChErr = redactSecrets(
+              chErr instanceof Error ? chErr.message : String(chErr),
+              secrets,
+            );
+            runErrors.push(`${target}: ${safeChErr}`);
+            ctx.snapshot.channelErrors.push(`${target}: ${safeChErr}`);
+          }
         }
-        count = 1;
-        const ch = audit.dataset.channel;
-        summary = ch.title || parsed.data.channelTarget;
-        const sortedOutliers = [...audit.candidates]
-          .sort((a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1))
-          .slice(0, 5);
+
+        (ctx.snapshot.channelRuns ??= []).push({
+          targets: targetList,
+          analyses: runAnalyses,
+          errors: runErrors,
+          retrievedAt,
+        });
+
+        if (runAnalyses.length === 0 && runErrors.length > 0) {
+          return makeFailedOutcome(
+            name,
+            call.id,
+            runErrors.join(' ; '),
+            argsSummary,
+            ctx.budget,
+            Date.now() - startedAt,
+          );
+        }
+
+        count = runAnalyses.length;
+        const formattedChannels = runAnalyses.map((audit) => {
+          const ch = audit.dataset.channel;
+          const sortedOutliers = [...audit.candidates]
+            .sort(
+              (a, b) =>
+                (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
+                (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
+            )
+            .slice(0, 6);
+          return {
+            channelId: audit.channelId,
+            title: ch.title,
+            subscribers:
+              ch.subscriberCountAvailable !== false && Number.isFinite(ch.subscriberCount)
+                ? ch.subscriberCount
+                : null,
+            medianViews: Number.isFinite(audit.dataset.summary.medianViews)
+              ? audit.dataset.summary.medianViews
+              : null,
+            meanViews: Number.isFinite(audit.dataset.summary.meanViews)
+              ? audit.dataset.summary.meanViews
+              : null,
+            uploadsPerMonth: roundOrNull(audit.uploadsPerMonth, 2),
+            sampleSize: audit.dataset.summary.videoCount,
+            sampleConfidence: audit.sampleConfidence,
+            viewsSkew: roundOrNull(audit.viewsSkew, 2),
+            consistencyCV: roundOrNull(audit.consistencyCV, 2),
+            durationSplit: {
+              shortCount: audit.durationSplit.shorts.count,
+              longCount: audit.durationSplit.long.count,
+              shortMedianViews: Number.isFinite(audit.durationSplit.shorts.medianViews ?? NaN)
+                ? audit.durationSplit.shorts.medianViews
+                : null,
+              longMedianViews: Number.isFinite(audit.durationSplit.long.medianViews ?? NaN)
+                ? audit.durationSplit.long.medianViews
+                : null,
+            },
+            bestTimes: audit.bestTimes.slice(0, 4),
+            winningTitleWords: audit.winningTitleWords.slice(0, 10).map((w) => w.word),
+            titlePatterns: audit.titlePatterns.slice(0, 6),
+            titlePhrases: audit.titlePhrases.slice(0, 6),
+            topTags: audit.topTags.slice(0, 10).map((t) => t.tag),
+            topOutliers: sortedOutliers.map((c) => ({
+              videoId: c.row.videoId,
+              title: c.row.title,
+              url: `https://www.youtube.com/watch?v=${c.row.videoId}`,
+              views: c.row.viewsAvailable !== false ? c.row.viewCount : null,
+              likes: c.row.likesAvailable !== false ? c.row.likeCount : null,
+              comments: c.row.commentsAvailable !== false ? c.row.commentCount : null,
+              viewsPerDay: roundOrNull(c.row.viewsPerDay, 1),
+              outlierScore: roundOrNull(c.row.outlierScore, 2),
+              peerOutlierScore: roundOrNull(c.row.peerOutlierScore, 2),
+              baselineKind: c.baselineKind ?? c.row.peerBaselineKind ?? null,
+              momentumScore: roundOrNull(c.momentumScore, 1),
+              band: c.band ?? null,
+              contentType: c.contentType ?? null,
+              duration: formatDurationSeconds(c.row.durationSeconds),
+              titleFormat: c.titleFormat ?? null,
+              publishedAt: c.row.publishedAt || null,
+            })),
+          };
+        });
+
+        summary = formattedChannels.map((c) => c.title).join(', ') || targetList.join(', ');
+        const first = formattedChannels[0];
         response = {
           status: 'ok',
           retrievedAt,
-          channelId: audit.channelId,
-          title: ch.title,
-          subscribers:
-            ch.subscriberCountAvailable !== false && Number.isFinite(ch.subscriberCount)
-              ? ch.subscriberCount
-              : null,
-          medianViews:
-            Number.isFinite(audit.dataset.summary.medianViews)
-              ? audit.dataset.summary.medianViews
-              : null,
-          uploadsPerMonth:
-            typeof audit.uploadsPerMonth === 'number' && Number.isFinite(audit.uploadsPerMonth)
-              ? Number(audit.uploadsPerMonth.toFixed(1))
-              : null,
-          topOutliers: sortedOutliers.map((c) => ({
-            videoId: c.row.videoId,
-            title: c.row.title,
-            views: c.row.viewsAvailable !== false ? c.row.viewCount : null,
-            publishedAt: c.row.publishedAt || null,
-          })),
-          winningTitleWords: audit.winningTitleWords.slice(0, 8).map((w) => w.word),
+          count,
+          channels: formattedChannels,
+          ...(first ? first : {}),
+          errors: runErrors,
         };
         break;
       }
@@ -1146,152 +1221,67 @@ export async function executeGeminiToolCall(
         ctx.budget.totalExecutions += 1;
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
-        const description = findVideoDescriptionInSnapshot(
-          ctx.snapshot,
-          ctx.projectLinkedVideos,
-          parsed.data.videoId,
-        );
+        const info = findVideoInfoInSnapshot(ctx.snapshot, parsed.data.videoId);
         const intel = await withTimeout(
           ctx.fetchVideoIntel(
-            { id: parsed.data.videoId, description },
+            { id: parsed.data.videoId, description: info.description },
             { signal: ctx.signal, apiKey: ctx.youtubeApiKey || undefined },
           ),
           timeoutMs,
           name,
           ctx.signal,
         );
+        const alreadyHad = ctx.snapshot.videoIntelById.has(parsed.data.videoId);
         ctx.snapshot.videoIntelById.set(parsed.data.videoId, intel);
+        if (!alreadyHad) newUniqueItems = 1;
         const hasCaptions = Boolean(intel.excerpt && intel.wordCount > 0);
+        const transcriptSource: 'captions' | 'none' = hasCaptions ? 'captions' : 'none';
+        const chapters = intel.chapters.slice(0, 12).map((c) => ({
+          timestamp: c.timestamp,
+          title: c.title,
+        }));
+        const topComments = intel.topComments.slice(0, 6).map((c) => clipText(c, 200));
+        const viRecord: VideoIntelligenceRecord = {
+          videoId: parsed.data.videoId,
+          title: info.title,
+          url: info.url,
+          channel: info.channel,
+          description: clipText(info.description, 400),
+          transcriptSource,
+          openingHook: intel.openingHook ? clipText(intel.openingHook, 260) : null,
+          transcriptExcerpt: hasCaptions ? clipText(intel.excerpt, 900) : null,
+          wordCount: hasCaptions ? intel.wordCount : 0,
+          chapters,
+          topComments,
+          retrievedAt,
+          fromCache: false,
+          ...(hasCaptions ? {} : { error: intel.captionsError ?? 'Captions unavailable' }),
+        };
+        const viList = (ctx.snapshot.videoIntelRecords ??= []);
+        if (!viList.some((r) => r.videoId === viRecord.videoId)) {
+          viList.push(viRecord);
+        }
+
         count = hasCaptions ? 1 : 0;
         summary = hasCaptions
-          ? `captions (${intel.wordCount}w), ${intel.topComments.length} comments`
-          : `no captions; ${intel.chapters.length} chapters, ${intel.topComments.length} comments`;
+          ? `captions (${intel.wordCount}w), ${topComments.length} comments`
+          : `no captions; ${chapters.length} chapters, ${topComments.length} comments`;
         response = {
           status: 'ok',
           retrievedAt,
           videoId: parsed.data.videoId,
+          transcriptSource,
           captionsAvailable: hasCaptions,
-          captionsError: hasCaptions ? null : intel.captionsError ?? 'Captions unavailable',
+          captionsError: hasCaptions ? null : (intel.captionsError ?? 'Captions unavailable'),
+          description: info.description ? clipText(info.description, 400) : null,
           transcriptExcerpt: hasCaptions ? clipText(intel.excerpt, 900) : null,
           openingHook: intel.openingHook ? clipText(intel.openingHook, 260) : null,
-          chapters: intel.chapters.slice(0, 12).map((c) => `${c.timestamp} ${c.title}`.trim()),
-          topComments: intel.topComments.slice(0, 6).map((c) => clipText(c, 180)),
+          chapters: chapters.map((c) => `${c.timestamp} ${c.title}`.trim()),
+          topComments,
           wordCount: hasCaptions ? intel.wordCount : null,
           note: hasCaptions
-            ? 'Transcript excerpt from captions.'
-            : 'Captions unavailable; description is NOT treated as a transcript.',
-        };
-        break;
-      }
-
-      case 'search_project_news_cache': {
-        const parsed = searchNewsCacheArgsSchema.safeParse(safeArgs);
-        if (!parsed.success) {
-          return makeFailedOutcome(
-            name,
-            call.id,
-            `Invalid arguments: ${formatZodIssues(parsed.error)}`,
-            argsSummary,
-            ctx.budget,
-          );
-        }
-        ctx.budget.totalExecutions += 1;
-        ctx.budget.perToolExecutions.set(name, toolCount + 1);
-
-        const desk = parsed.data.desk ?? 'all';
-        const maxItems = clampInt(parsed.data.maxItems, 1, 10, 6);
-        const tokens = tokenizeQuery(parsed.data.query ?? '');
-        const pool: GeminiNewsCandidate[] = [];
-        if (desk === 'all' || desk === 'space') pool.push(...ctx.spaceNewsCandidates);
-        if (desk === 'all' || desk === 'youtube') pool.push(...ctx.youtubeNewsCandidates);
-        const filtered = pool
-          .filter((item) => matchesTokens(`${item.title} ${item.source} ${item.summary ?? ''}`, tokens))
-          .slice(0, maxItems)
-          .map((item) => ({
-            id: item.id,
-            desk: item.desk,
-            title: item.title,
-            source: item.source,
-            official: item.official,
-            publishedAt: item.publishedAt || null,
-            url: item.url,
-            summary: clipText(item.summary, 220),
-          }));
-        count = filtered.length;
-        summary = `${count} cached news item(s)`;
-        response = {
-          status: 'ok',
-          retrievedFrom: 'cache',
-          note: 'Discovery cache only — NOT independent scientific verification.',
-          count,
-          items: filtered,
-        };
-        break;
-      }
-
-      case 'get_project_linked_evidence': {
-        const parsed = projectEvidenceArgsSchema.safeParse(safeArgs);
-        if (!parsed.success) {
-          return makeFailedOutcome(
-            name,
-            call.id,
-            `Invalid arguments: ${formatZodIssues(parsed.error)}`,
-            argsSummary,
-            ctx.budget,
-          );
-        }
-        ctx.budget.totalExecutions += 1;
-        ctx.budget.perToolExecutions.set(name, toolCount + 1);
-
-        const maxItems = clampInt(parsed.data.maxItems, 1, 12, 8);
-        const includeAnnotations = parsed.data.includeAnnotations ?? true;
-        const stories = ctx.projectLinkedStories.slice(0, maxItems).map((s) => ({
-          id: s.id,
-          title: s.title,
-          source: s.source,
-          official: s.official,
-          publishedAt: s.date ? new Date(s.date).toISOString() : null,
-          url: s.url,
-          summary: clipText(s.summary, 200),
-        }));
-        const videos = ctx.projectLinkedVideos.slice(0, maxItems).map((v) => ({
-          videoId: v.id,
-          title: v.title,
-          channel: v.channel,
-          views: readVideoStat(v, 'Views'),
-          publishedAt: v.date || null,
-          url: `https://www.youtube.com/watch?v=${v.id}`,
-        }));
-        const notesList = includeAnnotations
-          ? Object.entries(ctx.annotations ?? {})
-              .slice(0, 6)
-              .map(([itemId, ann]) => ({
-                itemId,
-                tag: ann.tag ?? null,
-                note: clipText(ann.note, 200),
-              }))
-          : [];
-        const glossaryList = includeAnnotations
-          ? (ctx.glossary ?? []).slice(0, 8).map((g) => ({
-              source: g.source,
-              target: clipText(g.target, 140),
-            }))
-          : [];
-        count = stories.length + videos.length;
-        summary = `${stories.length} linked stories, ${videos.length} linked videos`;
-        response = {
-          status: 'ok',
-          note: 'User/project context — NOT automatically independently verified scientific evidence.',
-          topic: ctx.topic,
-          manualBrief: clipText(ctx.manualBrief, 400) || null,
-          selectedAngle: clipText(ctx.selectedAngle, 200) || null,
-          linkedStories: stories,
-          linkedVideos: videos,
-          annotations: notesList,
-          glossary: glossaryList,
-          timestampNotesCount: includeAnnotations
-            ? Object.values(ctx.timestampNotes ?? {}).reduce((sum, list) => sum + list.length, 0)
-            : 0,
+            ? 'Transcript excerpt comes from video captions.'
+            : 'Captions unavailable; description is explicitly separated and NOT treated as a transcript.',
         };
         break;
       }
@@ -1315,16 +1305,59 @@ export async function executeGeminiToolCall(
       logEntry,
       cacheHit: false,
       budgetBlocked: false,
+      newUniqueItems,
     };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') throw err;
     const rawMsg = err instanceof Error ? err.message : String(err);
     const safeMsg = redactSecrets(rawMsg, secrets).slice(0, 220);
-    if (name === 'search_youtube_videos') ctx.snapshot.youtubeError = safeMsg;
-    if (name === 'run_opportunity_radar') ctx.snapshot.radarError = safeMsg;
-    if (name === 'run_python_scout') ctx.snapshot.pythonError = safeMsg;
+    if (name === 'search_youtube_videos') {
+      ctx.snapshot.youtubeError = safeMsg;
+      const q = typeof safeArgs.query === 'string' ? safeArgs.query : ctx.topic;
+      (ctx.snapshot.youtubeRuns ??= []).push({
+        query: q,
+        videos: [],
+        error: safeMsg,
+        retrievedAt,
+      });
+    }
+    if (name === 'run_opportunity_radar') {
+      ctx.snapshot.radarError = safeMsg;
+      const q = typeof safeArgs.query === 'string' ? safeArgs.query : ctx.topic;
+      (ctx.snapshot.radarRuns ??= []).push({
+        query: q,
+        analysis: null,
+        error: safeMsg,
+        retrievedAt,
+      });
+    }
+    if (name === 'run_python_scout') {
+      ctx.snapshot.pythonError = safeMsg;
+      const t = typeof safeArgs.topic === 'string' ? safeArgs.topic : ctx.topic;
+      (ctx.snapshot.pythonRuns ??= []).push({
+        topic: t,
+        response: {
+          ok: false,
+          topic: t,
+          workbookFileName: null,
+          quota: { searchCalls: 0, generalUnits: 0 },
+          warnings: [],
+          error: safeMsg,
+          rows: [],
+        },
+        error: safeMsg,
+        retrievedAt,
+      });
+    }
     if (name === 'analyze_youtube_channel') ctx.snapshot.channelErrors.push(safeMsg);
-    if (name === 'search_scientific_sources') ctx.snapshot.scienceError = safeMsg;
-    return makeFailedOutcome(name, call.id, safeMsg, argsSummary, ctx.budget, Date.now() - startedAt);
+    if (name === 'fetch_video_intelligence') (ctx.snapshot.videoIntelErrors ??= []).push(safeMsg);
+    return makeFailedOutcome(
+      name,
+      call.id,
+      safeMsg,
+      argsSummary,
+      ctx.budget,
+      Date.now() - startedAt,
+    );
   }
 }

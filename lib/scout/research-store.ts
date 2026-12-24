@@ -14,10 +14,7 @@ import { storySchema } from './feed';
 import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
-import type {
-  GeminiResearchResult,
-  ProjectStudioPrefs,
-} from './gemini-types';
+import type { GeminiResearchResult, ProjectStudioPrefs } from './gemini-types';
 import type { ChannelDataset } from './vendor/tubescope/types';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
@@ -295,6 +292,35 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     z.enum(['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q']),
   ),
   roundsCompleted: z.number(),
+  refinementCyclesCompleted: z.number().optional(),
+  sufficiencyMet: z.boolean().optional(),
+  stopReason: z
+    .enum([
+      'sufficiency_met',
+      'max_refinement_cycles',
+      'tool_budget_reached',
+      'diminishing_returns',
+      'http_budget_reserved',
+      'quota_exhausted',
+      'unsupported_fallback',
+      'aborted',
+      'completed',
+    ])
+    .optional(),
+  combinedToolsSupported: z.boolean().optional(),
+  initialPlan: z
+    .object({
+      topicInterpretation: z.string(),
+      disambiguationRisk: z.string(),
+      initialYoutubeQuery: z.string(),
+      initialRadarQuery: z.string(),
+      initialPythonTopic: z.string().nullable(),
+      expectedChannelTypes: z.array(z.string()),
+      groundingQueriesPlanned: z.array(z.string()),
+      sufficiencyTarget: z.string(),
+      rationaleFa: z.string().optional(),
+    })
+    .optional(),
   modelUsed: z.string(),
   grounded: z.boolean(),
   groundingWarning: z.string().optional(),
@@ -325,7 +351,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
         videoId: z.string(),
         title: z.string(),
         channel: z.string(),
-        tab: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout']),
+        tab: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout', 'externalWebDiscovery']),
         views: z.string().optional(),
         subscribers: z.string().optional(),
         viewsPerSub: z.string().optional(),
@@ -384,6 +410,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
           'channelAnalyzer',
           'spaceNews',
           'youtubeNews',
+          'externalWebDiscovery',
         ]),
         label: z.string(),
         idOrHandle: z.string(),
@@ -463,12 +490,11 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     groundedSourcesCount: z.number(),
     scienceNewsFound: z.number().optional(),
     sciencePapersFound: z.number().optional(),
+    externalVideoCandidatesCount: z.number().optional(),
   }),
   warnings: z.array(z.string()),
   discoveredModelsUsed: z.array(z.string()).optional(),
-  orchestrationMode: z
-    .enum(['function_calling', 'json_fallback', 'four_engine_direct'])
-    .optional(),
+  orchestrationMode: z.enum(['function_calling', 'json_fallback', 'four_engine_direct']).optional(),
   toolExecutionLog: z
     .array(
       z.object({
@@ -482,6 +508,26 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     )
     .optional(),
   httpAttempts: z.number().optional(),
+  budgetSummary: z
+    .object({
+      httpAttemptsUsed: z.number().default(0),
+      httpAttempts: z.number().optional(),
+      maxHttpAttempts: z.number(),
+      totalToolCalls: z.number().default(0),
+      toolCallsTotal: z.number().optional(),
+      toolCounts: z.record(z.string(), z.number()).default({}),
+      youtubeSearchCallsUsed: z.number().default(0),
+      maxYoutubeSearchCalls: z.number().default(6),
+      externalHydrationsUsed: z.number().default(0),
+      maxExternalHydrations: z.number().default(3),
+      youtubeRuns: z.number().optional(),
+      radarRuns: z.number().optional(),
+      pythonRuns: z.number().optional(),
+      channelRuns: z.number().optional(),
+      videoIntelCalls: z.number().optional(),
+      externalHydratedCount: z.number().optional(),
+    })
+    .optional(),
   sourceMode: z
     .enum([
       'google_grounded',
@@ -492,6 +538,30 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     ])
     .optional(),
   liveResearchStatus: z.enum(['grounded', 'unavailable', 'ungrounded', 'failed']).optional(),
+  externalVideoCandidates: z
+    .array(
+      z.object({
+        videoId: z.string(),
+        title: z.string(),
+        url: z.string(),
+        channel: z.string(),
+        channelId: z.string().nullable(),
+        views: z.number().nullable(),
+        likes: z.number().nullable(),
+        comments: z.number().nullable(),
+        subscribers: z.number().nullable(),
+        viewsPerSub: z.number().nullable(),
+        viewsPerDay: z.number().nullable(),
+        publishedAt: z.string().nullable(),
+        duration: z.string().nullable(),
+        sourceEngine: z.literal('gemini_web_discovery'),
+        discoverySourceUrl: z.string().optional(),
+        verifiedByYouTubeApi: z.boolean(),
+        unverifiedReason: z.string().optional(),
+        note: z.string().optional(),
+      }),
+    )
+    .optional(),
   researchSnapshot: z
     .object({
       collectedAt: z.string(),
@@ -515,7 +585,11 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
             channel: z.string(),
             channelId: z.string().nullable(),
             views: z.number().nullable(),
+            likes: z.number().nullable().optional(),
+            comments: z.number().nullable().optional(),
             subscribers: z.number().nullable(),
+            viewsPerDay: z.number().nullable().optional(),
+            engagementRatePct: z.number().nullable().optional(),
             publishedAt: z.string().nullable(),
             duration: z.string().nullable(),
             relevanceRank: z.number(),
@@ -523,6 +597,42 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
             retrievedAt: z.string(),
           }),
         ),
+        runs: z
+          .array(
+            z.object({
+              runIndex: z.number(),
+              status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+              query: z.string(),
+              options: z.record(z.string(), z.unknown()).optional(),
+              retrievedAt: z.string(),
+              fromCache: z.boolean(),
+              totalAvailable: z.number(),
+              includedCount: z.number(),
+              omittedCount: z.number(),
+              error: z.string().optional(),
+              records: z.array(
+                z.object({
+                  videoId: z.string(),
+                  title: z.string(),
+                  url: z.string(),
+                  channel: z.string(),
+                  channelId: z.string().nullable(),
+                  views: z.number().nullable(),
+                  likes: z.number().nullable().optional(),
+                  comments: z.number().nullable().optional(),
+                  subscribers: z.number().nullable(),
+                  viewsPerDay: z.number().nullable().optional(),
+                  engagementRatePct: z.number().nullable().optional(),
+                  publishedAt: z.string().nullable(),
+                  duration: z.string().nullable(),
+                  relevanceRank: z.number(),
+                  query: z.string(),
+                  retrievedAt: z.string(),
+                }),
+              ),
+            }),
+          )
+          .optional(),
       }),
       opportunityRadar: z.object({
         status: z.enum(['ok', 'skipped', 'failed', 'empty']),
@@ -532,6 +642,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
         sampleConfidence: z.string().optional(),
         medianViews: z.number().nullable(),
         medianViewsPerDay: z.number().nullable(),
+        avgEngagementPct: z.number().nullable().optional(),
         marketSignal: z.string().optional(),
         retrievedAt: z.string(),
         fromCache: z.boolean(),
@@ -555,12 +666,65 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
             band: z.string().nullable(),
             relativeToMedian: z.number().nullable(),
             baselineKind: z.string().nullable(),
+            engagementRatePct: z.number().nullable().optional(),
+            durationSeconds: z.number().nullable().optional(),
+            contentType: z.string().nullable().optional(),
+            titleFormat: z.string().nullable().optional(),
+            scoreReasons: z.array(z.string()).optional(),
             publishedAt: z.string().nullable(),
             sampleConfidence: z.string().nullable(),
             query: z.string(),
             retrievedAt: z.string(),
           }),
         ),
+        runs: z
+          .array(
+            z.object({
+              runIndex: z.number(),
+              status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+              query: z.string(),
+              options: z.record(z.string(), z.unknown()).optional(),
+              methodology: z.string(),
+              sampleConfidence: z.string().optional(),
+              medianViews: z.number().nullable(),
+              medianViewsPerDay: z.number().nullable(),
+              avgEngagementPct: z.number().nullable().optional(),
+              marketSignal: z.string().optional(),
+              retrievedAt: z.string(),
+              fromCache: z.boolean(),
+              totalAvailable: z.number(),
+              includedCount: z.number(),
+              omittedCount: z.number(),
+              error: z.string().optional(),
+              records: z.array(
+                z.object({
+                  videoId: z.string(),
+                  title: z.string(),
+                  url: z.string(),
+                  channel: z.string(),
+                  channelId: z.string().nullable(),
+                  views: z.number().nullable(),
+                  subscribers: z.number().nullable(),
+                  viewsPerSub: z.number().nullable(),
+                  viewsPerDay: z.number().nullable(),
+                  momentumScore: z.number().nullable(),
+                  band: z.string().nullable(),
+                  relativeToMedian: z.number().nullable(),
+                  baselineKind: z.string().nullable(),
+                  engagementRatePct: z.number().nullable().optional(),
+                  durationSeconds: z.number().nullable().optional(),
+                  contentType: z.string().nullable().optional(),
+                  titleFormat: z.string().nullable().optional(),
+                  scoreReasons: z.array(z.string()).optional(),
+                  publishedAt: z.string().nullable(),
+                  sampleConfidence: z.string().nullable(),
+                  query: z.string(),
+                  retrievedAt: z.string(),
+                }),
+              ),
+            }),
+          )
+          .optional(),
       }),
       pythonScout: z.object({
         status: z.enum(['ok', 'skipped', 'failed', 'empty']),
@@ -576,7 +740,39 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
         warnings: z.array(z.string()),
         error: z.string().optional(),
         skippedReason: z.string().optional(),
+        workbookFileName: z.string().nullable().optional(),
+        quota: z
+          .object({ searchCalls: z.number(), generalUnits: z.number() })
+          .nullable()
+          .optional(),
+        columns: z.array(z.string()).optional(),
         records: z.array(z.record(z.string(), z.unknown())),
+        runs: z
+          .array(
+            z.object({
+              runIndex: z.number(),
+              status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+              topic: z.string(),
+              options: z.record(z.string(), z.unknown()).optional(),
+              ok: z.boolean(),
+              retrievedAt: z.string(),
+              fromCache: z.boolean(),
+              totalAvailable: z.number(),
+              includedCount: z.number(),
+              omittedCount: z.number(),
+              warnings: z.array(z.string()),
+              error: z.string().optional(),
+              skippedReason: z.string().optional(),
+              workbookFileName: z.string().nullable().optional(),
+              quota: z
+                .object({ searchCalls: z.number(), generalUnits: z.number() })
+                .nullable()
+                .optional(),
+              columns: z.array(z.string()).optional(),
+              records: z.array(z.record(z.string(), z.unknown())),
+            }),
+          )
+          .optional(),
       }),
       channelAnalyzer: z.object({
         status: z.enum(['ok', 'skipped', 'failed', 'empty']),
@@ -597,8 +793,23 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
             uploadsPerMonth: z.number().nullable(),
             sampleSize: z.number(),
             sampleConfidence: z.string(),
+            viewsSkew: z.number().nullable().optional(),
+            consistencyCV: z.number().nullable().optional(),
+            durationSplit: z
+              .object({
+                shortCount: z.number(),
+                longCount: z.number(),
+                shortMedianViews: z.number().nullable(),
+                longMedianViews: z.number().nullable(),
+              })
+              .optional(),
+            bestTimes: z
+              .array(z.object({ day: z.string(), hourUtc: z.number(), medianViews: z.number() }))
+              .optional(),
             winningTitleWords: z.array(z.string()),
             titlePatterns: z.array(z.string()),
+            titlePhrases: z.array(z.string()).optional(),
+            topTags: z.array(z.string()).optional(),
             topOutliers: z.array(
               z.object({
                 videoId: z.string(),
@@ -610,15 +821,110 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
                 viewsPerDay: z.number().nullable(),
                 outlierScore: z.number().nullable(),
                 peerOutlierScore: z.number().nullable(),
+                baselineKind: z.string().nullable().optional(),
                 momentumScore: z.number().nullable(),
                 band: z.string().nullable(),
+                contentType: z.string().nullable().optional(),
+                duration: z.string().nullable().optional(),
+                titleFormat: z.string().nullable().optional(),
                 publishedAt: z.string().nullable(),
               }),
             ),
             retrievedAt: z.string(),
           }),
         ),
+        runs: z
+          .array(
+            z.object({
+              runIndex: z.number(),
+              status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+              targetIds: z.array(z.string()),
+              retrievedAt: z.string(),
+              fromCache: z.boolean(),
+              totalAvailable: z.number(),
+              includedCount: z.number(),
+              omittedCount: z.number(),
+              errors: z.array(z.string()),
+              channels: z.array(
+                z.object({
+                  channelId: z.string(),
+                  title: z.string(),
+                  subscriberCount: z.number().nullable(),
+                  medianViews: z.number().nullable(),
+                  meanViews: z.number().nullable(),
+                  uploadsPerMonth: z.number().nullable(),
+                  sampleSize: z.number(),
+                  sampleConfidence: z.string(),
+                  viewsSkew: z.number().nullable().optional(),
+                  consistencyCV: z.number().nullable().optional(),
+                  durationSplit: z
+                    .object({
+                      shortCount: z.number(),
+                      longCount: z.number(),
+                      shortMedianViews: z.number().nullable(),
+                      longMedianViews: z.number().nullable(),
+                    })
+                    .optional(),
+                  bestTimes: z
+                    .array(
+                      z.object({ day: z.string(), hourUtc: z.number(), medianViews: z.number() }),
+                    )
+                    .optional(),
+                  winningTitleWords: z.array(z.string()),
+                  titlePatterns: z.array(z.string()),
+                  titlePhrases: z.array(z.string()).optional(),
+                  topTags: z.array(z.string()).optional(),
+                  topOutliers: z.array(
+                    z.object({
+                      videoId: z.string(),
+                      title: z.string(),
+                      url: z.string(),
+                      views: z.number().nullable(),
+                      likes: z.number().nullable(),
+                      comments: z.number().nullable(),
+                      viewsPerDay: z.number().nullable(),
+                      outlierScore: z.number().nullable(),
+                      peerOutlierScore: z.number().nullable(),
+                      baselineKind: z.string().nullable().optional(),
+                      momentumScore: z.number().nullable(),
+                      band: z.string().nullable(),
+                      contentType: z.string().nullable().optional(),
+                      duration: z.string().nullable().optional(),
+                      titleFormat: z.string().nullable().optional(),
+                      publishedAt: z.string().nullable(),
+                    }),
+                  ),
+                  retrievedAt: z.string(),
+                }),
+              ),
+            }),
+          )
+          .optional(),
       }),
+      videoIntelligence: z
+        .object({
+          status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+          records: z.array(
+            z.object({
+              videoId: z.string(),
+              title: z.string(),
+              url: z.string(),
+              channel: z.string(),
+              description: z.string(),
+              transcriptSource: z.enum(['captions', 'none']),
+              openingHook: z.string().nullable(),
+              transcriptExcerpt: z.string().nullable(),
+              wordCount: z.number(),
+              chapters: z.array(z.object({ timestamp: z.string(), title: z.string() })),
+              topComments: z.array(z.string()),
+              retrievedAt: z.string(),
+              fromCache: z.boolean(),
+              error: z.string().optional(),
+            }),
+          ),
+          errors: z.array(z.string()),
+        })
+        .optional(),
     })
     .optional(),
   competitorAnalysis: z
@@ -781,7 +1087,10 @@ const persistedSchema = z.object({
   lastChannelAnalysis: lastChannelAnalysisSessionSchema.optional().nullable().default(null),
   projectLiveCache: z.record(z.string(), projectLiveResearchCacheEntrySchema).default({}),
   geminiResearchByProject: z.record(z.string(), geminiResearchResultSchema).optional().default({}),
-  projectStudioPrefsByProject: z.record(z.string(), projectStudioPrefsSchema).optional().default({}),
+  projectStudioPrefsByProject: z
+    .record(z.string(), projectStudioPrefsSchema)
+    .optional()
+    .default({}),
   savedVideos: z.array(videoSchema).default([]),
   annotations: z.record(z.string(), annotationSchema).default({}),
   projects: z.array(projectSchema).default([]),

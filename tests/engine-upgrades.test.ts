@@ -786,7 +786,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     assert.equal(built.isEmpty, false);
     assert.ok(built.prompt.includes('INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL'));
     assert.ok(built.prompt.includes('20 minutes by watching the attached reference videos'));
-    assert.ok(built.prompt.includes('UNDETECTABLE HUMAN-VOICE & RETENTION RULES'));
+    assert.ok(built.prompt.includes('NATURAL HUMAN-VOICE & RETENTION RULES'));
     assert.ok(built.prompt.includes('BANNED AI vocabulary & clichés'));
     assert.ok(built.prompt.includes('Mandatory 2-Pass Internal Rewrite'));
     assert.ok(built.prompt.includes('Link Allowlist Rule'));
@@ -797,7 +797,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     assert.ok(!built.prompt.includes('تلسکوپ جیمز وب'));
     assert.ok(built.persianAuditPrompt.includes('فارسی محاوره‌ای، گوش‌پسند'));
     assert.ok(built.persianAuditPrompt.includes('هشدار قرمز لینک‌ها و منابع'));
-    assert.ok(built.persianAuditPrompt.includes('جراحی ۴ نقطهٔ لو رفتن هوش مصنوعی'));
+    assert.ok(built.persianAuditPrompt.includes('جراحی ۴ نقطهٔ ماشینی‌شدن متن'));
     assert.ok(built.persianAuditPrompt.includes('عمق علمی و تازگی'));
     assert.ok(built.persianAuditPrompt.includes('تلسکوپ جیمز وب'));
     assert.ok(!built.persianAuditPrompt.includes('موشک نامرتبط'));
@@ -2477,6 +2477,7 @@ void test('Prompt Studio — resolves route projectId cleanly, builds summary me
   assert.ok(studioSrc.includes('runGeminiOrchestratedResearch'));
   assert.ok(studioSrc.includes('runGeminiScriptAudit'));
   assert.ok(studioSrc.includes('auditEnglishScriptForHumanAndTts'));
+  assert.ok(studioSrc.includes('validateTwoFileNarrationConsistency'));
   assert.ok(studioSrc.includes('VOICE_CARD_PRESETS'));
   assert.ok(studioSrc.includes('saveCreatorVoiceCard'));
   assert.ok(studioSrc.includes('buildProjectPrompt'));

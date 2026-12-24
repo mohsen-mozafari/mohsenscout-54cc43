@@ -79,6 +79,7 @@ export interface GeminiSessionState {
   exhaustedDailyModels: Set<string>;
   cooldownModels: Map<string, number>;
   groundingBlocked: boolean;
+  combinedToolsUnsupported?: boolean;
   lastRequestEndedAt: number;
   httpAttempts: number;
   maxHttpAttempts?: number;
@@ -89,10 +90,22 @@ export function createGeminiSession(options?: { maxHttpAttempts?: number }): Gem
     exhaustedDailyModels: new Set<string>(),
     cooldownModels: new Map<string, number>(),
     groundingBlocked: false,
+    combinedToolsUnsupported: false,
     lastRequestEndedAt: 0,
     httpAttempts: 0,
     maxHttpAttempts: options?.maxHttpAttempts,
   };
+}
+
+export function modelSupportsCombinedTools(model: string): boolean {
+  const lower = model.trim().toLowerCase();
+  if (!lower) return false;
+  return (
+    lower.startsWith('gemini-3') ||
+    lower.startsWith('gemini-4') ||
+    lower.includes('helium') ||
+    lower.includes('hydrogen')
+  );
 }
 
 export class GeminiApiError extends Error {
@@ -283,6 +296,7 @@ export function classifyHttpError(
   model: string,
   apiKey: string,
   withGoogleSearch: boolean,
+  withFunctionDeclarations = false,
 ): GeminiApiError {
   const rawMsg = redactSecret(body.message, apiKey);
   const combined = `${body.status} ${body.reasons} ${body.quotaInfo} ${rawMsg}`.toLowerCase();
@@ -331,7 +345,20 @@ export function classifyHttpError(
       model,
     });
   }
-  if (withGoogleSearch && (combined.includes('google_search') || combined.includes('grounding'))) {
+  const looksLikeCombinedToolRejection =
+    status === 400 &&
+    withGoogleSearch &&
+    withFunctionDeclarations &&
+    (combined.includes('function') ||
+      combined.includes('tool') ||
+      combined.includes('together') ||
+      combined.includes('combination') ||
+      combined.includes('unsupported'));
+  if (
+    !looksLikeCombinedToolRejection &&
+    withGoogleSearch &&
+    (combined.includes('google_search') || combined.includes('grounding'))
+  ) {
     if (
       status === 400 ||
       status === 404 ||
@@ -692,6 +719,7 @@ function formatFallbackReason(err: GeminiApiError): string {
 
 interface SingleModelAttemptConfig {
   withGoogleSearch: boolean;
+  withFunctionDeclarations: boolean;
   stripThinking: boolean;
   forceDisableThinking: boolean;
   overrideMaxOutputTokens?: number;
@@ -728,7 +756,7 @@ async function callSingleModel(
   const thinkingMode = options.thinkingMode ?? 'low';
   const maxOutputTokens = attempt.overrideMaxOutputTokens ?? options.maxOutputTokens ?? 4096;
   const useFunctionDeclarations =
-    !attempt.withGoogleSearch &&
+    attempt.withFunctionDeclarations &&
     Boolean(options.functionDeclarations && options.functionDeclarations.length > 0);
 
   const generationConfig: Record<string, unknown> = {
@@ -764,12 +792,16 @@ async function callSingleModel(
       parts: [{ text: options.systemInstruction.trim() }],
     };
   }
-  // Keep Google Search Grounding and Function Calling strictly separate for free-tier compatibility.
+  const tools: Array<Record<string, unknown>> = [];
+  if (useFunctionDeclarations) {
+    tools.push({ functionDeclarations: options.functionDeclarations });
+  }
   if (attempt.withGoogleSearch) {
-    body.tools = [{ google_search: {} }];
-  } else if (useFunctionDeclarations) {
-    body.tools = [{ functionDeclarations: options.functionDeclarations }];
-    if (options.toolConfig) {
+    tools.push({ google_search: {} });
+  }
+  if (tools.length > 0) {
+    body.tools = tools;
+    if (useFunctionDeclarations && options.toolConfig) {
       body.toolConfig = options.toolConfig;
     }
   }
@@ -797,6 +829,7 @@ async function callSingleModel(
         model,
         options.apiKey,
         attempt.withGoogleSearch,
+        useFunctionDeclarations,
       );
     }
     let payload: unknown;
@@ -950,7 +983,14 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     const model = candidates[i];
     options.onModelAttempt?.(model, i, candidates.length);
 
-    let useSearchThisAttempt = wantSearch && !searchDisabled;
+    const hasFunctions = Boolean(
+      options.functionDeclarations && options.functionDeclarations.length > 0,
+    );
+    const useFunctionsThisAttempt = hasFunctions;
+    let useSearchThisAttempt =
+      wantSearch &&
+      !searchDisabled &&
+      (!hasFunctions || (!session?.combinedToolsUnsupported && modelSupportsCombinedTools(model)));
     let stripThinking = false;
     let forceDisableThinking = false;
     let overrideMaxOutputTokens: number | undefined;
@@ -958,7 +998,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     let retriedRateLimit = false;
     let attemptsForModel = 0;
 
-    while (attemptsForModel < 4) {
+    while (attemptsForModel < 5) {
       attemptsForModel += 1;
 
       if (pacingMs > 0) {
@@ -968,10 +1008,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           if (elapsed < pacingMs) waitMs = Math.max(waitMs, pacingMs - elapsed);
         }
         if (ledger) {
-          waitMs = Math.max(
-            waitMs,
-            ledger.getRecommendedWaitMs(model, { minSpacingMs: pacingMs }),
-          );
+          waitMs = Math.max(waitMs, ledger.getRecommendedWaitMs(model, { minSpacingMs: pacingMs }));
         }
         if (waitMs > 0) {
           await waitAbortable(waitMs, options.signal);
@@ -983,6 +1020,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
       try {
         const result = await callSingleModel(model, options, {
           withGoogleSearch: useSearchThisAttempt,
+          withFunctionDeclarations: useFunctionsThisAttempt,
           stripThinking,
           forceDisableThinking,
           overrideMaxOutputTokens,
@@ -1003,7 +1041,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           // Truthful grounding: only true when Google Search was requested AND returned usable sources.
           grounded: useSearchThisAttempt && result.sources.length > 0,
           groundingWarning,
-          groundingBlocked: wantSearch && !useSearchThisAttempt,
+          groundingBlocked: Boolean(session?.groundingBlocked) || (wantSearch && searchDisabled),
           groundedSources: result.sources,
           searchQueries: result.queries,
           fallbackHistory,
@@ -1034,12 +1072,22 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           continue;
         }
 
+        // If combined functionDeclarations + google_search is rejected with HTTP 400,
+        // separate tools immediately on the SAME model without cascading or blocking grounding.
+        if (useFunctionsThisAttempt && useSearchThisAttempt && gErr.kind === 'bad_request') {
+          if (session) {
+            session.combinedToolsUnsupported = true;
+          }
+          useSearchThisAttempt = false;
+          continue;
+        }
+
         // If a model rejects functionDeclarations outright with HTTP 400, stop immediately so
-        // the caller can fall back to the legacy JSON planner without burning quota across models.
+        // the caller can fall back cleanly without burning quota across models.
         if (
           gErr.kind === 'bad_request' &&
           !useSearchThisAttempt &&
-          Boolean(options.functionDeclarations?.length) &&
+          useFunctionsThisAttempt &&
           /function|declaration|tool|schema/i.test(gErr.message)
         ) {
           throw gErr;
@@ -1162,7 +1210,8 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
       .slice(0, 4)
       .map((a) => `${a.model}: ${a.reason}`)
       .join(' · ');
-    const extraCount = attemptSummaries.length > 4 ? ` (+${attemptSummaries.length - 4} مدل دیگر)` : '';
+    const extraCount =
+      attemptSummaries.length > 4 ? ` (+${attemptSummaries.length - 4} مدل دیگر)` : '';
 
     if (allDaily) {
       throw new GeminiApiError(
@@ -1188,9 +1237,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         'resource_exhausted_unknown',
       );
     }
-    const chosenKind: GeminiErrorKind = anyDaily
-      ? 'server'
-      : (lastError?.kind ?? 'network');
+    const chosenKind: GeminiErrorKind = anyDaily ? 'server' : (lastError?.kind ?? 'network');
     throw new GeminiApiError(
       `پاسخی از مدل‌های رایگان دریافت نشد (${summaryLine}${extraCount}).`,
       chosenKind,
@@ -1282,7 +1329,9 @@ export async function testGeminiKey(
   }
   const requested = options?.selectedModel ?? 'auto';
   const effectiveModel =
-    requested !== 'auto' && discovered.length > 0 && !discovered.includes(normalizeGeminiModelId(requested))
+    requested !== 'auto' &&
+    discovered.length > 0 &&
+    !discovered.includes(normalizeGeminiModelId(requested))
       ? 'auto'
       : requested;
 

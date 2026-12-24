@@ -45,24 +45,20 @@ import {
   GeminiQuotaLedger,
   orderModelsForTaskTier,
 } from '../lib/scout/gemini-quota-manager';
-import {
-  reconstructOpenAlexAbstract,
-  searchLiveScienceAndNews,
-} from '../lib/scout/science-search';
+import { reconstructOpenAlexAbstract, searchLiveScienceAndNews } from '../lib/scout/science-search';
 import type { ChannelAnalysis } from '../lib/scout/channel-analysis';
 import type { Story } from '../lib/scout/feed';
 import type { GeminiResearchResult } from '../lib/scout/gemini-types';
 import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
+  validateTwoFileNarrationConsistency,
 } from '../lib/scout/humanizer-audit';
+import { COSYVOICE_INSTRUCTIONS } from '../lib/scout/channel-blueprint';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from '../lib/scout/opportunity';
 import { buildProjectPrompt } from '../lib/scout/project-prompt';
 import { selectNewsCandidatesForGemini } from '../lib/scout/prompt-studio';
-import {
-  hydrateResearchSections,
-  replayPreReadyMutations,
-} from '../lib/scout/research-store';
+import { hydrateResearchSections, replayPreReadyMutations } from '../lib/scout/research-store';
 
 function makeJsonResponse(status: number, payload: unknown): Response {
   return new Response(JSON.stringify(payload), {
@@ -717,12 +713,12 @@ void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas,
   assert.match(chCtx, /CREATOR VOICE CARD/);
 
   const tabsWeb = buildGeminiTabsCatalog(false);
-  assert.match(tabsWeb, /youtubeSearch/);
-  assert.match(tabsWeb, /opportunityRadar/);
-  assert.match(tabsWeb, /channelAnalyzerTargets/);
-  assert.match(tabsWeb, /pythonScout/);
+  assert.match(tabsWeb, /search_youtube_videos/);
+  assert.match(tabsWeb, /run_opportunity_radar/);
+  assert.match(tabsWeb, /analyze_youtube_channel/);
+  assert.match(tabsWeb, /run_python_scout/);
   assert.match(tabsWeb, /UNAVAILABLE on Web\/iOS/);
-  assert.match(tabsWeb, /Space News or YouTube Creator News candidates/);
+  assert.match(tabsWeb, /PERMANENTLY EXCLUDED/);
 
   const tabsAndroid = buildGeminiTabsCatalog(true);
   assert.match(tabsAndroid, /AVAILABLE on this Android device/);
@@ -744,7 +740,7 @@ void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas,
   assert.match(rules, /2025\/2026 SEO Hierarchy/);
 });
 
-void test('Gemini orchestrator completes strong four-engine runs in 1 primary Gemini call and feeds complete local compilation', async () => {
+void test('Gemini orchestrator runs iterative Native Function Calling Research Director and feeds complete local compilation', async () => {
   let geminiCallCount = 0;
   const auditedTargets: string[] = [];
 
@@ -771,9 +767,58 @@ void test('Gemini orchestrator completes strong four-engine runs in 1 primary Ge
         callGemini: async (opts) => {
           geminiCallCount += 1;
           assert.ok(opts.session, 'Must pass shared GeminiSessionState across calls');
-          assert.equal(opts.thinkingMode, 'low');
-          assert.equal(opts.enableGoogleSearch, true);
-          assert.match(opts.prompt, /COMPLETE FOUR-ENGINE RESEARCH SNAPSHOT/);
+          if (geminiCallCount === 1) {
+            return {
+              text: JSON.stringify({
+                topicInterpretation: 'Solar corona physics and Parker Solar Probe',
+                disambiguationRisk: 'Sun newspaper / music homonyms',
+                plannedYoutubeQueries: ['Parker Solar Probe solar corona physics'],
+                plannedRadarQueries: ['Sun corona heating documentary'],
+                plannedPythonTopics: ['solar corona'],
+                plannedChannelTargets: ['UCrealS0larChannel123456'],
+                scientificFocus: ['NASA Parker Solar Probe', 'Alfven wave switchbacks'],
+                groundingQueriesPlanned: ['NASA Parker Solar Probe corona heating'],
+              }),
+              functionCalls: [
+                {
+                  id: 'fc-yt-1',
+                  name: 'search_youtube_videos',
+                  args: { query: 'Parker Solar Probe solar corona physics', count: 10 },
+                },
+                {
+                  id: 'fc-rad-1',
+                  name: 'run_opportunity_radar',
+                  args: {
+                    query: 'Sun corona heating documentary',
+                    order: 'relevance',
+                    duration: 'long',
+                  },
+                },
+              ],
+              model: 'gemini-4-hydrogen',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (geminiCallCount === 2) {
+            return {
+              text: '',
+              functionCalls: [
+                {
+                  id: 'fc-ch-1',
+                  name: 'analyze_youtube_channel',
+                  args: { targets: ['UCrealS0larChannel123456'] },
+                },
+              ],
+              model: 'gemini-4-hydrogen',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -840,7 +885,8 @@ void test('Gemini orchestrator completes strong four-engine runs in 1 primary Ge
                 competitorsAlreadyCovered: ['Surface temperature vs corona temperature'],
                 oversimplifiedAreas: ['Why magnetic reconnection accelerates solar wind'],
                 unansweredQuestions: ['Relative contribution of nanoflares vs Alfven waves'],
-                differentiatedFinding: 'Magnetic switchback reversal signatures measured below 10 solar radii.',
+                differentiatedFinding:
+                  'Magnetic switchback reversal signatures measured below 10 solar radii.',
                 unfairAdvantageAngle:
                   'Show how Parker Solar Probe actually flew through magnetic switchbacks to measure Alfven waves firsthand.',
                 whyStronger: 'Explains instrument evidence instead of repeating textbook trivia.',
@@ -849,8 +895,10 @@ void test('Gemini orchestrator completes strong four-engine runs in 1 primary Ge
                 titleDirection: 'How NASA Flew Into the Sun to Solve a 70-Year Paradox',
                 alternativeTitles: ['Inside the Solar Corona: What Parker Probe Measured'],
                 thumbnailTension: 'Glowing coronal loop + "1,000,000 K"',
-                openingHookConcept: 'A spacecraft touching plasma hotter than metal melting points.',
-                firstScientificReveal: 'In-situ Alfven wave switchbacks measured inside the corona.',
+                openingHookConcept:
+                  'A spacecraft touching plasma hotter than metal melting points.',
+                firstScientificReveal:
+                  'In-situ Alfven wave switchbacks measured inside the corona.',
                 seoKeywords: ['parker solar probe', 'coronal heating', 'sun physics'],
               },
               episodeBrief: {
@@ -908,8 +956,8 @@ void test('Gemini orchestrator completes strong four-engine runs in 1 primary Ge
     },
   );
 
-  assert.equal(geminiCallCount, 1);
-  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(geminiCallCount, 3);
+  assert.equal(result.orchestrationMode, 'function_calling');
   assert.equal(result.liveResearchStatus, 'grounded');
   assert.equal(result.englishPrompt, '', 'ProjectPromptStudio is the single local prompt compiler');
   assert.ok(auditedTargets.includes('UCrealS0larChannel123456'));
@@ -917,6 +965,8 @@ void test('Gemini orchestrator completes strong four-engine runs in 1 primary Ge
   assert.equal(result.counts.radarAccepted, 1);
   assert.equal(result.counts.channelsAccepted, 1);
   assert.equal(result.counts.rejectedTotal, 1);
+  assert.ok(result.initialPlan);
+  assert.ok(result.budgetSummary);
   assert.ok(result.researchSnapshot);
 
   const built = buildProjectPrompt({
@@ -943,6 +993,11 @@ void test('Gemini orchestrator completes strong four-engine runs in 1 primary Ge
   });
 
   assert.match(built.prompt, /### Four-Engine Internal Research Snapshot/);
+  assert.match(built.prompt, /#### E0\. External YouTube Video Discovery Candidates/);
+  assert.match(
+    built.prompt,
+    /#### Independent External-AI Web Research Mandates \(Section-by-Section A–H\)/,
+  );
   assert.match(built.prompt, /magnetic switchbacks/);
   assert.match(built.prompt, /clean_tts_script\.txt/);
   assert.match(built.prompt, /cosyvoice_production_script\.txt/);
@@ -1053,11 +1108,14 @@ void test('Gemini orchestrator handles grounding fallback, discovers real UC cha
   );
 
   assert.equal(ytCalls, 1);
-  assert.ok(auditedTargets.length > 0 && auditedTargets.every((t) => /^UC[a-zA-Z0-9_-]{22}$/.test(t)));
+  assert.ok(
+    auditedTargets.length > 0 && auditedTargets.every((t) => /^UC[a-zA-Z0-9_-]{22}$/.test(t)),
+  );
+  assert.equal(result.orchestrationMode, 'json_fallback');
   assert.equal(result.liveResearchStatus, 'unavailable');
   assert.equal(result.sourceMode, 'four_engines_only');
   assert.equal(result.grounded, false);
-  assert.equal(result.fallbackHistory.length, 1);
+  assert.ok(result.fallbackHistory.length >= 1);
   assert.equal(result.counts.youtubeAccepted, 1);
 });
 
@@ -1905,11 +1963,15 @@ void test('Gemini orchestrator widens empty Radar once, surfaces tool errors int
     },
   );
 
-  assert.ok(radarQueries.some((q) => q.days === 365 && q.order === 'relevance' && q.duration === 'any'));
+  assert.ok(
+    radarQueries.some((q) => q.days === 365 && q.order === 'relevance' && q.duration === 'any'),
+  );
   assert.equal(res.counts.youtubeAccepted, 2);
   assert.equal(res.counts.radarAccepted, 1);
   assert.equal(res.researchSnapshot?.pythonScout.status, 'failed');
-  assert.ok(res.warnings.some((w) => w.includes('پایتون اسکات') && w.includes('Python bridge timeout')));
+  assert.ok(
+    res.warnings.some((w) => w.includes('پایتون اسکات') && w.includes('Python bridge timeout')),
+  );
 });
 
 void test('Gemini orchestrator repairs malformed synthesis JSON in at most 2 calls (1 primary + 1 repair)', async () => {
@@ -2147,7 +2209,11 @@ void test('GeminiQuotaLedger tracks Pacific-day exhaustion, RPM pacing, task-tie
   assert.equal(ledger.isModelExhaustedToday('gemini-helium', t0 + 36 * 60 * 60_000), false);
 
   ledger.recordModelRequest('gemini-3.5-flash-lite', t0);
-  const wait = ledger.getRecommendedWaitMs('gemini-3.5-flash-lite', { minSpacingMs: 1400 }, t0 + 200);
+  const wait = ledger.getRecommendedWaitMs(
+    'gemini-3.5-flash-lite',
+    { minSpacingMs: 1400 },
+    t0 + 200,
+  );
   assert.equal(wait, 1200);
 
   ledger.markModelCooldown('gemini-4-hydrogen', 5000, t0);
@@ -2279,13 +2345,13 @@ void test('discoverTopChannelsFromSnapshot ranks multi-source real UC channelIds
   assert.deepEqual(ranked[0]?.sources.sort(), ['Radar', 'YT']);
 });
 
-void test('orchestrator runs 4-engine parallel + dynamic channel discovery in 1 Gemini call with zero app science search', async () => {
+void test('orchestrator runs iterative function calling + dynamic channel discovery with zero app science search', async () => {
   const seenTiers: Array<string | undefined> = [];
-  const seenGrounding: boolean[] = [];
   const auditedTargets: string[] = [];
   let scienceCalls = 0;
   let radarCalls = 0;
   let ytCalls = 0;
+  let geminiTurn = 0;
 
   const result = await runGeminiOrchestratedResearch(
     {
@@ -2308,12 +2374,47 @@ void test('orchestrator runs 4-engine parallel + dynamic channel discovery in 1 
     {
       deps: {
         callGemini: async (opts) => {
+          geminiTurn += 1;
           seenTiers.push(opts.taskTier);
-          seenGrounding.push(Boolean(opts.enableGoogleSearch));
-          assert.match(opts.prompt, /engine1_youtubeSearch/);
-          assert.match(opts.prompt, /engine2_opportunityRadar/);
-          assert.match(opts.prompt, /engine3_pythonScout/);
-          assert.match(opts.prompt, /engine4_channelAnalyzer/);
+          if (geminiTurn === 1) {
+            return {
+              text: '',
+              functionCalls: [
+                {
+                  id: 'p-yt',
+                  name: 'search_youtube_videos',
+                  args: { query: 'Parker Solar Probe' },
+                },
+                {
+                  id: 'p-rad',
+                  name: 'run_opportunity_radar',
+                  args: { query: 'Parker Solar Probe physics' },
+                },
+              ],
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (geminiTurn === 2) {
+            return {
+              text: '',
+              functionCalls: [
+                {
+                  id: 'p-ch',
+                  name: 'analyze_youtube_channel',
+                  args: { channelTarget: 'UCrealS0larChannel123456' },
+                },
+              ],
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -2416,8 +2517,8 @@ void test('orchestrator runs 4-engine parallel + dynamic channel discovery in 1 
     },
   );
 
-  assert.deepEqual(seenTiers, ['balanced']);
-  assert.deepEqual(seenGrounding, [true]);
+  assert.equal(result.orchestrationMode, 'function_calling');
+  assert.ok(seenTiers.length >= 2);
   assert.equal(scienceCalls, 0);
   assert.equal(ytCalls, 1);
   assert.equal(radarCalls, 1);
@@ -2671,7 +2772,8 @@ void test('runGeminiOrchestratedResearch auto-discovers models and returns struc
                 strongestBreakouts: ['Touching the Sun Explained (420K views)'],
                 channelOutperformers: ['Solar Lab'],
                 commonTitlePatterns: ['Mystery at the edge of the Sun'],
-                contentSaturation: 'Moderate for surface level, low for magnetic reconnection math.',
+                contentSaturation:
+                  'Moderate for surface level, low for magnetic reconnection math.',
                 audienceSignals: ['Viewers reward heat-shield thermal physics explanations'],
                 overlookedGaps: ['Why sub-Alfvénic plasma decouples from solar wind'],
               },
@@ -2728,10 +2830,10 @@ void test('runGeminiOrchestratedResearch auto-discovers models and returns struc
     },
   );
 
-  assert.equal(stageCall, 1);
+  assert.ok(stageCall >= 1 && stageCall <= 8);
   assert.deepEqual(result.discoveredModelsUsed, ['gemini-4-helium', 'gemini-3.6-flash']);
   assert.equal(result.modelUsed, 'gemini-4-helium');
-  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(result.orchestrationMode, 'json_fallback');
   assert.equal(result.englishPrompt, '');
   assert.equal(
     result.competitorAnalysis?.overlookedGaps[0],
@@ -2758,81 +2860,21 @@ function buildTestToolContext(
     youtubeApiKey: 'YT_SECRET_TEST_KEY_999',
     geminiApiKey: 'GEM_SECRET_TEST_KEY_888',
     isAndroid: false,
-    spaceNewsCandidates: [
-      {
-        id: 'sn1',
-        desk: 'space',
-        title: 'JWST K2-18 b atmosphere spectrum update',
-        source: 'NASA',
-        official: true,
-        url: 'https://science.nasa.gov/k2-18b-update',
-        summary: 'Spectroscopic follow-up observations.',
-      },
-    ],
-    youtubeNewsCandidates: [],
-    projectLinkedStories: [
-      {
-        id: 'ps1',
-        title: 'Saved Project Story',
-        summary: 'User saved background',
-        body: '',
-        date: Date.UTC(2026, 1, 10),
-        source: 'ESA',
-        official: true,
-        url: 'https://esa.int/jwst-saved',
-        publisher: 'ESA',
-      },
-    ],
-    projectLinkedVideos: [],
-    annotations: { ps1: { tag: 'Needs Check', note: 'Check error bars' } },
-    timestampNotes: {},
-    glossary: [{ id: 'g1', source: 'DMS', target: 'دی‌متیل سولفاید' }],
     snapshot: {
       youtubeVideos: [],
+      youtubeRuns: [],
       radarAnalysis: null,
+      radarRuns: [],
       channelAnalyses: [],
+      channelRuns: [],
       channelErrors: [],
       pythonResponse: null,
-      scienceResult: null,
+      pythonRuns: [],
       videoIntelById: new Map(),
+      videoIntelRecords: [],
+      videoIntelErrors: [],
     },
     budget: createGeminiToolBudget({ maxTotalExecutions: 8, maxPerTool: 2 }),
-    runScienceSearch: async (params) => ({
-      newsQuery: params.newsQuery,
-      paperQuery: params.paperQuery ?? params.newsQuery,
-      retrievedAt: '2026-03-01T10:00:00.000Z',
-      articles: [
-        {
-          id: 'a1',
-          title: 'Webb revisits K2-18 b',
-          source: 'SpaceNews',
-          official: false,
-          evidenceStatus: 'news_outlet',
-          publishedAt: '2026-02-20T00:00:00Z',
-          retrievedAt: '2026-03-01T10:00:00.000Z',
-          url: 'https://spacenews.com/nasa-webb-k2-18b',
-          summary: 'Independent coverage.',
-          provider: 'snapi',
-        },
-      ],
-      papers: [
-        {
-          id: 'p1',
-          title: 'Constraints on K2-18 b DMS',
-          source: 'arXiv Preprint (astro-ph)',
-          provider: 'arxiv',
-          isPreprint: true,
-          peerReviewed: false,
-          evidenceStatus: 'preprint',
-          publishedAt: '2026-02-15T00:00:00Z',
-          retrievedAt: '2026-03-01T10:00:00.000Z',
-          authors: ['A. Researcher'],
-          url: 'https://arxiv.org/abs/2602.01234',
-          abstractSnippet: 'Preliminary spectral fit.',
-        },
-      ],
-      errors: [],
-    }),
     runYouTubeSearch: async () => [
       {
         id: 'ytVid001abc',
@@ -2845,8 +2887,7 @@ function buildTestToolContext(
         stats: [],
       },
     ],
-    runRadarSearch: async () =>
-      analyzeOpportunityVideos([], Date.now(), { query: 'K2-18 b' }),
+    runRadarSearch: async () => analyzeOpportunityVideos([], Date.now(), { query: 'K2-18 b' }),
     runChannelAudit: async () => {
       throw new Error('Channel lookup failed with key YT_SECRET_TEST_KEY_999');
     },
@@ -2987,20 +3028,36 @@ void test('gemini-client enforces maxHttpAttempts budget and throws budget_exhau
   assert.equal(called, 1);
 });
 
-void test('gemini-tools allowlist, validation, secret redaction, dedupe, clamping, and missing metrics', async () => {
+void test('gemini-tools strict 5-tool allowlist, validation, secret redaction, dedupe, clamping, and missing metrics', async () => {
   const declaredNames = GEMINI_TOOL_DECLARATIONS.map((d) => d.name);
   assert.deepEqual([...declaredNames].sort(), [...GEMINI_TOOL_NAMES].sort());
+  assert.deepEqual([...GEMINI_TOOL_NAMES].sort(), [
+    'analyze_youtube_channel',
+    'fetch_video_intelligence',
+    'run_opportunity_radar',
+    'run_python_scout',
+    'search_youtube_videos',
+  ]);
   // Ensure no declaration asks for an API key.
   assert.equal(/apikey|api_key|secret/i.test(JSON.stringify(GEMINI_TOOL_DECLARATIONS)), false);
 
   const ctx = buildTestToolContext();
 
-  // Unknown tool rejected.
-  const badTool = await executeGeminiToolCall(
-    { name: 'delete_all_projects', args: {} },
+  // Unknown and legacy banned news/science tools strictly rejected.
+  const badTool = await executeGeminiToolCall({ name: 'delete_all_projects', args: {} }, ctx);
+  assert.equal(badTool.logEntry.status, 'failed');
+
+  const bannedSci = await executeGeminiToolCall(
+    { name: 'search_scientific_sources', args: { newsQuery: 'K2-18 b' } },
     ctx,
   );
-  assert.equal(badTool.logEntry.status, 'failed');
+  assert.equal(bannedSci.logEntry.status, 'failed');
+
+  const bannedCache = await executeGeminiToolCall(
+    { name: 'search_project_news_cache', args: { query: 'K2-18' } },
+    ctx,
+  );
+  assert.equal(bannedCache.logEntry.status, 'failed');
 
   // Invalid Zod args rejected.
   const badArgs = await executeGeminiToolCall(
@@ -3009,50 +3066,31 @@ void test('gemini-tools allowlist, validation, secret redaction, dedupe, clampin
   );
   assert.equal(badArgs.logEntry.status, 'failed');
 
-  // Clamping & source integrity on search_scientific_sources.
-  const sci1 = await executeGeminiToolCall(
-    {
-      name: 'search_scientific_sources',
-      args: { newsQuery: 'K2-18 b', maxArticles: 999, apiKey: 'LEAK_ME' },
-    },
-    ctx,
-  );
-  assert.equal(sci1.logEntry.status, 'ok');
-  assert.equal(sci1.logEntry.argsSummary?.includes('LEAK_ME'), false);
-  assert.ok(Array.isArray(sci1.response.papers));
-  const sciPaper0: unknown = sci1.response.papers[0];
-  assert.ok(sciPaper0 && typeof sciPaper0 === 'object');
-  assert.equal('isPreprint' in sciPaper0 ? sciPaper0.isPreprint : undefined, true);
-  assert.equal('peerReviewed' in sciPaper0 ? sciPaper0.peerReviewed : undefined, false);
-  assert.equal('evidenceStatus' in sciPaper0 ? sciPaper0.evidenceStatus : undefined, 'preprint');
-
-  // Duplicate call reuses cached result without re-running.
-  const sciDup = await executeGeminiToolCall(
-    {
-      name: 'search_scientific_sources',
-      args: { maxArticles: 999, newsQuery: 'K2-18 b' },
-    },
-    ctx,
-  );
-  assert.equal(sciDup.logEntry.status, 'duplicate');
-  assert.equal(sciDup.cacheHit, true);
-
-  // Missing YouTube views stay null (never coerced to 0).
+  // Missing YouTube views stay null (never coerced to 0), duplicate calls cached.
   const ytRes = await executeGeminiToolCall(
-    { name: 'search_youtube_videos', args: { query: 'K2-18 b', count: 50 } },
+    { name: 'search_youtube_videos', args: { query: 'K2-18 b', count: 50, apiKey: 'LEAK_ME' } },
     ctx,
   );
   assert.equal(ytRes.logEntry.status, 'ok');
+  assert.equal(ytRes.logEntry.argsSummary?.includes('LEAK_ME'), false);
   assert.ok(Array.isArray(ytRes.response.videos));
   const ytVideo0: unknown = ytRes.response.videos[0];
   assert.ok(ytVideo0 && typeof ytVideo0 === 'object');
   assert.equal('views' in ytVideo0 ? ytVideo0.views : undefined, null);
+
+  const ytDup = await executeGeminiToolCall(
+    { name: 'search_youtube_videos', args: { count: 50, query: 'K2-18 b' } },
+    ctx,
+  );
+  assert.equal(ytDup.logEntry.status, 'duplicate');
+  assert.equal(ytDup.cacheHit, true);
 
   // Missing captions reported honestly — never treats description as transcript.
   const intelRes = await executeGeminiToolCall(
     { name: 'fetch_video_intelligence', args: { videoId: 'ytVid001abc' } },
     ctx,
   );
+  assert.equal(intelRes.response.transcriptSource, 'none');
   assert.equal(intelRes.response.captionsAvailable, false);
   assert.equal(intelRes.response.transcriptExcerpt, null);
 
@@ -3079,18 +3117,11 @@ void test('gemini-tools allowlist, validation, secret redaction, dedupe, clampin
     noYtCtx,
   );
   assert.equal(ytSkipped.logEntry.status, 'skipped');
-
-  // News cache explicitly marked discovery only.
-  const cacheRes = await executeGeminiToolCall(
-    { name: 'search_project_news_cache', args: { query: 'K2-18' } },
-    ctx,
-  );
-  assert.equal(cacheRes.response.retrievedFrom, 'cache');
-  assert.match(String(cacheRes.response.note), /NOT independent scientific verification/i);
 });
 
-void test('runGeminiOrchestratedResearch executes four_engine_direct with fail-closed URL gate and excludes linked stories', async () => {
-  let capturedPrompt = '';
+void test('runGeminiOrchestratedResearch executes function_calling with fail-closed URL gate and excludes linked stories', async () => {
+  let capturedPrompts: string[] = [];
+  let turn = 0;
 
   const result = await runGeminiOrchestratedResearch(
     {
@@ -3140,7 +3171,22 @@ void test('runGeminiOrchestratedResearch executes four_engine_direct with fail-c
           channelId: 'UCcoolworlds1234567890',
         }),
         callGemini: async (opts) => {
-          capturedPrompt = opts.prompt;
+          turn += 1;
+          capturedPrompts.push(opts.prompt);
+          if (turn === 1) {
+            return {
+              text: '',
+              functionCalls: [
+                { id: 'fc-yt', name: 'search_youtube_videos', args: { query: 'K2-18 b JWST' } },
+                { id: 'fc-rad', name: 'run_opportunity_radar', args: { query: 'K2-18 b' } },
+              ],
+              model: 'gemini-3.6-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -3151,8 +3197,25 @@ void test('runGeminiOrchestratedResearch executes four_engine_direct with fail-c
                 },
               ],
               acceptedChannels: [],
-              acceptedNews: [],
-              acceptedYouTubeUpdates: [],
+              acceptedNews: [
+                {
+                  id: 'ps1',
+                  title: 'Should be excluded',
+                  source: 'ESA',
+                  official: true,
+                  url: 'https://esa.int/jwst-saved',
+                  keyTakeaway: 'Excluded',
+                  epistemicStatus: 'news',
+                },
+              ],
+              acceptedYouTubeUpdates: [
+                {
+                  title: 'Excluded YT update',
+                  source: 'YT News',
+                  url: 'https://blog.youtube/news',
+                  relevanceNote: 'Excluded',
+                },
+              ],
               rejectedItems: [],
               webFindings: [
                 {
@@ -3194,17 +3257,22 @@ void test('runGeminiOrchestratedResearch executes four_engine_direct with fail-c
     },
   );
 
-  assert.equal(capturedPrompt.includes('EXCLUDED_LINKED_STORY_ESA'), false);
-  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(
+    capturedPrompts.some((p) => p.includes('EXCLUDED_LINKED_STORY_ESA')),
+    false,
+  );
+  assert.equal(result.orchestrationMode, 'function_calling');
   assert.equal(result.sourceMode, 'google_grounded');
   assert.equal(result.grounded, true);
   assert.equal(result.audit.webFindings.length, 1);
   assert.equal(result.audit.webFindings[0]?.url, 'https://science.nasa.gov/webb-k2-18b');
   assert.equal(result.audit.webFindings[0]?.evidenceClassification, 'INSTITUTIONAL RELEASE');
   assert.equal(result.audit.acceptedNews.length, 0);
+  assert.equal(result.audit.acceptedYouTubeUpdates.length, 0);
 });
 
-void test('runGeminiOrchestratedResearch recovers gracefully with partialResult=true when Gemini fails after 4-engine collection', async () => {
+void test('runGeminiOrchestratedResearch recovers gracefully with partialResult=true when Gemini fails after partial tool collection', async () => {
+  let callNum = 0;
   const result = await runGeminiOrchestratedResearch(
     {
       topic: 'Black hole accretion disk',
@@ -3241,6 +3309,29 @@ void test('runGeminiOrchestratedResearch recovers gracefully with partialResult=
         runRadarSearch: async () => mockRadar,
         runChannelAudit: async () => mockChannel,
         callGemini: async () => {
+          callNum += 1;
+          if (callNum === 1) {
+            return {
+              text: '',
+              functionCalls: [
+                {
+                  id: 'bh-yt',
+                  name: 'search_youtube_videos',
+                  args: { query: 'Black hole accretion disk' },
+                },
+                {
+                  id: 'bh-rad',
+                  name: 'run_opportunity_radar',
+                  args: { query: 'Black hole accretion disk' },
+                },
+              ],
+              model: 'gemini-2.5-flash',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
           throw new GeminiApiError('RPM quota exceeded across models', 'rate_limit', {
             status: 429,
             model: 'gemini-2.5-flash',
@@ -3250,7 +3341,7 @@ void test('runGeminiOrchestratedResearch recovers gracefully with partialResult=
     },
   );
 
-  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(result.orchestrationMode, 'function_calling');
   assert.equal(result.liveResearchStatus, 'failed');
   assert.equal(result.partialResult, true);
   assert.equal(result.errorKind, 'rate_limit');
@@ -3454,7 +3545,7 @@ void test('Part 16-B: Forbidden Space News, YouTube News, and SNAPI/arXiv/OpenAl
   assert.match(promptSrc, /Four-Engine Internal Research Snapshot/);
 });
 
-void test('Part 16-C: Grounding unavailable preserves honest liveResearchStatus, drops unverified URLs fail-closed, and labels preprints vs peer-reviewed studies', async () => {
+void test('Part 16-C: Grounding unavailable preserves honest liveResearchStatus, drops unverified/YouTube URLs from webFindings fail-closed, and labels preprints vs peer-reviewed studies', async () => {
   const unavailableRun = await runGeminiOrchestratedResearch(
     {
       topic: 'JWST sub-Neptune spectra',
@@ -3492,20 +3583,17 @@ void test('Part 16-C: Grounding unavailable preserves honest liveResearchStatus,
                 publishedOrYear: '2026',
                 keyFact: 'Unverified URL should be stripped.',
                 epistemicStatus: 'hypothesis',
-                evidenceClassification: 'UNREVIEWED PREPRINT',
+                evidenceClassification: 'PREPRINT',
                 isPreprint: true,
                 peerReviewed: false,
               },
               {
-                title: 'Observed Radar Video Fact',
+                title: 'YouTube Video Wrongly Put in WebFindings',
                 url: 'https://www.youtube.com/watch?v=vidRealSun1',
                 sourceName: 'Astrum',
                 publishedOrYear: '2026',
-                keyFact: 'Matched verified radar evidence.',
+                keyFact: 'YouTube URL must never pollute scientific webFindings.',
                 epistemicStatus: 'measured',
-                evidenceClassification: 'PEER-REVIEWED / JOURNAL STUDY',
-                isPreprint: false,
-                peerReviewed: true,
               },
             ],
             qualityPassed: true,
@@ -3524,11 +3612,8 @@ void test('Part 16-C: Grounding unavailable preserves honest liveResearchStatus,
 
   assert.equal(unavailableRun.liveResearchStatus, 'unavailable');
   assert.equal(unavailableRun.sourceMode, 'four_engines_only');
-  assert.equal(unavailableRun.audit.webFindings.length, 1);
-  assert.equal(unavailableRun.audit.webFindings[0]?.title, 'Observed Radar Video Fact');
-  assert.ok(
-    unavailableRun.warnings.some((w) => w.includes('fail-closed')),
-  );
+  assert.equal(unavailableRun.audit.webFindings.length, 0);
+  assert.ok(unavailableRun.warnings.some((w) => w.includes('fail-closed')));
   assert.equal(unavailableRun.audit.acceptedNews.length, 0);
 });
 
@@ -3753,7 +3838,7 @@ void test('Part 16-E: Two-file output contract validates clean_tts_script.txt an
   assert.ok(audit.wordCount > 30);
 });
 
-void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts per run, single-flight dedupe, RPD memory, and partial recovery', async () => {
+void test('Part 16-F: 10-run reliability simulation guarantees <= 8 httpAttempts per run, single-flight dedupe, RPD memory, and partial recovery', async () => {
   const ledger = new GeminiQuotaLedger(Date.UTC(2026, 5, 10, 18, 0, 0));
   const sharedSingleFlight = createSingleFlightRunner<string>();
   let concurrentExecutions = 0;
@@ -3773,7 +3858,13 @@ void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts
   const scenarios: Array<{
     topic: string;
     isAndroid: boolean;
-    failMode: 'grounded' | 'ungrounded' | 'UnavailableGrounding' | 'repairOnce' | 'rateLimitPartial' | 'exhaustRpd';
+    failMode:
+      | 'grounded'
+      | 'ungrounded'
+      | 'UnavailableGrounding'
+      | 'repairOnce'
+      | 'rateLimitPartial'
+      | 'exhaustRpd';
   }> = [
     { topic: 'Run01 JWST K2-18 b', isAndroid: false, failMode: 'grounded' },
     { topic: 'Run02 Europa Clipper', isAndroid: true, failMode: 'grounded' },
@@ -3784,7 +3875,11 @@ void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts
     { topic: 'Run07 Void Cosmology', isAndroid: false, failMode: 'exhaustRpd' },
     { topic: 'Run08 Tabby Star', isAndroid: false, failMode: 'grounded' },
     { topic: 'Run09 Pulsar Timing Arrays', isAndroid: true, failMode: 'grounded' },
-    { topic: 'Run10 Cosmic Microwave Anomalies', isAndroid: false, failMode: 'UnavailableGrounding' },
+    {
+      topic: 'Run10 Cosmic Microwave Anomalies',
+      isAndroid: false,
+      failMode: 'UnavailableGrounding',
+    },
   ];
 
   const attemptCounts: number[] = [];
@@ -3839,16 +3934,52 @@ void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts
             : {}),
           callGemini: async () => {
             callsForRun += 1;
-            if (ledger.isModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0))) {
-              // Once marked exhausted in RPD ledger, subsequent runs select fallback model immediately.
-            }
             if (sc.failMode === 'exhaustRpd') {
               ledger.markModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0));
             }
             if (sc.failMode === 'rateLimitPartial') {
+              if (callsForRun === 1) {
+                return {
+                  text: '',
+                  functionCalls: [
+                    { id: 'sim-yt', name: 'search_youtube_videos', args: { query: sc.topic } },
+                    { id: 'sim-rad', name: 'run_opportunity_radar', args: { query: sc.topic } },
+                    ...(sc.isAndroid
+                      ? [{ id: 'sim-py', name: 'run_python_scout', args: { topic: sc.topic } }]
+                      : []),
+                  ],
+                  model: 'gemini-helium',
+                  grounded: false,
+                  groundedSources: [],
+                  searchQueries: [],
+                  fallbackHistory: [],
+                };
+              }
               throw new GeminiApiError('RPM limit hit', 'rate_limit', { status: 429 });
             }
-            if (sc.failMode === 'repairOnce' && callsForRun === 1) {
+            if (callsForRun === 1) {
+              return {
+                text: '',
+                functionCalls: [
+                  { id: 'sim-yt', name: 'search_youtube_videos', args: { query: sc.topic } },
+                  { id: 'sim-rad', name: 'run_opportunity_radar', args: { query: sc.topic } },
+                  ...(sc.isAndroid
+                    ? [{ id: 'sim-py', name: 'run_python_scout', args: { topic: sc.topic } }]
+                    : []),
+                ],
+                model: ledger.isModelExhaustedToday(
+                  'gemini-helium',
+                  Date.UTC(2026, 5, 10, 18, 0, 0),
+                )
+                  ? 'gemini-4-hydrogen'
+                  : 'gemini-helium',
+                grounded: false,
+                groundedSources: [],
+                searchQueries: [],
+                fallbackHistory: [],
+              };
+            }
+            if (sc.failMode === 'repairOnce' && callsForRun === 2) {
               return {
                 text: '{"broken_json":',
                 model: 'gemini-4-hydrogen',
@@ -3902,9 +4033,9 @@ void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts
     );
 
     attemptCounts.push(callsForRun);
-    assert.ok(callsForRun <= 3, `Run ${sc.topic} exceeded 3 Gemini calls: ${callsForRun}`);
-    assert.ok((res.httpAttempts ?? 0) <= 3);
-    assert.equal(res.orchestrationMode, 'four_engine_direct');
+    assert.ok(callsForRun <= 8, `Run ${sc.topic} exceeded 8 Gemini calls: ${callsForRun}`);
+    assert.ok((res.httpAttempts ?? 0) <= 8);
+    assert.equal(res.orchestrationMode, 'function_calling');
     assert.equal(res.audit.acceptedNews.length, 0);
     assert.equal(res.audit.acceptedYouTubeUpdates.length, 0);
     if (!sc.isAndroid) {
@@ -3919,7 +4050,430 @@ void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts
   }
 
   assert.equal(attemptCounts.length, 10);
-  assert.equal(ledger.isModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0)), true);
+  assert.equal(
+    ledger.isModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0)),
+    true,
+  );
 });
 
+// ═══════════════════════════════════════════════════════════════════════════════
+// FINAL GEMINI RESEARCH DIRECTOR TEST SUITE (CATEGORIES A–L)
+// ═══════════════════════════════════════════════════════════════════════════════
 
+void test('Director Category A & B & C & D & F & H & I & L: multi-turn refinement, multi-run separate Radar baselines, Python columns, external hydration, provenance, and prompt A–H mandates', async () => {
+  let turn = 0;
+  let hydratedIds: string[] = [];
+
+  const radarRun1 = analyzeOpportunityVideos(
+    [
+      {
+        id: 'rad1_a',
+        title: 'Dark Energy Survey Update',
+        channel: 'Cosmo Lab',
+        channelId: 'UCcosmolab123456789012',
+        duration: '15:00',
+        date: '2026-08-01T00:00:00Z',
+        description: '',
+        stats: [{ label: 'views', count: '200000' }],
+      },
+    ],
+    Date.UTC(2026, 8, 20),
+    { query: 'DESI dark energy', subscriberCounts: { UCcosmolab123456789012: 50_000 } },
+  );
+
+  const radarRun2 = analyzeOpportunityVideos(
+    [
+      {
+        id: 'rad2_b',
+        title: 'Why Dark Energy Might Be Weakening',
+        channel: 'Space Frontier',
+        channelId: 'UCfrontier123456789012',
+        duration: '18:30',
+        date: '2026-09-01T00:00:00Z',
+        description: '',
+        stats: [{ label: 'views', count: '900000' }],
+      },
+    ],
+    Date.UTC(2026, 8, 20),
+    {
+      query: 'cosmological constant tension',
+      subscriberCounts: { UCfrontier123456789012: 120_000 },
+    },
+  );
+
+  const res = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Dark Energy DESI 2026',
+      geminiApiKey: 'GKEY_DIR',
+      youtubeApiKey: 'YKEY_DIR',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      isAndroid: true,
+      maxRounds: 2,
+    },
+    {
+      deps: {
+        runYouTubeSearch: async (q) => [
+          {
+            id: q.includes('refined') ? 'ytRefined99' : 'ytBase01',
+            title: q.includes('refined') ? 'DESI BAO Peaks Explained' : 'Dark Energy Paradox',
+            channel: 'Cosmo Lab',
+            channelId: 'UCcosmolab123456789012',
+            duration: '14:10',
+            date: '2026-08-15T00:00:00Z',
+            description: '',
+            stats: [], // missing views -> stays null!
+          },
+        ],
+        runRadarSearch: async (q) => (q.includes('tension') ? radarRun2 : radarRun1),
+        runPythonScout: async (plan) => ({
+          ok: true,
+          topic: plan.topic,
+          workbookFileName: 'desi_scout.xlsx',
+          quota: { searchCalls: 1, generalUnits: 3 },
+          warnings: [],
+          error: null,
+          rows: [
+            {
+              'Video ID': 'pyRow01',
+              Title: 'DESI DR2 Results Breakdown',
+              Creator: 'Cosmo Lab',
+              Views: 320_000,
+              CustomBreakoutColumn: '4.8x_peer',
+            },
+          ],
+        }),
+        runChannelAudit: async (target) => ({
+          ...mockChannel,
+          channelId: target,
+        }),
+        fetchVideoIntel: async (video) => ({
+          videoId: video.id,
+          openingHook: '',
+          excerpt: '',
+          wordCount: 0,
+          chapters: [
+            { timestamp: '00:00', seconds: 0, title: 'Hook' },
+            { timestamp: '02:15', seconds: 135, title: 'BAO Signal' },
+          ],
+          topComments: ['Can you explain why w0 != -1 matters?'],
+          captionsError: 'no-captions',
+          fetchedAt: Date.now(),
+        }),
+        hydrateExternalVideos: async (ids) => {
+          hydratedIds = [...ids];
+          return [
+            {
+              id: ids[0] ?? 'extVid00001',
+              title: 'External Discovered Space Explainer',
+              channel: 'Astro Deep',
+              channelId: 'UCastrodeep12345678901',
+              duration: '16:20',
+              date: '2026-09-10T00:00:00Z',
+              description: 'Independent explanation',
+              stats: [
+                { label: 'Views', count: '145000' },
+                { label: 'Likes', count: '8200' },
+              ],
+            },
+          ];
+        },
+        callGemini: async () => {
+          turn += 1;
+          if (turn === 1) {
+            // Category A: Explicit initialPlan before engines finish
+            return {
+              text: JSON.stringify({
+                topicInterpretation: 'DESI baryon acoustic oscillation dark energy evolution',
+                disambiguationRisk: 'Energy drinks / spiritual dark energy',
+                plannedYoutubeQueries: ['DESI dark energy BAO'],
+                plannedRadarQueries: ['DESI dark energy'],
+                plannedPythonTopics: ['DESI dark energy'],
+                plannedChannelTargets: ['UCcosmolab123456789012'],
+                scientificFocus: ['DESI Collaboration', 'arXiv astro-ph.CO'],
+                groundingQueriesPlanned: ['DESI DR2 dark energy arxiv'],
+              }),
+              functionCalls: [
+                {
+                  id: 'fc1',
+                  name: 'search_youtube_videos',
+                  args: { query: 'DESI dark energy BAO' },
+                },
+                { id: 'fc2', name: 'run_opportunity_radar', args: { query: 'DESI dark energy' } },
+                { id: 'fc3', name: 'run_python_scout', args: { topic: 'DESI dark energy' } },
+              ],
+              model: 'gemini-4-hydrogen',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (turn === 2) {
+            // Category B: Refinement cycle 1 inspecting results & widening Radar/Channel/VideoIntel
+            return {
+              text: '',
+              functionCalls: [
+                {
+                  id: 'fc4',
+                  name: 'run_opportunity_radar',
+                  args: { query: 'cosmological constant tension' },
+                },
+                {
+                  id: 'fc5',
+                  name: 'analyze_youtube_channel',
+                  args: { targets: ['UCcosmolab123456789012', 'UCfrontier123456789012'] },
+                },
+                { id: 'fc6', name: 'fetch_video_intelligence', args: { videoId: 'pyRow01' } },
+              ],
+              model: 'gemini-4-hydrogen',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          // Turn 3: Grounded synthesis including a web-discovered YouTube URL + arXiv preprint + bad YouTube URL in webFindings
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                { videoId: 'rad2_b', tab: 'opportunityRadar', reason: 'Top tension video' },
+              ],
+              acceptedChannels: [],
+              rejectedItems: [],
+              webFindings: [
+                {
+                  title: 'DESI 2026 VI: Cosmological Constraints',
+                  url: 'https://arxiv.org/abs/2603.01234v1',
+                  sourceName: 'arXiv',
+                  publishedOrYear: '2026',
+                  keyFact: 'Prefers evolving dark energy at >3 sigma.',
+                  epistemicStatus: 'measured',
+                  evidenceClassification: 'PREPRINT',
+                },
+                {
+                  title: 'YouTube link must be stripped from webFindings',
+                  url: 'https://www.youtube.com/watch?v=extVid00001',
+                  sourceName: 'Astro Deep',
+                  publishedOrYear: '2026',
+                  keyFact: 'Should only stay in externalVideoCandidates',
+                  epistemicStatus: 'news',
+                },
+              ],
+              qualityPassed: true,
+              completenessNoteFa: 'تحقیق دو مرحله‌ای کامل شد.',
+            }),
+            model: 'gemini-4-hydrogen',
+            grounded: true,
+            groundedSources: [
+              { title: 'DESI 2026 Paper', url: 'https://arxiv.org/abs/2603.01234v1' },
+              { title: 'Astro Deep Video', url: 'https://www.youtube.com/watch?v=extVid00001' },
+            ],
+            searchQueries: ['DESI 2026 evolving dark energy'],
+            fallbackHistory: [],
+          };
+        },
+      },
+    },
+  );
+
+  // Verify A & B
+  assert.equal(res.orchestrationMode, 'function_calling');
+  assert.equal(res.refinementCyclesCompleted, 1);
+  assert.equal(
+    res.initialPlan?.topicInterpretation,
+    'DESI baryon acoustic oscillation dark energy evolution',
+  );
+  assert.ok(res.budgetSummary && res.budgetSummary.httpAttemptsUsed <= 8);
+
+  // Verify C: Separate Radar baselines preserved without pooling!
+  assert.equal(res.researchSnapshot?.opportunityRadar.runs?.length, 2);
+  assert.equal(res.researchSnapshot?.opportunityRadar.runs?.[0]?.medianViews, 200_000);
+  assert.equal(res.researchSnapshot?.opportunityRadar.runs?.[1]?.medianViews, 900_000);
+
+  // Verify D: Python custom column + Video Intelligence transcriptSource + Channel outliers preserved
+  assert.equal(res.researchSnapshot?.pythonScout.records[0]?.CustomBreakoutColumn, '4.8x_peer');
+  assert.equal(res.researchSnapshot?.videoIntelligence?.records[0]?.transcriptSource, 'none');
+  assert.equal(res.researchSnapshot?.youtubeSearch.records[0]?.views, null);
+
+  // Verify F: External video candidate hydrated separately without fake Radar scores
+  assert.deepEqual(hydratedIds, ['extVid00001']);
+  assert.equal(res.externalVideoCandidates?.length, 1);
+  assert.equal(res.externalVideoCandidates?.[0]?.views, 145_000);
+  assert.equal('momentumScore' in (res.externalVideoCandidates?.[0] ?? {}), false);
+
+  // Verify H: YouTube URL stripped from scientific webFindings & arXiv flagged PREPRINT
+  assert.equal(res.audit.webFindings.length, 1);
+  assert.equal(res.audit.webFindings[0]?.url, 'https://arxiv.org/abs/2603.01234v1');
+  assert.equal(res.audit.webFindings[0]?.isPreprint, true);
+  assert.equal(res.audit.webFindings[0]?.peerReviewed, false);
+  assert.equal(res.audit.webFindings[0]?.evidenceClassification, 'PREPRINT');
+
+  // Verify L: buildProjectPrompt compiles full telemetry, multi-run baselines, E0, and A-H mandates
+  const built = buildProjectPrompt({
+    project: {
+      id: 'p-desi',
+      name: 'Dark Energy DESI 2026',
+      description: '',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'single',
+    tone: 'scientific',
+    audienceDepth: 'deep',
+    geminiResearch: res,
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+  });
+
+  assert.match(built.prompt, /Research Director Orchestration & Execution Telemetry/);
+  assert.match(built.prompt, /Radar Run #1/);
+  assert.match(built.prompt, /Radar Run #2/);
+  assert.match(built.prompt, /CustomBreakoutColumn: 4\.8x_peer/);
+  assert.match(built.prompt, /E0\. External YouTube Video Discovery Candidates/);
+  assert.match(built.prompt, /External Discovered Space Explainer/);
+  assert.match(
+    built.prompt,
+    /Independent External-AI Web Research Mandates \(Section-by-Section A–H\)/,
+  );
+  assert.match(built.prompt, /missing metrics remain `n\/a`, never zero/);
+});
+
+void test('Director Category E: generateWithGemini combined tools HTTP 400 falls back cleanly on SAME model without blocking standalone google_search', async () => {
+  const seenRequests: Array<{ model: string; hasFc: boolean; hasGs: boolean }> = [];
+  const fetch400Combined: typeof fetch = async (input, init) => {
+    const model = getModelFromUrl(getRequestUrl(input));
+    const body = typeof init?.body === 'string' ? init.body : '{}';
+    const parsedRaw: unknown = JSON.parse(body);
+    const toolsRaw =
+      parsedRaw &&
+      typeof parsedRaw === 'object' &&
+      'tools' in parsedRaw &&
+      Array.isArray(parsedRaw.tools)
+        ? parsedRaw.tools
+        : [];
+    const tools = toolsRaw.filter(
+      (t): t is Record<string, unknown> => Boolean(t) && typeof t === 'object',
+    );
+    const hasFc = tools.some((t) => 'functionDeclarations' in t);
+    const hasGs = tools.some((t) => 'google_search' in t);
+    seenRequests.push({ model, hasFc, hasGs });
+
+    if (hasFc && hasGs) {
+      return makeJsonResponse(400, {
+        error: {
+          code: 400,
+          status: 'INVALID_ARGUMENT',
+          message: 'Tool use with function calling and google_search together is unsupported.',
+        },
+      });
+    }
+    return makeJsonResponse(200, {
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                functionCall: { name: 'search_youtube_videos', args: { query: 'Europa Clipper' } },
+              },
+            ],
+          },
+        },
+      ],
+    });
+  };
+
+  const session = createGeminiSession({ maxHttpAttempts: 5 });
+  const res = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'Analyze Europa Clipper',
+    selectedModel: 'gemini-3.6-flash',
+    discoveredModels: ['gemini-3.6-flash', 'gemini-4-helium'],
+    functionDeclarations: GEMINI_TOOL_DECLARATIONS,
+    enableGoogleSearch: true,
+    session,
+    fetchImpl: fetch400Combined,
+  });
+
+  assert.equal(seenRequests.length, 2);
+  assert.equal(seenRequests[0]?.model, 'gemini-3.6-flash');
+  assert.equal(seenRequests[0]?.hasFc, true);
+  assert.equal(seenRequests[0]?.hasGs, true);
+  // Retried on the SAME model without google_search!
+  assert.equal(seenRequests[1]?.model, 'gemini-3.6-flash');
+  assert.equal(seenRequests[1]?.hasFc, true);
+  assert.equal(seenRequests[1]?.hasGs, false);
+  assert.equal(session.combinedToolsUnsupported, true);
+  assert.equal(
+    session.groundingBlocked,
+    false,
+    'Combined tool 400 must NOT block standalone google_search',
+  );
+  assert.equal(res.functionCalls?.[0]?.name, 'search_youtube_videos');
+});
+
+void test('Director Category K: validateTwoFileNarrationConsistency validates 1-to-1 sync, full instructions, [PAUSE], and metadata leaks', () => {
+  const fullInstrA = COSYVOICE_INSTRUCTIONS.find((i) => i.code === 'A')?.enInstruction ?? '';
+  const fullInstrB = COSYVOICE_INSTRUCTIONS.find((i) => i.code === 'B')?.enInstruction ?? '';
+
+  const validCosy = [
+    'Title: Why Enceladus Geysers Matter',
+    '',
+    '[00:00–00:20] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+    `Instruction: ${fullInstrB}`,
+    'Text to synthesize: Cassini flew straight through an icy plume erupting into space. Inside those frozen grains, instruments detected complex carbon molecules.',
+    '',
+    '[00:20–00:45] | Section: Evidence | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x',
+    `Instruction: ${fullInstrA}`,
+    'Text to synthesize: That discovery turned a tiny frozen moon into a top ocean-world target.',
+    '',
+    'Description: Full documentary summary.',
+    'Tags: enceladus, cassini, ocean world',
+  ].join('\n');
+
+  const validClean =
+    'Cassini flew straight through an icy plume erupting into space. Inside those frozen grains, instruments detected complex carbon molecules. That discovery turned a tiny frozen moon into a top ocean-world target.';
+
+  const okReport = validateTwoFileNarrationConsistency(validCosy, validClean);
+  assert.equal(okReport.ok, true);
+  assert.equal(okReport.cosySectionCount, 2);
+  assert.equal(okReport.cosySentenceCount, 3);
+  assert.equal(okReport.cleanSentenceCount, 3);
+  assert.equal(okReport.matchedSentenceCount, 3);
+  assert.equal(okReport.issues.length, 0);
+
+  // Code-only instruction + [PAUSE] + metadata leak + missing sentence
+  const brokenCosy = [
+    '[00:00–00:20] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+    'Instruction: B',
+    'Text to synthesize: Cassini flew straight through an icy plume erupting into space. [PAUSE] Inside those frozen grains, instruments detected complex carbon molecules.',
+  ].join('\n');
+  const brokenClean =
+    '[00:00–00:20] Cassini flew straight through an icy plume erupting into space. Extra invented line in clean file.';
+
+  const badReport = validateTwoFileNarrationConsistency(brokenCosy, brokenClean);
+  assert.equal(badReport.ok, false);
+  assert.equal(badReport.invalidInstructions.length, 1);
+  assert.equal(badReport.pauseTagCount, 1);
+  assert.ok(badReport.cleanMetadataLeaks.length >= 1);
+  assert.equal(badReport.missingInClean.length, 1);
+  assert.equal(badReport.extraInClean.length, 1);
+  assert.ok(badReport.issues.some((i) => i.id === 'short-or-code-only-instruction'));
+  assert.ok(badReport.issues.some((i) => i.id === 'pause-tag-present'));
+  assert.ok(badReport.issues.some((i) => i.id === 'clean-metadata-leak'));
+});

@@ -80,6 +80,7 @@ import {
 import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
+  validateTwoFileNarrationConsistency,
 } from '@/lib/scout/humanizer-audit';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';
 import {
@@ -99,10 +100,7 @@ import {
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
-import {
-  buildStudioMetaParts,
-  resolveWorkflowCopyLabel,
-} from '@/lib/scout/prompt-studio';
+import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
 import { useResearch } from '@/lib/scout/research-store';
 import type { GeminiScriptAuditContext, ProjectStudioPrefs } from '@/lib/scout/gemini-types';
 import type {
@@ -197,6 +195,8 @@ export function ProjectPromptStudio({
     message: string;
   } | null>(null);
   const [scriptCheckByProject, setScriptCheckByProject] = useState<Record<string, string>>({});
+  const [cosyPairByProject, setCosyPairByProject] = useState<Record<string, string>>({});
+  const [showCosyPairInput, setShowCosyPairInput] = useState(false);
 
   const copiedTarget: CopyTarget =
     copiedState && copiedState.projectId === project.id ? copiedState.target : null;
@@ -207,12 +207,8 @@ export function ProjectPromptStudio({
   const setCopyError = (message: string, targetProjectId = project.id) =>
     setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
 
-  const storedGeminiResearch = useResearch(
-    (s) => s.geminiResearchByProject[project.id] ?? null,
-  );
-  const storedPrefs = useResearch(
-    (s) => s.projectStudioPrefsByProject[project.id],
-  );
+  const storedGeminiResearch = useResearch((s) => s.geminiResearchByProject[project.id] ?? null);
+  const storedPrefs = useResearch((s) => s.projectStudioPrefsByProject[project.id]);
   const setProjectGeminiResearch = useResearch((s) => s.setProjectGeminiResearch);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
 
@@ -241,16 +237,14 @@ export function ProjectPromptStudio({
   const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
   const isManualMode = promptSourceMode === 'manual';
   const isFullProductionWorkflow = !isManualMode && workflow === 'single' && mode === 'long';
-  const effectiveIncludeChannelIdentity = isFullProductionWorkflow
-    ? true
-    : includeChannelIdentity;
-  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow
-    ? true
-    : includeCosyVoicePlan;
+  const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
+  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
   const scriptCheckInput = scriptCheckByProject[project.id] ?? '';
+  const cosyPairInput = cosyPairByProject[project.id] ?? '';
 
-  const setPromptSourceMode = (value: PromptSourceMode) => persistPrefs({ promptSourceMode: value });
+  const setPromptSourceMode = (value: PromptSourceMode) =>
+    persistPrefs({ promptSourceMode: value });
   const setWorkflow = (value: PromptWorkflow) => persistPrefs({ workflow: value });
   const setMode = (value: ProjectPromptMode) => persistPrefs({ mode: value });
   const setTone = (value: ProjectPromptTone) => persistPrefs({ tone: value });
@@ -274,6 +268,8 @@ export function ProjectPromptStudio({
   const setManualBrief = (value: string) => persistPrefs({ manualBrief: value });
   const setScriptCheckInput = (value: string) =>
     setScriptCheckByProject((prev) => ({ ...prev, [project.id]: value }));
+  const setCosyPairInput = (value: string) =>
+    setCosyPairByProject((prev) => ({ ...prev, [project.id]: value }));
 
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -517,6 +513,34 @@ export function ProjectPromptStudio({
         : null,
     [previewTab, scriptCheckInput],
   );
+
+  const twoFileConsistency = useMemo(() => {
+    if (previewTab !== 'check') return null;
+    const primaryTrim = scriptCheckInput.trim();
+    const pairTrim = cosyPairInput.trim();
+    if (pairTrim && primaryTrim) {
+      const pairHasSections =
+        /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(pairTrim) ||
+        /Text(?:\s+to\s+synthesize)?\s*:/i.test(pairTrim);
+      return pairHasSections
+        ? validateTwoFileNarrationConsistency(
+            pairTrim,
+            scriptAudit?.extraction.cleanText || primaryTrim,
+          )
+        : validateTwoFileNarrationConsistency(cosyTimedExtraction?.text || primaryTrim, pairTrim);
+    }
+    if (
+      cosyTimedExtraction?.extracted &&
+      scriptAudit?.extraction.extractionMode === 'delimiter' &&
+      scriptAudit.extraction.cleanText.trim()
+    ) {
+      return validateTwoFileNarrationConsistency(
+        cosyTimedExtraction.text,
+        scriptAudit.extraction.cleanText,
+      );
+    }
+    return null;
+  }, [previewTab, scriptCheckInput, cosyPairInput, cosyTimedExtraction, scriptAudit]);
 
   const resetFeedback = () => {
     setCopiedTarget(null);
@@ -1343,9 +1367,10 @@ export function ProjectPromptStudio({
           </View>
 
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            اخبار داخلی اپ (Space News / YouTube News) به این بخش متصل نیستند. با زدن دکمه بالا،
-            ۴ موتور تحقیق داخلی (یوتیوب، رادار، پایتون اسکات و آنالیز کانال) اجرا می‌شوند و Gemini
-            تحقیق زنده علمی وب و تحلیل کل اسنپ‌شات را انجام می‌دهد؛ سپس کامپایلر محلی پرامپت کامل را می‌سازد.
+            اخبار داخلی اپ (Space News / YouTube News) به این بخش متصل نیستند. Gemini به‌عنوان مدیر
+            تحقیق، ابتدا نقشه کوئری‌ها را می‌سازد، ۴ موتور داخلی (یوتیوب، رادار، پایتون اسکات و آنالیز
+            کانال) و اطلاعات ویدئو را صدا می‌زند، نتایج را بازبینی و در صورت نیاز اصلاح می‌کند، تحقیق
+            زنده وب علمی انجام می‌دهد و سپس کامپایلر محلی پرامپت کامل را می‌سازد.
           </Text>
 
           {!geminiConfigured && (
@@ -1417,11 +1442,15 @@ export function ProjectPromptStudio({
               <View style={styles.liveProgressTop}>
                 <ActivityIndicator size="small" color={palette.nebula} />
                 <Text style={[styles.liveProgressText, styles.faRtl]}>
-                  {geminiProgress.messageFa}
+                  {displayFaText(geminiProgress.messageFa)}
                   {geminiProgress.activeModel ? ` (${geminiProgress.activeModel})` : ''}
                 </Text>
                 <Text style={styles.liveProgressPct}>{geminiProgress.progressPct}%</Text>
               </View>
+              <Text style={[styles.liveQueryText, styles.enLtr]}>
+                Stage: {geminiProgress.stage} · Cycle {geminiProgress.round}/
+                {geminiProgress.maxRounds}
+              </Text>
               <View style={styles.liveTrack}>
                 <View
                   style={[
@@ -1440,18 +1469,24 @@ export function ProjectPromptStudio({
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[styles.liveQueryText, styles.enLtr]}>
                     {geminiResult.modelUsed} · R{geminiResult.roundsCompleted}
+                    {typeof geminiResult.refinementCyclesCompleted === 'number'
+                      ? ` (refine ${geminiResult.refinementCyclesCompleted})`
+                      : ''}
                     {geminiResult.orchestrationMode
                       ? ` · ${
                           geminiResult.orchestrationMode === 'four_engine_direct'
                             ? '4-Engine Direct'
                             : geminiResult.orchestrationMode === 'function_calling'
-                              ? 'Tools'
+                              ? 'Function Calling'
                               : 'JSON Fallback'
                         }`
                       : ''}
-                    {typeof geminiResult.httpAttempts === 'number'
-                      ? ` · ${geminiResult.httpAttempts} req`
-                      : ''}
+                    {geminiResult.stopReason ? ` · ${geminiResult.stopReason}` : ''}
+                    {geminiResult.budgetSummary
+                      ? ` · ${geminiResult.budgetSummary.httpAttemptsUsed}/${geminiResult.budgetSummary.maxHttpAttempts} req`
+                      : typeof geminiResult.httpAttempts === 'number'
+                        ? ` · ${geminiResult.httpAttempts} req`
+                        : ''}
                     {' · '}
                     {geminiResult.liveResearchStatus === 'grounded'
                       ? 'Google Grounded'
@@ -1468,7 +1503,7 @@ export function ProjectPromptStudio({
                   <Text style={[styles.liveSummaryText, styles.faRtl]}>
                     {displayFaText(
                       geminiResult.researchSnapshot
-                        ? `۴ موتور: YT=${geminiResult.researchSnapshot.youtubeSearch.status}(${geminiResult.researchSnapshot.youtubeSearch.includedCount}) · Radar=${geminiResult.researchSnapshot.opportunityRadar.status}(${geminiResult.researchSnapshot.opportunityRadar.includedCount}) · Python=${geminiResult.researchSnapshot.pythonScout.status}(${geminiResult.researchSnapshot.pythonScout.includedCount}) · Channels=${geminiResult.researchSnapshot.channelAnalyzer.status}(${geminiResult.researchSnapshot.channelAnalyzer.includedCount}) · وب زنده: ${geminiResult.counts.webFindingsCount}${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`
+                        ? `۴ موتور: YT=${geminiResult.researchSnapshot.youtubeSearch.status}(${geminiResult.researchSnapshot.youtubeSearch.includedCount}) · Radar=${geminiResult.researchSnapshot.opportunityRadar.status}(${geminiResult.researchSnapshot.opportunityRadar.includedCount}) · Python=${geminiResult.researchSnapshot.pythonScout.status}(${geminiResult.researchSnapshot.pythonScout.includedCount}) · Channels=${geminiResult.researchSnapshot.channelAnalyzer.status}(${geminiResult.researchSnapshot.channelAnalyzer.includedCount}) · وب زنده: ${geminiResult.counts.webFindingsCount}${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک)` : ''}${(geminiResult.externalVideoCandidates?.length ?? 0) > 0 ? ` · کاندید وب: ${geminiResult.externalVideoCandidates?.length}` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`
                         : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.webFindingsCount} یافته علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
@@ -1514,18 +1549,33 @@ export function ProjectPromptStudio({
 
               {geminiProofExpanded && (
                 <View style={styles.auditList}>
+                  {geminiResult.initialPlan && (
+                    <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
+                      Initial Plan → {geminiResult.initialPlan.topicInterpretation}
+                      {geminiResult.initialPlan.disambiguationRisk
+                        ? ` · Risk: ${geminiResult.initialPlan.disambiguationRisk}`
+                        : ''}
+                    </Text>
+                  )}
                   <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
                     Plan →{' '}
                     {geminiResult.lastPlan.scienceSearch
                       ? `Science: "${geminiResult.lastPlan.scienceSearch.newsQuery}" · Papers: "${geminiResult.lastPlan.scienceSearch.paperQuery}" · `
                       : ''}
-                    YT: &quot;{geminiResult.lastPlan.youtubeSearch.query}&quot; · Radar:
-                    &quot;{geminiResult.lastPlan.opportunityRadar.query}&quot; · Python:{' '}
+                    YT: &quot;{geminiResult.lastPlan.youtubeSearch.query}&quot; · Radar: &quot;
+                    {geminiResult.lastPlan.opportunityRadar.query}&quot; · Python:{' '}
                     {geminiResult.lastPlan.pythonScout.enabled
                       ? `"${geminiResult.lastPlan.pythonScout.topic}"`
                       : 'off'}{' '}
                     · Channels: {geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
                   </Text>
+                  {geminiResult.researchSnapshot?.pythonScout.status === 'skipped' &&
+                    geminiResult.researchSnapshot.pythonScout.skippedReason && (
+                      <Text style={[styles.liveWarnText, styles.enLtr]}>
+                        Python Scout skipped:{' '}
+                        {geminiResult.researchSnapshot.pythonScout.skippedReason}
+                      </Text>
+                    )}
                   {geminiResult.toolExecutionLog && geminiResult.toolExecutionLog.length > 0 && (
                     <View style={{ gap: 2 }}>
                       <Text style={[styles.checkerFindingTitle, styles.enLtr]}>
@@ -1548,6 +1598,23 @@ export function ProjectPromptStudio({
                           );
                         });
                       })()}
+                    </View>
+                  )}
+                  {(geminiResult.externalVideoCandidates?.length ?? 0) > 0 && (
+                    <View style={{ gap: 3 }}>
+                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                        کاندیدهای ویدئویی کشف‌شده از وب (بدون امتیاز ساختگی رادار ·{' '}
+                        {geminiResult.externalVideoCandidates?.length}):
+                      </Text>
+                      {geminiResult.externalVideoCandidates?.slice(0, 4).map((ev) => (
+                        <Text
+                          key={`${ev.videoId}-${ev.url}`}
+                          style={[styles.checkerFindingDetail, styles.enLtr]}
+                        >
+                          • {ev.title} ({ev.channel} · views:{' '}
+                          {typeof ev.views === 'number' ? ev.views.toLocaleString('en-US') : 'n/a'})
+                        </Text>
+                      ))}
                     </View>
                   )}
                   {geminiResult.fallbackHistory.length > 0 && (
@@ -1616,7 +1683,25 @@ export function ProjectPromptStudio({
                           key={`${wf.url}-${wf.title}`}
                           style={[styles.checkerFindingDetail, styles.enLtr]}
                         >
-                          • {wf.title} ({wf.sourceName}) — {wf.url}
+                          • [
+                          {wf.isPreprint
+                            ? 'PREPRINT'
+                            : wf.peerReviewed
+                              ? 'Peer-reviewed'
+                              : wf.epistemicStatus}
+                          ] {wf.title} ({wf.sourceName}) — {wf.url}
+                        </Text>
+                      ))}
+                    </View>
+                  )}
+                  {(geminiResult.dataLimitations?.length ?? 0) > 0 && (
+                    <View style={{ gap: 3 }}>
+                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                        محدودیت‌های داده ({geminiResult.dataLimitations?.length}):
+                      </Text>
+                      {geminiResult.dataLimitations?.slice(0, 5).map((lim) => (
+                        <Text key={lim} style={[styles.liveWarnText, styles.enLtr]}>
+                          • {lim}
                         </Text>
                       ))}
                     </View>
@@ -2001,7 +2086,8 @@ export function ProjectPromptStudio({
         </View>
         {isFullProductionWorkflow && (
           <Text style={[styles.toneHint, styles.faRtl]}>
-            در حالت تولید کامل ویدئو (پیش‌فرض)، هویت کانال V2.1، کدهای A–Q و خروجی دقیق ۲ فایل متنی اجباری هستند.
+            در حالت تولید کامل ویدئو (پیش‌فرض)، هویت کانال V2.1، کدهای A–Q و خروجی دقیق ۲ فایل متنی
+            اجباری هستند.
           </Text>
         )}
 
@@ -2502,9 +2588,9 @@ export function ProjectPromptStudio({
         <View style={styles.noticeBox}>
           <Sparkles size={15} color={palette.nebula} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl]}>
-            تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.
-            برای دریافت مرجع‌های ممیزی‌شده یوتیوب، اخبار فضا، رادار، کانال‌ها و منابع علمی دکمه
-            «تحقیق با Gemini» را بزنید.
+            تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است. برای
+            دریافت مرجع‌های ممیزی‌شده یوتیوب، رادار، پایتون اسکات، آنالیز کانال و منابع زنده وب علمی
+            دکمه «تحقیق با Gemini» را بزنید.
           </Text>
         </View>
       )}
@@ -2759,7 +2845,113 @@ export function ProjectPromptStudio({
                 styles.enLtr,
               ]}
             />
+            {effectiveIncludeCosyVoicePlan && (
+              <View style={{ gap: 6 }}>
+                <View style={styles.checkerActionsRow}>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: showCosyPairInput }}
+                    onPress={() => setShowCosyPairInput((prev) => !prev)}
+                    style={[
+                      styles.lenChip,
+                      (showCosyPairInput || cosyPairInput.trim().length > 0) &&
+                        styles.lenChipActive,
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.lenText,
+                        styles.faRtl,
+                        (showCosyPairInput || cosyPairInput.trim().length > 0) &&
+                          styles.lenTextActive,
+                      ]}
+                    >
+                      {showCosyPairInput
+                        ? 'بستن کادر فایل جفت (CosyVoice / Clean)'
+                        : 'چک هم‌ترازی دو فایل (جفت CosyVoice + Clean TTS)'}
+                    </Text>
+                  </PressableFeedback>
+                  {cosyPairInput.trim().length > 0 && (
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => setCosyPairInput('')}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>پاک کردن فایل جفت</Text>
+                    </PressableFeedback>
+                  )}
+                </View>
+                {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
+                  <TextInput
+                    value={cosyPairInput}
+                    onChangeText={(val) => {
+                      setCosyPairInput(val);
+                      resetFeedback();
+                    }}
+                    placeholder="Optional pair file: paste cosyvoice_production_script.txt (or clean_tts_script.txt) to validate 1-to-1 sentence alignment, full instructions, and zero [PAUSE]/metadata leaks..."
+                    placeholderTextColor={palette.quiet}
+                    multiline
+                    textAlignVertical="top"
+                    style={[styles.checkerInput, styles.enLtr, { minHeight: 110 }]}
+                  />
+                )}
+              </View>
+            )}
             {!!geminiScriptError && <ErrorBanner>{geminiScriptError}</ErrorBanner>}
+            {twoFileConsistency && (
+              <View
+                style={[
+                  styles.checkerScoreCard,
+                  {
+                    borderColor: twoFileConsistency.ok ? palette.liveBorder : palette.dangerBorder,
+                    backgroundColor: twoFileConsistency.ok ? palette.liveSoft : palette.dangerSoft,
+                  },
+                ]}
+              >
+                <View style={styles.checkerScoreTop}>
+                  <Text
+                    style={[
+                      styles.auditScore,
+                      { color: twoFileConsistency.ok ? palette.live : palette.danger },
+                    ]}
+                  >
+                    {twoFileConsistency.ok
+                      ? 'هم‌ترازی دو فایل: تأییدشده'
+                      : `ناهماهنگی دو فایل (${twoFileConsistency.issues.length} مورد)`}
+                  </Text>
+                  <Text style={[styles.checkerMetricsText, styles.faRtl]}>
+                    {displayFaText(
+                      `بخش CosyVoice: ${twoFileConsistency.cosySectionCount} · جمله‌ها: ${twoFileConsistency.cosySentenceCount}/${twoFileConsistency.cleanSentenceCount} · منطبق: ${twoFileConsistency.matchedSentenceCount} · [PAUSE]: ${twoFileConsistency.pauseTagCount}`,
+                    )}
+                  </Text>
+                </View>
+                <Text style={[styles.checkerVerdictText, styles.faRtl]}>
+                  {displayFaText(twoFileConsistency.summaryFa)}
+                </Text>
+                {twoFileConsistency.issues.map((issue) => (
+                  <View key={issue.id} style={styles.checkerFinding}>
+                    <View style={styles.auditRow}>
+                      {issue.severity === 'critical' ? (
+                        <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
+                      ) : (
+                        <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
+                      )}
+                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                        {displayFaText(issue.titleFa)}
+                      </Text>
+                    </View>
+                    <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
+                      {displayFaText(issue.detailFa)}
+                    </Text>
+                    {issue.examples.length > 0 && (
+                      <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                        {issue.examples.join('  ·  ')}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+              </View>
+            )}
             {activeGeminiScriptAudit && (
               <View style={styles.checkerResults}>
                 <View style={styles.extractionBanner}>

@@ -299,13 +299,11 @@ async function fetchArxivPapers(
     for (const raw of entries) {
       if (!isPlainRecord(raw)) continue;
       const title = cleanSnippet(asStr(raw.title), 200);
-      const rawId = asStr(raw.id).trim().replace(/^http:\/\//i, 'https://');
+      const rawId = asStr(raw.id)
+        .trim()
+        .replace(/^http:\/\//i, 'https://');
       if (!title || !isSafePublicHttpUrl(rawId)) continue;
-      const rawAuthors = raw.author
-        ? Array.isArray(raw.author)
-          ? raw.author
-          : [raw.author]
-        : [];
+      const rawAuthors = raw.author ? (Array.isArray(raw.author) ? raw.author : [raw.author]) : [];
       const authors: string[] = [];
       for (const a of rawAuthors.slice(0, 3)) {
         if (isPlainRecord(a) && asStr(a.name).trim()) {
@@ -364,13 +362,13 @@ async function fetchOpenAlexPapers(
       const landingUrl = primaryLoc ? asStr(primaryLoc.landing_page_url).trim() : '';
       const candidateUrl = rawDoi || landingUrl || asStr(raw.id).trim();
       if (!isSafePublicHttpUrl(candidateUrl)) continue;
-      const sourceObj =
-        primaryLoc && isPlainRecord(primaryLoc.source) ? primaryLoc.source : null;
+      const sourceObj = primaryLoc && isPlainRecord(primaryLoc.source) ? primaryLoc.source : null;
       const sourceName =
         (sourceObj ? asStr(sourceObj.display_name).trim() : '') || 'OpenAlex Astrophysics';
       const publishedAt =
         asStr(raw.publication_date).trim().slice(0, 10) ||
-        (asStr(raw.publication_year).trim() || undefined);
+        asStr(raw.publication_year).trim() ||
+        undefined;
       const citedByCount =
         typeof raw.cited_by_count === 'number' && Number.isFinite(raw.cited_by_count)
           ? Math.max(0, Math.round(raw.cited_by_count))
@@ -386,7 +384,9 @@ async function fetchOpenAlexPapers(
       const abstractSnippet = reconstructOpenAlexAbstract(raw.abstract_inverted_index, 280);
       const sourceType = sourceObj ? asStr(sourceObj.type).trim().toLowerCase() : '';
       const isArxivSource =
-        /arxiv/i.test(sourceName) || /arxiv\.org/i.test(candidateUrl) || sourceType === 'repository';
+        /arxiv/i.test(sourceName) ||
+        /arxiv\.org/i.test(candidateUrl) ||
+        sourceType === 'repository';
       const isJournal =
         !isArxivSource &&
         (sourceType === 'journal' ||

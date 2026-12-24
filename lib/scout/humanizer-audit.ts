@@ -1,6 +1,7 @@
 import {
   BOW_TIE_CLOSER_RE,
   CONTRACTION_RE,
+  COSYVOICE_INSTRUCTIONS,
   EPISTEMIC_OVERCLAIM_RE,
   FALSE_AGENCY_PATTERNS,
   FILLER_DISFLUENCY_RE,
@@ -505,9 +506,9 @@ export function auditEnglishScriptForHumanAndTts(
       id: 'ai-cliches',
       category: 'human',
       severity: clicheHits.length >= 2 ? 'critical' : 'warning',
-      titleFa: `${clicheHits.length} الگوی کلیشه‌ای لو‌دهنده هوش مصنوعی پیدا شد`,
+      titleFa: `${clicheHits.length} عبارت کلیشه‌ای و ماشینی پیدا شد`,
       detailFa:
-        'این عبارت‌ها در راهنمای CosyVoice 3 و لیست ضد-AI ممنوع هستند و لحن مستند را ماشینی یا شبیه تریلر تبلیغاتی می‌کنند.',
+        'این عبارت‌ها در راهنمای CosyVoice 3 و استاندارد نگارش طبیعی ممنوع هستند و لحن مستند را ماشینی یا شبیه تریلر تبلیغاتی می‌کنند.',
       examples: clicheHits.slice(0, 6),
       fixInstructionEn: `Replace these exact banned AI clichés / stiff transitions: ${clicheReplacements
         .slice(0, 8)
@@ -707,7 +708,7 @@ export function auditEnglishScriptForHumanAndTts(
             ? `${uniformRuns.length} بخش با جمله‌های هم‌طول پیاپی (بدترین: ${maxRun} جمله پشت سر هم)`
             : `${maxRun} جمله پشت سر هم با طول تقریباً یکسان`,
         detailFa:
-          'شنونده و سیستم‌های تشخیص متن، تکرار طول یکنواخت در ۴ جمله پیاپی را به‌عنوان الگوی ماشینی حس می‌کنند. همه بخش‌های زیر دقیقاً با نقل‌قول داخل دستور اصلاح قرار گرفته‌اند.',
+          'شنونده تکرار طول یکنواخت در ۴ جمله پیاپی را به‌عنوان ریتم ماشینی و خسته‌کننده حس می‌کند. همه بخش‌های زیر دقیقاً با نقل‌قول داخل دستور اصلاح قرار گرفته‌اند.',
         examples: exampleItems,
         fixInstructionEn: `Break ALL ${uniformRuns.length} consecutive same-length run(s) below by shortening ONE sentence inside EACH run to a punchy 3–6 word beat (do NOT merely swap two medium sentences, or you will keep the run alive): ${formattedRuns.join(' || ')}.`,
       });
@@ -1079,5 +1080,499 @@ export function auditEnglishScriptForHumanAndTts(
     extraction,
     findings,
     targetedFixPrompt,
+  };
+}
+
+export interface TwoFileConsistencyOptions {
+  /** Relax full-verbatim CosyVoice A-Q length check when testing short synthetic scripts */
+  allowBriefInstructions?: boolean;
+}
+
+export interface TwoFileConsistencyIssue {
+  id:
+    | 'missing-cosy-sections'
+    | 'missing-clean-text'
+    | 'short-or-code-only-instruction'
+    | 'pause-tag-present'
+    | 'clean-metadata-leak'
+    | 'sentence-count-mismatch'
+    | 'missing-in-clean'
+    | 'extra-in-clean'
+    | 'order-or-wording-mismatch';
+  severity: AuditSeverity;
+  titleFa: string;
+  detailFa: string;
+  examples: string[];
+}
+
+export interface TwoFileNarrationConsistencyReport {
+  ok: boolean;
+  cosySectionCount: number;
+  cosySentenceCount: number;
+  cleanSentenceCount: number;
+  matchedSentenceCount: number;
+  missingInClean: string[];
+  extraInClean: string[];
+  orderMismatchCount: number;
+  invalidInstructions: Array<{ sectionLabel: string; code: string; instruction: string }>;
+  pauseTagCount: number;
+  cleanMetadataLeaks: string[];
+  issues: TwoFileConsistencyIssue[];
+  summaryFa: string;
+}
+
+interface ParsedCosySection {
+  sectionLabel: string;
+  code: string;
+  instruction: string;
+  spokenText: string;
+}
+
+const COSY_SECTION_HEADER_RE = /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/;
+const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Q])\]/i;
+const COSY_STOP_TEXT_LINE_RE =
+  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|(?:SEO Package|Description|Chapters|Tags|Hashtags|Title|Thumbnail)\s*:)/i;
+const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
+  { label: 'timestamp', regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g },
+  { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Q]\]/gi },
+  { label: 'Instruction:', regex: /^\s*Instruction\s*:/gim },
+  { label: 'Text to synthesize:', regex: /^\s*Text to synthesize\s*:/gim },
+  {
+    label: 'Visual/SFX tag',
+    regex: /\[(?:B-ROLL|SFX|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT)(?:[:\s][^\]]*)?\]/gi,
+  },
+  { label: 'Markdown heading', regex: /^#{1,6}\s+.+$/gm },
+  { label: 'Markdown bold', regex: /\*\*[^*\n]{2,80}\*\*/g },
+  { label: 'URL', regex: /https?:\/\/\S+/gi },
+  {
+    label: 'Packaging/SEO header',
+    regex:
+      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Description|Chapters|Tags|Hashtags|SEO Package)\s*:/gim,
+  },
+];
+
+function unwrapDelimiterIfPresent(raw: string, startDelim: string, endDelim: string): string {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  const startRe = new RegExp(escapeRegExp(startDelim), 'i');
+  const endRe = new RegExp(escapeRegExp(endDelim), 'i');
+  const startMatch = startRe.exec(normalized);
+  if (!startMatch) return normalized;
+  const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
+  const endMatch = endRe.exec(afterStart);
+  return (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
+    .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+}
+
+function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
+  const text = unwrapDelimiterIfPresent(
+    rawCosyText,
+    OUTPUT_DELIMITERS.cosyTimedScriptStart,
+    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
+  );
+  if (!text) return [];
+
+  const lines = text.split('\n');
+  const sections: ParsedCosySection[] = [];
+  let current: ParsedCosySection | null = null;
+  let mode: 'none' | 'instruction' | 'text' = 'none';
+  let instrLines: string[] = [];
+  let textLines: string[] = [];
+
+  const flushCurrent = () => {
+    if (!current) return;
+    current.instruction = instrLines.join(' ').replace(/\s+/g, ' ').trim();
+    current.spokenText = textLines
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (current.instruction || current.spokenText || current.code) {
+      sections.push(current);
+    }
+    current = null;
+    mode = 'none';
+    instrLines = [];
+    textLines = [];
+  };
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+
+    if (
+      COSY_SECTION_HEADER_RE.test(trimmed) ||
+      (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')
+    ) {
+      flushCurrent();
+      const codeMatch = trimmed.match(COSY_INLINE_CODE_RE);
+      const secMatch = trimmed.match(/Section\s*:\s*([^|\n]+)/i);
+      current = {
+        sectionLabel: secMatch?.[1]?.trim() || trimmed.slice(0, 60),
+        code: codeMatch?.[1]?.toUpperCase() ?? '',
+        instruction: '',
+        spokenText: '',
+      };
+      continue;
+    }
+
+    const instrMatch = trimmed.match(/^Instruction\s*:\s*(.*)$/i);
+    if (instrMatch) {
+      if (!current) {
+        current = {
+          sectionLabel: `Section ${sections.length + 1}`,
+          code: '',
+          instruction: '',
+          spokenText: '',
+        };
+      }
+      mode = 'instruction';
+      if (instrMatch[1]?.trim()) instrLines.push(instrMatch[1].trim());
+      continue;
+    }
+
+    const textMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
+    if (textMatch) {
+      if (!current) {
+        current = {
+          sectionLabel: `Section ${sections.length + 1}`,
+          code: '',
+          instruction: '',
+          spokenText: '',
+        };
+      }
+      mode = 'text';
+      if (textMatch[1]?.trim()) textLines.push(textMatch[1].trim());
+      continue;
+    }
+
+    if (COSY_STOP_TEXT_LINE_RE.test(trimmed)) {
+      if (current && mode === 'text') {
+        flushCurrent();
+      } else {
+        mode = 'none';
+      }
+      continue;
+    }
+
+    if (!current) continue;
+    const headerMetaMatch = trimmed.match(/^(?:Code|Speaker|Speed)\s*:\s*(.*)$/i);
+    if (headerMetaMatch && mode !== 'text') {
+      const cMatch = trimmed.match(COSY_INLINE_CODE_RE);
+      if (cMatch && !current.code) current.code = cMatch[1].toUpperCase();
+      continue;
+    }
+
+    if (mode === 'instruction') {
+      if (!trimmed) {
+        mode = 'none';
+      } else {
+        instrLines.push(trimmed);
+      }
+    } else if (mode === 'text') {
+      textLines.push(trimmed);
+    }
+  }
+  flushCurrent();
+  return sections;
+}
+
+function normalizeSpokenSentenceKey(sentence: string): string {
+  return sentence
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[“”]/g, '"')
+    .replace(/\[[^\]]+\]/g, ' ')
+    .replace(/<\/?(?:strong|laughter)>/gi, ' ')
+    .replace(/[^\p{L}\p{N}'"-]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractNormalizedSentences(text: string): Array<{ raw: string; key: string }> {
+  const cleaned = stripCueAndCosyTagsForProse(text)
+    .replace(/[ \t]+/g, ' ')
+    .trim();
+  if (!cleaned) return [];
+  const rawSentences = cleaned
+    .replace(/\n+/g, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter((s) => /\p{L}|\p{N}/u.test(s));
+  return rawSentences
+    .map((raw) => ({ raw, key: normalizeSpokenSentenceKey(raw) }))
+    .filter((item) => item.key.length > 0);
+}
+
+function isCosyInstructionValid(code: string, instruction: string, allowBrief: boolean): boolean {
+  const trimmed = instruction.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return false;
+  if (/^(?:\[?\s*cosyvoice\s*)?[a-q]\s*\]?$/i.test(trimmed)) return false;
+  if (/^(?:same as before|as above|see profile|verbatim)$/i.test(trimmed)) return false;
+
+  const words = trimmed.split(/\s+/).filter(Boolean).length;
+  if (allowBrief) {
+    return words >= 4 && trimmed.length >= 16;
+  }
+
+  if (words < 18 || trimmed.length < 90) return false;
+
+  if (/^[A-Q]$/i.test(code)) {
+    const upper = code.toUpperCase();
+    const matchedDef = COSYVOICE_INSTRUCTIONS.find((item) => item.code === upper);
+    const canonical = (matchedDef ?? getCosyVoiceInstruction('A')).enInstruction
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+    const norm = trimmed.toLowerCase();
+    if (norm === canonical) return true;
+    // Allow minor whitespace/punctuation normalization if at least >=25 words and opening clause matches
+    return (
+      words >= 25 &&
+      (canonical.includes(norm.slice(0, 48)) || norm.includes(canonical.slice(0, 48)))
+    );
+  }
+
+  return true;
+}
+
+export function validateTwoFileNarrationConsistency(
+  cosyText: string,
+  cleanTtsText: string,
+  options: TwoFileConsistencyOptions = {},
+): TwoFileNarrationConsistencyReport {
+  const allowBrief = Boolean(options.allowBriefInstructions);
+  const sections = parseCosyVoiceSections(cosyText);
+  const unwrappedCosy = unwrapDelimiterIfPresent(
+    cosyText,
+    OUTPUT_DELIMITERS.cosyTimedScriptStart,
+    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
+  );
+  const unwrappedClean = unwrapDelimiterIfPresent(
+    cleanTtsText,
+    OUTPUT_DELIMITERS.cleanScriptStart,
+    OUTPUT_DELIMITERS.cleanScriptEnd,
+  );
+
+  const cosyCombinedSpoken = sections
+    .map((s) => s.spokenText)
+    .filter(Boolean)
+    .join('\n\n');
+  const cosySentences = extractNormalizedSentences(cosyCombinedSpoken);
+  const cleanSentences = extractNormalizedSentences(unwrappedClean);
+
+  const invalidInstructions: Array<{ sectionLabel: string; code: string; instruction: string }> =
+    [];
+  for (const sec of sections) {
+    if (!isCosyInstructionValid(sec.code, sec.instruction, allowBrief)) {
+      invalidInstructions.push({
+        sectionLabel: sec.sectionLabel,
+        code: sec.code || '?',
+        instruction: sec.instruction || '(empty)',
+      });
+    }
+  }
+
+  const pauseMatchesCosy = unwrappedCosy.match(/\[PAUSE\]/gi) ?? [];
+  const pauseMatchesClean = unwrappedClean.match(/\[PAUSE\]/gi) ?? [];
+  const pauseTagCount = pauseMatchesCosy.length + pauseMatchesClean.length;
+
+  const cleanMetadataLeaks: string[] = [];
+  for (const pat of CLEAN_METADATA_PATTERNS) {
+    const matches = unwrappedClean.match(pat.regex) ?? [];
+    for (const m of matches.slice(0, 3)) {
+      cleanMetadataLeaks.push(`${pat.label}: "${truncateQuote(m, 64)}"`);
+    }
+  }
+
+  // Exact multiset + LCS alignment for missing, extra, and out-of-order sentences
+  const cleanCounts = new Map<string, number>();
+  for (const item of cleanSentences) {
+    cleanCounts.set(item.key, (cleanCounts.get(item.key) ?? 0) + 1);
+  }
+  const missingInClean: string[] = [];
+  const remainingCleanForMissing = new Map(cleanCounts);
+  for (const item of cosySentences) {
+    const rem = remainingCleanForMissing.get(item.key) ?? 0;
+    if (rem > 0) {
+      remainingCleanForMissing.set(item.key, rem - 1);
+    } else {
+      missingInClean.push(item.raw);
+    }
+  }
+
+  const cosyCounts = new Map<string, number>();
+  for (const item of cosySentences) {
+    cosyCounts.set(item.key, (cosyCounts.get(item.key) ?? 0) + 1);
+  }
+  const extraInClean: string[] = [];
+  const remainingCosyForExtra = new Map(cosyCounts);
+  for (const item of cleanSentences) {
+    const rem = remainingCosyForExtra.get(item.key) ?? 0;
+    if (rem > 0) {
+      remainingCosyForExtra.set(item.key, rem - 1);
+    } else {
+      extraInClean.push(item.raw);
+    }
+  }
+
+  // LCS length over sentence keys to find exact in-order matches
+  const m = cosySentences.length;
+  const n = cleanSentences.length;
+  let lcs = 0;
+  if (m > 0 && n > 0 && m * n <= 250_000) {
+    let prev = Array.from({ length: n + 1 }, () => 0);
+    let curr = Array.from({ length: n + 1 }, () => 0);
+    for (let i = 1; i <= m; i += 1) {
+      for (let j = 1; j <= n; j += 1) {
+        if (cosySentences[i - 1]?.key === cleanSentences[j - 1]?.key) {
+          curr[j] = (prev[j - 1] ?? 0) + 1;
+        } else {
+          curr[j] = Math.max(prev[j] ?? 0, curr[j - 1] ?? 0);
+        }
+      }
+      const tmp = prev;
+      prev = curr;
+      curr = tmp;
+      curr.fill(0);
+    }
+    lcs = prev[n] ?? 0;
+  } else {
+    let idx = 0;
+    for (let i = 0; i < Math.min(m, n); i += 1) {
+      if (cosySentences[i]?.key === cleanSentences[i]?.key) idx += 1;
+    }
+    lcs = idx;
+  }
+
+  const totalSharedMultiset = cosySentences.length - missingInClean.length;
+  const orderMismatchCount = Math.max(0, totalSharedMultiset - lcs);
+  const matchedSentenceCount = lcs;
+
+  const issues: TwoFileConsistencyIssue[] = [];
+  if (sections.length === 0) {
+    issues.push({
+      id: 'missing-cosy-sections',
+      severity: 'critical',
+      titleFa: 'بخش‌های استاندارد CosyVoice 3 پیدا نشد',
+      detailFa:
+        'فایل `cosyvoice_production_script.txt` باید شامل هدر تایم‌استمپ‌شده، `Instruction:` کامل و `Text to synthesize:` باشد.',
+      examples: [],
+    });
+  }
+  if (cleanSentences.length === 0) {
+    issues.push({
+      id: 'missing-clean-text',
+      severity: 'critical',
+      titleFa: 'متن گفتاری `clean_tts_script.txt` خالی است',
+      detailFa: 'برای مقایسه دو فایل، متن گفتاری فایل دوم هم لازم است.',
+      examples: [],
+    });
+  }
+  if (invalidInstructions.length > 0) {
+    issues.push({
+      id: 'short-or-code-only-instruction',
+      severity: 'critical',
+      titleFa: `${invalidInstructions.length} بخش دستور CosyVoice کوتاه یا فقط کد حرفی است`,
+      detailFa:
+        'خط `Instruction:` باید متن کامل و کلمه-به-کلمه یکی از دستورهای A تا Q باشد، نه فقط حرف کد یا عنوان کوتاه.',
+      examples: invalidInstructions
+        .slice(0, 4)
+        .map((i) => `${i.sectionLabel} [${i.code}]: "${truncateQuote(i.instruction, 60)}"`),
+    });
+  }
+  if (pauseTagCount > 0) {
+    issues.push({
+      id: 'pause-tag-present',
+      severity: 'critical',
+      titleFa: `توکن ممنوع [PAUSE] دیده شد (${pauseTagCount} بار)`,
+      detailFa:
+        'CosyVoice 3 توکن [PAUSE] را پشتیبانی نمی‌کند و ممکن است آن را با صدا بخواند؛ در هر دو فایل باید حذف شود.',
+      examples: [`${pauseTagCount}× "[PAUSE]"`],
+    });
+  }
+  if (cleanMetadataLeaks.length > 0) {
+    issues.push({
+      id: 'clean-metadata-leak',
+      severity: 'critical',
+      titleFa: `نشت متادیتا به فایل Clean TTS (${cleanMetadataLeaks.length} مورد)`,
+      detailFa:
+        'فایل `clean_tts_script.txt` فقط باید متن خالص گفتاری باشد (بدون تایم‌استمپ، تیتر، تگ، لینک یا دستور تدوین).',
+      examples: cleanMetadataLeaks.slice(0, 5),
+    });
+  }
+  if (
+    sections.length > 0 &&
+    cleanSentences.length > 0 &&
+    cosySentences.length !== cleanSentences.length
+  ) {
+    issues.push({
+      id: 'sentence-count-mismatch',
+      severity: 'warning',
+      titleFa: `اختلاف تعداد جمله‌ها (CosyVoice: ${cosySentences.length} · Clean TTS: ${cleanSentences.length})`,
+      detailFa:
+        'جمله‌های گفتاری `Text to synthesize:` در فایل CosyVoice باید دقیقاً برابر با جمله‌های `clean_tts_script.txt` باشد.',
+      examples: [`CosyVoice=${cosySentences.length}`, `Clean=${cleanSentences.length}`],
+    });
+  }
+  if (missingInClean.length > 0) {
+    issues.push({
+      id: 'missing-in-clean',
+      severity: 'critical',
+      titleFa: `${missingInClean.length} جمله از CosyVoice در Clean TTS جا افتاده است`,
+      detailFa:
+        'این جمله‌ها در بخش `Text to synthesize:` هستند ولی در فایل `clean_tts_script.txt` وجود ندارند.',
+      examples: missingInClean.slice(0, 4).map((s) => truncateQuote(s, 85)),
+    });
+  }
+  if (extraInClean.length > 0) {
+    issues.push({
+      id: 'extra-in-clean',
+      severity: 'critical',
+      titleFa: `${extraInClean.length} جمله اضافه در Clean TTS وجود دارد`,
+      detailFa:
+        'این جمله‌ها در `clean_tts_script.txt` هستند ولی در `Text to synthesize:` فایل CosyVoice نیستند.',
+      examples: extraInClean.slice(0, 4).map((s) => truncateQuote(s, 85)),
+    });
+  }
+  if (orderMismatchCount > 0) {
+    issues.push({
+      id: 'order-or-wording-mismatch',
+      severity: 'warning',
+      titleFa: `ترتیب ${orderMismatchCount} جمله بین دو فایل جابه‌جا شده است`,
+      detailFa: 'ترتیب خوانش بخش‌های CosyVoice باید خط‌به‌خط هم‌تراز با Clean TTS باشد.',
+      examples: [`${orderMismatchCount} جابه‌جایی ترتیب`],
+    });
+  }
+
+  const ok =
+    sections.length > 0 &&
+    cosySentences.length > 0 &&
+    cleanSentences.length > 0 &&
+    cosySentences.length === cleanSentences.length &&
+    missingInClean.length === 0 &&
+    extraInClean.length === 0 &&
+    orderMismatchCount === 0 &&
+    invalidInstructions.length === 0 &&
+    pauseTagCount === 0 &&
+    cleanMetadataLeaks.length === 0;
+
+  const summaryFa = ok
+    ? `هم‌ترازی دو فایل تأیید شد (${sections.length} بخش CosyVoice، ${matchedSentenceCount}/${cosySentences.length} جمله منطبق، بدون [PAUSE] و بدون نشت متادیتا).`
+    : `ناهماهنگی در دو فایل شناسایی شد (${issues.length} مورد — ${matchedSentenceCount}/${Math.max(cosySentences.length, cleanSentences.length)} جمله هم‌تراز).`;
+
+  return {
+    ok,
+    cosySectionCount: sections.length,
+    cosySentenceCount: cosySentences.length,
+    cleanSentenceCount: cleanSentences.length,
+    matchedSentenceCount,
+    missingInClean,
+    extraInClean,
+    orderMismatchCount,
+    invalidInstructions,
+    pauseTagCount,
+    cleanMetadataLeaks,
+    issues,
+    summaryFa,
   };
 }
