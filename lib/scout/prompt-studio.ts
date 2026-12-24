@@ -131,22 +131,61 @@ function storyTimestamp(story: Story): number {
   return typeof story.date === 'number' && Number.isFinite(story.date) ? story.date : 0;
 }
 
-function scoreStoryCandidate(story: Story, tokens: readonly string[]): number {
-  const titleLower = story.title.toLowerCase();
-  const bodyLower = `${story.summary} ${story.source}`.toLowerCase();
-  let score = story.official ? 8 : 0;
-  for (const tok of tokens) {
-    if (titleLower.includes(tok)) score += 30;
-    else if (bodyLower.includes(tok)) score += 12;
+function escapeTokenRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function tokenMatchesText(text: string, token: string): boolean {
+  if (!text || !token) return false;
+  if (/^[a-z0-9]+$/i.test(token)) {
+    const pattern = new RegExp(`(?:^|[^a-z0-9])${escapeTokenRegExp(token)}(?:$|[^a-z0-9])`, 'i');
+    return pattern.test(text);
   }
+  return text.toLowerCase().includes(token.toLowerCase());
+}
+
+const OFF_TOPIC_NEWS_NOISE_RE =
+  /\b(tax credit|solar panel|rooftop solar|skincare|sunscreen|music video|album|concert|movie review|box office|video game|anime|horoscope|tarot|astrology|recipe|stock price|gaming shorts)\b/i;
+
+const YOUTUBE_CREATOR_SIGNAL_RE =
+  /\b(youtube|creator|retention|packaging|thumbnail|monetization|policy|disclosure|algorithm|shorts|long-form|seo|metadata|science channel|documentary|partner program)\b/i;
+
+function scoreStoryCandidate(
+  story: Story,
+  tokens: readonly string[],
+  desk: 'space' | 'youtube',
+): { topicScore: number; totalScore: number } {
+  const titleText = story.title || '';
+  const bodyText = `${story.summary || ''} ${story.source || ''}`;
+  const combined = `${titleText} ${bodyText}`;
+  let topicScore = 0;
+
+  if (desk === 'space') {
+    for (const tok of tokens) {
+      if (tokenMatchesText(titleText, tok)) topicScore += 32;
+      else if (tokenMatchesText(bodyText, tok)) topicScore += 14;
+    }
+  } else {
+    if (YOUTUBE_CREATOR_SIGNAL_RE.test(combined)) topicScore += 24;
+    for (const tok of tokens) {
+      if (tokenMatchesText(titleText, tok)) topicScore += 18;
+      else if (tokenMatchesText(bodyText, tok)) topicScore += 8;
+    }
+  }
+
+  let totalScore = topicScore + (story.official ? 10 : 0);
+  if (OFF_TOPIC_NEWS_NOISE_RE.test(combined)) {
+    totalScore -= 40;
+  }
+
   const ts = storyTimestamp(story);
   if (ts > 0) {
     const ageDays = Math.max(0, (Date.now() - ts) / 86_400_000);
-    if (ageDays <= 3) score += 6;
-    else if (ageDays <= 14) score += 3;
-    else if (ageDays <= 45) score += 1;
+    if (ageDays <= 3) totalScore += 6;
+    else if (ageDays <= 14) totalScore += 3;
+    else if (ageDays <= 45) totalScore += 1;
   }
-  return score;
+  return { topicScore, totalScore };
 }
 
 function mapStoryToNewsCandidate(story: Story, desk: 'space' | 'youtube'): GeminiNewsCandidate {
@@ -200,18 +239,28 @@ export function selectNewsCandidatesForGemini(input: SelectNewsCandidatesInput):
         seenUrls.add(key);
         return true;
       })
-      .map((story) => ({
-        story,
-        score: scoreStoryCandidate(story, tokens),
-        ts: storyTimestamp(story),
-      }));
+      .map((story) => {
+        const { topicScore, totalScore } = scoreStoryCandidate(story, tokens, desk);
+        return {
+          story,
+          topicScore,
+          totalScore,
+          ts: storyTimestamp(story),
+        };
+      });
 
     scored.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
+      if (b.topicScore > 0 !== a.topicScore > 0) return b.topicScore > 0 ? 1 : -1;
+      if (b.totalScore !== a.totalScore) return b.totalScore - a.totalScore;
       return b.ts - a.ts;
     });
 
-    return scored.slice(0, limit).map((entry) => mapStoryToNewsCandidate(entry.story, desk));
+    // When strong on-topic matches exist (>= 3), avoid flooding Gemini with zero-match filler.
+    const matchedOnly =
+      desk === 'space' && tokens.length > 0 ? scored.filter((e) => e.topicScore > 0) : [];
+    const pool = matchedOnly.length >= 3 ? matchedOnly : scored;
+
+    return pool.slice(0, limit).map((entry) => mapStoryToNewsCandidate(entry.story, desk));
   };
 
   return {

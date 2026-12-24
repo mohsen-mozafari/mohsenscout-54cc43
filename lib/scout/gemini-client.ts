@@ -47,6 +47,7 @@ export class GeminiApiError extends Error {
   readonly status?: number;
   readonly model?: string;
   readonly emptyReason?: 'max_tokens' | 'safety' | 'recitation' | 'other';
+  readonly retryDelayMs?: number;
 
   constructor(
     message: string,
@@ -55,6 +56,7 @@ export class GeminiApiError extends Error {
       status?: number;
       model?: string;
       emptyReason?: 'max_tokens' | 'safety' | 'recitation' | 'other';
+      retryDelayMs?: number;
     },
   ) {
     super(message);
@@ -63,6 +65,7 @@ export class GeminiApiError extends Error {
     this.status = options?.status;
     this.model = options?.model;
     this.emptyReason = options?.emptyReason;
+    this.retryDelayMs = options?.retryDelayMs;
   }
 }
 
@@ -164,6 +167,16 @@ interface ParsedErrorDetails {
   status: string;
   reasons: string;
   quotaInfo: string;
+  retryDelayMs?: number;
+}
+
+function parseRetryDelayMs(raw: unknown): number | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const match = raw.trim().match(/^(\d+(?:\.\d+)?)s$/i);
+  if (!match) return undefined;
+  const seconds = Number(match[1]);
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
+  return Math.min(4000, Math.max(250, Math.round(seconds * 1000)));
 }
 
 function parseErrorBody(rawText: string): ParsedErrorDetails {
@@ -175,9 +188,13 @@ function parseErrorBody(rawText: string): ParsedErrorDetails {
     const details = Array.isArray(errObj.details) ? errObj.details : [];
     const reasons: string[] = [];
     const quotaParts: string[] = [];
+    let retryDelayMs: number | undefined;
     for (const d of details) {
       if (!isPlainRecord(d)) continue;
       if (typeof d.reason === 'string') reasons.push(d.reason);
+      if (retryDelayMs == null && d.retryDelay != null) {
+        retryDelayMs = parseRetryDelayMs(d.retryDelay);
+      }
       if (Array.isArray(d.violations)) {
         for (const v of d.violations) {
           if (!isPlainRecord(v)) continue;
@@ -191,6 +208,7 @@ function parseErrorBody(rawText: string): ParsedErrorDetails {
       status: typeof errObj.status === 'string' ? errObj.status : '',
       reasons: reasons.join(' '),
       quotaInfo: quotaParts.join(' '),
+      retryDelayMs,
     };
   } catch {
     return empty;
@@ -266,13 +284,20 @@ export function classifyHttpError(
       combined.includes('per_minute') ||
       combined.includes('requestsperminute') ||
       /\brpm\b/.test(combined);
+    const isZeroLimit = combined.includes('limit: 0');
     const isPerDay =
       !isPerMinute &&
       (combined.includes('perday') ||
         combined.includes('per_day') ||
         combined.includes('requestsperday') ||
-        combined.includes('daily') ||
-        combined.includes('limit: 0'));
+        combined.includes('daily'));
+    if (isZeroLimit) {
+      return new GeminiApiError(
+        `مدل ${model} در طرح رایگان این کلید فعال نیست (limit: 0)؛ مدل جایگزین بررسی می‌شود.`,
+        'model_missing',
+        { status, model },
+      );
+    }
     if (isPerDay) {
       return new GeminiApiError(`سهمیه روزانه مدل ${model} تمام شده است.`, 'quota_daily', {
         status,
@@ -280,9 +305,9 @@ export function classifyHttpError(
       });
     }
     return new GeminiApiError(
-      `محدودیت نرخ موقت (RPM) برای مدل ${model} رخ داد؛ چند لحظه بعد یا با مدل جایگزین ادامه داده می‌شود.`,
+      `محدودیت نرخ موقت (RPM) برای مدل ${model} رخ داد${body.retryDelayMs ? ` (تلاش مجدد ~${Math.round(body.retryDelayMs / 1000)} ثانیه)` : ''}؛ چند لحظه بعد یا با مدل جایگزین ادامه داده می‌شود.`,
       'rate_limit',
-      { status, model },
+      { status, model, retryDelayMs: body.retryDelayMs },
     );
   }
   if (status >= 500) {
@@ -743,9 +768,19 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         ) {
           useSearchThisAttempt = false;
           searchDisabled = true;
-          if (session) session.groundingBlocked = true;
+          const isPermanentGroundingBlock =
+            gErr.kind === 'grounding_unavailable' ||
+            gErr.kind === 'quota_daily' ||
+            gErr.kind === 'bad_request';
+          if (session && isPermanentGroundingBlock) {
+            session.groundingBlocked = true;
+          }
           groundingWarning =
-            'جستجوی زنده Google Search روی این کلید رایگان در دسترس یا دارای سهمیه نبود؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.';
+            gErr.kind === 'empty'
+              ? 'پاسخ جستجوی زنده Google Search روی این مدل خالی برگشت؛ این مرحله بدون جستجوی وب زنده اجرا شد.'
+              : gErr.kind === 'rate_limit'
+                ? 'محدودیت نرخ موقت (RPM) روی ابزار Google Search رخ داد؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.'
+                : 'جستجوی زنده Google Search روی این کلید رایگان در دسترس یا دارای سهمیه نبود؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.';
           continue;
         }
 
@@ -783,7 +818,10 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           }
           if (!nextModel && !retriedRateLimit) {
             retriedRateLimit = true;
-            await waitAbortable(rateLimitRetryMs, options.signal);
+            const waitMs = options.fetchImpl
+              ? 0
+              : Math.max(rateLimitRetryMs, gErr.retryDelayMs ?? 0);
+            await waitAbortable(waitMs, options.signal);
             continue;
           }
           if (nextModel) {

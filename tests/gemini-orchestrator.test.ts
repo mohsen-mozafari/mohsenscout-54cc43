@@ -125,6 +125,35 @@ const perMinuteQuotaFetch: typeof fetch = async (input) => {
   });
 };
 
+const limitZeroFetch: typeof fetch = async (input) => {
+  const model = getModelFromUrl(getRequestUrl(input));
+  if (model === 'gemini-helium') {
+    return makeJsonResponse(429, {
+      error: {
+        code: 429,
+        status: 'RESOURCE_EXHAUSTED',
+        message: 'Quota exceeded: limit: 0 for this free tier model.',
+        details: [{ '@type': 'type.googleapis.com/google.rpc.RetryInfo', retryDelay: '3s' }],
+      },
+    });
+  }
+  return makeJsonResponse(200, {
+    candidates: [{ content: { parts: [{ text: 'OK' }] } }],
+  });
+};
+
+const emptySearchFetch: typeof fetch = async (_input, init) => {
+  const body = typeof init?.body === 'string' ? init.body : '';
+  if (body.includes('google_search')) {
+    return makeJsonResponse(200, {
+      candidates: [{ finishReason: 'STOP', content: { parts: [] } }],
+    });
+  }
+  return makeJsonResponse(200, {
+    candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }],
+  });
+};
+
 const thinkingStarvationFetch: typeof fetch = async (_input, init) => {
   const rawBody = typeof init?.body === 'string' ? init.body : '{}';
   const parsed: unknown = JSON.parse(rawBody);
@@ -1750,5 +1779,519 @@ void test('research-store hydrates and persists Gemini research + Studio prefs, 
   assert.equal(afterDelete.state.geminiResearchByProject['proj-g1'], undefined);
   assert.equal(afterDelete.state.projectStudioPrefsByProject['proj-g1'], undefined);
   assert.ok(afterDelete.sections.includes('search'));
+});
+
+void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/tab from raw snapshots, and injects full Channel Identity V2.1 + Voice Card into Stage 3', async () => {
+  let auditSystem = '';
+  let auditPrompt = '';
+  let callNum = 0;
+
+  const res = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Sun',
+      geminiApiKey: 'GEMINI_KEY',
+      youtubeApiKey: 'YT_KEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15 min',
+      audienceDepth: 'broad',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      voiceCard: 'Sharp visual metaphors, zero hype.',
+      customFocus: 'Focus on Alfven critical surface.',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      isAndroid: true,
+      maxRounds: 1,
+    },
+    {
+      deps: {
+        callGemini: async (opts) => {
+          callNum += 1;
+          if (callNum === 1) {
+            return {
+              text: JSON.stringify({
+                rationaleFa: 'برنامه تست اندروید',
+                youtubeSearch: {
+                  query: 'Sun corona physics',
+                  order: 'relevance',
+                  duration: 'long',
+                  days: 365,
+                  count: 15,
+                  language: 'en',
+                  region: '',
+                },
+                opportunityRadar: {
+                  query: 'Parker Solar Probe',
+                  order: 'viewCount',
+                  duration: 'long',
+                  days: 180,
+                  count: 20,
+                  language: 'en',
+                },
+                channelAnalyzerTargets: ['@astrumspace'],
+                pythonScout: {
+                  enabled: true,
+                  topic: 'Solar corona NASA',
+                  since: 'month',
+                  length: 'long',
+                  sort: 'breakout',
+                  maxResults: 15,
+                },
+              }),
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          auditSystem = opts.systemInstruction ?? '';
+          auditPrompt = opts.prompt;
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                {
+                  videoId: 'pyTitle1234',
+                  title: 'Inside the Alfven Boundary',
+                  channel: 'PBS Space Time',
+                  // Intentionally sloppy alias + missing stats to verify raw snapshot backfill.
+                  tab: 'python_scout',
+                  reason: 'Breakout solar physics video',
+                },
+                {
+                  videoId: 'vidRealSun1',
+                  title: 'What NASA Just Discovered Inside the Sun',
+                  channel: 'Astrum',
+                  // Intentionally wrong tab to verify raw snapshot overrides attribution truthfully.
+                  tab: 'youtubeSearch',
+                  reason: 'Strong Radar breakout',
+                },
+              ],
+              acceptedChannels: [],
+              rejectedItems: [
+                {
+                  tab: 'opportunity_radar',
+                  label: 'Sun vlog',
+                  idOrHandle: 'vidTiny200',
+                  reason: 'Small channel',
+                },
+              ],
+              webFindings: [],
+              qualityPassed: true,
+              completenessNoteFa: 'خوب',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-4-hydrogen',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => [],
+        runRadarSearch: async () => mockRadar,
+        runChannelAudit: async () => mockChannel,
+        runPythonScout: async () => ({
+          ok: true,
+          topic: 'Solar corona NASA',
+          workbookFileName: 'scout.xlsx',
+          quota: { searchCalls: 1, generalUnits: 2 },
+          warnings: [],
+          error: null,
+          rows: [
+            {
+              'Video ID': 'pyTitle1234',
+              Title: 'Inside the Alfven Boundary',
+              Creator: 'PBS Space Time',
+              Subscribers: 3200000,
+              Views: 950000,
+              'Views/Sub': 0.3,
+              'Momentum Score': 78,
+              Published: '2026-11-20',
+              Format: 'Long',
+              'Video Link': 'https://www.youtube.com/watch?v=pyTitle1234',
+            },
+          ],
+        }),
+      },
+    },
+  );
+
+  // Python Scout Title-Case row reached Stage 3 audit prompt with real values (not ID=? / Title="").
+  assert.match(auditPrompt, /ID=pyTitle1234/);
+  assert.match(auditPrompt, /Inside the Alfven Boundary/);
+  assert.match(auditPrompt, /Views=950000/);
+  assert.match(auditPrompt, /Subs=3200000/);
+
+  // Full Channel Identity V2.1 + Creator Voice Card + Custom Focus reached Stage 3 systemInstruction.
+  assert.match(auditSystem, /CHANNEL IDENTITY/);
+  assert.match(auditSystem, /CREATOR VOICE CARD/);
+  assert.match(auditSystem, /Sharp visual metaphors, zero hype\./);
+  assert.match(auditSystem, /Focus on Alfven critical surface\./);
+
+  // Tab attribution & stats grounded in raw snapshots.
+  assert.equal(res.counts.pythonRaw, 1);
+  assert.equal(res.counts.pythonAccepted, 1);
+  assert.equal(res.counts.radarAccepted, 1);
+  assert.equal(res.counts.youtubeAccepted, 0);
+  const pyAccepted = res.audit.acceptedVideos.find((v) => v.videoId === 'pyTitle1234');
+  assert.equal(pyAccepted?.tab, 'pythonScout');
+  assert.equal(pyAccepted?.views, '950000');
+  assert.equal(pyAccepted?.subscribers, '3200000');
+  assert.equal(pyAccepted?.viewsPerSub, '0.3');
+  assert.equal(res.audit.rejectedItems[0]?.tab, 'opportunityRadar');
+});
+
+void test('Gemini orchestrator triggers Round 2 on 2 YT + 0 Radar, widens empty Radar once, merges raw snapshots, and surfaces tool errors into warnings', async () => {
+  const radarQueries: Array<{ days: number; order: string; duration: string }> = [];
+  let callNum = 0;
+  let round2Prompt = '';
+
+  const res = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Sun',
+      geminiApiKey: 'GEMINI_KEY',
+      youtubeApiKey: 'YT_KEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15 min',
+      audienceDepth: 'broad',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      isAndroid: true,
+      maxRounds: 2,
+    },
+    {
+      deps: {
+        callGemini: async (opts) => {
+          callNum += 1;
+          if (callNum === 1) {
+            return {
+              text: JSON.stringify({
+                rationaleFa: 'برنامه اول',
+                youtubeSearch: {
+                  query: 'Sun corona physics',
+                  order: 'relevance',
+                  duration: 'long',
+                  days: 365,
+                  count: 15,
+                  language: 'en',
+                  region: '',
+                },
+                opportunityRadar: {
+                  query: 'Sun astrophysics',
+                  order: 'viewCount',
+                  duration: 'long',
+                  days: 180,
+                  count: 20,
+                  language: 'en',
+                },
+                channelAnalyzerTargets: ['@astrumspace'],
+                pythonScout: {
+                  enabled: true,
+                  topic: 'Sun astrophysics',
+                  since: 'month',
+                  length: 'long',
+                  sort: 'breakout',
+                  maxResults: 15,
+                },
+              }),
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (callNum === 2) {
+            // Round 1 audit: 2 YouTube accepted, 0 Radar accepted (matches screenshot bug).
+            return {
+              text: JSON.stringify({
+                acceptedVideos: [
+                  {
+                    videoId: 'ytA',
+                    title: 'Solar Corona Explained',
+                    channel: 'Astrum',
+                    tab: 'youtubeSearch',
+                    reason: 'Relevant',
+                  },
+                  {
+                    videoId: 'ytB',
+                    title: 'Parker Probe Touching the Sun',
+                    channel: 'PBS Space Time',
+                    tab: 'youtubeSearch',
+                    reason: 'Relevant',
+                  },
+                ],
+                acceptedChannels: [],
+                rejectedItems: [],
+                webFindings: [],
+                qualityPassed: true,
+                completenessNoteFa: 'رادار خالی ماند.',
+                refinementNeeded: false,
+              }),
+              model: 'gemini-4-hydrogen',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          // Round 2 audit (must receive already-accepted IDs).
+          round2Prompt = opts.prompt;
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [
+                {
+                  videoId: 'vidRealSun1',
+                  title: 'What NASA Just Discovered Inside the Sun',
+                  channel: 'Astrum',
+                  tab: 'opportunityRadar',
+                  reason: 'Radar breakout',
+                },
+              ],
+              acceptedChannels: [],
+              rejectedItems: [],
+              webFindings: [],
+              qualityPassed: true,
+              completenessNoteFa: 'تکمیل شد.',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-4-hydrogen',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+        runYouTubeSearch: async () => [
+          {
+            id: 'ytA',
+            title: 'Solar Corona Explained',
+            channel: 'Astrum',
+            description: '',
+            stats: [{ label: 'Views', count: '500000' }],
+          },
+          {
+            id: 'ytB',
+            title: 'Parker Probe Touching the Sun',
+            channel: 'PBS Space Time',
+            description: '',
+            stats: [{ label: 'Views', count: '700000' }],
+          },
+        ],
+        runRadarSearch: async (_q, opts) => {
+          radarQueries.push({ days: opts.days, order: opts.order, duration: opts.duration });
+          // First call with narrow days: 180 returns empty -> triggers automatic widened retry!
+          if (opts.days < 365) {
+            return { ...mockRadar, candidates: [], analyzedVideos: 0, scoredVideos: 0 };
+          }
+          return mockRadar;
+        },
+        runChannelAudit: async () => mockChannel,
+        runPythonScout: async () => {
+          throw new Error('Python bridge timeout');
+        },
+      },
+    },
+  );
+
+  // Widened Radar fallback ran automatically with days=365, order='relevance', duration='any'.
+  assert.ok(radarQueries.some((q) => q.days === 365 && q.order === 'relevance' && q.duration === 'any'));
+  // Round 2 triggered despite 2 YouTube videos because Radar returned raw candidates with 0 accepted!
+  assert.equal(res.roundsCompleted, 2);
+  assert.match(round2Prompt, /REFINEMENT ROUND 2/);
+  assert.match(round2Prompt, /ytA\(youtubeSearch\)/);
+  assert.equal(res.counts.youtubeAccepted, 2);
+  assert.equal(res.counts.radarAccepted, 1);
+  // Real tool failure surfaced in user-visible warnings.
+  assert.ok(res.warnings.some((w) => w.includes('پایتون اسکات') && w.includes('Python bridge timeout')));
+});
+
+void test('Gemini orchestrator repairs malformed Stage 3 JSON instead of returning silent empty packet', async () => {
+  let callNum = 0;
+  const res = await runGeminiOrchestratedResearch(
+    {
+      topic: 'Sun',
+      geminiApiKey: 'GEMINI_KEY',
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15 min',
+      audienceDepth: 'broad',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      isAndroid: false,
+      maxRounds: 1,
+    },
+    {
+      deps: {
+        callGemini: async () => {
+          callNum += 1;
+          if (callNum === 1) {
+            return {
+              text: '{"rationaleFa":"ok"}',
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          if (callNum === 2) {
+            return {
+              text: '{"acceptedVideos":[], "episodeBrief":{"unfairAdvantageAngle":"Truncated',
+              model: 'gemini-helium',
+              grounded: false,
+              groundedSources: [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          }
+          return {
+            text: JSON.stringify({
+              acceptedVideos: [],
+              acceptedChannels: [],
+              acceptedNews: [],
+              acceptedYouTubeUpdates: [],
+              rejectedItems: [],
+              webFindings: [],
+              episodeBrief: {
+                unfairAdvantageAngle: 'Repaired solar angle',
+                keyPhysicalMechanisms: ['Alfven waves'],
+                commonMisconceptions: [],
+                openQuestions: [],
+                recommendedTitles: ['Solar Corona Mystery'],
+                recommendedHooks: [],
+                seoPrimaryKeywords: ['solar corona'],
+                disambiguatedSearchQueries: ['NASA Parker Solar Probe'],
+                persianSummaryFa: 'خلاصه بازیابی‌شده',
+              },
+              qualityPassed: true,
+              completenessNoteFa: 'بازیابی JSON انجام شد.',
+              refinementNeeded: false,
+            }),
+            model: 'gemini-4-hydrogen',
+            grounded: false,
+            groundedSources: [],
+            searchQueries: [],
+            fallbackHistory: [],
+          };
+        },
+      },
+    },
+  );
+
+  assert.equal(callNum, 3);
+  assert.equal(res.audit.episodeBrief?.unfairAdvantageAngle, 'Repaired solar angle');
+});
+
+void test('selectNewsCandidatesForGemini uses word boundaries and drops zero-match filler when strong topic matches exist', () => {
+  const now = Date.now();
+  const spaceItems: Story[] = [
+    {
+      id: 'noise-sunday',
+      title: 'Sunday Sunscreen Guide for Summer Trips',
+      url: 'https://example.org/sunday-sunscreen',
+      summary: 'Best SPF lotion for Sunday beach days.',
+      body: '',
+      source: 'Lifestyle',
+      publisher: 'Lifestyle',
+      official: false,
+      date: now,
+    },
+    {
+      id: 'noise-filler',
+      title: 'New Mars Rover Wheel Design',
+      url: 'https://example.org/mars-wheel',
+      summary: 'Martian dust durability.',
+      body: '',
+      source: 'SpaceSite',
+      publisher: 'SpaceSite',
+      official: true,
+      date: now,
+    },
+    {
+      id: 'match-1',
+      title: 'NASA Parker Probe Measures Sun Corona',
+      url: 'https://science.nasa.gov/sun-1',
+      summary: 'Solar corona data.',
+      body: '',
+      source: 'NASA',
+      publisher: 'NASA',
+      official: true,
+      date: now - 86_400_000,
+    },
+    {
+      id: 'match-2',
+      title: 'ESA Solar Orbiter Tracks Sun Flare Plasma',
+      url: 'https://esa.int/sun-2',
+      summary: 'Magnetic reconnection in the Sun.',
+      body: '',
+      source: 'ESA',
+      publisher: 'ESA',
+      official: true,
+      date: now - 2 * 86_400_000,
+    },
+    {
+      id: 'match-3',
+      title: 'New Study Explains Sun Magnetic Switchbacks',
+      url: 'https://nature.com/sun-3',
+      summary: 'Heliophysics findings on the Sun.',
+      body: '',
+      source: 'Nature',
+      publisher: 'Nature',
+      official: false,
+      date: now - 3 * 86_400_000,
+    },
+  ];
+
+  const selected = selectNewsCandidatesForGemini({
+    topic: 'Sun',
+    spaceItems,
+    youtubeItems: [],
+    maxSpace: 10,
+  });
+
+  const ids = selected.spaceNewsCandidates.map((c) => c.id);
+  assert.equal(ids.includes('noise-sunday'), false);
+  assert.equal(ids.includes('noise-filler'), false);
+  assert.deepEqual(ids.sort(), ['match-1', 'match-2', 'match-3']);
+});
+
+void test('gemini-client treats limit:0 as unavailable model (not daily quota) and does not poison session grounding on transient empty search response', async () => {
+  const session = createGeminiSession();
+
+  const r1 = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'test',
+    selectedModel: 'auto',
+    session,
+    fetchImpl: limitZeroFetch,
+  });
+  assert.equal(r1.model, 'gemini-4-hydrogen');
+  assert.equal(session.exhaustedDailyModels.has('gemini-helium'), false);
+
+  const emptySearchSession = createGeminiSession();
+  const r2 = await generateWithGemini({
+    apiKey: 'KEY',
+    prompt: 'audit',
+    selectedModel: 'gemini-4-hydrogen',
+    enableGoogleSearch: true,
+    session: emptySearchSession,
+    fetchImpl: emptySearchFetch,
+  });
+  assert.equal(r2.grounded, false);
+  assert.equal(emptySearchSession.groundingBlocked, false);
 });
 

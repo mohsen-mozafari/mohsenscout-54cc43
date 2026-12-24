@@ -1392,8 +1392,7 @@ export function ProjectPromptStudio({
                 {geminiResult
                   ? geminiResult.counts.webFindingsCount +
                     geminiResult.counts.spaceNewsAccepted +
-                    geminiResult.counts.youtubeNewsAccepted +
-                    geminiResult.counts.groundedSourcesCount
+                    geminiResult.counts.youtubeNewsAccepted
                   : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>اخبار و علم</Text>
@@ -1437,7 +1436,7 @@ export function ProjectPromptStudio({
                         geminiResult.counts.channelsRaw === 0 &&
                         geminiResult.warnings.some((w) => w.includes('YouTube Data API'))
                         ? `حالت بدون YouTube API: ${geminiResult.counts.webFindingsCount} منبع علمی · ${geminiResult.counts.spaceNewsAccepted} خبر فضا · ${geminiResult.counts.youtubeNewsAccepted} خبر یوتیوب استخراج شد.`
-                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted} یوتیوب · ${geminiResult.counts.radarAccepted} رادار · ${geminiResult.counts.channelsAccepted} کانال · ${geminiResult.counts.spaceNewsAccepted + geminiResult.counts.youtubeNewsAccepted} خبر · ${geminiResult.counts.webFindingsCount} منبع علمی | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
+                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.spaceNewsAccepted + geminiResult.counts.youtubeNewsAccepted} خبر · ${geminiResult.counts.webFindingsCount} منبع علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
                 </View>
@@ -1484,9 +1483,11 @@ export function ProjectPromptStudio({
                 <View style={styles.auditList}>
                   <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
                     Plan → YT: &quot;{geminiResult.lastPlan.youtubeSearch.query}&quot; · Radar:
-                    &quot;
-                    {geminiResult.lastPlan.opportunityRadar.query}&quot; · Channels:{' '}
-                    {geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
+                    &quot;{geminiResult.lastPlan.opportunityRadar.query}&quot; · Python:{' '}
+                    {geminiResult.lastPlan.pythonScout.enabled
+                      ? `"${geminiResult.lastPlan.pythonScout.topic}"`
+                      : 'off'}{' '}
+                    · Channels: {geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
                   </Text>
                   {geminiResult.fallbackHistory.length > 0 && (
                     <Text style={[styles.liveWarnText, styles.enLtr]}>
