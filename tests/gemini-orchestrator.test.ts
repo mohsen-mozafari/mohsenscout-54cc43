@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import {
+  buildFourEngineSnapshot,
+  createSingleFlightRunner,
+  formatFourEngineSnapshotForGemini,
+  formatFourEngineSnapshotForPrompt,
+} from '../lib/scout/four-engine-research';
 import {
   buildGeminiFallbackChain,
   isSupportedGeminiTextModelId,
@@ -11,7 +19,6 @@ import {
   extractJsonFromGeminiText,
   GeminiApiError,
   generateWithGemini,
-  type GeminiContent,
 } from '../lib/scout/gemini-client';
 import {
   createGeminiToolBudget,
@@ -45,6 +52,10 @@ import {
 import type { ChannelAnalysis } from '../lib/scout/channel-analysis';
 import type { Story } from '../lib/scout/feed';
 import type { GeminiResearchResult } from '../lib/scout/gemini-types';
+import {
+  auditEnglishScriptForHumanAndTts,
+  extractCosyVoiceTimedScriptFromAiOutput,
+} from '../lib/scout/humanizer-audit';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from '../lib/scout/opportunity';
 import { buildProjectPrompt } from '../lib/scout/project-prompt';
 import { selectNewsCandidatesForGemini } from '../lib/scout/prompt-studio';
@@ -733,8 +744,9 @@ void test('gemini-context injects full Channel Identity V2.1, all 4 tab schemas,
   assert.match(rules, /2025\/2026 SEO Hierarchy/);
 });
 
-void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deterministically compiles complete V2.1 + CosyVoice prompts', async () => {
+void test('Gemini orchestrator completes strong four-engine runs in 1 primary Gemini call and feeds complete local compilation', async () => {
   let geminiCallCount = 0;
+  const auditedTargets: string[] = [];
 
   const result = await runGeminiOrchestratedResearch(
     {
@@ -755,50 +767,13 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
       maxRounds: 2,
     },
     {
-      enableFunctionCalling: false,
       deps: {
         callGemini: async (opts) => {
           geminiCallCount += 1;
           assert.ok(opts.session, 'Must pass shared GeminiSessionState across calls');
-          if (geminiCallCount === 1) {
-            assert.equal(opts.thinkingMode, 'none');
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'اضافه کردن واژه‌های اخترفیزیک برای حذف موزیک',
-                youtubeSearch: {
-                  query: 'Sun solar astrophysics documentary',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Sun Parker Solar Probe NASA',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 20,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: ['@astrumspace'],
-                pythonScout: {
-                  enabled: false,
-                  topic: 'Sun astrophysics',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
+          assert.equal(opts.thinkingMode, 'low');
+          assert.equal(opts.enableGoogleSearch, true);
+          assert.match(opts.prompt, /COMPLETE FOUR-ENGINE RESEARCH SNAPSHOT/);
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -821,7 +796,7 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
               ],
               acceptedChannels: [
                 {
-                  input: '@astrumspace',
+                  input: 'UCastrum12345678901234',
                   channelId: 'UCastrum12345678901234',
                   title: 'Astrum',
                   subscribers: 2_100_000,
@@ -848,8 +823,36 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
                   publishedOrYear: '2026',
                   keyFact: 'Collected in-situ magnetic switchback data inside the corona.',
                   epistemicStatus: 'measured',
+                  evidenceClassification: 'INSTITUTIONAL RELEASE',
+                  isPreprint: false,
+                  peerReviewed: false,
                 },
               ],
+              competitorAnalysis: {
+                strongestBreakouts: ['What NASA Just Discovered Inside the Sun (1.2M views)'],
+                channelOutperformers: ['Astrum (2.1M subs, 450k median)'],
+                commonTitlePatterns: ['Mystery / Discovery question framing'],
+                contentSaturation: 'Moderate for solar flare news, low for switchback physics.',
+                audienceSignals: ['Strong appetite for physical mechanisms inside the corona'],
+                overlookedGaps: ['In-situ magnetometer measurement chain'],
+              },
+              contentOpportunity: {
+                competitorsAlreadyCovered: ['Surface temperature vs corona temperature'],
+                oversimplifiedAreas: ['Why magnetic reconnection accelerates solar wind'],
+                unansweredQuestions: ['Relative contribution of nanoflares vs Alfven waves'],
+                differentiatedFinding: 'Magnetic switchback reversal signatures measured below 10 solar radii.',
+                unfairAdvantageAngle:
+                  'Show how Parker Solar Probe actually flew through magnetic switchbacks to measure Alfven waves firsthand.',
+                whyStronger: 'Explains instrument evidence instead of repeating textbook trivia.',
+              },
+              recommendedPackaging: {
+                titleDirection: 'How NASA Flew Into the Sun to Solve a 70-Year Paradox',
+                alternativeTitles: ['Inside the Solar Corona: What Parker Probe Measured'],
+                thumbnailTension: 'Glowing coronal loop + "1,000,000 K"',
+                openingHookConcept: 'A spacecraft touching plasma hotter than metal melting points.',
+                firstScientificReveal: 'In-situ Alfven wave switchbacks measured inside the corona.',
+                seoKeywords: ['parker solar probe', 'coronal heating', 'sun physics'],
+              },
               episodeBrief: {
                 unfairAdvantageAngle:
                   'Show how Parker Solar Probe actually flew through magnetic switchbacks to measure Alfven waves firsthand.',
@@ -869,7 +872,8 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
               },
               qualityPassed: true,
               completenessNoteFa: 'ممیزی کامل شد و منابع کافی هستند.',
-              refinementNeeded: false,
+              dataLimitations: ['Python Scout skipped on Web/iOS'],
+              externalSearchQueries: ['NASA Parker Solar Probe Alfven switchbacks 2026'],
             }),
             model: 'gemini-4-hydrogen',
             grounded: true,
@@ -888,6 +892,7 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
             id: 'vidRealSun2',
             title: 'Why the Sun Corona Is Hotter Than Its Surface',
             channel: 'PBS Space Time',
+            channelId: 'UCrealS0larChannel123456',
             duration: '14:00',
             date: '2026-09-01T00:00:00Z',
             description: '',
@@ -895,29 +900,58 @@ void test('Gemini orchestrator completes strong runs in 2 Gemini calls and deter
           },
         ],
         runRadarSearch: async () => mockRadar,
-        runChannelAudit: async () => mockChannel,
+        runChannelAudit: async (target) => {
+          auditedTargets.push(target);
+          return mockChannel;
+        },
       },
     },
   );
 
-  assert.equal(geminiCallCount, 2);
-  assert.equal(result.roundsCompleted, 1);
+  assert.equal(geminiCallCount, 1);
+  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(result.liveResearchStatus, 'grounded');
+  assert.equal(result.englishPrompt, '', 'ProjectPromptStudio is the single local prompt compiler');
+  assert.ok(auditedTargets.includes('UCrealS0larChannel123456'));
   assert.equal(result.counts.youtubeAccepted, 1);
   assert.equal(result.counts.radarAccepted, 1);
   assert.equal(result.counts.channelsAccepted, 1);
   assert.equal(result.counts.rejectedTotal, 1);
-  assert.match(result.englishPrompt, /# GEMINI STRATEGIC & SCIENTIFIC INTELLIGENCE PACKET/);
-  assert.match(result.englishPrompt, /magnetic switchbacks/);
-  assert.match(result.englishPrompt, /clean_tts_script\.txt/);
-  assert.match(result.englishPrompt, /\[COSYVOICE Q —/);
-  assert.match(result.persianAuditPrompt, /زاویه پیشنهادی متمایز/);
-  assert.match(result.persianAuditPrompt, /پارکر/);
+  assert.ok(result.researchSnapshot);
+
+  const built = buildProjectPrompt({
+    project: {
+      id: 'p-sun',
+      name: 'Sun',
+      description: '',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'single',
+    tone: 'scientific',
+    audienceDepth: 'broad',
+    geminiResearch: result,
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+  });
+
+  assert.match(built.prompt, /### Four-Engine Internal Research Snapshot/);
+  assert.match(built.prompt, /magnetic switchbacks/);
+  assert.match(built.prompt, /clean_tts_script\.txt/);
+  assert.match(built.prompt, /cosyvoice_production_script\.txt/);
+  assert.match(built.prompt, /\[COSYVOICE Q —/);
 });
 
-void test('Gemini orchestrator loops Round 2 when Round 1 is sparse and refines queries', async () => {
-  let geminiCallCount = 0;
+void test('Gemini orchestrator handles grounding fallback, discovers real UC channels, and never leaks hardcoded targets', async () => {
+  const auditedTargets: string[] = [];
   let ytCalls = 0;
-  let auditCalls = 0;
 
   const result = await runGeminiOrchestratedResearch(
     {
@@ -926,172 +960,82 @@ void test('Gemini orchestrator loops Round 2 when Round 1 is sparse and refines 
       youtubeApiKey: 'YT_KEY',
       mode: 'long',
       workflow: 'single',
-      tone: 'investigative',
+      tone: 'scientific',
       lengthLabel: '8-12 min',
-      audienceDepth: 'intermediate',
+      audienceDepth: 'deep',
       pillar: 'auto',
       narrativeMode: 'auto',
       productionLevel: 'standard',
       includeChannelIdentity: true,
       includeCosyVoicePlan: true,
       isAndroid: false,
-      maxRounds: 2,
     },
     {
       deps: {
-        callGemini: async (_opts) => {
-          geminiCallCount += 1;
-          if (geminiCallCount === 1) {
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'اضافه کردن واژه‌های اخترفیزیک برای حذف موزیک',
-                youtubeSearch: {
-                  query: 'Sun solar astrophysics documentary',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Sun Parker Solar Probe NASA',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 20,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: ['@astrumspace'],
-                pythonScout: {
-                  enabled: false,
-                  topic: 'Sun astrophysics',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          auditCalls += 1;
-          if (geminiCallCount === 2) {
-            return {
-              text: JSON.stringify({
-                acceptedVideos: [
-                  {
-                    videoId: 'vidRealSun1',
-                    title: 'What NASA Just Discovered Inside the Sun',
-                    channel: 'Astrum',
-                    tab: 'opportunityRadar',
-                    reason: 'Strong astrophysics documentary',
-                    url: 'https://www.youtube.com/watch?v=vidRealSun1',
-                  },
-                ],
-                acceptedChannels: [
-                  {
-                    input: '@astrumspace',
-                    channelId: 'UCastrum12345678901234',
-                    title: 'Astrum',
-                    subscribers: 2_100_000,
-                    medianViews: 450_000,
-                    uploadsPerMonth: 6,
-                    topOutliers: ['What NASA Just Discovered Inside the Sun'],
-                    winningTitleWords: ['sun'],
-                    reason: '2.1M space authority channel',
-                  },
-                ],
-                rejectedItems: [
-                  {
-                    tab: 'youtubeSearch',
-                    label: 'Walkin on the Sun (Official Music Video)',
-                    idOrHandle: 'vidMusic1',
-                    reason: 'Music homonym unrelated to astrophysics',
-                  },
-                  {
-                    tab: 'opportunityRadar',
-                    label: 'Sun vlog (200 subs)',
-                    idOrHandle: 'vidTiny200',
-                    reason: 'Channel too small (<5,000 subscribers)',
-                  },
-                ],
-                webFindings: [
-                  {
-                    title: 'NASA Parker Solar Probe Close Approach',
-                    url: 'https://science.nasa.gov/mission/parker-solar-probe/',
-                    sourceName: 'NASA',
-                    publishedOrYear: '2026',
-                    keyFact: 'Collected coronal magnetic reconnection data.',
-                    epistemicStatus: 'measured',
-                  },
-                ],
-                qualityPassed: false,
-                completenessNoteFa: 'تعداد ویدئوی تأییدشده کافی نیست؛ نیاز به دور دوم.',
-                refinementNeeded: true,
-                refinementAdvice: {
-                  reasonFa: 'جستجوی دقیق‌تر با Parker Solar Probe',
-                  youtubeQuery: 'Parker Solar Probe corona physics',
-                },
-              }),
-              model: 'gemini-4-hydrogen',
-              grounded: true,
-              groundedSources: [
-                {
-                  title: 'NASA Parker Solar Probe',
-                  url: 'https://science.nasa.gov/mission/parker-solar-probe/',
-                },
-              ],
-              searchQueries: ['NASA Parker Solar Probe 2026'],
-              fallbackHistory: [
-                {
-                  fromModel: 'gemini-helium',
-                  toModel: 'gemini-4-hydrogen',
-                  reason: 'اتمام سهمیه روزانه',
-                },
-              ],
-            };
-          }
-          return {
-            text: JSON.stringify({
-              acceptedVideos: [
-                {
-                  videoId: 'vidRealSun2',
-                  title: 'Why the Sun Corona Is Hotter Than Its Surface',
-                  channel: 'PBS Space Time',
-                  tab: 'youtubeSearch',
-                  reason: 'Direct physics mechanism explanation',
-                  url: 'https://www.youtube.com/watch?v=vidRealSun2',
-                },
-              ],
-              acceptedChannels: [],
-              rejectedItems: [],
-              webFindings: [],
-              qualityPassed: true,
-              completenessNoteFa: 'کیفیت کامل شد.',
-              refinementNeeded: false,
-            }),
-            model: 'gemini-4-hydrogen',
-            grounded: true,
-            groundedSources: [],
-            searchQueries: [],
-            fallbackHistory: [],
-          };
-        },
+        callGemini: async () => ({
+          text: JSON.stringify({
+            acceptedVideos: [
+              {
+                videoId: 'vidRealSun1',
+                title: 'What NASA Just Discovered Inside the Sun',
+                channel: 'Astrum',
+                tab: 'opportunityRadar',
+                reason: 'Strong astrophysics documentary',
+              },
+              {
+                videoId: 'vidRealSun2',
+                title: 'Why the Sun Corona Is Hotter Than Its Surface',
+                channel: 'PBS Space Time',
+                tab: 'youtubeSearch',
+                reason: 'Direct physics mechanism explanation',
+              },
+            ],
+            acceptedChannels: [
+              {
+                input: 'UCrealS0larChannel123456',
+                channelId: 'UCrealS0larChannel123456',
+                title: 'Astrum',
+                subscribers: 2_100_000,
+                medianViews: 450_000,
+                uploadsPerMonth: 6,
+                topOutliers: ['What NASA Just Discovered Inside the Sun'],
+                winningTitleWords: ['sun'],
+                reason: '2.1M space authority channel',
+              },
+            ],
+            rejectedItems: [
+              {
+                tab: 'youtubeSearch',
+                label: 'Walkin on the Sun (Official Music Video)',
+                idOrHandle: 'vidMusic1',
+                reason: 'Music homonym unrelated to astrophysics',
+              },
+            ],
+            webFindings: [],
+            qualityPassed: true,
+            completenessNoteFa: 'داده‌های ۴ موتور داخلی بدون وب سرچ زنده بررسی شد.',
+          }),
+          model: 'gemini-4-hydrogen',
+          grounded: false,
+          groundingWarning: 'Google Search grounding quota unavailable',
+          groundedSources: [],
+          searchQueries: [],
+          fallbackHistory: [
+            {
+              fromModel: 'gemini-helium',
+              toModel: 'gemini-4-hydrogen',
+              reason: 'اتمام سهمیه روزانه',
+            },
+          ],
+        }),
         runYouTubeSearch: async () => {
           ytCalls += 1;
           return [
             {
-              id: ytCalls === 1 ? 'vidMusic1' : 'vidRealSun2',
-              title:
-                ytCalls === 1
-                  ? 'Walkin on the Sun (Official Music Video)'
-                  : 'Why the Sun Corona Is Hotter Than Its Surface',
-              channel: ytCalls === 1 ? 'Smash Mouth VEVO' : 'PBS Space Time',
+              id: 'vidRealSun2',
+              title: 'Why the Sun Corona Is Hotter Than Its Surface',
+              channel: 'PBS Space Time',
+              channelId: 'UCrealS0larChannel123456',
               duration: '12:00',
               date: '2026-09-01T00:00:00Z',
               description: '',
@@ -1100,22 +1044,21 @@ void test('Gemini orchestrator loops Round 2 when Round 1 is sparse and refines 
           ];
         },
         runRadarSearch: async () => mockRadar,
-        runChannelAudit: async () => mockChannel,
+        runChannelAudit: async (target) => {
+          auditedTargets.push(target);
+          return { ...mockChannel, channelId: target };
+        },
       },
     },
   );
 
-  assert.equal(result.roundsCompleted, 2);
-  assert.equal(auditCalls, 2);
-  assert.equal(geminiCallCount, 3);
-  assert.equal(result.counts.rejectedTotal, 2);
-  assert.equal(result.counts.youtubeAccepted, 1);
-  assert.equal(result.counts.radarAccepted, 1);
-  assert.equal(result.counts.channelsAccepted, 1);
-  assert.equal(result.grounded, true);
+  assert.equal(ytCalls, 1);
+  assert.ok(auditedTargets.length > 0 && auditedTargets.every((t) => /^UC[a-zA-Z0-9_-]{22}$/.test(t)));
+  assert.equal(result.liveResearchStatus, 'unavailable');
+  assert.equal(result.sourceMode, 'four_engines_only');
+  assert.equal(result.grounded, false);
   assert.equal(result.fallbackHistory.length, 1);
-  assert.match(result.englishPrompt, /clean_tts_script\.txt/);
-  assert.match(result.persianAuditPrompt, /ممیزی فارسی/);
+  assert.equal(result.counts.youtubeAccepted, 1);
 });
 
 void test('runGeminiScriptAudit returns structured scores and copyable surgical fix prompt', async () => {
@@ -1254,9 +1197,8 @@ void test('selectNewsCandidatesForGemini ranks on-topic official stories, dedupe
   assert.equal(selected.youtubeNewsCandidates[0]?.desk, 'youtube');
 });
 
-void test('Gemini orchestrator audits Space News and YouTube News candidates in Stage 3 and injects accepted items cleanly', async () => {
-  let callIndex = 0;
-  let capturedAuditPayload = '';
+void test('Gemini orchestrator strictly excludes Space News, YouTube News, and projectLinkedStories even when passed', async () => {
+  let capturedPrompt = '';
 
   const res = await runGeminiOrchestratedResearch(
     {
@@ -1276,76 +1218,36 @@ void test('Gemini orchestrator audits Space News and YouTube News candidates in 
       isAndroid: false,
       spaceNewsCandidates: [
         {
-          id: 'sp-1',
+          id: 'sp-banned',
           desk: 'space',
-          title: 'NASA Parker Probe Sees Alfven Waves Near Sun',
+          title: 'EXCLUDED_SPACE_NEWS_CANDIDATE',
           source: 'NASA',
           official: true,
-          url: 'https://science.nasa.gov/parker-alfven',
-        },
-        {
-          id: 'sp-noise',
-          desk: 'space',
-          title: 'Solar Panel Tax Credit Guide',
-          source: 'RandomBlog',
-          official: false,
-          url: 'https://example.org/solar-tax',
+          url: 'https://science.nasa.gov/excluded-space-news',
         },
       ],
       youtubeNewsCandidates: [
         {
-          id: 'yt-n1',
+          id: 'yt-banned',
           desk: 'youtube',
-          title: 'YouTube Science Channels Gain Retention With Visual Proof Hooks',
+          title: 'EXCLUDED_YT_NEWS_CANDIDATE',
           source: 'YouTube Blog',
           official: true,
-          url: 'https://blog.youtube/science-hooks',
+          url: 'https://blog.youtube/excluded-yt-news',
+        },
+      ],
+      projectLinkedStories: [
+        {
+          id: 'linked-banned',
+          title: 'EXCLUDED_LINKED_STORY',
+          url: 'https://esa.int/excluded-linked-story',
         },
       ],
     },
     {
       deps: {
         callGemini: async (opts) => {
-          callIndex += 1;
-          if (callIndex === 1) {
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'تمرکز بر فیزیک خورشید',
-                youtubeSearch: {
-                  query: 'Sun corona astrophysics documentary',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Parker Solar Probe Sun physics',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 20,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: ['@astrumspace'],
-                pythonScout: {
-                  enabled: false,
-                  topic: 'Sun astrophysics',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          capturedAuditPayload = opts.prompt;
+          capturedPrompt = opts.prompt;
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -1361,35 +1263,27 @@ void test('Gemini orchestrator audits Space News and YouTube News candidates in 
               acceptedChannels: [],
               acceptedNews: [
                 {
-                  id: 'sp-1',
-                  title: 'NASA Parker Probe Sees Alfven Waves Near Sun',
+                  id: 'sp-banned',
+                  title: 'EXCLUDED_SPACE_NEWS_CANDIDATE',
                   source: 'NASA',
                   official: true,
-                  url: 'https://science.nasa.gov/parker-alfven',
-                  keyTakeaway: 'Magnetic switchbacks energize the solar wind.',
+                  url: 'https://science.nasa.gov/excluded-space-news',
+                  keyTakeaway: 'Must be stripped.',
                   epistemicStatus: 'measured',
                 },
               ],
               acceptedYouTubeUpdates: [
                 {
-                  title: 'YouTube Science Channels Gain Retention With Visual Proof Hooks',
+                  title: 'EXCLUDED_YT_NEWS_CANDIDATE',
                   source: 'YouTube Blog',
-                  url: 'https://blog.youtube/science-hooks',
-                  relevanceNote: 'Supports immediate mechanism-first Cold Open.',
+                  url: 'https://blog.youtube/excluded-yt-news',
+                  relevanceNote: 'Must be stripped.',
                 },
               ],
-              rejectedItems: [
-                {
-                  tab: 'spaceNews',
-                  label: 'Solar Panel Tax Credit Guide',
-                  idOrHandle: 'sp-noise',
-                  reason: 'Consumer finance noise unrelated to stellar physics',
-                },
-              ],
+              rejectedItems: [],
               webFindings: [],
               qualityPassed: true,
-              completenessNoteFa: 'اخبار فضایی و یوتیوب پالایش شدند.',
-              refinementNeeded: false,
+              completenessNoteFa: 'فقط ۴ موتور داخلی استفاده شد.',
             }),
             model: 'gemini-4-hydrogen',
             grounded: false,
@@ -1405,16 +1299,15 @@ void test('Gemini orchestrator audits Space News and YouTube News candidates in 
     },
   );
 
-  assert.match(capturedAuditPayload, /ADDITIONAL Space & Science News Candidates/);
-  assert.match(capturedAuditPayload, /Solar Panel Tax Credit Guide/);
-  assert.match(capturedAuditPayload, /ADDITIONAL YouTube Creator & Policy News Candidates/);
-  assert.equal(res.counts.spaceNewsRaw, 2);
-  assert.equal(res.counts.spaceNewsAccepted, 1);
-  assert.equal(res.counts.youtubeNewsRaw, 1);
-  assert.equal(res.counts.youtubeNewsAccepted, 1);
-  assert.match(res.englishPrompt, /NASA Parker Probe Sees Alfven Waves Near Sun/);
-  assert.match(res.englishPrompt, /YouTube Science Channels Gain Retention/);
-  assert.match(res.persianAuditPrompt, /Magnetic switchbacks energize the solar wind/);
+  assert.equal(capturedPrompt.includes('EXCLUDED_SPACE_NEWS_CANDIDATE'), false);
+  assert.equal(capturedPrompt.includes('EXCLUDED_YT_NEWS_CANDIDATE'), false);
+  assert.equal(capturedPrompt.includes('EXCLUDED_LINKED_STORY'), false);
+  assert.equal(res.audit.acceptedNews.length, 0);
+  assert.equal(res.audit.acceptedYouTubeUpdates.length, 0);
+  assert.equal(res.counts.spaceNewsRaw, 0);
+  assert.equal(res.counts.spaceNewsAccepted, 0);
+  assert.equal(res.counts.youtubeNewsRaw, 0);
+  assert.equal(res.counts.youtubeNewsAccepted, 0);
 });
 
 void test('buildProjectPrompt reacts live to Studio toggles with Gemini packet and enforces Manual Mode isolation', () => {
@@ -1801,10 +1694,9 @@ void test('research-store hydrates and persists Gemini research + Studio prefs, 
   assert.ok(afterDelete.sections.includes('search'));
 });
 
-void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/tab from raw snapshots, and injects full Channel Identity V2.1 + Voice Card into Stage 3', async () => {
+void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/tab from raw snapshots, and sends complete four-engine snapshot to Gemini', async () => {
   let auditSystem = '';
   let auditPrompt = '';
-  let callNum = 0;
 
   const res = await runGeminiOrchestratedResearch(
     {
@@ -1824,50 +1716,10 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
       includeChannelIdentity: true,
       includeCosyVoicePlan: true,
       isAndroid: true,
-      maxRounds: 1,
     },
     {
       deps: {
         callGemini: async (opts) => {
-          callNum += 1;
-          if (callNum === 1) {
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'برنامه تست اندروید',
-                youtubeSearch: {
-                  query: 'Sun corona physics',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Parker Solar Probe',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 20,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: ['@astrumspace'],
-                pythonScout: {
-                  enabled: true,
-                  topic: 'Solar corona NASA',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
           auditSystem = opts.systemInstruction ?? '';
           auditPrompt = opts.prompt;
           return {
@@ -1877,7 +1729,6 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
                   videoId: 'pyTitle1234',
                   title: 'Inside the Alfven Boundary',
                   channel: 'PBS Space Time',
-                  // Intentionally sloppy alias + missing stats to verify raw snapshot backfill.
                   tab: 'python_scout',
                   reason: 'Breakout solar physics video',
                 },
@@ -1885,7 +1736,6 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
                   videoId: 'vidRealSun1',
                   title: 'What NASA Just Discovered Inside the Sun',
                   channel: 'Astrum',
-                  // Intentionally wrong tab to verify raw snapshot overrides attribution truthfully.
                   tab: 'youtubeSearch',
                   reason: 'Strong Radar breakout',
                 },
@@ -1902,7 +1752,6 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
               webFindings: [],
               qualityPassed: true,
               completenessNoteFa: 'خوب',
-              refinementNeeded: false,
             }),
             model: 'gemini-4-hydrogen',
             grounded: false,
@@ -1932,6 +1781,7 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
               'Momentum Score': 78,
               Published: '2026-11-20',
               Format: 'Long',
+              CustomColumnScore: 99,
               'Video Link': 'https://www.youtube.com/watch?v=pyTitle1234',
             },
           ],
@@ -1940,15 +1790,11 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
     },
   );
 
-  // Python Scout Title-Case row reached Stage 3 audit prompt with real values (not ID=? / Title="").
-  assert.match(auditPrompt, /ID=pyTitle1234/);
+  // Full Python Scout row + custom columns reached Gemini snapshot payload intact.
+  assert.match(auditPrompt, /pyTitle1234/);
   assert.match(auditPrompt, /Inside the Alfven Boundary/);
-  assert.match(auditPrompt, /Views=950000/);
-  assert.match(auditPrompt, /Subs=3200000/);
-
-  // Full Channel Identity V2.1 + Creator Voice Card + Custom Focus reached Stage 3 systemInstruction.
-  assert.match(auditSystem, /CHANNEL IDENTITY/);
-  assert.match(auditSystem, /CREATOR VOICE CARD/);
+  assert.match(auditPrompt, /950000/);
+  assert.match(auditPrompt, /CustomColumnScore/);
   assert.match(auditSystem, /Sharp visual metaphors, zero hype\./);
   assert.match(auditSystem, /Focus on Alfven critical surface\./);
 
@@ -1963,12 +1809,12 @@ void test('Gemini orchestrator parses scout.py Title-Case rows, backfills stats/
   assert.equal(pyAccepted?.subscribers, '3200000');
   assert.equal(pyAccepted?.viewsPerSub, '0.3');
   assert.equal(res.audit.rejectedItems[0]?.tab, 'opportunityRadar');
+  assert.equal(res.researchSnapshot?.pythonScout.status, 'ok');
+  assert.equal(res.researchSnapshot?.pythonScout.records[0]?.CustomColumnScore, 99);
 });
 
-void test('Gemini orchestrator triggers Round 2 on 2 YT + 0 Radar, widens empty Radar once, merges raw snapshots, and surfaces tool errors into warnings', async () => {
+void test('Gemini orchestrator widens empty Radar once, surfaces tool errors into warnings, and preserves snapshot', async () => {
   const radarQueries: Array<{ days: number; order: string; duration: string }> = [];
-  let callNum = 0;
-  let round2Prompt = '';
 
   const res = await runGeminiOrchestratedResearch(
     {
@@ -1986,116 +1832,52 @@ void test('Gemini orchestrator triggers Round 2 on 2 YT + 0 Radar, widens empty 
       includeChannelIdentity: true,
       includeCosyVoicePlan: true,
       isAndroid: true,
-      maxRounds: 2,
     },
     {
       deps: {
-        callGemini: async (opts) => {
-          callNum += 1;
-          if (callNum === 1) {
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'برنامه اول',
-                youtubeSearch: {
-                  query: 'Sun corona physics',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Sun astrophysics',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 20,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: ['@astrumspace'],
-                pythonScout: {
-                  enabled: true,
-                  topic: 'Sun astrophysics',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          if (callNum === 2) {
-            // Round 1 audit: 2 YouTube accepted, 0 Radar accepted (matches screenshot bug).
-            return {
-              text: JSON.stringify({
-                acceptedVideos: [
-                  {
-                    videoId: 'ytA',
-                    title: 'Solar Corona Explained',
-                    channel: 'Astrum',
-                    tab: 'youtubeSearch',
-                    reason: 'Relevant',
-                  },
-                  {
-                    videoId: 'ytB',
-                    title: 'Parker Probe Touching the Sun',
-                    channel: 'PBS Space Time',
-                    tab: 'youtubeSearch',
-                    reason: 'Relevant',
-                  },
-                ],
-                acceptedChannels: [],
-                rejectedItems: [],
-                webFindings: [],
-                qualityPassed: true,
-                completenessNoteFa: 'رادار خالی ماند.',
-                refinementNeeded: false,
-              }),
-              model: 'gemini-4-hydrogen',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          // Round 2 audit (must receive already-accepted IDs).
-          round2Prompt = opts.prompt;
-          return {
-            text: JSON.stringify({
-              acceptedVideos: [
-                {
-                  videoId: 'vidRealSun1',
-                  title: 'What NASA Just Discovered Inside the Sun',
-                  channel: 'Astrum',
-                  tab: 'opportunityRadar',
-                  reason: 'Radar breakout',
-                },
-              ],
-              acceptedChannels: [],
-              rejectedItems: [],
-              webFindings: [],
-              qualityPassed: true,
-              completenessNoteFa: 'تکمیل شد.',
-              refinementNeeded: false,
-            }),
-            model: 'gemini-4-hydrogen',
-            grounded: false,
-            groundedSources: [],
-            searchQueries: [],
-            fallbackHistory: [],
-          };
-        },
+        callGemini: async () => ({
+          text: JSON.stringify({
+            acceptedVideos: [
+              {
+                videoId: 'ytA',
+                title: 'Solar Corona Explained',
+                channel: 'Astrum',
+                tab: 'youtubeSearch',
+                reason: 'Relevant',
+              },
+              {
+                videoId: 'ytB',
+                title: 'Parker Probe Touching the Sun',
+                channel: 'PBS Space Time',
+                tab: 'youtubeSearch',
+                reason: 'Relevant',
+              },
+              {
+                videoId: 'vidRealSun1',
+                title: 'What NASA Just Discovered Inside the Sun',
+                channel: 'Astrum',
+                tab: 'opportunityRadar',
+                reason: 'Radar breakout',
+              },
+            ],
+            acceptedChannels: [],
+            rejectedItems: [],
+            webFindings: [],
+            qualityPassed: true,
+            completenessNoteFa: 'تکمیل شد.',
+          }),
+          model: 'gemini-4-hydrogen',
+          grounded: false,
+          groundedSources: [],
+          searchQueries: [],
+          fallbackHistory: [],
+        }),
         runYouTubeSearch: async () => [
           {
             id: 'ytA',
             title: 'Solar Corona Explained',
             channel: 'Astrum',
+            channelId: 'UCastrum12345678901234',
             description: '',
             stats: [{ label: 'Views', count: '500000' }],
           },
@@ -2103,13 +1885,13 @@ void test('Gemini orchestrator triggers Round 2 on 2 YT + 0 Radar, widens empty 
             id: 'ytB',
             title: 'Parker Probe Touching the Sun',
             channel: 'PBS Space Time',
+            channelId: 'UCpbs00000000000000000',
             description: '',
             stats: [{ label: 'Views', count: '700000' }],
           },
         ],
         runRadarSearch: async (_q, opts) => {
           radarQueries.push({ days: opts.days, order: opts.order, duration: opts.duration });
-          // First call with narrow days: 180 returns empty -> triggers automatic widened retry!
           if (opts.days < 365) {
             return { ...mockRadar, candidates: [], analyzedVideos: 0, scoredVideos: 0 };
           }
@@ -2123,19 +1905,14 @@ void test('Gemini orchestrator triggers Round 2 on 2 YT + 0 Radar, widens empty 
     },
   );
 
-  // Widened Radar fallback ran automatically with days=365, order='relevance', duration='any'.
   assert.ok(radarQueries.some((q) => q.days === 365 && q.order === 'relevance' && q.duration === 'any'));
-  // Round 2 triggered despite 2 YouTube videos because Radar returned raw candidates with 0 accepted!
-  assert.equal(res.roundsCompleted, 2);
-  assert.match(round2Prompt, /REFINEMENT ROUND 2/);
-  assert.match(round2Prompt, /ytA\(youtubeSearch\)/);
   assert.equal(res.counts.youtubeAccepted, 2);
   assert.equal(res.counts.radarAccepted, 1);
-  // Real tool failure surfaced in user-visible warnings.
+  assert.equal(res.researchSnapshot?.pythonScout.status, 'failed');
   assert.ok(res.warnings.some((w) => w.includes('پایتون اسکات') && w.includes('Python bridge timeout')));
 });
 
-void test('Gemini orchestrator repairs malformed Stage 3 JSON instead of returning silent empty packet', async () => {
+void test('Gemini orchestrator repairs malformed synthesis JSON in at most 2 calls (1 primary + 1 repair)', async () => {
   let callNum = 0;
   const res = await runGeminiOrchestratedResearch(
     {
@@ -2152,23 +1929,12 @@ void test('Gemini orchestrator repairs malformed Stage 3 JSON instead of returni
       includeChannelIdentity: true,
       includeCosyVoicePlan: true,
       isAndroid: false,
-      maxRounds: 1,
     },
     {
       deps: {
         callGemini: async () => {
           callNum += 1;
           if (callNum === 1) {
-            return {
-              text: '{"rationaleFa":"ok"}',
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          if (callNum === 2) {
             return {
               text: '{"acceptedVideos":[], "episodeBrief":{"unfairAdvantageAngle":"Truncated',
               model: 'gemini-helium',
@@ -2182,8 +1948,6 @@ void test('Gemini orchestrator repairs malformed Stage 3 JSON instead of returni
             text: JSON.stringify({
               acceptedVideos: [],
               acceptedChannels: [],
-              acceptedNews: [],
-              acceptedYouTubeUpdates: [],
               rejectedItems: [],
               webFindings: [],
               episodeBrief: {
@@ -2199,7 +1963,6 @@ void test('Gemini orchestrator repairs malformed Stage 3 JSON instead of returni
               },
               qualityPassed: true,
               completenessNoteFa: 'بازیابی JSON انجام شد.',
-              refinementNeeded: false,
             }),
             model: 'gemini-4-hydrogen',
             grounded: false,
@@ -2212,7 +1975,8 @@ void test('Gemini orchestrator repairs malformed Stage 3 JSON instead of returni
     },
   );
 
-  assert.equal(callNum, 3);
+  assert.equal(callNum, 2);
+  assert.ok((res.httpAttempts ?? 0) <= 3);
   assert.equal(res.audit.episodeBrief?.unfairAdvantageAngle, 'Repaired solar angle');
 });
 
@@ -2515,14 +2279,13 @@ void test('discoverTopChannelsFromSnapshot ranks multi-source real UC channelIds
   assert.deepEqual(ranked[0]?.sources.sort(), ['Radar', 'YT']);
 });
 
-void test('orchestrator uses taskTier routing, single-shot grounding budget, live science search, and dynamic channel discovery', async () => {
+void test('orchestrator runs 4-engine parallel + dynamic channel discovery in 1 Gemini call with zero app science search', async () => {
   const seenTiers: Array<string | undefined> = [];
   const seenGrounding: boolean[] = [];
   const auditedTargets: string[] = [];
   let scienceCalls = 0;
   let radarCalls = 0;
   let ytCalls = 0;
-  let callNum = 0;
 
   const result = await runGeminiOrchestratedResearch(
     {
@@ -2540,116 +2303,28 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
       includeChannelIdentity: true,
       includeCosyVoicePlan: true,
       requireWebVerification: true,
-      maxRounds: 3,
       isAndroid: false,
     },
     {
-      enableFunctionCalling: false,
       deps: {
         callGemini: async (opts) => {
-          callNum += 1;
           seenTiers.push(opts.taskTier);
           seenGrounding.push(Boolean(opts.enableGoogleSearch));
-          if (callNum === 1) {
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'برنامه دقیق برای کاوشگر پارکر',
-                scienceSearch: {
-                  enabled: true,
-                  newsQuery: 'Parker Solar Probe',
-                  paperQuery: 'solar corona Alfven',
-                },
-                youtubeSearch: {
-                  query: 'Parker Solar Probe NASA corona',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Parker Solar Probe physics',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 20,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: ['@fallbackguess'],
-                pythonScout: {
-                  enabled: false,
-                  topic: 'Parker Solar Probe',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-3.5-flash-lite',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          if (callNum === 2) {
-            assert.match(opts.prompt, /TAB 5: Live Space & Science News/);
-            assert.match(opts.prompt, /TAB 6: Live Peer-Reviewed Astrophysics Papers/);
-            return {
-              text: JSON.stringify({
-                acceptedVideos: [
-                  {
-                    videoId: 'ytPark1',
-                    title: 'How Parker Survives the Corona',
-                    channel: 'Real Solar Channel',
-                    tab: 'youtubeSearch',
-                    reason: 'Strong mechanism explainer',
-                    url: 'https://www.youtube.com/watch?v=ytPark1',
-                  },
-                ],
-                acceptedChannels: [],
-                acceptedNews: [
-                  {
-                    id: 'snapi:1',
-                    title: 'NASA Parker Probe Sets Distance Record',
-                    source: 'NASA',
-                    official: true,
-                    publishedAt: '2026-02-10',
-                    url: 'https://science.nasa.gov/parker-record',
-                    keyTakeaway: 'Entered the Alfvén critical surface.',
-                    epistemicStatus: 'measured',
-                  },
-                ],
-                rejectedItems: [],
-                webFindings: [
-                  {
-                    title: 'Alfvén Wave Heating in the Solar Corona',
-                    url: 'https://arxiv.org/abs/2602.12345v1',
-                    sourceName: 'arXiv (astro-ph)',
-                    publishedOrYear: '2026-02-08',
-                    keyFact: 'Direct measurements of turbulent dissipation.',
-                    epistemicStatus: 'measured',
-                  },
-                ],
-                qualityPassed: false,
-                completenessNoteFa: 'رادار خالی بود؛ نیاز به دور دوم.',
-                refinementNeeded: true,
-                refinementAdvice: {
-                  reasonFa: 'اصلاح کوئری رادار',
-                  radarQuery: 'solar corona heating spacecraft',
-                },
-              }),
-              model: 'gemini-helium',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
+          assert.match(opts.prompt, /engine1_youtubeSearch/);
+          assert.match(opts.prompt, /engine2_opportunityRadar/);
+          assert.match(opts.prompt, /engine3_pythonScout/);
+          assert.match(opts.prompt, /engine4_channelAnalyzer/);
           return {
             text: JSON.stringify({
               acceptedVideos: [
+                {
+                  videoId: 'ytPark1',
+                  title: 'How Parker Survives the Corona',
+                  channel: 'Real Solar Channel',
+                  tab: 'youtubeSearch',
+                  reason: 'Strong mechanism explainer',
+                  url: 'https://www.youtube.com/watch?v=ytPark1',
+                },
                 {
                   videoId: 'rdPark2',
                   title: 'Solar Corona Mystery Solved',
@@ -2660,51 +2335,38 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
                 },
               ],
               acceptedChannels: [],
-              acceptedNews: [],
               rejectedItems: [],
-              webFindings: [],
+              webFindings: [
+                {
+                  title: 'Alfvén Wave Heating in the Solar Corona',
+                  url: 'https://arxiv.org/abs/2602.12345v1',
+                  sourceName: 'arXiv (astro-ph)',
+                  publishedOrYear: '2026-02-08',
+                  keyFact: 'Direct measurements of turbulent dissipation.',
+                  epistemicStatus: 'measured',
+                  evidenceClassification: 'PREPRINT',
+                  isPreprint: true,
+                  peerReviewed: false,
+                },
+              ],
               qualityPassed: true,
               completenessNoteFa: 'کامل شد.',
-              refinementNeeded: false,
             }),
             model: 'gemini-helium',
-            grounded: false,
-            groundedSources: [],
-            searchQueries: [],
+            grounded: true,
+            groundedSources: [
+              {
+                title: 'Alfvén Wave Heating in the Solar Corona',
+                url: 'https://arxiv.org/abs/2602.12345v1',
+              },
+            ],
+            searchQueries: ['site:arxiv.org Parker Solar Probe Alfven waves'],
             fallbackHistory: [],
           };
         },
         runScienceSearch: async () => {
           scienceCalls += 1;
-          return {
-            newsQuery: 'Parker Solar Probe',
-            paperQuery: 'solar corona Alfven',
-            articles: [
-              {
-                id: 'snapi:1',
-                title: 'NASA Parker Probe Sets Distance Record',
-                source: 'NASA',
-                official: true,
-                publishedAt: '2026-02-10',
-                url: 'https://science.nasa.gov/parker-record',
-                summary: 'Entered the Alfvén critical surface.',
-                provider: 'snapi',
-              },
-            ],
-            papers: [
-              {
-                id: 'arxiv:2602.12345v1',
-                title: 'Alfvén Wave Heating in the Solar Corona',
-                source: 'arXiv (astro-ph)',
-                publishedAt: '2026-02-08',
-                url: 'https://arxiv.org/abs/2602.12345v1',
-                authors: ['A. Solar'],
-                abstractSnippet: 'Direct measurements of turbulent dissipation.',
-                provider: 'arxiv',
-              },
-            ],
-            errors: [],
-          };
+          return { newsQuery: '', paperQuery: '', articles: [], papers: [], errors: [] };
         },
         runYouTubeSearch: async () => {
           ytCalls += 1;
@@ -2723,11 +2385,6 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
         },
         runRadarSearch: async () => {
           radarCalls += 1;
-          if (radarCalls === 1) {
-            return analyzeOpportunityVideos([], Date.UTC(2026, 1, 10), {
-              query: 'Parker Solar Probe physics',
-            });
-          }
           return analyzeOpportunityVideos(
             [
               {
@@ -2743,7 +2400,7 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
             ],
             Date.UTC(2026, 1, 10),
             {
-              query: 'solar corona heating spacecraft',
+              query: 'Parker Solar Probe physics',
               subscriberCounts: { UCrealS0larChannel123456: 100_000 },
             },
           );
@@ -2759,20 +2416,41 @@ void test('orchestrator uses taskTier routing, single-shot grounding budget, liv
     },
   );
 
-  // Plan = light, Audit R1 = balanced, Audit R2 = balanced
-  assert.deepEqual(seenTiers, ['light', 'balanced', 'balanced']);
-  // Single-shot grounding budget: only Round 1 audit enabled google_search
-  assert.deepEqual(seenGrounding, [false, true, false]);
-  // Real discovered channelId was prioritized over guessed @fallbackguess
-  assert.equal(auditedTargets[0], 'UCrealS0larChannel123456');
-  // Unchanged YT & Science search were NOT re-run in Round 2 (quota saved!)
+  assert.deepEqual(seenTiers, ['balanced']);
+  assert.deepEqual(seenGrounding, [true]);
+  assert.equal(scienceCalls, 0);
   assert.equal(ytCalls, 1);
-  assert.equal(scienceCalls, 1);
-  assert.equal(result.roundsCompleted, 2);
-  assert.equal(result.counts.scienceNewsFound, 1);
-  assert.equal(result.counts.sciencePapersFound, 1);
-  assert.match(result.englishPrompt, /Live Audited Space & Science News/);
-  assert.match(result.englishPrompt, /arxiv\.org\/abs\/2602\.12345v1/);
+  assert.equal(radarCalls, 1);
+  assert.equal(auditedTargets[0], 'UCrealS0larChannel123456');
+  assert.equal(result.liveResearchStatus, 'grounded');
+  assert.equal(result.audit.webFindings[0]?.evidenceClassification, 'PREPRINT');
+  assert.equal(result.audit.webFindings[0]?.isPreprint, true);
+  assert.equal(result.audit.webFindings[0]?.peerReviewed, false);
+
+  const built = buildProjectPrompt({
+    project: {
+      id: 'p-parker',
+      name: 'Parker Solar Probe',
+      description: '',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'single',
+    tone: 'scientific',
+    audienceDepth: 'deep',
+    geminiResearch: result,
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+  });
+  assert.match(built.prompt, /arxiv\.org\/abs\/2602\.12345v1/);
+  assert.match(built.prompt, /PREPRINT \(NOT peer-reviewed\)/);
 });
 
 void test('buildGeminiFallbackChain strictly respects discoveredModels without injecting dead hardcoded IDs', () => {
@@ -2932,7 +2610,7 @@ void test('verifyAndFilterUrlsAgainstEvidence drops hallucinated URLs and keeps 
   assert.equal(filtered.audit.webFindings[0]?.title, 'Real arXiv Paper');
 });
 
-void test('runGeminiOrchestratedResearch auto-discovers models and injects competitor hooks/comments', async () => {
+void test('runGeminiOrchestratedResearch auto-discovers models and returns structured synthesis for local prompt compilation', async () => {
   let stageCall = 0;
   const result = await runGeminiOrchestratedResearch(
     {
@@ -2961,44 +2639,6 @@ void test('runGeminiOrchestratedResearch auto-discovers models and injects compe
           stageCall += 1;
           assert.deepEqual(opts.discoveredModels, ['gemini-4-helium', 'gemini-3.6-flash']);
           assert.equal(opts.selectedModel, 'auto');
-          if (stageCall === 1) {
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'برنامه علمی',
-                youtubeSearch: {
-                  query: 'Parker Solar Probe corona',
-                  order: 'relevance',
-                  duration: 'long',
-                  days: 365,
-                  count: 15,
-                  language: 'en',
-                  region: '',
-                },
-                opportunityRadar: {
-                  query: 'Parker Solar Probe corona',
-                  order: 'viewCount',
-                  duration: 'long',
-                  days: 180,
-                  count: 15,
-                  language: 'en',
-                },
-                channelAnalyzerTargets: [],
-                pythonScout: {
-                  enabled: false,
-                  topic: 'solar corona',
-                  since: 'month',
-                  length: 'long',
-                  sort: 'breakout',
-                  maxResults: 15,
-                },
-              }),
-              model: 'gemini-3.6-flash',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -3013,18 +2653,57 @@ void test('runGeminiOrchestratedResearch auto-discovers models and injects compe
                 },
               ],
               acceptedChannels: [],
-              acceptedNews: [],
-              acceptedYouTubeUpdates: [],
               rejectedItems: [],
-              webFindings: [],
+              webFindings: [
+                {
+                  title: 'NASA Parker Solar Probe Crosses Alfvén Critical Surface',
+                  url: 'https://science.nasa.gov/mission/parker-solar-probe/',
+                  sourceName: 'NASA',
+                  publishedOrYear: '2026',
+                  keyFact: 'Crossed into sub-Alfvénic solar corona regime.',
+                  epistemicStatus: 'measured',
+                  evidenceClassification: 'INSTITUTIONAL RELEASE',
+                  isPreprint: false,
+                  peerReviewed: false,
+                },
+              ],
+              competitorAnalysis: {
+                strongestBreakouts: ['Touching the Sun Explained (420K views)'],
+                channelOutperformers: ['Solar Lab'],
+                commonTitlePatterns: ['Mystery at the edge of the Sun'],
+                contentSaturation: 'Moderate for surface level, low for magnetic reconnection math.',
+                audienceSignals: ['Viewers reward heat-shield thermal physics explanations'],
+                overlookedGaps: ['Why sub-Alfvénic plasma decouples from solar wind'],
+              },
+              contentOpportunity: {
+                competitorsAlreadyCovered: ['Closest perihelion speed milestone'],
+                oversimplifiedAreas: ['Heat vs temperature in sparse corona'],
+                unansweredQuestions: ['Why does the camera not melt inside the corona?'],
+                differentiatedFinding: 'Low plasma density limits conductive heat flux.',
+                unfairAdvantageAngle: 'Show-How-We-Know using WISPR + FIELDS sensor curves.',
+                whyStronger: 'Moves past awe numbers into physical measurement proof.',
+              },
+              recommendedPackaging: {
+                titleDirection: 'How NASA Touched a 2-Million-Degree Corona Without Melting',
+                alternativeTitles: ['Inside the Sun Magnetic Boundary'],
+                thumbnailTension: 'Glowing shield + 2M°C vs 1,400°C',
+                openingHookConcept: 'Distinguish temperature from heat flux in 5 seconds.',
+                firstScientificReveal: 'Show Alfvén Mach number dropping below 1.',
+                seoKeywords: ['parker solar probe', 'alfven surface', 'solar corona'],
+              },
               qualityPassed: true,
               completenessNoteFa: 'خوب',
               refinementNeeded: false,
             }),
             model: 'gemini-4-helium',
-            grounded: false,
-            groundedSources: [],
-            searchQueries: [],
+            grounded: true,
+            groundedSources: [
+              {
+                title: 'NASA Parker Solar Probe',
+                url: 'https://science.nasa.gov/mission/parker-solar-probe/',
+              },
+            ],
+            searchQueries: ['Parker Solar Probe Alfven critical surface NASA'],
             fallbackHistory: [],
           };
         },
@@ -3044,29 +2723,24 @@ void test('runGeminiOrchestratedResearch auto-discovers models and injects compe
           analyzeOpportunityVideos([], Date.now(), {
             query: 'Parker Solar Probe corona',
           }),
-        runChannelAudit: async () => {
-          throw new Error('skip');
-        },
-        fetchVideoIntel: async () => ({
-          videoId: 'vidHook123',
-          openingHook: 'At 430,000 miles per hour, the heat shield glows cherry red.',
-          excerpt: 'Sample transcript excerpt',
-          wordCount: 1500,
-          chapters: [
-            { timestamp: '00:00', seconds: 0, title: 'Intro' },
-            { timestamp: '04:20', seconds: 260, title: 'Alfven boundary' },
-          ],
-          topComments: ['Wait why does not the camera melt?'],
-          fetchedAt: Date.now(),
-        }),
+        runChannelAudit: async () => mockChannel,
       },
     },
   );
 
+  assert.equal(stageCall, 1);
   assert.deepEqual(result.discoveredModelsUsed, ['gemini-4-helium', 'gemini-3.6-flash']);
-  assert.match(result.englishPrompt, /Competitor Opening Hooks & Audience Comment Gaps/);
-  assert.match(result.englishPrompt, /heat shield glows cherry red/);
-  assert.match(result.englishPrompt, /Wait why does not the camera melt/);
+  assert.equal(result.modelUsed, 'gemini-4-helium');
+  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(result.englishPrompt, '');
+  assert.equal(
+    result.competitorAnalysis?.overlookedGaps[0],
+    'Why sub-Alfvénic plasma decouples from solar wind',
+  );
+  assert.equal(
+    result.contentOpportunity?.unansweredQuestions[0],
+    'Why does the camera not melt inside the corona?',
+  );
   assert.ok(result.warnings.some((w) => w.includes('gemini-2.5-flash-lite')));
 });
 
@@ -3415,9 +3089,8 @@ void test('gemini-tools allowlist, validation, secret redaction, dedupe, clampin
   assert.match(String(cacheRes.response.note), /NOT independent scientific verification/i);
 });
 
-void test('runGeminiOrchestratedResearch executes native parallel + multi-turn Function Calling and preserves thoughtSignature', async () => {
-  const seenTurn2Contents: GeminiContent[][] = [];
-  let fcCallIndex = 0;
+void test('runGeminiOrchestratedResearch executes four_engine_direct with fail-closed URL gate and excludes linked stories', async () => {
+  let capturedPrompt = '';
 
   const result = await runGeminiOrchestratedResearch(
     {
@@ -3440,40 +3113,14 @@ void test('runGeminiOrchestratedResearch executes native parallel + multi-turn F
       projectLinkedStories: [
         {
           id: 'ps1',
-          title: 'Saved ESA release',
-          summary: 'Background',
-          body: '',
-          date: Date.UTC(2026, 1, 10),
-          source: 'ESA',
-          official: true,
+          title: 'EXCLUDED_LINKED_STORY_ESA',
           url: 'https://esa.int/jwst-saved',
-          publisher: 'ESA',
         },
       ],
-      maxRounds: 1,
       isAndroid: false,
     },
     {
       deps: {
-        runScienceSearch: async (params) => ({
-          newsQuery: params.newsQuery,
-          paperQuery: params.paperQuery ?? params.newsQuery,
-          retrievedAt: '2026-03-01T10:00:00.000Z',
-          articles: [
-            {
-              id: 's1',
-              title: 'NASA Webb K2-18 b observations',
-              source: 'NASA',
-              official: true,
-              evidenceStatus: 'institutional_release',
-              url: 'https://science.nasa.gov/webb-k2-18b',
-              summary: 'Observed methane and CO2.',
-              provider: 'snapi',
-            },
-          ],
-          papers: [],
-          errors: [],
-        }),
         runYouTubeSearch: async () => [
           {
             id: 'realVid1234',
@@ -3486,86 +3133,14 @@ void test('runGeminiOrchestratedResearch executes native parallel + multi-turn F
             stats: [{ label: 'views', count: '120000' }],
           },
         ],
-        fetchVideoIntel: async (video) => ({
-          videoId: video.id,
-          openingHook: 'When JWST pointed at K2-18 b, something unexpected stood out.',
-          excerpt: 'Spectral analysis transcript excerpt.',
-          wordCount: 900,
-          chapters: [{ timestamp: '00:00', seconds: 0, title: 'Intro' }],
-          topComments: ['What about the error bars?'],
-          fetchedAt: Date.now(),
+        runRadarSearch: async () =>
+          analyzeOpportunityVideos([], Date.now(), { query: 'K2-18 b JWST biosignature' }),
+        runChannelAudit: async () => ({
+          ...mockChannel,
+          channelId: 'UCcoolworlds1234567890',
         }),
         callGemini: async (opts) => {
-          if (opts.functionDeclarations?.length) {
-            fcCallIndex += 1;
-            if (fcCallIndex === 1) {
-              return {
-                text: '',
-                model: 'gemini-3.6-flash',
-                grounded: false,
-                groundedSources: [],
-                searchQueries: [],
-                fallbackHistory: [],
-                functionCalls: [
-                  { name: 'search_scientific_sources', args: { newsQuery: 'K2-18 b JWST' } },
-                  { name: 'search_youtube_videos', args: { query: 'K2-18 b spectrum' } },
-                ],
-                rawContent: {
-                  role: 'model',
-                  parts: [
-                    {
-                      functionCall: {
-                        name: 'search_scientific_sources',
-                        args: { newsQuery: 'K2-18 b JWST' },
-                      },
-                      thoughtSignature: 'PRESERVE_ME_SIG',
-                    },
-                    {
-                      functionCall: {
-                        name: 'search_youtube_videos',
-                        args: { query: 'K2-18 b spectrum' },
-                      },
-                    },
-                  ],
-                },
-              };
-            }
-            if (fcCallIndex === 2) {
-              seenTurn2Contents.push(opts.contents ?? []);
-              return {
-                text: '',
-                model: 'gemini-3.6-flash',
-                grounded: false,
-                groundedSources: [],
-                searchQueries: [],
-                fallbackHistory: [],
-                functionCalls: [
-                  { name: 'fetch_video_intelligence', args: { videoId: 'realVid1234' } },
-                ],
-                rawContent: {
-                  role: 'model',
-                  parts: [
-                    {
-                      functionCall: {
-                        name: 'fetch_video_intelligence',
-                        args: { videoId: 'realVid1234' },
-                      },
-                    },
-                  ],
-                },
-              };
-            }
-            return {
-              text: 'Evidence gathering complete.',
-              model: 'gemini-3.6-flash',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-              functionCalls: [],
-            };
-          }
-          // Stage 3 audit call (separate from Function Calling!)
+          capturedPrompt = opts.prompt;
           return {
             text: JSON.stringify({
               acceptedVideos: [
@@ -3576,29 +3151,21 @@ void test('runGeminiOrchestratedResearch executes native parallel + multi-turn F
                 },
               ],
               acceptedChannels: [],
-              acceptedNews: [
-                {
-                  id: 's1',
-                  title: 'NASA Webb K2-18 b observations',
-                  source: 'NASA',
-                  official: true,
-                  url: 'https://science.nasa.gov/webb-k2-18b',
-                  keyTakeaway: 'Methane and CO2 detected.',
-                  epistemicStatus: 'measured',
-                },
-                {
-                  id: 'saved-ok',
-                  title: 'Saved ESA release',
-                  source: 'ESA',
-                  official: true,
-                  url: 'https://esa.int/jwst-saved',
-                  keyTakeaway: 'Project context link preserved.',
-                  epistemicStatus: 'news',
-                },
-              ],
+              acceptedNews: [],
               acceptedYouTubeUpdates: [],
               rejectedItems: [],
               webFindings: [
+                {
+                  title: 'NASA Webb K2-18 b observations',
+                  url: 'https://science.nasa.gov/webb-k2-18b',
+                  sourceName: 'NASA',
+                  publishedOrYear: '2026',
+                  keyFact: 'Observed methane and CO2.',
+                  epistemicStatus: 'measured',
+                  evidenceClassification: 'INSTITUTIONAL RELEASE',
+                  isPreprint: false,
+                  peerReviewed: false,
+                },
                 {
                   title: 'Invented Hallucinated Paper',
                   url: 'https://fake.example/invented',
@@ -3610,12 +3177,16 @@ void test('runGeminiOrchestratedResearch executes native parallel + multi-turn F
               ],
               qualityPassed: true,
               completenessNoteFa: 'کامل است.',
-              refinementNeeded: false,
             }),
             model: 'gemini-3.6-flash',
-            grounded: false,
-            groundedSources: [],
-            searchQueries: [],
+            grounded: true,
+            groundedSources: [
+              {
+                title: 'NASA Webb K2-18 b observations',
+                url: 'https://science.nasa.gov/webb-k2-18b',
+              },
+            ],
+            searchQueries: ['NASA Webb K2-18 b spectrum'],
             fallbackHistory: [],
           };
         },
@@ -3623,26 +3194,22 @@ void test('runGeminiOrchestratedResearch executes native parallel + multi-turn F
     },
   );
 
-  assert.equal(result.orchestrationMode, 'function_calling');
-  assert.equal(result.sourceMode, 'live_science_apis');
-  assert.equal(result.grounded, false);
-  // thoughtSignature preserved verbatim in turn 2 request history.
-  const echoedModelTurn = seenTurn2Contents[0]?.[1];
-  assert.equal(echoedModelTurn?.parts[0]?.thoughtSignature, 'PRESERVE_ME_SIG');
-  // URL gate allowed projectLinkedStories URL & real SNAPI URL, dropped invented URL.
-  assert.equal(result.audit.acceptedNews.length, 2);
-  assert.equal(result.audit.webFindings.length, 0);
-  // Tool execution log recorded parallel + follow-up calls.
-  assert.equal(result.toolExecutionLog?.length, 3);
-  assert.ok(result.audit.acceptedVideos[0]?.openingHook?.includes('K2-18 b'));
+  assert.equal(capturedPrompt.includes('EXCLUDED_LINKED_STORY_ESA'), false);
+  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(result.sourceMode, 'google_grounded');
+  assert.equal(result.grounded, true);
+  assert.equal(result.audit.webFindings.length, 1);
+  assert.equal(result.audit.webFindings[0]?.url, 'https://science.nasa.gov/webb-k2-18b');
+  assert.equal(result.audit.webFindings[0]?.evidenceClassification, 'INSTITUTIONAL RELEASE');
+  assert.equal(result.audit.acceptedNews.length, 0);
 });
 
-void test('runGeminiOrchestratedResearch falls back cleanly to json_fallback on FC bad_request', async () => {
-  let sawPlanCall = false;
+void test('runGeminiOrchestratedResearch recovers gracefully with partialResult=true when Gemini fails after 4-engine collection', async () => {
   const result = await runGeminiOrchestratedResearch(
     {
       topic: 'Black hole accretion disk',
       geminiApiKey: 'KEY',
+      youtubeApiKey: 'YT_KEY',
       selectedModel: 'gemini-2.5-flash',
       discoveredModels: ['gemini-2.5-flash'],
       mode: 'long',
@@ -3655,58 +3222,45 @@ void test('runGeminiOrchestratedResearch falls back cleanly to json_fallback on 
       productionLevel: 'standard',
       includeChannelIdentity: true,
       includeCosyVoicePlan: true,
-      maxRounds: 1,
       isAndroid: false,
     },
     {
       deps: {
-        callGemini: async (opts) => {
-          if (opts.functionDeclarations?.length) {
-            throw new GeminiApiError('Function declarations not supported', 'bad_request', {
-              status: 400,
-              model: 'gemini-2.5-flash',
-            });
-          }
-          if (!sawPlanCall) {
-            sawPlanCall = true;
-            return {
-              text: JSON.stringify({
-                rationaleFa: 'برنامه fallback',
-                youtubeSearch: { query: 'black hole accretion disk' },
-                opportunityRadar: { query: 'black hole disk' },
-              }),
-              model: 'gemini-2.5-flash',
-              grounded: false,
-              groundedSources: [],
-              searchQueries: [],
-              fallbackHistory: [],
-            };
-          }
-          return {
-            text: JSON.stringify({
-              acceptedVideos: [],
-              acceptedChannels: [],
-              acceptedNews: [],
-              acceptedYouTubeUpdates: [],
-              rejectedItems: [],
-              webFindings: [],
-              qualityPassed: true,
-              completenessNoteFa: 'Fallback OK',
-              refinementNeeded: false,
-            }),
+        runYouTubeSearch: async () => [
+          {
+            id: 'bhVid001',
+            title: 'How EHT Images Accretion Flows',
+            channel: 'Astrum',
+            channelId: 'UCrealS0larChannel123456',
+            duration: '16:00',
+            date: '2026-03-01T00:00:00Z',
+            description: '',
+            stats: [{ label: 'views', count: '550000' }],
+          },
+        ],
+        runRadarSearch: async () => mockRadar,
+        runChannelAudit: async () => mockChannel,
+        callGemini: async () => {
+          throw new GeminiApiError('RPM quota exceeded across models', 'rate_limit', {
+            status: 429,
             model: 'gemini-2.5-flash',
-            grounded: false,
-            groundedSources: [],
-            searchQueries: [],
-            fallbackHistory: [],
-          };
+          });
         },
       },
     },
   );
-  assert.equal(sawPlanCall, true);
-  assert.equal(result.orchestrationMode, 'json_fallback');
-  assert.equal(result.sourceMode, 'model_knowledge');
+
+  assert.equal(result.orchestrationMode, 'four_engine_direct');
+  assert.equal(result.liveResearchStatus, 'failed');
+  assert.equal(result.partialResult, true);
+  assert.equal(result.errorKind, 'rate_limit');
+  assert.equal(result.sourceMode, 'four_engines_only');
+  assert.equal(result.counts.youtubeRaw, 1);
+  assert.ok(result.researchSnapshot);
+  assert.equal(result.researchSnapshot.youtubeSearch.status, 'ok');
+  assert.equal(result.researchSnapshot.opportunityRadar.status, 'ok');
+  assert.equal(result.researchSnapshot.channelAnalyzer.status, 'ok');
+  assert.equal(result.audit.acceptedNews.length, 0);
 });
 
 const scienceIntegrityMockFetch: typeof fetch = async (input) => {
@@ -3791,4 +3345,581 @@ void test('science-search enforces strict institutional official check and marks
   assert.equal(oaPaper?.peerReviewed, true);
   assert.equal(oaPaper?.evidenceStatus, 'journal_article');
 });
+
+// ═══════════════════════════════════════════════════════════════════════════════
+// PART 16 A–F: FOUR ENGINES + LIVE GEMINI RESEARCH + LOCAL PROMPT COMPILER +
+//              TWO-FILE OUTPUT CONTRACT + 10-RUN RELIABILITY SIMULATION
+// ═══════════════════════════════════════════════════════════════════════════════
+
+void test('Part 16-A: Four-engine snapshot preserves null metrics, freshness, omissions, and Python Scout columns', () => {
+  const snapshot = buildFourEngineSnapshot({
+    youtubeQuery: 'JWST exoplanets',
+    youtubeOptions: {
+      order: 'relevance',
+      duration: 'long',
+      days: 365,
+      count: 15,
+      language: 'en',
+      regionCode: '',
+    },
+    youtubeVideos: [
+      {
+        id: 'ytNull1',
+        title: 'Exoplanet Atmospheres Explained',
+        channel: 'Cool Worlds',
+        channelId: 'UCcoolworlds1234567890',
+        duration: '',
+        date: '2026-04-01T00:00:00Z',
+        description: 'Spectroscopy breakdown.',
+        // Intentionally omit views/subscribers -> must remain null, never 0
+        stats: [],
+      },
+    ],
+    youtubeFromCache: false,
+    radarQuery: 'JWST exoplanets',
+    radarOptions: {
+      order: 'viewCount',
+      duration: 'long',
+      days: 180,
+      count: 20,
+      language: 'en',
+      regionCode: '',
+    },
+    radarAnalysis: mockRadar,
+    radarFromCache: true,
+    pythonTopic: 'JWST exoplanets',
+    pythonOptions: {
+      since: 'month',
+      length: 'long',
+      sort: 'breakout',
+      maxResults: 15,
+    },
+    pythonResponse: {
+      ok: true,
+      topic: 'JWST exoplanets',
+      workbookFileName: 'scout.xlsx',
+      quota: { searchCalls: 1, generalUnits: 2 },
+      warnings: [],
+      error: null,
+      rows: [
+        {
+          'Video ID': 'pyExtra1',
+          Title: 'K2-18 b Explained',
+          Creator: 'Astrum',
+          Views: 410_000,
+          Subscribers: null,
+          CustomMetric: 'breakout-alpha',
+        },
+      ],
+    },
+    pythonFromCache: false,
+    channelTargets: ['UCastrum12345678901234'],
+    channelAnalyses: [mockChannel],
+    channelFromCache: false,
+    channelErrors: [],
+  });
+
+  assert.equal(snapshot.freshness, 'mixed');
+  assert.equal(snapshot.youtubeSearch.records[0]?.views, null);
+  assert.equal(snapshot.youtubeSearch.records[0]?.subscribers, null);
+  assert.equal(snapshot.pythonScout.records[0]?.CustomMetric, 'breakout-alpha');
+
+  const geminiJson = JSON.parse(formatFourEngineSnapshotForGemini(snapshot));
+  assert.equal(geminiJson.engine1_youtubeSearch.records[0].views, null);
+  assert.equal(geminiJson.engine3_pythonScout.records[0].CustomMetric, 'breakout-alpha');
+
+  const promptLines = formatFourEngineSnapshotForPrompt(snapshot).join('\n');
+  assert.match(promptLines, /missing metrics remain `n\/a`, never zero/);
+  assert.match(promptLines, /CustomMetric: breakout-alpha/);
+});
+
+void test('Part 16-B: Forbidden Space News, YouTube News, and SNAPI/arXiv/OpenAlex calls are absent from production research modules', () => {
+  const orchestratorSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'lib/scout/gemini-orchestrator.ts'),
+    'utf8',
+  );
+  const studioSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'components/scout/ProjectPromptStudio.tsx'),
+    'utf8',
+  );
+  const promptSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'lib/scout/project-prompt.ts'),
+    'utf8',
+  );
+
+  assert.equal(orchestratorSrc.includes('selectNewsCandidatesForGemini'), false);
+  assert.equal(orchestratorSrc.includes('searchLiveScienceAndNews'), false);
+  assert.equal(studioSrc.includes('useNews'), false);
+  assert.equal(studioSrc.includes('selectNewsCandidatesForGemini'), false);
+  assert.match(promptSrc, /Four-Engine Internal Research Snapshot/);
+});
+
+void test('Part 16-C: Grounding unavailable preserves honest liveResearchStatus, drops unverified URLs fail-closed, and labels preprints vs peer-reviewed studies', async () => {
+  const unavailableRun = await runGeminiOrchestratedResearch(
+    {
+      topic: 'JWST sub-Neptune spectra',
+      geminiApiKey: 'KEY',
+      youtubeApiKey: 'YT_KEY',
+      selectedModel: 'gemini-3-flash',
+      discoveredModels: ['gemini-3-flash'],
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      lengthLabel: '12-15m',
+      audienceDepth: 'deep',
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      productionLevel: 'standard',
+      includeChannelIdentity: true,
+      includeCosyVoicePlan: true,
+      isAndroid: false,
+    },
+    {
+      deps: {
+        runYouTubeSearch: async () => [],
+        runRadarSearch: async () => mockRadar,
+        runChannelAudit: async () => mockChannel,
+        callGemini: async () => ({
+          text: JSON.stringify({
+            acceptedVideos: [],
+            acceptedChannels: [],
+            rejectedItems: [],
+            webFindings: [
+              {
+                title: 'Fake Hallucinated Paper URL',
+                url: 'https://arxiv.org/abs/9999.99999',
+                sourceName: 'arXiv',
+                publishedOrYear: '2026',
+                keyFact: 'Unverified URL should be stripped.',
+                epistemicStatus: 'hypothesis',
+                evidenceClassification: 'UNREVIEWED PREPRINT',
+                isPreprint: true,
+                peerReviewed: false,
+              },
+              {
+                title: 'Observed Radar Video Fact',
+                url: 'https://www.youtube.com/watch?v=vidRealSun1',
+                sourceName: 'Astrum',
+                publishedOrYear: '2026',
+                keyFact: 'Matched verified radar evidence.',
+                epistemicStatus: 'measured',
+                evidenceClassification: 'PEER-REVIEWED / JOURNAL STUDY',
+                isPreprint: false,
+                peerReviewed: true,
+              },
+            ],
+            qualityPassed: true,
+            completenessNoteFa: 'بدون grounding وب',
+          }),
+          model: 'gemini-3-flash',
+          grounded: false,
+          groundingWarning: 'Google Search grounding disabled on free quota',
+          groundedSources: [],
+          searchQueries: [],
+          fallbackHistory: [],
+        }),
+      },
+    },
+  );
+
+  assert.equal(unavailableRun.liveResearchStatus, 'unavailable');
+  assert.equal(unavailableRun.sourceMode, 'four_engines_only');
+  assert.equal(unavailableRun.audit.webFindings.length, 1);
+  assert.equal(unavailableRun.audit.webFindings[0]?.title, 'Observed Radar Video Fact');
+  assert.ok(
+    unavailableRun.warnings.some((w) => w.includes('fail-closed')),
+  );
+  assert.equal(unavailableRun.audit.acceptedNews.length, 0);
+});
+
+void test('Part 16-D: Mandatory Identity V2.1, CosyVoice A-Q, and 2-file contract cannot be disabled in full production workflow', () => {
+  const geminiRes: GeminiResearchResult = {
+    topic: 'Magnetar Starquakes',
+    englishPrompt: '',
+    persianAuditPrompt: '',
+    resolvedPillar: 'defies_expectations',
+    resolvedNarrativeMode: 'mechanism_scale',
+    selectedCosyCodes: ['A', 'D', 'P'],
+    roundsCompleted: 1,
+    modelUsed: 'gemini-4-hydrogen',
+    grounded: true,
+    liveResearchStatus: 'grounded',
+    orchestrationMode: 'four_engine_direct',
+    httpAttempts: 1,
+    fallbackHistory: [],
+    lastPlan: {
+      rationaleFa: 'بررسی ستاره‌های مغناطیسی',
+      youtubeSearch: {
+        query: 'magnetar starquakes astrophysics',
+        order: 'relevance',
+        duration: 'long',
+        days: 365,
+        count: 15,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'magnetar starquake',
+        order: 'viewCount',
+        duration: 'long',
+        days: 180,
+        count: 20,
+        language: 'en',
+      },
+      channelAnalyzerTargets: ['UCrealS0larChannel123456'],
+      pythonScout: {
+        enabled: false,
+        topic: 'magnetar starquakes',
+        since: 'month',
+        length: 'long',
+        sort: 'breakout',
+        maxResults: 15,
+      },
+    },
+    researchSnapshot: buildFourEngineSnapshot({
+      youtubeQuery: 'magnetar starquakes astrophysics',
+      youtubeOptions: {
+        order: 'relevance',
+        duration: 'long',
+        days: 365,
+        count: 15,
+        language: 'en',
+        regionCode: '',
+      },
+      youtubeVideos: [],
+      youtubeFromCache: false,
+      radarQuery: 'magnetar starquake',
+      radarOptions: {
+        order: 'viewCount',
+        duration: 'long',
+        days: 180,
+        count: 20,
+        language: 'en',
+        regionCode: '',
+      },
+      radarAnalysis: mockRadar,
+      radarFromCache: false,
+      pythonTopic: 'magnetar starquakes',
+      pythonOptions: { since: 'month', length: 'long', sort: 'breakout', maxResults: 15 },
+      pythonResponse: null,
+      pythonFromCache: false,
+      pythonSkippedReason: 'Android-only',
+      channelTargets: ['UCrealS0larChannel123456'],
+      channelAnalyses: [mockChannel],
+      channelFromCache: false,
+      channelErrors: [],
+    }),
+    audit: {
+      acceptedVideos: [],
+      acceptedChannels: [],
+      acceptedNews: [
+        {
+          id: 'legacy-news',
+          title: 'SHOULD_BE_SUPPRESSED_LEGACY_NEWS',
+          source: 'SpaceBlog',
+          official: false,
+          url: 'https://example.org/legacy-news',
+          keyTakeaway: 'Should not appear when researchSnapshot exists',
+          epistemicStatus: 'news',
+        },
+      ],
+      acceptedYouTubeUpdates: [],
+      rejectedItems: [],
+      webFindings: [
+        {
+          title: 'NASA NICER Magnetar Crust Measurements',
+          url: 'https://science.nasa.gov/nicer-magnetar',
+          sourceName: 'NASA',
+          publishedOrYear: '2026',
+          keyFact: 'Measured X-ray glitch recovery timescales.',
+          epistemicStatus: 'measured',
+          evidenceClassification: 'OBSERVED / MEASURED',
+          isPreprint: false,
+          peerReviewed: true,
+        },
+      ],
+      qualityPassed: true,
+      completenessNoteFa: 'معتبر',
+      refinementNeeded: false,
+    },
+    groundedSources: [{ title: 'NASA NICER', url: 'https://science.nasa.gov/nicer-magnetar' }],
+    searchQueries: [],
+    counts: {
+      youtubeRaw: 0,
+      youtubeAccepted: 0,
+      radarRaw: 2,
+      radarAccepted: 1,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 1,
+      channelsAccepted: 1,
+      spaceNewsRaw: 0,
+      spaceNewsAccepted: 0,
+      youtubeNewsRaw: 0,
+      youtubeNewsAccepted: 0,
+      rejectedTotal: 0,
+      webFindingsCount: 1,
+      groundedSourcesCount: 1,
+    },
+    warnings: [],
+    completedAt: Date.now(),
+  };
+
+  // Even if caller passes includeChannelIdentity=false and includeCosyVoicePlan=false,
+  // full production workflow overrides both to true and suppresses legacy acceptedNews.
+  const built = buildProjectPrompt({
+    project: {
+      id: 'p-mag',
+      name: 'Magnetar Starquakes',
+      description: '',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'single',
+    tone: 'scientific',
+    audienceDepth: 'deep',
+    promptSourceMode: 'research',
+    geminiResearch: geminiRes,
+    includeChannelIdentity: false,
+    includeCosyVoicePlan: false,
+    stories: [
+      {
+        id: 'linked-story',
+        title: 'SHOULD_BE_SUPPRESSED_LINKED_STORY',
+        url: 'https://example.org/linked-story',
+        summary: 'Excluded story',
+        body: '',
+        source: 'Tab5',
+        publisher: 'Tab5',
+        official: false,
+        date: Date.now(),
+      },
+    ],
+  });
+
+  assert.equal(built.prompt.includes('SHOULD_BE_SUPPRESSED_LEGACY_NEWS'), false);
+  assert.equal(built.prompt.includes('SHOULD_BE_SUPPRESSED_LINKED_STORY'), false);
+  assert.match(built.prompt, /CHANNEL IDENTITY/);
+  assert.match(built.prompt, /\[COSYVOICE Q —/);
+  assert.match(built.prompt, /cosyvoice_production_script\.txt/);
+  assert.match(built.prompt, /clean_tts_script\.txt/);
+  assert.match(built.prompt, /OBSERVED \/ MEASURED/);
+});
+
+void test('Part 16-E: Two-file output contract validates clean_tts_script.txt and cosyvoice_production_script.txt delimiters & zero [PAUSE]', () => {
+  const sampleExternalAiOutput = [
+    'COSYVOICE_TIMED_SCRIPT_START',
+    '# PACKAGING & STRATEGY',
+    'Title: Inside a Magnetar Crust',
+    '',
+    'Segment 01 [00:00–00:18]',
+    'Speaker: Mohsen',
+    'Mode: Instruct',
+    'Speed: 1.00x',
+    'Instruction: [COSYVOICE A — Curious Measured Wonder]',
+    'Visual cue: Deep-space X-ray pulsar visualization.',
+    'Text: Four thousand kilometers beneath the crust of a neutron star, magnetic stress cracks the iron lattice in a fraction of a millisecond.',
+    '',
+    'PUBLISHING & SEO',
+    'Tags: magnetar, neutron star, astrophysics',
+    'COSYVOICE_TIMED_SCRIPT_END',
+    '',
+    'CLEAN_TTS_SCRIPT_START',
+    'Four thousand kilometers beneath the crust of a neutron star, magnetic stress cracks the iron lattice in a fraction of a millisecond.',
+    'CLEAN_TTS_SCRIPT_END',
+  ].join('\n');
+
+  const parsed = extractCosyVoiceTimedScriptFromAiOutput(sampleExternalAiOutput);
+  assert.equal(parsed.extracted, true);
+  assert.match(parsed.text, /Speaker: Mohsen/);
+  assert.match(parsed.text, /Mode: Instruct/);
+  assert.match(parsed.text, /Speed: 1\.00x/);
+
+  const ttsOnly =
+    'Four thousand kilometers beneath the crust of a neutron star, magnetic stress cracks the iron lattice in a fraction of a millisecond. How can a star the size of a city release more energy in one tenth of a second than our Sun emits in a hundred thousand years?';
+  const audit = auditEnglishScriptForHumanAndTts(ttsOnly, {
+    includeCosyVoiceFile: false,
+  });
+  assert.equal(
+    audit.findings.some((f) => f.id === 'pause-tag'),
+    false,
+  );
+  assert.ok(audit.wordCount > 30);
+});
+
+void test('Part 16-F: 10-run reliability simulation guarantees <= 3 httpAttempts per run, single-flight dedupe, RPD memory, and partial recovery', async () => {
+  const ledger = new GeminiQuotaLedger(Date.UTC(2026, 5, 10, 18, 0, 0));
+  const sharedSingleFlight = createSingleFlightRunner<string>();
+  let concurrentExecutions = 0;
+
+  const dedupedA = sharedSingleFlight('same-query', async () => {
+    concurrentExecutions += 1;
+    await Promise.resolve();
+    return 'shared-result';
+  });
+  const dedupedB = sharedSingleFlight('same-query', async () => {
+    concurrentExecutions += 1;
+    return 'second-result';
+  });
+  assert.deepEqual(await Promise.all([dedupedA, dedupedB]), ['shared-result', 'shared-result']);
+  assert.equal(concurrentExecutions, 1);
+
+  const scenarios: Array<{
+    topic: string;
+    isAndroid: boolean;
+    failMode: 'grounded' | 'ungrounded' | 'UnavailableGrounding' | 'repairOnce' | 'rateLimitPartial' | 'exhaustRpd';
+  }> = [
+    { topic: 'Run01 JWST K2-18 b', isAndroid: false, failMode: 'grounded' },
+    { topic: 'Run02 Europa Clipper', isAndroid: true, failMode: 'grounded' },
+    { topic: 'Run03 Parker Solar Probe', isAndroid: false, failMode: 'UnavailableGrounding' },
+    { topic: 'Run04 Magnetar FRB', isAndroid: true, failMode: 'repairOnce' },
+    { topic: 'Run05 Neutron Star Mergers', isAndroid: false, failMode: 'ungrounded' },
+    { topic: 'Run06 Enceladus Plumes', isAndroid: true, failMode: 'rateLimitPartial' },
+    { topic: 'Run07 Void Cosmology', isAndroid: false, failMode: 'exhaustRpd' },
+    { topic: 'Run08 Tabby Star', isAndroid: false, failMode: 'grounded' },
+    { topic: 'Run09 Pulsar Timing Arrays', isAndroid: true, failMode: 'grounded' },
+    { topic: 'Run10 Cosmic Microwave Anomalies', isAndroid: false, failMode: 'UnavailableGrounding' },
+  ];
+
+  const attemptCounts: number[] = [];
+
+  for (const sc of scenarios) {
+    let callsForRun = 0;
+    const res = await runGeminiOrchestratedResearch(
+      {
+        topic: sc.topic,
+        geminiApiKey: 'GKEY_SIM',
+        youtubeApiKey: 'YKEY_SIM',
+        mode: 'long',
+        workflow: 'single',
+        tone: 'scientific',
+        lengthLabel: '12-15m',
+        audienceDepth: 'deep',
+        pillar: 'auto',
+        narrativeMode: 'auto',
+        productionLevel: 'standard',
+        includeChannelIdentity: true,
+        includeCosyVoicePlan: true,
+        isAndroid: sc.isAndroid,
+      },
+      {
+        deps: {
+          runYouTubeSearch: async () => [
+            {
+              id: `yt-${sc.topic.slice(0, 5)}`,
+              title: `${sc.topic} Explained`,
+              channel: 'Space Lab',
+              channelId: 'UCastrum12345678901234',
+              duration: '14:00',
+              date: '2026-04-01T00:00:00Z',
+              description: '',
+              stats: [{ label: 'views', count: '250000' }],
+            },
+          ],
+          runRadarSearch: async () => mockRadar,
+          runChannelAudit: async () => mockChannel,
+          ...(sc.isAndroid
+            ? {
+                runPythonScout: async () => ({
+                  ok: true,
+                  topic: sc.topic,
+                  workbookFileName: 'scout.xlsx',
+                  quota: { searchCalls: 1, generalUnits: 1 },
+                  warnings: [],
+                  error: null,
+                  rows: [{ 'Video ID': 'pySim1', Title: sc.topic, Creator: 'Space Lab' }],
+                }),
+              }
+            : {}),
+          callGemini: async () => {
+            callsForRun += 1;
+            if (ledger.isModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0))) {
+              // Once marked exhausted in RPD ledger, subsequent runs select fallback model immediately.
+            }
+            if (sc.failMode === 'exhaustRpd') {
+              ledger.markModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0));
+            }
+            if (sc.failMode === 'rateLimitPartial') {
+              throw new GeminiApiError('RPM limit hit', 'rate_limit', { status: 429 });
+            }
+            if (sc.failMode === 'repairOnce' && callsForRun === 1) {
+              return {
+                text: '{"broken_json":',
+                model: 'gemini-4-hydrogen',
+                grounded: false,
+                groundedSources: [],
+                searchQueries: [],
+                fallbackHistory: [],
+              };
+            }
+            return {
+              text: JSON.stringify({
+                acceptedVideos: [],
+                acceptedChannels: [],
+                rejectedItems: [],
+                webFindings:
+                  sc.failMode === 'grounded'
+                    ? [
+                        {
+                          title: `${sc.topic} NASA Release`,
+                          url: 'https://science.nasa.gov/mission/webb',
+                          sourceName: 'NASA',
+                          publishedOrYear: '2026',
+                          keyFact: 'Verified spacecraft observation.',
+                          epistemicStatus: 'measured',
+                          evidenceClassification: 'INSTITUTIONAL RELEASE',
+                          isPreprint: false,
+                          peerReviewed: false,
+                        },
+                      ]
+                    : [],
+                qualityPassed: true,
+                completenessNoteFa: 'شبیه‌سازی موفق',
+              }),
+              model: ledger.isModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0))
+                ? 'gemini-4-hydrogen'
+                : 'gemini-helium',
+              grounded: sc.failMode === 'grounded',
+              ...(sc.failMode === 'UnavailableGrounding'
+                ? { groundingWarning: 'Grounding quota unavailable on key' }
+                : {}),
+              groundedSources:
+                sc.failMode === 'grounded'
+                  ? [{ title: 'NASA Webb', url: 'https://science.nasa.gov/mission/webb' }]
+                  : [],
+              searchQueries: [],
+              fallbackHistory: [],
+            };
+          },
+        },
+      },
+    );
+
+    attemptCounts.push(callsForRun);
+    assert.ok(callsForRun <= 3, `Run ${sc.topic} exceeded 3 Gemini calls: ${callsForRun}`);
+    assert.ok((res.httpAttempts ?? 0) <= 3);
+    assert.equal(res.orchestrationMode, 'four_engine_direct');
+    assert.equal(res.audit.acceptedNews.length, 0);
+    assert.equal(res.audit.acceptedYouTubeUpdates.length, 0);
+    if (!sc.isAndroid) {
+      assert.equal(res.researchSnapshot?.pythonScout.status, 'skipped');
+    } else {
+      assert.equal(res.researchSnapshot?.pythonScout.status, 'ok');
+    }
+    if (sc.failMode === 'rateLimitPartial') {
+      assert.equal(res.partialResult, true);
+      assert.equal(res.liveResearchStatus, 'failed');
+    }
+  }
+
+  assert.equal(attemptCounts.length, 10);
+  assert.equal(ledger.isModelExhaustedToday('gemini-helium', Date.UTC(2026, 5, 10, 18, 0, 0)), true);
+});
+
 

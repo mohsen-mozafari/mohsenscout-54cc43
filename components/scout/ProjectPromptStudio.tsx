@@ -99,11 +99,9 @@ import {
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
-import { useNews } from '@/lib/scout/news-store';
 import {
   buildStudioMetaParts,
   resolveWorkflowCopyLabel,
-  selectNewsCandidatesForGemini,
 } from '@/lib/scout/prompt-studio';
 import { useResearch } from '@/lib/scout/research-store';
 import type { GeminiScriptAuditContext, ProjectStudioPrefs } from '@/lib/scout/gemini-types';
@@ -242,6 +240,13 @@ export function ProjectPromptStudio({
   const manualTopic = storedPrefs?.manualTopic ?? project.name;
   const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
   const isManualMode = promptSourceMode === 'manual';
+  const isFullProductionWorkflow = !isManualMode && workflow === 'single' && mode === 'long';
+  const effectiveIncludeChannelIdentity = isFullProductionWorkflow
+    ? true
+    : includeChannelIdentity;
+  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow
+    ? true
+    : includeCosyVoicePlan;
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
   const scriptCheckInput = scriptCheckByProject[project.id] ?? '';
 
@@ -410,21 +415,21 @@ export function ProjectPromptStudio({
     () =>
       buildProjectPrompt({
         project,
-        stories,
-        videos,
+        stories: isManualMode ? stories : [],
+        videos: isManualMode ? videos : [],
         annotations,
         timestampNotes,
         glossary,
-        cachedArticles: activeCachedArticles,
-        videoTranscripts,
+        cachedArticles: isManualMode ? activeCachedArticles : undefined,
+        videoTranscripts: isManualMode ? videoTranscripts : undefined,
         liveResearchSummary: null,
         geminiResearch: isManualMode ? null : geminiResult,
         offlineIntel: null,
         includeOfflineNewsIntel: false,
         includeRadarIntel: false,
         includeChannelIntel: false,
-        includeChannelIdentity,
-        includeCosyVoicePlan,
+        includeChannelIdentity: effectiveIncludeChannelIdentity,
+        includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
         pillar,
         narrativeMode,
         productionLevel,
@@ -449,10 +454,10 @@ export function ProjectPromptStudio({
       annotations,
       audienceDepth,
       customFocus,
+      effectiveIncludeChannelIdentity,
+      effectiveIncludeCosyVoicePlan,
       geminiResult,
       glossary,
-      includeChannelIdentity,
-      includeCosyVoicePlan,
       includeProjectLinksInManual,
       isManualMode,
       manualBrief,
@@ -492,7 +497,7 @@ export function ProjectPromptStudio({
       previewTab === 'check' && scriptCheckInput.trim()
         ? auditEnglishScriptForHumanAndTts(scriptCheckInput, {
             useRawInput: useRawAuditInput,
-            includeCosyVoiceFile: includeCosyVoicePlan,
+            includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
             cosyVoiceCodes: built.embeddedCosyVoiceCodes,
           })
         : null,
@@ -500,7 +505,7 @@ export function ProjectPromptStudio({
       previewTab,
       scriptCheckInput,
       useRawAuditInput,
-      includeCosyVoicePlan,
+      effectiveIncludeCosyVoicePlan,
       built.embeddedCosyVoiceCodes,
     ],
   );
@@ -734,14 +739,6 @@ export function ProjectPromptStudio({
 
       const combinedBrief = [project.description, customFocus].filter(Boolean).join('\n').trim();
 
-      const newsState = useNews.getState();
-      const { spaceNewsCandidates, youtubeNewsCandidates } = selectNewsCandidatesForGemini({
-        topic: topicText,
-        brief: combinedBrief,
-        spaceItems: newsState.space.items,
-        youtubeItems: newsState.youtube.items,
-      });
-
       const res = await runGeminiOrchestratedResearch(
         {
           topic: topicText,
@@ -761,22 +758,17 @@ export function ProjectPromptStudio({
           productionLevel,
           voiceCard: voiceSummary,
           voiceCardObject: voiceCard,
-          includeChannelIdentity,
-          includeCosyVoicePlan,
+          includeChannelIdentity: effectiveIncludeChannelIdentity,
+          includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
           includePersianTranslations: true,
           persianOutputStyle: persianStyle,
           persianStyle,
           requireWebVerification,
           customFocus,
           selectedAngle,
-          spaceNewsCandidates,
-          youtubeNewsCandidates,
-          projectLinkedStories: stories,
-          projectLinkedVideos: videos,
           annotations,
           timestampNotes,
           glossary,
-          maxRounds: 3,
           isAndroid: Platform.OS === 'android',
         },
         {
@@ -907,7 +899,7 @@ export function ProjectPromptStudio({
           workflow,
           lengthLabel,
           audienceDepth,
-          includeCosyVoicePlan,
+          includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
           cosyVoiceCodes: built.embeddedCosyVoiceCodes,
           localReport: scriptAudit,
           researchContext,
@@ -1011,8 +1003,8 @@ export function ProjectPromptStudio({
   const summaryBits = isManualMode
     ? [
         'حالت موضوع دستی (بدون رادار، اخبار، پایتون و API یوتیوب)',
-        includeChannelIdentity ? 'هویت کانال V2.1' : 'بدون تزریق هویت',
-        includeCosyVoicePlan
+        effectiveIncludeChannelIdentity ? 'هویت کانال V2.1' : 'بدون تزریق هویت',
+        effectiveIncludeCosyVoicePlan
           ? `CosyVoice (${built.embeddedCosyVoiceCodes.join('·')})`
           : 'بدون کد صدا',
         ...(includeProjectLinksInManual && (built.storyCount > 0 || built.videoCount > 0)
@@ -1022,10 +1014,10 @@ export function ProjectPromptStudio({
     : geminiResult
       ? [
           `مدل Gemini: ${geminiResult.modelUsed}`,
-          `${geminiResult.counts.youtubeAccepted} یوتیوب`,
-          `${geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted} رادار/پایتون`,
-          `${geminiResult.counts.channelsAccepted} کانال`,
-          `${geminiResult.counts.webFindingsCount + geminiResult.counts.spaceNewsAccepted + geminiResult.counts.youtubeNewsAccepted} خبر و علم`,
+          `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.youtubeSearch.includedCount : geminiResult.counts.youtubeAccepted} یوتیوب`,
+          `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.opportunityRadar.includedCount + geminiResult.researchSnapshot.pythonScout.includedCount : geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted} رادار/پایتون`,
+          `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.channelAnalyzer.includedCount : geminiResult.counts.channelsAccepted} کانال`,
+          `${geminiResult.counts.webFindingsCount} یافته زنده وب`,
           ...(geminiResult.counts.rejectedTotal > 0
             ? [`${geminiResult.counts.rejectedTotal} نویز حذف‌شده`]
             : []),
@@ -1097,7 +1089,7 @@ export function ProjectPromptStudio({
             title={
               copiedTarget === 'fix'
                 ? 'دستور اصلاح کپی شد'
-                : includeCosyVoicePlan
+                : effectiveIncludeCosyVoicePlan
                   ? 'کپی اصلاح (۲ فایل .txt)'
                   : 'کپی اصلاح (۱ فایل .txt)'
             }
@@ -1351,9 +1343,9 @@ export function ProjectPromptStudio({
           </View>
 
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            اخبار داخلی اپ دیگر به پرامپت تزریق نمی‌شوند. با زدن دکمه بالا، Gemini خودش در چند دور
-            کوئری‌های اخبار علمی زنده (SNAPI)، مقالات نجوم (arXiv / OpenAlex)، یوتیوب، رادار، پایتون
-            اسکات و کانال‌های کشف‌شده مرتبط را اجرا و ممیزی می‌کند.
+            اخبار داخلی اپ (Space News / YouTube News) به این بخش متصل نیستند. با زدن دکمه بالا،
+            ۴ موتور تحقیق داخلی (یوتیوب، رادار، پایتون اسکات و آنالیز کانال) اجرا می‌شوند و Gemini
+            تحقیق زنده علمی وب و تحلیل کل اسنپ‌شات را انجام می‌دهد؛ سپس کامپایلر محلی پرامپت کامل را می‌سازد.
           </Text>
 
           {!geminiConfigured && (
@@ -1376,11 +1368,15 @@ export function ProjectPromptStudio({
             </View>
           )}
 
-          {/* 4-column summary strip (strictly 0 until Gemini runs) */}
+          {/* 4-column summary strip (strictly 0 until research runs) */}
           <View style={styles.engineStrip}>
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
-                {geminiResult ? geminiResult.counts.youtubeAccepted : 0}
+                {geminiResult
+                  ? geminiResult.researchSnapshot
+                    ? geminiResult.researchSnapshot.youtubeSearch.includedCount
+                    : geminiResult.counts.youtubeAccepted
+                  : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>یوتیوب</Text>
             </View>
@@ -1388,7 +1384,10 @@ export function ProjectPromptStudio({
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
                 {geminiResult
-                  ? geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted
+                  ? geminiResult.researchSnapshot
+                    ? geminiResult.researchSnapshot.opportunityRadar.includedCount +
+                      geminiResult.researchSnapshot.pythonScout.includedCount
+                    : geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted
                   : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>رادار/پایتون</Text>
@@ -1396,20 +1395,20 @@ export function ProjectPromptStudio({
             <View style={styles.engineDivider} />
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
-                {geminiResult ? geminiResult.counts.channelsAccepted : 0}
+                {geminiResult
+                  ? geminiResult.researchSnapshot
+                    ? geminiResult.researchSnapshot.channelAnalyzer.includedCount
+                    : geminiResult.counts.channelsAccepted
+                  : 0}
               </Text>
               <Text style={[styles.engineKey, styles.faRtl]}>کانال‌ها</Text>
             </View>
             <View style={styles.engineDivider} />
             <View style={styles.engineCell}>
               <Text style={styles.engineVal}>
-                {geminiResult
-                  ? geminiResult.counts.webFindingsCount +
-                    geminiResult.counts.spaceNewsAccepted +
-                    geminiResult.counts.youtubeNewsAccepted
-                  : 0}
+                {geminiResult ? geminiResult.counts.webFindingsCount : 0}
               </Text>
-              <Text style={[styles.engineKey, styles.faRtl]}>اخبار و علم</Text>
+              <Text style={[styles.engineKey, styles.faRtl]}>علم زنده وب</Text>
             </View>
           </View>
 
@@ -1442,36 +1441,35 @@ export function ProjectPromptStudio({
                   <Text style={[styles.liveQueryText, styles.enLtr]}>
                     {geminiResult.modelUsed} · R{geminiResult.roundsCompleted}
                     {geminiResult.orchestrationMode
-                      ? ` · ${geminiResult.orchestrationMode === 'function_calling' ? 'Tools' : 'JSON Fallback'}`
+                      ? ` · ${
+                          geminiResult.orchestrationMode === 'four_engine_direct'
+                            ? '4-Engine Direct'
+                            : geminiResult.orchestrationMode === 'function_calling'
+                              ? 'Tools'
+                              : 'JSON Fallback'
+                        }`
                       : ''}
                     {typeof geminiResult.httpAttempts === 'number'
                       ? ` · ${geminiResult.httpAttempts} req`
                       : ''}
                     {' · '}
-                    {geminiResult.sourceMode === 'google_grounded'
+                    {geminiResult.liveResearchStatus === 'grounded'
                       ? 'Google Grounded'
-                      : geminiResult.sourceMode === 'live_science_apis'
-                        ? 'Live Science APIs'
-                        : geminiResult.sourceMode === 'news_cache'
-                          ? 'News Cache'
-                          : geminiResult.sourceMode === 'model_knowledge'
-                            ? 'Model Knowledge'
-                            : geminiResult.grounded && geminiResult.groundedSources.length > 0
+                      : geminiResult.liveResearchStatus === 'unavailable'
+                        ? 'Web Grounding Unavailable'
+                        : geminiResult.liveResearchStatus === 'failed'
+                          ? 'Partial (Gemini Failed)'
+                          : geminiResult.liveResearchStatus === 'ungrounded'
+                            ? 'Ungrounded'
+                            : geminiResult.sourceMode === 'google_grounded'
                               ? 'Google Grounded'
-                              : (geminiResult.counts.scienceNewsFound ?? 0) +
-                                    (geminiResult.counts.sciencePapersFound ?? 0) >
-                                  0
-                                ? 'Live Science APIs'
-                                : 'Model Knowledge'}
+                              : '4-Engine Only'}
                   </Text>
                   <Text style={[styles.liveSummaryText, styles.faRtl]}>
                     {displayFaText(
-                      geminiResult.counts.youtubeRaw === 0 &&
-                        geminiResult.counts.radarRaw === 0 &&
-                        geminiResult.counts.channelsRaw === 0 &&
-                        geminiResult.warnings.some((w) => w.includes('YouTube Data API'))
-                        ? `حالت بدون YouTube API: ${geminiResult.counts.webFindingsCount} مقاله/منبع علمی · ${geminiResult.counts.spaceNewsAccepted} خبر زنده فضا استخراج شد.`
-                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.spaceNewsAccepted} خبر زنده · ${geminiResult.counts.webFindingsCount} مقاله/منبع علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
+                      geminiResult.researchSnapshot
+                        ? `۴ موتور: YT=${geminiResult.researchSnapshot.youtubeSearch.status}(${geminiResult.researchSnapshot.youtubeSearch.includedCount}) · Radar=${geminiResult.researchSnapshot.opportunityRadar.status}(${geminiResult.researchSnapshot.opportunityRadar.includedCount}) · Python=${geminiResult.researchSnapshot.pythonScout.status}(${geminiResult.researchSnapshot.pythonScout.includedCount}) · Channels=${geminiResult.researchSnapshot.channelAnalyzer.status}(${geminiResult.researchSnapshot.channelAnalyzer.includedCount}) · وب زنده: ${geminiResult.counts.webFindingsCount}${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`
+                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.webFindingsCount} یافته علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
                 </View>
@@ -1940,58 +1938,72 @@ export function ProjectPromptStudio({
         <View style={styles.optionsRow}>
           <PressableFeedback
             accessibilityRole="switch"
-            accessibilityState={{ checked: includeChannelIdentity }}
+            accessibilityState={{
+              checked: effectiveIncludeChannelIdentity,
+              disabled: isFullProductionWorkflow,
+            }}
             onPress={() => {
+              if (isFullProductionWorkflow) return;
               const next = !includeChannelIdentity;
               setIncludeChannelIdentity(next);
               persistPrefs({ includeChannelIdentity: next });
               resetFeedback();
             }}
-            style={[styles.toggleChip, includeChannelIdentity && styles.toggleChipActive]}
+            style={[styles.toggleChip, effectiveIncludeChannelIdentity && styles.toggleChipActive]}
           >
             <Compass
               size={14}
-              color={includeChannelIdentity ? palette.live : palette.quiet}
+              color={effectiveIncludeChannelIdentity ? palette.live : palette.quiet}
               strokeWidth={2}
             />
             <Text
               style={[
                 styles.toggleText,
                 styles.faRtl,
-                includeChannelIdentity && styles.toggleTextActive,
+                effectiveIncludeChannelIdentity && styles.toggleTextActive,
               ]}
             >
-              تزریق هوشمند هویت کانال
+              تزریق هوشمند هویت کانال{isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
             </Text>
           </PressableFeedback>
 
           <PressableFeedback
             accessibilityRole="switch"
-            accessibilityState={{ checked: includeCosyVoicePlan }}
+            accessibilityState={{
+              checked: effectiveIncludeCosyVoicePlan,
+              disabled: isFullProductionWorkflow,
+            }}
             onPress={() => {
+              if (isFullProductionWorkflow) return;
               const next = !includeCosyVoicePlan;
               setIncludeCosyVoicePlan(next);
               persistPrefs({ includeCosyVoicePlan: next });
               resetFeedback();
             }}
-            style={[styles.toggleChip, includeCosyVoicePlan && styles.toggleChipActive]}
+            style={[styles.toggleChip, effectiveIncludeCosyVoicePlan && styles.toggleChipActive]}
           >
             <Volume2
               size={14}
-              color={includeCosyVoicePlan ? palette.live : palette.quiet}
+              color={effectiveIncludeCosyVoicePlan ? palette.live : palette.quiet}
               strokeWidth={2}
             />
             <Text
               style={[
                 styles.toggleText,
                 styles.faRtl,
-                includeCosyVoicePlan && styles.toggleTextActive,
+                effectiveIncludeCosyVoicePlan && styles.toggleTextActive,
               ]}
             >
               پروفایل CosyVoice 3 ({built.embeddedCosyVoiceCodes.join('·')})
+              {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
             </Text>
           </PressableFeedback>
         </View>
+        {isFullProductionWorkflow && (
+          <Text style={[styles.toneHint, styles.faRtl]}>
+            در حالت تولید کامل ویدئو (پیش‌فرض)، هویت کانال V2.1، کدهای A–Q و خروجی دقیق ۲ فایل متنی اجباری هستند.
+          </Text>
+        )}
 
         <View style={styles.group}>
           <View style={styles.groupHead}>
@@ -2638,7 +2650,7 @@ export function ProjectPromptStudio({
             <Text style={[styles.toneHint, styles.faRtl]}>
               محتوای فایل clean_tts_script.txt یا cosyvoice_production_script.txt (یا کل پاسخ AI) را
               اینجا بچسبان؛ متن خالص گوینده بررسی می‌شود و پرامپت اصلاح{' '}
-              {includeCosyVoicePlan
+              {effectiveIncludeCosyVoicePlan
                 ? 'دوباره هر دو فایل قابل دانلود (اسکریپت خالص + CosyVoice تایم‌استمپ‌شده) را بدون پرکردن چت می‌خواهد'
                 : 'فایل قابل دانلود اسکریپت خالص را بدون پرکردن چت می‌خواهد'}
               :

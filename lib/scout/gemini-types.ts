@@ -146,6 +146,9 @@ export interface GeminiVerifiedWebFinding {
   publishedOrYear: string;
   keyFact: string;
   epistemicStatus: 'measured' | 'hypothesis' | 'open_question' | 'news';
+  evidenceClassification?: GeminiEvidenceClassification;
+  isPreprint?: boolean;
+  peerReviewed?: boolean;
 }
 
 export interface GeminiEpisodeBrief {
@@ -202,6 +205,187 @@ export interface GeminiTabSummaryCounts {
   sciencePapersFound?: number;
 }
 
+export type GeminiSourceMode =
+  | 'google_grounded'
+  | 'live_science_apis'
+  | 'news_cache'
+  | 'model_knowledge'
+  | 'four_engines_only';
+
+export type GeminiLiveResearchStatus =
+  | 'grounded'
+  | 'unavailable'
+  | 'ungrounded'
+  | 'failed';
+
+export type EngineRunStatus = 'ok' | 'skipped' | 'failed' | 'empty';
+
+export type GeminiEvidenceClassification =
+  | 'OBSERVED / MEASURED'
+  | 'PUBLISHED SCIENTIFIC INTERPRETATION'
+  | 'THEORETICAL MODEL'
+  | 'ESTIMATE / DEBATED'
+  | 'PREPRINT'
+  | 'VERIFIED JOURNAL-PUBLISHED WORK'
+  | 'INSTITUTIONAL RELEASE'
+  | 'NEWS REPORT'
+  | 'NEEDS VERIFICATION';
+
+export interface YouTubeSearchEngineRecord {
+  videoId: string;
+  title: string;
+  url: string;
+  channel: string;
+  channelId: string | null;
+  views: number | null;
+  subscribers: number | null;
+  publishedAt: string | null;
+  duration: string | null;
+  relevanceRank: number;
+  query: string;
+  retrievedAt: string;
+}
+
+export interface OpportunityRadarEngineRecord {
+  videoId: string;
+  title: string;
+  url: string;
+  channel: string;
+  channelId: string | null;
+  views: number | null;
+  subscribers: number | null;
+  viewsPerSub: number | null;
+  viewsPerDay: number | null;
+  momentumScore: number | null;
+  band: string | null;
+  relativeToMedian: number | null;
+  baselineKind: string | null;
+  publishedAt: string | null;
+  sampleConfidence: string | null;
+  query: string;
+  retrievedAt: string;
+}
+
+export interface ChannelAnalyzerOutlierRecord {
+  videoId: string;
+  title: string;
+  url: string;
+  views: number | null;
+  likes: number | null;
+  comments: number | null;
+  viewsPerDay: number | null;
+  outlierScore: number | null;
+  peerOutlierScore: number | null;
+  momentumScore: number | null;
+  band: string | null;
+  publishedAt: string | null;
+}
+
+export interface ChannelAnalyzerEngineRecord {
+  channelId: string;
+  title: string;
+  subscriberCount: number | null;
+  medianViews: number | null;
+  meanViews: number | null;
+  uploadsPerMonth: number | null;
+  sampleSize: number;
+  sampleConfidence: string;
+  winningTitleWords: string[];
+  titlePatterns: string[];
+  topOutliers: ChannelAnalyzerOutlierRecord[];
+  retrievedAt: string;
+}
+
+export interface FourEngineResearchSnapshot {
+  collectedAt: string;
+  freshness: 'live' | 'cached' | 'mixed';
+  youtubeSearch: {
+    status: EngineRunStatus;
+    query: string;
+    options?: Record<string, unknown>;
+    retrievedAt: string;
+    fromCache: boolean;
+    totalAvailable: number;
+    includedCount: number;
+    omittedCount: number;
+    selectionRule?: string;
+    error?: string;
+    records: YouTubeSearchEngineRecord[];
+  };
+  opportunityRadar: {
+    status: EngineRunStatus;
+    query: string;
+    options?: Record<string, unknown>;
+    methodology: string;
+    sampleConfidence?: string;
+    medianViews: number | null;
+    medianViewsPerDay: number | null;
+    marketSignal?: string;
+    retrievedAt: string;
+    fromCache: boolean;
+    totalAvailable: number;
+    includedCount: number;
+    omittedCount: number;
+    selectionRule?: string;
+    error?: string;
+    records: OpportunityRadarEngineRecord[];
+  };
+  pythonScout: {
+    status: EngineRunStatus;
+    topic: string;
+    options?: Record<string, unknown>;
+    ok: boolean;
+    retrievedAt: string;
+    fromCache: boolean;
+    totalAvailable: number;
+    includedCount: number;
+    omittedCount: number;
+    selectionRule?: string;
+    warnings: string[];
+    error?: string;
+    skippedReason?: string;
+    records: Array<Record<string, unknown>>;
+  };
+  channelAnalyzer: {
+    status: EngineRunStatus;
+    targetIds: string[];
+    retrievedAt: string;
+    fromCache: boolean;
+    totalAvailable: number;
+    includedCount: number;
+    omittedCount: number;
+    errors: string[];
+    channels: ChannelAnalyzerEngineRecord[];
+  };
+}
+
+export interface GeminiCompetitorAnalysis {
+  strongestBreakouts: string[];
+  channelOutperformers: string[];
+  commonTitlePatterns: string[];
+  contentSaturation: string;
+  audienceSignals: string[];
+  overlookedGaps: string[];
+}
+
+export interface GeminiContentOpportunity {
+  competitorsAlreadyCovered: string[];
+  oversimplifiedAreas: string[];
+  unansweredQuestions: string[];
+  differentiatedFinding: string;
+  unfairAdvantageAngle: string;
+  whyStronger: string;
+}
+
+export interface GeminiRecommendedPackaging {
+  titleDirection: string;
+  alternativeTitles: string[];
+  thumbnailTension: string;
+  openingHookConcept: string;
+  firstScientificReveal: string;
+  seoKeywords: string[];
+}
+
 export interface GeminiResearchResult {
   topic: string;
   englishPrompt: string;
@@ -213,26 +397,30 @@ export interface GeminiResearchResult {
   modelUsed: string;
   grounded: boolean;
   groundingWarning?: string;
+  liveResearchStatus?: GeminiLiveResearchStatus;
   fallbackHistory: GeminiFallbackEvent[];
   lastPlan: GeminiTabExecutionPlan;
   audit: GeminiAuditPacket;
+  researchSnapshot?: FourEngineResearchSnapshot;
+  competitorAnalysis?: GeminiCompetitorAnalysis;
+  contentOpportunity?: GeminiContentOpportunity;
+  recommendedPackaging?: GeminiRecommendedPackaging;
+  dataLimitations?: string[];
+  externalSearchQueries?: string[];
   groundedSources: GroundedSource[];
   searchQueries: string[];
   counts: GeminiTabSummaryCounts;
   warnings: string[];
   discoveredModelsUsed?: string[];
-  orchestrationMode?: 'function_calling' | 'json_fallback';
+  orchestrationMode?: 'function_calling' | 'json_fallback' | 'four_engine_direct';
   toolExecutionLog?: GeminiToolExecutionEntry[];
   httpAttempts?: number;
   sourceMode?: GeminiSourceMode;
+  partialResult?: boolean;
+  errorKind?: string;
+  errorMessage?: string;
   completedAt: number;
 }
-
-export type GeminiSourceMode =
-  | 'google_grounded'
-  | 'live_science_apis'
-  | 'news_cache'
-  | 'model_knowledge';
 
 export interface GeminiToolExecutionEntry {
   name: string;

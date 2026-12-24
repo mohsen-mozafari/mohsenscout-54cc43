@@ -17,8 +17,12 @@ const MODEL_COOLDOWN_MS = 12_000;
 export type GeminiErrorKind =
   | 'no_key'
   | 'invalid_key'
+  | 'permission_denied'
+  | 'billing_restriction'
   | 'quota_daily'
   | 'rate_limit'
+  | 'tpm_exceeded'
+  | 'resource_exhausted_unknown'
   | 'model_missing'
   | 'grounding_unavailable'
   | 'budget_exhausted'
@@ -290,10 +294,17 @@ export function classifyHttpError(
   ) {
     return new GeminiApiError('کلید Gemini API نامعتبر است.', 'invalid_key', { status, model });
   }
+  if (status === 402 || combined.includes('billing') || combined.includes('payment required')) {
+    return new GeminiApiError(
+      'محدودیت صورتحساب (Billing) روی این پروژه Gemini API فعال است.',
+      'billing_restriction',
+      { status, model },
+    );
+  }
   if (status === 403) {
     if (
       combined.includes('api_key_invalid') ||
-      combined.includes('permission_denied') ||
+      combined.includes('api key not valid') ||
       combined.includes('not been used')
     ) {
       return new GeminiApiError('کلید Gemini API دسترسی لازم ندارد یا نامعتبر است.', 'invalid_key', {
@@ -305,6 +316,13 @@ export function classifyHttpError(
       return new GeminiApiError(
         'جستجوی زنده Google Search برای این کلید در دسترس نیست.',
         'grounding_unavailable',
+        { status, model },
+      );
+    }
+    if (combined.includes('permission_denied') || combined.includes('forbidden')) {
+      return new GeminiApiError(
+        rawMsg || 'خطای دسترسی (PERMISSION_DENIED) برای این مدل یا کلید Gemini.',
+        'permission_denied',
         { status, model },
       );
     }
@@ -337,14 +355,19 @@ export function classifyHttpError(
     return new GeminiApiError(`مدل ${model} در دسترس نیست.`, 'model_missing', { status, model });
   }
   if (status === 429 || body.status === 'RESOURCE_EXHAUSTED') {
+    const isZeroLimit = combined.includes('limit: 0');
+    const isTokensPerMinute =
+      combined.includes('tokensperminute') ||
+      combined.includes('tokens_per_minute') ||
+      /\btpm\b/.test(combined);
     const isPerMinute =
       combined.includes('perminute') ||
       combined.includes('per_minute') ||
       combined.includes('requestsperminute') ||
       /\brpm\b/.test(combined);
-    const isZeroLimit = combined.includes('limit: 0');
     const isPerDay =
       !isPerMinute &&
+      !isTokensPerMinute &&
       (combined.includes('perday') ||
         combined.includes('per_day') ||
         combined.includes('requestsperday') ||
@@ -356,15 +379,31 @@ export function classifyHttpError(
         { status, model },
       );
     }
+    if (isTokensPerMinute) {
+      return new GeminiApiError(
+        `محدودیت توکن در دقیقه (TPM) برای مدل ${model} رخ داد${body.retryDelayMs ? ` (تلاش مجدد ~${Math.round(body.retryDelayMs / 1000)} ثانیه)` : ''}.`,
+        'tpm_exceeded',
+        { status, model, retryDelayMs: body.retryDelayMs },
+      );
+    }
     if (isPerDay) {
-      return new GeminiApiError(`سهمیه روزانه مدل ${model} تمام شده است.`, 'quota_daily', {
+      return new GeminiApiError(`سهمیه روزانه (RPD) مدل ${model} تمام شده است.`, 'quota_daily', {
         status,
         model,
       });
     }
+    if (isPerMinute) {
+      return new GeminiApiError(
+        `محدودیت نرخ موقت (RPM) برای مدل ${model} رخ داد${body.retryDelayMs ? ` (تلاش مجدد ~${Math.round(body.retryDelayMs / 1000)} ثانیه)` : ''}؛ چند لحظه بعد یا با مدل جایگزین ادامه داده می‌شود.`,
+        'rate_limit',
+        { status, model, retryDelayMs: body.retryDelayMs },
+      );
+    }
     return new GeminiApiError(
-      `محدودیت نرخ موقت (RPM) برای مدل ${model} رخ داد${body.retryDelayMs ? ` (تلاش مجدد ~${Math.round(body.retryDelayMs / 1000)} ثانیه)` : ''}؛ چند لحظه بعد یا با مدل جایگزین ادامه داده می‌شود.`,
-      'rate_limit',
+      rawMsg
+        ? `پاسخ RESOURCE_EXHAUSTED نامشخص از Gemini (${model}): ${rawMsg}`
+        : `پاسخ RESOURCE_EXHAUSTED نامشخص برای مدل ${model} رخ داد (نوع محدودیت روزانه/دقیقه‌ای از API مشخص نشد).`,
+      'resource_exhausted_unknown',
       { status, model, retryDelayMs: body.retryDelayMs },
     );
   }
@@ -625,11 +664,19 @@ function waitAbortable(ms: number, signal?: AbortSignal): Promise<void> {
 function formatFallbackReason(err: GeminiApiError): string {
   switch (err.kind) {
     case 'quota_daily':
-      return 'اتمام سهمیه روزانه';
+      return 'اتمام سهمیه روزانه (RPD)';
     case 'model_missing':
       return 'مدل در دسترس نبود';
     case 'rate_limit':
       return 'محدودیت نرخ موقت (RPM)';
+    case 'tpm_exceeded':
+      return 'محدودیت توکن در دقیقه (TPM)';
+    case 'resource_exhausted_unknown':
+      return 'محدودیت نامشخص RESOURCE_EXHAUSTED';
+    case 'permission_denied':
+      return 'عدم مجوز دسترسی (403)';
+    case 'billing_restriction':
+      return 'محدودیت صورتحساب (Billing)';
     case 'grounding_unavailable':
       return 'عدم پشتیبانی/سهمیه Google Search';
     case 'budget_exhausted':
@@ -973,7 +1020,11 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
             : new GeminiApiError('خطای ناشناخته در ارتباط با Gemini.', 'network', { model });
         lastError = gErr;
 
-        if (gErr.kind === 'invalid_key' || gErr.kind === 'budget_exhausted') {
+        if (
+          gErr.kind === 'invalid_key' ||
+          gErr.kind === 'billing_restriction' ||
+          gErr.kind === 'budget_exhausted'
+        ) {
           throw gErr;
         }
 
@@ -1000,6 +1051,8 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           useSearchThisAttempt &&
           (gErr.kind === 'grounding_unavailable' ||
             gErr.kind === 'rate_limit' ||
+            gErr.kind === 'tpm_exceeded' ||
+            gErr.kind === 'resource_exhausted_unknown' ||
             gErr.kind === 'quota_daily' ||
             gErr.kind === 'bad_request' ||
             gErr.kind === 'empty')
@@ -1016,8 +1069,8 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
           groundingWarning =
             gErr.kind === 'empty'
               ? 'پاسخ جستجوی زنده Google Search روی این مدل خالی برگشت؛ این مرحله بدون جستجوی وب زنده اجرا شد.'
-              : gErr.kind === 'rate_limit'
-                ? 'محدودیت نرخ موقت (RPM) روی ابزار Google Search رخ داد؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.'
+              : gErr.kind === 'rate_limit' || gErr.kind === 'tpm_exceeded'
+                ? 'محدودیت نرخ موقت (RPM/TPM) روی ابزار Google Search رخ داد؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.'
                 : 'جستجوی زنده Google Search روی این کلید رایگان در دسترس یا دارای سهمیه نبود؛ این مرحله بدون جستجوی وب زنده اجرا شد تا سهمیه هدر نرود.';
           continue;
         }
@@ -1053,7 +1106,11 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
         }
 
         const nextModel = candidates[i + 1];
-        if (gErr.kind === 'rate_limit') {
+        if (
+          gErr.kind === 'rate_limit' ||
+          gErr.kind === 'tpm_exceeded' ||
+          gErr.kind === 'resource_exhausted_unknown'
+        ) {
           const cooldownMs = Math.max(MODEL_COOLDOWN_MS, gErr.retryDelayMs ?? 0);
           if (session) {
             session.cooldownModels.set(model, Date.now() + cooldownMs);
@@ -1094,7 +1151,12 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
   if (attemptSummaries.length > 0) {
     const allDaily = attemptSummaries.every((a) => a.kind === 'quota_daily');
     const allMissing = attemptSummaries.every((a) => a.kind === 'model_missing');
-    const anyRateLimit = attemptSummaries.some((a) => a.kind === 'rate_limit');
+    const anyRateLimit = attemptSummaries.some(
+      (a) => a.kind === 'rate_limit' || a.kind === 'tpm_exceeded',
+    );
+    const anyUnknownExhausted = attemptSummaries.some(
+      (a) => a.kind === 'resource_exhausted_unknown',
+    );
     const anyDaily = attemptSummaries.some((a) => a.kind === 'quota_daily');
     const summaryLine = attemptSummaries
       .slice(0, 4)
@@ -1104,7 +1166,7 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
 
     if (allDaily) {
       throw new GeminiApiError(
-        `سهمیه روزانه همه مدل‌های امتحان شده تمام شده است (${summaryLine}${extraCount}).`,
+        `سهمیه روزانه (RPD) همه مدل‌های امتحان شده تمام شده است (${summaryLine}${extraCount}).`,
         'quota_daily',
       );
     }
@@ -1116,8 +1178,14 @@ export async function generateWithGemini(options: GeminiCallOptions): Promise<Ge
     }
     if (anyRateLimit) {
       throw new GeminiApiError(
-        `محدودیت نرخ موقت (RPM) یا خطای ترکیبی رخ داد؛ سهمیه روزانه شما لزوماً تمام نشده است (${summaryLine}${extraCount}).`,
+        `محدودیت نرخ موقت (RPM/TPM) رخ داد؛ سهمیه روزانه شما لزوماً تمام نشده است (${summaryLine}${extraCount}).`,
         'rate_limit',
+      );
+    }
+    if (anyUnknownExhausted) {
+      throw new GeminiApiError(
+        `پاسخ RESOURCE_EXHAUSTED نامشخص از Gemini دریافت شد؛ نوع محدودیت از API مشخص نشد (${summaryLine}${extraCount}).`,
+        'resource_exhausted_unknown',
       );
     }
     const chosenKind: GeminiErrorKind = anyDaily
