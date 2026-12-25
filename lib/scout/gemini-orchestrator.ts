@@ -3070,7 +3070,7 @@ export async function runGeminiOrchestratedResearch(
           const chOutcome = await executeGeminiToolCall(
             { name: 'analyze_youtube_channel', args: { targets: discovered } },
             toolCtx,
-            { executionSource: activeProvider === 'groq' ? 'groq' : 'auto' },
+            { executionSource: execSrc },
           );
           if (
             chOutcome.logEntry.status === 'failed' &&
@@ -3081,7 +3081,7 @@ export async function runGeminiOrchestratedResearch(
             const retryCh = await executeGeminiToolCall(
               { name: 'analyze_youtube_channel', args: { targets: discovered } },
               toolCtx,
-              { executionSource: activeProvider === 'groq' ? 'groq' : 'auto' },
+              { executionSource: execSrc },
             );
             retryCh.logEntry.retryAttempts = 1;
           }

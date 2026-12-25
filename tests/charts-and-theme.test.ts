@@ -1,6 +1,7 @@
 import { strict as assert } from 'node:assert';
 import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import {
   buildChannelTrendSeries,
   buildDistributionChartBars,
@@ -55,7 +56,7 @@ async function listTsFiles(dirUrl: URL): Promise<string[]> {
     if (entry.isDirectory()) {
       files.push(...(await listTsFiles(childUrl)));
     } else if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
-      files.push(childUrl.pathname);
+      files.push(fileURLToPath(childUrl));
     }
   }
   return files;
