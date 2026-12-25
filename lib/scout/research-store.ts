@@ -299,6 +299,10 @@ const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
   persianStyle: z.enum(['natural', 'faithful']).optional(),
   customFocus: z.string().optional(),
   selectedAngle: z.string().optional(),
+  selectedThumbnailText: z.string().optional(),
+  selectedThumbnailVisual: z.string().optional(),
+  selectedOpeningHook: z.string().optional(),
+  selectedOpeningCode: z.string().optional(),
   manualTopic: z.string().optional(),
   manualBrief: z.string().optional(),
   includeProjectLinksInManual: z.boolean().optional(),
@@ -390,7 +394,10 @@ const persistedSchema = z.object({
   lastPythonScout: lastPythonScoutSessionSchema.optional().nullable().default(null),
   lastChannelAnalysis: lastChannelAnalysisSessionSchema.optional().nullable().default(null),
   projectLiveCache: z.record(z.string(), projectLiveResearchCacheEntrySchema).default({}),
-  researchSessionsByProject: z.record(z.string(), externalResearchSessionSchema).optional().default({}),
+  researchSessionsByProject: z
+    .record(z.string(), externalResearchSessionSchema)
+    .optional()
+    .default({}),
   projectStudioPrefsByProject: z
     .record(z.string(), projectStudioPrefsSchema)
     .optional()
@@ -988,7 +995,9 @@ export function replayPreReadyMutations(
             );
             state = {
               ...state,
-              researchSessionsByProject: Object.fromEntries(entries.slice(0, RESEARCH_SESSIONS_MAX)),
+              researchSessionsByProject: Object.fromEntries(
+                entries.slice(0, RESEARCH_SESSIONS_MAX),
+              ),
             };
             break;
           }

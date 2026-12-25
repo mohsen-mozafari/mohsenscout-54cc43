@@ -911,7 +911,10 @@ void test('Nature Astronomy uses its current journal page and live RDF feed endp
   assert.ok(nature, 'Nature Astronomy remains an active space-science source');
   assert.equal(nature.site, 'https://www.nature.com/natastron/');
   assert.equal(nature.feed, 'https://www.nature.com/natastron.rss');
-  assert.deepEqual(nature.fallbackFeeds, ['http://feeds.nature.com/natastron/rss/current']);
+  assert.deepEqual(nature.fallbackFeeds, [
+    'http://feeds.nature.com/natastron/rss/current',
+    'https://news.google.com/rss/search?q=site:nature.com/natastron&hl=en-US&gl=US&ceid=US:en',
+  ]);
 });
 
 void test('parseFeed parses official YouTube blog RSS with unescaped img tags and YouTube Atom yt:videoId', () => {

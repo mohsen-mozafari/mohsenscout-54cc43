@@ -14,13 +14,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Action,
-  ApiKeyStatusPill,
-  ErrorBanner,
-  ui,
-  useDeskUi,
-} from '@/components/scout/DeskUI';
+import { Action, ApiKeyStatusPill, ErrorBanner, ui, useDeskUi } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';

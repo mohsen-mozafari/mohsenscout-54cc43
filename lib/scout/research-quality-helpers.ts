@@ -109,8 +109,7 @@ export function validateAndDisambiguateQuery(params: {
 
   const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
   const isBareAmbiguous =
-    tokens.length === 1 &&
-    (AMBIGUOUS_SINGLE_WORDS.has(tokens[0]) || tokens[0].length <= 5);
+    tokens.length === 1 && (AMBIGUOUS_SINGLE_WORDS.has(tokens[0]) || tokens[0].length <= 5);
   const lacksScienceContext = !STRONG_SCIENCE_ANCHOR_RE.test(q);
 
   if (isBareAmbiguous) {
@@ -200,18 +199,15 @@ export function resolveTwoTrackYouTubeFilters(params: {
   explicitDays?: number;
   topic: string;
 }): TwoTrackFilterPlan {
-  const duration = resolveTargetYouTubeDuration(
-    params.mode,
-    params.lengthLabel,
-    params.longLength,
-  );
+  const duration = resolveTargetYouTubeDuration(params.mode, params.lengthLabel, params.longLength);
   const hasExplicitDays =
     typeof params.explicitDays === 'number' &&
     Number.isFinite(params.explicitDays) &&
     params.explicitDays > 0;
-  const recentCue = /\b(2025|2026|2027|latest|breaking|this week|this month|just discovered|new discovery)\b/i.test(
-    params.topic,
-  );
+  const recentCue =
+    /\b(2025|2026|2027|latest|breaking|this week|this month|just discovered|new discovery)\b/i.test(
+      params.topic,
+    );
 
   if (hasExplicitDays) {
     const days = Math.round(params.explicitDays!);
@@ -308,7 +304,14 @@ export function canonicalizeWebUrl(url: string): string {
   try {
     const u = new URL(url.trim());
     u.hash = '';
-    const dropParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid'];
+    const dropParams = [
+      'utm_source',
+      'utm_medium',
+      'utm_campaign',
+      'utm_term',
+      'utm_content',
+      'fbclid',
+    ];
     for (const p of dropParams) u.searchParams.delete(p);
     return u.toString().replace(/\/+$/, '').toLowerCase();
   } catch {
@@ -362,7 +365,8 @@ export function assessExternalWebSourceQuality(
     }
     if (host) domains.add(host);
 
-    const isPreprint = Boolean(s.isPreprint) || s.sourceType === 'preprint' || /(?:^|\.)arxiv\.org$/i.test(host);
+    const isPreprint =
+      Boolean(s.isPreprint) || s.sourceType === 'preprint' || /(?:^|\.)arxiv\.org$/i.test(host);
     const isPeerOrPrimaryDomain =
       Boolean(s.peerReviewed) ||
       s.sourceType === 'primary' ||
@@ -371,7 +375,12 @@ export function assessExternalWebSourceQuality(
       Boolean(s.doi) ||
       (host ? AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(host) : false);
 
-    if (isPreprint && !s.peerReviewed && !s.doi && !/(?:nasa\.gov|esa\.int|nature\.com|science\.org)/i.test(host)) {
+    if (
+      isPreprint &&
+      !s.peerReviewed &&
+      !s.doi &&
+      !/(?:nasa\.gov|esa\.int|nature\.com|science\.org)/i.test(host)
+    ) {
       preprintOnlyCount += 1;
     } else if (isPeerOrPrimaryDomain) {
       authoritativeCount += 1;
@@ -385,7 +394,8 @@ export function assessExternalWebSourceQuality(
     authoritativeCount,
     preprintOnlyCount,
     newsOrOtherCount,
-    hasPrimaryOrPeerEvidence: authoritativeCount >= 1 || (authoritativeCount + preprintOnlyCount >= 2),
+    hasPrimaryOrPeerEvidence:
+      authoritativeCount >= 1 || authoritativeCount + preprintOnlyCount >= 2,
   };
 }
 
@@ -408,7 +418,10 @@ export function classifyDetailedEngineOutcome(params: {
   return params.fromCache ? 'cached_with_data' : 'success_with_data';
 }
 
-function preferDefined<T>(newer: T | null | undefined, older: T | null | undefined): T | null | undefined {
+function preferDefined<T>(
+  newer: T | null | undefined,
+  older: T | null | undefined,
+): T | null | undefined {
   if (newer !== null && newer !== undefined && newer !== '') return newer;
   return older;
 }
@@ -430,7 +443,10 @@ function mergeYtRecord(
     duration: preferDefined(newer.duration, older.duration) ?? null,
     channelId: preferDefined(newer.channelId, older.channelId) ?? null,
     seenInQueries: Array.from(
-      new Set([...(older.seenInQueries ?? [older.query]), ...(newer.seenInQueries ?? [newer.query])]),
+      new Set([
+        ...(older.seenInQueries ?? [older.query]),
+        ...(newer.seenInQueries ?? [newer.query]),
+      ]),
     ).filter(Boolean),
   };
 }
@@ -482,19 +498,14 @@ function mergeChannelRecord(
       newer.winningTitleWordsShort && newer.winningTitleWordsShort.length > 0
         ? newer.winningTitleWordsShort
         : older.winningTitleWordsShort,
-    topOutliers: newer.topOutliers.length >= older.topOutliers.length ? newer.topOutliers : older.topOutliers,
+    topOutliers:
+      newer.topOutliers.length >= older.topOutliers.length ? newer.topOutliers : older.topOutliers,
     analyzedVideos:
-      newerAnalyzed.length >= olderAnalyzed.length
-        ? newer.analyzedVideos
-        : older.analyzedVideos,
+      newerAnalyzed.length >= olderAnalyzed.length ? newer.analyzedVideos : older.analyzedVideos,
     recordsIncluded:
-      newerAnalyzed.length >= olderAnalyzed.length
-        ? newer.recordsIncluded
-        : older.recordsIncluded,
+      newerAnalyzed.length >= olderAnalyzed.length ? newer.recordsIncluded : older.recordsIncluded,
     recordsOmitted:
-      newerAnalyzed.length >= olderAnalyzed.length
-        ? newer.recordsOmitted
-        : older.recordsOmitted,
+      newerAnalyzed.length >= olderAnalyzed.length ? newer.recordsOmitted : older.recordsOmitted,
     sampleScopeNote: newer.sampleScopeNote ?? older.sampleScopeNote,
   };
 }
@@ -508,7 +519,8 @@ function mergeVideoIntelRecord(
     return {
       ...newer,
       ...older,
-      topComments: newer.topComments.length > older.topComments.length ? newer.topComments : older.topComments,
+      topComments:
+        newer.topComments.length > older.topComments.length ? newer.topComments : older.topComments,
       chapters: newer.chapters.length > older.chapters.length ? newer.chapters : older.chapters,
     };
   }
@@ -518,7 +530,8 @@ function mergeVideoIntelRecord(
     openingHook: preferDefined(newer.openingHook, older.openingHook) ?? null,
     transcriptExcerpt: preferDefined(newer.transcriptExcerpt, older.transcriptExcerpt) ?? null,
     description: newer.description || older.description,
-    topComments: newer.topComments.length >= older.topComments.length ? newer.topComments : older.topComments,
+    topComments:
+      newer.topComments.length >= older.topComments.length ? newer.topComments : older.topComments,
     chapters: newer.chapters.length >= older.chapters.length ? newer.chapters : older.chapters,
   };
 }
@@ -596,8 +609,7 @@ function mergeSnapshots(
 
   return {
     collectedAt: nextSnap.collectedAt || prevSnap.collectedAt,
-    freshness:
-      prevSnap.freshness === 'live' && nextSnap.freshness === 'live' ? 'live' : 'mixed',
+    freshness: prevSnap.freshness === 'live' && nextSnap.freshness === 'live' ? 'live' : 'mixed',
     youtubeSearch: {
       ...(mergedYtRecords.length > 0 && nextSnap.youtubeSearch.records.length === 0
         ? prevSnap.youtubeSearch

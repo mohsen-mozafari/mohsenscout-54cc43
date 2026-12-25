@@ -1066,6 +1066,21 @@ export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
       /\bso\s+what\s+does\s+this\s+actually\s+mean\b|\band\s+here(?:'s|’s|\s+is)\s+where\s+it\s+gets\s+even\b|\bthink\s+about\s+that\s+for\s+a\s+second\b/gi,
     replacementEn: 'move directly into the next concrete beat or data limit',
   },
+  {
+    id: 'youtube-ai-slop-tropes',
+    label:
+      "YouTube-AI tropes (imagine a world / here's the truth / rewrite the textbooks / only scratching the surface)",
+    regex:
+      /\bimagine\s+a\s+world\b|\bhere(?:'s|’s|\s+is)\s+the\s+truth(?:\s+nobody\s+talks\s+about)?\b|\brewrite(?:s|ing)?\s+the\s+textbooks\b|\bonly\s+scratching\s+the\s+surface\b|\bleaving\s+(?:humanity|scientists|astronomers)\s+speechless\b|\blike\s+nothing\s+we(?:'ve|’ve|\s+have)\s+ever\s+seen\b|\bsounds?\s+crazy,?\s+right\?|\bwatch\s+what\s+happens\s+next\b|\bfor\s+millions\s+of\s+years,?\s+these\b/gi,
+    replacementEn: 'open with the concrete observation, measurement, or team result instead',
+  },
+  {
+    id: 'triple-negation-trailer',
+    label: 'trailer cadence (Not X. Not Y. Just Z.)',
+    regex:
+      /\bnot\s+(?:a|an|the)?\s*[a-z]{2,20}\.\s+not\s+(?:a|an|the)?\s*[a-z]{2,20}\.\s+(?:just|only)\b/gi,
+    replacementEn: 'state directly what the object or signal actually is',
+  },
 ];
 
 export const FALSE_AGENCY_PATTERNS: readonly RegExp[] = [
@@ -1077,7 +1092,7 @@ export const INFLATED_ING_TAIL_RE =
   /,\s+(?:highlighting|underscoring|marking|showcasing|revealing|signaling|cementing|illustrating|emphasizing)\s+(?:a|an|the|its|their|our)\s+(?:pivotal|crucial|major|new|remarkable|profound|fundamental|groundbreaking|historic|key|broader)\b/gi;
 
 export const EPISTEMIC_OVERCLAIM_RE =
-  /\b(?:100%\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?)|confirmed\s+aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|scientifically\s+proven\s+fact\s+that)\b/gi;
+  /\b(?:100%\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?|proves?)|confirmed\s+aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|scientifically\s+proven\s+fact\s+that|know\s+for\s+sure|zero\s+doubts?\s+left|no\s+doubt\s+at\s+all|proves?\s+once\s+and\s+for\s+all|undisputed\s+fact)\b/gi;
 
 export const STAGING_AND_VAGUE_ATTRIBUTION_RE =
   /\b(?:experts?\s+agree|many\s+scientists\s+believe|some\s+scientists\s+say|it\s+is\s+widely\s+believed|i(?:'m|’m|\s+am)\s+not\s+saying\s+[^.!?\n]{2,50}\bbut\b)\b/gi;
@@ -1094,10 +1109,12 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
+  includeTopicGate?: boolean;
 }): string {
   const pillarMeta = getChannelPillarMeta(params.pillar);
   const modeMeta = getNarrativeModeMeta(params.narrativeMode);
   const levelMeta = getProductionLevelMeta(params.productionLevel);
+  const includeTopicGate = params.includeTopicGate !== false;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
     '**HOW TO USE THIS REFERENCE:** Do NOT copy internal labels into narration or treat this as a dry academic textbook. You are writing **Space Science Entertainment** — investigative, cinematic, curiosity-driven, and genuinely fun to watch, with rock-solid science underneath. Read the entire identity below and decide independently how to balance wonder, pacing, humor, evidence, and 2D visual storytelling for this specific video.',
@@ -1131,9 +1148,13 @@ export function buildOptimizedChannelIdentityMasterText(params: {
     '### Licensing, Disclosure & Monetization Standards (2025/2026)',
     `- **Asset Licensing:** ${CHANNEL_IDENTITY.licenseRule}`,
     `- **YouTube Policies:** ${CHANNEL_IDENTITY.monetizationPolicy}`,
-    '',
-    '### 100-Point Topic Selection Gate (+ Scientific Veto)',
-    '- Evidence/Verifiability (25), Curiosity (20), Storytelling (20), Fresh Angle (10), 2D Visual Potential (10), Evergreen/Timeliness (10), Solo Capacity (5). Score **<70** = skip/re-angle; weak primary evidence = **VETO** regardless of viral hype.',
+    ...(includeTopicGate
+      ? [
+          '',
+          '### 100-Point Topic Selection Gate (+ Scientific Veto)',
+          '- Evidence/Verifiability (25), Curiosity (20), Storytelling (20), Fresh Angle (10), 2D Visual Potential (10), Evergreen/Timeliness (10), Solo Capacity (5). Score **<70** = skip/re-angle; weak primary evidence = **VETO** regardless of viral hype.',
+        ]
+      : []),
   ].join('\n');
 }
 
@@ -1144,7 +1165,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
     `- **Settings:** ${COSYVOICE_META.settingsNote}`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
-    '- **Hard Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (unsupported; may be spoken aloud — use punctuation and paragraph breaks). Verified inline tokens: `[breath]`, `[laughter]`, `<strong>short 2–5 word phrase</strong>` (use sparingly: max 1–2 per ~300 words).',
+    '- **Hard Token Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`** (unsupported; may be spoken aloud — use punctuation and paragraph breaks). Verified inline tokens: `[breath]`, `[laughter]` (NEVER on tragic, lethal, or sensitive beats), and **balanced** `<strong>short 2–5 word phrase</strong>` (always close `</strong>`; max 1–2 per ~300 words).',
     '',
     '### Section-to-Code Selection Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
@@ -1179,16 +1200,20 @@ export function buildChannelAndCosyVoiceBlock(params: {
   });
 
   if (params.includeChannelIdentity) {
+    const isLockedScriptMode =
+      params.workflow === 'phase2' ||
+      (params.workflow === 'single' && (params.mode === 'long' || params.mode === 'short'));
     parts.push(
       buildOptimizedChannelIdentityMasterText({
         pillar: params.pillar,
         narrativeMode: params.narrativeMode,
         productionLevel: params.productionLevel,
+        includeTopicGate: !isLockedScriptMode,
       }),
     );
   }
 
-  if (params.includeCosyVoicePlan) {
+  if (params.includeCosyVoicePlan && params.workflow !== 'phase1') {
     if (parts.length > 0) parts.push('');
     parts.push(buildOptimizedCosyVoiceMasterText());
   }
@@ -1242,14 +1267,14 @@ export function buildSharedExactConstraintsText(): string {
   const r = SHARED_SCRIPT_RULES;
   return [
     `  - **Exact Numeric Pass-100 Constraints (Verified by In-App Detector):**`,
-    `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard cap **${r.maxSpokenSentenceWords} words** (ZERO sentences above ${r.maxSpokenSentenceWords} words).`,
+    `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, preferred cap **${r.maxSpokenSentenceWords} words** (rare dense clause max ${r.criticalSentenceWords} words; split anything longer).`,
     `    - Rhythm / burstiness: mix crisp 3–6 word beats with 14–18 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**). **Per-paragraph rhythm rule:** in every paragraph of 4+ sentences, include at least ONE short 3–6 word sentence or one 16–22 word sentence — NEVER write ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${r.similarLengthToleranceWords} words of each other (Bad: 11w, 10w, 12w, 11w. Good: 11w, 4w, 16w, 10w).`,
     `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
     `    - Exclamation cap: max **${r.maxExclamationsPer500Words} \`!\` per ~500 words**.`,
     `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,
     `    - Natural contractions: REQUIRED in spoken English (\`it's, don't, doesn't, we're, that's, can't, wouldn't\`).`,
     `    - Bow-tie paragraph closers: keep **under ${Math.round(r.maxBowTieCloserRatio * 100)}%** of paragraphs ending with a neat summary/slogan sentence.`,
-    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`) inside the clean spoken narration.`,
-    `    - Zero unhedged overclaims (*"100% certain"*, *"definitely aliens"*, *"every scientist agrees"*, *"proves beyond a doubt"*).`,
+    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`m/s^2\`, \`km/s\`, \`ly\`, \`-180C\`, \`3x\`, \`%\`, \`vs.\`, \`e.g.\`) inside spoken narration. If inline CosyVoice tokens are used, keep ONLY sparse \`[breath]\` or strictly balanced \`<strong>...</strong>\` — ZERO editing brackets (\`[B-ROLL]\`, \`[SFX]\`, \`[COSYVOICE X]\`, \`[PAUSE]\`).`,
+    `    - Zero unhedged overclaims (*"100% certain"*, *"know for sure"*, *"definitely aliens"*, *"every scientist agrees"*, *"proves beyond a doubt"*).`,
   ].join('\n');
 }

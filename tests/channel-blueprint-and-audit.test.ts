@@ -1036,18 +1036,28 @@ void test('16-point overhaul — Full, Phase 1 & Phase 2 embed complete Identity
     assert.ok(out.prompt.includes('Channel-Wide Portfolio Context'));
     assert.ok(out.prompt.includes("This Single Video's Active Brief"));
     assert.ok(out.prompt.includes('Space Science Entertainment'));
-    assert.ok(out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'));
-    assert.equal(
-      (out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
-      17,
-      `${workflow} must embed all 17 CosyVoice instructions`,
-    );
-    assert.ok(out.prompt.includes('Inauthentic Content'));
-    assert.ok(out.prompt.includes('Altered / Synthetic Content'));
-    assert.ok(out.prompt.includes('EDSA'));
-    assert.ok(out.prompt.includes('Black Holes Are Just ONE Example'));
-    assert.ok(out.prompt.includes('Brutal Red Team Self-Attack Loop'));
-    assert.ok(out.prompt.includes('2025/2026 Official YouTube SEO Hierarchy'));
+    if (workflow === 'phase1') {
+      assert.equal(
+        out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'),
+        false,
+        'phase1 must omit full CosyVoice A-Q master to stay lean',
+      );
+      assert.ok(out.prompt.includes('PACKAGING VOICE & HOOK RULES (PHASE 1 — CONCISE)'));
+      assert.ok(out.prompt.includes('PACKAGING FACT-SAFETY, SEO & ANTI-HALLUCINATION GATE'));
+    } else {
+      assert.ok(out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'));
+      assert.equal(
+        (out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length,
+        17,
+        `${workflow} must embed all 17 CosyVoice instructions`,
+      );
+      assert.ok(out.prompt.includes('Inauthentic Content'));
+      assert.ok(out.prompt.includes('Altered / Synthetic Content'));
+      assert.ok(out.prompt.includes('EDSA'));
+      assert.ok(out.prompt.includes('Black Holes Are Just ONE Example'));
+      assert.ok(out.prompt.includes('Brutal Red Team Self-Attack Loop'));
+      assert.ok(out.prompt.includes('2025/2026 Official YouTube SEO Hierarchy'));
+    }
     assert.ok(out.prompt.includes('Live-Search Current Retention Engineering Best Practices'));
     assert.ok(out.prompt.includes('In-App Data Packet Glossary & Reliability Limits'));
     assert.ok(out.prompt.includes('Channel Analyzer'));

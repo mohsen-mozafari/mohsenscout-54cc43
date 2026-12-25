@@ -85,8 +85,16 @@ export async function exportUtf8TextFile(
 
   if (Platform.OS === 'web') {
     try {
-      if (typeof document === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
-        return { ok: false, method: 'failed', error: 'محیط مرورگر از دانلود فایل پشتیبانی نمی‌کند.' };
+      if (
+        typeof document === 'undefined' ||
+        typeof Blob === 'undefined' ||
+        typeof URL === 'undefined'
+      ) {
+        return {
+          ok: false,
+          method: 'failed',
+          error: 'محیط مرورگر از دانلود فایل پشتیبانی نمی‌کند.',
+        };
       }
       const blob = new Blob([content], { type: mimeType });
       const url = URL.createObjectURL(blob);
@@ -272,7 +280,9 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
         { once: true },
       );
 
-      input.addEventListener('cancel', () => finish({ ok: false, cancelled: true }), { once: true });
+      input.addEventListener('cancel', () => finish({ ok: false, cancelled: true }), {
+        once: true,
+      });
       document.body.appendChild(input);
       input.click();
     });
@@ -283,7 +293,8 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
     if (!saf?.requestDirectoryPermissionsAsync || !saf?.readDirectoryAsync) {
       return {
         ok: false,
-        error: 'انتخاب فایل پوشه‌ای در این دستگاه پشتیبانی نمی‌شود؛ لطفاً از چسباندن متن JSON (Paste) استفاده کنید.',
+        error:
+          'انتخاب فایل پوشه‌ای در این دستگاه پشتیبانی نمی‌شود؛ لطفاً از چسباندن متن JSON (Paste) استفاده کنید.',
       };
     }
     try {
@@ -328,4 +339,3 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
 export async function pickUtf8TextFileOnWeb(): Promise<PickTextFileResult> {
   return pickUtf8TextFile();
 }
-

@@ -1788,7 +1788,7 @@ void test('Final Audit Fixes — strict topic matching, Google News wrapper dete
   assert.ok(built.prompt.includes('do NOT claim the packet has zero sources'));
 
   assert.ok(built.prompt.includes('SCRIPT-FIRST PRIORITY'));
-  assert.ok(built.prompt.includes('~75%+ of your effort'));
+  assert.ok(built.prompt.includes('~80%+ of your effort'));
   assert.ok(built.prompt.includes('NO markdown image embeds'));
   assert.ok(built.prompt.includes('that number needs one important footnote'));
   assert.ok(built.prompt.includes('that is where the next mystery begins'));
@@ -1980,7 +1980,7 @@ void test('Prompt Power Upgrades — noise-free matching, RSS stripping, fact di
   assert.ok(p1.prompt.includes('You think size means weight.'));
   assert.ok(p1.prompt.includes('Measured Title DNA'));
   assert.ok(p1.prompt.includes('3-Bucket Audience Comment Mining'));
-  assert.ok(p1.prompt.includes('No Bow-Tie Paragraph Closers'));
+  assert.ok(p1.prompt.includes('PACKAGING VOICE & HOOK RULES (PHASE 1 — CONCISE)'));
   assert.ok(p1.persianAuditPrompt.includes('وفادار، خط‌به‌خط'));
 
   // Phase 2: pure script locked onto chosen winning angle
@@ -2000,7 +2000,8 @@ void test('Prompt Power Upgrades — noise-free matching, RSS stripping, fact di
     capturedAt: now,
   });
   assert.ok(p2.prompt.includes('STEP 2 OF 2 — PURE SCRIPT ONLY'));
-  assert.ok(p2.prompt.includes('LOCKED WINNING TITLE / ANGLE'));
+  assert.ok(p2.prompt.includes('LOCKED PHASE 1 PACKAGING HANDOFF'));
+  assert.ok(p2.prompt.includes('No Bow-Tie Paragraph Closers'));
   assert.ok(p2.prompt.includes('A 2cm Object With Earth Mass Breaks Intuition'));
   assert.ok(p2.persianAuditPrompt.includes('فارسی محاوره‌ای، گوش‌پسند'));
   assert.ok(p2.persianAuditPrompt.includes('پاس جراحی مفاصل متن'));

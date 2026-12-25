@@ -342,7 +342,7 @@ export function buildDiscoveryRequestPackage(params: {
     topicInterpretation: '',
     disambiguationNotes: '',
     opportunityHypothesis: '',
-    rationaleFa: '',
+    rationale: '',
     youtubeDiscoveryEvidence: [],
     channelCandidates: [],
     trendSignals: [],
@@ -398,7 +398,7 @@ export function buildDiscoveryRequestPackage(params: {
     '>   - **Stage B (NEXT)**: We run all 4 local engines on-device (collecting proprietary Radar baselines, Python Excel metrics, and 200-upload Channel DNA audits unavailable on the web) and send the FULL raw snapshot back to you in this same chat to filter noise, select viral benchmarks, and run independent live scientific web research.',
     '>   - **Stage C (IF NEEDED)**: If any engine or evidence gap remains, we return targeted Follow-up packages until coverage is complete.',
     '>   - **Final Stage**: Our app compiles everything + full Channel Identity V2.1 + full CosyVoice 3 A–Q master into the final production prompt.',
-    '> **LANGUAGE RULE**: Write ALL text in this package reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
+    '> **LANGUAGE RULE**: Write ALL text in this package reply in **English only**. Do NOT include Persian text.',
     '> **DATA BOUNDARY**: Internal Space News and YouTube News tabs are permanently excluded — you own all live scientific, news, and trend discovery independently. Even if starting fresh without prior chat memory, this file is 100% self-contained.',
     '> Return ONLY a valid JSON object matching the contract at the bottom (ZERO invented video/channel IDs or fake metrics).',
     '',
@@ -561,11 +561,11 @@ export function buildCurationRequestPackage(params: {
       recommendedHooks: [],
       seoPrimaryKeywords: [],
       disambiguatedSearchQueries: [],
-      persianSummaryFa: '',
+      executiveSummary: '',
     },
     qualityPassed: false,
     refinementNeeded: true,
-    completenessNoteFa: '',
+    completenessNote: '',
   };
 
   const priorPlanNote = englishOnlyText(params.plan?.rationaleFa);
@@ -576,7 +576,7 @@ export function buildCurationRequestPackage(params: {
     '> **CONTINUE OUR RESEARCH SESSION (also 100% self-contained if starting fresh).**',
     '> Our 4 device engines just finished executing the research plan and captured proprietary metrics unavailable anywhere on the public web (Radar baselines, Python Excel columns, Channel Analyzer 200-upload DNA audits, and Video Intelligence).',
     '> **YOUR MISSION**: (1) Audit and filter EVERY engine record strictly against the topic, settings, Channel Identity V2.1, and viral-growth potential (keep high-signal benchmarks/breakouts, ruthlessly reject homonyms/noise/off-topic channels). (2) Run your OWN independent live web research for primary science papers, institutional releases, breaking news, and trending angles (internal app news tabs are NOT connected).',
-    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '> Do NOT fabricate or modify any internal `videoId`/`channelId`. Any external web sources you return will be labeled `ai_reported_unverified` in the app until independently checked.',
     '',
     '## Envelope (JSON)',
@@ -600,7 +600,7 @@ export function buildCurationRequestPackage(params: {
     formatFourEngineSnapshotForExternalAi(params.snapshot),
     '',
     '## Curation, Engine Coverage & Web Verification Rules',
-    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When multiple runs exist in YouTube Search or Opportunity Radar, include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
+    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When an engine sets `recordStorage: "per_run_only"`, its rows are stored exclusively inside `runs[].records` / `runs[].channels` (zero duplication) — include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Channel Analyzer stores baseline uploads compactly via `analyzedVideosColumns` + `analyzedVideosCompact` tuples. Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
     `2. **Mandatory Exact \`engineCoverage\`**: Populate ALL FOUR engines exactly once with \`receivedCount\` matching the snapshot (\`youtubeSearch=${ytCount}\`, \`opportunityRadar=${radarCount}\`, \`pythonScout=${pyCount}\`, \`channelAnalyzer=${chCount}\`). When \`qualityPassed: true\`, EVERY record must be classified so \`relevantCount + rejectedCount === receivedCount\` (zero unclassified records).`,
     '3. **Ruthless Noise Filtering & Cross-Engine Deduplication**: Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, commercial products, and weak/off-topic channels — log exact snapshot IDs in `rejectedRecords` with concise reasons. Note duplicates surfaced across multiple engines/runs.',
     '4. **Exploit Proprietary Signals**: Use Opportunity Radar (`viewsPerSub`, `relativeToMedian`, `momentumScore`, `band`; never mix baselines across separate runs), Python Scout (`Creator`, `Video Link`, `Video ID`, `Views`, `Subscribers`, `Views/Sub`, `Peer Baseline`, `Views/Peer`, `Momentum Score`, `Posted`; never treat `Creator` as a channel ID), and Channel Analyzer (`sampleSize`, `durationSplit`, `viewsSkew`, `winningTitleWordsLong`/`Short`, `titlePatterns`, `topOutliers`, `bestTimes`).',
@@ -718,8 +718,29 @@ export function buildFollowupRequestPackage(params: {
 
   const queriesTried = params.session.searchQueries;
   const acceptedSummary = [
-    ...params.session.audit.acceptedVideos.map((v) => `${v.tab}:${v.videoId} "${v.title}"`),
-    ...params.session.audit.acceptedChannels.map((c) => `ch:${c.channelId} "${c.title}"`),
+    ...params.session.audit.acceptedVideos.map((v) => {
+      const metrics = [
+        v.views ? `views=${v.views}` : '',
+        v.subscribers ? `subs=${v.subscribers}` : '',
+        v.viewsPerSub ? `v/sub=${v.viewsPerSub}` : '',
+        v.publishedAt ? `date=${v.publishedAt}` : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `${v.tab}:${v.videoId} "${v.title}"${metrics ? ` [${metrics}]` : ''}`;
+    }),
+    ...params.session.audit.acceptedChannels.map((c) => {
+      const metrics = [
+        c.subscribers !== null && c.subscribers !== undefined ? `subs=${c.subscribers}` : '',
+        c.medianViews !== null && c.medianViews !== undefined ? `medViews=${c.medianViews}` : '',
+        c.uploadsPerMonth !== null && c.uploadsPerMonth !== undefined
+          ? `upm=${c.uploadsPerMonth}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(', ');
+      return `ch:${c.channelId} "${c.title}"${metrics ? ` [${metrics}]` : ''}`;
+    }),
   ];
   const rejectedSummary = params.session.audit.rejectedItems.map(
     (r) => `${r.tab}:${r.idOrHandle} — ${r.reason}`,
@@ -748,12 +769,11 @@ export function buildFollowupRequestPackage(params: {
     projectFingerprint,
     stage: 'followup',
     roundIndex,
-    rationaleFa: 'Concise English explanation of how this targeted follow-up closes each gap.',
+    rationale: '',
     gapProgress: normalizedGaps.map((g) => ({
       gapId: g.gapId,
-      status: 'resolved',
-      summary: 'Concrete change / source / query applied for this gap',
-      summaryFa: 'Short English status summary for this gap.',
+      status: '',
+      summary: '',
     })),
     youtubeSearch: {
       query: '',
@@ -784,8 +804,7 @@ export function buildFollowupRequestPackage(params: {
     channelAnalyzerTargets: [],
     externalSources: [],
     warnings: [],
-    completenessNoteFa:
-      'Concise English note on whether research is now ready for prompt compilation.',
+    completenessNote: '',
   };
 
   const content = [
@@ -794,12 +813,17 @@ export function buildFollowupRequestPackage(params: {
     '> **CONTINUE OUR RESEARCH SESSION (also 100% self-contained if starting fresh).**',
     '> You already know our channel identity, viral goals, and earlier rounds — all prior validated evidence is safely preserved in the app.',
     '> Focus ONLY on closing the exact gaps listed below with genuinely NEW complementary queries, verified competitor channels, or authoritative primary web sources. Do NOT repeat already-collected records or queries. Empty no-op responses are rejected.',
-    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
+    '> For every `gapProgress[].status`, explicitly choose `"resolved"`, `"partial"`, or `"blocked"` honestly (empty template strings are rejected by the validator).',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '',
     '## Envelope (JSON)',
     '```json',
     JSON.stringify(envelope, null, 2),
     '```',
+    '',
+    '## Topic & Brief',
+    `- **Topic**: ${params.topic}`,
+    params.brief ? `- **Brief**: ${params.brief}` : '- **Brief**: (none provided)',
     '',
     '## Specific Gaps to Close',
     ...normalizedGaps.map(
@@ -834,6 +858,7 @@ export function buildFollowupRequestPackage(params: {
     buildFullIdentitySection({
       prefs: params.prefs,
       topic: params.topic,
+      brief: params.brief,
       resolvedPillar: params.session.resolvedPillar,
       resolvedNarrativeMode: params.session.resolvedNarrativeMode,
     }),
@@ -879,10 +904,17 @@ export function buildFollowupRequestPackage(params: {
 export function buildScriptAuditRequestPackage(params: {
   projectId: string;
   topic: string;
+  brief?: string;
   scriptText: string;
   localAudit: ScriptAuditReport;
   prefs?: ProjectStudioPrefs;
   keyFacts?: readonly string[];
+  factClaims?: readonly {
+    claim: string;
+    epistemicStatus: string;
+    caveats?: string;
+    unresolvedEvidenceRefs?: readonly string[];
+  }[];
   referenceUrls?: readonly string[];
   /** Deprecated alias kept for caller backwards compatibility; treated identically as unverified references. */
   verifiedUrls?: readonly string[];
@@ -894,6 +926,7 @@ export function buildScriptAuditRequestPackage(params: {
   const projectFingerprint = computeProjectFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
+    brief: params.brief,
     prefs: params.prefs,
   });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
@@ -931,21 +964,20 @@ export function buildScriptAuditRequestPackage(params: {
     rhythmScore: 0,
     epistemicScore: 0,
     ttsScore: 0,
-    verdictLabelFa: 'Short English verdict label',
-    summaryFa: 'Concise English summary of real issues found in the script.',
+    verdictLabel: '',
+    summary: '',
     issues: [
       {
         severity: 'warning',
         category: 'rhythm',
-        titleFa: 'Short English issue title',
-        detailFa:
-          'Clear English explanation of the issue and why it hurts retention, accuracy, or TTS quality.',
+        title: '',
+        detail: '',
         lineOrSegment: '',
         excerpt: '',
         suggestedFix: '',
       },
     ],
-    fixPromptEn: 'Exact English rewrite prompt for fixing the detected issues.',
+    fixPromptEn: '',
     warnings: [],
   };
 
@@ -956,12 +988,27 @@ export function buildScriptAuditRequestPackage(params: {
         ? '- **Submitted Script Variant**: `cosyvoice_timed` (production script with `Section:` + `Instruction:` + `Text to synthesize:` blocks — verify each `Instruction:` line matches one CosyVoice A–Q instruction verbatim and flag any unsupported `[PAUSE]` tag inside `Text to synthesize:`).'
         : '- **Submitted Script Variant**: `both` (combined timed CosyVoice production script + clean TTS narration — verify parity between both variants and flag any formatting leakage).';
 
+  const localFindingsLines = params.localAudit.findings.map((f) => {
+    const sample =
+      f.examples.length > 0 ? ` | Examples: ${f.examples.slice(0, 3).join(' ; ')}` : '';
+    return `- **[${f.severity.toUpperCase()} | ${f.category} | \`${f.id}\`]** ${f.fixInstructionEn}${sample}`;
+  });
+
+  const factClaimLines = (params.factClaims ?? []).map((fc) => {
+    const caveats = fc.caveats ? ` | Caveat: ${fc.caveats}` : '';
+    const unresolved =
+      fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0
+        ? ` | UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}`
+        : '';
+    return `- **[${fc.epistemicStatus.toUpperCase()}]** ${fc.claim}${caveats}${unresolved}`;
+  });
+
   const content = [
     '# MOHSEN SCOUT — External AI Script Audit Package',
     '',
     '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED AUDIT REQUEST.**',
     '> Evaluate human voice, Channel Identity V2.1 alignment, pacing/rhythm, epistemic honesty, and CosyVoice 3 TTS readiness. Return ONLY valid JSON matching the contract below.',
-    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '',
     '## Envelope (JSON)',
     '```json',
@@ -971,6 +1018,7 @@ export function buildScriptAuditRequestPackage(params: {
     buildFullIdentitySection({
       prefs: params.prefs,
       topic: params.topic,
+      brief: params.brief,
     }),
     '',
     buildOptimizedCosyVoiceMasterText(),
@@ -980,7 +1028,13 @@ export function buildScriptAuditRequestPackage(params: {
     `- **Overall Local Score**: ${params.localAudit.overallScore}/100`,
     `- **Word Count**: ${params.localAudit.wordCount}`,
     `- **Local Findings Count**: ${params.localAudit.findings.length}`,
+    ...(localFindingsLines.length > 0
+      ? ['', '### Specific Local Audit Findings to Verify & Expand', ...localFindingsLines]
+      : []),
     '',
+    factClaimLines.length > 0
+      ? `## Structured Claim–Evidence Ledger (Check Caveats & Unresolved Refs)\n${factClaimLines.join('\n')}`
+      : '',
     params.keyFacts && params.keyFacts.length > 0
       ? `## Reference Facts (From Project Research Session)\n${params.keyFacts.map((f) => `- ${f}`).join('\n')}`
       : '',

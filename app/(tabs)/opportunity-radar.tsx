@@ -32,13 +32,7 @@ import Animated, {
   withSequence,
   withTiming,
 } from 'react-native-reanimated';
-import {
-  Action,
-  ApiKeyStatusPill,
-  Choices,
-  ErrorBanner,
-  ui,
-} from '@/components/scout/DeskUI';
+import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import {

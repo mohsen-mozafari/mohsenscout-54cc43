@@ -74,7 +74,7 @@ const AI_META_OPENING_LINE_RE =
   /^(?:sure[!,.]|certainly[!,.]|of course[!,.]|great[!,.]|absolutely[!,.]|below is|here(?:'s|’s| is) (?:the|your|a)\b|i(?:'ve|’ve| have) (?:written|revised|rewritten|updated|prepared|polished)\b|\[WEB SEARCH UNAVAILABLE\])/i;
 
 const AI_META_CLOSING_LINE_RE =
-  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:|disclaimer:|sources?:|references?:|claim\s*\||seo package|pinned comment|chapter timestamps)/i;
+  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:\s*(?:i(?:'ve|’ve| have)|this script|the above|below|for (?:the )?editor|do not read)|disclaimer:|sources?:|references?:|claim\s*\||seo package|pinned comment|chapter timestamps)/i;
 
 const MARKDOWN_TABLE_LINE_RE = /^\s*\|.+\|\s*$/;
 const MARKDOWN_DIVIDER_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
@@ -124,43 +124,44 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   const spokenBlocks: string[] = [];
   let inTextBlock = false;
-  let current: string[] = [];
+  let currentPara: string[] = [];
 
-  const flush = () => {
-    const joined = current.join(' ').replace(/\s+/g, ' ').trim();
+  const flushPara = () => {
+    const joined = currentPara.join(' ').replace(/\s+/g, ' ').trim();
     if (joined) spokenBlocks.push(joined);
-    current = [];
+    currentPara = [];
   };
 
   for (const line of lines) {
     const trimmed = line.trim();
-    const synthMatch = trimmed.match(/^Text to synthesize\s*:\s*(.*)$/i);
+    const synthMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
     if (synthMatch) {
-      flush();
+      flushPara();
       inTextBlock = true;
       const firstPart = (synthMatch[1] ?? '').trim();
-      if (firstPart) current.push(firstPart);
+      if (firstPart) currentPara.push(firstPart);
       continue;
     }
     if (
       /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) ||
       /^(?:Instruction|Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
-      trimmed.startsWith('===')
+      COSY_STOP_TEXT_LINE_RE.test(trimmed)
     ) {
-      flush();
+      flushPara();
       inTextBlock = false;
       continue;
     }
     if (inTextBlock) {
+      // Preserve multi-paragraph spoken blocks under one "Text to synthesize:" header
+      // instead of silently dropping paragraph 2+ on the first blank line.
       if (!trimmed) {
-        flush();
-        inTextBlock = false;
+        flushPara();
       } else {
-        current.push(trimmed);
+        currentPara.push(trimmed);
       }
     }
   }
-  flush();
+  flushPara();
   return spokenBlocks.join('\n\n').trim();
 }
 
@@ -381,11 +382,26 @@ function splitParagraphs(text: string): string[] {
     .filter((p) => p.split(/\s+/).filter(Boolean).length >= 5);
 }
 
+const ABBREV_DOT_PLACEHOLDER = '\uE000';
+const COMMON_ABBREV_RE =
+  /\b(?:Dr|Mr|Mrs|Ms|Prof|Sr|Jr|St|Mt|Fig|Eq|Ref|Ch|Vol|No|vs|etc|approx|ca|al|Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\./gi;
+const DOTTED_ACRONYM_RE = /\b(?:(?:[A-Za-z]\.){2,})/g;
+
+function protectAbbreviationsForSplit(input: string): string {
+  return input
+    .replace(DOTTED_ACRONYM_RE, (m) => m.replace(/\./g, ABBREV_DOT_PLACEHOLDER))
+    .replace(COMMON_ABBREV_RE, (m) => m.replace(/\./g, ABBREV_DOT_PLACEHOLDER));
+}
+
+function restoreAbbreviations(input: string): string {
+  return input.replaceAll(ABBREV_DOT_PLACEHOLDER, '.');
+}
+
 function splitSentences(text: string): string[] {
-  return text
-    .replace(/\n+/g, '. ')
+  const protectedText = protectAbbreviationsForSplit(text.replace(/\n+/g, '. '));
+  return protectedText
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
+    .map((s) => restoreAbbreviations(s).trim())
     .filter((s) => s.split(/\s+/).filter(Boolean).length >= 2);
 }
 
@@ -598,37 +614,52 @@ export function auditEnglishScriptForHumanAndTts(
   const parenAsides = spokenText.match(/\([^()\n]{2,80}\)/g) ?? [];
   const tildeApprox = spokenText.match(/~\s*\d[\d,.]*/g) ?? [];
   const sciNotation = spokenText.match(/\b\d+(?:\.\d+)?\s*(?:\^|\*\*)\s*-?\d+\b/g) ?? [];
-  const slashUnits = spokenText.match(/\b(?:km|m|cm|kg|g|mi)\/(?:s|hr?|day|yr)\b/gi) ?? [];
+  const unitExponent = spokenText.match(/\b(?:[a-z]+\/)?[a-z]+\^-?\d+\b/gi) ?? [];
+  const slashUnits =
+    spokenText.match(/\b(?:km|m|cm|mm|kg|g|mi)\/(?:s|hr?|day|yr)(?:\^-?\d+)?\b/gi) ?? [];
   const pctSymbols = spokenText.match(/\b\d+(?:\.\d+)?%/g) ?? [];
-  const vsAbbr = spokenText.match(/\bvs\./gi) ?? [];
+  const vsAbbr = spokenText.match(/\b(?:vs|e\.g|i\.e)\./gi) ?? [];
+  const tempShorthand =
+    spokenText.match(/(?:^|[\s(])-?\d+(?:\.\d+)?\s*(?:°\s*[CFK]|[CFK])(?=$|[\s.,;:!?)]+)/g) ?? [];
+  const lyShorthand = spokenText.match(/\b\d+(?:\.\d+)?\s*ly\b/g) ?? [];
+  const multiplierShorthand = spokenText.match(/\b\d+(?:\.\d+)?x\b/gi) ?? [];
 
   if (parenAsides.length > 0) symbolExamples.push(...parenAsides.slice(0, 2));
   if (tildeApprox.length > 0) symbolExamples.push(...tildeApprox.slice(0, 2));
   if (sciNotation.length > 0) symbolExamples.push(...sciNotation.slice(0, 2));
+  if (unitExponent.length > 0) symbolExamples.push(...unitExponent.slice(0, 2));
   if (slashUnits.length > 0) symbolExamples.push(...slashUnits.slice(0, 2));
   if (pctSymbols.length >= 1) symbolExamples.push(...pctSymbols.slice(0, 2));
   if (vsAbbr.length > 0) symbolExamples.push(...vsAbbr.slice(0, 2));
+  if (tempShorthand.length > 0)
+    symbolExamples.push(...tempShorthand.map((s) => s.trim()).slice(0, 2));
+  if (lyShorthand.length > 0) symbolExamples.push(...lyShorthand.slice(0, 2));
+  if (multiplierShorthand.length > 0) symbolExamples.push(...multiplierShorthand.slice(0, 2));
 
   const symbolHazardCount =
     parenAsides.length +
     tildeApprox.length +
     sciNotation.length +
+    unitExponent.length +
     slashUnits.length +
     vsAbbr.length +
-    pctSymbols.length;
+    pctSymbols.length +
+    tempShorthand.length +
+    lyShorthand.length +
+    multiplierShorthand.length;
 
   if (symbolHazardCount > 0) {
-    ttsScore -= Math.min(32, 8 + symbolHazardCount * 7);
-    const exactTokens = symbolExamples.slice(0, 8).join(', ');
+    ttsScore -= Math.min(36, 8 + symbolHazardCount * 6);
+    const exactTokens = Array.from(new Set(symbolExamples)).slice(0, 10).join(', ');
     findings.push({
       id: 'tts-symbols-and-parens',
       category: 'tts',
       severity: symbolHazardCount >= 2 ? 'critical' : 'warning',
       titleFa: `نمادها، واحدهای علامتی یا پرانتزهای خطرناک برای TTS (${symbolHazardCount} مورد)`,
       detailFa:
-        'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `10^`، `km/s`، `vs.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
-      examples: symbolExamples.slice(0, 5),
-      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "10^4" -> "ten thousand", "%" -> "percent", "vs." -> "versus"), and remove parenthetical asides.`,
+        'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `10^`، `m/s^2`، `ly`، `-180C`، `3x`، `e.g.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
+      examples: Array.from(new Set(symbolExamples)).slice(0, 6),
+      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "m/s^2" -> "meters per second squared", "ly" -> "light-years", "-180C" -> "minus 180 degrees Celsius", "3x" -> "three times", "10^4" -> "ten thousand", "%" -> "percent", "vs." -> "versus", "e.g." -> "for example"), and remove parenthetical asides.`,
     });
   }
 
@@ -952,6 +983,24 @@ export function auditEnglishScriptForHumanAndTts(
     });
   }
 
+  // 17a. Unbalanced <strong> / </strong> tags (TTS frontend hazard)
+  const strongOpenCount = (scriptToAudit.match(/<strong>/gi) ?? []).length;
+  const strongCloseCount = (scriptToAudit.match(/<\/strong>/gi) ?? []).length;
+  if (strongOpenCount !== strongCloseCount) {
+    ttsScore -= 18;
+    findings.push({
+      id: 'unbalanced-strong-tag',
+      category: 'tts',
+      severity: 'critical',
+      titleFa: `تگ <strong> نامتقارن پیدا شد (${strongOpenCount} باز / ${strongCloseCount} بسته)`,
+      detailFa:
+        'تگ <strong> باز یا بسته‌نشده باعث می‌شود موتور CosyVoice 3 باقی متن را با تأکید اشتباه یا به‌صورت متن خام بخواند.',
+      examples: [`<strong>: ${strongOpenCount}, </strong>: ${strongCloseCount}`],
+      fixInstructionEn:
+        'Close every <strong> tag cleanly with </strong> around a short 2–5 word phrase (or remove stray <strong>/</strong> tags).',
+    });
+  }
+
   // 17b. Unsupported [PAUSE] tag (CosyVoice 3 v4.0 warns [PAUSE] may be read aloud!)
   const unsupportedPauseMatches = scriptToAudit.match(/\[PAUSE\]/gi) ?? [];
   if (unsupportedPauseMatches.length > 0) {
@@ -966,6 +1015,35 @@ export function auditEnglishScriptForHumanAndTts(
       examples: [`${unsupportedPauseMatches.length}× "[PAUSE]"`],
       fixInstructionEn:
         'Remove EVERY [PAUSE] tag (CosyVoice 3 does NOT support it and may read it aloud). Use natural periods/paragraph breaks or at most 1–2 [breath] cues.',
+    });
+  }
+
+  // 17c. [laughter] / <laughter> inside tragic or serious passages
+  const laughterRe = /\[laughter\]|<laughter>/gi;
+  let laughterMatch: RegExpExecArray | null;
+  const seriousLaughterSnippets: string[] = [];
+  const SERIOUS_TONE_RE =
+    /\b(?:died?|death|dead|kill(?:ed|s|ing)?|didn['’]t\s+survive|never\s+survived|fatal(?:ly)?|tragic|tragedy|disaster|casualt(?:y|ies)|funeral|crash(?:ed)?|extinct(?:ion)?|suffer(?:ed|ing)?|suffocat(?:e|ed|ing)|radiation\s+sickness|catastrophic\s+loss)\b/i;
+  while ((laughterMatch = laughterRe.exec(scriptToAudit)) !== null) {
+    const start = Math.max(0, laughterMatch.index - 140);
+    const end = Math.min(scriptToAudit.length, laughterMatch.index + 140);
+    const windowText = scriptToAudit.slice(start, end);
+    if (SERIOUS_TONE_RE.test(windowText)) {
+      seriousLaughterSnippets.push(`"${truncateQuote(windowText, 95)}"`);
+    }
+  }
+  if (seriousLaughterSnippets.length > 0) {
+    humanScore -= Math.min(18, seriousLaughterSnippets.length * 10);
+    ttsScore -= Math.min(14, seriousLaughterSnippets.length * 8);
+    findings.push({
+      id: 'laughter-in-serious-context',
+      category: 'human',
+      severity: 'critical',
+      titleFa: `استفاده نامناسب از [laughter] در بخش جدی/تراژیک (${seriousLaughterSnippets.length} مورد)`,
+      detailFa:
+        'طبق قاعده طنز هویت کانال V2.1، استفاده از خنده در بخش‌های مربوط به مرگ، حادثه یا موضوعات حساس به‌شدت به اعتماد مخاطب ضربه می‌زند.',
+      examples: seriousLaughterSnippets.slice(0, 3),
+      fixInstructionEn: `Remove [laughter] / <laughter> from serious or tragic passages: ${seriousLaughterSnippets.slice(0, 3).join(' | ')}.`,
     });
   }
 
@@ -1094,6 +1172,8 @@ export interface TwoFileConsistencyIssue {
     | 'missing-clean-text'
     | 'short-or-code-only-instruction'
     | 'pause-tag-present'
+    | 'unbalanced-strong-tag'
+    | 'missing-top-or-bottom-layout'
     | 'clean-metadata-leak'
     | 'sentence-count-mismatch'
     | 'missing-in-clean'
@@ -1141,12 +1221,12 @@ interface ParsedCosySection {
 }
 
 const COSY_SECTION_HEADER_RE = /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/;
-const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Q])\]/i;
+const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
 const COSY_STOP_TEXT_LINE_RE =
   /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|(?:SEO Package|Description|Chapters|Tags|Hashtags|Title|Thumbnail)\s*:)/i;
 const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: 'timestamp', regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g },
-  { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Q]\]/gi },
+  { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Z0-9]+\]/gi },
   { label: 'Instruction:', regex: /^\s*Instruction\s*:/gim },
   { label: 'Text to synthesize:', regex: /^\s*Text to synthesize\s*:/gim },
   {
@@ -1305,21 +1385,63 @@ function extractNormalizedSentences(text: string): Array<{ raw: string; key: str
     .replace(/[ \t]+/g, ' ')
     .trim();
   if (!cleaned) return [];
-  const rawSentences = cleaned
-    .replace(/\n+/g, ' ')
+  const protectedText = protectAbbreviationsForSplit(cleaned.replace(/\n+/g, ' '));
+  const rawSentences = protectedText
     .split(/(?<=[.!?])\s+/)
-    .map((s) => s.trim())
+    .map((s) => restoreAbbreviations(s).trim())
     .filter((s) => /\p{L}|\p{N}/u.test(s));
   return rawSentences
     .map((raw) => ({ raw, key: normalizeSpokenSentenceKey(raw) }))
     .filter((item) => item.key.length > 0);
 }
 
+function normalizeInstructionTokens(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[’‘]/g, "'")
+    .replace(/[^a-z0-9']+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+}
+
+function matchesCanonicalInstruction(trimmed: string, canonicalRaw: string): boolean {
+  const canonical = canonicalRaw.replace(/\s+/g, ' ').trim().toLowerCase();
+  const norm = trimmed.toLowerCase();
+  if (norm === canonical) return true;
+
+  // Allow ONLY tiny punctuation/whitespace differences (strict token-sequence parity >= 90%)
+  // so partial-prefix hijacks or appended trailer junk are rejected deterministically.
+  const candTokens = normalizeInstructionTokens(norm);
+  const refTokens = normalizeInstructionTokens(canonical);
+  if (candTokens.length === 0 || refTokens.length === 0) return false;
+  const lengthRatio =
+    Math.min(candTokens.length, refTokens.length) / Math.max(candTokens.length, refTokens.length);
+  if (lengthRatio < 0.9) return false;
+  const refCounts = new Map<string, number>();
+  for (const tok of refTokens) refCounts.set(tok, (refCounts.get(tok) ?? 0) + 1);
+  let shared = 0;
+  for (const tok of candTokens) {
+    const rem = refCounts.get(tok) ?? 0;
+    if (rem > 0) {
+      shared += 1;
+      refCounts.set(tok, rem - 1);
+    }
+  }
+  const overlap = shared / Math.max(candTokens.length, refTokens.length);
+  return overlap >= 0.9;
+}
+
 function isCosyInstructionValid(code: string, instruction: string, allowBrief: boolean): boolean {
   const trimmed = instruction.replace(/\s+/g, ' ').trim();
   if (!trimmed) return false;
-  if (/^(?:\[?\s*cosyvoice\s*)?[a-q]\s*\]?$/i.test(trimmed)) return false;
+  if (/^(?:\[?\s*cosyvoice\s*)?[a-z]\s*\]?$/i.test(trimmed)) return false;
   if (/^(?:same as before|as above|see profile|verbatim)$/i.test(trimmed)) return false;
+
+  const cleanCode = code.trim();
+  const hasExplicitCode = cleanCode.length > 0 && cleanCode !== '?';
+  // Reject any explicit out-of-range code (must strictly be A..Q)
+  if (hasExplicitCode && !/^[A-Q]$/i.test(cleanCode)) return false;
 
   const words = trimmed.split(/\s+/).filter(Boolean).length;
   if (allowBrief) {
@@ -1328,23 +1450,16 @@ function isCosyInstructionValid(code: string, instruction: string, allowBrief: b
 
   if (words < 18 || trimmed.length < 90) return false;
 
-  if (/^[A-Q]$/i.test(code)) {
-    const upper = code.toUpperCase();
+  if (hasExplicitCode) {
+    const upper = cleanCode.toUpperCase();
     const matchedDef = COSYVOICE_INSTRUCTIONS.find((item) => item.code === upper);
-    const canonical = (matchedDef ?? getCosyVoiceInstruction('A')).enInstruction
-      .replace(/\s+/g, ' ')
-      .trim()
-      .toLowerCase();
-    const norm = trimmed.toLowerCase();
-    if (norm === canonical) return true;
-    // Allow minor whitespace/punctuation normalization if at least >=25 words and opening clause matches
-    return (
-      words >= 25 &&
-      (canonical.includes(norm.slice(0, 48)) || norm.includes(canonical.slice(0, 48)))
-    );
+    if (!matchedDef) return false;
+    return matchesCanonicalInstruction(trimmed, matchedDef.enInstruction);
   }
 
-  return true;
+  return COSYVOICE_INSTRUCTIONS.some((item) =>
+    matchesCanonicalInstruction(trimmed, item.enInstruction),
+  );
 }
 
 /**
@@ -1614,6 +1729,48 @@ export function validateTwoFileNarrationConsistency(
     });
   }
 
+  const strongOpenCosy = (cosyCombinedSpoken.match(/<strong>/gi) ?? []).length;
+  const strongCloseCosy = (cosyCombinedSpoken.match(/<\/strong>/gi) ?? []).length;
+  const strongOpenClean = (unwrappedClean.match(/<strong>/gi) ?? []).length;
+  const strongCloseClean = (unwrappedClean.match(/<\/strong>/gi) ?? []).length;
+  const hasUnbalancedStrong =
+    strongOpenCosy !== strongCloseCosy || strongOpenClean !== strongCloseClean;
+
+  if (hasUnbalancedStrong) {
+    issues.push({
+      id: 'unbalanced-strong-tag',
+      severity: 'critical',
+      titleFa: 'تگ <strong> باز یا بسته‌نشده در یکی از فایل‌ها دیده شد',
+      detailFa:
+        'هر تگ <strong> باید حتماً با </strong> بسته شود تا CosyVoice 3 ادامه متن را خراب نخواند.',
+      examples: [
+        `CosyVoice: ${strongOpenCosy} open / ${strongCloseCosy} close`,
+        `Clean TTS: ${strongOpenClean} open / ${strongCloseClean} close`,
+      ],
+    });
+  }
+
+  const hasTopPackaging = /(?:Winning Title|Title\s*:|Thumbnail(?:\s+Text|\s+Visual)?\s*:)/i.test(
+    unwrappedCosy,
+  );
+  const hasBottomSeo = /(?:Description\s*:|Chapters?\s*:|Tags?\s*:|Hashtags?\s*:|00:00)/i.test(
+    unwrappedCosy,
+  );
+  if (sections.length > 0 && (!hasTopPackaging || !hasBottomSeo)) {
+    const missingParts = [
+      ...(!hasTopPackaging ? ['بخش TOP (Title/Thumbnail/Hook)'] : []),
+      ...(!hasBottomSeo ? ['بخش BOTTOM (Description/Chapters/Tags/Hashtags)'] : []),
+    ];
+    issues.push({
+      id: 'missing-top-or-bottom-layout',
+      severity: 'info',
+      titleFa: `بخش بسته‌بندی/سئو در فایل تولیدی ناقص است: ${missingParts.join(' و ')}`,
+      detailFa:
+        'فایل نهایی `cosyvoice_production_script.txt` بهتر است چیدمان ۳بخشی (بالا: پکیجینگ، بدنه: تایم‌استمپ و A–Q، پایین: سئو) را کامل داشته باشد.',
+      examples: missingParts,
+    });
+  }
+
   const ok =
     sections.length > 0 &&
     exactOrderedMatch &&
@@ -1625,6 +1782,7 @@ export function validateTwoFileNarrationConsistency(
     orderMismatchCount === 0 &&
     invalidInstructions.length === 0 &&
     pauseTagCount === 0 &&
+    !hasUnbalancedStrong &&
     cleanMetadataLeaks.length === 0;
 
   const summaryFa = ok

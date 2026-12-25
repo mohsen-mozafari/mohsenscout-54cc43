@@ -845,6 +845,10 @@ export interface ProjectStudioPrefs {
   persianStyle?: 'natural' | 'faithful';
   customFocus?: string;
   selectedAngle?: string;
+  selectedThumbnailText?: string;
+  selectedThumbnailVisual?: string;
+  selectedOpeningHook?: string;
+  selectedOpeningCode?: string;
   manualTopic?: string;
   manualBrief?: string;
   includeProjectLinksInManual?: boolean;

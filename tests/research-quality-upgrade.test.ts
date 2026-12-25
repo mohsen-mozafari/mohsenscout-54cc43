@@ -30,6 +30,7 @@ import {
 } from '../lib/scout/pipeline-guard';
 import {
   buildFourEngineSnapshot,
+  formatFourEngineSnapshotForExternalAi,
   formatFourEngineSnapshotForPrompt,
 } from '../lib/scout/four-engine-research';
 import {
@@ -1534,9 +1535,20 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     !FA_RE.test(compiled.prompt),
     'Final English prompt must contain zero Persian characters',
   );
+  const idMasterNoTopicGate = buildOptimizedChannelIdentityMasterText({
+    pillar: 'defies_expectations',
+    narrativeMode: 'mechanism_scale',
+    productionLevel: 'standard',
+    includeTopicGate: false,
+  });
   assert.ok(
-    compiled.prompt.includes(idMaster),
-    'Final prompt must include full Channel Identity V2.1',
+    compiled.prompt.includes(idMasterNoTopicGate),
+    'Final prompt must include full Channel Identity V2.1 (without pre-selection Topic Gate)',
+  );
+  assert.equal(
+    compiled.prompt.includes('100-Point Topic Selection Gate'),
+    false,
+    'Final single/long production prompt should omit redundant Topic Selection Gate',
   );
   assert.ok(
     compiled.prompt.includes(cvMaster),
@@ -2523,4 +2535,399 @@ void test('18. Golden E2E pipeline preserves Stage-A/B signals, Data Manifest, V
   });
   assert.ok(warnedOut.prompt.includes('LIVE COMPLETENESS GATE WARNING'));
   assert.ok(warnedOut.prompt.includes('[NEEDS VERIFICATION]'));
+});
+
+// ---------------------------------------------------------------------------
+// 20. Red Team Hardening Regression Suite
+// ---------------------------------------------------------------------------
+void test('20. Red Team fixes — multi-paragraph extraction, Note preservation, abbreviations, stealth tropes, unbalanced strong, tragic laughter, instruction spoofing, Stage B dedup/compaction, Phase 1 slimming, Phase 2 handoff, URL provenance, and neutral English keys', () => {
+  // 1) Multi-paragraph Text to synthesize: keeps paragraph 2 & detects issues inside it
+  const instrA = getCosyVoiceInstruction('A').enInstruction;
+  const multiParaCosy = [
+    'TITLE: Why Europa Might Hide an Ocean',
+    'Thumbnail: ICE WALL?',
+    '[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x',
+    `Instruction: ${instrA}`,
+    'Text to synthesize: Europa orbits Jupiter under a crust of cracked ice.',
+    '',
+    'We delve deeper and know for sure life waits below.',
+    '',
+    '00:00 Intro',
+    'Tags: europa, jupiter, ocean',
+  ].join('\n');
+  const multiAudit = auditEnglishScriptForHumanAndTts(multiParaCosy, {
+    includeCosyVoiceFile: true,
+    cosyVoiceCodes: ['A'],
+  });
+  assert.ok(
+    multiAudit.findings.some((f) => f.id === 'ai-cliches'),
+    'Paragraph 2 inside Text to synthesize: must be audited (delve)',
+  );
+  assert.ok(
+    multiAudit.findings.some((f) => f.id === 'epistemic-overclaim'),
+    'Expanded overclaim (know for sure) must be caught',
+  );
+
+  // 2) Organic spoken "Note: that observatory..." must NOT truncate following text
+  const noteScript =
+    'Astronomers tracked the signal for six nights straight. Note: that observatory only runs during dry winter weeks. Then we delve into the second spectrum and discover what shifted.';
+  const noteAudit = auditEnglishScriptForHumanAndTts(noteScript);
+  assert.ok(
+    noteAudit.findings.some((f) => f.id === 'ai-cliches'),
+    'Organic spoken "Note:" must NOT truncate the rest of the script',
+  );
+
+  // 3) Abbreviations must NOT shred sentence count
+  const abbrScript =
+    'Dr. Vance at the U.S. observatory started at 8 a.m. near St. Helena to measure Saturn rings clearly.';
+  const abbrAudit = auditEnglishScriptForHumanAndTts(abbrScript);
+  assert.equal(abbrAudit.sentenceCount, 1, 'Abbreviations should keep one logical sentence intact');
+
+  // 4) Stealth YouTube-AI slop tropes + expanded TTS symbols + unbalanced <strong> + tragic [laughter]
+  const nastyScript =
+    "Here's the truth: we will rewrite the textbooks. Imagine a world where <strong>Europa drops to -180C, sits 4.2 ly away, accelerates at 3 m/s^2, and shines 3x brighter, e.g. under Jupiter. [laughter] The crew died in the tragic crash.";
+  const nastyAudit = auditEnglishScriptForHumanAndTts(nastyScript);
+  assert.ok(
+    nastyAudit.findings.some((f) => f.id === 'ai-cliches'),
+    'Stealth slop tropes caught',
+  );
+  assert.ok(
+    nastyAudit.findings.some((f) => f.id === 'tts-symbols-and-parens'),
+    'Expanded TTS symbols (-180C, 4.2 ly, m/s^2, 3x, e.g.) caught',
+  );
+  assert.ok(
+    nastyAudit.findings.some((f) => f.id === 'unbalanced-strong-tag'),
+    'Unbalanced <strong> tag caught',
+  );
+  assert.ok(
+    nastyAudit.findings.some((f) => f.id === 'laughter-in-serious-context'),
+    '[laughter] in tragic/lethal context caught',
+  );
+
+  // 5) Reject 52-char prefix hijack AND [COSYVOICE Z] in validateTwoFileNarrationConsistency
+  const prefixHijack = instrA.slice(0, 105);
+  const hijackCosy = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${prefixHijack}\nText to synthesize: Europa hides a salty ocean beneath thick ice.`;
+  const hijackRes = validateTwoFileNarrationConsistency(
+    hijackCosy,
+    'Europa hides a salty ocean beneath thick ice.',
+  );
+  assert.equal(hijackRes.ok, false, 'Prefix hijack instruction must fail');
+
+  const bogusCodeCosy = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE Z] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${instrA}\nText to synthesize: Europa hides a salty ocean beneath thick ice.`;
+  const bogusRes = validateTwoFileNarrationConsistency(
+    bogusCodeCosy,
+    'Europa hides a salty ocean beneath thick ice.',
+  );
+  assert.equal(bogusRes.ok, false, 'Out-of-range [COSYVOICE Z] must fail');
+
+  // Unbalanced <strong> must fail two-file consistency check too
+  const unbalCosy = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${instrA}\nText to synthesize: <strong>Europa hides an ocean.`;
+  const unbalRes = validateTwoFileNarrationConsistency(unbalCosy, 'Europa hides an ocean.');
+  assert.equal(unbalRes.ok, false, 'Unbalanced <strong> must fail consistency check');
+  assert.ok(unbalRes.issues.some((i) => i.id === 'unbalanced-strong-tag'));
+
+  // Missing Top/Bottom layout is advisory info (does not fail ok on valid narration)
+  const minimalOk = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${instrA}\nText to synthesize: Europa hides a salty ocean beneath thick ice.`;
+  const minimalRes = validateTwoFileNarrationConsistency(
+    minimalOk,
+    'Europa hides a salty ocean beneath thick ice.',
+  );
+  assert.equal(minimalRes.ok, true);
+  const layoutIssue = minimalRes.issues.find((i) => i.id === 'missing-top-or-bottom-layout');
+  assert.equal(layoutIssue?.severity, 'info');
+
+  // 6) Stage B formatFourEngineSnapshotForExternalAi deduplicates runs vs top-level records & compacts analyzedVideos
+  const nowIso = new Date().toISOString();
+  const ytSampleVideos = Array.from({ length: 12 }, (_, idx) => ({
+    id: `vid_rt_${idx}`,
+    title: `Europa Plumes Video ${idx}`,
+    channel: 'Space Lab',
+    channelId: `UCrt0000000000000000000${idx % 2}`,
+    duration: '12:00',
+    date: new Date(Date.now() - idx * 86_400_000).toISOString(),
+    stats: [{ label: 'views', count: String(50_000 + idx * 1_000) }],
+    description: 'Europa ocean plume evidence.',
+  }));
+  const rtSnap = buildFourEngineSnapshot({
+    youtubeQuery: 'europa plumes',
+    youtubeOptions: { order: 'relevance', duration: 'medium', days: 0, count: 12, language: 'en' },
+    youtubeVideos: ytSampleVideos,
+    radarQuery: 'europa plumes breakout',
+    radarAnalysis: null,
+    pythonTopic: 'europa',
+    pythonResponse: null,
+    pythonSkippedReason: 'Android only',
+    channelTargets: [],
+    channelAnalyses: [],
+    channelErrors: [],
+    youtubeRuns: [
+      {
+        query: 'europa plumes',
+        options: { order: 'relevance', duration: 'medium', days: 0, count: 12, language: 'en' },
+        videos: ytSampleVideos,
+        fromCache: false,
+        retrievedAt: nowIso,
+      },
+    ],
+  });
+  const snapParsed: unknown = JSON.parse(formatFourEngineSnapshotForExternalAi(rtSnap));
+  assert.ok(snapParsed && typeof snapParsed === 'object' && 'engine1_youtubeSearch' in snapParsed);
+  const eng1 = snapParsed.engine1_youtubeSearch;
+  assert.ok(eng1 && typeof eng1 === 'object');
+  assert.equal('recordStorage' in eng1 ? eng1.recordStorage : undefined, 'per_run_only');
+  assert.equal('records' in eng1 ? eng1.records : undefined, undefined);
+  assert.equal('runs' in eng1 && Array.isArray(eng1.runs) ? eng1.runs.length : 0, 1);
+
+  // 7) Phase 1 slimming, Phase 2 structured handoff, mixed provenance header, and split URL registry
+  const rtProject = {
+    id: 'p-rt',
+    name: 'Europa Plumes',
+    description: 'Evaluating Hubble and JWST evidence for Europa water plumes.',
+    storyIds: [],
+    videoIds: [],
+    createdAt: 0,
+    updatedAt: 0,
+  };
+  const rtSession: ExternalResearchSession = {
+    topic: 'Europa Plumes',
+    projectFingerprint: 'fp_v2_rt000001',
+    plan: {
+      source: 'external_ai_validated',
+      rationaleFa: 'Test plan.',
+      youtubeSearch: {
+        query: 'europa plumes',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 12,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'europa plumes breakout',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 12,
+        language: 'en',
+      },
+      pythonScout: {
+        enabled: false,
+        topic: 'europa',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+      channelAnalyzerTargets: [],
+    },
+    workflowState: 'curation_response_validated',
+    roundsCompleted: 1,
+    sufficiencyMet: false,
+    sufficiencyStatus: 'incomplete',
+    sufficiencyReason: 'Need peer-reviewed citation.',
+    resolvedPillar: 'worlds_beyond_earth',
+    resolvedNarrativeMode: 'investigation',
+    selectedCosyCodes: ['A', 'D'],
+    warnings: [],
+    limitations: [],
+    researchSnapshot: rtSnap,
+    searchQueries: ['europa plumes'],
+    externalSources: [
+      {
+        title: 'NASA Europa Release',
+        url: 'https://www.nasa.gov/europa-plume-test',
+        publisher: 'NASA',
+        sourceType: 'institutional',
+        isPreprint: false,
+        peerReviewed: false,
+        verificationStatus: 'ai_reported_unverified',
+      },
+    ],
+    audit: {
+      acceptedVideos: [
+        {
+          videoId: 'vid_rt_0',
+          title: 'Europa Plumes Video 0',
+          channel: 'Space Lab',
+          tab: 'youtubeSearch',
+          views: '50000',
+          reason: 'Benchmark video',
+          url: 'https://www.youtube.com/watch?v=vid_rt_0',
+        },
+      ],
+      featuredVideoIds: ['vid_rt_0'],
+      acceptedChannels: [],
+      rejectedItems: [],
+      webFindings: [
+        {
+          title: 'NASA Europa Release',
+          url: 'https://www.nasa.gov/europa-plume-test',
+          sourceName: 'NASA',
+          publishedOrYear: '2026',
+          keyFact: 'Plume detections remain episodic.',
+          epistemicStatus: 'measured',
+          verificationStatus: 'ai_reported_unverified',
+        },
+      ],
+      qualityPassed: false,
+      completenessNoteFa: 'Need peer-reviewed citation.',
+      refinementNeeded: true,
+    },
+    counts: {
+      youtubeRaw: 12,
+      youtubeAccepted: 1,
+      radarRaw: 12,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 1,
+      externalSourcesAccepted: 1,
+      invalidRefsRejected: 0,
+      localRuns: 1,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    completedAt: new Date().toISOString(),
+  };
+  const p1Out = buildProjectPrompt({
+    project: rtProject,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'phase1',
+    tone: 'scientific',
+    researchSession: rtSession,
+  });
+  const p2Out = buildProjectPrompt({
+    project: rtProject,
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'phase2',
+    tone: 'scientific',
+    selectedAngle: 'Why Europa Hides Its Plumes',
+    selectedThumbnailText: 'HIDDEN JETS',
+    selectedThumbnailVisual: 'Ice crack spraying blue plume against Jupiter',
+    selectedOpeningHook: 'For ten years, telescopes saw steam on Europa — then nothing.',
+    selectedOpeningCode: '[COSYVOICE D]',
+    researchSession: rtSession,
+  });
+  assert.ok(
+    p1Out.prompt.length < p2Out.prompt.length * 0.6,
+    `Phase 1 (${p1Out.prompt.length}) should be dramatically leaner than Phase 2 (${p2Out.prompt.length})`,
+  );
+  assert.ok(p2Out.prompt.includes('Locked Thumbnail Text:** HIDDEN JETS'));
+  assert.ok(p2Out.prompt.includes('Locked Thumbnail Visual:** Ice crack spraying blue plume'));
+  assert.ok(p2Out.prompt.includes('Locked 0–5s Spoken Hook:** For ten years'));
+  assert.ok(p2Out.prompt.includes('Locked CosyVoice Opening Code:** [COSYVOICE D]'));
+  assert.ok(p2Out.prompt.includes('MIXED PROVENANCE: LOCAL + AI-REPORTED UNVERIFIED'));
+  assert.ok(p2Out.prompt.includes('Local Verified Snapshot URLs'));
+  assert.ok(p2Out.prompt.includes('AI-Reported External URLs'));
+
+  // 8) Script Audit fingerprint matches Stage B when brief is passed + includes local findings + factClaims + neutral keys
+  const briefText = 'Focus on JWST upper limits.';
+  const curPkg = buildCurationRequestPackage({
+    projectId: 'p-rt',
+    topic: 'Europa Plumes',
+    brief: briefText,
+    snapshot: rtSnap,
+  });
+  const audPkg = buildScriptAuditRequestPackage({
+    projectId: 'p-rt',
+    topic: 'Europa Plumes',
+    brief: briefText,
+    scriptText: nastyScript,
+    localAudit: nastyAudit,
+    factClaims: [
+      {
+        claim: 'Plume height exceeds 100 km',
+        epistemicStatus: 'hypothesis',
+        caveats: 'Model-dependent',
+        unresolvedEvidenceRefs: ['missing_ref_1'],
+      },
+    ],
+  });
+  assert.equal(audPkg.metadata.projectFingerprint, curPkg.metadata.projectFingerprint);
+  assert.ok(audPkg.content.includes('unbalanced-strong-tag'));
+  assert.ok(audPkg.content.includes('UNRESOLVED REFS: missing_ref_1'));
+  assert.ok(audPkg.content.includes('"verdictLabel": ""'));
+  assert.ok(!audPkg.content.includes('"verdictLabelFa"'));
+
+  // 9) Follow-up includes brief, metrics, neutral keys, and empty status default (NOT 'resolved')
+  const fupPkg = buildFollowupRequestPackage({
+    projectId: 'p-rt',
+    topic: 'Europa Plumes',
+    brief: briefText,
+    session: rtSession,
+    gaps: ['Find peer-reviewed JWST spectrum citation.'],
+  });
+  assert.ok(fupPkg.content.includes(briefText));
+  assert.ok(fupPkg.content.includes('views=50000'));
+  assert.ok(fupPkg.content.includes('"status": ""'));
+  assert.ok(!fupPkg.content.includes('"rationaleFa"'));
+
+  // 10) Importer accepts neutral English keys (AND legacy *Fa keys remain supported in tests 1-19)
+  const discPkg = buildDiscoveryRequestPackage({
+    projectId: 'p-rt',
+    topic: 'Europa Plumes',
+    brief: briefText,
+  });
+  const discNeutral = validateAndImportDiscoveryResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: discPkg.metadata.requestId,
+      projectFingerprint: discPkg.metadata.projectFingerprint,
+      stage: 'discovery',
+      roundIndex: 1,
+      rationale: 'Neutral English rationale.',
+      youtubeSearch: { query: 'europa water plumes jwst' },
+      opportunityRadar: { query: 'europa ocean plumes' },
+      channelAnalyzerTargets: [],
+    }),
+    topic: 'Europa Plumes',
+    expectedRequestId: discPkg.metadata.requestId,
+    expectedProjectFingerprint: discPkg.metadata.projectFingerprint,
+    expectedRoundIndex: 1,
+  });
+  assert.equal(discNeutral.ok, true);
+  assert.equal(discNeutral.plan?.rationaleFa, 'Neutral English rationale.');
+
+  const audNeutral = validateAndImportScriptAuditResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: audPkg.metadata.requestId,
+      projectFingerprint: audPkg.metadata.projectFingerprint,
+      stage: 'script_audit',
+      overallScore: 78,
+      humanScore: 76,
+      rhythmScore: 80,
+      epistemicScore: 75,
+      ttsScore: 81,
+      verdictLabel: 'Needs tightening',
+      summary: 'Good arc, trim clichés.',
+      issues: [
+        {
+          severity: 'warning',
+          category: 'human',
+          title: 'Remove AI trope',
+          detail: 'Replace rewrite the textbooks.',
+        },
+      ],
+      fixPromptEn: 'Rewrite paragraph 1 naturally.',
+    }),
+    expectedRequestId: audPkg.metadata.requestId,
+    expectedProjectFingerprint: audPkg.metadata.projectFingerprint,
+  });
+  assert.equal(audNeutral.ok, true);
+  assert.equal(audNeutral.result?.verdictLabelFa, 'Needs tightening');
+  assert.equal(audNeutral.result?.issues[0]?.titleFa, 'Remove AI trope');
 });

@@ -189,6 +189,7 @@ const discoveryResponseSchema = z.object({
   topicInterpretation: z.string().optional(),
   disambiguationNotes: z.string().optional(),
   opportunityHypothesis: z.string().optional(),
+  rationale: z.string().optional(),
   rationaleFa: z.string().optional(),
   liveYouTubeSearchAvailable: z.boolean().optional(),
   liveWebSearchAvailable: z.boolean().optional(),
@@ -386,12 +387,14 @@ const curationResponseSchema = z.object({
       recommendedHooks: z.array(z.string()).default([]),
       seoPrimaryKeywords: z.array(z.string()).default([]),
       disambiguatedSearchQueries: z.array(z.string()).default([]),
-      persianSummaryFa: z.string().default(''),
+      executiveSummary: z.string().optional(),
+      persianSummaryFa: z.string().optional(),
     })
     .optional(),
   followupPlan: z
     .object({
-      reasonFa: z.string().default(''),
+      reason: z.string().optional(),
+      reasonFa: z.string().optional(),
       youtubeQuery: z.string().optional(),
       radarQuery: z.string().optional(),
       pythonTopic: z.string().optional(),
@@ -401,7 +404,8 @@ const curationResponseSchema = z.object({
     .optional(),
   qualityPassed: z.boolean().default(false),
   refinementNeeded: z.boolean().default(false),
-  completenessNoteFa: z.string().default(''),
+  completenessNote: z.string().optional(),
+  completenessNoteFa: z.string().optional(),
 });
 
 const followupResponseSchema = z.object({
@@ -411,6 +415,7 @@ const followupResponseSchema = z.object({
   projectFingerprint: z.string().min(3),
   stage: z.literal('followup'),
   roundIndex: z.number().int().positive(),
+  rationale: z.string().optional(),
   rationaleFa: z.string().optional(),
   gapProgress: z
     .array(
@@ -451,6 +456,7 @@ const followupResponseSchema = z.object({
   channelAnalyzerTargets: z.array(channelTargetSchema).optional(),
   externalSources: z.array(externalSourceSchema).optional(),
   warnings: z.array(z.string()).optional(),
+  completenessNote: z.string().optional(),
   completenessNoteFa: z.string().optional(),
 });
 
@@ -465,16 +471,20 @@ const scriptAuditResponseSchema = z.object({
   rhythmScore: z.number().min(0).max(100),
   epistemicScore: z.number().min(0).max(100),
   ttsScore: z.number().min(0).max(100),
-  verdictLabelFa: z.string().default(''),
-  summaryFa: z.string().default(''),
+  verdictLabel: z.string().optional(),
+  verdictLabelFa: z.string().optional(),
+  summary: z.string().optional(),
+  summaryFa: z.string().optional(),
   issues: z
     .array(
       z.object({
         id: z.string().optional(),
         severity: z.enum(['critical', 'warning', 'info']),
         category: z.enum(['human', 'rhythm', 'epistemic', 'cosyvoice', 'structure']),
-        titleFa: z.string().min(1),
-        detailFa: z.string().default(''),
+        title: z.string().optional(),
+        titleFa: z.string().optional(),
+        detail: z.string().optional(),
+        detailFa: z.string().optional(),
         lineOrSegment: z.string().optional(),
         excerpt: z.string().optional(),
         suggestedFix: z.string().optional(),
@@ -802,7 +812,7 @@ export function validateAndImportDiscoveryResponse(params: {
     plan: {
       source: 'external_ai_validated',
       executionSource: 'external_ai_validated',
-      rationaleFa: parsed.data.rationaleFa ?? '',
+      rationaleFa: parsed.data.rationale ?? parsed.data.rationaleFa ?? '',
       topicInterpretation: parsed.data.topicInterpretation,
       disambiguationNotes: parsed.data.disambiguationNotes,
       opportunityHypothesis: parsed.data.opportunityHypothesis,
@@ -1234,11 +1244,35 @@ export function validateAndImportCurationResponse(params: {
     scienceGaps: parsed.data.scienceGaps,
     productionResearchNeeds: parsed.data.productionResearchNeeds,
     missingRequirements: parsed.data.missingRequirements,
-    episodeBrief: parsed.data.episodeBrief,
+    episodeBrief: parsed.data.episodeBrief
+      ? {
+          unfairAdvantageAngle: parsed.data.episodeBrief.unfairAdvantageAngle,
+          keyPhysicalMechanisms: parsed.data.episodeBrief.keyPhysicalMechanisms,
+          commonMisconceptions: parsed.data.episodeBrief.commonMisconceptions,
+          openQuestions: parsed.data.episodeBrief.openQuestions,
+          recommendedTitles: parsed.data.episodeBrief.recommendedTitles,
+          recommendedHooks: parsed.data.episodeBrief.recommendedHooks,
+          seoPrimaryKeywords: parsed.data.episodeBrief.seoPrimaryKeywords,
+          disambiguatedSearchQueries: parsed.data.episodeBrief.disambiguatedSearchQueries,
+          persianSummaryFa:
+            parsed.data.episodeBrief.executiveSummary ??
+            parsed.data.episodeBrief.persianSummaryFa ??
+            '',
+        }
+      : undefined,
     qualityPassed: parsed.data.qualityPassed,
-    completenessNoteFa: parsed.data.completenessNoteFa,
+    completenessNoteFa: parsed.data.completenessNote ?? parsed.data.completenessNoteFa ?? '',
     refinementNeeded: parsed.data.refinementNeeded,
-    followupPlan: parsed.data.followupPlan,
+    followupPlan: parsed.data.followupPlan
+      ? {
+          reasonFa: parsed.data.followupPlan.reason ?? parsed.data.followupPlan.reasonFa ?? '',
+          youtubeQuery: parsed.data.followupPlan.youtubeQuery,
+          radarQuery: parsed.data.followupPlan.radarQuery,
+          pythonTopic: parsed.data.followupPlan.pythonTopic,
+          channelTargets: parsed.data.followupPlan.channelTargets,
+          webQueries: parsed.data.followupPlan.webQueries,
+        }
+      : undefined,
   };
 
   return {
@@ -1351,8 +1385,8 @@ export function validateAndImportScriptAuditResponse(params: {
     id: issue.id?.trim() || `issue_${idx + 1}`,
     severity: issue.severity,
     category: issue.category,
-    titleFa: issue.titleFa,
-    detailFa: issue.detailFa,
+    titleFa: issue.title ?? issue.titleFa ?? `Issue ${idx + 1}`,
+    detailFa: issue.detail ?? issue.detailFa ?? '',
     lineOrSegment: issue.lineOrSegment,
     excerpt: issue.excerpt,
     suggestedFix: issue.suggestedFix,
@@ -1369,8 +1403,8 @@ export function validateAndImportScriptAuditResponse(params: {
       rhythmScore: parsed.data.rhythmScore,
       epistemicScore: parsed.data.epistemicScore,
       ttsScore: parsed.data.ttsScore,
-      verdictLabelFa: parsed.data.verdictLabelFa,
-      summaryFa: parsed.data.summaryFa,
+      verdictLabelFa: parsed.data.verdictLabel ?? parsed.data.verdictLabelFa ?? '',
+      summaryFa: parsed.data.summary ?? parsed.data.summaryFa ?? '',
       issues,
       fixPromptEn: parsed.data.fixPromptEn,
       importedAt: new Date().toISOString(),

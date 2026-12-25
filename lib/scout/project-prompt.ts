@@ -263,6 +263,10 @@ export interface BuildProjectPromptInput {
   customFocus?: string;
   workflow?: PromptWorkflow;
   selectedAngle?: string;
+  selectedThumbnailText?: string;
+  selectedThumbnailVisual?: string;
+  selectedOpeningHook?: string;
+  selectedOpeningCode?: string;
   voiceCard?: CreatorVoiceCard | null;
   persianStyle?: PersianOutputStyle;
   promptSourceMode?: PromptSourceMode;
@@ -1024,6 +1028,7 @@ function formatEnrichedDataPacket(params: {
   includeRadarIntel: boolean;
   includeChannelIntel: boolean;
   isManualMode?: boolean;
+  workflow?: PromptWorkflow;
   capturedAtMs: number;
   capturedAtIso: string;
 }): string {
@@ -1043,6 +1048,7 @@ function formatEnrichedDataPacket(params: {
     includeRadarIntel,
     includeChannelIntel,
     isManualMode = false,
+    workflow = 'single',
     capturedAtMs,
     capturedAtIso,
   } = params;
@@ -1428,12 +1434,55 @@ function formatEnrichedDataPacket(params: {
         `- \`snapshotOmissionsTotal\`: ${omittedTotal}`,
       );
 
-      lines.push(
-        '',
-        '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
-        '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
-        ...formatFourEngineSnapshotForPrompt(snap),
-      );
+      if (workflow === 'phase1') {
+        const ytTop = snap.youtubeSearch.records.slice(0, 5);
+        const radarTop = snap.opportunityRadar.records.slice(0, 5);
+        lines.push(
+          '',
+          '### Compact Packaging Signal Snapshot (Phase 1 — Full Raw Engine Rows Reserved for Phase 2)',
+          `- **YouTube Search (${snap.youtubeSearch.status}):** ${snap.youtubeSearch.records.length} record(s), query="${snap.youtubeSearch.query}"`,
+          ...ytTop.map(
+            (r) =>
+              `  * \`${r.videoId}\` | ${r.title} (${r.channel}${r.views !== null ? `, ${r.views.toLocaleString()} views` : ''})`,
+          ),
+          `- **Opportunity Radar (${snap.opportunityRadar.status}):** ${snap.opportunityRadar.records.length} record(s), medianViews=${snap.opportunityRadar.medianViews ?? 'n/a'}, marketSignal=${snap.opportunityRadar.marketSignal || 'n/a'}`,
+          ...radarTop.map(
+            (r) =>
+              `  * \`${r.videoId}\` | ${r.title} (v/sub=${r.viewsPerSub ?? 'n/a'}, momentum=${r.momentumScore ?? 'n/a'})`,
+          ),
+          `- **Python Scout (${snap.pythonScout.status}):** ${snap.pythonScout.records.length} row(s), topic="${snap.pythonScout.topic}"`,
+          `- **Channel Analyzer (${snap.channelAnalyzer.status}):** ${snap.channelAnalyzer.channels.length} channel(s)`,
+          ...snap.channelAnalyzer.channels.slice(0, 5).map(
+            (ch) =>
+              `  * **${ch.title}** (median=${ch.medianViews ?? 'n/a'}) — Winning words: ${ch.winningTitleWords.slice(0, 8).join(', ') || 'n/a'} | Top outliers: ${ch.topOutliers
+                .slice(0, 3)
+                .map((o) => `"${o.title}"`)
+                .join(' ; ')}`,
+          ),
+        );
+        if (snap.videoIntelligence && snap.videoIntelligence.records.length > 0) {
+          lines.push('', '- **Video Intelligence Opening Hooks & Angles (Top Signals):**');
+          for (const vi of snap.videoIntelligence.records.slice(0, 5)) {
+            lines.push(
+              `  * \`${vi.videoId}\` — **${vi.title}** (${vi.channel})${vi.openingHook ? ` | Opening Hook: "${vi.openingHook}"` : ''}${
+                vi.chapters && vi.chapters.length > 0
+                  ? ` | Chapters: ${vi.chapters
+                      .slice(0, 5)
+                      .map((c) => `${c.timestamp} ${c.title}`)
+                      .join(' → ')}`
+                  : ''
+              }`,
+            );
+          }
+        }
+      } else {
+        lines.push(
+          '',
+          '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
+          '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
+          ...formatFourEngineSnapshotForPrompt(snap),
+        );
+      }
     }
 
     // E. External Web Sources & Curated Findings (Strictly labeled AI-reported / not independently verified by app)
@@ -1617,21 +1666,32 @@ function formatEnrichedDataPacket(params: {
       }
     }
 
-    // G. URL Allowlist
-    const allowSet = new Set<string>();
+    // G. URL Registry (strictly separated by provenance)
+    const localVerifiedUrls = new Set<string>();
     if (researchSession.researchSnapshot) {
       for (const u of collectSnapshotUrls(researchSession.researchSnapshot)) {
-        if (/^https?:\/\//i.test(u)) allowSet.add(u);
+        if (/^https?:\/\//i.test(u)) localVerifiedUrls.add(u);
       }
     }
+    const aiReportedUrls = new Set<string>();
     for (const s of researchSession.externalSources) {
-      if (/^https?:\/\//i.test(s.url))
-        allowSet.add(`${s.url} (AI-reported / verify independently)`);
+      if (/^https?:\/\//i.test(s.url)) aiReportedUrls.add(s.url);
     }
     lines.push('', '#### G. Reference URL Registry');
-    if (allowSet.size > 0) {
-      for (const u of allowSet) {
-        lines.push(`- ${u}`);
+    if (localVerifiedUrls.size > 0 || aiReportedUrls.size > 0) {
+      if (localVerifiedUrls.size > 0) {
+        lines.push('- **Local Verified Snapshot URLs (`local_verified`):**');
+        for (const u of localVerifiedUrls) {
+          lines.push(`  * ${u}`);
+        }
+      }
+      if (aiReportedUrls.size > 0) {
+        lines.push(
+          '- **AI-Reported External URLs (`ai_reported_unverified` — Verify Independently):**',
+        );
+        for (const u of aiReportedUrls) {
+          lines.push(`  * ${u}`);
+        }
       }
     } else {
       lines.push(
@@ -2174,6 +2234,12 @@ function buildRoleSection(
   workflow: PromptWorkflow = 'single',
   selectedAngle?: string,
   voiceCard?: CreatorVoiceCard | null,
+  phase2Handoff?: {
+    thumbnailText?: string;
+    thumbnailVisual?: string;
+    openingHook?: string;
+    openingCode?: string;
+  },
 ): string {
   const toneCfg = getToneConfig(tone);
   const depthCfg =
@@ -2213,15 +2279,34 @@ function buildRoleSection(
     toneCfg.voiceProfile,
     `**Audience & Scientific Depth Target:** ${depthCfg.enDirective}`,
     `**Tone Guardrail:** ${toneCfg.avoid}`,
-    'NO bloated lectures or 1,000-word explanations — output crisp, usable, ready-to-film work.',
+    mode === 'long' && workflow !== 'phase1'
+      ? 'NO meta-fluff or robotic lectures — hit the target spoken word count cleanly with crisp, ready-to-film writing.'
+      : 'NO bloated lectures or filler — output crisp, usable, ready-to-film work.',
   ];
 
   const angleClean = selectedAngle?.trim();
-  if (workflow === 'phase2' && angleClean) {
-    lines.push(
-      '',
-      `**LOCKED WINNING TITLE / ANGLE (BUILD THE ENTIRE SCRIPT AROUND THIS):**\n${angleClean}`,
-    );
+  if (workflow === 'phase2') {
+    const handoffLines: string[] = [];
+    if (angleClean) handoffLines.push(`- **Title / Angle:** ${angleClean}`);
+    if (phase2Handoff?.thumbnailText?.trim()) {
+      handoffLines.push(`- **Locked Thumbnail Text:** ${phase2Handoff.thumbnailText.trim()}`);
+    }
+    if (phase2Handoff?.thumbnailVisual?.trim()) {
+      handoffLines.push(`- **Locked Thumbnail Visual:** ${phase2Handoff.thumbnailVisual.trim()}`);
+    }
+    if (phase2Handoff?.openingHook?.trim()) {
+      handoffLines.push(`- **Locked 0–5s Spoken Hook:** ${phase2Handoff.openingHook.trim()}`);
+    }
+    if (phase2Handoff?.openingCode?.trim()) {
+      handoffLines.push(`- **Locked CosyVoice Opening Code:** ${phase2Handoff.openingCode.trim()}`);
+    }
+    if (handoffLines.length > 0) {
+      lines.push(
+        '',
+        '**LOCKED PHASE 1 PACKAGING HANDOFF (BUILD THE ENTIRE SCRIPT AROUND THIS):**',
+        ...handoffLines,
+      );
+    }
   }
 
   const focusClean = customFocus?.trim();
@@ -2302,7 +2387,17 @@ function buildIndependentResearchSection(
 function buildHumanEnglishAndViralRules(
   mode: ProjectPromptMode,
   includeCosyVoicePlan: boolean,
+  workflow: PromptWorkflow = 'single',
 ): string {
+  if (workflow === 'phase1') {
+    return [
+      '# 3. PACKAGING VOICE & HOOK RULES (PHASE 1 — CONCISE)',
+      '- **100% Native Spoken English & ZERO Image Embeds:** Output English only (zero `![...](...)` embeds).',
+      '- **Curiosity-First Human Voice:** Sharp, concrete, non-clickbait hooks — NO generic AI clichés (*"unlock the secrets", "mind-boggling", "rewrite the textbooks", "here\'s the truth", "watch what happens next", "This changes everything"*).',
+      '- **Zero Content-Word Overlap:** Title (`<60` chars, keyword in first 3–5 words), Thumbnail Text (`2–4` punchy words), and 0–5s Hook must lock onto ONE curiosity gap using *different* words.',
+      '- **Fact-Safe Teasing:** Never promise aliens, proof, or settled answers if the evidence is tentative or debated.',
+    ].join('\n');
+  }
   const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES (AUTHENTIC SPOKEN CRAFT)',
@@ -2347,7 +2442,23 @@ function buildHumanEnglishAndViralRules(
 function buildFactCheckAndSafetyRules(
   audit: ProjectDataAudit,
   requireWebVerification: boolean,
+  workflow: PromptWorkflow = 'single',
 ): string {
+  if (workflow === 'phase1') {
+    const p1Lines = [
+      '# 4. PACKAGING FACT-SAFETY, SEO & ANTI-HALLUCINATION GATE (PHASE 1)',
+      '- **Evidence Honesty:** Classify key numbers/claims as `[PACKET]`, `[VERIFIED]`, `[ESTIMATE / DEBATED]`, or `[NEEDS VERIFICATION]`. Never invent metrics, dates, quotes, paper titles, or URLs.',
+      '- **URL Allowlist Rule:** Cite a `https://...` URL ONLY if it appears under Section 6’s **Local Verified Snapshot URLs** / **Verified URL Allowlist** or was just verified via live web search. Otherwise write `[SEARCH QUERY: ...]`.',
+      '- **SEO & Policy Hygiene:** Keep Titles `<60` chars (keyword in first 3–5 words), avoid deceptive clickbait, and flag `[WEB SEARCH UNAVAILABLE]` if browsing is disabled.',
+    ];
+    if (!audit.isManualMode && audit.gaps.some((g) => !g.resolved)) {
+      p1Lines.push('', '**Known Data Gaps Automatically Detected:**');
+      for (const gap of audit.gaps.filter((g) => !g.resolved)) {
+        p1Lines.push(`- [ ] ${gap.promptNoteEn}`);
+      }
+    }
+    return p1Lines.join('\n');
+  }
   const lines = [
     '# 4. MULTI-STAGE FACT-CHECK, YOUTUBE 2025/2026 MONETIZATION, SEO & RED TEAM GATE',
     "The creator's channel monetization, reach, and trust depend on scientific accuracy, policy safety, and honest high-CTR execution.",
@@ -2360,7 +2471,7 @@ function buildFactCheckAndSafetyRules(
     '',
     '**Hard Anti-Hallucination & ZERO Fake Links Rules:**',
     '- **NEVER fabricate or guess URLs, DOIs, arXiv IDs, journal volume/page numbers, paper titles, author names, or quotes.**',
-    '- **Link Allowlist Rule:** Output a `https://...` URL **ONLY** if **(a)** it appears verbatim in Section 6’s **Verified URL Allowlist**, OR **(b)** you actually retrieved and verified it via live web search right now. Otherwise write `[SEARCH QUERY: exact NASA / ESA / STScI / arXiv search terms]`.',
+    '- **Link Allowlist Rule:** Output a `https://...` URL **ONLY** if **(a)** it appears verbatim in Section 6’s **Local Verified Snapshot URLs / Verified URL Allowlist**, OR **(b)** you actually retrieved and verified it via live web search right now. Otherwise write `[SEARCH QUERY: exact NASA / ESA / STScI / arXiv search terms]`.',
     '- NEVER pretend to quote reference YouTube videos whose transcripts are not attached.',
     '',
     '**4 Mandatory Verification Passes Before Finalizing:**',
@@ -2523,7 +2634,7 @@ function buildEnglishOutputContract(
     return [
       twoFileSpec,
       '',
-      `**SCRIPT-FIRST PRIORITY:** Invest ~75%+ of your effort into crafting the highest-retention downloadable files (${targetMeta.targetWords}). Keep chat output concise — **NO duplicate full scripts in chat, NO markdown image embeds (\`![...](...)\`).**`,
+      `**SCRIPT-FIRST PRIORITY:** Invest ~80%+ of your effort into crafting the highest-retention downloadable files (${targetMeta.targetWords}). Keep chat output concise — **NO duplicate full scripts in chat, NO markdown image embeds (\`![...](...)\`).**`,
       '',
       chatScriptPointer,
       '',
@@ -2599,8 +2710,8 @@ export function buildPersianAuditFollowUpPrompt(params: {
 
   const translationDirective =
     persianStyle === 'natural'
-      ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد، قید احتیاط («حدوداً»، «تخمینی») یا دستور داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[breath]`) را حذف نکن.'
-      : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** و دستورهای داخل کروشه (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`، `[breath]`) را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن.';
+      ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد یا قید احتیاط («حدوداً»، «تخمینی») را حذف نکن. دستورهای تصویری (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`) فقط در نقشهٔ بصری جداگانه می‌مانند و نباید وارد متن گفتاری شوند.'
+      : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن. دستورهای تصویری (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`) فقط در نقشهٔ بصری جداگانه گزارش شوند و وارد متن گفتاری نشوند.';
 
   const dynamicGapLines =
     params.audit && params.audit.gaps.length > 0
@@ -2616,21 +2727,41 @@ export function buildPersianAuditFollowUpPrompt(params: {
     : session
       ? (() => {
           const brief = session.audit.episodeBrief;
-          const findingsPreview = session.audit.webFindings
-            .slice(0, 6)
+          const findingsMax = 10;
+          const findingsPreviewList = session.audit.webFindings
+            .slice(0, findingsMax)
             .map(
               (f) =>
                 `- [${f.epistemicStatus} | گزارش AI خارجی] ${f.title} (${f.sourceName}${f.publishedOrYear ? ` · ${f.publishedOrYear}` : ''})${f.keyFact ? `: ${f.keyFact}` : ''} — ${f.url}`,
-            )
-            .join('\n');
-          const acceptedVideosPreview = session.audit.acceptedVideos
-            .slice(0, 5)
-            .map((v) => `- ${v.title} (${v.channel}) — ${v.reason}`)
-            .join('\n');
-          const rejectedPreview = session.audit.rejectedItems
-            .slice(0, 6)
-            .map((r) => `- [${r.tab}] ${r.label}: ${r.reason}`)
-            .join('\n');
+            );
+          if (session.audit.webFindings.length > findingsMax) {
+            findingsPreviewList.push(
+              `- (+${session.audit.webFindings.length - findingsMax} مورد دیگر در پرامپت انگلیسی)`,
+            );
+          }
+          const findingsPreview = findingsPreviewList.join('\n');
+
+          const videosMax = 8;
+          const acceptedVideosPreviewList = session.audit.acceptedVideos
+            .slice(0, videosMax)
+            .map((v) => `- ${v.title} (${v.channel}) — ${v.reason}`);
+          if (session.audit.acceptedVideos.length > videosMax) {
+            acceptedVideosPreviewList.push(
+              `- (+${session.audit.acceptedVideos.length - videosMax} مورد دیگر در پرامپت انگلیسی)`,
+            );
+          }
+          const acceptedVideosPreview = acceptedVideosPreviewList.join('\n');
+
+          const rejectedMax = 8;
+          const rejectedPreviewList = session.audit.rejectedItems
+            .slice(0, rejectedMax)
+            .map((r) => `- [${r.tab}] ${r.label}: ${r.reason}`);
+          if (session.audit.rejectedItems.length > rejectedMax) {
+            rejectedPreviewList.push(
+              `- (+${session.audit.rejectedItems.length - rejectedMax} مورد دیگر در پرامپت انگلیسی)`,
+            );
+          }
+          const rejectedPreview = rejectedPreviewList.join('\n');
           const countsSummaryLine = session.researchSnapshot
             ? `وضعیت ۴ موتور داخلی: یوتیوب ${session.researchSnapshot.youtubeSearch.includedCount} (${session.researchSnapshot.youtubeSearch.status}) · رادار ${session.researchSnapshot.opportunityRadar.includedCount} (${session.researchSnapshot.opportunityRadar.status}) · پایتون ${session.researchSnapshot.pythonScout.includedCount} (${session.researchSnapshot.pythonScout.status}) · کانال ${session.researchSnapshot.channelAnalyzer.includedCount} (${session.researchSnapshot.channelAnalyzer.status}) · منابع وب گزارش‌شده توسط AI: ${session.externalSources.length} · یافته‌ها ${session.audit.webFindings.length} · حذف‌شده ${session.audit.rejectedItems.length}`
             : `وضعیت منابع: یوتیوب ${session.counts.youtubeAccepted} · رادار ${session.counts.radarAccepted} · پایتون ${session.counts.pythonAccepted} · کانال ${session.counts.channelsAccepted} · منابع وب گزارش‌شده توسط AI: ${session.externalSources.length} · یافته‌ها ${session.audit.webFindings.length} · حذف‌شده ${session.audit.rejectedItems.length}`;
@@ -2680,7 +2811,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
       ? [
           '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
           includeCosyVoicePlan
-            ? '   - **چک ۲ فایل خروجی و چیدمان دقیق:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل تایم‌استمپ‌شده با کدهای انتخابی هوش مصنوعی از کل کتابخانه `A`–`Q` + متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (`00:00` چپترها)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
+            ? '   - **چک ۲ فایل خروجی و چیدمان دقیق:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل تایم‌استمپ‌شده با کدهای انتخابی هوش مصنوعی از کل کتابخانه `A`–`Q` + متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (`00:00` چپترها)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
             : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
@@ -2746,6 +2877,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     customFocus,
     workflow = 'single',
     selectedAngle,
+    selectedThumbnailText,
+    selectedThumbnailVisual,
+    selectedOpeningHook,
+    selectedOpeningCode,
     voiceCard = null,
     persianStyle = 'natural',
     promptSourceMode = 'research',
@@ -3035,6 +3170,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     includeRadarIntel: effectiveIncludeRadar,
     includeChannelIntel: effectiveIncludeChannel,
     isManualMode,
+    workflow,
     capturedAtMs,
     capturedAtIso: audit.capturedAtIso,
   });
@@ -3088,9 +3224,18 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     }
   }
 
+  const hasAiReportedExternal = Boolean(
+    effectiveSession &&
+    (effectiveSession.externalSources.length > 0 ||
+      effectiveSession.audit.webFindings.length > 0 ||
+      (effectiveSession.plan?.webDiscoverySignals?.length ?? 0) > 0 ||
+      (effectiveSession.plan?.youtubeDiscoveryEvidence?.length ?? 0) > 0),
+  );
   const section6Header = isManualMode
     ? `# 6. CREATOR-SUPPLIED TOPIC BRIEF (MANUAL MODE — SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`
-    : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${dataPacket}`;
+    : hasAiReportedExternal
+      ? `# 6. PROJECT DATA PACKET (MIXED PROVENANCE: LOCAL + AI-REPORTED UNVERIFIED — SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${dataPacket}`
+      : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${dataPacket}`;
 
   const sections = [
     buildRoleSection(
@@ -3103,11 +3248,17 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       workflow,
       selectedAngle,
       voiceCard,
+      {
+        thumbnailText: selectedThumbnailText,
+        thumbnailVisual: selectedThumbnailVisual,
+        openingHook: selectedOpeningHook,
+        openingCode: selectedOpeningCode,
+      },
     ),
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos, isManualMode),
-    buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan),
-    buildFactCheckAndSafetyRules(audit, requireWebVerification),
+    buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
+    buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow),
     buildEnglishOutputContract(
       mode,
       targetMeta,

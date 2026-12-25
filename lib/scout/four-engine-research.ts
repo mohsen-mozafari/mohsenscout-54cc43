@@ -908,9 +908,52 @@ function englishDiagnosticList(items: readonly string[]): string[] {
   );
 }
 
+const ANALYZED_VIDEO_COLUMNS = [
+  'videoId',
+  'title',
+  'publishedAt',
+  'durationSeconds',
+  'viewCount',
+  'viewsPerDay',
+  'outlierRatio',
+  'contentType',
+] as const;
+
+function compactChannelSnapshotForExternalAi(
+  ch: FourEngineResearchSnapshot['channelAnalyzer']['channels'][number],
+) {
+  const { analyzedVideos, ...rest } = ch;
+  if (!analyzedVideos || analyzedVideos.length === 0) {
+    return rest;
+  }
+  return {
+    ...rest,
+    analyzedVideosColumns: ANALYZED_VIDEO_COLUMNS,
+    analyzedVideosCompact: analyzedVideos.map((v) => [
+      v.videoId,
+      v.title,
+      v.publishedAt,
+      v.durationSeconds,
+      v.viewCount,
+      v.viewsPerDay,
+      v.outlierRatio,
+      v.contentType,
+    ]),
+  };
+}
+
 export function formatFourEngineSnapshotForExternalAi(
   snapshot: FourEngineResearchSnapshot,
 ): string {
+  const ytHasRuns = Boolean(snapshot.youtubeSearch.runs && snapshot.youtubeSearch.runs.length > 0);
+  const radarHasRuns = Boolean(
+    snapshot.opportunityRadar.runs && snapshot.opportunityRadar.runs.length > 0,
+  );
+  const pyHasRuns = Boolean(snapshot.pythonScout.runs && snapshot.pythonScout.runs.length > 0);
+  const chHasRuns = Boolean(
+    snapshot.channelAnalyzer.runs && snapshot.channelAnalyzer.runs.length > 0,
+  );
+
   const payload = {
     collectedAt: snapshot.collectedAt,
     freshness: snapshot.freshness,
@@ -924,11 +967,17 @@ export function formatFourEngineSnapshotForExternalAi(
       omittedCount: snapshot.youtubeSearch.omittedCount,
       selectionRule: snapshot.youtubeSearch.selectionRule,
       error: englishDiagnosticText(snapshot.youtubeSearch.error),
-      runs: snapshot.youtubeSearch.runs?.map((run) => ({
-        ...run,
-        error: englishDiagnosticText(run.error),
-      })),
-      records: snapshot.youtubeSearch.records,
+      ...(ytHasRuns
+        ? {
+            recordStorage: 'per_run_only',
+            runs: snapshot.youtubeSearch.runs?.map((run) => ({
+              ...run,
+              error: englishDiagnosticText(run.error),
+            })),
+          }
+        : {
+            records: snapshot.youtubeSearch.records,
+          }),
     },
     engine2_opportunityRadar: {
       status: snapshot.opportunityRadar.status,
@@ -945,11 +994,17 @@ export function formatFourEngineSnapshotForExternalAi(
       omittedCount: snapshot.opportunityRadar.omittedCount,
       selectionRule: snapshot.opportunityRadar.selectionRule,
       error: englishDiagnosticText(snapshot.opportunityRadar.error),
-      runs: snapshot.opportunityRadar.runs?.map((run) => ({
-        ...run,
-        error: englishDiagnosticText(run.error),
-      })),
-      records: snapshot.opportunityRadar.records,
+      ...(radarHasRuns
+        ? {
+            recordStorage: 'per_run_only',
+            runs: snapshot.opportunityRadar.runs?.map((run) => ({
+              ...run,
+              error: englishDiagnosticText(run.error),
+            })),
+          }
+        : {
+            records: snapshot.opportunityRadar.records,
+          }),
     },
     engine3_pythonScout: {
       status: snapshot.pythonScout.status,
@@ -966,13 +1021,19 @@ export function formatFourEngineSnapshotForExternalAi(
       columns: snapshot.pythonScout.columns,
       error: englishDiagnosticText(snapshot.pythonScout.error),
       warnings: englishDiagnosticList(snapshot.pythonScout.warnings),
-      runs: snapshot.pythonScout.runs?.map((run) => ({
-        ...run,
-        skippedReason: englishSkippedReason(run.skippedReason),
-        error: englishDiagnosticText(run.error),
-        warnings: englishDiagnosticList(run.warnings),
-      })),
-      records: snapshot.pythonScout.records,
+      ...(pyHasRuns
+        ? {
+            recordStorage: 'per_run_only',
+            runs: snapshot.pythonScout.runs?.map((run) => ({
+              ...run,
+              skippedReason: englishSkippedReason(run.skippedReason),
+              error: englishDiagnosticText(run.error),
+              warnings: englishDiagnosticList(run.warnings),
+            })),
+          }
+        : {
+            records: snapshot.pythonScout.records,
+          }),
     },
     engine4_channelAnalyzer: {
       status: snapshot.channelAnalyzer.status,
@@ -982,11 +1043,18 @@ export function formatFourEngineSnapshotForExternalAi(
       includedCount: snapshot.channelAnalyzer.includedCount,
       omittedCount: snapshot.channelAnalyzer.omittedCount,
       errors: englishDiagnosticList(snapshot.channelAnalyzer.errors),
-      runs: snapshot.channelAnalyzer.runs?.map((run) => ({
-        ...run,
-        errors: englishDiagnosticList(run.errors),
-      })),
-      channels: snapshot.channelAnalyzer.channels,
+      ...(chHasRuns
+        ? {
+            recordStorage: 'per_run_only',
+            runs: snapshot.channelAnalyzer.runs?.map((run) => ({
+              ...run,
+              errors: englishDiagnosticList(run.errors),
+              channels: run.channels.map(compactChannelSnapshotForExternalAi),
+            })),
+          }
+        : {
+            channels: snapshot.channelAnalyzer.channels.map(compactChannelSnapshotForExternalAi),
+          }),
     },
     ...(snapshot.videoIntelligence
       ? {

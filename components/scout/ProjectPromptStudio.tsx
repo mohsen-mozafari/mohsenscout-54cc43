@@ -233,6 +233,10 @@ export function ProjectPromptStudio({
   const includeProjectLinksInManual = storedPrefs?.includeProjectLinksInManual ?? false;
   const customFocus = storedPrefs?.customFocus ?? '';
   const selectedAngle = storedPrefs?.selectedAngle ?? '';
+  const selectedThumbnailText = storedPrefs?.selectedThumbnailText ?? '';
+  const selectedThumbnailVisual = storedPrefs?.selectedThumbnailVisual ?? '';
+  const selectedOpeningHook = storedPrefs?.selectedOpeningHook ?? '';
+  const selectedOpeningCode = storedPrefs?.selectedOpeningCode ?? '';
   const manualTopic = storedPrefs?.manualTopic ?? project.name;
   const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
   const isManualMode = promptSourceMode === 'manual';
@@ -423,6 +427,10 @@ export function ProjectPromptStudio({
         customFocus,
         workflow,
         selectedAngle,
+        selectedThumbnailText,
+        selectedThumbnailVisual,
+        selectedOpeningHook,
+        selectedOpeningCode,
         voiceCard,
         persianStyle,
         promptSourceMode,
@@ -453,6 +461,10 @@ export function ProjectPromptStudio({
       promptSourceMode,
       requireWebVerification,
       selectedAngle,
+      selectedOpeningCode,
+      selectedOpeningHook,
+      selectedThumbnailText,
+      selectedThumbnailVisual,
       stories,
       timestampNotes,
       tone,
@@ -690,10 +702,20 @@ export function ProjectPromptStudio({
     const pkg = buildScriptAuditRequestPackage({
       projectId: targetProjectId,
       topic: manualTopic.trim() || project.name,
+      brief: manualBrief.trim() || project.description?.trim() || undefined,
       scriptText: auditPayloadText,
       scriptVariant: pairText ? 'both' : undefined,
       localAudit: localReport,
       prefs: storedPrefs,
+      factClaims:
+        !isManualMode && researchSession?.audit.factClaims
+          ? researchSession.audit.factClaims.map((fc) => ({
+              claim: fc.claim,
+              epistemicStatus: fc.epistemicStatus,
+              caveats: fc.caveats,
+              unresolvedEvidenceRefs: fc.unresolvedEvidenceRefs,
+            }))
+          : undefined,
       keyFacts:
         !isManualMode && researchSession
           ? [
@@ -1314,6 +1336,50 @@ export function ProjectPromptStudio({
                 placeholderTextColor={palette.quiet}
                 style={[styles.focusInput, styles.faRtl]}
                 maxLength={320}
+              />
+              <TextInput
+                value={selectedThumbnailText}
+                onChangeText={(val) => {
+                  persistPrefs({ selectedThumbnailText: val });
+                  resetFeedback();
+                }}
+                placeholder="اختیاری — متن ۲ تا ۴ کلمه‌ای تامنیل برنده..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.faRtl]}
+                maxLength={120}
+              />
+              <TextInput
+                value={selectedThumbnailVisual}
+                onChangeText={(val) => {
+                  persistPrefs({ selectedThumbnailVisual: val });
+                  resetFeedback();
+                }}
+                placeholder="اختیاری — توضیح کوتاه تصویر تامنیل برنده..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.faRtl]}
+                maxLength={240}
+              />
+              <TextInput
+                value={selectedOpeningHook}
+                onChangeText={(val) => {
+                  persistPrefs({ selectedOpeningHook: val });
+                  resetFeedback();
+                }}
+                placeholder="اختیاری — قلاب ۰ تا ۵ ثانیه برنده..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.faRtl]}
+                maxLength={360}
+              />
+              <TextInput
+                value={selectedOpeningCode}
+                onChangeText={(val) => {
+                  persistPrefs({ selectedOpeningCode: val });
+                  resetFeedback();
+                }}
+                placeholder="اختیاری — کد آغازین CosyVoice (مثلاً [COSYVOICE D])..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.focusInput, styles.faRtl]}
+                maxLength={60}
               />
             </View>
           )}
