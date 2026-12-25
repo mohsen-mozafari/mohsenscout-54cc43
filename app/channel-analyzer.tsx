@@ -39,7 +39,6 @@ import {
   Choices,
   displayFaText,
   ErrorBanner,
-  GeminiApiStatusPill,
   hasPersianScript,
   ui,
 } from '@/components/scout/DeskUI';
@@ -62,7 +61,6 @@ import {
   buildUploadHeatmapMatrix,
 } from '@/lib/scout/channel-charts';
 import { useConnection } from '@/lib/scout/connection';
-import { useGeminiConnection } from '@/lib/scout/gemini-connection';
 import { useResearch } from '@/lib/scout/research-store';
 import { useScanCoordinator } from '@/lib/scout/scan-coordinator';
 import { markUiBusy } from '@/lib/scout/scheduler';
@@ -1137,8 +1135,6 @@ const ChannelPlayerModalHost = memo(function ChannelPlayerModalHost({
 interface ChannelListHeaderProps {
   configured: boolean;
   connectionStatus: string;
-  geminiConfigured: boolean;
-  geminiStatus: string;
   keyReady: boolean;
   hasInput: boolean;
   syncedInput: { value: string; seq: number };
@@ -1161,7 +1157,6 @@ interface ChannelListHeaderProps {
   candidateCount: number;
   onBack: () => void;
   onOpenSettings: () => void;
-  onOpenGeminiSettings: () => void;
   onSyncText: (text: string) => void;
   onToggleFilters: () => void;
   onAnalyzeFromBar: (input: string) => void;
@@ -1178,8 +1173,6 @@ interface ChannelListHeaderProps {
 const ChannelListHeader = memo(function ChannelListHeader({
   configured,
   connectionStatus,
-  geminiConfigured,
-  geminiStatus,
   keyReady,
   hasInput,
   syncedInput,
@@ -1198,7 +1191,6 @@ const ChannelListHeader = memo(function ChannelListHeader({
   candidateCount,
   onBack,
   onOpenSettings,
-  onOpenGeminiSettings,
   onSyncText,
   onToggleFilters,
   onAnalyzeFromBar,
@@ -1231,21 +1223,12 @@ const ChannelListHeader = memo(function ChannelListHeader({
           </Text>
         </PressableFeedback>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <GeminiApiStatusPill
-            compact
-            configured={geminiConfigured}
-            status={geminiStatus}
-            accessibilityLabel="Configure Gemini API key in Settings"
-            onPress={onOpenGeminiSettings}
-          />
-          <ApiKeyStatusPill
-            configured={configured}
-            status={connectionStatus}
-            accessibilityLabel="Configure YouTube API key in YouTube Search"
-            onPress={onOpenSettings}
-          />
-        </View>
+        <ApiKeyStatusPill
+          configured={configured}
+          status={connectionStatus}
+          accessibilityLabel="Configure YouTube API key in YouTube Search"
+          onPress={onOpenSettings}
+        />
       </View>
 
       {/* Screen Title */}
@@ -1334,8 +1317,6 @@ export default function ChannelAnalyzerScreen() {
   const connectionStatus = useConnection((s) => s.status);
   const keyRevision = useConnection((s) => s.revision);
   const initializeConnection = useConnection((s) => s.initialize);
-  const geminiConfigured = useGeminiConnection((s) => s.configured);
-  const geminiStatus = useGeminiConnection((s) => s.status);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
   const savedVideos = useResearch((s) => s.savedVideos);
   const savedIdSet = useMemo(() => new Set(savedVideos.map((v) => v.id)), [savedVideos]);
@@ -1514,9 +1495,6 @@ export default function ChannelAnalyzerScreen() {
 
   const handleOpenSettings = useCallback(() => {
     router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } });
-  }, [router]);
-  const handleOpenGeminiSettings = useCallback(() => {
-    router.navigate({ pathname: '/library', params: { setupGemini: '1' } });
   }, [router]);
 
   useEffect(() => {
@@ -1748,8 +1726,6 @@ export default function ChannelAnalyzerScreen() {
       <ChannelListHeader
         configured={configured}
         connectionStatus={connectionStatus}
-        geminiConfigured={geminiConfigured}
-        geminiStatus={geminiStatus}
         keyReady={keyReady}
         hasInput={hasInput}
         syncedInput={syncedInput}
@@ -1768,7 +1744,6 @@ export default function ChannelAnalyzerScreen() {
         candidateCount={candidateCount}
         onBack={handleBack}
         onOpenSettings={handleOpenSettings}
-        onOpenGeminiSettings={handleOpenGeminiSettings}
         onSyncText={handleInputSync}
         onToggleFilters={handleToggleFilters}
         onAnalyzeFromBar={handleAnalyzeFromBar}
@@ -1790,8 +1765,6 @@ export default function ChannelAnalyzerScreen() {
       candidateCount,
       configured,
       connectionStatus,
-      geminiConfigured,
-      geminiStatus,
       error,
       handleAnalyzeFromBar,
       handleBack,
@@ -1799,7 +1772,6 @@ export default function ChannelAnalyzerScreen() {
       handleCancel,
       handleInputSync,
       handleLengthChange,
-      handleOpenGeminiSettings,
       handleOpenSettings,
       handleResetFilters,
       handleRetryAnalyze,

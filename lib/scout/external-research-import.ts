@@ -1,0 +1,939 @@
+import { z } from 'zod';
+import { PACKAGE_TYPE_RESPONSE } from './external-research-package';
+import {
+  PYTHON_LENGTH_ENUM,
+  PYTHON_SINCE_ENUM,
+  PYTHON_SORT_ENUM,
+  RESEARCH_PACKAGE_SCHEMA_VERSION,
+  YOUTUBE_CAPTION_ENUM,
+  YOUTUBE_DEFINITION_ENUM,
+  YOUTUBE_DURATION_ENUM,
+  YOUTUBE_EVENT_TYPE_ENUM,
+  YOUTUBE_LANGUAGE_ENUM,
+  YOUTUBE_ORDER_ENUM,
+  YOUTUBE_REGION_ENUM,
+} from './research-engine-catalog';
+import {
+  canonicalizeWebUrl,
+  extractVideoIdFromPythonRow,
+  validateAndDisambiguateQuery,
+} from './research-quality-helpers';
+import type {
+  ChannelAnalyzerTarget,
+  CuratedChannelEntry,
+  CuratedVideoEntry,
+  CuratedWebFinding,
+  EngineExecutionPlan,
+  ExternalPackageStage,
+  ExternalScriptAuditIssue,
+  ExternalScriptAuditResult,
+  ExternalWebSource,
+  FourEngineResearchSnapshot,
+  RejectedResearchItem,
+  ResearchCurationAudit,
+} from './research-types';
+
+/**
+ * Zero-trust validator and importer for external AI JSON responses.
+ * - Rejects prototype-pollution keys (`__proto__`, `constructor`, `prototype`)
+ * - Enforces exact `requestId`, `stage`, `projectFingerprint`, and major `schemaVersion`
+ * - Rejects unsafe URL schemes (allows ONLY `http:` and `https:`)
+ * - Rejects fabricated internal video/channel IDs not present in the local snapshot
+ * - Forces `isPreprint: true` items to `peerReviewed: false`
+ * - Marks all external AI web sources as `ai_reported_unverified`
+ */
+
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function containsForbiddenKey(value: unknown): string | null {
+  if (!value || typeof value !== 'object') return null;
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      const hit = containsForbiddenKey(item);
+      if (hit) return hit;
+    }
+    return null;
+  }
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_KEYS.has(key)) return key;
+    const hit = containsForbiddenKey((value as Record<string, unknown>)[key]);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return false;
+  if (/[\s<>"]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
+function formatMetricCell(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? trimmed : undefined;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return undefined;
+}
+
+function asPlainObject(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+export function extractJsonPayloadFromImportText(rawText: string): {
+  ok: true;
+  data: Record<string, unknown>;
+} | {
+  ok: false;
+  error: string;
+} {
+  const trimmed = rawText.trim();
+  if (!trimmed) {
+    return { ok: false, error: 'متن ورودی خالی است.' };
+  }
+  if (trimmed.length > 4_000_000) {
+    return { ok: false, error: 'حجم پاسخ بیش از حد مجاز (۴ مگابایت) است.' };
+  }
+
+  const candidates: string[] = [trimmed];
+  const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+  let match: RegExpExecArray | null = fencedRegex.exec(trimmed);
+  while (match !== null) {
+    const inner = match[1]?.trim();
+    if (inner) candidates.push(inner);
+    match = fencedRegex.exec(trimmed);
+  }
+
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
+  }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      const obj = asPlainObject(parsed);
+      if (!obj) continue;
+      // Check raw JSON text too because JSON.parse handles `__proto__` specially as an own property
+      const rawKeyMatch = /"(?:__proto__|constructor|prototype)"\s*:/i.exec(candidate);
+      if (rawKeyMatch) {
+        return {
+          ok: false,
+          error: `کلید ناامن (${rawKeyMatch[0].replace(/["\s:]/g, '')}) در پاسخ JSON شناسایی و مسدود شد.`,
+        };
+      }
+      const badKey = containsForbiddenKey(obj);
+      if (badKey) {
+        return { ok: false, error: `کلید ناامن (${badKey}) در پاسخ JSON مسدود شد.` };
+      }
+      return { ok: true, data: obj };
+    } catch {
+      // try next candidate
+    }
+  }
+
+  return { ok: false, error: 'ساختار JSON معتبر در متن ورودی پیدا نشد.' };
+}
+
+const channelTargetSchema = z.union([
+  z.string().min(2),
+  z.object({
+    target: z.string().min(2),
+    reason: z.string().optional(),
+  }),
+]);
+
+const discoveryResponseSchema = z.object({
+  packageType: z.literal(PACKAGE_TYPE_RESPONSE).optional(),
+  schemaVersion: z.string().optional(),
+  requestId: z.string().min(3),
+  projectFingerprint: z.string().min(3).optional(),
+  stage: z.literal('discovery'),
+  roundIndex: z.number().int().positive().optional(),
+  topicInterpretation: z.string().optional(),
+  disambiguationNotes: z.string().optional(),
+  opportunityHypothesis: z.string().optional(),
+  rationaleFa: z.string().optional(),
+  youtubeSearch: z.object({
+    query: z.string().min(1),
+    order: z.enum(YOUTUBE_ORDER_ENUM).default('relevance'),
+    duration: z.enum(YOUTUBE_DURATION_ENUM).default('any'),
+    days: z.number().int().min(0).max(730).default(0),
+    count: z.number().int().min(5).max(50).default(30),
+    language: z.enum(YOUTUBE_LANGUAGE_ENUM).default('en'),
+    region: z.enum(YOUTUBE_REGION_ENUM).default(''),
+    definition: z.enum(YOUTUBE_DEFINITION_ENUM).optional(),
+    caption: z.enum(YOUTUBE_CAPTION_ENUM).optional(),
+    eventType: z.enum(YOUTUBE_EVENT_TYPE_ENUM).optional(),
+  }),
+  opportunityRadar: z.object({
+    query: z.string().min(1),
+    order: z.enum(YOUTUBE_ORDER_ENUM).default('viewCount'),
+    duration: z.enum(YOUTUBE_DURATION_ENUM).default('any'),
+    days: z.number().int().min(1).max(730).default(365),
+    count: z.number().int().min(5).max(50).default(30),
+    language: z.enum(YOUTUBE_LANGUAGE_ENUM).default('en'),
+    region: z.enum(YOUTUBE_REGION_ENUM).optional(),
+  }),
+  pythonScout: z
+    .object({
+      enabled: z.boolean().default(false),
+      topic: z.string().default(''),
+      since: z.enum(PYTHON_SINCE_ENUM).default('year'),
+      length: z.enum(PYTHON_LENGTH_ENUM).default('any'),
+      sort: z.enum(PYTHON_SORT_ENUM).default('breakout'),
+      maxResults: z.number().int().min(10).max(100).default(50),
+    })
+    .optional(),
+  channelAnalyzerTargets: z.array(channelTargetSchema).default([]),
+  videoIntelEnabled: z.boolean().optional(),
+  videoIntelMaxVideos: z.number().int().min(0).max(6).optional(),
+  externalWebResearchQueries: z.array(z.string()).optional(),
+  warnings: z.array(z.string()).optional(),
+  limitations: z.array(z.string()).optional(),
+});
+
+const externalSourceSchema = z.object({
+  title: z.string().min(1),
+  url: z.string().min(8),
+  publisher: z.string().optional(),
+  sourceType: z
+    .enum(['primary', 'peer_reviewed', 'preprint', 'institutional', 'news', 'other'])
+    .optional(),
+  publishedAt: z.string().optional(),
+  eventDate: z.string().optional(),
+  retrievedAt: z.string().optional(),
+  doi: z.string().optional(),
+  arxivId: z.string().optional(),
+  missionId: z.string().optional(),
+  snippet: z.string().optional(),
+  supportsClaim: z.string().optional(),
+  caveats: z.string().optional(),
+  epistemicStatus: z.enum(['measured', 'hypothesis', 'open_question', 'news']).optional(),
+  isPreprint: z.boolean().optional(),
+  peerReviewed: z.boolean().optional(),
+});
+
+const curationResponseSchema = z.object({
+  packageType: z.literal(PACKAGE_TYPE_RESPONSE).optional(),
+  schemaVersion: z.string().optional(),
+  requestId: z.string().min(3),
+  projectFingerprint: z.string().min(3).optional(),
+  stage: z.literal('curation'),
+  roundIndex: z.number().int().positive().optional(),
+  engineCoverage: z
+    .array(
+      z.object({
+        engineId: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer']),
+        receivedCount: z.number().int().nonnegative(),
+        relevantCount: z.number().int().nonnegative(),
+        rejectedCount: z.number().int().nonnegative(),
+        note: z.string().default(''),
+      }),
+    )
+    .optional(),
+  selectedRecords: z
+    .array(
+      z.object({
+        engineId: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer']),
+        recordId: z.string().min(2),
+        runId: z.string().optional(),
+        role: z
+          .enum([
+            'benchmark',
+            'breakout',
+            'channel_reference',
+            'outlier',
+            'mechanism_lead',
+            'supporting',
+          ])
+          .optional(),
+        reason: z.string().default(''),
+      }),
+    )
+    .default([]),
+  rejectedRecords: z
+    .array(
+      z.object({
+        engineId: z.enum([
+          'youtubeSearch',
+          'opportunityRadar',
+          'pythonScout',
+          'channelAnalyzer',
+          'externalWebDiscovery',
+        ]),
+        recordId: z.string().min(1),
+        label: z.string().optional(),
+        reason: z.string().default(''),
+      }),
+    )
+    .optional(),
+  crossEngineInsights: z.array(z.string()).optional(),
+  channelInsights: z.array(z.string()).optional(),
+  externalSources: z.array(externalSourceSchema).default([]),
+  factClaims: z
+    .array(
+      z.object({
+        claim: z.string().min(1),
+        epistemicStatus: z.enum([
+          'measured',
+          'hypothesis',
+          'open_question',
+          'news',
+          'interpretation',
+          'model_prediction',
+          'speculation',
+        ]),
+        evidenceRefs: z.array(z.string()).default([]),
+        caveats: z.string().optional(),
+        confidenceRationale: z.string().optional(),
+      }),
+    )
+    .optional(),
+  candidateAngles: z
+    .array(
+      z.object({
+        title: z.string().min(1),
+        audienceHook: z.string().default(''),
+        promise: z.string().default(''),
+        unfairAdvantage: z.string().default(''),
+        evidenceFit: z.string().optional(),
+      }),
+    )
+    .optional(),
+  titleAndHookSignals: z.array(z.string()).optional(),
+  scienceGaps: z.array(z.string()).optional(),
+  productionResearchNeeds: z.array(z.string()).optional(),
+  missingRequirements: z.array(z.string()).optional(),
+  episodeBrief: z
+    .object({
+      unfairAdvantageAngle: z.string().default(''),
+      keyPhysicalMechanisms: z.array(z.string()).default([]),
+      commonMisconceptions: z.array(z.string()).default([]),
+      openQuestions: z.array(z.string()).default([]),
+      recommendedTitles: z.array(z.string()).default([]),
+      recommendedHooks: z.array(z.string()).default([]),
+      seoPrimaryKeywords: z.array(z.string()).default([]),
+      disambiguatedSearchQueries: z.array(z.string()).default([]),
+      persianSummaryFa: z.string().default(''),
+    })
+    .optional(),
+  followupPlan: z
+    .object({
+      reasonFa: z.string().default(''),
+      youtubeQuery: z.string().optional(),
+      radarQuery: z.string().optional(),
+      pythonTopic: z.string().optional(),
+      channelTargets: z.array(z.string()).optional(),
+      webQueries: z.array(z.string()).optional(),
+    })
+    .optional(),
+  qualityPassed: z.boolean().default(false),
+  refinementNeeded: z.boolean().default(false),
+  completenessNoteFa: z.string().default(''),
+});
+
+const followupResponseSchema = z.object({
+  packageType: z.literal(PACKAGE_TYPE_RESPONSE).optional(),
+  schemaVersion: z.string().optional(),
+  requestId: z.string().min(3),
+  projectFingerprint: z.string().min(3).optional(),
+  stage: z.literal('followup'),
+  roundIndex: z.number().int().positive().optional(),
+  rationaleFa: z.string().optional(),
+  youtubeSearch: discoveryResponseSchema.shape.youtubeSearch.optional(),
+  opportunityRadar: discoveryResponseSchema.shape.opportunityRadar.optional(),
+  pythonScout: discoveryResponseSchema.shape.pythonScout.optional(),
+  channelAnalyzerTargets: z.array(channelTargetSchema).optional(),
+  externalSources: z.array(externalSourceSchema).optional(),
+  warnings: z.array(z.string()).optional(),
+  completenessNoteFa: z.string().optional(),
+});
+
+const scriptAuditResponseSchema = z.object({
+  packageType: z.literal(PACKAGE_TYPE_RESPONSE).optional(),
+  schemaVersion: z.string().optional(),
+  requestId: z.string().min(3),
+  projectFingerprint: z.string().min(3).optional(),
+  stage: z.literal('script_audit'),
+  overallScore: z.number().min(0).max(100),
+  humanScore: z.number().min(0).max(100),
+  rhythmScore: z.number().min(0).max(100),
+  epistemicScore: z.number().min(0).max(100),
+  ttsScore: z.number().min(0).max(100),
+  verdictLabelFa: z.string().default(''),
+  summaryFa: z.string().default(''),
+  issues: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        severity: z.enum(['critical', 'warning', 'info']),
+        category: z.enum(['human', 'rhythm', 'epistemic', 'cosyvoice', 'structure']),
+        titleFa: z.string().min(1),
+        detailFa: z.string().default(''),
+        lineOrSegment: z.string().optional(),
+        excerpt: z.string().optional(),
+        suggestedFix: z.string().optional(),
+      }),
+    )
+    .default([]),
+  fixPromptEn: z.string().default(''),
+  warnings: z.array(z.string()).optional(),
+});
+
+function validateEnvelopeMatch(params: {
+  data: Record<string, unknown>;
+  expectedRequestId: string;
+  expectedStage: ExternalPackageStage;
+  expectedProjectFingerprint?: string;
+}): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const gotReq = typeof params.data.requestId === 'string' ? params.data.requestId.trim() : '';
+  const gotStage = typeof params.data.stage === 'string' ? params.data.stage.trim() : '';
+  const gotFp =
+    typeof params.data.projectFingerprint === 'string'
+      ? params.data.projectFingerprint.trim()
+      : '';
+  const gotSchema =
+    typeof params.data.schemaVersion === 'string' ? params.data.schemaVersion.trim() : '';
+
+  if (gotReq !== params.expectedRequestId) {
+    errors.push(
+      `شناسه requestId نامنطبق است (انتظار: ${params.expectedRequestId} | دریافت‌شده: ${gotReq || 'خالی'}).`,
+    );
+  }
+  if (gotStage !== params.expectedStage) {
+    errors.push(
+      `مرحله stage نامنطبق است (انتظار: ${params.expectedStage} | دریافت‌شده: ${gotStage || 'خالی'}).`,
+    );
+  }
+  if (params.expectedProjectFingerprint && gotFp && gotFp !== params.expectedProjectFingerprint) {
+    errors.push('این پاسخ متعلق به پروژه دیگری است (projectFingerprint نامنطبق).');
+  }
+  if (gotSchema && gotSchema.split('.')[0] !== RESEARCH_PACKAGE_SCHEMA_VERSION.split('.')[0]) {
+    errors.push(`نسخه schemaVersion ناسازگار است (${gotSchema}).`);
+  }
+  if (!gotSchema) {
+    warnings.push('فیلد schemaVersion در پاسخ نبود؛ بر پایه ساختار فعلی بررسی شد.');
+  }
+  return { errors, warnings };
+}
+
+function normalizeChannelTargets(
+  rawTargets: Array<z.infer<typeof channelTargetSchema>>,
+  warnings: string[],
+): { ids: string[]; details: ChannelAnalyzerTarget[] } {
+  const ids: string[] = [];
+  const details: ChannelAnalyzerTarget[] = [];
+  const seen = new Set<string>();
+  for (const item of rawTargets) {
+    const rawTarget = (typeof item === 'string' ? item : item.target).trim();
+    const isUcId = /^UC[a-zA-Z0-9_-]{22}$/.test(rawTarget);
+    const isHandle = /^@[a-zA-Z0-9._-]{2,}$/.test(rawTarget);
+    const isUrl = isSafeHttpUrl(rawTarget) && /youtube\.com\//i.test(rawTarget);
+    if (!isUcId && !isHandle && !isUrl) {
+      warnings.push(`هدف کانال نامعتبر نادیده گرفته شد: ${rawTarget}`);
+      continue;
+    }
+    const key = rawTarget.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    ids.push(rawTarget);
+    details.push({
+      target: rawTarget,
+      reason: typeof item === 'object' ? item.reason : undefined,
+    });
+  }
+  return { ids, details };
+}
+
+function normalizeWebSources(
+  rawSources: Array<z.infer<typeof externalSourceSchema>>,
+  warnings: string[],
+): ExternalWebSource[] {
+  const seen = new Set<string>();
+  const out: ExternalWebSource[] = [];
+  for (const src of rawSources) {
+    if (!isSafeHttpUrl(src.url)) {
+      warnings.push(`لینک ناامن یا نامعتبر رد شد: ${src.url}`);
+      continue;
+    }
+    const canonical = canonicalizeWebUrl(src.url);
+    if (seen.has(canonical)) continue;
+    seen.add(canonical);
+
+    const isPreprint =
+      Boolean(src.isPreprint) ||
+      src.sourceType === 'preprint' ||
+      /arxiv\.org|biorxiv\.org|medrxiv\.org/i.test(src.url);
+    let peerReviewed = Boolean(src.peerReviewed);
+    if (isPreprint && peerReviewed) {
+      peerReviewed = false;
+      warnings.push(`منبع پری‌پرینت (${src.title}) به‌صورت peerReviewed: false اصلاح شد.`);
+    }
+
+    let domain: string | undefined;
+    try {
+      domain = new URL(src.url).hostname.replace(/^www\./i, '').toLowerCase();
+    } catch {
+      domain = undefined;
+    }
+
+    out.push({
+      title: src.title.trim(),
+      url: src.url.trim(),
+      canonicalUrl: canonical,
+      domain,
+      publisher: src.publisher?.trim() || undefined,
+      sourceType: src.sourceType ?? (isPreprint ? 'preprint' : undefined),
+      publishedAt: src.publishedAt?.trim() || undefined,
+      eventDate: src.eventDate?.trim() || undefined,
+      retrievedAt: src.retrievedAt?.trim() || undefined,
+      doi: src.doi?.trim() || undefined,
+      arxivId: src.arxivId?.trim() || undefined,
+      missionId: src.missionId?.trim() || undefined,
+      snippet: src.snippet?.trim() || undefined,
+      supportsClaim: src.supportsClaim?.trim() || undefined,
+      caveats: src.caveats?.trim() || undefined,
+      epistemicStatus: src.epistemicStatus ?? (isPreprint ? 'hypothesis' : 'news'),
+      isPreprint,
+      peerReviewed,
+      verificationStatus: 'ai_reported_unverified',
+    });
+  }
+  return out;
+}
+
+export interface DiscoveryImportValidationResult {
+  ok: boolean;
+  plan?: EngineExecutionPlan;
+  errors: string[];
+  warnings: string[];
+}
+
+export function validateAndImportDiscoveryResponse(params: {
+  rawText: string;
+  topic: string;
+  expectedRequestId: string;
+  expectedProjectFingerprint?: string;
+  hardConstraints?: {
+    duration?: 'any' | 'short' | 'medium' | 'long';
+    maxDays?: number;
+    language?: 'en' | 'fa';
+    regionCode?: '' | 'US' | 'GB' | 'DE' | 'IR' | 'JP';
+  };
+}): DiscoveryImportValidationResult {
+  const extracted = extractJsonPayloadFromImportText(params.rawText);
+  if (!extracted.ok) return { ok: false, errors: [extracted.error], warnings: [] };
+
+  const envCheck = validateEnvelopeMatch({
+    data: extracted.data,
+    expectedRequestId: params.expectedRequestId,
+    expectedStage: 'discovery',
+    expectedProjectFingerprint: params.expectedProjectFingerprint,
+  });
+  if (envCheck.errors.length > 0) {
+    return { ok: false, errors: envCheck.errors, warnings: envCheck.warnings };
+  }
+
+  const parsed = discoveryResponseSchema.safeParse(extracted.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`),
+      warnings: envCheck.warnings,
+    };
+  }
+
+  const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+  const ytQueryCheck = validateAndDisambiguateQuery({
+    query: parsed.data.youtubeSearch.query,
+    topic: params.topic,
+    days: parsed.data.youtubeSearch.days,
+  });
+  const radarQueryCheck = validateAndDisambiguateQuery({
+    query: parsed.data.opportunityRadar.query,
+    topic: params.topic,
+    days: parsed.data.opportunityRadar.days,
+  });
+  if (ytQueryCheck.adjusted) {
+    warnings.push(`YouTube Search query normalized: ${ytQueryCheck.reasons.join(', ')}`);
+  }
+  if (radarQueryCheck.adjusted) {
+    warnings.push(`Opportunity Radar query normalized: ${radarQueryCheck.reasons.join(', ')}`);
+  }
+
+  const channels = normalizeChannelTargets(parsed.data.channelAnalyzerTargets, warnings);
+  const ytPlan = {
+    ...parsed.data.youtubeSearch,
+    query: ytQueryCheck.query,
+    duration: params.hardConstraints?.duration ?? parsed.data.youtubeSearch.duration,
+    days:
+      params.hardConstraints?.maxDays !== undefined
+        ? Math.min(parsed.data.youtubeSearch.days, params.hardConstraints.maxDays)
+        : parsed.data.youtubeSearch.days,
+    language: params.hardConstraints?.language ?? (parsed.data.youtubeSearch.language || 'en'),
+    region: params.hardConstraints?.regionCode ?? parsed.data.youtubeSearch.region,
+  };
+  const radarPlan = {
+    ...parsed.data.opportunityRadar,
+    query: radarQueryCheck.query,
+    duration: params.hardConstraints?.duration ?? parsed.data.opportunityRadar.duration,
+    language: params.hardConstraints?.language ?? (parsed.data.opportunityRadar.language || 'en'),
+    region: params.hardConstraints?.regionCode ?? parsed.data.opportunityRadar.region ?? '',
+  };
+  const pythonPlan = parsed.data.pythonScout ?? {
+    enabled: false,
+    topic: params.topic,
+    since: 'year' as const,
+    length: 'any' as const,
+    sort: 'breakout' as const,
+    maxResults: 30,
+  };
+
+  return {
+    ok: true,
+    plan: {
+      source: 'external_ai_validated',
+      executionSource: 'external_ai_validated',
+      rationaleFa: parsed.data.rationaleFa ?? '',
+      topicInterpretation: parsed.data.topicInterpretation,
+      disambiguationNotes: parsed.data.disambiguationNotes,
+      opportunityHypothesis: parsed.data.opportunityHypothesis,
+      youtubeSearch: ytPlan,
+      opportunityRadar: radarPlan,
+      pythonScout: pythonPlan,
+      channelAnalyzerTargets: channels.ids,
+      channelAnalyzerTargetDetails: channels.details,
+      videoIntelEnabled: parsed.data.videoIntelEnabled ?? false,
+      videoIntelMaxVideos: parsed.data.videoIntelMaxVideos ?? 0,
+      externalWebResearchQueries: parsed.data.externalWebResearchQueries ?? [],
+      warnings,
+      limitations: parsed.data.limitations ?? [],
+    },
+    errors: [],
+    warnings,
+  };
+}
+
+export interface CurationImportValidationResult {
+  ok: boolean;
+  audit?: ResearchCurationAudit;
+  externalSources: ExternalWebSource[];
+  invalidRefsRejected: number;
+  errors: string[];
+  warnings: string[];
+}
+
+export function validateAndImportCurationResponse(params: {
+  rawText: string;
+  expectedRequestId: string;
+  expectedProjectFingerprint?: string;
+  snapshot: FourEngineResearchSnapshot;
+}): CurationImportValidationResult {
+  const extracted = extractJsonPayloadFromImportText(params.rawText);
+  if (!extracted.ok) {
+    return {
+      ok: false,
+      externalSources: [],
+      invalidRefsRejected: 0,
+      errors: [extracted.error],
+      warnings: [],
+    };
+  }
+
+  const envCheck = validateEnvelopeMatch({
+    data: extracted.data,
+    expectedRequestId: params.expectedRequestId,
+    expectedStage: 'curation',
+    expectedProjectFingerprint: params.expectedProjectFingerprint,
+  });
+  if (envCheck.errors.length > 0) {
+    return {
+      ok: false,
+      externalSources: [],
+      invalidRefsRejected: 0,
+      errors: envCheck.errors,
+      warnings: envCheck.warnings,
+    };
+  }
+
+  const parsed = curationResponseSchema.safeParse(extracted.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      externalSources: [],
+      invalidRefsRejected: 0,
+      errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`),
+      warnings: envCheck.warnings,
+    };
+  }
+
+  const warnings = [...envCheck.warnings];
+  const ytMap = new Map(params.snapshot.youtubeSearch.records.map((r) => [r.videoId, r]));
+  const radarMap = new Map(params.snapshot.opportunityRadar.records.map((r) => [r.videoId, r]));
+  const channelMap = new Map(params.snapshot.channelAnalyzer.channels.map((c) => [c.channelId, c]));
+  const pyMap = new Map<string, Record<string, unknown>>();
+  params.snapshot.pythonScout.records.forEach((row, idx) => {
+    const vid = extractVideoIdFromPythonRow(row);
+    if (vid) pyMap.set(vid, row);
+    pyMap.set(`py_row_${idx + 1}`, row);
+  });
+
+  const acceptedVideos: CuratedVideoEntry[] = [];
+  const acceptedChannels: CuratedChannelEntry[] = [];
+  const rejectedItems: RejectedResearchItem[] = (parsed.data.rejectedRecords ?? []).map((r) => ({
+    tab: r.engineId,
+    label: r.label ?? r.recordId,
+    idOrHandle: r.recordId,
+    reason: r.reason,
+  }));
+  let invalidRefsRejected = 0;
+
+  for (const sel of parsed.data.selectedRecords) {
+    if (sel.engineId === 'youtubeSearch') {
+      const hit = ytMap.get(sel.recordId);
+      if (!hit) {
+        invalidRefsRejected += 1;
+        warnings.push(`شناسه جعلی/ناموجود در YouTube Search رد شد: ${sel.recordId}`);
+        continue;
+      }
+      acceptedVideos.push({
+        videoId: hit.videoId,
+        title: hit.title,
+        channel: hit.channel,
+        tab: 'youtubeSearch',
+        runId: sel.runId,
+        role: sel.role,
+        views: hit.views !== null ? String(hit.views) : undefined,
+        subscribers: hit.subscribers !== null ? String(hit.subscribers) : undefined,
+        publishedAt: hit.publishedAt ?? undefined,
+        reason: sel.reason,
+        url: hit.url,
+      });
+    } else if (sel.engineId === 'opportunityRadar') {
+      const hit = radarMap.get(sel.recordId);
+      if (!hit) {
+        invalidRefsRejected += 1;
+        warnings.push(`شناسه جعلی/ناموجود در Opportunity Radar رد شد: ${sel.recordId}`);
+        continue;
+      }
+      acceptedVideos.push({
+        videoId: hit.videoId,
+        title: hit.title,
+        channel: hit.channel,
+        tab: 'opportunityRadar',
+        runId: sel.runId,
+        role: sel.role,
+        views: hit.views !== null ? String(hit.views) : undefined,
+        subscribers: hit.subscribers !== null ? String(hit.subscribers) : undefined,
+        viewsPerSub: hit.viewsPerSub !== null ? String(hit.viewsPerSub) : undefined,
+        publishedAt: hit.publishedAt ?? undefined,
+        reason: sel.reason,
+        url: hit.url,
+      });
+    } else if (sel.engineId === 'pythonScout') {
+      const row = pyMap.get(sel.recordId);
+      if (!row) {
+        invalidRefsRejected += 1;
+        warnings.push(`شناسه جعلی/ناموجود در Python Scout رد شد: ${sel.recordId}`);
+        continue;
+      }
+      const vid = extractVideoIdFromPythonRow(row) ?? sel.recordId;
+      acceptedVideos.push({
+        videoId: vid,
+        title: formatMetricCell(row.Title) ?? vid,
+        channel: formatMetricCell(row.Channel) ?? '',
+        tab: 'pythonScout',
+        runId: sel.runId,
+        role: sel.role,
+        views: formatMetricCell(row.Views),
+        subscribers: formatMetricCell(row.Subscribers),
+        viewsPerSub: formatMetricCell(row['Views/Sub']),
+        publishedAt: formatMetricCell(row.Published),
+        reason: sel.reason,
+        url: formatMetricCell(row.URL) ?? `https://www.youtube.com/watch?v=${vid}`,
+      });
+    } else {
+      const ch = channelMap.get(sel.recordId);
+      if (!ch) {
+        invalidRefsRejected += 1;
+        warnings.push(`شناسه کانال جعلی/ناموجود رد شد: ${sel.recordId}`);
+        continue;
+      }
+      acceptedChannels.push({
+        input: ch.channelId,
+        channelId: ch.channelId,
+        title: ch.title,
+        subscribers: ch.subscriberCount,
+        medianViews: ch.medianViews,
+        uploadsPerMonth: ch.uploadsPerMonth,
+        topOutliers: ch.topOutliers.slice(0, 5).map((o) => o.title),
+        winningTitleWords: ch.winningTitleWords.slice(0, 8),
+        reason: sel.reason,
+      });
+    }
+  }
+
+  const externalSources = normalizeWebSources(parsed.data.externalSources, warnings);
+  const webFindings: CuratedWebFinding[] = externalSources.map((src) => ({
+    title: src.title,
+    url: src.url,
+    sourceName: src.publisher ?? src.domain ?? 'External Web',
+    publishedOrYear: src.publishedAt ?? 'n/a',
+    publishedAt: src.publishedAt,
+    eventDate: src.eventDate,
+    doi: src.doi,
+    arxivId: src.arxivId,
+    caveats: src.caveats,
+    keyFact: src.snippet ?? src.supportsClaim ?? src.title,
+    epistemicStatus: src.epistemicStatus ?? 'news',
+    isPreprint: src.isPreprint,
+    peerReviewed: src.peerReviewed,
+    verificationStatus: 'ai_reported_unverified',
+  }));
+
+  const audit: ResearchCurationAudit = {
+    acceptedVideos,
+    featuredVideoIds: acceptedVideos.slice(0, 12).map((v) => v.videoId),
+    acceptedChannels,
+    rejectedItems,
+    webFindings,
+    factClaims: parsed.data.factClaims,
+    engineCoverage: parsed.data.engineCoverage,
+    crossEngineInsights: parsed.data.crossEngineInsights,
+    channelInsights: parsed.data.channelInsights,
+    candidateAngles: parsed.data.candidateAngles,
+    titleAndHookSignals: parsed.data.titleAndHookSignals,
+    scienceGaps: parsed.data.scienceGaps,
+    productionResearchNeeds: parsed.data.productionResearchNeeds,
+    missingRequirements: parsed.data.missingRequirements,
+    episodeBrief: parsed.data.episodeBrief,
+    qualityPassed: parsed.data.qualityPassed,
+    completenessNoteFa: parsed.data.completenessNoteFa,
+    refinementNeeded: parsed.data.refinementNeeded,
+    followupPlan: parsed.data.followupPlan,
+  };
+
+  return {
+    ok: true,
+    audit,
+    externalSources,
+    invalidRefsRejected,
+    errors: [],
+    warnings,
+  };
+}
+
+export function validateAndImportFollowupResponse(params: {
+  rawText: string;
+  expectedRequestId: string;
+  expectedProjectFingerprint?: string;
+}): {
+  ok: boolean;
+  data?: z.infer<typeof followupResponseSchema>;
+  externalSources: ExternalWebSource[];
+  errors: string[];
+  warnings: string[];
+} {
+  const extracted = extractJsonPayloadFromImportText(params.rawText);
+  if (!extracted.ok) {
+    return { ok: false, externalSources: [], errors: [extracted.error], warnings: [] };
+  }
+  const envCheck = validateEnvelopeMatch({
+    data: extracted.data,
+    expectedRequestId: params.expectedRequestId,
+    expectedStage: 'followup',
+    expectedProjectFingerprint: params.expectedProjectFingerprint,
+  });
+  if (envCheck.errors.length > 0) {
+    return { ok: false, externalSources: [], errors: envCheck.errors, warnings: envCheck.warnings };
+  }
+  const parsed = followupResponseSchema.safeParse(extracted.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      externalSources: [],
+      errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`),
+      warnings: envCheck.warnings,
+    };
+  }
+  const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+  const externalSources = normalizeWebSources(parsed.data.externalSources ?? [], warnings);
+  return { ok: true, data: parsed.data, externalSources, errors: [], warnings };
+}
+
+export function validateAndImportScriptAuditResponse(params: {
+  rawText: string;
+  expectedRequestId: string;
+  expectedProjectFingerprint?: string;
+}): {
+  ok: boolean;
+  result?: ExternalScriptAuditResult;
+  errors: string[];
+  warnings: string[];
+} {
+  const extracted = extractJsonPayloadFromImportText(params.rawText);
+  if (!extracted.ok) return { ok: false, errors: [extracted.error], warnings: [] };
+  const envCheck = validateEnvelopeMatch({
+    data: extracted.data,
+    expectedRequestId: params.expectedRequestId,
+    expectedStage: 'script_audit',
+    expectedProjectFingerprint: params.expectedProjectFingerprint,
+  });
+  if (envCheck.errors.length > 0) {
+    return { ok: false, errors: envCheck.errors, warnings: envCheck.warnings };
+  }
+  const parsed = scriptAuditResponseSchema.safeParse(extracted.data);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`),
+      warnings: envCheck.warnings,
+    };
+  }
+
+  const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => ({
+    id: issue.id?.trim() || `issue_${idx + 1}`,
+    severity: issue.severity,
+    category: issue.category,
+    titleFa: issue.titleFa,
+    detailFa: issue.detailFa,
+    lineOrSegment: issue.lineOrSegment,
+    excerpt: issue.excerpt,
+    suggestedFix: issue.suggestedFix,
+    decision: 'pending',
+  }));
+
+  return {
+    ok: true,
+    result: {
+      requestId: parsed.data.requestId,
+      projectFingerprint: parsed.data.projectFingerprint,
+      overallScore: parsed.data.overallScore,
+      humanScore: parsed.data.humanScore,
+      rhythmScore: parsed.data.rhythmScore,
+      epistemicScore: parsed.data.epistemicScore,
+      ttsScore: parsed.data.ttsScore,
+      verdictLabelFa: parsed.data.verdictLabelFa,
+      summaryFa: parsed.data.summaryFa,
+      issues,
+      fixPromptEn: parsed.data.fixPromptEn,
+      importedAt: new Date().toISOString(),
+    },
+    errors: [],
+    warnings: [...envCheck.warnings, ...(parsed.data.warnings ?? [])],
+  };
+}

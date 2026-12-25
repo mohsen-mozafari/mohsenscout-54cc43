@@ -69,22 +69,6 @@ import { pruneCachedArticles } from '@/lib/scout/db';
 import { type Story } from '@/lib/scout/feed';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { getKey, useConnection, webSession } from '@/lib/scout/connection';
-import { discoverGeminiModels, testGeminiKey } from '@/lib/scout/gemini-client';
-import {
-  CURATED_GEMINI_MODELS,
-  MAX_AUTO_FALLBACK_MODELS,
-  buildGeminiFallbackChain,
-  geminiWebSession,
-  getGeminiKey,
-  getGroqKey,
-  isSupportedGeminiTextModelId,
-  normalizeGeminiModelId,
-  persistGeminiQuotaLedger,
-  sortGeminiModelsByStrength,
-  useGeminiConnection,
-} from '@/lib/scout/gemini-connection';
-import { getGlobalGeminiQuotaLedger } from '@/lib/scout/gemini-quota-manager';
-import { GROQ_DEFAULT_MODEL, testGroqKey } from '@/lib/scout/groq-client';
 import {
   formatProjectMarkdown,
   formatVideoBrief,
@@ -221,26 +205,26 @@ const SavedLibraryVideoCard = memo(function SavedLibraryVideoCard({
 export default function Library() {
   const router = useRouter();
   const navigation = useNavigation();
-  const { setupGemini } = useLocalSearchParams<{ setupGemini?: string }>();
+  const { openSettings } = useLocalSearchParams<{ openSettings?: string }>();
   const insets = useSafeAreaInsets();
   const listRef = useRef<FlatList<LibraryEntry>>(null);
   const notesListRef = useRef<FlatList<UnifiedNoteItem> | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
 
   const [section, setSection] = useState<SectionView>(() =>
-    setupGemini === '1' ? 'settings' : 'projects',
+    openSettings === '1' ? 'settings' : 'projects',
   );
   const [secondaryView, setSecondaryView] = useState<SecondaryToolView>('settings');
   const [openSetting, setOpenSetting] = useState<SettingsPanelKey | null>('api');
 
   useFocusEffect(
     useCallback(() => {
-      if (setupGemini === '1') {
+      if (openSettings === '1') {
         setSection('settings');
         setSecondaryView('settings');
         setOpenSetting('api');
       }
-    }, [setupGemini]),
+    }, [openSettings]),
   );
 
   useEffect(() => {
@@ -269,30 +253,6 @@ export default function Library() {
   const mark = useConnection((s) => s.mark);
   const remove = useConnection((s) => s.remove);
   const replace = useConnection((s) => s.replace);
-  const geminiConfigured = useGeminiConnection((s) => s.configured);
-  const geminiStatus = useGeminiConnection((s) => s.status);
-  const geminiSelectedModel = useGeminiConnection((s) => s.selectedModel);
-  const geminiDiscoveredModels = useGeminiConnection((s) => s.discoveredModels);
-  const geminiLastUsedModel = useGeminiConnection((s) => s.lastUsedModel);
-  const geminiLastFallbackNote = useGeminiConnection((s) => s.lastFallbackNote);
-  const groqConfigured = useGeminiConnection((s) => s.groqConfigured);
-  const groqStatus = useGeminiConnection((s) => s.groqStatus);
-  const groqModel = useGeminiConnection((s) => s.groqModel);
-  const groqLastUsedModel = useGeminiConnection((s) => s.groqLastUsedModel);
-  const groqRateLimitNote = useGeminiConnection((s) => s.groqRateLimitNote);
-  const aiProviderMode = useGeminiConnection((s) => s.aiProviderMode);
-  const initGemini = useGeminiConnection((s) => s.initialize);
-  const replaceGeminiKey = useGeminiConnection((s) => s.replaceKey);
-  const removeGeminiKey = useGeminiConnection((s) => s.removeKey);
-  const markGemini = useGeminiConnection((s) => s.mark);
-  const setGeminiSelectedModel = useGeminiConnection((s) => s.setSelectedModel);
-  const setGeminiDiscoveredModels = useGeminiConnection((s) => s.setDiscoveredModels);
-  const recordGeminiTelemetry = useGeminiConnection((s) => s.recordRunTelemetry);
-  const replaceGroqKey = useGeminiConnection((s) => s.replaceGroqKey);
-  const removeGroqKey = useGeminiConnection((s) => s.removeGroqKey);
-  const markGroq = useGeminiConnection((s) => s.markGroq);
-  const setAiProviderMode = useGeminiConnection((s) => s.setAiProviderMode);
-  const recordGroqTelemetry = useGeminiConnection((s) => s.recordGroqTelemetry);
   const spaceAt = useNews((s) => s.space.updated);
   const youtubeAt = useNews((s) => s.youtube.updated);
   const clearFeed = useNews((s) => s.clear);
@@ -306,7 +266,7 @@ export default function Library() {
   const projects = useResearch((s) => s.projects);
   const createProject = useResearch((s) => s.createProject);
   const deleteProject = useResearch((s) => s.deleteProject);
-  const geminiResearchByProject = useResearch((s) => s.geminiResearchByProject);
+  const researchSessionsByProject = useResearch((s) => s.researchSessionsByProject);
   const projectStudioPrefsByProject = useResearch((s) => s.projectStudioPrefsByProject);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
   const glossary = useResearch((s) => s.glossary);
@@ -361,15 +321,6 @@ export default function Library() {
   const [key, setKey] = useState('');
   const [keyBusy, setKeyBusy] = useState('');
   const [keyError, setKeyError] = useState('');
-  const [geminiKeyInput, setGeminiKeyInput] = useState('');
-  const [geminiKeyBusy, setGeminiKeyBusy] = useState('');
-  const [geminiKeyError, setGeminiKeyError] = useState('');
-  const [geminiKeyNotice, setGeminiKeyNotice] = useState('');
-  const [geminiCustomModel, setGeminiCustomModel] = useState('');
-  const [groqKeyInput, setGroqKeyInput] = useState('');
-  const [groqKeyBusy, setGroqKeyBusy] = useState('');
-  const [groqKeyError, setGroqKeyError] = useState('');
-  const [groqKeyNotice, setGroqKeyNotice] = useState('');
   const [cacheState, setCacheState] = useState('');
   const [cacheBusy, setCacheBusy] = useState(false);
   const [clearingWorkbooks, setClearingWorkbooks] = useState(false);
@@ -410,16 +361,13 @@ export default function Library() {
           void initialize().catch(() => {
             if (mountedRef.current) setKeyError('Could not read the saved key.');
           });
-          void initGemini().catch(() => {
-            if (mountedRef.current) setGeminiKeyError('خطا در خواندن کلید ذخیره‌شده Gemini.');
-          });
         }, 0);
       });
       return () => {
         cancelAnimationFrame(frame);
         if (tailTimer !== null) clearTimeout(tailTimer);
       };
-    }, [load, loadResearch, check, initialize, initGemini]),
+    }, [load, loadResearch, check, initialize]),
   );
 
   // Load storage stats lazily only when the user actually opens the Storage settings accordion.
@@ -705,187 +653,6 @@ export default function Library() {
     } finally {
       if (mountedRef.current) setKeyBusy('');
     }
-  };
-
-  const activeFallbackChain = useMemo(
-    () => buildGeminiFallbackChain('auto', geminiDiscoveredModels),
-    [geminiDiscoveredModels],
-  );
-
-  const geminiModelOptions = useMemo(() => {
-    const curatedMap = new Map(CURATED_GEMINI_MODELS.map((m) => [m.id, m.label]));
-    const baseList =
-      geminiDiscoveredModels.length > 0
-        ? geminiDiscoveredModels
-        : CURATED_GEMINI_MODELS.map((m) => m.id);
-    const orderedIds = sortGeminiModelsByStrength([
-      ...baseList,
-      ...(geminiSelectedModel && geminiSelectedModel !== 'auto' ? [geminiSelectedModel] : []),
-    ]);
-    return [
-      { label: 'Auto (قوی‌ترین فعال → سبک‌ترین)', value: 'auto' },
-      ...orderedIds.map((id) => ({
-        label: curatedMap.get(id) ?? id,
-        value: id,
-      })),
-    ];
-  }, [geminiDiscoveredModels, geminiSelectedModel]);
-
-  const geminiKeyAction = async (action: 'save' | 'test' | 'discover' | 'remove') => {
-    if (geminiKeyBusy) return;
-    setGeminiKeyError('');
-    setGeminiKeyNotice('');
-    setGeminiKeyBusy(action);
-    try {
-      if (action === 'save') {
-        const trimmed = geminiKeyInput.trim();
-        if (!trimmed) {
-          setGeminiKeyError('ابتدا کلید Gemini API را وارد کنید.');
-          return;
-        }
-        await replaceGeminiKey(trimmed);
-        if (!mountedRef.current) return;
-        setGeminiKeyInput('');
-        setGeminiKeyNotice('کلید Gemini با موفقیت ذخیره شد. برای اطمینان دکمه Test را بزنید.');
-      } else if (action === 'remove') {
-        await removeGeminiKey();
-        if (!mountedRef.current) return;
-        setGeminiKeyInput('');
-        setGeminiKeyNotice('کلید Gemini حذف شد.');
-      } else {
-        const current = await getGeminiKey();
-        if (!mountedRef.current) return;
-        if (!current) {
-          setGeminiKeyError('ابتدا کلید Gemini API را ذخیره کنید.');
-          return;
-        }
-        if (action === 'discover') {
-          const models = await discoverGeminiModels(current);
-          if (!mountedRef.current) return;
-          getGlobalGeminiQuotaLedger().clearUnavailableModels();
-          await persistGeminiQuotaLedger();
-          await setGeminiDiscoveredModels(models);
-          if (geminiStatus === 'Quota') {
-            markGemini('Not tested');
-          }
-          let switchedNote = '';
-          if (
-            models.length > 0 &&
-            geminiSelectedModel !== 'auto' &&
-            !models.includes(geminiSelectedModel)
-          ) {
-            await setGeminiSelectedModel('auto');
-            switchedNote = ` مدل قبلی (${geminiSelectedModel}) روی این کلید فعال نبود و روی Auto قرار گرفت.`;
-          }
-          setGeminiKeyNotice(
-            models.length > 0
-              ? `${models.length} مدل رایگان و متنی فعال شناسایی شد (مرتب‌شده از قوی‌ترین به سبک‌ترین).${switchedNote}`
-              : 'مدل رایگان متنی جدیدی یافت نشد؛ لیست پیش‌فرض رایگان فعال است.',
-          );
-        } else {
-          const res = await testGeminiKey(current, { selectedModel: geminiSelectedModel });
-          if (!mountedRef.current) return;
-          if (res.discoveredModels.length > 0) {
-            await setGeminiDiscoveredModels(res.discoveredModels);
-            if (
-              geminiSelectedModel !== 'auto' &&
-              !res.discoveredModels.includes(geminiSelectedModel)
-            ) {
-              await setGeminiSelectedModel('auto');
-            }
-          }
-          await persistGeminiQuotaLedger();
-          const fallbackNote =
-            res.fallbackHistory.length > 0
-              ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
-              : '';
-          markGemini('Connected');
-          recordGeminiTelemetry(res.model, fallbackNote);
-          setGeminiKeyNotice(`اتصال برقرار شد (${res.model}).`);
-        }
-      }
-    } catch (err) {
-      if (!mountedRef.current) return;
-      void persistGeminiQuotaLedger();
-      const msg = err instanceof Error ? err.message : 'بررسی کلید Gemini ناموفق بود.';
-      if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
-      else if (msg.includes('سهمیه روزانه')) markGemini('Quota');
-      else if (geminiStatus === 'Quota') markGemini('Not tested');
-      setGeminiKeyError(msg);
-    } finally {
-      if (mountedRef.current) setGeminiKeyBusy('');
-    }
-  };
-
-  const groqKeyAction = async (action: 'save' | 'test' | 'remove') => {
-    if (groqKeyBusy) return;
-    setGroqKeyError('');
-    setGroqKeyNotice('');
-    setGroqKeyBusy(action);
-    try {
-      if (action === 'save') {
-        const trimmed = groqKeyInput.trim();
-        if (!trimmed) {
-          setGroqKeyError('ابتدا کلید Groq API را وارد کنید.');
-          return;
-        }
-        await replaceGroqKey(trimmed);
-        if (!mountedRef.current) return;
-        setGroqKeyInput('');
-        setGroqKeyNotice('کلید Groq با موفقیت ذخیره شد. برای اطمینان دکمه Test Groq را بزنید.');
-      } else if (action === 'remove') {
-        await removeGroqKey();
-        if (!mountedRef.current) return;
-        setGroqKeyInput('');
-        setGroqKeyNotice('کلید Groq حذف شد.');
-      } else {
-        const current = await getGroqKey();
-        if (!mountedRef.current) return;
-        if (!current) {
-          setGroqKeyError('ابتدا کلید Groq API را ذخیره کنید.');
-          return;
-        }
-        const res = await testGroqKey(current, { model: groqModel || GROQ_DEFAULT_MODEL });
-        if (!mountedRef.current) return;
-        const limitParts: string[] = [];
-        if (typeof res.rateLimit?.remainingRequests === 'number') {
-          limitParts.push(`req=${res.rateLimit.remainingRequests}`);
-        }
-        if (typeof res.rateLimit?.remainingTokens === 'number') {
-          limitParts.push(`tok=${res.rateLimit.remainingTokens}`);
-        }
-        const limitNote = limitParts.join(', ');
-        markGroq('Connected');
-        recordGroqTelemetry(res.model, limitNote);
-        setGroqKeyNotice(
-          `اتصال به Groq برقرار شد (${res.model})${limitNote ? ` · سهمیه باقی‌مانده: ${limitNote}` : ''}.`,
-        );
-      }
-    } catch (err) {
-      if (!mountedRef.current) return;
-      const msg = err instanceof Error ? err.message : 'بررسی کلید Groq ناموفق بود.';
-      if (msg.includes('نامعتبر') || msg.toLowerCase().includes('invalid')) markGroq('Invalid');
-      else if (msg.includes('سهمیه') || msg.toLowerCase().includes('rate limit')) markGroq('Quota');
-      setGroqKeyError(msg);
-    } finally {
-      if (mountedRef.current) setGroqKeyBusy('');
-    }
-  };
-
-  const applyCustomGeminiModel = async () => {
-    setGeminiKeyError('');
-    setGeminiKeyNotice('');
-    const normalized = normalizeGeminiModelId(geminiCustomModel);
-    if (!normalized || !isSupportedGeminiTextModelId(normalized)) {
-      setGeminiKeyError(
-        'شناسه مدل پشتیبانی نمی‌شود یا قدیمی است (مدل‌های 1.5 / 2.0 / imagen / tts مجاز نیستند).',
-      );
-      return;
-    }
-    await setGeminiSelectedModel(normalized);
-    if (!mountedRef.current) return;
-    setGeminiCustomModel('');
-    setGeminiKeyNotice(`مدل دستی روی ${normalized} تنظیم شد.`);
   };
 
   const clearCache = async () => {
@@ -1477,17 +1244,20 @@ export default function Library() {
                         const briefFa = project.description
                           ? hasPersianScript(project.description)
                           : false;
-                        const savedGemini = geminiResearchByProject[project.id];
+                        const savedSession = researchSessionsByProject[project.id];
                         const isManualProject =
                           projectStudioPrefsByProject[project.id]?.promptSourceMode === 'manual';
-                        const geminiSourceTotal = savedGemini
-                          ? savedGemini.counts.youtubeAccepted +
-                            savedGemini.counts.radarAccepted +
-                            savedGemini.counts.channelsAccepted +
-                            savedGemini.counts.webFindingsCount +
-                            (savedGemini.counts.spaceNewsAccepted ?? 0) +
-                            (savedGemini.counts.youtubeNewsAccepted ?? 0)
+                        const sessionSourceTotal = savedSession
+                          ? savedSession.counts.youtubeAccepted +
+                            savedSession.counts.radarAccepted +
+                            savedSession.counts.pythonAccepted +
+                            savedSession.counts.channelsAccepted +
+                            Math.max(
+                              savedSession.counts.externalSourcesAccepted,
+                              savedSession.audit.webFindings.length,
+                            )
                           : 0;
+                        const hasCuratedSession = savedSession !== undefined && sessionSourceTotal > 0;
                         return (
                           <View key={project.id} style={styles.projectCard}>
                             <PressableFeedback
@@ -1515,11 +1285,15 @@ export default function Library() {
                                   <View style={styles.statusPillAmber}>
                                     <Text style={styles.statusTextAmber}>حالت دستی</Text>
                                   </View>
-                                ) : savedGemini ? (
+                                ) : hasCuratedSession ? (
                                   <View style={styles.statusPillLive}>
                                     <Text style={styles.statusTextLive}>
-                                      {`Gemini · ${geminiSourceTotal} منبع`}
+                                      {`پژوهش · ${sessionSourceTotal} منبع`}
                                     </Text>
+                                  </View>
+                                ) : savedSession ? (
+                                  <View style={styles.statusPillAmber}>
+                                    <Text style={styles.statusTextAmber}>در جریان پژوهش</Text>
                                   </View>
                                 ) : (
                                   <View style={styles.statusPillNeutral}>
@@ -1672,7 +1446,7 @@ export default function Library() {
                     </Text>
                     <PressableFeedback
                       accessibilityRole="button"
-                      accessibilityLabel="Configure Gemini API settings"
+                      accessibilityLabel="Configure YouTube Data API settings"
                       onPress={() => {
                         setSection('settings');
                         setSecondaryView('settings');
@@ -1683,16 +1457,11 @@ export default function Library() {
                         numberOfLines={1}
                         style={[
                           styles.sectionMeta,
-                          geminiConfigured &&
-                            geminiStatus === 'Connected' && { color: palette.live },
-                          !geminiConfigured && { color: palette.amber },
+                          configured && connection === 'Connected' && { color: palette.live },
+                          !configured && { color: palette.amber },
                         ]}
                       >
-                        {geminiConfigured
-                          ? geminiStatus === 'Connected'
-                            ? `Gemini · ${geminiLastUsedModel || (geminiSelectedModel === 'auto' ? 'Auto' : geminiSelectedModel)}`
-                            : `Gemini · ${geminiStatus}`
-                          : 'Setup Gemini API'}
+                        {configured ? `YouTube API · ${connection}` : 'Setup YouTube API'}
                       </Text>
                     </PressableFeedback>
                   </View>
@@ -1903,7 +1672,7 @@ export default function Library() {
                 </AccordionCard>
 
                 <AccordionCard
-                  heading="API Connections"
+                  heading="Data Connections"
                   badge={connection}
                   tone={
                     connection === 'Connected'
@@ -1986,38 +1755,6 @@ export default function Library() {
 
                   <View style={[ui.divider, deskUi.divider, { marginVertical: 10 }]} />
 
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                      <Sparkles color={palette.nebula} size={16} strokeWidth={2} />
-                      <Text style={[ui.label, deskUi.label]}>Gemini API (Research & Test AI)</Text>
-                    </View>
-                    <Text
-                      style={[
-                        ui.small,
-                        {
-                          color:
-                            geminiStatus === 'Connected'
-                              ? palette.live
-                              : geminiStatus === 'Invalid'
-                                ? palette.danger
-                                : geminiStatus === 'Quota'
-                                  ? palette.amber
-                                  : palette.quiet,
-                          fontWeight: '700',
-                        },
-                      ]}
-                    >
-                      {geminiStatus}
-                    </Text>
-                  </View>
-
                   <Text
                     style={[
                       ui.small,
@@ -2029,262 +1766,10 @@ export default function Library() {
                       },
                     ]}
                   >
-                    کلید Gemini فقط با هدر x-goog-api-key ارسال می‌شود و برای تحقیق هوشمند ۵ مرحله‌ای
-                    (هماهنگی با رادار، یوتیوب، چنل آنالایزر و پایتون اسکات)، جستجوی زنده اخبار NASA /
-                    arXiv و تحلیل عمیق «تست AI» استفاده می‌شود.
+                    این برنامه هیچ مدل هوش مصنوعی خارجی را مستقیماً از طریق API فراخوانی نمی‌کند.
+                    پژوهش و ممیزی اسکریپت با خروجی‌گرفتن بسته‌های استاندارد و Import پاسخ هر AI دلخواه
+                    در بخش Prompt هر پروژه انجام می‌شود.
                   </Text>
-
-                  <TextField>
-                    <Label>
-                      <Text style={[ui.label, deskUi.label]}>Gemini API Key</Text>
-                    </Label>
-                    <Input
-                      style={styles.keyInput}
-                      value={geminiKeyInput}
-                      placeholder={
-                        geminiConfigured ? 'Enter a replacement Gemini key' : 'AIza... (BYOK)'
-                      }
-                      placeholderTextColor={palette.quiet}
-                      onChangeText={setGeminiKeyInput}
-                      secureTextEntry
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                    />
-                  </TextField>
-                  {geminiWebSession && (
-                    <Text style={[ui.small, deskUi.small]}>
-                      Web mode keeps your Gemini key in memory for this tab only until reload.
-                    </Text>
-                  )}
-                  {!!geminiKeyError && <ErrorBanner>{geminiKeyError}</ErrorBanner>}
-                  {!!geminiKeyNotice && (
-                    <Text
-                      style={[
-                        ui.small,
-                        {
-                          color: palette.live,
-                          fontFamily: faFont.regular,
-                          writingDirection: 'rtl',
-                          textAlign: 'right',
-                        },
-                      ]}
-                    >
-                      {displayFaText(geminiKeyNotice)}
-                    </Text>
-                  )}
-                  <View style={ui.wrap}>
-                    <Action
-                      title={geminiConfigured ? 'Replace Gemini' : 'Save Gemini'}
-                      primary
-                      onPress={() => void geminiKeyAction('save')}
-                      busy={geminiKeyBusy === 'save'}
-                      disabled={!geminiKeyInput.trim() || !!geminiKeyBusy}
-                    />
-                    <Action
-                      title="Test Gemini"
-                      onPress={() => void geminiKeyAction('test')}
-                      busy={geminiKeyBusy === 'test'}
-                      disabled={!geminiConfigured || !!geminiKeyBusy}
-                    />
-                    <Action
-                      title="Discover models"
-                      onPress={() => void geminiKeyAction('discover')}
-                      busy={geminiKeyBusy === 'discover'}
-                      disabled={!geminiConfigured || !!geminiKeyBusy}
-                    />
-                    {geminiConfigured && (
-                      <Action
-                        title="Remove Gemini"
-                        onPress={() => void geminiKeyAction('remove')}
-                        busy={geminiKeyBusy === 'remove'}
-                        disabled={!!geminiKeyBusy}
-                      />
-                    )}
-                  </View>
-
-                  <Choices
-                    label={`Gemini Model (فقط مدل‌های رایگان · حداکثر ${MAX_AUTO_FALLBACK_MODELS} سوییچ هوشمند از قوی‌ترین به سبک‌ترین)`}
-                    choices={geminiModelOptions}
-                    value={geminiSelectedModel}
-                    onChange={(next) => {
-                      void setGeminiSelectedModel(next);
-                      setGeminiKeyNotice(
-                        next === 'auto'
-                          ? `حالت خودکار فعال است (قوی‌ترین به سبک‌ترین): ${activeFallbackChain.join(' → ')}`
-                          : `مدل انتخابی: ${next} (در صورت خطا یا محدودیت به مدل فعال بعدی سوییچ می‌شود)`,
-                      );
-                    }}
-                    scrollable
-                  />
-
-                  <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-                    <Input
-                      style={[styles.keyInput, { flex: 1 }]}
-                      value={geminiCustomModel}
-                      placeholder="Custom model ID (e.g. gemini-4-helium)"
-                      placeholderTextColor={palette.quiet}
-                      onChangeText={setGeminiCustomModel}
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                    />
-                    <Action
-                      title="Use model"
-                      onPress={() => void applyCustomGeminiModel()}
-                      disabled={!geminiCustomModel.trim()}
-                    />
-                  </View>
-
-                  <Text style={[ui.small, deskUi.small]}>
-                    {geminiDiscoveredModels.length > 0
-                      ? 'Active key fallback order (strongest → lightest): '
-                      : 'Default order — tap Discover models (strongest → lightest): '}
-                    {activeFallbackChain.join(' → ')}
-                  </Text>
-                  {!!geminiLastUsedModel && (
-                    <Text style={[ui.small, deskUi.small]}>
-                      Last used: {geminiLastUsedModel}
-                      {geminiLastFallbackNote ? ` · ${geminiLastFallbackNote}` : ''}
-                    </Text>
-                  )}
-
-                  <View
-                    style={{
-                      height: 1,
-                      backgroundColor: palette.line,
-                      marginVertical: 8,
-                    }}
-                  />
-
-                  <Choices<'auto' | 'gemini' | 'groq'>
-                    label="AI Research Director Provider Mode"
-                    choices={[
-                      { value: 'auto', label: 'Auto (Gemini→Groq)' },
-                      { value: 'gemini', label: 'Gemini only' },
-                      { value: 'groq', label: 'Groq only' },
-                    ]}
-                    value={aiProviderMode}
-                    onChange={(next) => {
-                      void setAiProviderMode(next);
-                    }}
-                  />
-
-                  <View
-                    style={{
-                      flexDirection: 'row',
-                      alignItems: 'center',
-                      justifyContent: 'space-between',
-                      gap: 8,
-                    }}
-                  >
-                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
-                      <Sparkles color={palette.nebula} size={16} strokeWidth={2} />
-                      <Text style={[ui.label, deskUi.label]}>
-                        Groq API ({groqModel || GROQ_DEFAULT_MODEL})
-                      </Text>
-                    </View>
-                    <Text
-                      style={[
-                        ui.small,
-                        {
-                          color:
-                            groqStatus === 'Connected'
-                              ? palette.live
-                              : groqStatus === 'Invalid'
-                                ? palette.danger
-                                : groqStatus === 'Quota'
-                                  ? palette.amber
-                                  : palette.quiet,
-                          fontWeight: '700',
-                        },
-                      ]}
-                    >
-                      {groqStatus}
-                    </Text>
-                  </View>
-
-                  <Text
-                    style={[
-                      ui.small,
-                      deskUi.small,
-                      {
-                        fontFamily: faFont.regular,
-                        writingDirection: 'rtl',
-                        textAlign: 'right',
-                      },
-                    ]}
-                  >
-                    ارائه‌دهنده جایگزین یا مستقل برای مدیر پژوهش ۶ مرحله‌ای با مدل{' '}
-                    {groqModel || GROQ_DEFAULT_MODEL} و جستجوی زنده وب (در حالت Auto، در صورت خطای
-                    سهمیه یا محدودیت Gemini به‌صورت خودکار به Groq منتقل می‌شود).
-                  </Text>
-
-                  <TextField>
-                    <Label>
-                      <Text style={[ui.label, deskUi.label]}>Groq API Key</Text>
-                    </Label>
-                    <Input
-                      style={styles.keyInput}
-                      value={groqKeyInput}
-                      placeholder={
-                        groqConfigured ? 'Enter a replacement Groq key' : 'gsk_... (BYOK)'
-                      }
-                      placeholderTextColor={palette.quiet}
-                      onChangeText={setGroqKeyInput}
-                      secureTextEntry
-                      autoCorrect={false}
-                      autoCapitalize="none"
-                    />
-                  </TextField>
-                  {geminiWebSession && (
-                    <Text style={[ui.small, deskUi.small]}>
-                      Web mode keeps your Groq key in memory for this tab only until reload.
-                    </Text>
-                  )}
-                  {!!groqKeyError && <ErrorBanner>{groqKeyError}</ErrorBanner>}
-                  {!!groqKeyNotice && (
-                    <Text
-                      style={[
-                        ui.small,
-                        {
-                          color: palette.live,
-                          fontFamily: faFont.regular,
-                          writingDirection: 'rtl',
-                          textAlign: 'right',
-                        },
-                      ]}
-                    >
-                      {displayFaText(groqKeyNotice)}
-                    </Text>
-                  )}
-                  <View style={ui.wrap}>
-                    <Action
-                      title={groqConfigured ? 'Replace Groq' : 'Save Groq'}
-                      primary={!geminiConfigured}
-                      onPress={() => void groqKeyAction('save')}
-                      busy={groqKeyBusy === 'save'}
-                      disabled={!groqKeyInput.trim() || !!groqKeyBusy}
-                    />
-                    <Action
-                      title="Test Groq"
-                      onPress={() => void groqKeyAction('test')}
-                      busy={groqKeyBusy === 'test'}
-                      disabled={!groqConfigured || !!groqKeyBusy}
-                    />
-                    {groqConfigured && (
-                      <Action
-                        title="Remove Groq"
-                        onPress={() => void groqKeyAction('remove')}
-                        busy={groqKeyBusy === 'remove'}
-                        disabled={!!groqKeyBusy}
-                      />
-                    )}
-                  </View>
-                  {!!groqLastUsedModel && (
-                    <Text style={[ui.small, deskUi.small]}>
-                      Last Groq model: {groqLastUsedModel}
-                      {groqRateLimitNote ? ` · ${groqRateLimitNote}` : ''}
-                    </Text>
-                  )}
                 </AccordionCard>
 
                 <AccordionCard

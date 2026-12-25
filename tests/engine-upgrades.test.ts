@@ -2172,7 +2172,7 @@ void test('Autonomous Research Readiness — credits auto-matched intel & full T
         g.id === 'no-stories' &&
         (g.labelFa.includes('تحقیق خودکار') ||
           g.labelFa.includes('تحقیق هوشمند') ||
-          g.labelFa.includes('تحقیق با Gemini')),
+          g.labelFa.includes('بسته تحقیق را برای AI خارجی بسازی')),
     ),
   );
 
@@ -2476,8 +2476,11 @@ void test('Prompt Studio — resolves route projectId cleanly, builds summary me
   assert.ok(!librarySrc.includes('ProjectPromptModal'));
   assert.ok(routeSrc.includes("goBackOrReplace('/library')"));
   assert.ok(routeSrc.includes('ErrorBanner'));
-  assert.ok(studioSrc.includes('runGeminiOrchestratedResearch'));
-  assert.ok(studioSrc.includes('runGeminiScriptAudit'));
+  assert.ok(studioSrc.includes('ManualResearchPipelineCard'));
+  assert.ok(studioSrc.includes('buildScriptAuditRequestPackage'));
+  assert.ok(studioSrc.includes('validateAndImportScriptAuditResponse'));
+  assert.ok(!studioSrc.includes('runGeminiOrchestratedResearch'));
+  assert.ok(!studioSrc.includes('runGeminiScriptAudit'));
   assert.ok(studioSrc.includes('auditEnglishScriptForHumanAndTts'));
   assert.ok(studioSrc.includes('validateTwoFileNarrationConsistency'));
   assert.ok(studioSrc.includes('VOICE_CARD_PRESETS'));

@@ -1,0 +1,1377 @@
+import * as Clipboard from 'expo-clipboard';
+import { PressableFeedback } from 'heroui-native';
+import {
+  AlertCircle,
+  AlertTriangle,
+  CheckCircle2,
+  ClipboardPaste,
+  Copy,
+  Download,
+  FileUp,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, I18nManager, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Action, displayFaText, ErrorBanner } from '@/components/scout/DeskUI';
+import {
+  type CosyVoiceInstructionCode,
+  type ResolvedChannelPillarId,
+  type ResolvedNarrativeModeId,
+} from '@/lib/scout/channel-blueprint';
+import { getKey } from '@/lib/scout/connection';
+import {
+  validateAndImportCurationResponse,
+  validateAndImportDiscoveryResponse,
+  validateAndImportFollowupResponse,
+} from '@/lib/scout/external-research-import';
+import {
+  buildCurationRequestPackage,
+  buildDiscoveryRequestPackage,
+  buildFollowupRequestPackage,
+  computeProjectFingerprint,
+} from '@/lib/scout/external-research-package';
+import {
+  evaluateLocalCompletenessGate,
+  runFourLocalEnginesFromPlan,
+} from '@/lib/scout/research-coordinator';
+import type {
+  EngineExecutionPlan,
+  EngineExecutionStatus,
+  EngineId,
+  EngineRunStatus,
+  ExternalResearchSession,
+  ManualPipelineWorkflowState,
+  ProjectStudioPrefs,
+  ResearchEngineProgress,
+  ResearchImportRecord,
+  ResearchPackageMetadata,
+  ResearchSessionCounts,
+} from '@/lib/scout/research-types';
+import { resolveTargetYouTubeDuration } from '@/lib/scout/research-quality-helpers';
+import { exportUtf8TextFile, pickUtf8TextFileOnWeb } from '@/lib/scout/text-file-io';
+import { faFont, type ScoutPalette } from '@/lib/scout/theme';
+import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
+
+export interface ManualResearchPipelineCardProps {
+  projectId: string;
+  projectName: string;
+  projectDescription: string;
+  prefs: ProjectStudioPrefs;
+  resolvedPillar: ResolvedChannelPillarId;
+  resolvedNarrativeMode: ResolvedNarrativeModeId;
+  selectedCosyCodes: CosyVoiceInstructionCode[];
+  session: ExternalResearchSession | null;
+  onSaveSession: (session: ExternalResearchSession) => void;
+  onClearNotice?: () => void;
+}
+
+function buildDefaultPlan(topic: string, prefs: ProjectStudioPrefs, isAndroid: boolean): EngineExecutionPlan {
+  const duration = resolveTargetYouTubeDuration(prefs.mode ?? 'long', prefs.longLength);
+  return {
+    source: 'user_override',
+    rationaleFa: 'برنامه پیش‌فرض محلی برای اجرای چهار موتور (قابل ویرایش قبل از اجرا).',
+    executionSource: 'user_override',
+    youtubeSearch: {
+      query: topic.trim(),
+      order: 'relevance',
+      duration,
+      days: 0,
+      count: 30,
+      language: 'en',
+      region: '',
+    },
+    opportunityRadar: {
+      query: `${topic.trim()} astronomy explained`.trim(),
+      order: 'viewCount',
+      duration,
+      days: 365,
+      count: 30,
+      language: 'en',
+      region: '',
+    },
+    pythonScout: {
+      enabled: isAndroid,
+      topic: `${topic.trim()} space science`.trim(),
+      since: 'year',
+      length: duration,
+      sort: 'breakout',
+      maxResults: 50,
+    },
+    channelAnalyzerTargets: [],
+    videoIntelEnabled: true,
+    videoIntelMaxVideos: 3,
+    externalWebResearchQueries: [`${topic.trim()} NASA ESA peer reviewed`],
+  };
+}
+
+function computeCounts(session: {
+  snapshot?: ExternalResearchSession['researchSnapshot'];
+  audit: ExternalResearchSession['audit'];
+  externalSources: ExternalResearchSession['externalSources'];
+  invalidRefsRejected?: number;
+  executionLog?: ExternalResearchSession['executionLog'];
+}): ResearchSessionCounts {
+  const ytRaw = session.snapshot?.youtubeSearch.records.length ?? 0;
+  const radRaw = session.snapshot?.opportunityRadar.records.length ?? 0;
+  const pyRaw = session.snapshot?.pythonScout.records.length ?? 0;
+  const chRaw = session.snapshot?.channelAnalyzer.channels.length ?? 0;
+
+  const ytAcc = session.audit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length;
+  const radAcc = session.audit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length;
+  const pyAcc = session.audit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length;
+  const chAcc = session.audit.acceptedChannels.length;
+  const logs = session.executionLog ?? [];
+  const cachedRuns = logs.filter((l) => l.fromCache).length;
+  const failedRuns = logs.filter((l) => l.status === 'failed').length;
+
+  return {
+    youtubeRaw: ytRaw,
+    youtubeAccepted: ytAcc,
+    radarRaw: radRaw,
+    radarAccepted: radAcc,
+    pythonRaw: pyRaw,
+    pythonAccepted: pyAcc,
+    channelsRaw: chRaw,
+    channelsAccepted: chAcc,
+    webSources: session.audit.webFindings.length,
+    externalSourcesAccepted: session.externalSources.length,
+    invalidRefsRejected: session.invalidRefsRejected ?? 0,
+    localRuns: logs.length,
+    cachedRuns,
+    failedRuns,
+  };
+}
+
+function findLatestPackage(
+  session: ExternalResearchSession | null | undefined,
+  stage: ResearchPackageMetadata['stage'],
+): ResearchPackageMetadata | undefined {
+  const list = session?.packages ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    if (list[i].stage === stage) return list[i];
+  }
+  return undefined;
+}
+
+function statusBadgeLabel(status: EngineExecutionStatus | EngineRunStatus | undefined): string {
+  switch (status) {
+    case 'ok':
+    case 'complete':
+      return 'OK';
+    case 'empty':
+      return 'خالی';
+    case 'failed':
+      return 'خطا';
+    case 'unavailable':
+      return 'ناموجود';
+    case 'running':
+      return 'در حال اجرا';
+    case 'pending':
+      return 'در انتظار';
+    case 'skipped':
+    default:
+      return 'ردشده';
+  }
+}
+
+function workflowLabelFa(state: ManualPipelineWorkflowState): string {
+  switch (state) {
+    case 'discovery_package_ready':
+      return 'منتظر پاسخ مرحله ۱';
+    case 'discovery_response_validated':
+      return 'پلان آماده اجرا';
+    case 'local_research_running':
+      return 'در حال اجرای موتورها';
+    case 'local_research_partial':
+      return 'اجرای جزئی موتورها';
+    case 'local_research_complete':
+      return 'داده ۴ موتور آماده';
+    case 'curation_package_ready':
+      return 'منتظر پاسخ مرحله ۲';
+    case 'curation_response_validated':
+      return 'ممیزی مرحله ۲ ثبت شد';
+    case 'followup_package_ready':
+      return 'منتظر پاسخ پیگیری';
+    case 'ready_for_prompt':
+      return 'پرامپت نهایی آماده';
+    case 'idle':
+    default:
+      return 'آماده شروع';
+  }
+}
+
+export function ManualResearchPipelineCard({
+  projectId,
+  projectName,
+  projectDescription,
+  prefs,
+  resolvedPillar,
+  resolvedNarrativeMode,
+  selectedCosyCodes,
+  session,
+  onSaveSession,
+  onClearNotice,
+}: ManualResearchPipelineCardProps) {
+  const palette = useScoutPalette();
+  const styles = getStyles(useThemeMode());
+  const isAndroid = Platform.OS === 'android';
+
+  const topic = (prefs.manualTopic?.trim() || projectName).trim();
+  const brief = [projectDescription, prefs.customFocus].filter(Boolean).join('\n').trim();
+  const fingerprint = computeProjectFingerprint({
+    projectId,
+    topic,
+    mode: prefs.mode,
+    workflow: prefs.workflow,
+  });
+
+  const [busy, setBusy] = useState(false);
+  const [progress, setProgress] = useState<ResearchEngineProgress | null>(null);
+  const [errorMsg, setErrorMsg] = useState('');
+  const [noticeMsg, setNoticeMsg] = useState('');
+  const [importDraft, setImportDraft] = useState('');
+  const [activeImportStage, setActiveImportStage] = useState<'discovery' | 'curation' | 'followup' | null>(null);
+  const [planOpen, setPlanOpen] = useState(false);
+  const [auditOpen, setAuditOpen] = useState(false);
+
+  const activePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
+  const planSyncKey = `${projectId}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
+  const [draftPlanEdit, setDraftPlanEdit] = useState<{
+    syncKey: string;
+    ytQuery?: string;
+    radarQuery?: string;
+    pythonTopic?: string;
+    pythonEnabled?: boolean;
+    channels?: string;
+  }>({ syncKey: planSyncKey });
+
+  const activeDraft = draftPlanEdit.syncKey === planSyncKey ? draftPlanEdit : null;
+  const draftYtQuery = activeDraft?.ytQuery ?? activePlan.youtubeSearch.query;
+  const draftRadarQuery = activeDraft?.radarQuery ?? activePlan.opportunityRadar.query;
+  const draftPythonTopic = activeDraft?.pythonTopic ?? activePlan.pythonScout.topic;
+  const draftPythonEnabled = activeDraft?.pythonEnabled ?? activePlan.pythonScout.enabled;
+  const draftChannels = activeDraft?.channels ?? activePlan.channelAnalyzerTargets.join(', ');
+
+  const updateDraftPlan = (patch: {
+    ytQuery?: string;
+    radarQuery?: string;
+    pythonTopic?: string;
+    pythonEnabled?: boolean;
+    channels?: string;
+  }) => {
+    setDraftPlanEdit((prev) => ({
+      ...(prev.syncKey === planSyncKey ? prev : { syncKey: planSyncKey }),
+      syncKey: planSyncKey,
+      ...patch,
+    }));
+  };
+
+  const abortRef = useRef<AbortController | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      abortRef.current?.abort();
+    };
+  }, []);
+
+  const ensureBaseSession = (patch: Partial<ExternalResearchSession>): ExternalResearchSession => {
+    const basePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
+    const base: ExternalResearchSession = session ?? {
+      topic,
+      workflowState: 'idle',
+      resolvedPillar,
+      resolvedNarrativeMode,
+      selectedCosyCodes,
+      roundsCompleted: 0,
+      sufficiencyMet: false,
+      sufficiencyStatus: 'incomplete',
+      sufficiencyReason: 'هنوز داده‌ای گردآوری نشده است.',
+      projectFingerprint: fingerprint,
+      plan: basePlan,
+      audit: {
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        qualityPassed: false,
+        refinementNeeded: false,
+        completenessNoteFa: '',
+      },
+      externalSources: [],
+      searchQueries: [],
+      counts: {
+        youtubeRaw: 0,
+        youtubeAccepted: 0,
+        radarRaw: 0,
+        radarAccepted: 0,
+        pythonRaw: 0,
+        pythonAccepted: 0,
+        channelsRaw: 0,
+        channelsAccepted: 0,
+        webSources: 0,
+        externalSourcesAccepted: 0,
+        invalidRefsRejected: 0,
+        localRuns: 0,
+        cachedRuns: 0,
+        failedRuns: 0,
+      },
+      warnings: [],
+      completedAt: new Date().toISOString(),
+    };
+    return {
+      ...base,
+      ...patch,
+      topic,
+      projectFingerprint: fingerprint,
+      resolvedPillar,
+      resolvedNarrativeMode,
+      selectedCosyCodes,
+      completedAt: new Date().toISOString(),
+    };
+  };
+
+  const buildEditedPlanFromInputs = (): EngineExecutionPlan => {
+    const base = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
+    const parsedTargets = draftChannels
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return {
+      ...base,
+      youtubeSearch: {
+        ...base.youtubeSearch,
+        query: draftYtQuery.trim() || topic,
+      },
+      opportunityRadar: {
+        ...base.opportunityRadar,
+        query: draftRadarQuery.trim() || draftYtQuery.trim() || topic,
+      },
+      pythonScout: {
+        ...base.pythonScout,
+        enabled: isAndroid && draftPythonEnabled,
+        topic: draftPythonTopic.trim() || draftYtQuery.trim() || topic,
+      },
+      channelAnalyzerTargets: parsedTargets,
+    };
+  };
+
+  const flashNotice = (msg: string) => {
+    setErrorMsg('');
+    setNoticeMsg(msg);
+    onClearNotice?.();
+  };
+
+  const deliverPackage = async (fileName: string, content: string, copyOnly = false) => {
+    if (copyOnly) {
+      await Clipboard.setStringAsync(content);
+      flashNotice(`بسته «${fileName}» در کلیپ‌بورد کپی شد.`);
+      return;
+    }
+    const res = await exportUtf8TextFile(fileName, content, 'text/markdown;charset=utf-8');
+    if (res.ok) {
+      flashNotice(
+        res.method === 'web-download'
+          ? `فایل «${fileName}» دانلود شد؛ آن را به هوش مصنوعی دلخواه خود بدهید.`
+          : `فایل «${fileName}» برای اشتراک‌گذاری آماده شد.`,
+      );
+    } else {
+      await Clipboard.setStringAsync(content).catch(() => undefined);
+      setErrorMsg(res.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.');
+    }
+  };
+
+  const handleExportDiscovery = async (copyOnly = false) => {
+    if (!topic) {
+      setErrorMsg('ابتدا عنوان یا موضوع پروژه را مشخص کنید.');
+      return;
+    }
+    const ytKey = await getKey();
+    const pkg = buildDiscoveryRequestPackage({
+      projectId,
+      topic,
+      brief,
+      prefs,
+      roundIndex: (session?.roundsCompleted ?? 0) + 1,
+      isAndroid,
+      hasYouTubeApiKey: Boolean(ytKey),
+    });
+    const next = ensureBaseSession({
+      workflowState: 'discovery_package_ready',
+      activeRequestId: pkg.metadata.requestId,
+      packages: [...(session?.packages ?? []), pkg.metadata],
+    });
+    onSaveSession(next);
+    setActiveImportStage('discovery');
+    await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+  };
+
+  const handleExportCuration = async (copyOnly = false) => {
+    if (!session?.researchSnapshot) {
+      setErrorMsg('ابتدا چهار موتور داخلی را اجرا کنید تا Snapshot واقعی ساخته شود.');
+      return;
+    }
+    const pkg = buildCurationRequestPackage({
+      projectId,
+      topic,
+      brief,
+      prefs,
+      plan: session.plan,
+      snapshot: session.researchSnapshot,
+      roundIndex: Math.max(1, session.roundsCompleted || 1),
+      parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
+    });
+    const next = ensureBaseSession({
+      workflowState: 'curation_package_ready',
+      activeRequestId: pkg.metadata.requestId,
+      packages: [...(session.packages ?? []), pkg.metadata],
+    });
+    onSaveSession(next);
+    setActiveImportStage('curation');
+    await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+  };
+
+  const handleExportFollowup = async (copyOnly = false) => {
+    if (!session) {
+      setErrorMsg('هنوز نشست پژوهشی فعالی وجود ندارد.');
+      return;
+    }
+    const gate = evaluateLocalCompletenessGate({
+      snapshot: session.researchSnapshot,
+      session,
+    });
+    const gaps = gate.gaps.length > 0 ? gate.gaps : ['یافتن منابع علمی جدیدتر و زوایای متمایز'];
+    const pkg = buildFollowupRequestPackage({
+      projectId,
+      topic,
+      prefs,
+      session,
+      gaps,
+    });
+    const next = ensureBaseSession({
+      workflowState: 'followup_package_ready',
+      activeRequestId: pkg.metadata.requestId,
+      packages: [...(session.packages ?? []), pkg.metadata],
+    });
+    onSaveSession(next);
+    setActiveImportStage('followup');
+    await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+  };
+
+  const applyImportedText = async (stage: 'discovery' | 'curation' | 'followup', rawText: string) => {
+    const trimmed = rawText.trim();
+    if (!trimmed) {
+      setErrorMsg('متن پاسخ AI خالی است.');
+      return;
+    }
+    if (stage === 'discovery') {
+      const expectedId = findLatestPackage(session, 'discovery')?.requestId ?? session?.activeRequestId;
+      if (!expectedId) {
+        setErrorMsg('ابتدا بسته مرحله ۱ را بسازید تا requestId ثبت شود.');
+        return;
+      }
+      const res = validateAndImportDiscoveryResponse({
+        rawText: trimmed,
+        topic,
+        expectedRequestId: expectedId,
+        expectedProjectFingerprint: fingerprint,
+      });
+      if (!res.ok || !res.plan) {
+        setErrorMsg(`پاسخ مرحله ۱ رد شد: ${res.errors.join(' | ')}`);
+        return;
+      }
+      const importRec: ResearchImportRecord = {
+        id: `disc_${expectedId}`,
+        requestId: expectedId,
+        stage: 'discovery',
+        roundIndex: Math.max(1, (session?.roundsCompleted ?? 0) + 1),
+        importedAt: new Date().toISOString(),
+        valid: true,
+        errors: [],
+        warnings: res.warnings,
+      };
+      const next = ensureBaseSession({
+        workflowState: 'discovery_response_validated',
+        plan: res.plan,
+        warnings: [...(session?.warnings ?? []), ...res.warnings],
+        imports: [...(session?.imports ?? []), importRec],
+      });
+      onSaveSession(next);
+      setImportDraft('');
+      setActiveImportStage(null);
+      setPlanOpen(true);
+      flashNotice('پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. قبل از اجرا می‌توانید کوئری‌ها را ویرایش کنید.');
+      return;
+    }
+
+    if (stage === 'curation') {
+      const expectedId = findLatestPackage(session, 'curation')?.requestId ?? session?.activeRequestId;
+      if (!expectedId || !session?.researchSnapshot) {
+        setErrorMsg('ابتدا بسته مرحله ۲ را بر پایه Snapshot واقعی بسازید.');
+        return;
+      }
+      const res = validateAndImportCurationResponse({
+        rawText: trimmed,
+        expectedRequestId: expectedId,
+        expectedProjectFingerprint: fingerprint,
+        snapshot: session.researchSnapshot,
+      });
+      if (!res.ok || !res.audit) {
+        setErrorMsg(`پاسخ مرحله ۲ رد شد: ${res.errors.join(' | ')}`);
+        return;
+      }
+      const mergedExternal = [...res.externalSources];
+      const gate = evaluateLocalCompletenessGate({
+        snapshot: session.researchSnapshot,
+        session: {
+          ...session,
+          audit: res.audit,
+          externalSources: mergedExternal,
+        },
+      });
+      const counts = computeCounts({
+        snapshot: session.researchSnapshot,
+        audit: res.audit,
+        externalSources: mergedExternal,
+        invalidRefsRejected: res.invalidRefsRejected,
+        executionLog: session.executionLog,
+      });
+      const importRec: ResearchImportRecord = {
+        id: `cur_${expectedId}`,
+        requestId: expectedId,
+        stage: 'curation',
+        roundIndex: Math.max(1, (session.roundsCompleted ?? 0) + 1),
+        importedAt: new Date().toISOString(),
+        valid: true,
+        errors: [],
+        warnings: res.warnings,
+        invalidRefsRejected: res.invalidRefsRejected,
+      };
+      const selectedCount = res.audit.acceptedVideos.length + res.audit.acceptedChannels.length;
+      const next = ensureBaseSession({
+        workflowState: gate.sufficiencyMet ? 'ready_for_prompt' : 'curation_response_validated',
+        roundsCompleted: Math.max(1, (session.roundsCompleted ?? 0) + 1),
+        audit: res.audit,
+        externalSources: mergedExternal,
+        counts,
+        sufficiencyMet: gate.sufficiencyMet,
+        sufficiencyStatus: gate.status,
+        sufficiencyReason: gate.summaryFa,
+        completenessGate: gate,
+        warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
+        imports: [...(session.imports ?? []), importRec],
+      });
+      onSaveSession(next);
+      setImportDraft('');
+      setActiveImportStage(null);
+      setAuditOpen(true);
+      flashNotice(
+        `پاسخ مرحله ۲ ثبت شد (${selectedCount} ارجاع معتبر، ${mergedExternal.length} منبع وب، ${res.invalidRefsRejected} ارجاع جعلی ردشده).`,
+      );
+      return;
+    }
+
+    // followup stage
+    const expectedId = findLatestPackage(session, 'followup')?.requestId ?? session?.activeRequestId;
+    if (!expectedId || !session) {
+      setErrorMsg('ابتدا بسته پیگیری را بسازید.');
+      return;
+    }
+    const res = validateAndImportFollowupResponse({
+      rawText: trimmed,
+      expectedRequestId: expectedId,
+      expectedProjectFingerprint: fingerprint,
+    });
+    if (!res.ok || !res.data) {
+      setErrorMsg(`پاسخ پیگیری رد شد: ${res.errors.join(' | ')}`);
+      return;
+    }
+    const existingUrls = new Set(session.externalSources.map((s) => s.url.toLowerCase()));
+    const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
+    const mergedExternal = [...session.externalSources, ...addedExternal];
+    const mergedPlan: EngineExecutionPlan = {
+      ...session.plan,
+      youtubeSearch: res.data.youtubeSearch?.query
+        ? { ...session.plan.youtubeSearch, ...res.data.youtubeSearch }
+        : session.plan.youtubeSearch,
+      opportunityRadar: res.data.opportunityRadar?.query
+        ? { ...session.plan.opportunityRadar, ...res.data.opportunityRadar }
+        : session.plan.opportunityRadar,
+      pythonScout: res.data.pythonScout?.topic
+        ? { ...session.plan.pythonScout, ...res.data.pythonScout }
+        : session.plan.pythonScout,
+      channelAnalyzerTargets: Array.from(
+        new Set([
+          ...session.plan.channelAnalyzerTargets,
+          ...(res.data.channelAnalyzerTargets ?? []).map((t) =>
+            typeof t === 'string' ? t : t.target,
+          ),
+        ]),
+      ),
+    };
+    const nextAudit = {
+      ...session.audit,
+      factClaims: [...(session.audit.factClaims ?? [])],
+      webFindings: [
+        ...session.audit.webFindings,
+        ...addedExternal.map((s) => ({
+          title: s.title,
+          url: s.url,
+          canonicalUrl: s.canonicalUrl,
+          domain: s.domain,
+          sourceName: s.publisher ?? s.domain ?? 'External Web',
+          sourceType: s.sourceType,
+          publishedOrYear: s.publishedAt ?? s.eventDate ?? 'n/a',
+          publishedAt: s.publishedAt,
+          eventDate: s.eventDate,
+          retrievedAt: s.retrievedAt,
+          doi: s.doi,
+          arxivId: s.arxivId,
+          keyFact: s.snippet ?? s.supportsClaim ?? s.title,
+          caveats: s.caveats,
+          epistemicStatus: s.epistemicStatus ?? 'news',
+          isPreprint: s.isPreprint,
+          peerReviewed: s.peerReviewed,
+          verificationStatus: 'ai_reported_unverified' as const,
+        })),
+      ],
+    };
+    const counts = computeCounts({
+      snapshot: session.researchSnapshot,
+      audit: nextAudit,
+      externalSources: mergedExternal,
+      invalidRefsRejected: session.counts.invalidRefsRejected,
+      executionLog: session.executionLog,
+    });
+    const importRec: ResearchImportRecord = {
+      id: `fup_${expectedId}`,
+      requestId: expectedId,
+      stage: 'followup',
+      roundIndex: (session.roundsCompleted ?? 1) + 1,
+      importedAt: new Date().toISOString(),
+      valid: true,
+      errors: [],
+      warnings: res.warnings,
+    };
+    const next = ensureBaseSession({
+      workflowState: 'discovery_response_validated',
+      roundsCompleted: (session.roundsCompleted ?? 1) + 1,
+      plan: mergedPlan,
+      audit: nextAudit,
+      externalSources: mergedExternal,
+      counts,
+      warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
+      imports: [...(session.imports ?? []), importRec],
+    });
+    onSaveSession(next);
+    setImportDraft('');
+    setActiveImportStage(null);
+    setPlanOpen(true);
+    flashNotice(`پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید بدون حذف نتایج قبلی).`);
+  };
+
+  const handlePickFileForStage = async (stage: 'discovery' | 'curation' | 'followup') => {
+    const picked = await pickUtf8TextFileOnWeb();
+    if (picked.cancelled) return;
+    if (!picked.ok || !picked.content) {
+      setErrorMsg(picked.error ?? 'فایل خوانده نشد.');
+      return;
+    }
+    setActiveImportStage(stage);
+    await applyImportedText(stage, picked.content);
+  };
+
+  const handlePasteFromClipboard = async () => {
+    try {
+      const text = await Clipboard.getStringAsync();
+      if (!text.trim()) {
+        setErrorMsg('کلیپ‌بورد خالی است.');
+        return;
+      }
+      setImportDraft(text);
+      setErrorMsg('');
+    } catch {
+      setErrorMsg('خواندن کلیپ‌بورد مجاز نیست؛ متن را داخل کادر بچسبانید.');
+    }
+  };
+
+  const handleRunEngines = async (onlyEngines?: EngineId[]) => {
+    if (busy) return;
+    const ytKey = await getKey();
+    if (!ytKey) {
+      setErrorMsg('کلید YouTube Data API تنظیم نشده است. از بخش Library → Data Connections کلید را ذخیره کنید.');
+      return;
+    }
+    const plan = buildEditedPlanFromInputs();
+    if (!plan.youtubeSearch.query.trim()) {
+      setErrorMsg('کوئری YouTube Search نمی‌تواند خالی باشد.');
+      return;
+    }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setBusy(true);
+    setErrorMsg('');
+    setNoticeMsg('');
+    setProgress({
+      engineId: 'youtubeSearch',
+      status: 'running',
+      messageFa: 'شروع اجرای چهار موتور محلی…',
+      completedCount: 0,
+      totalCount: isAndroid ? 4 : 3,
+    });
+    try {
+      const res = await runFourLocalEnginesFromPlan({
+        topic,
+        plan,
+        youtubeApiKey: ytKey,
+        isAndroid,
+        existingSnapshot: onlyEngines ? session?.researchSnapshot : undefined,
+        onlyEngines,
+        signal: controller.signal,
+        onProgress: (p) => {
+          if (mountedRef.current && !controller.signal.aborted) {
+            setProgress(p);
+          }
+        },
+      });
+      if (!mountedRef.current || controller.signal.aborted) return;
+      const coreOkCount = [
+        res.statuses.youtubeSearch,
+        res.statuses.opportunityRadar,
+        res.statuses.channelAnalyzer,
+        ...(isAndroid ? [res.statuses.pythonScout] : []),
+      ].filter((s) => s === 'complete').length;
+      const anyFailed = Object.values(res.statuses).some((s) => s === 'failed');
+      const baseAudit = session?.audit ?? {
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        qualityPassed: false,
+        refinementNeeded: false,
+        completenessNoteFa: '',
+      };
+      const counts = computeCounts({
+        snapshot: res.snapshot,
+        audit: baseAudit,
+        externalSources: session?.externalSources ?? [],
+        invalidRefsRejected: session?.counts.invalidRefsRejected,
+        executionLog: res.executionLog,
+      });
+      const next = ensureBaseSession({
+        workflowState:
+          coreOkCount === 0 || anyFailed ? 'local_research_partial' : 'local_research_complete',
+        plan,
+        researchSnapshot: res.snapshot,
+        executionLog: res.executionLog,
+        counts,
+        warnings: Array.from(new Set([...(session?.warnings ?? []), ...res.warnings])),
+        channelExtractionNote: res.channelExtractionNote,
+      });
+      onSaveSession(next);
+      flashNotice(
+        `اجرای موتورها انجام شد: YT=${res.snapshot.youtubeSearch.records.length} · Radar=${res.snapshot.opportunityRadar.records.length} · Python=${res.snapshot.pythonScout.records.length} · Channels=${res.snapshot.channelAnalyzer.channels.length}.`,
+      );
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        flashNotice('اجرای موتورها لغو شد.');
+        return;
+      }
+      setErrorMsg(err instanceof Error ? err.message : 'اجرای موتورهای محلی ناموفق بود.');
+    } finally {
+      if (abortRef.current === controller) abortRef.current = null;
+      if (mountedRef.current) {
+        setBusy(false);
+        setProgress(null);
+      }
+    }
+  };
+
+  const snap = session?.researchSnapshot;
+  const failedOrEmptyEngines: EngineId[] = snap
+    ? (['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer'] as EngineId[]).filter(
+        (id) => {
+          const st = snap[id].status;
+          if (id === 'pythonScout' && !isAndroid) return false;
+          return st === 'failed' || st === 'empty';
+        },
+      )
+    : [];
+
+  const gate = session
+    ? evaluateLocalCompletenessGate({
+        snapshot: session.researchSnapshot,
+        session,
+      })
+    : null;
+
+  return (
+    <View style={styles.card}>
+      <View style={styles.headerRow}>
+        <View style={styles.titleGroup}>
+          <Sparkles size={16} color={palette.accent} strokeWidth={2} />
+          <Text style={[styles.cardTitle, styles.faRtl]}>
+            خط لوله تحقیق دستی (بدون API هوش مصنوعی)
+          </Text>
+        </View>
+        {session && (
+          <View style={styles.stateBadge}>
+            <Text style={[styles.stateBadgeText, styles.faRtl]}>
+              {workflowLabelFa(session.workflowState)}
+            </Text>
+          </View>
+        )}
+      </View>
+
+      <Text style={[styles.subtext, styles.faRtl]}>
+        بسته‌ها را دانلود و به هر هوش مصنوعی دلخواه بدهید، سپس پاسخ JSON را Import کنید. چهار موتور
+        داخلی (یوتیوب، رادار، پایتون اسکات، آنالیز کانال) روی دستگاه اجرا می‌شوند و هیچ LLM خارجی از
+        داخل اپ صدا زده نمی‌شود. اخبار تب Space News و YouTube News نیز مستقل و مستثنی هستند.
+      </Text>
+
+      {/* Engine Status Strip */}
+      <View style={styles.engineStrip}>
+        {(
+          [
+            { id: 'youtubeSearch' as const, label: 'یوتیوب', count: snap?.youtubeSearch.records.length ?? 0 },
+            { id: 'opportunityRadar' as const, label: 'رادار', count: snap?.opportunityRadar.records.length ?? 0 },
+            { id: 'pythonScout' as const, label: 'پایتون', count: snap?.pythonScout.records.length ?? 0 },
+            { id: 'channelAnalyzer' as const, label: 'کانال', count: snap?.channelAnalyzer.channels.length ?? 0 },
+          ] as const
+        ).map((item, idx) => {
+          const st = snap?.[item.id].status;
+          const color =
+            st === 'ok'
+              ? palette.live
+              : st === 'failed'
+                ? palette.danger
+                : st === 'empty'
+                  ? palette.amber
+                  : palette.quiet;
+          return (
+            <View key={item.id} style={styles.engineStripWrap}>
+              {idx > 0 && <View style={styles.engineDivider} />}
+              <View style={styles.engineCell}>
+                <Text style={styles.engineVal}>{item.count}</Text>
+                <Text style={[styles.engineKey, styles.faRtl]}>{item.label}</Text>
+                <Text style={[styles.engineStatus, { color }]}>
+                  {snap ? statusBadgeLabel(st) : '—'}
+                </Text>
+              </View>
+            </View>
+          );
+        })}
+      </View>
+
+      {/* Stage A */}
+      <View style={styles.stepBox}>
+        <Text style={[styles.stepTitle, styles.faRtl]}>۱. مرحله A — طراحی کوئری و پلان</Text>
+        <View style={styles.btnRow}>
+          <Action
+            title="ساخت بسته مرحله ۱"
+            primary={!session}
+            onPress={() => void handleExportDiscovery(false)}
+            icon={<Download size={14} color={!session ? palette.black : palette.text} strokeWidth={2} />}
+          />
+          <Action
+            title="کپی بسته ۱"
+            onPress={() => void handleExportDiscovery(true)}
+            icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+          />
+          <Action
+            title="Import پاسخ ۱"
+            onPress={() => {
+              setActiveImportStage(activeImportStage === 'discovery' ? null : 'discovery');
+              setErrorMsg('');
+            }}
+            icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
+          />
+        </View>
+      </View>
+
+      {/* Editable Plan + Run 4 Engines */}
+      <View style={styles.stepBox}>
+        <View style={styles.headerRow}>
+          <Text style={[styles.stepTitle, styles.faRtl]}>۲. پلان و اجرای چهار موتور محلی</Text>
+          <PressableFeedback onPress={() => setPlanOpen((v) => !v)} style={styles.miniChip}>
+            <Text style={[styles.miniChipText, styles.faRtl]}>
+              {planOpen ? 'بستن ویرایش' : 'ویرایش پلان'}
+            </Text>
+          </PressableFeedback>
+        </View>
+
+        {planOpen && (
+          <View style={styles.planInputs}>
+            <Text style={[styles.inputLabel, styles.faRtl]}>کوئری YouTube Search</Text>
+            <TextInput
+              value={draftYtQuery}
+              onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
+              placeholder="e.g. Webb telescope dark matter explained"
+              placeholderTextColor={palette.quiet}
+              style={[styles.input, styles.enLtr]}
+            />
+            <Text style={[styles.inputLabel, styles.faRtl]}>کوئری Opportunity Radar</Text>
+            <TextInput
+              value={draftRadarQuery}
+              onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
+              placeholder="e.g. black hole breakthrough"
+              placeholderTextColor={palette.quiet}
+              style={[styles.input, styles.enLtr]}
+            />
+            {isAndroid && (
+              <>
+                <View style={styles.headerRow}>
+                  <Text style={[styles.inputLabel, styles.faRtl]}>موضوع Python Scout (Android)</Text>
+                  <PressableFeedback
+                    onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
+                    style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
+                  >
+                    <Text style={[styles.miniChipText, styles.faRtl]}>
+                      {draftPythonEnabled ? 'فعال' : 'خاموش'}
+                    </Text>
+                  </PressableFeedback>
+                </View>
+                <TextInput
+                  value={draftPythonTopic}
+                  onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
+                  placeholder="Python Scout breakout topic"
+                  placeholderTextColor={palette.quiet}
+                  style={[styles.input, styles.enLtr]}
+                />
+              </>
+            )}
+            <Text style={[styles.inputLabel, styles.faRtl]}>
+              کانال‌های Channel Analyzer (با کاما جدا کنید: @handle یا UC...)
+            </Text>
+            <TextInput
+              value={draftChannels}
+              onChangeText={(val) => updateDraftPlan({ channels: val })}
+              placeholder="@pbsspacetime, @astrumspace"
+              placeholderTextColor={palette.quiet}
+              style={[styles.input, styles.enLtr]}
+            />
+          </View>
+        )}
+
+        <View style={styles.btnRow}>
+          {busy ? (
+            <Action
+              title="لغو اجرا"
+              onPress={() => abortRef.current?.abort()}
+              icon={<X size={14} color={palette.danger} strokeWidth={2} />}
+            />
+          ) : (
+            <Action
+              title="اجرای ۴ موتور"
+              primary={session?.workflowState === 'discovery_response_validated'}
+              onPress={() => void handleRunEngines()}
+              icon={<Play size={14} color={session?.workflowState === 'discovery_response_validated' ? palette.black : palette.text} strokeWidth={2} />}
+            />
+          )}
+          {!busy && failedOrEmptyEngines.length > 0 && (
+            <Action
+              title={`تلاش مجدد (${failedOrEmptyEngines.length})`}
+              onPress={() => void handleRunEngines(failedOrEmptyEngines)}
+              icon={<RefreshCw size={13} color={palette.amber} strokeWidth={2} />}
+            />
+          )}
+        </View>
+
+        {busy && progress && (
+          <View style={styles.progressBox}>
+            <ActivityIndicator size="small" color={palette.accent} />
+            <Text style={[styles.progressText, styles.faRtl]}>
+              {displayFaText(progress.messageFa)} ({progress.completedCount}/{progress.totalCount})
+            </Text>
+          </View>
+        )}
+      </View>
+
+      {/* Stage B */}
+      <View style={styles.stepBox}>
+        <Text style={[styles.stepTitle, styles.faRtl]}>
+          ۳. مرحله B — ممیزی کامل شواهد و تحقیق وب
+        </Text>
+        <View style={styles.btnRow}>
+          <Action
+            title="ساخت بسته مرحله ۲"
+            primary={Boolean(snap && session?.workflowState === 'local_research_complete')}
+            disabled={!snap}
+            onPress={() => void handleExportCuration(false)}
+            icon={<Download size={14} color={snap && session?.workflowState === 'local_research_complete' ? palette.black : palette.text} strokeWidth={2} />}
+          />
+          <Action
+            title="کپی بسته ۲"
+            disabled={!snap}
+            onPress={() => void handleExportCuration(true)}
+            icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+          />
+          <Action
+            title="Import پاسخ ۲"
+            disabled={!snap}
+            onPress={() => {
+              setActiveImportStage(activeImportStage === 'curation' ? null : 'curation');
+              setErrorMsg('');
+            }}
+            icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
+          />
+        </View>
+      </View>
+
+      {/* Import Drawer */}
+      {activeImportStage && (
+        <View style={styles.importBox}>
+          <View style={styles.headerRow}>
+            <Text style={[styles.stepTitle, styles.faRtl]}>
+              {activeImportStage === 'discovery'
+                ? 'Import پاسخ JSON مرحله ۱'
+                : activeImportStage === 'curation'
+                  ? 'Import پاسخ JSON مرحله ۲'
+                  : 'Import پاسخ JSON پیگیری'}
+            </Text>
+            <PressableFeedback onPress={() => setActiveImportStage(null)}>
+              <X size={16} color={palette.quiet} />
+            </PressableFeedback>
+          </View>
+          <View style={styles.btnRow}>
+            {Platform.OS === 'web' && (
+              <Action
+                title="انتخاب فایل (.json/.md)"
+                onPress={() => void handlePickFileForStage(activeImportStage)}
+                icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
+              />
+            )}
+            <Action
+              title="چسباندن از کلیپ‌بورد"
+              onPress={() => void handlePasteFromClipboard()}
+              icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
+            />
+          </View>
+          <TextInput
+            value={importDraft}
+            onChangeText={setImportDraft}
+            placeholder="پاسخ JSON یا خروجی ```json ... ``` را اینجا بچسبانید..."
+            placeholderTextColor={palette.quiet}
+            multiline
+            textAlignVertical="top"
+            style={[styles.input, styles.multilineInput, styles.enLtr]}
+          />
+          <Action
+            title="اعتبارسنجی و Import"
+            primary
+            disabled={!importDraft.trim()}
+            onPress={() => void applyImportedText(activeImportStage, importDraft)}
+            icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
+          />
+        </View>
+      )}
+
+      {/* Completeness Gate & Audit Summary */}
+      {session && gate && (
+        <View style={styles.gateBox}>
+          <View style={styles.headerRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
+              {gate.sufficiencyMet ? (
+                <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
+              ) : (
+                <AlertTriangle size={15} color={palette.amber} strokeWidth={2} />
+              )}
+              <Text style={[styles.gateText, styles.faRtl]}>
+                {displayFaText(gate.summaryFa)}
+              </Text>
+            </View>
+            <PressableFeedback onPress={() => setAuditOpen((v) => !v)} style={styles.miniChip}>
+              <Text style={[styles.miniChipText, styles.faRtl]}>
+                {auditOpen ? 'بستن گزارش' : 'گزارش ممیزی'}
+              </Text>
+            </PressableFeedback>
+          </View>
+
+          {!gate.sufficiencyMet && (
+            <View style={styles.btnRow}>
+              <Action
+                title="ساخت بسته پیگیری (Follow-up)"
+                onPress={() => void handleExportFollowup(false)}
+                icon={<Download size={13} color={palette.amber} strokeWidth={2} />}
+              />
+              <Action
+                title="Import پاسخ پیگیری"
+                onPress={() => setActiveImportStage('followup')}
+                icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
+              />
+            </View>
+          )}
+
+          {auditOpen && (
+            <View style={styles.auditDetails}>
+              <Text style={[styles.auditLine, styles.faRtl]}>
+                {displayFaText(
+                  `ارجاع‌های معتبر: ${session.audit.acceptedVideos.length + session.audit.acceptedChannels.length} · ردشده (نویز): ${session.audit.rejectedItems.length} · جعلی ردشده: ${session.counts.invalidRefsRejected} · منابع وب (AI-reported / تأییدنشده توسط اپ): ${session.externalSources.length}`,
+                )}
+              </Text>
+              {gate.gaps.map((g) => (
+                <View key={g} style={styles.gapRow}>
+                  <AlertCircle size={13} color={palette.amber} strokeWidth={2} />
+                  <Text style={[styles.auditLine, styles.faRtl]}>{displayFaText(g)}</Text>
+                </View>
+              ))}
+              {session.externalSources.slice(0, 6).map((src) => (
+                <Text key={src.url} style={[styles.auditUrlLine, styles.enLtr]}>
+                  • [{src.isPreprint ? 'PREPRINT' : src.peerReviewed ? 'Peer-reviewed' : 'AI-reported / unverified'}] {src.title} — {src.url}
+                </Text>
+              ))}
+              {(session.warnings ?? []).slice(0, 6).map((w) => (
+                <Text key={w} style={[styles.warnLine, styles.faRtl]}>
+                  {displayFaText(`• ${w}`)}
+                </Text>
+              ))}
+            </View>
+          )}
+        </View>
+      )}
+
+      {!!noticeMsg && (
+        <View style={styles.noticeBox}>
+          <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
+          <Text style={[styles.noticeText, styles.faRtl]}>{displayFaText(noticeMsg)}</Text>
+        </View>
+      )}
+      {!!errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
+    </View>
+  );
+}
+
+const getStyles = createThemedStyles((palette: ScoutPalette) =>
+  StyleSheet.create({
+    card: {
+      borderRadius: 20,
+      borderWidth: 1,
+      borderColor: palette.line,
+      borderTopColor: palette.specular,
+      backgroundColor: palette.isObsidian ? palette.panel : 'rgba(10, 17, 30, 0.72)',
+      padding: 15,
+      gap: 12,
+    },
+    headerRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    titleGroup: {
+      flex: 1,
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+    },
+    cardTitle: {
+      color: palette.text,
+      fontSize: 13.5,
+      fontWeight: '700',
+    },
+    stateBadge: {
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      paddingHorizontal: 9,
+      paddingVertical: 3,
+    },
+    stateBadgeText: {
+      color: palette.accent,
+      fontSize: 10.5,
+      fontWeight: '700',
+    },
+    subtext: {
+      color: palette.secondary,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    engineStrip: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.78)',
+      paddingVertical: 9,
+      paddingHorizontal: 6,
+    },
+    engineStripWrap: {
+      flex: 1,
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+    },
+    engineCell: {
+      flex: 1,
+      alignItems: 'center',
+      gap: 2,
+    },
+    engineVal: {
+      color: palette.text,
+      fontSize: 15,
+      fontWeight: '800',
+      fontVariant: ['tabular-nums'],
+    },
+    engineKey: {
+      color: palette.quiet,
+      fontSize: 10.5,
+      fontWeight: '600',
+    },
+    engineStatus: {
+      fontSize: 9.5,
+      fontWeight: '700',
+    },
+    engineDivider: {
+      width: 1,
+      height: 28,
+      backgroundColor: palette.line,
+    },
+    stepBox: {
+      gap: 8,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+    },
+    stepTitle: {
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+    },
+    btnRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      gap: 7,
+      alignItems: 'center',
+    },
+    miniChip: {
+      borderRadius: 999,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      paddingHorizontal: 9,
+      paddingVertical: 4,
+    },
+    miniChipActive: {
+      borderColor: palette.liveBorder,
+      backgroundColor: palette.liveSoft,
+    },
+    miniChipText: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    planInputs: {
+      gap: 6,
+    },
+    inputLabel: {
+      color: palette.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    input: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(6, 12, 24, 0.72)',
+      color: palette.text,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      fontSize: 12.5,
+    },
+    multilineInput: {
+      minHeight: 110,
+    },
+    progressBox: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 8,
+    },
+    progressText: {
+      color: palette.faText,
+      fontSize: 11.5,
+      flex: 1,
+    },
+    importBox: {
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      padding: 11,
+      gap: 8,
+    },
+    gateBox: {
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.65)',
+      padding: 11,
+      gap: 8,
+    },
+    gateText: {
+      color: palette.faText,
+      fontSize: 12,
+      lineHeight: 17,
+      flex: 1,
+    },
+    auditDetails: {
+      gap: 5,
+      paddingTop: 6,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+    },
+    gapRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'flex-start',
+      gap: 6,
+    },
+    auditLine: {
+      color: palette.faText,
+      fontSize: 11.5,
+      lineHeight: 17,
+      flex: 1,
+    },
+    auditUrlLine: {
+      color: palette.secondary,
+      fontSize: 10.5,
+      lineHeight: 15,
+    },
+    warnLine: {
+      color: palette.amber,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    noticeBox: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.liveBorder,
+      backgroundColor: palette.liveSoft,
+      paddingHorizontal: 10,
+      paddingVertical: 8,
+    },
+    noticeText: {
+      color: palette.live,
+      fontSize: 11.5,
+      lineHeight: 16,
+      flex: 1,
+    },
+    faRtl: {
+      fontFamily: faFont.regular,
+      writingDirection: 'rtl',
+      textAlign: 'right',
+    },
+    enLtr: {
+      writingDirection: 'ltr',
+      textAlign: 'left',
+    },
+  }),
+);

@@ -1,15 +1,25 @@
-import type { GroundedSource } from './gemini-client';
 import type {
   ChannelAnalyzerEngineRecord,
   DetailedEngineOutcome,
+  ExternalResearchSession,
+  ExternalWebSource,
   FourEngineResearchSnapshot,
-  GeminiResearchResult,
   OpportunityRadarEngineRecord,
   ResearchAccumulationMeta,
   VideoIntelligenceRecord,
   YouTubeSearchEngineRecord,
-} from './gemini-types';
-import { resolveTargetYouTubeDuration } from './research-director-prompts';
+} from './research-types';
+
+export function resolveTargetYouTubeDuration(
+  mode: string | undefined,
+  longLength?: string,
+  _shortLength?: string,
+): 'any' | 'short' | 'medium' | 'long' {
+  if (mode === 'short') return 'short';
+  if (longLength === '18-25m') return 'any';
+  if (longLength === '8-10m' || longLength === '12-15m') return 'medium';
+  return 'any';
+}
 
 const AMBIGUOUS_SINGLE_WORDS = new Set([
   'sun',
@@ -306,7 +316,7 @@ export function canonicalizeWebUrl(url: string): string {
   }
 }
 
-export function countUniqueWebDomains(sources: readonly GroundedSource[]): number {
+export function countUniqueWebDomains(sources: readonly ExternalWebSource[]): number {
   const domains = new Set<string>();
   for (const s of sources) {
     if (s.domain) {
@@ -579,204 +589,174 @@ function mergeSnapshots(
 }
 
 /**
- * Accumulates validated research data across runs for the same project.
- * - Switching providers (e.g. Gemini -> Groq) NEVER wipes prior collected data.
- * - Empty or failed runs NEVER wipe valid prior evidence.
+ * Accumulates validated research data across rounds for the same project.
+ * - Never wipes prior collected snapshots or external sources on follow-up imports.
  * - Deduplicates videos by `videoId`, channels by `channelId`, and URLs by canonical URL.
  * - Keeps separate Radar run baselines and Python run records intact.
  */
-export function mergeProjectResearchResults(
-  prev: GeminiResearchResult | null | undefined,
-  next: GeminiResearchResult,
-): GeminiResearchResult {
+export function mergeProjectResearchSessions(
+  prev: ExternalResearchSession | null | undefined,
+  next: ExternalResearchSession,
+): ExternalResearchSession {
+  const nowMs = Date.parse(next.completedAt) || Date.now();
   if (!prev) {
-    const provider: string = next.providerUsed ?? 'unknown';
-    const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.partialResult
-      ? 'partial'
-      : 'ok';
+    const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.sufficiencyMet
+      ? 'ok'
+      : 'partial';
     return {
       ...next,
       accumulationMeta: {
         accumulatedRunsCount: 1,
-        providersContributed: [provider],
-        modelsContributed: next.modelUsed ? [next.modelUsed] : [],
-        firstCollectedAt: next.completedAt,
-        lastUpdatedAt: next.completedAt,
+        firstCollectedAt: nowMs,
+        lastUpdatedAt: nowMs,
         latestRunStatus,
-        latestRunProvider: provider,
-        latestRunModel: next.modelUsed,
-        latestRunCompletedAt: next.completedAt,
+        latestRunCompletedAt: nowMs,
         preservedPriorDataOnLatestRun: false,
         sourceRunHistory: [
           {
-            runId: `${next.completedAt}_1`,
-            provider,
-            model: next.modelUsed,
-            completedAt: next.completedAt,
+            runId: `${nowMs}_1`,
+            completedAt: nowMs,
             status: latestRunStatus,
             youtubeCount: next.researchSnapshot?.youtubeSearch.includedCount ?? 0,
             radarCount: next.researchSnapshot?.opportunityRadar.includedCount ?? 0,
             pythonCount: next.researchSnapshot?.pythonScout.includedCount ?? 0,
             channelCount: next.researchSnapshot?.channelAnalyzer.includedCount ?? 0,
-            groundedSourcesCount: next.groundedSources.length,
+            externalSourcesCount: next.externalSources.length,
           },
         ],
       },
     };
   }
 
-  // Merge snapshot records cleanly
   const mergedSnapshot = mergeSnapshots(prev.researchSnapshot, next.researchSnapshot);
 
-  // Merge groundedSources by canonical URL (prefer entry with verified retrieval metadata)
-  const sourceMap = new Map<string, GroundedSource>();
-  for (const s of prev.groundedSources) {
+  const sourceMap = new Map<string, ExternalWebSource>();
+  for (const s of prev.externalSources) {
     sourceMap.set(canonicalizeWebUrl(s.url), s);
   }
-  for (const s of next.groundedSources) {
+  for (const s of next.externalSources) {
     const k = canonicalizeWebUrl(s.url);
     const existing = sourceMap.get(k);
     if (!existing) {
       sourceMap.set(k, s);
-    } else if (
-      s.verificationStatus === 'verified_retrieval_metadata' &&
-      existing.verificationStatus !== 'verified_retrieval_metadata'
-    ) {
-      sourceMap.set(k, { ...existing, ...s });
     } else {
       sourceMap.set(k, {
-        ...s,
         ...existing,
+        ...s,
         snippet: s.snippet || existing.snippet,
         publishedAt: s.publishedAt || existing.publishedAt,
       });
     }
   }
-  const mergedGroundedSources = [...sourceMap.values()].slice(0, 60);
+  const mergedSources = [...sourceMap.values()];
 
-  // Merge audit accepted items
-  const videoMap = new Map<string, GeminiResearchResult['audit']['acceptedVideos'][number]>();
+  const videoMap = new Map<string, ExternalResearchSession['audit']['acceptedVideos'][number]>();
   for (const v of prev.audit.acceptedVideos) videoMap.set(v.videoId, v);
   for (const v of next.audit.acceptedVideos) videoMap.set(v.videoId, v);
 
-  const chMap = new Map<string, GeminiResearchResult['audit']['acceptedChannels'][number]>();
+  const chMap = new Map<string, ExternalResearchSession['audit']['acceptedChannels'][number]>();
   for (const c of prev.audit.acceptedChannels) chMap.set(c.channelId, c);
   for (const c of next.audit.acceptedChannels) chMap.set(c.channelId, c);
 
-  const wfMap = new Map<string, GeminiResearchResult['audit']['webFindings'][number]>();
+  const wfMap = new Map<string, ExternalResearchSession['audit']['webFindings'][number]>();
   for (const w of prev.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
   for (const w of next.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
 
   const mergedAudit = {
     ...prev.audit,
     ...next.audit,
-    acceptedVideos: [...videoMap.values()].slice(0, 60),
-    acceptedChannels: [...chMap.values()].slice(0, 20),
-    webFindings: [...wfMap.values()].slice(0, 40),
+    acceptedVideos: [...videoMap.values()],
+    acceptedChannels: [...chMap.values()],
+    webFindings: [...wfMap.values()],
     episodeBrief: next.audit.episodeBrief ?? prev.audit.episodeBrief,
-    completenessNoteFa:
-      next.audit.completenessNoteFa && !next.partialResult
-        ? next.audit.completenessNoteFa
-        : prev.audit.completenessNoteFa || next.audit.completenessNoteFa,
+    completenessNoteFa: next.audit.completenessNoteFa || prev.audit.completenessNoteFa,
   };
 
   const nextHasLessData =
     (next.researchSnapshot?.youtubeSearch.includedCount ?? 0) === 0 &&
     (prev.researchSnapshot?.youtubeSearch.includedCount ?? 0) > 0;
   const preservedPriorDataOnLatestRun =
-    Boolean(next.partialResult) ||
-    nextHasLessData ||
-    (next.groundedSources.length === 0 && prev.groundedSources.length > 0);
+    nextHasLessData || (next.externalSources.length === 0 && prev.externalSources.length > 0);
 
   const prevMeta = prev.accumulationMeta;
-  const nextProvider: string = next.providerUsed ?? 'unknown';
-  const providersContributed = Array.from(
-    new Set([
-      ...(prevMeta?.providersContributed ?? [prev.providerUsed ?? 'unknown']),
-      nextProvider,
-    ]),
-  ).filter(Boolean);
-  const modelsContributed = Array.from(
-    new Set([
-      ...(prevMeta?.modelsContributed ?? (prev.modelUsed ? [prev.modelUsed] : [])),
-      ...(next.modelUsed ? [next.modelUsed] : []),
-    ]),
-  ).filter(Boolean);
-
-  const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.partialResult
-    ? 'partial'
-    : 'ok';
-  const prevHistory = prevMeta?.sourceRunHistory ?? [
-    {
-      runId: `${prev.completedAt}_1`,
-      provider: prev.providerUsed ?? 'unknown',
-      model: prev.modelUsed,
-      completedAt: prev.completedAt,
-      status: prev.partialResult ? ('partial' as const) : ('ok' as const),
-      youtubeCount: prev.researchSnapshot?.youtubeSearch.includedCount ?? 0,
-      radarCount: prev.researchSnapshot?.opportunityRadar.includedCount ?? 0,
-      pythonCount: prev.researchSnapshot?.pythonScout.includedCount ?? 0,
-      channelCount: prev.researchSnapshot?.channelAnalyzer.includedCount ?? 0,
-      groundedSourcesCount: prev.groundedSources.length,
-    },
-  ];
+  const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.sufficiencyMet
+    ? 'ok'
+    : 'partial';
+  const prevHistory = prevMeta?.sourceRunHistory ?? [];
   const nextRunCount = (prevMeta?.accumulatedRunsCount ?? prevHistory.length) + 1;
   const sourceRunHistory = [
     ...prevHistory.slice(-9),
     {
-      runId: `${next.completedAt}_${nextRunCount}`,
-      provider: nextProvider,
-      model: next.modelUsed,
-      completedAt: next.completedAt,
+      runId: `${nowMs}_${nextRunCount}`,
+      completedAt: nowMs,
       status: latestRunStatus,
       youtubeCount: next.researchSnapshot?.youtubeSearch.includedCount ?? 0,
       radarCount: next.researchSnapshot?.opportunityRadar.includedCount ?? 0,
       pythonCount: next.researchSnapshot?.pythonScout.includedCount ?? 0,
       channelCount: next.researchSnapshot?.channelAnalyzer.includedCount ?? 0,
-      groundedSourcesCount: next.groundedSources.length,
+      externalSourcesCount: next.externalSources.length,
     },
   ];
 
   const mergedCounts = {
     ...next.counts,
-    youtubeRaw: Math.max(prev.counts.youtubeRaw, next.counts.youtubeRaw, mergedSnapshot?.youtubeSearch.includedCount ?? 0),
-    youtubeAccepted: Math.max(mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length, prev.counts.youtubeAccepted, next.counts.youtubeAccepted),
-    radarRaw: Math.max(prev.counts.radarRaw, next.counts.radarRaw, mergedSnapshot?.opportunityRadar.includedCount ?? 0),
-    radarAccepted: Math.max(mergedAudit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length, prev.counts.radarAccepted, next.counts.radarAccepted),
-    pythonRaw: Math.max(prev.counts.pythonRaw, next.counts.pythonRaw, mergedSnapshot?.pythonScout.includedCount ?? 0),
-    pythonAccepted: Math.max(mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length, prev.counts.pythonAccepted, next.counts.pythonAccepted),
-    channelsRaw: Math.max(prev.counts.channelsRaw, next.counts.channelsRaw, mergedSnapshot?.channelAnalyzer.includedCount ?? 0),
-    channelsAccepted: Math.max(mergedAudit.acceptedChannels.length, prev.counts.channelsAccepted, next.counts.channelsAccepted),
-    webFindingsCount: mergedAudit.webFindings.length,
-    groundedSourcesCount: mergedGroundedSources.length,
+    youtubeRaw: Math.max(
+      prev.counts.youtubeRaw,
+      next.counts.youtubeRaw,
+      mergedSnapshot?.youtubeSearch.includedCount ?? 0,
+    ),
+    youtubeAccepted: Math.max(
+      mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length,
+      prev.counts.youtubeAccepted,
+      next.counts.youtubeAccepted,
+    ),
+    radarRaw: Math.max(
+      prev.counts.radarRaw,
+      next.counts.radarRaw,
+      mergedSnapshot?.opportunityRadar.includedCount ?? 0,
+    ),
+    radarAccepted: Math.max(
+      mergedAudit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length,
+      prev.counts.radarAccepted,
+      next.counts.radarAccepted,
+    ),
+    pythonRaw: Math.max(
+      prev.counts.pythonRaw,
+      next.counts.pythonRaw,
+      mergedSnapshot?.pythonScout.includedCount ?? 0,
+    ),
+    pythonAccepted: Math.max(
+      mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length,
+      prev.counts.pythonAccepted,
+      next.counts.pythonAccepted,
+    ),
+    channelsRaw: Math.max(
+      prev.counts.channelsRaw,
+      next.counts.channelsRaw,
+      mergedSnapshot?.channelAnalyzer.includedCount ?? 0,
+    ),
+    channelsAccepted: Math.max(
+      mergedAudit.acceptedChannels.length,
+      prev.counts.channelsAccepted,
+      next.counts.channelsAccepted,
+    ),
+    webSources: mergedSources.length,
+    externalSourcesAccepted: mergedSources.length,
   };
 
   return {
     ...next,
-    providerUsed: providersContributed.length > 1 ? 'mixed' : next.providerUsed,
-    grounded: prev.grounded || next.grounded,
-    groundedSources: mergedGroundedSources,
-    verifiedWebDomainsCount: countUniqueWebDomains(mergedGroundedSources),
-    searchQueries: Array.from(new Set([...prev.searchQueries, ...next.searchQueries])).slice(0, 20),
-    externalSearchQueries: Array.from(
-      new Set([...(prev.externalSearchQueries ?? []), ...(next.externalSearchQueries ?? [])]),
-    ).slice(0, 15),
+    externalSources: mergedSources,
+    searchQueries: Array.from(new Set([...prev.searchQueries, ...next.searchQueries])),
     researchSnapshot: mergedSnapshot,
     audit: mergedAudit,
     counts: mergedCounts,
-    competitorAnalysis: next.competitorAnalysis ?? prev.competitorAnalysis,
-    contentOpportunity: next.contentOpportunity ?? prev.contentOpportunity,
-    recommendedPackaging: next.recommendedPackaging ?? prev.recommendedPackaging,
     accumulationMeta: {
       accumulatedRunsCount: nextRunCount,
-      providersContributed,
-      modelsContributed,
-      firstCollectedAt: prevMeta?.firstCollectedAt ?? prev.completedAt,
-      lastUpdatedAt: next.completedAt,
+      firstCollectedAt: prevMeta?.firstCollectedAt ?? nowMs,
+      lastUpdatedAt: nowMs,
       latestRunStatus,
-      latestRunProvider: nextProvider,
-      latestRunModel: next.modelUsed,
-      latestRunCompletedAt: next.completedAt,
+      latestRunCompletedAt: nowMs,
       preservedPriorDataOnLatestRun,
       sourceRunHistory,
     },

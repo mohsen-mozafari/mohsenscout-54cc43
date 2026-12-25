@@ -9,10 +9,11 @@ MOHSEN SCOUT is an Android-first research reader for space news and YouTube inte
 - **Opportunity Radar** — topic-based public YouTube discovery, view-velocity and relative-performance analysis, breakout scoring, save/play flows, and entry to Channel Analyzer.
 - **YouTube Search** — YouTube Data API v3 search, video metadata/statistics enrichment, filters, ordering, publication windows, and pagination.
 - **Channel Analyzer** — resolves channel IDs and @handles, analyzes up to 200 recent public uploads, and presents channel metrics, view distribution, upload-time observations, tag/title patterns, title similarity, and ranked candidates. Metrics with unavailable public data are not treated as actual zeroes. The scoring indicators are ranking aids, not forecasts or probabilities.
-- **Research Library** — saved stories and videos, cached Persian translations, notes/projects, API-key management, diagnostics, and storage controls.
+- **Manual External-AI Research Pipeline** — zero external LLM API calls inside the app. Exports self-contained UTF-8 Markdown packages for Stage A (discovery/query planning), Stage B (complete four-engine curation + web research), Follow-up rounds, and Script Audit. Users run these packages in any external AI tool and import validated JSON responses back into the app (file picker on web or paste JSON on web/Android). Space News and YouTube News tabs remain independent and excluded from automatic project research packages.
+- **Research Library** — saved stories and videos, cached Persian translations, notes/projects, YouTube API-key management, diagnostics, and storage controls.
 - **Offline Persian translation** — Android-native ML Kit language-pack workflow; the original article remains available alongside the Persian translation.
 
-The separate `tools/youtube-scout` directory contains a Python/CLI research companion. It is not executed inside the Android/Expo runtime.
+The separate `tools/youtube-scout` directory contains a Python/CLI research companion. On Android, Python Scout can also execute inside the app via the local research coordinator when configured.
 
 ## Setup and development
 
@@ -30,7 +31,7 @@ The Android app includes the custom native module in `modules/scout-translation`
 
 ## YouTube API key
 
-Enable **YouTube Data API v3** in Google Cloud and create a key restricted to that API. Enter it in **Library → API Connections**, then select **Test connection**. Android stores the key with SecureStore. YouTube requests send it in the `X-Goog-Api-Key` HTTPS header; it is not embedded in request URLs. The browser preview keeps the key in session memory only. A client-held key is not a backend secret: restrict the key to the required API and rotate it if exposed. News and saved research work without a key.
+Enable **YouTube Data API v3** in Google Cloud and create a key restricted to that API. Enter it in **Library → Data Connections**, then select **Test connection**. Android stores the key with SecureStore. YouTube requests send it in the `X-Goog-Api-Key` HTTPS header; it is not embedded in request URLs. The browser preview keeps the key in session memory only. A client-held key is not a backend secret: restrict the key to the required API and rotate it if exposed. News, saved research, and manual prompt assembly work without a key.
 
 The app tracks YouTube read quota and search-call usage as separate daily budgets. Under the quota model introduced by YouTube on June 1, 2026, `search.list` uses a separate 100-call daily budget, while `videos.list`, `channels.list`, and `playlistItems.list` consume the general 10,000-unit daily budget at one unit per read request. The app conservatively includes requests whose outcome is uncertain after a timeout, blocks requests that would exceed a known local budget, and can still show primary YouTube search results without optional detail enrichment when only the general budget is exhausted. Quota day rolls over at midnight Pacific Time. Channel analysis uses public channel, upload-playlist, and video-list endpoints and is limited to the latest 200 uploads per scan. Check the current Google Cloud quota page before relying on these default limits.
 

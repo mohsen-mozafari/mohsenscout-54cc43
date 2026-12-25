@@ -42,7 +42,6 @@ import {
   Choices,
   displayFaText,
   ErrorBanner,
-  GeminiApiStatusPill,
   hasPersianScript,
   ui,
 } from '@/components/scout/DeskUI';
@@ -50,7 +49,6 @@ import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { goBackOrReplace } from '@/lib/navigation';
 import { useConnection } from '@/lib/scout/connection';
-import { useGeminiConnection } from '@/lib/scout/gemini-connection';
 import {
   isPythonScoutInvalidKey,
   openAndroidPythonWorkbook,
@@ -232,8 +230,6 @@ export default function PythonScoutScreen() {
   const configured = useConnection((s) => s.configured);
   const connectionStatus = useConnection((s) => s.status);
   const initializeConnection = useConnection((s) => s.initialize);
-  const geminiConfigured = useGeminiConnection((s) => s.configured);
-  const geminiStatus = useGeminiConnection((s) => s.status);
   const savedVideos = useResearch((s) => s.savedVideos);
   const toggleSavedVideo = useResearch((s) => s.toggleSavedVideo);
   const lastPythonScout = useResearch((s) => s.lastPythonScout);
@@ -494,23 +490,14 @@ export default function PythonScoutScreen() {
           </Text>
         </PressableFeedback>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-          <GeminiApiStatusPill
-            compact
-            configured={geminiConfigured}
-            status={geminiStatus}
-            accessibilityLabel="Configure Gemini API key in Settings"
-            onPress={() => router.navigate({ pathname: '/library', params: { setupGemini: '1' } })}
-          />
-          <ApiKeyStatusPill
-            configured={configured}
-            status={connectionStatus}
-            accessibilityLabel="Configure YouTube API key in YouTube Search"
-            onPress={() =>
-              router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-            }
-          />
-        </View>
+        <ApiKeyStatusPill
+          configured={configured}
+          status={connectionStatus}
+          accessibilityLabel="Configure YouTube API key in YouTube Search"
+          onPress={() =>
+            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+          }
+        />
       </View>
 
       {/* Screen Title */}

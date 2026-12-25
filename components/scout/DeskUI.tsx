@@ -8,7 +8,6 @@ import {
   Orbit,
   Search,
   SlidersHorizontal,
-  Sparkles,
   Telescope,
   X,
 } from 'lucide-react-native';
@@ -361,102 +360,6 @@ export function ApiKeyStatusPill({
       ]}
     >
       <Icon size={12.5} color={color} strokeWidth={2} />
-      <Text numberOfLines={1} style={[ui.keyPillText, { color }]}>
-        {label}
-      </Text>
-    </PressableFeedback>
-  );
-}
-
-export function GeminiApiStatusPill({
-  configured,
-  status,
-  groqConfigured = false,
-  groqStatus = 'Not configured',
-  aiProviderMode = 'auto',
-  onPress,
-  compact = false,
-  accessibilityLabel = 'Configure AI Research API keys in Settings',
-}: {
-  configured: boolean;
-  status: string;
-  groqConfigured?: boolean;
-  groqStatus?: string;
-  aiProviderMode?: 'auto' | 'gemini' | 'groq';
-  onPress: () => void;
-  compact?: boolean;
-  accessibilityLabel?: string;
-}) {
-  const palette = useScoutPalette();
-  const deskUi = useDeskUi();
-  const useGroqPrimary = aiProviderMode === 'groq' || (aiProviderMode === 'auto' && !configured && groqConfigured);
-  const activeConfigured = useGroqPrimary ? groqConfigured : configured;
-  const activeStatus = useGroqPrimary ? groqStatus : status;
-  const isInvalid = activeConfigured && activeStatus === 'Invalid';
-  const isQuota = activeConfigured && activeStatus === 'Quota';
-  const isReady = activeConfigured && !isInvalid && !isQuota;
-  const color = isReady
-    ? palette.nebula
-    : isInvalid
-      ? palette.danger
-      : isQuota
-        ? palette.amber
-        : palette.quiet;
-  const Icon = isReady ? Sparkles : isInvalid ? AlertTriangle : isQuota ? AlertCircle : Sparkles;
-  const label = useGroqPrimary
-    ? isReady
-      ? compact
-        ? 'Groq'
-        : 'Groq Ready'
-      : isInvalid
-        ? compact
-          ? 'Groq!'
-          : 'Groq Invalid'
-        : isQuota
-          ? compact
-            ? 'Quota'
-            : 'Groq Quota'
-          : compact
-            ? 'Set Groq'
-            : 'Set Groq'
-    : isReady
-      ? compact
-        ? groqConfigured
-          ? 'AI+'
-          : 'AI'
-        : groqConfigured
-          ? 'Gemini + Groq'
-          : 'Gemini Ready'
-      : isInvalid
-        ? compact
-          ? 'AI!'
-          : 'Gemini Invalid'
-        : isQuota
-          ? compact
-            ? 'Quota'
-            : 'Gemini Quota'
-          : compact
-            ? 'Set AI'
-            : 'Set Gemini';
-  return (
-    <PressableFeedback
-      accessibilityRole="button"
-      accessibilityLabel={accessibilityLabel}
-      hitSlop={6}
-      onPress={onPress}
-      style={[
-        ui.keyPill,
-        compact && ui.keyPillCompact,
-        isReady
-          ? { backgroundColor: palette.nebulaSoft, borderColor: palette.nebulaBorder }
-          : isInvalid
-            ? [ui.keyPillInvalid, deskUi.keyPillInvalid]
-            : isQuota
-              ? [ui.keyPillMissing, deskUi.keyPillMissing]
-              : { backgroundColor: palette.glass, borderColor: palette.lineStrong },
-      ]}
-    >
-      <Icon size={12} color={color} strokeWidth={2} />
       <Text numberOfLines={1} style={[ui.keyPillText, { color }]}>
         {label}
       </Text>

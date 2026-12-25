@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import { useRouter } from 'expo-router';
 import { PressableFeedback } from 'heroui-native';
 import {
   AlertCircle,
@@ -19,13 +18,11 @@ import {
   Mic,
   Newspaper,
   PenLine,
-  RefreshCw,
   Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
   Volume2,
-  X,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
@@ -45,10 +42,10 @@ import {
   Action,
   displayFaText,
   ErrorBanner,
-  GeminiApiStatusPill,
   hasPersianScript,
   IconAction,
 } from '@/components/scout/DeskUI';
+import { ManualResearchPipelineCard } from '@/components/scout/ManualResearchPipelineCard';
 import {
   buildChannelIdentityExportText,
   buildCosyVoiceExportText,
@@ -64,21 +61,12 @@ import {
 } from '@/lib/scout/channel-blueprint';
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import type { Story } from '@/lib/scout/feed';
-import { getKey } from '@/lib/scout/connection';
+import { validateAndImportScriptAuditResponse } from '@/lib/scout/external-research-import';
 import {
-  getGeminiKey,
-  getGroqKey,
-  persistGeminiQuotaLedger,
-  useGeminiConnection,
-} from '@/lib/scout/gemini-connection';
-import { GROQ_DEFAULT_MODEL } from '@/lib/scout/groq-client';
-import {
-  runGeminiOrchestratedResearch,
-  runGeminiScriptAudit,
-  type GeminiResearchProgress,
-  type GeminiResearchResult,
-  type GeminiScriptAuditResult,
-} from '@/lib/scout/gemini-orchestrator';
+  buildScriptAuditRequestPackage,
+  computeProjectFingerprint,
+} from '@/lib/scout/external-research-package';
+import { exportUtf8TextFile, pickUtf8TextFileOnWeb } from '@/lib/scout/text-file-io';
 import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
@@ -105,10 +93,9 @@ import {
 import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
 import { useResearch } from '@/lib/scout/research-store';
 import type {
-  AiProviderMode,
-  GeminiScriptAuditContext,
+  ExternalScriptAuditResult,
   ProjectStudioPrefs,
-} from '@/lib/scout/gemini-types';
+} from '@/lib/scout/research-types';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -179,20 +166,18 @@ export function ProjectPromptStudio({
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
-  const router = useRouter();
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
   const [videoTranscripts, setVideoTranscripts] = useState<Record<string, VideoTranscriptBundle>>(
     {},
   );
-  const [geminiByProject, setGeminiByProject] = useState<
-    Record<string, { result: GeminiResearchResult | null; error: string }>
+  const [scriptAuditPackageByProject, setScriptAuditPackageByProject] = useState<
+    Record<string, { requestId: string; fileName: string; fingerprint: string }>
   >({});
-  const [geminiRunningProjectId, setGeminiRunningProjectId] = useState<string | null>(null);
-  const [geminiProgress, setGeminiProgress] = useState<GeminiResearchProgress | null>(null);
-  const [geminiProofExpanded, setGeminiProofExpanded] = useState(false);
-  const [geminiScriptAuditByProject, setGeminiScriptAuditByProject] = useState<
-    Record<string, { result: GeminiScriptAuditResult | null; error: string; busy: boolean }>
+  const [externalScriptAuditByProject, setExternalScriptAuditByProject] = useState<
+    Record<string, { result: ExternalScriptAuditResult | null; error: string; notice: string }>
   >({});
+  const [scriptAuditImportOpen, setScriptAuditImportOpen] = useState(false);
+  const [scriptAuditImportDraft, setScriptAuditImportDraft] = useState('');
   const [copiedState, setCopiedState] = useState<{ projectId: string; target: CopyTarget } | null>(
     null,
   );
@@ -213,9 +198,9 @@ export function ProjectPromptStudio({
   const setCopyError = (message: string, targetProjectId = project.id) =>
     setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
 
-  const storedGeminiResearch = useResearch((s) => s.geminiResearchByProject[project.id] ?? null);
+  const storedResearchSession = useResearch((s) => s.researchSessionsByProject[project.id] ?? null);
   const storedPrefs = useResearch((s) => s.projectStudioPrefsByProject[project.id]);
-  const setProjectGeminiResearch = useResearch((s) => s.setProjectGeminiResearch);
+  const setProjectResearchSession = useResearch((s) => s.setProjectResearchSession);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
 
   const persistPrefs = (patch: Partial<ProjectStudioPrefs>, targetProjectId = project.id) => {
@@ -281,24 +266,7 @@ export function ProjectPromptStudio({
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cosyCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const liveAbortRef = useRef<AbortController | null>(null);
-  const geminiScriptAbortRef = useRef<AbortController | null>(null);
   const mobileScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-
-  const geminiConfigured = useGeminiConnection((s) => s.configured);
-  const geminiStatus = useGeminiConnection((s) => s.status);
-  const geminiSelectedModel = useGeminiConnection((s) => s.selectedModel);
-  const geminiDiscoveredModels = useGeminiConnection((s) => s.discoveredModels);
-  const groqConfigured = useGeminiConnection((s) => s.groqConfigured);
-  const groqStatus = useGeminiConnection((s) => s.groqStatus);
-  const groqModel = useGeminiConnection((s) => s.groqModel);
-  const aiProviderMode = useGeminiConnection((s) => s.aiProviderMode);
-  const markGemini = useGeminiConnection((s) => s.mark);
-  const markGroq = useGeminiConnection((s) => s.markGroq);
-  const setAiProviderMode = useGeminiConnection((s) => s.setAiProviderMode);
-  const setGeminiDiscoveredModels = useGeminiConnection((s) => s.setDiscoveredModels);
-  const recordGeminiTelemetry = useGeminiConnection((s) => s.recordRunTelemetry);
-  const recordGroqTelemetry = useGeminiConnection((s) => s.recordGroqTelemetry);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -307,8 +275,6 @@ export function ProjectPromptStudio({
       if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       if (cosyCopiedTimerRef.current) clearTimeout(cosyCopiedTimerRef.current);
       if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
-      liveAbortRef.current?.abort();
-      geminiScriptAbortRef.current?.abort();
     };
   }, []);
 
@@ -322,14 +288,11 @@ export function ProjectPromptStudio({
     };
   }, []);
 
-  const currentGeminiState = geminiByProject[project.id];
-  const geminiResult = currentGeminiState?.result ?? storedGeminiResearch;
-  const geminiError = currentGeminiState?.error ?? '';
-  const geminiRunning = geminiRunningProjectId === project.id;
-  const currentGeminiScriptState = geminiScriptAuditByProject[project.id];
-  const activeGeminiScriptAudit = currentGeminiScriptState?.result ?? null;
-  const geminiScriptBusy = currentGeminiScriptState?.busy ?? false;
-  const geminiScriptError = currentGeminiScriptState?.error ?? '';
+  const researchSession = storedResearchSession;
+  const currentExternalAuditState = externalScriptAuditByProject[project.id];
+  const activeExternalScriptAudit = currentExternalAuditState?.result ?? null;
+  const externalScriptAuditError = currentExternalAuditState?.error ?? '';
+  const externalScriptAuditNotice = currentExternalAuditState?.notice ?? '';
 
   const storiesToHydrate = useMemo(() => {
     const seen = new Set<string>();
@@ -432,7 +395,7 @@ export function ProjectPromptStudio({
         cachedArticles: isManualMode ? activeCachedArticles : undefined,
         videoTranscripts: isManualMode ? videoTranscripts : undefined,
         liveResearchSummary: null,
-        geminiResearch: isManualMode ? null : geminiResult,
+        researchSession: isManualMode ? null : researchSession,
         offlineIntel: null,
         includeOfflineNewsIntel: false,
         includeRadarIntel: false,
@@ -465,7 +428,7 @@ export function ProjectPromptStudio({
       customFocus,
       effectiveIncludeChannelIdentity,
       effectiveIncludeCosyVoicePlan,
-      geminiResult,
+      researchSession,
       glossary,
       includeProjectLinksInManual,
       isManualMode,
@@ -576,7 +539,7 @@ export function ProjectPromptStudio({
             ? (scriptAudit?.extraction.cleanText ?? '')
             : target === 'cosyTimed'
               ? (cosyTimedExtraction?.text ?? '')
-              : activeGeminiScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt || '';
+              : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt || '';
     if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
@@ -705,365 +668,157 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleStartGeminiResearch = async () => {
-    if (geminiRunningProjectId) {
-      liveAbortRef.current?.abort();
-      liveAbortRef.current = null;
-    }
+  const handleExportScriptAuditPackage = async () => {
     const targetProjectId = project.id;
-    const topicText = (manualTopic.trim() || project.name).trim();
-    if (!topicText) {
-      setGeminiByProject((prev) => ({
+    const text = scriptCheckInput.trim();
+    if (!text) {
+      setExternalScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
-          error: 'ابتدا موضوع یا نام پروژه را مشخص کنید.',
+          error: 'ابتدا متن اسکریپت را وارد کنید.',
+          notice: '',
         },
       }));
       return;
     }
-    const [geminiApiKey, groqApiKey] = await Promise.all([getGeminiKey(), getGroqKey()]);
-    if (!mountedRef.current) return;
-    if (aiProviderMode === 'groq' && !groqApiKey) {
-      setGeminiByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: 'برای حالت Groq، ابتدا کلید Groq API را در بخش تنظیمات ذخیره کنید.',
-        },
-      }));
-      return;
-    }
-    if (aiProviderMode === 'gemini' && !geminiApiKey) {
-      setGeminiByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: 'ابتدا کلید Gemini API را در بخش تنظیمات ذخیره کنید.',
-        },
-      }));
-      return;
-    }
-    if (aiProviderMode === 'auto' && !geminiApiKey && !groqApiKey) {
-      setGeminiByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: 'ابتدا کلید Gemini یا Groq API را در بخش تنظیمات ذخیره کنید.',
-        },
-      }));
-      return;
-    }
-    const youtubeApiKey = await getKey();
-    if (!mountedRef.current) return;
-
-    const controller = new AbortController();
-    liveAbortRef.current = controller;
-    resetFeedback();
-    setGeminiByProject((prev) => ({
+    const localReport = auditEnglishScriptForHumanAndTts(text, {
+      useRawInput: useRawAuditInput,
+      includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
+      cosyVoiceCodes: built.embeddedCosyVoiceCodes,
+    });
+    const pkg = buildScriptAuditRequestPackage({
+      projectId: targetProjectId,
+      topic: manualTopic.trim() || project.name,
+      scriptText: text,
+      localAudit: localReport,
+      prefs: storedPrefs,
+      keyFacts:
+        !isManualMode && researchSession
+          ? [
+              ...researchSession.audit.webFindings.slice(0, 6).map((w) => w.keyFact),
+              ...(researchSession.audit.episodeBrief?.keyPhysicalMechanisms ?? []).slice(0, 4),
+            ].filter(Boolean)
+          : undefined,
+      verifiedUrls:
+        !isManualMode && researchSession
+          ? researchSession.externalSources.map((s) => s.url).slice(0, 12)
+          : undefined,
+    });
+    setScriptAuditPackageByProject((prev) => ({
       ...prev,
       [targetProjectId]: {
-        result: prev[targetProjectId]?.result ?? null,
-        error: '',
+        requestId: pkg.metadata.requestId,
+        fileName: pkg.fileName,
+        fingerprint: pkg.metadata.projectFingerprint,
       },
     }));
-    const startWithGroq = aiProviderMode === 'groq' || (aiProviderMode === 'auto' && !geminiApiKey && Boolean(groqApiKey));
-    setGeminiRunningProjectId(targetProjectId);
-    setGeminiProgress({
-      stage: 'prepare_context',
-      round: 1,
-      maxRounds: 6,
-      messageFa: startWithGroq
-        ? `آماده‌سازی مدیر پژوهش Groq (${groqModel || GROQ_DEFAULT_MODEL})…`
-        : 'آماده‌سازی مدیر پژوهش و کوئری‌های موتورهای داخلی…',
-      progressPct: 8,
-      activeProvider: startWithGroq ? 'groq' : 'gemini',
-      activeModel: startWithGroq ? groqModel || GROQ_DEFAULT_MODEL : undefined,
-    });
-
-    const voiceSummary = hasVoiceCardContent(voiceCard)
-      ? [
-          voiceCard.sampleHook.trim() ? `Hook sample: ${voiceCard.sampleHook.trim()}` : '',
-          voiceCard.sampleVoice.trim() ? `Voice sample: ${voiceCard.sampleVoice.trim()}` : '',
-          voiceCard.avoidPhrases.trim() ? `Avoid: ${voiceCard.avoidPhrases.trim()}` : '',
-        ]
-          .filter(Boolean)
-          .join('\n')
-      : undefined;
-
-    try {
-      const lengthLabel =
-        mode === 'short'
-          ? (SHORT_LENGTH_OPTIONS.find((opt) => opt.id === shortLength)?.label ?? shortLength)
-          : mode === 'long'
-            ? (LONG_LENGTH_OPTIONS.find((opt) => opt.id === longLength)?.label ?? longLength)
-            : 'Hybrid (Long + Shorts)';
-
-      const combinedBrief = [project.description, customFocus].filter(Boolean).join('\n').trim();
-
-      const res = await runGeminiOrchestratedResearch(
-        {
-          topic: topicText,
-          manualBrief: combinedBrief,
-          geminiApiKey: geminiApiKey || '',
-          groqApiKey: groqApiKey || undefined,
-          groqModel: groqModel || GROQ_DEFAULT_MODEL,
-          aiProviderMode,
-          youtubeApiKey: youtubeApiKey || undefined,
-          selectedModel: geminiSelectedModel,
-          discoveredModels: geminiDiscoveredModels,
-          mode,
-          workflow,
-          tone,
-          lengthLabel,
-          targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
-          audienceDepth,
-          pillar,
-          narrativeMode,
-          productionLevel,
-          voiceCard: voiceSummary,
-          voiceCardObject: voiceCard,
-          includeChannelIdentity: effectiveIncludeChannelIdentity,
-          includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
-          includePersianTranslations: true,
-          persianOutputStyle: persianStyle,
-          persianStyle,
-          requireWebVerification,
-          customFocus,
-          selectedAngle,
-          annotations,
-          timestampNotes,
-          glossary,
-          isAndroid: Platform.OS === 'android',
-        },
-        {
-          signal: controller.signal,
-          onProgress: (prog) => {
-            if (mountedRef.current && !controller.signal.aborted) {
-              setGeminiProgress(prog);
-            }
-          },
-        },
-      );
-      if (!mountedRef.current || controller.signal.aborted) return;
-      const fallbackNote =
-        res.fallbackHistory.length > 0
-          ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
-          : '';
-      if (res.discoveredModelsUsed && res.discoveredModelsUsed.length > 0) {
-        void setGeminiDiscoveredModels(res.discoveredModelsUsed);
-      }
-      void persistGeminiQuotaLedger();
-      if (res.providerUsed === 'groq') {
-        markGroq('Connected');
-        recordGroqTelemetry(
-          res.modelUsed,
-          res.failoverEvent ? `Failover from Gemini (${res.failoverEvent.stage})` : '',
-        );
-      } else {
-        markGemini('Connected');
-        recordGeminiTelemetry(res.modelUsed, fallbackNote);
-      }
-      setProjectGeminiResearch(targetProjectId, res);
-      const accumulated =
-        useResearch.getState().geminiResearchByProject[targetProjectId] ?? res;
-      setGeminiByProject((prev) => ({
+    setScriptAuditImportOpen(true);
+    const saved = await exportUtf8TextFile(pkg.fileName, pkg.content, 'text/markdown;charset=utf-8');
+    if (saved.ok) {
+      setExternalScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
-          result: accumulated,
+          result: prev[targetProjectId]?.result ?? null,
           error: '',
+          notice: `بسته ممیزی «${pkg.fileName}» آماده شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`,
         },
       }));
-      setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
-      setGeminiProofExpanded(true);
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        if (mountedRef.current) setGeminiProgress(null);
-        return;
-      }
-      void persistGeminiQuotaLedger();
-      const msg = err instanceof Error ? err.message : 'تحقیق هوشمند AI کامل نشد.';
-      if (msg.includes('نامعتبر') || msg.includes('invalid')) {
-        if (startWithGroq) markGroq('Invalid');
-        else markGemini('Invalid');
-      } else if (msg.includes('سهمیه روزانه')) {
-        if (startWithGroq) markGroq('Quota');
-        else markGemini('Quota');
-      } else if (!startWithGroq && geminiStatus === 'Quota') {
-        markGemini('Not tested');
-      }
-      if (mountedRef.current) {
-        setGeminiByProject((prev) => ({
-          ...prev,
-          [targetProjectId]: {
-            result: prev[targetProjectId]?.result ?? null,
-            error: msg,
-          },
-        }));
-      }
-    } finally {
-      if (liveAbortRef.current === controller) {
-        liveAbortRef.current = null;
-      }
-      if (mountedRef.current) {
-        setGeminiRunningProjectId((prev) => (prev === targetProjectId ? null : prev));
-      }
+    } else {
+      await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
+      setExternalScriptAuditByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          result: prev[targetProjectId]?.result ?? null,
+          error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
+          notice: '',
+        },
+      }));
     }
   };
 
-  const handleRunGeminiScriptAudit = async () => {
+  const handleImportScriptAuditResponse = async (rawOverride?: string) => {
     const targetProjectId = project.id;
-    const text = scriptCheckInput.trim();
-    if (!text) return;
-    const [geminiApiKey, groqApiKey] = await Promise.all([getGeminiKey(), getGroqKey()]);
-    if (!mountedRef.current) return;
-    if (aiProviderMode === 'groq' && !groqApiKey) {
-      setGeminiScriptAuditByProject((prev) => ({
+    const rawText = (rawOverride ?? scriptAuditImportDraft).trim();
+    if (!rawText) {
+      setExternalScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
-          error: 'برای تحلیل با Groq، ابتدا کلید Groq API را در تنظیمات ذخیره کنید.',
-          busy: false,
+          error: 'پاسخ JSON ممیزی خالی است.',
+          notice: '',
         },
       }));
       return;
     }
-    if (aiProviderMode === 'gemini' && !geminiApiKey) {
-      setGeminiScriptAuditByProject((prev) => ({
+    const pkgMeta = scriptAuditPackageByProject[targetProjectId];
+    const expectedFingerprint =
+      pkgMeta?.fingerprint ??
+      computeProjectFingerprint({
+        projectId: targetProjectId,
+        topic: manualTopic.trim() || project.name,
+        mode,
+        workflow,
+      });
+    if (!pkgMeta?.requestId) {
+      setExternalScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
-          error: 'برای تحلیل عمیق، ابتدا کلید Gemini API را در تنظیمات ذخیره کنید.',
-          busy: false,
+          error: 'ابتدا «ساخت بسته ممیزی AI» را بزنید تا شناسه درخواست ثبت شود.',
+          notice: '',
         },
       }));
       return;
     }
-    if (aiProviderMode === 'auto' && !geminiApiKey && !groqApiKey) {
-      setGeminiScriptAuditByProject((prev) => ({
+    const res = validateAndImportScriptAuditResponse({
+      rawText,
+      expectedRequestId: pkgMeta.requestId,
+      expectedProjectFingerprint: expectedFingerprint,
+    });
+    if (!res.ok || !res.result) {
+      setExternalScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
-          error: 'برای تحلیل عمیق، ابتدا کلید Gemini یا Groq API را در تنظیمات ذخیره کنید.',
-          busy: false,
+          error: `پاسخ ممیزی رد شد: ${res.errors.join(' | ')}`,
+          notice: '',
         },
       }));
       return;
     }
-    geminiScriptAbortRef.current?.abort();
-    const controller = new AbortController();
-    geminiScriptAbortRef.current = controller;
-    const auditStartsWithGroq =
-      aiProviderMode === 'groq' ||
-      (aiProviderMode === 'auto' && !geminiApiKey && Boolean(groqApiKey));
-    setGeminiScriptAuditByProject((prev) => ({
+    setExternalScriptAuditByProject((prev) => ({
       ...prev,
       [targetProjectId]: {
-        result: prev[targetProjectId]?.result ?? null,
+        result: res.result ?? null,
         error: '',
-        busy: true,
+        notice: `پاسخ ممیزی Import شد (${res.result?.issues.length ?? 0} مورد بررسی‌شدنی).`,
       },
     }));
-    try {
-      const lengthLabel =
-        mode === 'short'
-          ? (SHORT_LENGTH_OPTIONS.find((opt) => opt.id === shortLength)?.label ?? shortLength)
-          : mode === 'long'
-            ? (LONG_LENGTH_OPTIONS.find((opt) => opt.id === longLength)?.label ?? longLength)
-            : 'Hybrid (Long + Shorts)';
-      const researchContext: GeminiScriptAuditContext | null =
-        !isManualMode && geminiResult
-          ? {
-              unfairAdvantageAngle: geminiResult.audit.episodeBrief?.unfairAdvantageAngle,
-              keyFacts: [
-                ...geminiResult.audit.webFindings.slice(0, 6).map((w) => w.keyFact),
-                ...geminiResult.audit.acceptedNews.slice(0, 4).map((n) => n.keyTakeaway),
-                ...(geminiResult.audit.episodeBrief?.keyPhysicalMechanisms ?? []).slice(0, 4),
-              ].filter(Boolean),
-              misconceptions: geminiResult.audit.episodeBrief?.commonMisconceptions ?? [],
-              verifiedUrls: [
-                ...geminiResult.audit.webFindings.map((w) => w.url),
-                ...geminiResult.audit.acceptedNews.map((n) => n.url),
-                ...geminiResult.groundedSources.map((g) => g.url),
-              ]
-                .filter(Boolean)
-                .slice(0, 12),
-            }
-          : null;
-      const res = await runGeminiScriptAudit(
-        {
-          scriptText: text,
-          topic: project.name,
-          geminiApiKey: geminiApiKey || '',
-          groqApiKey: groqApiKey || undefined,
-          groqModel: groqModel || GROQ_DEFAULT_MODEL,
-          aiProviderMode,
-          selectedModel: geminiSelectedModel,
-          discoveredModels: geminiDiscoveredModels,
-          pillar: built.resolvedPillar.id,
-          narrativeMode: built.resolvedNarrativeMode.id,
-          productionLevel: built.resolvedProductionLevel.id,
-          mode,
-          tone,
-          workflow,
-          lengthLabel,
-          audienceDepth,
-          includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
-          cosyVoiceCodes: built.embeddedCosyVoiceCodes,
-          localReport: scriptAudit,
-          researchContext,
-        },
-        { signal: controller.signal },
-      );
-      if (!mountedRef.current || controller.signal.aborted) return;
-      const fallbackNote =
-        res.fallbackHistory.length > 0
-          ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
-          : '';
-      void persistGeminiQuotaLedger();
-      if (res.providerUsed === 'groq') {
-        markGroq('Connected');
-        recordGroqTelemetry(res.modelUsed, '');
-      } else {
-        markGemini('Connected');
-        recordGeminiTelemetry(res.modelUsed, fallbackNote);
-      }
-      setGeminiScriptAuditByProject((prev) => ({
+    setScriptAuditImportDraft('');
+    setScriptAuditImportOpen(false);
+  };
+
+  const handleToggleAuditIssueStatus = (issueId: string, decision: 'accepted' | 'rejected') => {
+    const targetProjectId = project.id;
+    setExternalScriptAuditByProject((prev) => {
+      const current = prev[targetProjectId];
+      if (!current?.result) return prev;
+      return {
         ...prev,
         [targetProjectId]: {
-          result: res,
-          error: '',
-          busy: false,
-        },
-      }));
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      void persistGeminiQuotaLedger();
-      const msg = err instanceof Error ? err.message : 'تحلیل عمیق با هوش مصنوعی ناموفق بود.';
-      if (msg.includes('نامعتبر') || msg.includes('invalid')) {
-        if (auditStartsWithGroq) markGroq('Invalid');
-        else markGemini('Invalid');
-      } else if (msg.includes('سهمیه روزانه')) {
-        if (auditStartsWithGroq) markGroq('Quota');
-        else markGemini('Quota');
-      } else if (!auditStartsWithGroq && geminiStatus === 'Quota') {
-        markGemini('Not tested');
-      }
-      if (mountedRef.current) {
-        setGeminiScriptAuditByProject((prev) => ({
-          ...prev,
-          [targetProjectId]: {
-            result: prev[targetProjectId]?.result ?? null,
-            error: msg,
-            busy: false,
+          ...current,
+          result: {
+            ...current.result,
+            issues: current.result.issues.map((iss) =>
+              iss.id === issueId
+                ? { ...iss, decision: iss.decision === decision ? 'pending' : decision }
+                : iss,
+            ),
           },
-        }));
-      }
-    } finally {
-      if (geminiScriptAbortRef.current === controller) {
-        geminiScriptAbortRef.current = null;
-      }
-    }
+        },
+      };
+    });
   };
 
   const handleTranslateManualToEnglish = async () => {
@@ -1102,20 +857,7 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleCancelGeminiResearch = () => {
-    liveAbortRef.current?.abort();
-    liveAbortRef.current = null;
-    setGeminiRunningProjectId(null);
-    setGeminiProgress(null);
-  };
-
   const handleBackNavigation = () => {
-    liveAbortRef.current?.abort();
-    liveAbortRef.current = null;
-    geminiScriptAbortRef.current?.abort();
-    geminiScriptAbortRef.current = null;
-    setGeminiRunningProjectId(null);
-    setGeminiProgress(null);
     resetFeedback();
     onBack();
   };
@@ -1131,15 +873,15 @@ export function ProjectPromptStudio({
           ? [`${built.storyCount} خبر · ${built.videoCount} ویدئو پروژه`]
           : []),
       ]
-    : geminiResult
+    : researchSession
       ? [
-          `${geminiResult.providerUsed === 'groq' ? 'Groq' : 'Gemini'}: ${geminiResult.modelUsed}`,
-          `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.youtubeSearch.includedCount : geminiResult.counts.youtubeAccepted} یوتیوب`,
-          `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.opportunityRadar.includedCount + geminiResult.researchSnapshot.pythonScout.includedCount : geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted} رادار/پایتون`,
-          `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.channelAnalyzer.includedCount : geminiResult.counts.channelsAccepted} کانال`,
-          `${geminiResult.counts.webFindingsCount} یافته زنده وب`,
-          ...(geminiResult.counts.rejectedTotal > 0
-            ? [`${geminiResult.counts.rejectedTotal} نویز حذف‌شده`]
+          `نشست پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)})`,
+          `${researchSession.researchSnapshot ? researchSession.researchSnapshot.youtubeSearch.records.length : researchSession.counts.youtubeAccepted} یوتیوب`,
+          `${researchSession.researchSnapshot ? researchSession.researchSnapshot.opportunityRadar.records.length + researchSession.researchSnapshot.pythonScout.records.length : researchSession.counts.radarAccepted + researchSession.counts.pythonAccepted} رادار/پایتون`,
+          `${researchSession.researchSnapshot ? researchSession.researchSnapshot.channelAnalyzer.channels.length : researchSession.counts.channelsAccepted} کانال`,
+          `${researchSession.externalSources.length} منبع وب AI`,
+          ...(researchSession.audit.rejectedItems.length > 0
+            ? [`${researchSession.audit.rejectedItems.length} نویز حذف‌شده`]
             : []),
         ]
       : [
@@ -1161,7 +903,7 @@ export function ProjectPromptStudio({
             glossaryCount: built.glossaryCount,
             verifiedUrlCount: built.audit.verifiedUrlCount,
           }),
-          'موتور تحقیق آفلاین خاموش است — در انتظار «تحقیق هوشمند»',
+          'آماده ساخت بسته مرحله ۱ (خط لوله دستی)',
         ];
 
   const titleIsFa = hasPersianScript(project.name);
@@ -1203,7 +945,7 @@ export function ProjectPromptStudio({
       );
     }
     if (previewTab === 'check') {
-      if (activeGeminiScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt) {
+      if (activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt) {
         return (
           <Action
             title={
@@ -1424,514 +1166,43 @@ export function ProjectPromptStudio({
           )}
         </View>
       ) : (
-        /* Gemini Research Orchestrator */
-        <View style={styles.glassCard}>
-          <View style={styles.cardHeaderRow}>
-            <View style={styles.cardTitleGroup}>
-              <Sparkles size={16} color={palette.nebula} strokeWidth={2} />
-              <Text style={[styles.cardTitle, styles.faRtl]}>دستیار هوشمند تحقیق</Text>
-            </View>
-            {geminiRunning ? (
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel="توقف تحقیق هوشمند"
-                onPress={handleCancelGeminiResearch}
-                style={[styles.liveBtn, styles.liveBtnStop]}
-              >
-                <X size={14} color={palette.danger} strokeWidth={2.2} />
-                <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.danger }]}>
-                  توقف
-                </Text>
-              </PressableFeedback>
-            ) : (
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel="اجرای تحقیق هوشمند"
-                onPress={() => void handleStartGeminiResearch()}
-                style={[styles.liveBtn, styles.liveBtnStart]}
-              >
-                {geminiResult ? (
-                  <RefreshCw size={14} color={palette.nebula} strokeWidth={2.1} />
-                ) : (
-                  <Sparkles size={14} color={palette.nebula} strokeWidth={2.1} />
-                )}
-                <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.nebula }]}>
-                  {geminiResult ? 'اجرای مجدد' : 'تحقیق هوشمند'}
-                </Text>
-              </PressableFeedback>
-            )}
-          </View>
-
-          <Text style={[styles.cardSubtext, styles.faRtl]}>
-            اخبار داخلی اپ (Space News / YouTube News) به این بخش متصل نیستند. دستیار هوشمند تحقیق
-            ابتدا نقشه کوئری‌ها را می‌سازد، ۴ موتور داخلی (یوتیوب، رادار، پایتون اسکات و آنالیز
-            کانال) و اطلاعات ویدئو را اجرا می‌کند، نتایج را بازبینی و در صورت نیاز بازیابی می‌کند،
-            تحقیق زنده وب علمی انجام می‌دهد و داده‌های جدید را بدون حذف نتایج قبلی پروژه انباشت
-            می‌کند.
-          </Text>
-
-          <View style={styles.segmentTrack}>
-            {(
-              [
-                { id: 'auto' as const, label: 'Auto (Gemini→Groq)' },
-                { id: 'gemini' as const, label: 'Gemini' },
-                { id: 'groq' as const, label: 'Groq (gpt-oss-120b)' },
-              ] satisfies readonly { id: AiProviderMode; label: string }[]
-            ).map((opt) => {
-              const selected = aiProviderMode === opt.id;
-              return (
-                <PressableFeedback
-                  key={opt.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    void setAiProviderMode(opt.id);
-                  }}
-                  style={[styles.segmentOption, selected && styles.segmentOptionActive]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.segmentOptionText,
-                      styles.enLtr,
-                      selected && styles.segmentOptionTextActive,
-                    ]}
-                  >
-                    {opt.label}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-
-          {((aiProviderMode === 'gemini' && !geminiConfigured) ||
-            (aiProviderMode === 'groq' && !groqConfigured) ||
-            (aiProviderMode === 'auto' && !geminiConfigured && !groqConfigured)) && (
-            <View style={styles.extractionBanner}>
-              <View style={styles.extractionBannerTextCol}>
-                <Text style={[styles.extractionTitle, styles.faRtl]}>
-                  {aiProviderMode === 'groq'
-                    ? 'کلید Groq API تنظیم نشده است'
-                    : aiProviderMode === 'gemini'
-                      ? 'کلید Gemini API تنظیم نشده است'
-                      : 'کلید Gemini یا Groq API تنظیم نشده است'}
-                </Text>
-                <Text style={[styles.extractionSub, styles.faRtl]}>
-                  برای تحقیق هوشمند و تحلیل عمیق «تست AI»، کلید API خود را در تنظیمات ثبت کنید.
-                </Text>
-              </View>
-              <Action
-                title="تنظیم کلید"
-                tone="nebula"
-                onPress={() =>
-                  router.navigate({ pathname: '/library', params: { setupGemini: '1' } })
-                }
-              />
-            </View>
-          )}
-
-          {/* 4-column summary strip (strictly 0 until research runs) */}
-          <View style={styles.engineStrip}>
-            <View style={styles.engineCell}>
-              <Text style={styles.engineVal}>
-                {geminiResult
-                  ? geminiResult.researchSnapshot
-                    ? geminiResult.researchSnapshot.youtubeSearch.includedCount
-                    : geminiResult.counts.youtubeAccepted
-                  : 0}
-              </Text>
-              <Text style={[styles.engineKey, styles.faRtl]}>یوتیوب</Text>
-            </View>
-            <View style={styles.engineDivider} />
-            <View style={styles.engineCell}>
-              <Text style={styles.engineVal}>
-                {geminiResult
-                  ? geminiResult.researchSnapshot
-                    ? geminiResult.researchSnapshot.opportunityRadar.includedCount +
-                      geminiResult.researchSnapshot.pythonScout.includedCount
-                    : geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted
-                  : 0}
-              </Text>
-              <Text style={[styles.engineKey, styles.faRtl]}>رادار/پایتون</Text>
-            </View>
-            <View style={styles.engineDivider} />
-            <View style={styles.engineCell}>
-              <Text style={styles.engineVal}>
-                {geminiResult
-                  ? geminiResult.researchSnapshot
-                    ? geminiResult.researchSnapshot.channelAnalyzer.includedCount
-                    : geminiResult.counts.channelsAccepted
-                  : 0}
-              </Text>
-              <Text style={[styles.engineKey, styles.faRtl]}>کانال‌ها</Text>
-            </View>
-            <View style={styles.engineDivider} />
-            <View style={styles.engineCell}>
-              <Text style={styles.engineVal}>
-                {geminiResult ? geminiResult.counts.webFindingsCount : 0}
-              </Text>
-              <Text style={[styles.engineKey, styles.faRtl]}>علم زنده وب</Text>
-            </View>
-          </View>
-
-          {geminiRunning && geminiProgress && (
-            <View style={styles.liveProgressWrap}>
-              <View style={styles.liveProgressTop}>
-                <ActivityIndicator size="small" color={palette.nebula} />
-                <Text style={[styles.liveProgressText, styles.faRtl]}>
-                  {displayFaText(geminiProgress.messageFa)}
-                  {geminiProgress.activeModel
-                    ? ` (${geminiProgress.activeProvider === 'groq' ? 'Groq · ' : ''}${geminiProgress.activeModel})`
-                    : ''}
-                </Text>
-                <Text style={styles.liveProgressPct}>{geminiProgress.progressPct}%</Text>
-              </View>
-              <Text style={[styles.liveQueryText, styles.enLtr]}>
-                Stage: {geminiProgress.stage} · Cycle {geminiProgress.round}/
-                {geminiProgress.maxRounds}
-                {typeof geminiProgress.schedulerWaitRemainingSec === 'number' &&
-                geminiProgress.schedulerWaitRemainingSec > 0
-                  ? ` · AI cooldown wait: ${geminiProgress.schedulerWaitRemainingSec}s`
-                  : ''}
-              </Text>
-              <View style={styles.liveTrack}>
-                <View
-                  style={[
-                    styles.liveFill,
-                    { width: `${Math.max(6, Math.min(100, geminiProgress.progressPct))}%` },
-                  ]}
-                />
-              </View>
-            </View>
-          )}
-
-          {!geminiRunning && geminiResult && (
-            <View style={styles.liveSummaryWrap}>
-              <View style={styles.liveSummaryRow}>
-                <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
-                <View style={{ flex: 1, gap: 2 }}>
-                  <Text style={[styles.liveQueryText, styles.enLtr]}>
-                    {geminiResult.providerUsed === 'groq' ? 'GROQ · ' : ''}
-                    {geminiResult.modelUsed} · R{geminiResult.roundsCompleted}
-                    {typeof geminiResult.refinementCyclesCompleted === 'number'
-                      ? ` (refine ${geminiResult.refinementCyclesCompleted})`
-                      : ''}
-                    {geminiResult.functionCallingOutcome === 'model_switched'
-                      ? ' · Function Calling (Model Switched)'
-                      : geminiResult.functionCallingOutcome === 'no_fc_model'
-                        ? ' · No FC Model → Fallback'
-                        : geminiResult.functionCallingOutcome === 'deterministic_fallback'
-                          ? ' · Deterministic Fallback'
-                          : geminiResult.functionCallingOutcome === 'gemini_failed'
-                            ? ' · Planning Failed'
-                            : geminiResult.orchestrationMode
-                              ? ` · ${
-                                  geminiResult.orchestrationMode === 'four_engine_direct'
-                                    ? '4-Engine Direct'
-                                    : geminiResult.orchestrationMode === 'function_calling'
-                                      ? 'Function Calling'
-                                      : 'JSON Fallback'
-                                }`
-                              : ''}
-                    {geminiResult.stopReason ? ` · ${geminiResult.stopReason}` : ''}
-                    {geminiResult.sufficiencyStatus
-                      ? ` · ${geminiResult.sufficiencyStatus}`
-                      : ''}
-                    {geminiResult.fallbackUsed ? ' · FALLBACK' : ''}
-                    {geminiResult.projectBillingBlocked
-                      ? ' · Project Billing Blocked'
-                      : geminiResult.groundingBillingBlocked
-                        ? ' · Grounding Billing Blocked'
-                        : ''}
-                    {geminiResult.researchSnapshot?.freshness
-                      ? ` · ${geminiResult.researchSnapshot.freshness}`
-                      : ''}
-                    {geminiResult.accumulationMeta &&
-                    geminiResult.accumulationMeta.accumulatedRunsCount > 1
-                      ? ` · accumulated(${geminiResult.accumulationMeta.accumulatedRunsCount})`
-                      : ''}
-                    {geminiResult.budgetSummary
-                      ? ` · ${geminiResult.budgetSummary.httpAttemptsUsed}/${geminiResult.budgetSummary.maxHttpAttempts} http · ${(geminiResult.budgetSummary.geminiApiCalls ?? 0) + (geminiResult.budgetSummary.groqApiCalls ?? 0)} api · ${geminiResult.budgetSummary.totalToolCalls} tools`
-                      : typeof geminiResult.httpAttempts === 'number'
-                        ? ` · ${geminiResult.httpAttempts} http`
-                        : ''}
-                    {' · '}
-                    {geminiResult.liveResearchStatus === 'grounded'
-                      ? 'Web Grounded'
-                      : geminiResult.liveResearchStatus === 'unavailable'
-                        ? 'Web Grounding Unavailable'
-                        : geminiResult.liveResearchStatus === 'failed'
-                          ? 'Partial (AI Failed)'
-                          : geminiResult.liveResearchStatus === 'ungrounded'
-                            ? 'Ungrounded'
-                            : geminiResult.sourceMode === 'google_grounded'
-                              ? 'Web Grounded'
-                              : '4-Engine Only'}
-                  </Text>
-                  <Text style={[styles.liveSummaryText, styles.faRtl]}>
-                    {displayFaText(
-                      geminiResult.researchSnapshot
-                        ? `۴ موتور: YT=${geminiResult.researchSnapshot.youtubeSearch.status}(${geminiResult.researchSnapshot.youtubeSearch.includedCount}) · Radar=${geminiResult.researchSnapshot.opportunityRadar.status}(${geminiResult.researchSnapshot.opportunityRadar.includedCount}) · Python=${geminiResult.researchSnapshot.pythonScout.status}(${geminiResult.researchSnapshot.pythonScout.includedCount}) · Channels=${geminiResult.researchSnapshot.channelAnalyzer.status}(${geminiResult.researchSnapshot.channelAnalyzer.includedCount}) · وب زنده: ${geminiResult.counts.webFindingsCount}${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک)` : ''}${(geminiResult.verifiedWebDomainsCount ?? 0) > 0 ? ` · ${geminiResult.verifiedWebDomainsCount} دامنه` : ''}${(geminiResult.externalVideoCandidates?.length ?? 0) > 0 ? ` · کاندید وب: ${geminiResult.externalVideoCandidates?.length}` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`
-                        : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.webFindingsCount} یافته علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
-                    )}
-                  </Text>
-                </View>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  onPress={() => setGeminiProofExpanded((v) => !v)}
-                  style={styles.lenChip}
-                >
-                  <Text style={[styles.lenText, styles.faRtl]}>
-                    {geminiProofExpanded ? 'بستن جزئیات' : 'گزارش ممیزی'}
-                  </Text>
-                </PressableFeedback>
-              </View>
-
-              {geminiResult.audit.episodeBrief &&
-                (geminiResult.audit.episodeBrief.unfairAdvantageAngle ||
-                  geminiResult.audit.episodeBrief.persianSummaryFa) && (
-                  <View style={styles.geminiHighlightCard}>
-                    {!!geminiResult.audit.episodeBrief.unfairAdvantageAngle && (
-                      <Text style={[styles.geminiHighlightTitle, styles.enLtr]}>
-                        Angle: {geminiResult.audit.episodeBrief.unfairAdvantageAngle}
-                      </Text>
-                    )}
-                    {!!geminiResult.audit.episodeBrief.persianSummaryFa && (
-                      <Text style={[styles.geminiHighlightSummary, styles.faRtl]}>
-                        {displayFaText(geminiResult.audit.episodeBrief.persianSummaryFa)}
-                      </Text>
-                    )}
-                  </View>
-                )}
-
-              {geminiResult.failoverEvent && (
-                <Text style={[styles.liveWarnText, styles.enLtr]}>
-                  • Auto Failover: {geminiResult.failoverEvent.fromProvider.toUpperCase()} →{' '}
-                  {geminiResult.failoverEvent.toProvider.toUpperCase()} at stage{' '}
-                  {geminiResult.failoverEvent.stage} ({geminiResult.failoverEvent.errorKind})
-                </Text>
-              )}
-              {geminiResult.groundingWarning && (
-                <Text style={[styles.liveWarnText, styles.faRtl]}>
-                  {displayFaText(`• ${geminiResult.groundingWarning}`)}
-                </Text>
-              )}
-              {geminiResult.warnings.map((w) => (
-                <Text key={w} style={[styles.liveWarnText, styles.faRtl]}>
-                  {displayFaText(`• ${w}`)}
-                </Text>
-              ))}
-
-              {geminiProofExpanded && (
-                <View style={styles.auditList}>
-                  {geminiResult.schedulerStats && (
-                    <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
-                      Scheduler → {geminiResult.schedulerStats.totalScheduledCalls} AI calls ·{' '}
-                      {Math.round(geminiResult.schedulerStats.minIntervalMs / 1000)}s spacing ·{' '}
-                      {geminiResult.schedulerStats.waitsCount ??
-                        geminiResult.schedulerStats.waitEvents.length}{' '}
-                      waits ({Math.round(geminiResult.schedulerStats.totalWaitMs / 1000)}s)
-                      {geminiResult.tokenBudgetReport
-                        ? ` · Est. tokens: ${(geminiResult.tokenBudgetReport.totalEstimatedPromptTokens ?? 0).toLocaleString('en-US')} (compactions=${geminiResult.tokenBudgetReport.compactionsApplied ?? geminiResult.tokenBudgetReport.calls.filter((c) => c.compacted).length})`
-                        : ''}
-                    </Text>
-                  )}
-                  {geminiResult.initialPlan && (
-                    <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
-                      Initial Plan → {geminiResult.initialPlan.topicInterpretation}
-                      {geminiResult.initialPlan.disambiguationRisk
-                        ? ` · Risk: ${geminiResult.initialPlan.disambiguationRisk}`
-                        : ''}
-                    </Text>
-                  )}
-                  <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
-                    Plan ({geminiResult.lastPlan.executionSource ?? (geminiResult.fallbackUsed ? 'fallback' : 'gemini')}) →{' '}
-                    {geminiResult.lastPlan.scienceSearch
-                      ? `Science: "${geminiResult.lastPlan.scienceSearch.newsQuery}" · Papers: "${geminiResult.lastPlan.scienceSearch.paperQuery}" · `
-                      : ''}
-                    YT:{' '}
-                    {geminiResult.lastPlan.executedYoutubeRuns &&
-                    geminiResult.lastPlan.executedYoutubeRuns.length > 0
-                      ? geminiResult.lastPlan.executedYoutubeRuns
-                          .map(
-                            (r) =>
-                              `"${r.query}" (order=${r.order}, duration=${r.duration}, days=${r.days}, count=${r.count}, lang=${r.language || 'any'}, region=${r.region || 'global'}, src=${r.executionSource ?? 'auto'})`,
-                          )
-                          .join(' + ')
-                      : 'not executed'}{' '}
-                    · Radar:{' '}
-                    {geminiResult.lastPlan.executedRadarRuns &&
-                    geminiResult.lastPlan.executedRadarRuns.length > 0
-                      ? geminiResult.lastPlan.executedRadarRuns
-                          .map(
-                            (r) =>
-                              `"${r.query}" (order=${r.order}, duration=${r.duration}, days=${r.days}, count=${r.count}, lang=${r.language || 'any'}, src=${r.executionSource ?? 'auto'})`,
-                          )
-                          .join(' + ')
-                      : 'not executed'}{' '}
-                    · Python:{' '}
-                    {geminiResult.lastPlan.executedPythonRuns &&
-                    geminiResult.lastPlan.executedPythonRuns.length > 0
-                      ? geminiResult.lastPlan.executedPythonRuns
-                          .map((r) =>
-                            r.enabled
-                              ? `"${r.topic}" (since=${r.since}, length=${r.length}, sort=${r.sort}, maxResults=${r.maxResults}, src=${r.executionSource ?? 'auto'})`
-                              : `off (src=${r.executionSource ?? 'auto'})`,
-                          )
-                          .join(' + ')
-                      : 'not executed'}{' '}
-                    · Channels:{' '}
-                    {geminiResult.lastPlan.channelAnalyzerSources &&
-                    geminiResult.lastPlan.channelAnalyzerSources.length > 0
-                      ? geminiResult.lastPlan.channelAnalyzerSources
-                          .map((c) => `${c.target} (${c.executionSource})`)
-                          .join(', ')
-                      : geminiResult.lastPlan.channelAnalyzerTargets.join(', ') || 'none'}
-                  </Text>
-                  {geminiResult.researchSnapshot?.pythonScout.status === 'skipped' &&
-                    geminiResult.researchSnapshot.pythonScout.skippedReason && (
-                      <Text style={[styles.liveWarnText, styles.enLtr]}>
-                        Python Scout skipped:{' '}
-                        {geminiResult.researchSnapshot.pythonScout.skippedReason}
-                      </Text>
-                    )}
-                  {geminiResult.toolExecutionLog && geminiResult.toolExecutionLog.length > 0 && (
-                    <View style={{ gap: 2 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.enLtr]}>
-                        Tool calls ({geminiResult.toolExecutionLog.length}):
-                      </Text>
-                      {(() => {
-                        const seen = new Map<string, number>();
-                        return geminiResult.toolExecutionLog.slice(0, 12).map((entry) => {
-                          const base = `${entry.name}-${entry.status}-${entry.argsSummary || entry.summary}`;
-                          const n = (seen.get(base) ?? 0) + 1;
-                          seen.set(base, n);
-                          const stableKey = n === 1 ? base : `${base}#${n}`;
-                          return (
-                            <Text
-                              key={stableKey}
-                              style={[styles.checkerFindingDetail, styles.enLtr]}
-                            >
-                              [{entry.status}] {entry.name}: {entry.summary}
-                            </Text>
-                          );
-                        });
-                      })()}
-                    </View>
-                  )}
-                  {(geminiResult.externalVideoCandidates?.length ?? 0) > 0 && (
-                    <View style={{ gap: 3 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        کاندیدهای ویدئویی کشف‌شده از وب (بدون امتیاز ساختگی رادار ·{' '}
-                        {geminiResult.externalVideoCandidates?.length}):
-                      </Text>
-                      {geminiResult.externalVideoCandidates?.slice(0, 4).map((ev) => (
-                        <Text
-                          key={`${ev.videoId}-${ev.url}`}
-                          style={[styles.checkerFindingDetail, styles.enLtr]}
-                        >
-                          • {ev.title} ({ev.channel} · views:{' '}
-                          {typeof ev.views === 'number' ? ev.views.toLocaleString('en-US') : 'n/a'})
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                  {geminiResult.fallbackHistory.length > 0 && (
-                    <Text style={[styles.liveWarnText, styles.enLtr]}>
-                      Fallback ({geminiResult.fallbackHistory.length}):{' '}
-                      {geminiResult.fallbackHistory
-                        .slice(0, 6)
-                        .map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`)
-                        .join(', ')}
-                      {geminiResult.fallbackHistory.length > 6 ? ' …' : ''}
-                    </Text>
-                  )}
-                  {geminiResult.audit.acceptedNews.length > 0 && (
-                    <View style={{ gap: 4 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        اخبار فضایی تأییدشده ({geminiResult.audit.acceptedNews.length}):
-                      </Text>
-                      {geminiResult.audit.acceptedNews.slice(0, 5).map((item) => (
-                        <Text
-                          key={`${item.id}-${item.url}`}
-                          style={[styles.checkerFindingDetail, styles.enLtr]}
-                        >
-                          • [{item.source}] {item.title} — {item.keyTakeaway}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                  {geminiResult.audit.acceptedYouTubeUpdates.length > 0 && (
-                    <View style={{ gap: 4 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        آپدیت‌های مرتبط یوتیوب ({geminiResult.audit.acceptedYouTubeUpdates.length}):
-                      </Text>
-                      {geminiResult.audit.acceptedYouTubeUpdates.slice(0, 4).map((item) => (
-                        <Text
-                          key={`${item.url}-${item.title}`}
-                          style={[styles.checkerFindingDetail, styles.enLtr]}
-                        >
-                          • [{item.source}] {item.title} — {item.relevanceNote}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                  {geminiResult.audit.rejectedItems.length > 0 && (
-                    <View style={{ gap: 4 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        موارد نامرتبط حذف‌شده ({geminiResult.audit.rejectedItems.length}
-                        ):
-                      </Text>
-                      {geminiResult.audit.rejectedItems.slice(0, 8).map((item) => (
-                        <Text
-                          key={`${item.tab}-${item.idOrHandle || item.label}-${item.reason}`}
-                          style={[styles.checkerExampleText, styles.faRtl]}
-                        >
-                          {displayFaText(`[${item.tab}] ${item.label} — ${item.reason}`)}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                  {geminiResult.audit.webFindings.length > 0 && (
-                    <View style={{ gap: 4 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        یافته‌های علمی تأییدشده ({geminiResult.audit.webFindings.length}):
-                      </Text>
-                      {geminiResult.audit.webFindings.slice(0, 6).map((wf) => (
-                        <Text
-                          key={`${wf.url}-${wf.title}`}
-                          style={[styles.checkerFindingDetail, styles.enLtr]}
-                        >
-                          • [
-                          {wf.isPreprint
-                            ? 'PREPRINT'
-                            : wf.peerReviewed
-                              ? 'Peer-reviewed'
-                              : wf.epistemicStatus}
-                          ] {wf.title} ({wf.sourceName}) — {wf.url}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                  {(geminiResult.dataLimitations?.length ?? 0) > 0 && (
-                    <View style={{ gap: 3 }}>
-                      <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        محدودیت‌های داده ({geminiResult.dataLimitations?.length}):
-                      </Text>
-                      {geminiResult.dataLimitations?.slice(0, 5).map((lim) => (
-                        <Text key={lim} style={[styles.liveWarnText, styles.enLtr]}>
-                          • {lim}
-                        </Text>
-                      ))}
-                    </View>
-                  )}
-                </View>
-              )}
-            </View>
-          )}
-
-          {!geminiRunning && !!geminiError && <ErrorBanner>{geminiError}</ErrorBanner>}
-        </View>
+        <ManualResearchPipelineCard
+          projectId={project.id}
+          projectName={project.name}
+          projectDescription={project.description ?? ''}
+          prefs={
+            storedPrefs ?? {
+              promptSourceMode,
+              workflow,
+              mode,
+              tone,
+              audienceDepth,
+              longLength,
+              shortLength,
+              requireWebVerification,
+              includeChannelIdentity,
+              includeCosyVoicePlan,
+              pillar,
+              narrativeMode,
+              productionLevel,
+              persianStyle,
+              includeProjectLinksInManual,
+              customFocus,
+              selectedAngle,
+              manualTopic,
+              manualBrief,
+            }
+          }
+          resolvedPillar={built.resolvedPillar.id}
+          resolvedNarrativeMode={built.resolvedNarrativeMode.id}
+          selectedCosyCodes={built.embeddedCosyVoiceCodes}
+          session={researchSession}
+          onSaveSession={(nextSession) => {
+            setProjectResearchSession(project.id, nextSession);
+            setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
+          }}
+          onClearNotice={resetFeedback}
+        />
       )}
 
       {/* Workflow & Output Mode */}
@@ -1985,13 +1256,13 @@ export function ProjectPromptStudio({
           {workflow === 'phase2' && (
             <View style={{ gap: 7 }}>
               {!isManualMode &&
-                (geminiResult?.audit.episodeBrief?.recommendedTitles.length ?? 0) > 0 && (
+                (researchSession?.audit.episodeBrief?.recommendedTitles.length ?? 0) > 0 && (
                   <View style={{ gap: 5 }}>
                     <Text style={[styles.toneHint, styles.faRtl]}>
                       انتخاب سریع از تیترهای پیشنهادی (یا تیتر خودت را پایین بچسبان):
                     </Text>
                     <View style={styles.chipRow}>
-                      {geminiResult?.audit.episodeBrief?.recommendedTitles.map((titleSeed) => {
+                      {researchSession?.audit.episodeBrief?.recommendedTitles.map((titleSeed) => {
                         const chosen = selectedAngle.trim() === titleSeed.trim();
                         return (
                           <PressableFeedback
@@ -2786,9 +2057,13 @@ export function ProjectPromptStudio({
     </View>
   );
 
-  const renderWorkspacePane = () => (
+  const renderWorkspacePane = () => {
+    const curatedRefCount = researchSession
+      ? researchSession.audit.acceptedVideos.length + researchSession.audit.acceptedChannels.length
+      : 0;
+    return (
     <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
-      {!isManualMode && geminiResult && (
+      {!isManualMode && researchSession && curatedRefCount > 0 ? (
         <View
           style={[
             styles.noticeBox,
@@ -2798,18 +2073,17 @@ export function ProjectPromptStudio({
           <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl, { color: palette.live }]}>
             {displayFaText(
-              `پرامپت متصل به تحقیق تأییدشده ${geminiResult.providerUsed === 'groq' ? 'Groq' : 'Gemini'} (${geminiResult.modelUsed}) — تغییر تنظیمات پایین پرامپت را آنی به‌روز می‌کند.`,
+              `پرامپت متصل به نشست پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب AI-reported) — تغییر تنظیمات پایین پرامپت را آنی به‌روز می‌کند.`,
             )}
           </Text>
         </View>
-      )}
-      {!isManualMode && !geminiResult && (
+      ) : null}
+      {!isManualMode && (!researchSession || curatedRefCount === 0) && (
         <View style={styles.noticeBox}>
           <Sparkles size={15} color={palette.nebula} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl]}>
-            تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است. برای
-            دریافت مرجع‌های ممیزی‌شده یوتیوب، رادار، پایتون اسکات، آنالیز کانال و منابع زنده وب علمی
-            دکمه «تحقیق هوشمند» را بزنید.
+            پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است. برای افزودن داده‌های ممیزی‌شده چهار موتور
+            و منابع وب علمی، از کارت «خط لوله تحقیق دستی» بسته مرحله ۱ را بسازید و پاسخ AI را Import کنید.
           </Text>
         </View>
       )}
@@ -2906,10 +2180,10 @@ export function ProjectPromptStudio({
           <View style={styles.previewMetaActions}>
             {previewTab !== 'check' ? (
               <>
-                {geminiResult && !isManualMode && (
+                {researchSession && !isManualMode && (
                   <View style={[styles.lenChip, styles.lenChipActive]}>
                     <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                      خروجی تأییدشده تحقیق هوشمند
+                      متصل به نشست پژوهش دستی
                     </Text>
                   </View>
                 )}
@@ -2982,13 +2256,19 @@ export function ProjectPromptStudio({
                 </PressableFeedback>
                 <PressableFeedback
                   accessibilityRole="button"
-                  isDisabled={geminiScriptBusy}
-                  onPress={() => void handleRunGeminiScriptAudit()}
+                  onPress={() => void handleExportScriptAuditPackage()}
                   style={[styles.lenChip, styles.lenChipActive]}
                 >
                   <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                    {geminiScriptBusy ? 'در حال تحلیل عمیق…' : 'تحلیل عمیق با هوش مصنوعی'}
+                    ساخت بسته ممیزی AI
                   </Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => setScriptAuditImportOpen((v) => !v)}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
                 </PressableFeedback>
                 {scriptAudit?.extraction.extracted && (
                   <>
@@ -3116,7 +2396,54 @@ export function ProjectPromptStudio({
                 )}
               </View>
             )}
-            {!!geminiScriptError && <ErrorBanner>{geminiScriptError}</ErrorBanner>}
+            {scriptAuditImportOpen && (
+              <View style={[styles.checkerScoreCard, { gap: 8 }]}>
+                <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                  Import پاسخ JSON ممیزی اسکریپت (بدون API)
+                </Text>
+                <View style={styles.checkerActionsRow}>
+                  {Platform.OS === 'web' && (
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void pickUtf8TextFileOnWeb().then((picked) => {
+                          if (picked.ok && picked.content) {
+                            void handleImportScriptAuditResponse(picked.content);
+                          }
+                        });
+                      }}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>انتخاب فایل JSON/MD</Text>
+                    </PressableFeedback>
+                  )}
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    onPress={() => void handleImportScriptAuditResponse()}
+                    style={[styles.lenChip, styles.lenChipActive]}
+                  >
+                    <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
+                      اعتبارسنجی و ثبت پاسخ
+                    </Text>
+                  </PressableFeedback>
+                </View>
+                <TextInput
+                  value={scriptAuditImportDraft}
+                  onChangeText={setScriptAuditImportDraft}
+                  placeholder="Paste script_audit JSON response from your external AI here..."
+                  placeholderTextColor={palette.quiet}
+                  multiline
+                  textAlignVertical="top"
+                  style={[styles.checkerInput, styles.enLtr, { minHeight: 96 }]}
+                />
+              </View>
+            )}
+            {!!externalScriptAuditNotice && (
+              <Text style={[styles.toneHint, styles.faRtl, { color: palette.live }]}>
+                {displayFaText(externalScriptAuditNotice)}
+              </Text>
+            )}
+            {!!externalScriptAuditError && <ErrorBanner>{externalScriptAuditError}</ErrorBanner>}
             {twoFileConsistency && (
               <View
                 style={[
@@ -3171,33 +2498,30 @@ export function ProjectPromptStudio({
                 ))}
               </View>
             )}
-            {activeGeminiScriptAudit && (
+            {activeExternalScriptAudit && (
               <View style={styles.checkerResults}>
                 <View style={styles.extractionBanner}>
                   <View style={styles.extractionBannerTextCol}>
                     <Text style={[styles.extractionTitle, styles.faRtl]}>
                       {displayFaText(
-                        `تحلیل هوشمند (${activeGeminiScriptAudit.modelUsed}) — امتیاز ${activeGeminiScriptAudit.overallScore}/100`,
+                        `ممیزی واردشده از AI خارجی — امتیاز ${activeExternalScriptAudit.overallScore}/100`,
                       )}
                     </Text>
                     <Text style={[styles.checkerMetricsText, styles.faRtl]}>
                       {displayFaText(
-                        `انسانی: ${activeGeminiScriptAudit.humanScore} · ریتم: ${activeGeminiScriptAudit.rhythmScore} · صداقت علمی: ${activeGeminiScriptAudit.epistemicScore} · CosyVoice: ${activeGeminiScriptAudit.ttsScore}`,
+                        `انسانی: ${activeExternalScriptAudit.humanScore} · ریتم: ${activeExternalScriptAudit.rhythmScore} · صداقت علمی: ${activeExternalScriptAudit.epistemicScore} · CosyVoice: ${activeExternalScriptAudit.ttsScore}`,
                       )}
                     </Text>
                     <Text style={[styles.extractionSub, styles.faRtl]}>
-                      {displayFaText(activeGeminiScriptAudit.verdictLabelFa)}
+                      {displayFaText(activeExternalScriptAudit.verdictLabelFa)}
                     </Text>
                     <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
-                      {displayFaText(activeGeminiScriptAudit.summaryFa)}
+                      {displayFaText(activeExternalScriptAudit.summaryFa)}
                     </Text>
                   </View>
                 </View>
-                {activeGeminiScriptAudit.issues.map((issue) => (
-                  <View
-                    key={`${issue.category}-${issue.severity}-${issue.titleFa}-${issue.example ?? ''}`}
-                    style={styles.checkerFinding}
-                  >
+                {activeExternalScriptAudit.issues.map((issue) => (
+                  <View key={issue.id} style={styles.checkerFinding}>
                     <View style={styles.auditRow}>
                       {issue.severity === 'critical' ? (
                         <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
@@ -3213,12 +2537,60 @@ export function ProjectPromptStudio({
                     <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
                       {displayFaText(issue.detailFa)}
                     </Text>
-                    {issue.example ? (
-                      <Text style={[styles.checkerExampleText, styles.enLtr]}>{issue.example}</Text>
+                    {issue.lineOrSegment ? (
+                      <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                        Location: {issue.lineOrSegment}
+                      </Text>
                     ) : null}
+                    {issue.excerpt ? (
+                      <Text style={[styles.checkerExampleText, styles.enLtr]}>{issue.excerpt}</Text>
+                    ) : null}
+                    {issue.suggestedFix ? (
+                      <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
+                        Suggested fix: {issue.suggestedFix}
+                      </Text>
+                    ) : null}
+                    <View style={styles.checkerActionsRow}>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => handleToggleAuditIssueStatus(issue.id, 'accepted')}
+                        style={[
+                          styles.lenChip,
+                          issue.decision === 'accepted' && styles.lenChipActive,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.lenText,
+                            styles.faRtl,
+                            issue.decision === 'accepted' && styles.lenTextActive,
+                          ]}
+                        >
+                          {issue.decision === 'accepted' ? 'پذیرفته شد' : 'پذیرش'}
+                        </Text>
+                      </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => handleToggleAuditIssueStatus(issue.id, 'rejected')}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>
+                          {issue.decision === 'rejected' ? 'رد شد' : 'رد'}
+                        </Text>
+                      </PressableFeedback>
+                      {issue.suggestedFix ? (
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void Clipboard.setStringAsync(issue.suggestedFix ?? '')}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>کپی اصلاح</Text>
+                        </PressableFeedback>
+                      ) : null}
+                    </View>
                   </View>
                 ))}
-                {!!activeGeminiScriptAudit.fixPromptEn && (
+                {!!activeExternalScriptAudit.fixPromptEn && (
                   <Action
                     title={
                       copiedTarget === 'fix'
@@ -3360,7 +2732,8 @@ export function ProjectPromptStudio({
         )}
       </View>
     </View>
-  );
+    );
+  };
 
   const renderTopChrome = () => (
     <View style={[styles.topHeaderBlock, isWideDesktop && styles.studioFrameWide]}>
@@ -3378,16 +2751,6 @@ export function ProjectPromptStudio({
         </PressableFeedback>
 
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-          <GeminiApiStatusPill
-            compact
-            configured={geminiConfigured}
-            status={geminiStatus}
-            groqConfigured={groqConfigured}
-            groqStatus={groqStatus}
-            aiProviderMode={aiProviderMode}
-            accessibilityLabel="Configure AI Research API keys in Settings"
-            onPress={() => router.navigate({ pathname: '/library', params: { setupGemini: '1' } })}
-          />
           {/* Single unified interactive Readiness pill — toggles checklist drawer */}
           <PressableFeedback
             accessibilityRole="button"
@@ -4045,7 +3408,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       fontSize: 11,
       lineHeight: 16,
     },
-    geminiHighlightCard: {
+    researchHighlightCard: {
       marginTop: 4,
       padding: 10,
       borderRadius: 12,
@@ -4054,13 +3417,13 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       backgroundColor: palette.nebulaSoft,
       gap: 4,
     },
-    geminiHighlightTitle: {
+    researchHighlightTitle: {
       color: palette.text,
       fontSize: 11.5,
       fontWeight: '700',
       lineHeight: 16,
     },
-    geminiHighlightSummary: {
+    researchHighlightSummary: {
       color: palette.faText,
       fontSize: 11.5,
       lineHeight: 17,

@@ -6,11 +6,12 @@ import type {
   FourEngineResearchSnapshot,
   OpportunityRadarEngineRecord,
   OpportunityRadarRunRecord,
+  PlanSource,
   PythonScoutRunRecord,
   VideoIntelligenceRecord,
   YouTubeSearchEngineRecord,
   YouTubeSearchRunRecord,
-} from './gemini-types';
+} from './research-types';
 import type { OpportunityAnalysis } from './opportunity';
 import type { AndroidPythonScoutResponse } from './python-scout';
 import type { Options, Video } from './youtube';
@@ -113,7 +114,7 @@ export interface YouTubeRunInput {
   query: string;
   options?: Options;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
+  executionSource?: PlanSource;
   videos: readonly Video[];
   fromCache?: boolean;
   error?: string;
@@ -125,7 +126,7 @@ export interface RadarRunInput {
   query: string;
   options?: Options;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
+  executionSource?: PlanSource;
   analysis: OpportunityAnalysis | null;
   fromCache?: boolean;
   error?: string;
@@ -137,7 +138,7 @@ export interface PythonRunInput {
   topic: string;
   options?: Record<string, unknown>;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
+  executionSource?: PlanSource;
   response: AndroidPythonScoutResponse | null;
   fromCache?: boolean;
   error?: string;
@@ -147,7 +148,7 @@ export interface PythonRunInput {
 
 export interface ChannelRunInput {
   targets: readonly string[];
-  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
+  executionSource?: PlanSource;
   analyses: readonly ChannelAnalysis[];
   fromCache?: boolean;
   errors: readonly string[];
@@ -186,6 +187,8 @@ export interface BuildFourEngineSnapshotInput {
   channelRuns?: readonly ChannelRunInput[];
   videoIntelligence?: readonly VideoIntelligenceRecord[];
   videoIntelligenceErrors?: readonly string[];
+  /** Optional override to retain full collected records in manual export snapshots. */
+  maxRecordsOverride?: number;
 }
 
 function mapYouTubeVideos(
@@ -392,10 +395,14 @@ export function buildFourEngineSnapshot(
           },
         ];
 
+  const ytLimit = input.maxRecordsOverride ?? MAX_YT_RECORDS_IN_SNAPSHOT;
+  const radarLimit = input.maxRecordsOverride ?? MAX_RADAR_RECORDS_IN_SNAPSHOT;
+  const pythonLimit = input.maxRecordsOverride ?? MAX_PYTHON_RECORDS_IN_SNAPSHOT;
+
   const ytRuns: YouTubeSearchRunRecord[] = ytRunInputs.map((run, index) => {
     const runAt = run.retrievedAt ?? collectedAt;
     const totalAvailable = run.videos.length;
-    const records = mapYouTubeVideos(run.videos, run.query, runAt, MAX_YT_RECORDS_IN_SNAPSHOT);
+    const records = mapYouTubeVideos(run.videos, run.query, runAt, ytLimit);
     const omittedCount = Math.max(0, totalAvailable - records.length);
     const status: EngineRunStatus = run.skippedReason
       ? 'skipped'
@@ -480,7 +487,7 @@ export function buildFourEngineSnapshot(
       run.analysis,
       run.query,
       runAt,
-      MAX_RADAR_RECORDS_IN_SNAPSHOT,
+      radarLimit,
     );
     const status: EngineRunStatus = run.skippedReason
       ? 'skipped'
@@ -491,6 +498,7 @@ export function buildFourEngineSnapshot(
           : 'empty';
     return {
       runIndex: index + 1,
+      runId: `radar_r${index + 1}_${runAt}`,
       status,
       query: run.query,
       options: safeOptionsRecord(run.options),
@@ -557,7 +565,7 @@ export function buildFourEngineSnapshot(
     const pyRows = run.response?.rows ?? [];
     const totalAvailable = pyRows.length;
     const records: Array<Record<string, unknown>> = pyRows
-      .slice(0, MAX_PYTHON_RECORDS_IN_SNAPSHOT)
+      .slice(0, pythonLimit)
       .map((row) => ({ ...row }));
     const omittedCount = Math.max(0, totalAvailable - records.length);
     const status: EngineRunStatus = run.skippedReason
@@ -737,6 +745,18 @@ export function buildFourEngineSnapshot(
       medianViewsPerDay: primaryRadarRun?.medianViewsPerDay ?? null,
       avgEngagementPct: primaryRadarRun?.avgEngagementPct ?? null,
       marketSignal: primaryRadarRun?.marketSignal,
+      baseline: primaryRadarRun
+        ? {
+            runId: primaryRadarRun.runId ?? `radar_r${primaryRadarRun.runIndex}_${primaryRadarRun.retrievedAt}`,
+            query: primaryRadarRun.query,
+            methodology: primaryRadarRun.methodology,
+            sampleConfidence: primaryRadarRun.sampleConfidence,
+            medianViews: primaryRadarRun.medianViews,
+            medianViewsPerDay: primaryRadarRun.medianViewsPerDay,
+            sampleSize: primaryRadarRun.totalAvailable,
+            retrievedAt: primaryRadarRun.retrievedAt,
+          }
+        : undefined,
       retrievedAt: primaryRadarRun?.retrievedAt ?? collectedAt,
       fromCache: radarRuns.length > 0 && radarRuns.every((r) => r.fromCache),
       totalAvailable: radarTotal,
@@ -845,7 +865,7 @@ export function collectSnapshotUrls(snapshot: FourEngineResearchSnapshot | undef
   return Array.from(new Set(urls));
 }
 
-export function formatFourEngineSnapshotForGemini(snapshot: FourEngineResearchSnapshot): string {
+export function formatFourEngineSnapshotForExternalAi(snapshot: FourEngineResearchSnapshot): string {
   const payload = {
     collectedAt: snapshot.collectedAt,
     freshness: snapshot.freshness,
@@ -958,7 +978,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (ytRuns && ytRuns.length > 1) {
     for (const run of ytRuns) {
       lines.push(
-        `- **Run #${run.runIndex}** (status: ${run.status}, ${run.includedCount}/${run.totalAvailable}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'fallback' ? ', FALLBACK' : ''}, retrieved: ${run.retrievedAt}, query: "${run.query}"${formatOptionsInline(run.options)}):`,
+        `- **Run #${run.runIndex}** (status: ${run.status}, ${run.includedCount}/${run.totalAvailable}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'user_override' ? ', USER_OVERRIDE' : ''}, retrieved: ${run.retrievedAt}, query: "${run.query}"${formatOptionsInline(run.options)}):`,
       );
       if (run.records.length === 0) {
         lines.push(`  * No records returned${run.error ? ` (${run.error})` : ''}.`);
@@ -1021,7 +1041,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (radarRuns && radarRuns.length > 1) {
     for (const run of radarRuns) {
       lines.push(
-        `- **Radar Run #${run.runIndex}** (query: "${run.query}"${formatOptionsInline(run.options)} | status: ${run.status} | ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'fallback' ? ' | FALLBACK' : ''} | retrieved: ${run.retrievedAt} | ${run.includedCount}/${run.totalAvailable}) — **Run Baseline:** Median Views: ${fmtNum(run.medianViews)} | Median Views/Day: ${fmtDec(run.medianViewsPerDay, 1)}${run.avgEngagementPct !== null && run.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(run.avgEngagementPct, 2)}%` : ''} | Confidence: ${run.sampleConfidence ?? 'n/a'}${run.marketSignal ? ` | Market Signal: ${run.marketSignal}` : ''}`,
+        `- **Radar Run #${run.runIndex}** (query: "${run.query}"${formatOptionsInline(run.options)} | status: ${run.status} | ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'user_override' ? ' | USER_OVERRIDE' : ''} | retrieved: ${run.retrievedAt} | ${run.includedCount}/${run.totalAvailable}) — **Run Baseline:** Median Views: ${fmtNum(run.medianViews)} | Median Views/Day: ${fmtDec(run.medianViewsPerDay, 1)}${run.avgEngagementPct !== null && run.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(run.avgEngagementPct, 2)}%` : ''} | Confidence: ${run.sampleConfidence ?? 'n/a'}${run.marketSignal ? ` | Market Signal: ${run.marketSignal}` : ''}`,
       );
       if (run.records.length === 0) {
         lines.push(`  * No Radar candidates returned${run.error ? ` (${run.error})` : ''}.`);
@@ -1078,7 +1098,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (pyRuns && pyRuns.length > 1) {
     for (const run of pyRuns) {
       lines.push(
-        `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'fallback' ? ', FALLBACK' : ''}, retrieved: ${run.retrievedAt}, ${run.includedCount}/${run.totalAvailable} rows):`,
+        `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'user_override' ? ', USER_OVERRIDE' : ''}, retrieved: ${run.retrievedAt}, ${run.includedCount}/${run.totalAvailable} rows):`,
       );
       if (run.records.length > 0) {
         renderPythonRows(run.records, '  * ');
