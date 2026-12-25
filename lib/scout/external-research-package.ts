@@ -14,7 +14,10 @@ import {
   type ResolvedNarrativeModeId,
 } from './channel-blueprint';
 import { formatFourEngineSnapshotForExternalAi } from './four-engine-research';
-import type { ScriptAuditReport } from './humanizer-audit';
+import type {
+  ScriptAuditReport,
+  TwoFileNarrationConsistencyReport,
+} from './humanizer-audit';
 import {
   ENGINE_CATALOG_VERSION,
   formatEngineCatalogForPackage,
@@ -1087,6 +1090,69 @@ export function buildFollowupRequestPackage(params: {
   };
 }
 
+function stripPersianForEnglishLine(text: string): string {
+  return text.replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function formatTwoFileParityForExternalAi(parity: TwoFileNarrationConsistencyReport): string[] {
+  const lines: string[] = [
+    '### Local Two-File Parity & Alignment Audit (Pre-Computed Offline)',
+    `- **Exact 1-to-1 Alignment Status**: ${parity.ok ? 'PASS (exact character & sentence parity)' : 'FAIL (mismatches or rule violations detected)'}`,
+    `- **Exact Ordered Character Match**: ${parity.exactOrderedMatch ? 'YES' : 'NO'} (Normalized lengths: CosyVoice=${parity.normalizedCosyLength}, CleanTTS=${parity.normalizedCleanLength})`,
+    `- **CosyVoice Sections Detected**: ${parity.cosySectionCount}`,
+    `- **Sentence Counts**: CosyVoice=${parity.cosySentenceCount} | CleanTTS=${parity.cleanSentenceCount} | Matched In Order=${parity.matchedSentenceCount} | Order Mismatches=${parity.orderMismatchCount}`,
+    `- **Forbidden \`[PAUSE]\` Tag Count**: ${parity.pauseTagCount}`,
+    `- **Invalid / Short / Code-Only \`Instruction:\` Count**: ${parity.invalidInstructions.length}`,
+    `- **Clean TTS Metadata Leaks Count**: ${parity.cleanMetadataLeaks.length}`,
+    `- **Missing in Clean TTS**: ${parity.missingInClean.length} sentence(s) | **Extra in Clean TTS**: ${parity.extraInClean.length} sentence(s)`,
+  ];
+
+  if (parity.firstMismatch) {
+    lines.push(
+      `- **First Character Mismatch**: offset=${parity.firstMismatch.offset} | ${stripPersianForEnglishLine(parity.firstMismatch.reason)} | CosyVoice="${stripPersianForEnglishLine(parity.firstMismatch.cosySnippet)}" | CleanTTS="${stripPersianForEnglishLine(parity.firstMismatch.cleanSnippet)}"`,
+    );
+  }
+  if (parity.invalidInstructions.length > 0) {
+    lines.push(
+      `- **Invalid Instruction Samples**: ${parity.invalidInstructions
+        .slice(0, 6)
+        .map(
+          (i) =>
+            `${stripPersianForEnglishLine(i.sectionLabel)} [${i.code}]: "${stripPersianForEnglishLine(i.instruction)}"`,
+        )
+        .join(' ; ')}`,
+    );
+  }
+  if (parity.cleanMetadataLeaks.length > 0) {
+    lines.push(
+      `- **Clean TTS Metadata Leak Samples**: ${parity.cleanMetadataLeaks
+        .slice(0, 6)
+        .map((m) => stripPersianForEnglishLine(m))
+        .join(' ; ')}`,
+    );
+  }
+  if (parity.missingInClean.length > 0) {
+    lines.push(
+      `- **Sentences Missing in Clean TTS (first 4)**: ${parity.missingInClean
+        .slice(0, 4)
+        .map((s) => `"${stripPersianForEnglishLine(s)}"`)
+        .join(' ; ')}`,
+    );
+  }
+  if (parity.extraInClean.length > 0) {
+    lines.push(
+      `- **Extra Sentences in Clean TTS (first 4)**: ${parity.extraInClean
+        .slice(0, 4)
+        .map((s) => `"${stripPersianForEnglishLine(s)}"`)
+        .join(' ; ')}`,
+    );
+  }
+  if (parity.issues.length > 0) {
+    lines.push('- **Parity Issue IDs Triggered**: ' + parity.issues.map((i) => `[${i.severity.toUpperCase()}] ${i.id}`).join(', '));
+  }
+  return lines;
+}
+
 /**
  * External AI Script Audit Package (zero API calls — user exports and imports review JSON).
  */
@@ -1095,6 +1161,9 @@ export function buildScriptAuditRequestPackage(params: {
   topic: string;
   brief?: string;
   scriptText: string;
+  cleanScriptText?: string;
+  cosyVoiceScriptText?: string;
+  twoFileParity?: TwoFileNarrationConsistencyReport | null;
   localAudit: ScriptAuditReport;
   prefs?: ProjectStudioPrefs;
   keyFacts?: readonly string[];
@@ -1145,11 +1214,17 @@ export function buildScriptAuditRequestPackage(params: {
     settings,
   });
 
+  const cleanTrimmed = params.cleanScriptText?.trim() ?? '';
+  const cosyTrimmed = params.cosyVoiceScriptText?.trim() ?? '';
+  const hasBothFiles = cleanTrimmed.length > 0 && cosyTrimmed.length > 0;
+
   const resolvedVariant =
     params.scriptVariant ??
-    (/^\s*Section:\s*|^\s*Instruction:\s*|^\s*Text to synthesize:/im.test(params.scriptText)
-      ? 'cosyvoice_timed'
-      : 'clean_tts');
+    (hasBothFiles
+      ? 'both'
+      : /^\s*Section:\s*|^\s*Instruction:\s*|^\s*Text to synthesize:/im.test(params.scriptText)
+        ? 'cosyvoice_timed'
+        : 'clean_tts');
   const combinedRefUrls = Array.from(
     new Set(
       [...(params.referenceUrls ?? []), ...(params.verifiedUrls ?? [])]
@@ -1169,8 +1244,13 @@ export function buildScriptAuditRequestPackage(params: {
     rhythmScore: 0,
     epistemicScore: 0,
     ttsScore: 0,
+    policyRiskScore: 0,
+    detectionRiskScore: 0,
+    parityScore: 0,
+    livePolicyChecks: [],
     verdictLabel: '',
     summary: '',
+    correctionSummary: '',
     issues: [
       {
         severity: 'warning',
@@ -1191,28 +1271,87 @@ export function buildScriptAuditRequestPackage(params: {
       ? '- **Submitted Script Variant**: `clean_tts` (clean spoken narration ONLY — DO NOT penalize it for lacking `Section:`/`Instruction:` blocks; DO flag markdown, URLs, parentheticals, `[PAUSE]`, or un-speakable symbols/units).'
       : resolvedVariant === 'cosyvoice_timed'
         ? '- **Submitted Script Variant**: `cosyvoice_timed` (production script with `Section:` + `Instruction:` + `Text to synthesize:` blocks — verify each `Instruction:` line matches one CosyVoice A–Q instruction verbatim and flag any unsupported `[PAUSE]` tag inside `Text to synthesize:`).'
-        : '- **Submitted Script Variant**: `both` (combined timed CosyVoice production script + clean TTS narration — verify parity between both variants and flag any formatting leakage).';
+        : '- **Submitted Script Variant**: `both` (TWO separate files supplied: `clean_tts_script.txt` AND `cosyvoice_production_script.txt` — audit BOTH independently AND enforce exact 1-to-1 spoken parity between them).';
 
   const localFindingsLines = params.localAudit.findings.map((f) => {
     const sample =
-      f.examples.length > 0 ? ` | Examples: ${f.examples.slice(0, 3).join(' ; ')}` : '';
-    return `- **[${f.severity.toUpperCase()} | ${f.category} | \`${f.id}\`]** ${f.fixInstructionEn}${sample}`;
+      f.examples.length > 0
+        ? ` | Examples: ${f.examples.slice(0, 4).map((e) => stripPersianForEnglishLine(e)).filter(Boolean).join(' ; ')}`
+        : '';
+    return `- **[${f.severity.toUpperCase()} | ${f.category} | \`${f.id}\`]** ${stripPersianForEnglishLine(f.fixInstructionEn)}${sample}`;
   });
 
   const factClaimLines = (params.factClaims ?? []).map((fc) => {
-    const caveats = fc.caveats ? ` | Caveat: ${fc.caveats}` : '';
+    const caveats = fc.caveats ? ` | Caveat: ${stripPersianForEnglishLine(fc.caveats)}` : '';
     const unresolved =
       fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0
         ? ` | UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}`
         : '';
-    return `- **[${fc.epistemicStatus.toUpperCase()}]** ${fc.claim}${caveats}${unresolved}`;
+    return `- **[${fc.epistemicStatus.toUpperCase()}]** ${stripPersianForEnglishLine(fc.claim)}${caveats}${unresolved}`;
   });
 
-  const content = [
-    '# MOHSEN SCOUT — External AI Script Audit Package',
+  const scriptSections: string[] = hasBothFiles
+    ? [
+        '## Scripts to Audit (BOTH Files Supplied — Verify Individually & Cross-Check Exact Parity)',
+        '### File 1 — Clean TTS Narration (`clean_tts_script.txt`)',
+        buildSafeCodeFence(cleanTrimmed, 'text'),
+        '',
+        '### File 2 — CosyVoice 3 Timed Production Script (`cosyvoice_production_script.txt`)',
+        buildSafeCodeFence(cosyTrimmed, 'text'),
+      ]
+    : [
+        '## Script to Audit',
+        buildSafeCodeFence(params.scriptText, 'text'),
+      ];
+
+  const deepAuditProtocol: string[] = [
+    '## Deep External AI Audit & Anti-Demonetization Protocol (GO FAR BEYOND OFFLINE CHECKS)',
+    'You are performing a ruthless, publication-gate audit to protect this YouTube science channel from **demonetization under Inauthentic Content rules**, **AI-writing detection**, and **CosyVoice 3 listener fatigue**.',
     '',
-    '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED AUDIT REQUEST.**',
-    '> Evaluate human voice, Channel Identity V2.1 alignment, pacing/rhythm, epistemic honesty, and CosyVoice 3 TTS readiness. Return ONLY valid JSON matching the contract below.',
+    '### 1) Mandatory Live Web Search Before Scoring (Future-Proof Gate)',
+    '- If web search / browsing is available, **run live searches FIRST** for:',
+    '  1. Latest YouTube Partner Program **Inauthentic Content** policy (replaced "repetitious content"), synthetic/AI-voice monetization enforcement, and Altered/Synthetic Content disclosure updates.',
+    '  2. Latest LLM writing-style detection signatures (stylometric/rhetorical mapping, perplexity/burstiness detectors, current Wikipedia `WP:AISIGNS` markers, watermarking/token-probability curvature signals).',
+    '  3. Latest CosyVoice 3 / neural TTS failure modes (prosody flattening, autoregressive monotone drift, sibilance/vocoder artifacts, phoneme normalization bugs).',
+    '- Record concise, factual summaries of what you checked inside `livePolicyChecks[]` (no fabricated URLs). If browsing is disabled, write `"WEB SEARCH UNAVAILABLE - audited against embedded 2025/2026 baseline"` inside `livePolicyChecks[]` and `warnings[]`.',
+    '',
+    '### 2) Deep Multi-Dimensional Inspection Checklist (Score 0–100 Honestly — Never Rubber-Stamp)',
+    '- **A. AI-Detection Resistance & Human Craft (`humanScore`, `detectionRiskScore` where 100 = indistinguishable from skilled human writer):**',
+    '  - *Perplexity & predictability:* Flag overly safe, textbook-average word choices and predictable next-sentence progressions.',
+    '  - *Burstiness & cadence:* Check true sentence-length and paragraph-length variance (mix sharp 3–7 word beats with flowing 20–32 word explanations; flag uniform mid-length metronome phrasing).',
+    '  - *`WP:AISIGNS` & rhetorical fingerprints:* Hunt down **negative parallelisms** (*"not just X, but Y"*, *"not merely X"*), **Rule of Three / tricolons** (repeated 3-item stacks), **exaggerated significance / puffery** (*"stands as a testament"*, *"pivotal role"*, *"enduring legacy"*, *"rewrite the textbooks"*), **superficial participial `-ing` tails** (*", highlighting..."*, *", underscoring..."*), **em-dash anomalies** (2023–2024 overuse >2 per ~500 words OR 2025–2026 sterile flat punctuation), **stock transitions** (*"delving into"*, *"at its core"*, *"navigating the landscape"*, *"furthermore"*, *"moreover"*, *"ultimately"*), and **bow-tie paragraph symmetry** (uniform claim → explain → wrap-up endings or identical paragraph openers).',
+    '  - *Authentic human texture:* Check for natural contractions, concrete physical imagery (ban marble/soccer-ball clichés), earned dry wit, human reasoning order, and zero robotic fake excitement.',
+    '- **B. YouTube Inauthentic Content & Demonetization Safety (`policyRiskScore` where 100 = safe, `epistemicScore`):**',
+    '  - *Anti-template check:* Could this script be mass-produced by swapping only the noun? Require distinct investigative perspective, original synthesis, and visible `Show How We Know` explanation of how data/telescopes/models actually reached each finding.',
+    '  - *Epistemic honesty & disclosure:* Separate `[OBSERVED]` measurements, `[MODEL]` interpretations, and `[OPEN MYSTERY]` debates; flag unhedged hype, fake-expert personas, preprint overclaiming, and confirm Altered/Synthetic disclosure (`YES` only for realistic altered/synthetic real scenes/people; `NO` for stylized 2D motion graphics + script aids + own-voice clone).',
+    '  - *EDSA & advertiser safety:* Ensure dramatic physics/destruction words sit clearly inside educational/documentary/scientific framing.',
+    '- **C. CosyVoice 3 Acoustic, Prosody & Parity Audit (`ttsScore`, `parityScore` where 100 = exact 1-to-1 match):**',
+    '  - *Chunking & monotone drift:* Flag long uninterrupted `Text to synthesize:` blocks that flatten prosody or drift emotionally; suggest clause-sized breathing splits.',
+    '  - *Vocoder & listener-fatigue traps:* Flag harsh sibilant clusters (`/s/`, `/sh/`, `/z/` tongue-twisters), OOV scientific terms/acronyms lacking spoken spelling, un-spoken symbols (`~`, `^`, `km/s`, `%`, `vs.`), URLs/markdown/parentheticals, repeated dramatic endings on consecutive lines, and any `[PAUSE]` tag.',
+    '  - *CosyVoice directive & emphasis hygiene:* Verify every `Instruction:` matches one A–Q directive **verbatim** (never code-only or shortened); check balanced `<strong>2–5 words</strong>` emphasis (no spam).',
+    '  - *Cross-file parity:* Verify exact 1-to-1 spoken text equality between `clean_tts_script.txt` and `Text to synthesize:` inside `cosyvoice_production_script.txt` (ignoring only allowed tags `[breath]`, `[laughter]`, `<strong>`, `<laughter>`), exact sentence order, and zero metadata leaks in `clean_tts_script.txt`. (If only 1 file was submitted, score `parityScore: 100` only if self-consistent and note single-file audit.)',
+    '- **D. Topic Lock, Hook Hold & Retention Integrity (`rhythmScore`):**',
+    '  - Verify the script preserves the **exact locked topic, title promise, thumbnail tension, and 0–5s hook** — NEVER flatten curiosity or dilute the topic while humanizing!',
+    '  - Verify 0–15s value-proof, stakes/re-hooks every 60–90s (long-form) or seamless loop ending (short-form), baton-passing transitions, and an earned ending.',
+    '',
+    '### 3) Strict Output & Iterative Fix-Prompt Rule (NO Extra Commentary)',
+    '- **Zero conversational fluff:** Do NOT write essays, praise, apologies, or explanations outside the JSON file. Deliver **ONLY** the downloadable UTF-8 file `stage_d_script_audit_response.json` (plus at most 1–2 short status lines if required by your platform).',
+    '- Allowed `issues[].category` values: `"human" | "rhythm" | "epistemic" | "cosyvoice" | "structure"`. Allowed `severity`: `"critical" | "warning" | "info"`.',
+    '- Tag policy/demonetization issues under `"epistemic"`, AI-detection/stylometry/`WP:AISIGNS` issues under `"human"`, and CosyVoice/sibilance/parity issues under `"cosyvoice"`.',
+    '- Every issue MUST cite exact `lineOrSegment`, verbatim `excerpt`, and actionable `suggestedFix`.',
+    '- **`fixPromptEn` (CRITICAL FOR THE ITERATIVE LOOP):** Populate `fixPromptEn` with ONE complete, standalone, ready-to-paste **English rewrite prompt** that:',
+    '  1. Locks the exact topic, title/thumbnail/hook promise, verified science facts, and audience appeal (NO dulling down).',
+    '  2. Lists every concrete fix required to eliminate ALL `critical` and `warning` issues above across humanization, `WP:AISIGNS`, burstiness/perplexity, YouTube Inauthentic Content safety, and CosyVoice 3 naturalness.',
+    hasBothFiles
+      ? '  3. Instructs the writer AI to output **BOTH** corrected downloadable files (`clean_tts_script.txt` AND `cosyvoice_production_script.txt`) with exact 1-to-1 spoken parity, verbatim A–Q `Instruction:` lines, ZERO `[PAUSE]`, and ZERO extra chat commentary — ready for the next re-audit pass until scores reach 95–100/100.'
+      : '  3. Instructs the writer AI to output the corrected clean UTF-8 script file with ZERO `[PAUSE]`, ZERO markdown leaks, and ZERO extra chat commentary — ready for the next re-audit pass until scores reach 95–100/100.',
+  ];
+
+  const content = [
+    '# MOHSEN SCOUT — External AI Deep Script Audit & Anti-Demonetization Package',
+    '',
+    '> **SILENT AUDIT ONLY — NO CONVERSATIONAL COMMENTARY.**',
+    '> Audit the submitted script(s) for **human authenticity, AI-detection resistance, YouTube Inauthentic Content monetization safety, epistemic honesty, retention rhythm, and CosyVoice 3 TTS readiness**. Perform live web searches first when available, then return **ONLY** valid JSON matching the contract below.',
     '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '> Deliver your complete audit response as **ONE downloadable UTF-8 file** named `stage_d_script_audit_response.json` (ZERO Markdown-escaped brackets like `\\[` / `\\]`).',
     '',
@@ -1231,14 +1370,18 @@ export function buildScriptAuditRequestPackage(params: {
     '',
     buildOptimizedCosyVoiceMasterText(),
     '',
-    '## Script Variant & Local Offline Audit Baseline',
+    '## Script Variant & Complete Local Offline Audit Baseline (Injected Automatically)',
     variantGuide,
-    `- **Overall Local Score**: ${params.localAudit.overallScore}/100`,
-    `- **Word Count**: ${params.localAudit.wordCount}`,
+    `- **Overall Local Score**: ${params.localAudit.overallScore}/100 (Verdict: \`${params.localAudit.verdict}\`)`,
+    `- **Offline Dimension Scores**: Human=${params.localAudit.humanScore}/100 | Rhythm=${params.localAudit.rhythmScore}/100 | Structure=${params.localAudit.structureScore}/100 | Epistemic=${params.localAudit.epistemicScore}/100 | TTS=${params.localAudit.ttsScore}/100`,
+    `- **Offline Quantitative Metrics**: Words=${params.localAudit.wordCount} | Sentences=${params.localAudit.sentenceCount} | Paragraphs=${params.localAudit.paragraphCount} | AvgWords/Sentence=${params.localAudit.avgWordsPerSentence.toFixed(1)} | BurstinessStdDev=${params.localAudit.burstinessStdDev.toFixed(2)} | Contractions=${params.localAudit.contractionCount}`,
     `- **Local Findings Count**: ${params.localAudit.findings.length}`,
     ...(localFindingsLines.length > 0
-      ? ['', '### Specific Local Audit Findings to Verify & Expand', ...localFindingsLines]
-      : []),
+      ? ['', '### Specific Offline Audit Findings to Verify, Expand & Deepen', ...localFindingsLines]
+      : ['- No offline regex findings triggered — inspect deeply for subtle AI stylometry, template structure, and acoustic fatigue.']),
+    ...(params.twoFileParity ? ['', ...formatTwoFileParityForExternalAi(params.twoFileParity)] : []),
+    '',
+    ...deepAuditProtocol,
     '',
     params.prefs?.selectedAngle ||
     params.prefs?.selectedThumbnailText ||
@@ -1294,10 +1437,9 @@ export function buildScriptAuditRequestPackage(params: {
     combinedRefUrls.length > 0
       ? `## Reference URLs (Unverified AI/Local References — Do NOT Treat as Independently Confirmed)\n${combinedRefUrls.map((u) => `- ${u}`).join('\n')}`
       : '',
-    '## Script to Audit',
-    buildSafeCodeFence(params.scriptText, 'text'),
+    ...scriptSections,
     '',
-    '## Required Response JSON Contract',
+    '## Required Response JSON Contract (Return ONLY This File — No Extra Chat Text)',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',

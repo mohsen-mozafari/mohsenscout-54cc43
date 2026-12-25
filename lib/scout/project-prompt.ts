@@ -2558,10 +2558,10 @@ function buildHumanEnglishAndViralRules(
   if (workflow === 'phase1') {
     return [
       '# 3. PACKAGING VOICE & HOOK RULES (PHASE 1 — CONCISE)',
-      '- **100% Native Spoken English & ZERO Image Embeds:** Output English only (zero `![...](...)` embeds).',
-      '- **Curiosity-First Human Voice:** Sharp, concrete, non-clickbait hooks — NO generic AI clichés (*"unlock the secrets", "mind-boggling", "rewrite the textbooks", "here\'s the truth", "watch what happens next", "This changes everything"*).',
-      '- **Zero Content-Word Overlap:** Title (`<60` chars, keyword in first 3–5 words), Thumbnail Text (`2–4` punchy words), and 0–5s Hook must lock onto ONE curiosity gap using *different* words.',
-      '- **Fact-Safe Teasing:** Never promise aliens, proof, or settled answers if the evidence is tentative or debated.',
+      '- **100% Native Spoken English & ZERO Image Embeds:** English only (zero `![...](...)` embeds).',
+      '- **Curiosity-First Human Voice (No `WP:AISIGNS` Slop):** Sharp, concrete hooks — NO clichés, inflated significance (*"pivotal/testament/enduring legacy"*), negative parallelisms (*"not just X, but Y"*), or Rule-of-Three stacks.',
+      '- **Zero Content-Word Overlap:** Title (`<60` chars, keyword in first 3–5 words), Thumbnail Text (`2–4` words), and 0–5s Hook target ONE curiosity gap using *different* words.',
+      '- **Inauthentic Content & Fact-Safe Gate:** Pick a genuinely original investigative angle (never an interchangeable template) and never promise aliens/proof when evidence is debated.',
     ].join('\n');
   }
   const sharedThresholds = buildSharedExactConstraintsText();
@@ -2572,18 +2572,19 @@ function buildHumanEnglishAndViralRules(
     '- **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "echoes through time", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "seamlessly", "intricately", "ultimately", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "what if I told you", "brace yourself", "This changes everything", "But that\'s not all", "The truth is more shocking than you think", "The universe has a secret", "But the biggest mystery is still ahead", "so what does this actually mean"*.',
     '  - *Swaps:* *"This changes everything"* → *"that number needs one important footnote"*; *"The universe has a secret"* → name the real observation; *"But the biggest mystery is still ahead"* → *"that is where the next mystery begins."*',
     '- **No Bow-Tie Paragraph Closers & No Stock Analogies:** Do not end >45% of paragraphs with neat wrap-ups — pull forward with an exception, puzzle, or concrete shift. Skip *"marble/soccer ball/grain of sand"* analogies and triple-adjective stacks.',
-    '- **No False Agency & No Inflated `-ing` Tails:** Name the team, telescope, or physical mechanism (never *"the data refuses"*, *"gravity decides"*). End cleanly on the fact (no *", highlighting a pivotal shift"* tails).',
-    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words**. Avoid repeating the same sentence starter back-to-back or >35% across paragraphs. Ban *"Let that sink in"*, *"And that changes everything"*, and unhedged absolutes (*"100% certain"*, *"definitely aliens"*, *"every scientist agrees"*).',
+    '- **No False Agency & No Inflated `-ing` Tails:** Name the team, telescope, or mechanism (never *"the data refuses"*). End on the fact — no *", highlighting..."* or *", underscoring..."* tails.',
+    '- **AI-Detection Defense — Perplexity, Burstiness & `WP:AISIGNS` (ANTI-DEMONETIZATION CRITICAL):** Break predictable textbook rhythm and template symmetry. Mix punchy 3–7 word beats with flowing 20–32 word explanations. Ban **Rule of Three / tricolons**, **negative parallelisms** (*"not just X, but Y"*, *"not merely X"*), and **exaggerated significance** (*"stands as a testament"*, *"pivotal role"*, *"enduring legacy"*).',
+    '- **YouTube Inauthentic Content & Zero Reused Content:** Template-driven AI slop is demonetized. Deliver a distinct investigative angle, `Show How We Know` evidence steps, unique reasoning order, and transformative framing — never mirror reference videos.',
+    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words** (without flat sterile punctuation). Avoid repeating sentence starters back-to-back or >35% across paragraphs. Ban *"Let that sink in"*, *"And that changes everything"*, and unhedged absolutes (*"100% certain"*, *"definitely aliens"*, *"every scientist agrees"*).',
     '- **No Staging, Hollow Pivots, or Vague Attributions:** Never argue with strawmen (*"I\'m not saying X, but..."*) or hide behind *"experts agree"* / *"many scientists believe"* — name the mission, survey, or paper.',
     '- **AI VOICEOVER (TTS) NARRATION READINESS — ZERO UNSPEAKABLE SYMBOLS (CRITICAL):**',
     includeCosyVoicePlan
-      ? '  - Target: creator’s local **CosyVoice 3 (`Speaker: Mohsen`, `Mode: Instruct`)** — prose must sound effortlessly human on the first synthesis.'
-      : '  - Target: AI voiceover (TTS) narrator — prose must sound effortlessly human when read aloud.',
+      ? '  - Target: **CosyVoice 3 (`Speaker: Mohsen`, `Mode: Instruct`)** — avoid monotone long blocks (clause-sized chunks), sibilant `/s/`-`/sh/` tongue-twisters, and dramatic endings on every line.'
+      : '  - Target: AI voiceover (TTS) — avoid monotone long blocks, sibilant tongue-twisters, and flat repetitive endings.',
     '  - Write 100% speakable plain text (`"~"` → `"roughly"`, `"10^9"` → `"a billion"`, `"km/s"` → `"kilometers per second"`, `"%"` → `"percent"`, `"vs."` → `"versus"`). No `**bold**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)` inside spoken narration.',
     sharedThresholds,
     '- **Mandatory 2-Pass Internal Rewrite + 50-Point Human & TTS Rubric:**',
-    '  - *Pass A:* Draft for curiosity, insight, and cinematic clarity. *Pass B:* Score 1–10 on **Directness, Rhythm, Trust, Authenticity, and TTS Speakability**. If total is **below 40/50** or ANY numeric constraint fails, rewrite before moving to the Red Team gate. Output ONLY Pass B.',
-    '- **Zero Reused Content:** Transformative original angle and structure — never mirror attached reference videos.',
+    '  - *Pass A:* Draft for curiosity, insight, and cinematic clarity. *Pass B:* Audit against AI-detection fingerprints + score 1–10 on **Directness, Rhythm, Trust, Authenticity, and TTS Speakability**. If total is **below 40/50** or ANY constraint fails, rewrite before the Red Team gate. Output ONLY Pass B.',
   ];
 
   if (mode === 'long' || mode === 'short') {
@@ -2676,7 +2677,7 @@ function buildFactCheckAndSafetyRules(
     lines.push(
       '',
       '**WEB SEARCH & LIVE CHECK (MANDATORY WHEN ENABLED):**',
-      '- Actively search primary science sources (NASA, ESA, STScI, EHT, CERN, arXiv, Nature, ApJ, NASA ADS) PLUS current YouTube packaging, retention, SEO, and monetization updates BEFORE writing the final files.',
+      '- Actively search primary science sources (NASA, ESA, STScI, EHT, CERN, arXiv, Nature, ApJ, NASA ADS) PLUS latest YouTube **Inauthentic Content** / AI-detection / SEO / monetization updates BEFORE writing final files.',
       '- If web search is **NOT** available in your environment, declare `[WEB SEARCH UNAVAILABLE]` at the top of your Audit Summary Report and mark items needing live verification as `[NEEDS VERIFICATION]`.',
     );
   }

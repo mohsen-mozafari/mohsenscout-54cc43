@@ -818,6 +818,11 @@ export interface ExternalScriptAuditResult {
   rhythmScore: number;
   epistemicScore: number;
   ttsScore: number;
+  policyRiskScore?: number;
+  detectionRiskScore?: number;
+  parityScore?: number;
+  livePolicyChecks?: string[];
+  correctionSummary?: string;
   verdictLabelFa: string;
   summaryFa: string;
   issues: ExternalScriptAuditIssue[];

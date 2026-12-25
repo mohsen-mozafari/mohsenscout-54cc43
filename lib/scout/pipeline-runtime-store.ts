@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 
+import type { BrainChatMessage } from './research-brain-agent';
 import type {
   EngineId,
   ExternalResearchSession,
@@ -44,6 +45,9 @@ export interface PipelineProjectRuntime {
   overrideReasonDraft: string;
   showAllSteps: boolean;
   draftPlanEdit: DraftPlanEditState | null;
+  brainOpen: boolean;
+  brainMessages: BrainChatMessage[];
+  lastValidationErrors: Partial<Record<ImportStage, string>>;
 }
 
 export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
@@ -68,6 +72,9 @@ export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
   overrideReasonDraft: '',
   showAllSteps: false,
   draftPlanEdit: null,
+  brainOpen: false,
+  brainMessages: [],
+  lastValidationErrors: {},
 };
 
 function cloneDefaultRuntime(): PipelineProjectRuntime {
@@ -75,6 +82,8 @@ function cloneDefaultRuntime(): PipelineProjectRuntime {
     ...EMPTY_PIPELINE_RUNTIME,
     importDrafts: { discovery: '', curation: '', followup: '' },
     lastPickedFiles: {},
+    brainMessages: [],
+    lastValidationErrors: {},
   };
 }
 
@@ -88,6 +97,9 @@ interface PipelineRuntimeStore {
   ) => void;
   setImportDraft: (projectId: string, stage: ImportStage, value: string) => void;
   setLastPickedFile: (projectId: string, stage: ImportStage, meta: PickedFileMeta | null) => void;
+  setLastValidationError: (projectId: string, stage: ImportStage, error: string | null) => void;
+  appendBrainMessages: (projectId: string, msgs: readonly BrainChatMessage[]) => void;
+  clearBrainMessages: (projectId: string) => void;
   clearProjectMessages: (projectId: string) => void;
   resetProjectRuntime: (projectId: string) => void;
 }
@@ -147,6 +159,56 @@ export const usePipelineRuntime = create<PipelineRuntimeStore>((set) => ({
           [projectId]: {
             ...prev,
             lastPickedFiles: nextFiles,
+          },
+        },
+      };
+    });
+  },
+  setLastValidationError: (projectId, stage, error) => {
+    set((state) => {
+      const prev = state.byProject[projectId] ?? cloneDefaultRuntime();
+      const nextErrors = { ...prev.lastValidationErrors };
+      if (error && error.trim()) {
+        nextErrors[stage] = error.trim();
+      } else {
+        delete nextErrors[stage];
+      }
+      return {
+        byProject: {
+          ...state.byProject,
+          [projectId]: {
+            ...prev,
+            lastValidationErrors: nextErrors,
+          },
+        },
+      };
+    });
+  },
+  appendBrainMessages: (projectId, msgs) => {
+    if (msgs.length === 0) return;
+    set((state) => {
+      const prev = state.byProject[projectId] ?? cloneDefaultRuntime();
+      return {
+        byProject: {
+          ...state.byProject,
+          [projectId]: {
+            ...prev,
+            brainMessages: [...prev.brainMessages, ...msgs].slice(-40),
+          },
+        },
+      };
+    });
+  },
+  clearBrainMessages: (projectId) => {
+    set((state) => {
+      const prev = state.byProject[projectId];
+      if (!prev || prev.brainMessages.length === 0) return state;
+      return {
+        byProject: {
+          ...state.byProject,
+          [projectId]: {
+            ...prev,
+            brainMessages: [],
           },
         },
       };

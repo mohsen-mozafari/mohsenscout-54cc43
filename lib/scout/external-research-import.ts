@@ -922,6 +922,45 @@ const followupResponseSchema = z.object({
   completenessNoteFa: z.string().optional(),
 });
 
+const scriptAuditCategorySchema = z.preprocess((raw) => {
+  if (typeof raw !== 'string') return 'human';
+  const normalized = raw.trim().toLowerCase();
+  if (
+    normalized === 'human' ||
+    normalized === 'rhythm' ||
+    normalized === 'epistemic' ||
+    normalized === 'cosyvoice' ||
+    normalized === 'structure'
+  ) {
+    return normalized;
+  }
+  if (/policy|monet|youtube|inauthentic|disclosure|fact|science|claim/.test(normalized)) {
+    return 'epistemic';
+  }
+  if (/tts|voice|audio|prosod|sibilan|phonem|chunk|parity|align/.test(normalized)) {
+    return 'cosyvoice';
+  }
+  if (/pace|pacing|hook|retention|cadence|burst|flow|sentence/.test(normalized)) {
+    return 'rhythm';
+  }
+  if (/layout|format|section|header|seo|tag|chapter|file/.test(normalized)) {
+    return 'structure';
+  }
+  return 'human';
+}, z.enum(['human', 'rhythm', 'epistemic', 'cosyvoice', 'structure']));
+
+const scriptAuditSeveritySchema = z.preprocess((raw) => {
+  if (typeof raw !== 'string') return 'warning';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'critical' || normalized === 'high' || normalized === 'error') {
+    return 'critical';
+  }
+  if (normalized === 'info' || normalized === 'low' || normalized === 'suggestion') {
+    return 'info';
+  }
+  return 'warning';
+}, z.enum(['critical', 'warning', 'info']));
+
 const scriptAuditResponseSchema = z.object({
   packageType: z.literal(PACKAGE_TYPE_RESPONSE),
   schemaVersion: z.string().min(1),
@@ -933,6 +972,11 @@ const scriptAuditResponseSchema = z.object({
   rhythmScore: z.number().min(0).max(100),
   epistemicScore: z.number().min(0).max(100),
   ttsScore: z.number().min(0).max(100),
+  policyRiskScore: z.number().min(0).max(100).optional(),
+  detectionRiskScore: z.number().min(0).max(100).optional(),
+  parityScore: z.number().min(0).max(100).optional(),
+  livePolicyChecks: z.array(resilientStringSchema).optional(),
+  correctionSummary: z.string().optional(),
   verdictLabel: z.string().optional(),
   verdictLabelFa: z.string().optional(),
   summary: z.string().optional(),
@@ -941,8 +985,8 @@ const scriptAuditResponseSchema = z.object({
     .array(
       z.object({
         id: z.string().optional(),
-        severity: z.enum(['critical', 'warning', 'info']),
-        category: z.enum(['human', 'rhythm', 'epistemic', 'cosyvoice', 'structure']),
+        severity: scriptAuditSeveritySchema,
+        category: scriptAuditCategorySchema,
         title: z.string().optional(),
         titleFa: z.string().optional(),
         detail: z.string().optional(),
@@ -1901,6 +1945,21 @@ export function validateAndImportScriptAuditResponse(params: {
       rhythmScore: parsed.data.rhythmScore,
       epistemicScore: parsed.data.epistemicScore,
       ttsScore: parsed.data.ttsScore,
+      ...(typeof parsed.data.policyRiskScore === 'number'
+        ? { policyRiskScore: parsed.data.policyRiskScore }
+        : {}),
+      ...(typeof parsed.data.detectionRiskScore === 'number'
+        ? { detectionRiskScore: parsed.data.detectionRiskScore }
+        : {}),
+      ...(typeof parsed.data.parityScore === 'number'
+        ? { parityScore: parsed.data.parityScore }
+        : {}),
+      ...(parsed.data.livePolicyChecks && parsed.data.livePolicyChecks.length > 0
+        ? { livePolicyChecks: parsed.data.livePolicyChecks }
+        : {}),
+      ...(parsed.data.correctionSummary?.trim()
+        ? { correctionSummary: parsed.data.correctionSummary.trim() }
+        : {}),
       verdictLabelFa: parsed.data.verdictLabel ?? parsed.data.verdictLabelFa ?? '',
       summaryFa: parsed.data.summary ?? parsed.data.summaryFa ?? '',
       issues,

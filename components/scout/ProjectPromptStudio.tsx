@@ -922,14 +922,52 @@ export function ProjectPromptStudio({
       return;
     }
     const pairText = cosyPairInput.trim();
-    const auditPayloadText = pairText ? `${text}\n\n=== PAIR FILE ===\n${pairText}` : text;
-    const localReport = auditEnglishScriptForHumanAndTts(text, {
-      useRawInput: useRawAuditInput,
+    let cleanScriptText = '';
+    let cosyVoiceScriptText = '';
+    if (pairText) {
+      const pairIsCosy = isLikelyCosyVoiceProductionScript(pairText);
+      const primaryIsCosy = isLikelyCosyVoiceProductionScript(text);
+      if (pairIsCosy && !primaryIsCosy) {
+        cosyVoiceScriptText = pairText;
+        cleanScriptText = scriptAudit?.extraction.cleanText || text;
+      } else if (primaryIsCosy && !pairIsCosy) {
+        cosyVoiceScriptText = cosyTimedExtraction?.text || text;
+        cleanScriptText = pairText;
+      } else if (pairIsCosy) {
+        cosyVoiceScriptText = pairText;
+        cleanScriptText = scriptAudit?.extraction.cleanText || text;
+      } else {
+        cosyVoiceScriptText = cosyTimedExtraction?.text || text;
+        cleanScriptText = pairText;
+      }
+    } else if (
+      cosyTimedExtraction?.extracted &&
+      scriptAudit?.extraction.extractionMode === 'delimiter' &&
+      scriptAudit.extraction.cleanText.trim()
+    ) {
+      cosyVoiceScriptText = cosyTimedExtraction.text;
+      cleanScriptText = scriptAudit.extraction.cleanText;
+    } else if (isLikelyCosyVoiceProductionScript(text)) {
+      cosyVoiceScriptText = cosyTimedExtraction?.text || text;
+      cleanScriptText = scriptAudit?.extraction.cleanText || '';
+    } else {
+      cleanScriptText = scriptAudit?.extraction.cleanText || text;
+    }
+    const hasBothFiles = Boolean(cleanScriptText.trim() && cosyVoiceScriptText.trim());
+    const computedParity = hasBothFiles
+      ? validateTwoFileNarrationConsistency(cosyVoiceScriptText, cleanScriptText)
+      : twoFileConsistency;
+    const localReportSource = cleanScriptText.trim() || text;
+    const localReport = auditEnglishScriptForHumanAndTts(localReportSource, {
+      useRawInput: hasBothFiles ? true : useRawAuditInput,
       includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
       cosyVoiceCodes: built.embeddedCosyVoiceCodes,
       targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
       mode,
     });
+    const auditPayloadText = hasBothFiles
+      ? `${cleanScriptText}\n\n=== COSYVOICE PRODUCTION SCRIPT ===\n${cosyVoiceScriptText}`
+      : text;
     const unifiedAuditTopic = (manualTopic.trim() || project.name).trim();
     const unifiedAuditBrief = (manualBrief.trim() || project.description?.trim() || '').trim();
     const nextFingerprint = computeResearchIdentityFingerprintFromPrefs({
@@ -946,7 +984,14 @@ export function ProjectPromptStudio({
       topic: unifiedAuditTopic,
       brief: unifiedAuditBrief || undefined,
       scriptText: auditPayloadText,
-      scriptVariant: pairText ? 'both' : undefined,
+      cleanScriptText: hasBothFiles ? cleanScriptText : undefined,
+      cosyVoiceScriptText: hasBothFiles ? cosyVoiceScriptText : undefined,
+      twoFileParity: computedParity,
+      scriptVariant: hasBothFiles
+        ? 'both'
+        : cosyVoiceScriptText.trim()
+          ? 'cosyvoice_timed'
+          : 'clean_tts',
       localAudit: localReport,
       prefs: storedPrefs,
       useResearchIdentityFingerprint: true,
@@ -998,6 +1043,9 @@ export function ProjectPromptStudio({
         },
       };
     });
+    const bundleDesc = hasBothFiles
+      ? 'هر ۲ فایل (Clean TTS + CosyVoice) + گزارش آفلاین + هم‌ترازی + چک ضدتشخیص AI و سیاست یوتیوب'
+      : 'اسکریپت + گزارش آفلاین + چک ضدتشخیص AI و سیاست یوتیوب';
     setScriptAuditImportOpen(true);
     if (copyOnly) {
       await Clipboard.setStringAsync(pkg.content);
@@ -1006,7 +1054,7 @@ export function ProjectPromptStudio({
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
           error: '',
-          notice: `بسته ممیزی «${pkg.fileName}» کپی شد؛ به AI دلخواه بدهید و پاسخ JSON را آپلود یا چسباندن کنید.`,
+          notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
         },
       }));
       return;
@@ -1024,10 +1072,10 @@ export function ProjectPromptStudio({
           error: '',
           notice:
             saved.method === 'android-downloads'
-              ? `بسته کامل ممیزی «${pkg.fileName}» در پوشه Downloads ذخیره شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`
+              ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
               : saved.method === 'android-saf'
-                ? `بسته کامل ممیزی «${pkg.fileName}» در پوشه اندروید ذخیره شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`
-                : `بسته ممیزی «${pkg.fileName}» آماده شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`,
+                ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+                : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
         },
       }));
     } else {
@@ -3007,7 +3055,11 @@ export function ProjectPromptStudio({
                       onPress={() => void handleExportScriptAuditPackage(true)}
                       style={styles.lenChip}
                     >
-                      <Text style={[styles.lenText, styles.faRtl]}>کپی بسته ممیزی</Text>
+                      <Text style={[styles.lenText, styles.faRtl]}>
+                        {cosyPairInput.trim().length > 0
+                          ? 'کپی بسته ممیزی AI (۲ فایل)'
+                          : 'کپی بسته ممیزی AI'}
+                      </Text>
                     </PressableFeedback>
                     <PressableFeedback
                       accessibilityRole="button"
@@ -3015,7 +3067,9 @@ export function ProjectPromptStudio({
                       style={[styles.lenChip, styles.lenChipActive]}
                     >
                       <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                        دریافت بسته ممیزی
+                        {cosyPairInput.trim().length > 0
+                          ? 'دریافت بسته ممیزی AI (۲ فایل)'
+                          : 'دریافت بسته ممیزی AI'}
                       </Text>
                     </PressableFeedback>
                     <PressableFeedback
@@ -3444,7 +3498,16 @@ export function ProjectPromptStudio({
                       </Text>
                       <Text style={[styles.checkerMetricsText, styles.faRtl]}>
                         {displayFaText(
-                          `انسانی: ${activeExternalScriptAudit.humanScore} · ریتم: ${activeExternalScriptAudit.rhythmScore} · صداقت علمی: ${activeExternalScriptAudit.epistemicScore} · CosyVoice: ${activeExternalScriptAudit.ttsScore}`,
+                          `انسانی: ${activeExternalScriptAudit.humanScore} · ریتم: ${activeExternalScriptAudit.rhythmScore} · صداقت علمی: ${activeExternalScriptAudit.epistemicScore} · CosyVoice: ${activeExternalScriptAudit.ttsScore}` +
+                            (typeof activeExternalScriptAudit.policyRiskScore === 'number'
+                              ? ` · سیاست یوتیوب: ${activeExternalScriptAudit.policyRiskScore}`
+                              : '') +
+                            (typeof activeExternalScriptAudit.detectionRiskScore === 'number'
+                              ? ` · ضدتشخیص AI: ${activeExternalScriptAudit.detectionRiskScore}`
+                              : '') +
+                            (typeof activeExternalScriptAudit.parityScore === 'number'
+                              ? ` · هم‌ترازی: ${activeExternalScriptAudit.parityScore}`
+                              : ''),
                         )}
                       </Text>
                       <Text style={[styles.extractionSub, styles.faRtl]}>
@@ -3453,6 +3516,12 @@ export function ProjectPromptStudio({
                       <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
                         {displayFaText(activeExternalScriptAudit.summaryFa)}
                       </Text>
+                      {activeExternalScriptAudit.livePolicyChecks &&
+                        activeExternalScriptAudit.livePolicyChecks.length > 0 && (
+                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                            Live checks: {activeExternalScriptAudit.livePolicyChecks.slice(0, 4).join(' · ')}
+                          </Text>
+                        )}
                     </View>
                   </View>
                   {activeExternalScriptAudit.issues.map((issue) => (

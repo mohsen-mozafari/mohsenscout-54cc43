@@ -12,8 +12,10 @@ import {
   Lock,
   Play,
   RefreshCw,
+  Send,
   ShieldCheck,
   Sparkles,
+  Wrench,
   X,
 } from 'lucide-react-native';
 import { useEffect, useState } from 'react';
@@ -21,6 +23,7 @@ import {
   ActivityIndicator,
   I18nManager,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -54,6 +57,11 @@ import {
   verifyStage4Authorization,
 } from '@/lib/scout/pipeline-guard';
 import { assessWorkspaceBrainState, buildTopicSemanticProfile } from '@/lib/scout/research-brain';
+import {
+  buildExternalAiRepairPrompt,
+  runOfflineBrainTurn,
+  type BrainActionChip,
+} from '@/lib/scout/research-brain-agent';
 import {
   evaluateLocalCompletenessGate,
   runFourLocalEnginesFromPlan,
@@ -344,7 +352,12 @@ export function ManualResearchPipelineCard({
     manualStep,
     showAllSteps,
     draftPlanEdit,
+    brainOpen,
+    brainMessages,
+    lastValidationErrors,
   } = runtime;
+  const [brainInput, setBrainInput] = useState('');
+  const [expandedTraceIds, setExpandedTraceIds] = useState<Record<string, boolean>>({});
 
   const patchRuntime = (
     patch:
@@ -361,6 +374,8 @@ export function ManualResearchPipelineCard({
     stage: ImportStage,
     meta: { name: string; bytes: number } | null,
   ) => usePipelineRuntime.getState().setLastPickedFile(projectId, stage, meta);
+  const setLastValidationErrorForStage = (stage: ImportStage, err: string | null) =>
+    usePipelineRuntime.getState().setLastValidationError(projectId, stage, err);
   const setSafCandidates = (val: { stage: ImportStage; items: PickTextFileCandidate[] } | null) =>
     patchRuntime({ safCandidates: val });
   const setPlanOpen = (val: boolean | ((prev: boolean) => boolean)) =>
@@ -376,6 +391,10 @@ export function ManualResearchPipelineCard({
   const setShowAllSteps = (val: boolean | ((prev: boolean) => boolean)) =>
     patchRuntime((prev) => ({
       showAllSteps: typeof val === 'function' ? val(prev.showAllSteps) : val,
+    }));
+  const setBrainOpen = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchRuntime((prev) => ({
+      brainOpen: typeof val === 'function' ? val(prev.brainOpen) : val,
     }));
 
   useEffect(() => {
@@ -758,9 +777,12 @@ export function ManualResearchPipelineCard({
         expectedRoundIndex: expectedRound,
       });
       if (!res.ok || !res.plan) {
-        setErrorMsg(`پاسخ مرحله ۱ رد شد: ${res.errors.join(' | ')}`);
+        const joinedErr = res.errors.join(' | ');
+        setLastValidationErrorForStage('discovery', joinedErr);
+        setErrorMsg(`پاسخ مرحله ۱ رد شد: ${joinedErr}`);
         return;
       }
+      setLastValidationErrorForStage('discovery', null);
       const boundId = res.matchedRequestId ?? expectedId;
       const boundPlan: EngineExecutionPlan = {
         ...res.plan,
@@ -832,9 +854,12 @@ export function ManualResearchPipelineCard({
         snapshot: session.researchSnapshot,
       });
       if (!res.ok || !res.audit) {
-        setErrorMsg(`پاسخ مرحله ۲ رد شد: ${res.errors.join(' | ')}`);
+        const joinedErr = res.errors.join(' | ');
+        setLastValidationErrorForStage('curation', joinedErr);
+        setErrorMsg(`پاسخ مرحله ۲ رد شد: ${joinedErr}`);
         return;
       }
+      setLastValidationErrorForStage('curation', null);
       const boundId = res.matchedRequestId ?? expectedId;
       const mergedExternal = [...res.externalSources];
       const curationGate = evaluateLocalCompletenessGate({
@@ -926,9 +951,12 @@ export function ManualResearchPipelineCard({
       expectedRoundIndex: nextRound,
     });
     if (!res.ok || !res.data) {
-      setErrorMsg(`پاسخ پیگیری رد شد: ${res.errors.join(' | ')}`);
+      const joinedErr = res.errors.join(' | ');
+      setLastValidationErrorForStage('followup', joinedErr);
+      setErrorMsg(`پاسخ پیگیری رد شد: ${joinedErr}`);
       return;
     }
+    setLastValidationErrorForStage('followup', null);
     const boundId = res.matchedRequestId ?? expectedId;
     const existingUrls = new Set(session.externalSources.map((s) => s.url.toLowerCase()));
     const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
@@ -1384,7 +1412,7 @@ export function ManualResearchPipelineCard({
             <X size={16} color={palette.quiet} />
           </PressableFeedback>
         </View>
-        {/* Validation & file action buttons live RIGHT AT THE TOP so users never scroll past long JSON */}
+        {/* Validation action stays at top above the scrollable JSON box; Paste & Upload live exclusively in the stage header bar above. */}
         <View style={styles.btnRow}>
           <Action
             title="اعتبارسنجی و Import"
@@ -1392,16 +1420,6 @@ export function ManualResearchPipelineCard({
             disabled={!stageDraft.trim()}
             onPress={() => void applyImportedText(stage, stageDraft)}
             icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
-          />
-          <Action
-            title="چسباندن"
-            onPress={() => void handlePasteFromClipboard(stage)}
-            icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
-          />
-          <Action
-            title="آپلود"
-            onPress={() => void handlePickFileForStage(stage)}
-            icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
           />
           {stageDraft.length > 0 && (
             <Action
@@ -1423,6 +1441,27 @@ export function ManualResearchPipelineCard({
           </Text>
         )}
         {!!errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
+        {!!lastValidationErrors[stage] && (
+          <View style={styles.btnRow}>
+            <Action
+              title="کپی پرامپت اصلاح برای AI خارجی"
+              onPress={() => {
+                const pkg = findLatestPackage(session, stage);
+                const repair = buildExternalAiRepairPrompt({
+                  stage,
+                  rawError: lastValidationErrors[stage] ?? '',
+                  requestId: pkg?.requestId ?? session?.activeRequestId,
+                  projectFingerprint: fingerprint,
+                  roundIndex: pkg?.roundIndex ?? 1,
+                });
+                void Clipboard.setStringAsync(repair).then(() => {
+                  flashNotice('پرامپت دقیق اصلاح JSON کپی شد؛ به هوش مصنوعی خارجی بده تا اصلاح کند.');
+                });
+              }}
+              icon={<Wrench size={13} color={palette.amber} strokeWidth={2} />}
+            />
+          </View>
+        )}
         {!!noticeMsg && (
           <View style={styles.noticeBox}>
             <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
@@ -1538,7 +1577,7 @@ export function ManualResearchPipelineCard({
         })}
       </View>
 
-      {/* Local Brain Advisor Summary Strip */}
+      {/* Offline Multi-Tool Internal Brain Console */}
       <View
         style={[
           styles.brainBox,
@@ -1560,27 +1599,257 @@ export function ManualResearchPipelineCard({
               {brainAssessment.readinessLabelFa})
             </Text>
           </View>
-          {brainAssessment.synthesis && (
-            <Text style={[styles.brainScoreBadge, styles.faRtl]}>
-              انطباق {brainAssessment.synthesis.overallCoherence}٪
-            </Text>
-          )}
+          <View style={styles.brainHeaderActions}>
+            {brainAssessment.synthesis && (
+              <Text style={[styles.brainScoreBadge, styles.faRtl]}>
+                انطباق {brainAssessment.synthesis.overallCoherence}٪
+              </Text>
+            )}
+            <PressableFeedback
+              accessibilityRole="button"
+              onPress={() => setBrainOpen((v) => !v)}
+              style={[styles.miniChip, brainOpen && styles.miniChipActive]}
+            >
+              <Text style={[styles.miniChipText, styles.faRtl]}>
+                {brainOpen ? 'بستن گفتگو' : 'گفتگو و ابزارها'}
+              </Text>
+            </PressableFeedback>
+          </View>
         </View>
         <Text style={[styles.brainActionLine, styles.faRtl]}>
           {displayFaText(
             `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
           )}
         </Text>
-        {brainAssessment.diagnosticsFa.slice(0, 2).map((diag) => (
-          <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
-            {displayFaText(`• ${diag}`)}
-          </Text>
-        ))}
-        {brainAssessment.insightsFa.slice(0, 2).map((ins) => (
-          <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
-            {displayFaText(`• ${ins}`)}
-          </Text>
-        ))}
+        {!brainOpen &&
+          brainAssessment.diagnosticsFa.slice(0, 2).map((diag) => (
+            <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
+              {displayFaText(`• ${diag}`)}
+            </Text>
+          ))}
+        {!brainOpen &&
+          brainAssessment.insightsFa.slice(0, 2).map((ins) => (
+            <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
+              {displayFaText(`• ${ins}`)}
+            </Text>
+          ))}
+
+        {brainOpen && (
+          <View style={styles.brainConsole}>
+            <View style={styles.btnRow}>
+              {(
+                [
+                  'تشخیص کامل وضعیت',
+                  'پلان بساز',
+                  'آنالیز داده‌ها',
+                  'زاویه وایرال',
+                  'سوال برای هوش مصنوعی خارجی',
+                  'بررسی علمی منابع',
+                  'بررسی خطای JSON',
+                ] as const
+              ).map((promptChip) => (
+                <PressableFeedback
+                  key={promptChip}
+                  accessibilityRole="button"
+                  onPress={() => {
+                    const turn = runOfflineBrainTurn(promptChip, {
+                      projectId,
+                      topic,
+                      brief,
+                      prefs,
+                      session,
+                      fingerprint,
+                      assessment: brainAssessment,
+                      isAndroid,
+                      hasYtKey,
+                      draftInputs: importDrafts,
+                      lastErrors: lastValidationErrors,
+                    });
+                    usePipelineRuntime
+                      .getState()
+                      .appendBrainMessages(projectId, [turn.userEntry, turn.brainEntry]);
+                  }}
+                  style={styles.miniChip}
+                >
+                  <Text style={[styles.miniChipText, styles.faRtl]}>{promptChip}</Text>
+                </PressableFeedback>
+              ))}
+              {brainMessages.length > 0 && (
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => usePipelineRuntime.getState().clearBrainMessages(projectId)}
+                  style={styles.miniChip}
+                >
+                  <Text style={[styles.miniChipText, styles.faRtl]}>پاک کردن گفتگو</Text>
+                </PressableFeedback>
+              )}
+            </View>
+
+            {brainMessages.length > 0 && (
+              <ScrollView
+                style={styles.brainHistoryScroll}
+                contentContainerStyle={styles.brainHistoryContent}
+                nestedScrollEnabled
+              >
+                {brainMessages.map((msg) => {
+                  const isUser = msg.role === 'user';
+                  const traceOpen = expandedTraceIds[msg.id] ?? false;
+                  return (
+                    <View
+                      key={msg.id}
+                      style={[styles.brainBubble, isUser ? styles.brainBubbleUser : styles.brainBubbleBot]}
+                    >
+                      <Text style={[styles.brainBubbleText, styles.faRtl]}>
+                        {displayFaText(msg.textFa)}
+                      </Text>
+
+                      {!isUser && (msg.toolCalls?.length ?? 0) > 0 && (
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() =>
+                            setExpandedTraceIds((prev) => ({ ...prev, [msg.id]: !traceOpen }))
+                          }
+                          style={styles.brainTraceToggle}
+                        >
+                          <Wrench size={11} color={palette.secondary} strokeWidth={2} />
+                          <Text style={[styles.brainTraceLabel, styles.faRtl]}>
+                            {displayFaText(
+                              `${traceOpen ? 'مخفی کردن' : 'نمایش'} استدلال و ابزارها (${msg.toolCalls?.length ?? 0})`,
+                            )}
+                          </Text>
+                        </PressableFeedback>
+                      )}
+
+                      {!isUser && traceOpen && (
+                        <View style={styles.brainTraceBox}>
+                          {(msg.reasoningStepsFa ?? []).map((stepLine) => (
+                            <Text key={stepLine} style={[styles.brainTraceText, styles.faRtl]}>
+                              {displayFaText(`→ ${stepLine}`)}
+                            </Text>
+                          ))}
+                          {(msg.toolCalls ?? []).map((tc) => (
+                            <Text key={`${msg.id}_${tc.toolId}`} style={[styles.brainTraceText, styles.faRtl]}>
+                              {displayFaText(`• [${tc.status}] ${tc.labelFa}: ${tc.summaryFa}`)}
+                            </Text>
+                          ))}
+                        </View>
+                      )}
+
+                      {!isUser && msg.followUpQuestionFa && (
+                        <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                          {displayFaText(`سوال: ${msg.followUpQuestionFa}`)}
+                        </Text>
+                      )}
+
+                      {!isUser && (msg.actions?.length ?? 0) > 0 && (
+                        <View style={styles.btnRow}>
+                          {(msg.actions ?? []).map((act: BrainActionChip) => (
+                            <Action
+                              key={`${msg.id}_${act.id}`}
+                              title={act.labelFa}
+                              primary={act.primary}
+                              onPress={() => {
+                                if (act.kind === 'run_engines') {
+                                  void handleRunEngines(act.onlyEngines, false);
+                                } else if (act.kind === 'run_followup_engines') {
+                                  void handleRunEngines(followupAuth.updatedEngines, true);
+                                } else if (act.kind === 'apply_smart_plan' && act.planPatch) {
+                                  updateDraftPlan({
+                                    ytQuery: act.planPatch.ytQuery,
+                                    radarQuery: act.planPatch.radarQuery,
+                                    pythonTopic: act.planPatch.pythonTopic,
+                                    channels: act.planPatch.channels.join(', '),
+                                  });
+                                  setPlanOpen(true);
+                                  setManualStep(2);
+                                  flashNotice('کوئری‌های پیشنهادی مغز داخلی در ویرایشگر مرحله ۲ قرار گرفت.');
+                                } else if (act.kind === 'export_stage1') {
+                                  void handleExportDiscovery(false);
+                                } else if (act.kind === 'export_stage3') {
+                                  void handleExportCuration(false);
+                                } else if (act.kind === 'export_stage4') {
+                                  void handleExportFollowup(false);
+                                } else if (act.kind === 'open_import' && act.stage) {
+                                  setActiveImportStage(act.stage);
+                                  if (act.step) setManualStep(act.step);
+                                } else if (act.kind === 'go_to_step' && act.step) {
+                                  setManualStep(act.step);
+                                } else if (act.kind === 'copy_text' && act.copyText) {
+                                  void Clipboard.setStringAsync(act.copyText).then(() => {
+                                    flashNotice(act.copyNoticeFa ?? 'متن کپی شد.');
+                                  });
+                                }
+                              }}
+                            />
+                          ))}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </ScrollView>
+            )}
+
+            <View style={styles.brainInputRow}>
+              <TextInput
+                value={brainInput}
+                onChangeText={setBrainInput}
+                placeholder="هر سوال یا دستوری به فارسی/انگلیسی بنویس (مثلاً: روی @pbsspacetime تحلیل کن)"
+                placeholderTextColor={palette.quiet}
+                style={[styles.input, styles.faRtl, { flex: 1 }]}
+                onSubmitEditing={() => {
+                  const text = brainInput.trim();
+                  if (!text) return;
+                  const turn = runOfflineBrainTurn(text, {
+                    projectId,
+                    topic,
+                    brief,
+                    prefs,
+                    session,
+                    fingerprint,
+                    assessment: brainAssessment,
+                    isAndroid,
+                    hasYtKey,
+                    draftInputs: importDrafts,
+                    lastErrors: lastValidationErrors,
+                  });
+                  usePipelineRuntime
+                    .getState()
+                    .appendBrainMessages(projectId, [turn.userEntry, turn.brainEntry]);
+                  setBrainInput('');
+                }}
+              />
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel="ارسال به مغز داخلی"
+                onPress={() => {
+                  const text = brainInput.trim();
+                  if (!text) return;
+                  const turn = runOfflineBrainTurn(text, {
+                    projectId,
+                    topic,
+                    brief,
+                    prefs,
+                    session,
+                    fingerprint,
+                    assessment: brainAssessment,
+                    isAndroid,
+                    hasYtKey,
+                    draftInputs: importDrafts,
+                    lastErrors: lastValidationErrors,
+                  });
+                  usePipelineRuntime
+                    .getState()
+                    .appendBrainMessages(projectId, [turn.userEntry, turn.brainEntry]);
+                  setBrainInput('');
+                }}
+                style={styles.brainSendBtn}
+              >
+                <Send size={15} color={palette.black} strokeWidth={2.2} />
+              </PressableFeedback>
+            </View>
+          </View>
+        )}
       </View>
 
       {/* 4-Step Visual Stepper Rail */}
@@ -2461,6 +2730,83 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     enLtr: {
       writingDirection: 'ltr',
       textAlign: 'left',
+    },
+    brainHeaderActions: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 6,
+    },
+    brainConsole: {
+      gap: 8,
+      paddingTop: 8,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+    },
+    brainHistoryScroll: {
+      maxHeight: 290,
+    },
+    brainHistoryContent: {
+      gap: 8,
+      paddingVertical: 2,
+    },
+    brainBubble: {
+      gap: 6,
+      borderRadius: 12,
+      borderWidth: 1,
+      padding: 10,
+    },
+    brainBubbleUser: {
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      alignSelf: 'flex-end',
+      maxWidth: '92%',
+    },
+    brainBubbleBot: {
+      borderColor: palette.line,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(12, 20, 36, 0.85)',
+      alignSelf: 'stretch',
+    },
+    brainBubbleText: {
+      color: palette.faText,
+      fontSize: 12,
+      lineHeight: 18,
+    },
+    brainTraceToggle: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 5,
+      alignSelf: 'flex-start',
+    },
+    brainTraceLabel: {
+      color: palette.secondary,
+      fontSize: 10.5,
+      fontWeight: '700',
+    },
+    brainTraceBox: {
+      gap: 3,
+      padding: 8,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: palette.isObsidian ? palette.panel : 'rgba(6, 12, 24, 0.72)',
+    },
+    brainTraceText: {
+      color: palette.quiet,
+      fontSize: 10.5,
+      lineHeight: 15,
+    },
+    brainInputRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 8,
+    },
+    brainSendBtn: {
+      width: 40,
+      height: 40,
+      borderRadius: 11,
+      backgroundColor: palette.accent,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
   }),
 );
