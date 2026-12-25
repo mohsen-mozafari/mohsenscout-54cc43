@@ -116,12 +116,42 @@ export interface ChannelAnalyzerTarget {
   reason?: string;
 }
 
+export interface DiscoveryYoutubeEvidenceEntry {
+  title: string;
+  url?: string;
+  channel?: string;
+  notes: string;
+  verificationStatus: EvidenceVerificationStatus;
+}
+
+export interface DiscoveryChannelCandidate {
+  target: string;
+  title?: string;
+  rationale: string;
+  confidence?: 'high' | 'medium' | 'low';
+}
+
+export interface DiscoveryWebSignal {
+  title: string;
+  url?: string;
+  publisher?: string;
+  publishedAt?: string;
+  summary: string;
+  caveats?: string;
+}
+
 export interface EngineExecutionPlan {
   source: PlanSource;
   rationaleFa: string;
   topicInterpretation?: string;
   disambiguationNotes?: string;
   opportunityHypothesis?: string;
+  liveYouTubeSearchAvailable?: boolean;
+  liveWebSearchAvailable?: boolean;
+  youtubeDiscoveryEvidence?: DiscoveryYoutubeEvidenceEntry[];
+  channelCandidates?: DiscoveryChannelCandidate[];
+  trendSignals?: string[];
+  webDiscoverySignals?: DiscoveryWebSignal[];
   youtubeSearch: YouTubeSearchPlan;
   opportunityRadar: RadarSearchPlan;
   pythonScout: PythonScoutPlan;
@@ -223,6 +253,7 @@ export interface FactClaimEntry {
   claim: string;
   epistemicStatus: EpistemicStatus;
   evidenceRefs: string[];
+  unresolvedEvidenceRefs?: string[];
   caveats?: string;
   confidenceRationale?: string;
 }
@@ -242,6 +273,29 @@ export interface EngineCoverageEntry {
   relevantCount: number;
   rejectedCount: number;
   note: string;
+}
+
+export interface FollowupGapProgressEntry {
+  gapId: string;
+  status: 'resolved' | 'partial' | 'blocked';
+  summary: string;
+  summaryFa?: string;
+}
+
+export interface StructuredResearchGap {
+  gapId: string;
+  severity: 'blocker' | 'warning' | 'info';
+  category: 'engine' | 'web' | 'channels' | 'python' | 'curation' | 'evidence';
+  targetEngine?: EngineId | 'externalWeb';
+  detail: string;
+  detailFa: string;
+}
+
+export interface CompletenessOverrideInfo {
+  enabled: boolean;
+  reason: string;
+  overriddenAt: string;
+  overriddenGaps: string[];
 }
 
 export interface EpisodeResearchBrief {
@@ -272,6 +326,7 @@ export interface ResearchCurationAudit {
   rejectedItems: RejectedResearchItem[];
   webFindings: CuratedWebFinding[];
   factClaims?: FactClaimEntry[];
+  unresolvedClaimRefsCount?: number;
   engineCoverage?: EngineCoverageEntry[];
   crossEngineInsights?: string[];
   channelInsights?: string[];
@@ -280,6 +335,7 @@ export interface ResearchCurationAudit {
   scienceGaps?: string[];
   productionResearchNeeds?: string[];
   missingRequirements?: string[];
+  gapProgress?: FollowupGapProgressEntry[];
   episodeBrief?: EpisodeResearchBrief;
   qualityPassed: boolean;
   completenessNoteFa: string;
@@ -456,6 +512,17 @@ export interface ChannelAnalyzerOutlierRecord {
   publishedAt: string | null;
 }
 
+export interface ChannelAnalyzedVideoSummary {
+  videoId: string;
+  title: string;
+  publishedAt: string;
+  durationSeconds: number;
+  viewCount: number;
+  viewsPerDay: number;
+  outlierRatio: number;
+  contentType: 'Long' | 'Short';
+}
+
 export interface ChannelAnalyzerEngineRecord {
   channelId: string;
   title: string;
@@ -475,10 +542,16 @@ export interface ChannelAnalyzerEngineRecord {
   };
   bestTimes?: Array<{ day: string; hourUtc: number; medianViews: number }>;
   winningTitleWords: string[];
+  winningTitleWordsLong?: string[];
+  winningTitleWordsShort?: string[];
   titlePatterns: string[];
   titlePhrases?: string[];
   topTags?: string[];
   topOutliers: ChannelAnalyzerOutlierRecord[];
+  analyzedVideos?: ChannelAnalyzedVideoSummary[];
+  recordsIncluded?: number;
+  recordsOmitted?: number;
+  sampleScopeNote?: string;
   retrievedAt: string;
 }
 
@@ -648,9 +721,12 @@ export interface LocalCompletenessCheckItem {
 export interface LocalCompletenessGateResult {
   status: SufficiencyStatus;
   sufficiencyMet: boolean;
+  overridden?: boolean;
+  overrideReason?: string;
   summaryFa: string;
   checks: LocalCompletenessCheckItem[];
   gaps: string[];
+  structuredGaps?: StructuredResearchGap[];
 }
 
 export interface ResearchAccumulationMeta {
@@ -677,11 +753,19 @@ export interface ExternalResearchSession {
   workflowState: ManualPipelineWorkflowState;
   resolvedPillar: ResolvedChannelPillarId;
   resolvedNarrativeMode: ResolvedNarrativeModeId;
+  resolvedPillarDetection?: {
+    detected: ResolvedChannelPillarId;
+    confidence: 'high' | 'medium' | 'low';
+    matchedTerms: string[];
+    tiedWith: ResolvedChannelPillarId[];
+    autoDetected: boolean;
+  };
   selectedCosyCodes: CosyVoiceInstructionCode[];
   roundsCompleted: number;
   sufficiencyMet: boolean;
   sufficiencyStatus: SufficiencyStatus;
   sufficiencyReason: string;
+  completenessOverride?: CompletenessOverrideInfo;
   projectFingerprint: string;
   activeRequestId?: string;
   plan: EngineExecutionPlan;

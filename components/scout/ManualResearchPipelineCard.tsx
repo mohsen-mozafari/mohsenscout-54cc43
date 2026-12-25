@@ -52,7 +52,12 @@ import type {
   ResearchSessionCounts,
 } from '@/lib/scout/research-types';
 import { resolveTargetYouTubeDuration } from '@/lib/scout/research-quality-helpers';
-import { exportUtf8TextFile, pickUtf8TextFileOnWeb } from '@/lib/scout/text-file-io';
+import {
+  exportUtf8TextFile,
+  pickUtf8TextFile,
+  readAndroidSafTextFile,
+  type PickTextFileCandidate,
+} from '@/lib/scout/text-file-io';
 import { faFont, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 
@@ -204,6 +209,19 @@ function workflowLabelFa(state: ManualPipelineWorkflowState): string {
   }
 }
 
+function isSnapshotQuotaLimited(snapData?: ExternalResearchSession['researchSnapshot']): boolean {
+  if (!snapData) return false;
+  const errText = [
+    snapData.youtubeSearch.error,
+    snapData.opportunityRadar.error,
+    snapData.pythonScout.error,
+    ...snapData.channelAnalyzer.errors,
+  ]
+    .filter(Boolean)
+    .join(' ');
+  return /quota|resource exhausted|limit exceeded|403/i.test(errText);
+}
+
 export function ManualResearchPipelineCard({
   projectId,
   projectName,
@@ -230,13 +248,30 @@ export function ManualResearchPipelineCard({
   });
 
   const [busy, setBusy] = useState(false);
+  const [hasYtKey, setHasYtKey] = useState(true);
   const [progress, setProgress] = useState<ResearchEngineProgress | null>(null);
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
   const [importDraft, setImportDraft] = useState('');
   const [activeImportStage, setActiveImportStage] = useState<'discovery' | 'curation' | 'followup' | null>(null);
+  const [safCandidates, setSafCandidates] = useState<{
+    stage: 'discovery' | 'curation' | 'followup';
+    items: PickTextFileCandidate[];
+  } | null>(null);
   const [planOpen, setPlanOpen] = useState(false);
   const [auditOpen, setAuditOpen] = useState(false);
+  const [overrideOpen, setOverrideOpen] = useState(false);
+  const [overrideReasonDraft, setOverrideReasonDraft] = useState('');
+
+  useEffect(() => {
+    let active = true;
+    void getKey().then((k) => {
+      if (active) setHasYtKey(Boolean(k));
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
   const planSyncKey = `${projectId}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
@@ -379,7 +414,9 @@ export function ManualResearchPipelineCard({
       flashNotice(
         res.method === 'web-download'
           ? `فایل «${fileName}» دانلود شد؛ آن را به هوش مصنوعی دلخواه خود بدهید.`
-          : `فایل «${fileName}» برای اشتراک‌گذاری آماده شد.`,
+          : res.method === 'android-saf'
+            ? `فایل کامل «${fileName}» در پوشه انتخابی اندروید ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
+            : `فایل «${fileName}» برای اشتراک‌گذاری آماده شد.`,
       );
     } else {
       await Clipboard.setStringAsync(content).catch(() => undefined);
@@ -445,8 +482,17 @@ export function ManualResearchPipelineCard({
     const gate = evaluateLocalCompletenessGate({
       snapshot: session.researchSnapshot,
       session,
+      isAndroid,
+      hasYouTubeApiKey: hasYtKey,
+      quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+      userOverride: session.completenessOverride,
     });
-    const gaps = gate.gaps.length > 0 ? gate.gaps : ['یافتن منابع علمی جدیدتر و زوایای متمایز'];
+    const gaps =
+      gate.structuredGaps && gate.structuredGaps.length > 0
+        ? gate.structuredGaps
+        : gate.gaps.length > 0
+          ? gate.gaps
+          : ['یافتن منابع علمی جدیدتر و زوایای متمایز'];
     const pkg = buildFollowupRequestPackage({
       projectId,
       topic,
@@ -516,10 +562,12 @@ export function ManualResearchPipelineCard({
         setErrorMsg('ابتدا بسته مرحله ۲ را بر پایه Snapshot واقعی بسازید.');
         return;
       }
+      const curationRound = Math.max(1, session.roundsCompleted || 1);
       const res = validateAndImportCurationResponse({
         rawText: trimmed,
         expectedRequestId: expectedId,
         expectedProjectFingerprint: fingerprint,
+        expectedRoundIndex: curationRound,
         snapshot: session.researchSnapshot,
       });
       if (!res.ok || !res.audit) {
@@ -534,6 +582,10 @@ export function ManualResearchPipelineCard({
           audit: res.audit,
           externalSources: mergedExternal,
         },
+        isAndroid,
+        hasYouTubeApiKey: hasYtKey,
+        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+        userOverride: session.completenessOverride,
       });
       const counts = computeCounts({
         snapshot: session.researchSnapshot,
@@ -546,7 +598,7 @@ export function ManualResearchPipelineCard({
         id: `cur_${expectedId}`,
         requestId: expectedId,
         stage: 'curation',
-        roundIndex: Math.max(1, (session.roundsCompleted ?? 0) + 1),
+        roundIndex: curationRound,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
@@ -583,10 +635,12 @@ export function ManualResearchPipelineCard({
       setErrorMsg('ابتدا بسته پیگیری را بسازید.');
       return;
     }
+    const nextRound = (session.roundsCompleted ?? 1) + 1;
     const res = validateAndImportFollowupResponse({
       rawText: trimmed,
       expectedRequestId: expectedId,
       expectedProjectFingerprint: fingerprint,
+      expectedRoundIndex: nextRound,
     });
     if (!res.ok || !res.data) {
       setErrorMsg(`پاسخ پیگیری رد شد: ${res.errors.join(' | ')}`);
@@ -595,6 +649,11 @@ export function ManualResearchPipelineCard({
     const existingUrls = new Set(session.externalSources.map((s) => s.url.toLowerCase()));
     const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
     const mergedExternal = [...session.externalSources, ...addedExternal];
+    const hasEngineUpdates =
+      Boolean(res.data.youtubeSearch?.query.trim()) ||
+      Boolean(res.data.opportunityRadar?.query.trim()) ||
+      Boolean(res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) ||
+      (res.data.channelAnalyzerTargets?.length ?? 0) > 0;
     const mergedPlan: EngineExecutionPlan = {
       ...session.plan,
       youtubeSearch: res.data.youtubeSearch?.query
@@ -618,6 +677,11 @@ export function ManualResearchPipelineCard({
     const nextAudit = {
       ...session.audit,
       factClaims: [...(session.audit.factClaims ?? [])],
+      gapProgress: [
+        ...(session.audit.gapProgress ?? []),
+        ...(res.data.gapProgress ?? []),
+      ],
+      completenessNoteFa: res.data.completenessNoteFa || session.audit.completenessNoteFa,
       webFindings: [
         ...session.audit.webFindings,
         ...addedExternal.map((s) => ({
@@ -649,42 +713,87 @@ export function ManualResearchPipelineCard({
       invalidRefsRejected: session.counts.invalidRefsRejected,
       executionLog: session.executionLog,
     });
+    const gate = evaluateLocalCompletenessGate({
+      snapshot: session.researchSnapshot,
+      session: {
+        ...session,
+        plan: mergedPlan,
+        audit: nextAudit,
+        externalSources: mergedExternal,
+      },
+      isAndroid,
+      hasYouTubeApiKey: hasYtKey,
+      quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+      userOverride: session.completenessOverride,
+    });
     const importRec: ResearchImportRecord = {
       id: `fup_${expectedId}`,
       requestId: expectedId,
       stage: 'followup',
-      roundIndex: (session.roundsCompleted ?? 1) + 1,
+      roundIndex: nextRound,
       importedAt: new Date().toISOString(),
       valid: true,
       errors: [],
       warnings: res.warnings,
     };
     const next = ensureBaseSession({
-      workflowState: 'discovery_response_validated',
-      roundsCompleted: (session.roundsCompleted ?? 1) + 1,
+      workflowState: hasEngineUpdates
+        ? 'discovery_response_validated'
+        : gate.sufficiencyMet
+          ? 'ready_for_prompt'
+          : 'curation_response_validated',
+      roundsCompleted: nextRound,
       plan: mergedPlan,
       audit: nextAudit,
       externalSources: mergedExternal,
       counts,
+      sufficiencyMet: gate.sufficiencyMet,
+      sufficiencyStatus: gate.status,
+      sufficiencyReason: gate.summaryFa,
+      completenessGate: gate,
       warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
       imports: [...(session.imports ?? []), importRec],
     });
     onSaveSession(next);
     setImportDraft('');
     setActiveImportStage(null);
-    setPlanOpen(true);
-    flashNotice(`پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید بدون حذف نتایج قبلی).`);
+    if (hasEngineUpdates) setPlanOpen(true);
+    else setAuditOpen(true);
+    flashNotice(
+      hasEngineUpdates
+        ? `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب و کوئری‌های تکمیلی آماده اجرا).`
+        : `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید بدون حذف نتایج قبلی).`,
+    );
   };
 
   const handlePickFileForStage = async (stage: 'discovery' | 'curation' | 'followup') => {
-    const picked = await pickUtf8TextFileOnWeb();
+    const picked = await pickUtf8TextFile();
     if (picked.cancelled) return;
+    if (picked.candidates && picked.candidates.length > 0) {
+      setActiveImportStage(stage);
+      setSafCandidates({ stage, items: picked.candidates });
+      setErrorMsg('');
+      return;
+    }
     if (!picked.ok || !picked.content) {
       setErrorMsg(picked.error ?? 'فایل خوانده نشد.');
       return;
     }
+    setSafCandidates(null);
     setActiveImportStage(stage);
     await applyImportedText(stage, picked.content);
+  };
+
+  const handleSelectSafCandidate = async (candidate: PickTextFileCandidate) => {
+    if (!safCandidates) return;
+    const loaded = await readAndroidSafTextFile(candidate.uri);
+    if (!loaded.ok || !loaded.content) {
+      setErrorMsg(loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.');
+      return;
+    }
+    const targetStage = safCandidates.stage;
+    setSafCandidates(null);
+    await applyImportedText(targetStage, loaded.content);
   };
 
   const handlePasteFromClipboard = async () => {
@@ -704,6 +813,7 @@ export function ManualResearchPipelineCard({
   const handleRunEngines = async (onlyEngines?: EngineId[]) => {
     if (busy) return;
     const ytKey = await getKey();
+    setHasYtKey(Boolean(ytKey));
     if (!ytKey) {
       setErrorMsg('کلید YouTube Data API تنظیم نشده است. از بخش Library → Data Connections کلید را ذخیره کنید.');
       return;
@@ -719,12 +829,17 @@ export function ManualResearchPipelineCard({
     setBusy(true);
     setErrorMsg('');
     setNoticeMsg('');
+    const runningSession = ensureBaseSession({
+      workflowState: 'local_research_running',
+      plan,
+    });
+    onSaveSession(runningSession);
     setProgress({
       engineId: 'youtubeSearch',
       status: 'running',
       messageFa: 'شروع اجرای چهار موتور محلی…',
       completedCount: 0,
-      totalCount: isAndroid ? 4 : 3,
+      totalCount: onlyEngines?.length ?? (isAndroid ? 4 : 3),
     });
     try {
       const res = await runFourLocalEnginesFromPlan({
@@ -765,6 +880,18 @@ export function ManualResearchPipelineCard({
         invalidRefsRejected: session?.counts.invalidRefsRejected,
         executionLog: res.executionLog,
       });
+      const gateAfterRun = evaluateLocalCompletenessGate({
+        snapshot: res.snapshot,
+        session: {
+          ...runningSession,
+          researchSnapshot: res.snapshot,
+          audit: baseAudit,
+        },
+        isAndroid,
+        hasYouTubeApiKey: true,
+        quotaLimited: isSnapshotQuotaLimited(res.snapshot),
+        userOverride: session?.completenessOverride,
+      });
       const next = ensureBaseSession({
         workflowState:
           coreOkCount === 0 || anyFailed ? 'local_research_partial' : 'local_research_complete',
@@ -772,6 +899,10 @@ export function ManualResearchPipelineCard({
         researchSnapshot: res.snapshot,
         executionLog: res.executionLog,
         counts,
+        sufficiencyMet: gateAfterRun.sufficiencyMet,
+        sufficiencyStatus: gateAfterRun.status,
+        sufficiencyReason: gateAfterRun.summaryFa,
+        completenessGate: gateAfterRun,
         warnings: Array.from(new Set([...(session?.warnings ?? []), ...res.warnings])),
         channelExtractionNote: res.channelExtractionNote,
       });
@@ -781,9 +912,15 @@ export function ManualResearchPipelineCard({
       );
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') {
+        onSaveSession(
+          ensureBaseSession({
+            workflowState: session?.researchSnapshot ? 'local_research_partial' : 'discovery_response_validated',
+          }),
+        );
         flashNotice('اجرای موتورها لغو شد.');
         return;
       }
+      onSaveSession(ensureBaseSession({ workflowState: 'local_research_partial' }));
       setErrorMsg(err instanceof Error ? err.message : 'اجرای موتورهای محلی ناموفق بود.');
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
@@ -809,8 +946,69 @@ export function ManualResearchPipelineCard({
     ? evaluateLocalCompletenessGate({
         snapshot: session.researchSnapshot,
         session,
+        isAndroid,
+        hasYouTubeApiKey: hasYtKey,
+        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+        userOverride: session.completenessOverride,
       })
     : null;
+
+  const handleApplyCompletenessOverride = () => {
+    if (!session || !gate) return;
+    const reason = overrideReasonDraft.trim();
+    if (reason.length < 8) {
+      setErrorMsg('برای عبور استثنایی از دروازه تکمیل، دلیل شفاف (حداقل ۸ کاراکتر) بنویسید.');
+      return;
+    }
+    const overrideInfo = {
+      enabled: true,
+      reason,
+      overriddenAt: new Date().toISOString(),
+      overriddenGaps: gate.gaps,
+    };
+    const nextGate = evaluateLocalCompletenessGate({
+      snapshot: session.researchSnapshot,
+      session,
+      isAndroid,
+      hasYouTubeApiKey: hasYtKey,
+      quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+      userOverride: overrideInfo,
+    });
+    onSaveSession(
+      ensureBaseSession({
+        completenessOverride: overrideInfo,
+        completenessGate: nextGate,
+        sufficiencyMet: nextGate.sufficiencyMet,
+        sufficiencyStatus: nextGate.status,
+        sufficiencyReason: nextGate.summaryFa,
+        workflowState: nextGate.sufficiencyMet ? 'ready_for_prompt' : session.workflowState,
+      }),
+    );
+    setOverrideOpen(false);
+    flashNotice('تایید استثنایی کاربر ثبت شد و پرامپت نهایی با ذکر شفاف کمبودها آماده است.');
+  };
+
+  const handleClearCompletenessOverride = () => {
+    if (!session) return;
+    const nextGate = evaluateLocalCompletenessGate({
+      snapshot: session.researchSnapshot,
+      session,
+      isAndroid,
+      hasYouTubeApiKey: hasYtKey,
+      quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+    });
+    onSaveSession(
+      ensureBaseSession({
+        completenessOverride: undefined,
+        completenessGate: nextGate,
+        sufficiencyMet: nextGate.sufficiencyMet,
+        sufficiencyStatus: nextGate.status,
+        sufficiencyReason: nextGate.summaryFa,
+        workflowState: nextGate.sufficiencyMet ? 'ready_for_prompt' : 'curation_response_validated',
+      }),
+    );
+    flashNotice('تایید استثنایی حذف شد؛ دروازه تکمیل دوباره سخت‌گیرانه اعمال می‌شود.');
+  };
 
   return (
     <View style={styles.card}>
@@ -1041,7 +1239,7 @@ export function ManualResearchPipelineCard({
             </PressableFeedback>
           </View>
           <View style={styles.btnRow}>
-            {Platform.OS === 'web' && (
+            {(Platform.OS === 'web' || Platform.OS === 'android') && (
               <Action
                 title="انتخاب فایل (.json/.md)"
                 onPress={() => void handlePickFileForStage(activeImportStage)}
@@ -1054,6 +1252,24 @@ export function ManualResearchPipelineCard({
               icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
             />
           </View>
+          {safCandidates && safCandidates.stage === activeImportStage && safCandidates.items.length > 0 && (
+            <View style={styles.auditDetails}>
+              <Text style={[styles.inputLabel, styles.faRtl]}>
+                چند فایل در پوشه پیدا شد — فایل پاسخ موردنظر را انتخاب کنید:
+              </Text>
+              <View style={styles.btnRow}>
+                {safCandidates.items.slice(0, 8).map((cand) => (
+                  <PressableFeedback
+                    key={cand.uri}
+                    onPress={() => void handleSelectSafCandidate(cand)}
+                    style={styles.miniChip}
+                  >
+                    <Text style={[styles.miniChipText, styles.enLtr]}>{cand.name}</Text>
+                  </PressableFeedback>
+                ))}
+              </View>
+            </View>
+          )}
           <TextInput
             value={importDraft}
             onChangeText={setImportDraft}
@@ -1105,6 +1321,45 @@ export function ManualResearchPipelineCard({
                 title="Import پاسخ پیگیری"
                 onPress={() => setActiveImportStage('followup')}
                 icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
+              />
+              <PressableFeedback
+                onPress={() => setOverrideOpen((v) => !v)}
+                style={styles.miniChip}
+              >
+                <Text style={[styles.miniChipText, styles.faRtl]}>
+                  {overrideOpen ? 'بستن عبور استثنایی' : 'تایید دستی (Override)'}
+                </Text>
+              </PressableFeedback>
+            </View>
+          )}
+
+          {session.completenessOverride?.enabled && (
+            <View style={styles.btnRow}>
+              <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                {displayFaText(`تایید استثنایی فعال: ${session.completenessOverride.reason}`)}
+              </Text>
+              <PressableFeedback onPress={handleClearCompletenessOverride} style={styles.miniChip}>
+                <Text style={[styles.miniChipText, styles.faRtl]}>لغو تایید</Text>
+              </PressableFeedback>
+            </View>
+          )}
+
+          {overrideOpen && !gate.sufficiencyMet && (
+            <View style={styles.planInputs}>
+              <Text style={[styles.inputLabel, styles.faRtl]}>
+                دلیل علمی یا اجرایی برای ساخت پرامپت بدون رفع کامل شکاف‌ها (داخل پرامپت درج می‌شود):
+              </Text>
+              <TextInput
+                value={overrideReasonDraft}
+                onChangeText={setOverrideReasonDraft}
+                placeholder="مثلاً: کلید YouTube سهمیه ندارد / داده‌های موجود کافی است..."
+                placeholderTextColor={palette.quiet}
+                style={[styles.input, styles.faRtl]}
+              />
+              <Action
+                title="ثبت تایید استثنایی و آماده‌سازی پرامپت"
+                onPress={handleApplyCompletenessOverride}
+                icon={<ShieldCheck size={13} color={palette.amber} strokeWidth={2} />}
               />
             </View>
           )}

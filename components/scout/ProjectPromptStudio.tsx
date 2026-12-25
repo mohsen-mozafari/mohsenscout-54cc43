@@ -66,7 +66,12 @@ import {
   buildScriptAuditRequestPackage,
   computeProjectFingerprint,
 } from '@/lib/scout/external-research-package';
-import { exportUtf8TextFile, pickUtf8TextFileOnWeb } from '@/lib/scout/text-file-io';
+import {
+  exportUtf8TextFile,
+  pickUtf8TextFile,
+  readAndroidSafTextFile,
+  type PickTextFileCandidate,
+} from '@/lib/scout/text-file-io';
 import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
@@ -178,6 +183,9 @@ export function ProjectPromptStudio({
   >({});
   const [scriptAuditImportOpen, setScriptAuditImportOpen] = useState(false);
   const [scriptAuditImportDraft, setScriptAuditImportDraft] = useState('');
+  const [scriptAuditSafCandidates, setScriptAuditSafCandidates] = useState<
+    PickTextFileCandidate[] | null
+  >(null);
   const [copiedState, setCopiedState] = useState<{ projectId: string; target: CopyTarget } | null>(
     null,
   );
@@ -610,27 +618,15 @@ export function ProjectPromptStudio({
               : kind === 'persian'
                 ? `${slug}-persian-audit.txt`
                 : `${slug}-prompt.txt`;
-    if (Platform.OS === 'web' && typeof document !== 'undefined' && typeof Blob !== 'undefined') {
-      try {
-        const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        return;
-      } catch {
-        setCopyError('دانلود فایل .txt در این مرورگر انجام نشد.');
-        return;
-      }
-    }
-    try {
-      await Share.share({ message: content, title: filename });
-    } catch {
-      if (mountedRef.current) setCopyError('اشتراک‌گذاری فایل متنی انجام نشد.');
+    const saved = await exportUtf8TextFile(filename, content, 'text/plain;charset=utf-8');
+    if (!mountedRef.current) return;
+    if (!saved.ok) {
+      setCopyError(
+        saved.error ??
+          (Platform.OS === 'web'
+            ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
+            : 'ذخیره یا اشتراک‌گذاری فایل متنی انجام نشد.'),
+      );
     }
   };
 
@@ -682,6 +678,10 @@ export function ProjectPromptStudio({
       }));
       return;
     }
+    const pairText = cosyPairInput.trim();
+    const auditPayloadText = pairText
+      ? `${text}\n\n=== PAIR FILE ===\n${pairText}`
+      : text;
     const localReport = auditEnglishScriptForHumanAndTts(text, {
       useRawInput: useRawAuditInput,
       includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
@@ -690,7 +690,8 @@ export function ProjectPromptStudio({
     const pkg = buildScriptAuditRequestPackage({
       projectId: targetProjectId,
       topic: manualTopic.trim() || project.name,
-      scriptText: text,
+      scriptText: auditPayloadText,
+      scriptVariant: pairText ? 'both' : undefined,
       localAudit: localReport,
       prefs: storedPrefs,
       keyFacts:
@@ -700,7 +701,7 @@ export function ProjectPromptStudio({
               ...(researchSession.audit.episodeBrief?.keyPhysicalMechanisms ?? []).slice(0, 4),
             ].filter(Boolean)
           : undefined,
-      verifiedUrls:
+      referenceUrls:
         !isManualMode && researchSession
           ? researchSession.externalSources.map((s) => s.url).slice(0, 12)
           : undefined,
@@ -721,7 +722,10 @@ export function ProjectPromptStudio({
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
           error: '',
-          notice: `بسته ممیزی «${pkg.fileName}» آماده شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`,
+          notice:
+            saved.method === 'android-saf'
+              ? `بسته کامل ممیزی «${pkg.fileName}» در پوشه اندروید ذخیره شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`
+              : `بسته ممیزی «${pkg.fileName}» آماده شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`,
         },
       }));
     } else {
@@ -2402,14 +2406,30 @@ export function ProjectPromptStudio({
                   Import پاسخ JSON ممیزی اسکریپت (بدون API)
                 </Text>
                 <View style={styles.checkerActionsRow}>
-                  {Platform.OS === 'web' && (
+                  {(Platform.OS === 'web' || Platform.OS === 'android') && (
                     <PressableFeedback
                       accessibilityRole="button"
                       onPress={() => {
-                        void pickUtf8TextFileOnWeb().then((picked) => {
-                          if (picked.ok && picked.content) {
-                            void handleImportScriptAuditResponse(picked.content);
+                        void pickUtf8TextFile().then((picked) => {
+                          if (picked.cancelled) return;
+                          if (picked.candidates && picked.candidates.length > 0) {
+                            setScriptAuditSafCandidates(picked.candidates);
+                            return;
                           }
+                          if (picked.ok && picked.content) {
+                            setScriptAuditSafCandidates(null);
+                            void handleImportScriptAuditResponse(picked.content);
+                            return;
+                          }
+                          setScriptAuditSafCandidates(null);
+                          setExternalScriptAuditByProject((prev) => ({
+                            ...prev,
+                            [project.id]: {
+                              result: prev[project.id]?.result ?? null,
+                              error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
+                              notice: '',
+                            },
+                          }));
                         });
                       }}
                       style={styles.lenChip}
@@ -2427,6 +2447,41 @@ export function ProjectPromptStudio({
                     </Text>
                   </PressableFeedback>
                 </View>
+                {scriptAuditSafCandidates && scriptAuditSafCandidates.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text style={[styles.toneHint, styles.faRtl]}>
+                      چند فایل در پوشه پیدا شد — فایل پاسخ ممیزی را انتخاب کنید:
+                    </Text>
+                    <View style={styles.checkerActionsRow}>
+                      {scriptAuditSafCandidates.slice(0, 8).map((cand) => (
+                        <PressableFeedback
+                          key={cand.uri}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                              if (loaded.ok && loaded.content) {
+                                setScriptAuditSafCandidates(null);
+                                void handleImportScriptAuditResponse(loaded.content);
+                                return;
+                              }
+                              setExternalScriptAuditByProject((prev) => ({
+                                ...prev,
+                                [project.id]: {
+                                  result: prev[project.id]?.result ?? null,
+                                  error: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+                                  notice: '',
+                                },
+                              }));
+                            });
+                          }}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                        </PressableFeedback>
+                      ))}
+                    </View>
+                  </View>
+                )}
                 <TextInput
                   value={scriptAuditImportDraft}
                   onChangeText={setScriptAuditImportDraft}

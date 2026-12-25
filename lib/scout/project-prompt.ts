@@ -1342,6 +1342,16 @@ function formatEnrichedDataPacket(params: {
         '',
         '### External-AI Research Plan Summary & Workflow Status',
         `- **Workflow State:** \`${researchSession.workflowState}\` | **Plan Source:** \`${plan.executionSource}\` | **Rounds Completed:** ${researchSession.roundsCompleted} | **Sufficiency:** \`${researchSession.sufficiencyStatus}\`${researchSession.sufficiencyReason ? ` (${researchSession.sufficiencyReason})` : ''}`,
+        ...(researchSession.completenessOverride?.enabled
+          ? [
+              `- **User Completeness Override ACTIVE:** Overridden at ${researchSession.completenessOverride.overriddenAt} — Reason: "${researchSession.completenessOverride.reason}"${researchSession.completenessOverride.overriddenGaps.length > 0 ? ` | Unresolved gaps: ${researchSession.completenessOverride.overriddenGaps.join('; ')}` : ''}. Flag any unresolved evidence explicitly as \`[NEEDS VERIFICATION]\`.`,
+            ]
+          : []),
+        ...(plan.liveYouTubeSearchAvailable !== undefined || plan.liveWebSearchAvailable !== undefined
+          ? [
+              `- **Stage A Live Search Capability:** YouTube=${String(plan.liveYouTubeSearchAvailable ?? 'unspecified')} | Web=${String(plan.liveWebSearchAvailable ?? 'unspecified')}`,
+            ]
+          : []),
         ...(plan.topicInterpretation ? [`- **Topic Interpretation:** ${plan.topicInterpretation}`] : []),
         ...(plan.disambiguationNotes ? [`- **Disambiguation Notes:** ${plan.disambiguationNotes}`] : []),
         ...(plan.opportunityHypothesis ? [`- **Opportunity Hypothesis:** ${plan.opportunityHypothesis}`] : []),
@@ -1350,9 +1360,19 @@ function formatEnrichedDataPacket(params: {
           : []),
       );
 
+      if (plan.youtubeDiscoveryEvidence && plan.youtubeDiscoveryEvidence.length > 0) {
+        lines.push('- **Stage A External YouTube Discovery Signals (ai_reported_unverified):**');
+        for (const ev of plan.youtubeDiscoveryEvidence.slice(0, 8)) {
+          lines.push(
+            `  * "${ev.title}"${ev.channel ? ` (${ev.channel})` : ''}${ev.url ? ` — ${ev.url}` : ''} | ${ev.notes} [ai_reported_unverified]`,
+          );
+        }
+      }
+
       lines.push(
         '',
         '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
+        '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
         ...formatFourEngineSnapshotForPrompt(snap),
       );
     }
@@ -1415,11 +1435,26 @@ function formatEnrichedDataPacket(params: {
         lines.push(`  * ${insight}`);
       }
     }
+    if (researchSession.audit.engineCoverage && researchSession.audit.engineCoverage.length > 0) {
+      lines.push(
+        `- **Stage B Engine Audit Coverage:** ${researchSession.audit.engineCoverage
+          .map(
+            (c) =>
+              `${c.engineId}(received=${c.receivedCount}, relevant=${c.relevantCount}, rejected=${c.rejectedCount})`,
+          )
+          .join(' | ')}`,
+      );
+    }
+    if ((researchSession.audit.unresolvedClaimRefsCount ?? 0) > 0) {
+      lines.push(
+        `- **Claim Evidence Reference Integrity Warning:** ${researchSession.audit.unresolvedClaimRefsCount} evidenceRef(s) did not match attached snapshot IDs or imported external source URLs — verify independently before asserting.`,
+      );
+    }
     if (researchSession.audit.factClaims && researchSession.audit.factClaims.length > 0) {
       lines.push('- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**');
       for (const fc of researchSession.audit.factClaims) {
         lines.push(
-          `  * [${fc.epistemicStatus}] ${fc.claim}${fc.caveats ? ` — Caveat: ${fc.caveats}` : ''}${fc.evidenceRefs.length ? ` (Refs: ${fc.evidenceRefs.join(', ')})` : ''}`,
+          `  * [${fc.epistemicStatus}] ${fc.claim}${fc.caveats ? ` — Caveat: ${fc.caveats}` : ''}${fc.evidenceRefs.length ? ` (Refs: ${fc.evidenceRefs.join(', ')})` : ''}${fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0 ? ` [UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}]` : ''}`,
         );
       }
     }
@@ -2501,6 +2536,9 @@ export function buildPersianAuditFollowUpPrompt(params: {
           return [
             `\n## خلاصه جلسه تحقیق (خط لوله دستی External-AI — وضعیت: ${session.workflowState})`,
             countsSummaryLine,
+            session.completenessOverride?.enabled
+              ? `⚠️ **تایید دستی استثنایی (Override):** «${session.completenessOverride.reason}» — هر بخش دارای کمبود داده در خروجی انگلیسی را با دقت بیشتری ممیزی کن.`
+              : '',
             session.audit.completenessNoteFa
               ? `ارزیابی داده: ${session.audit.completenessNoteFa}`
               : '',

@@ -104,13 +104,13 @@ export async function runLegacyAiProviderCleanupOnce(options?: {
     }
   }
 
-  try {
-    await setItem(LEGACY_MIGRATION_DONE_KEY, '1');
-  } catch (err: unknown) {
-    report.errors.push(`marker-write: ${err instanceof Error ? err.message : String(err)}`);
-  }
-
-  if (report.errors.length > 0) {
+  if (report.errors.length === 0) {
+    try {
+      await setItem(LEGACY_MIGRATION_DONE_KEY, '1');
+    } catch (err: unknown) {
+      report.errors.push(`marker-write: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  } else {
     recordDiagnostic('runtime', `legacy-ai-cleanup: ${report.errors.join(' | ')}`);
   }
   return report;
@@ -328,6 +328,7 @@ export function migrateLegacyResearchEntry(raw: unknown): ExternalResearchSessio
       obj.sufficiencyStatus === 'partially_sufficient' ||
       obj.sufficiencyStatus === 'incomplete' ||
       obj.sufficiencyStatus === 'skipped' ||
+      obj.sufficiencyStatus === 'quota_limited' ||
       obj.sufficiencyStatus === 'unavailable' ||
       obj.sufficiencyStatus === 'failed'
         ? obj.sufficiencyStatus

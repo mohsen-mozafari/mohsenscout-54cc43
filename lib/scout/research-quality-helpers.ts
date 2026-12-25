@@ -332,6 +332,63 @@ export function countUniqueWebDomains(sources: readonly ExternalWebSource[]): nu
   return domains.size;
 }
 
+const AUTHORITATIVE_SCIENCE_DOMAIN_RE =
+  /(?:^|\.)(?:nasa\.gov|esa\.int|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
+
+export interface WebSourceQualityAssessment {
+  uniqueDomains: number;
+  authoritativeCount: number;
+  preprintOnlyCount: number;
+  newsOrOtherCount: number;
+  hasPrimaryOrPeerEvidence: boolean;
+}
+
+export function assessExternalWebSourceQuality(
+  sources: readonly ExternalWebSource[],
+): WebSourceQualityAssessment {
+  const domains = new Set<string>();
+  let authoritativeCount = 0;
+  let preprintOnlyCount = 0;
+  let newsOrOtherCount = 0;
+
+  for (const s of sources) {
+    let host = s.domain?.toLowerCase() ?? '';
+    if (!host) {
+      try {
+        host = new URL(s.url).hostname.replace(/^www\./i, '').toLowerCase();
+      } catch {
+        host = '';
+      }
+    }
+    if (host) domains.add(host);
+
+    const isPreprint = Boolean(s.isPreprint) || s.sourceType === 'preprint' || /(?:^|\.)arxiv\.org$/i.test(host);
+    const isPeerOrPrimaryDomain =
+      Boolean(s.peerReviewed) ||
+      s.sourceType === 'primary' ||
+      s.sourceType === 'institutional' ||
+      s.sourceType === 'peer_reviewed' ||
+      Boolean(s.doi) ||
+      (host ? AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(host) : false);
+
+    if (isPreprint && !s.peerReviewed && !s.doi && !/(?:nasa\.gov|esa\.int|nature\.com|science\.org)/i.test(host)) {
+      preprintOnlyCount += 1;
+    } else if (isPeerOrPrimaryDomain) {
+      authoritativeCount += 1;
+    } else {
+      newsOrOtherCount += 1;
+    }
+  }
+
+  return {
+    uniqueDomains: domains.size,
+    authoritativeCount,
+    preprintOnlyCount,
+    newsOrOtherCount,
+    hasPrimaryOrPeerEvidence: authoritativeCount >= 1 || (authoritativeCount + preprintOnlyCount >= 2),
+  };
+}
+
 export function classifyDetailedEngineOutcome(params: {
   status: 'ok' | 'skipped' | 'failed' | 'empty';
   itemCount: number;
@@ -403,6 +460,8 @@ function mergeChannelRecord(
   older: ChannelAnalyzerEngineRecord,
   newer: ChannelAnalyzerEngineRecord,
 ): ChannelAnalyzerEngineRecord {
+  const newerAnalyzed = newer.analyzedVideos ?? [];
+  const olderAnalyzed = older.analyzedVideos ?? [];
   return {
     ...older,
     ...newer,
@@ -415,7 +474,28 @@ function mergeChannelRecord(
     topTags: newer.topTags && newer.topTags.length > 0 ? newer.topTags : older.topTags,
     titlePhrases:
       newer.titlePhrases && newer.titlePhrases.length > 0 ? newer.titlePhrases : older.titlePhrases,
+    winningTitleWordsLong:
+      newer.winningTitleWordsLong && newer.winningTitleWordsLong.length > 0
+        ? newer.winningTitleWordsLong
+        : older.winningTitleWordsLong,
+    winningTitleWordsShort:
+      newer.winningTitleWordsShort && newer.winningTitleWordsShort.length > 0
+        ? newer.winningTitleWordsShort
+        : older.winningTitleWordsShort,
     topOutliers: newer.topOutliers.length >= older.topOutliers.length ? newer.topOutliers : older.topOutliers,
+    analyzedVideos:
+      newerAnalyzed.length >= olderAnalyzed.length
+        ? newer.analyzedVideos
+        : older.analyzedVideos,
+    recordsIncluded:
+      newerAnalyzed.length >= olderAnalyzed.length
+        ? newer.recordsIncluded
+        : older.recordsIncluded,
+    recordsOmitted:
+      newerAnalyzed.length >= olderAnalyzed.length
+        ? newer.recordsOmitted
+        : older.recordsOmitted,
+    sampleScopeNote: newer.sampleScopeNote ?? older.sampleScopeNote,
   };
 }
 
