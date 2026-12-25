@@ -262,6 +262,8 @@ export function ManualResearchPipelineCard({
   const [auditOpen, setAuditOpen] = useState(false);
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [overrideReasonDraft, setOverrideReasonDraft] = useState('');
+  const [manualStep, setManualStep] = useState<1 | 2 | 3 | 4 | null>(null);
+  const [showAllSteps, setShowAllSteps] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -551,8 +553,9 @@ export function ManualResearchPipelineCard({
       onSaveSession(next);
       setImportDraft('');
       setActiveImportStage(null);
-      setPlanOpen(true);
-      flashNotice('پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. قبل از اجرا می‌توانید کوئری‌ها را ویرایش کنید.');
+      setManualStep(null);
+      setPlanOpen(false);
+      flashNotice('پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. اکنون «اجرای ۴ موتور» را بزنید.');
       return;
     }
 
@@ -622,6 +625,7 @@ export function ManualResearchPipelineCard({
       onSaveSession(next);
       setImportDraft('');
       setActiveImportStage(null);
+      setManualStep(null);
       setAuditOpen(true);
       flashNotice(
         `پاسخ مرحله ۲ ثبت شد (${selectedCount} ارجاع معتبر، ${mergedExternal.length} منبع وب، ${res.invalidRefsRejected} ارجاع جعلی ردشده).`,
@@ -757,6 +761,7 @@ export function ManualResearchPipelineCard({
     onSaveSession(next);
     setImportDraft('');
     setActiveImportStage(null);
+    setManualStep(null);
     if (hasEngineUpdates) setPlanOpen(true);
     else setAuditOpen(true);
     flashNotice(
@@ -907,6 +912,7 @@ export function ManualResearchPipelineCard({
         channelExtractionNote: res.channelExtractionNote,
       });
       onSaveSession(next);
+      setManualStep(null);
       flashNotice(
         `اجرای موتورها انجام شد: YT=${res.snapshot.youtubeSearch.records.length} · Radar=${res.snapshot.opportunityRadar.records.length} · Python=${res.snapshot.pythonScout.records.length} · Channels=${res.snapshot.channelAnalyzer.channels.length}.`,
       );
@@ -1010,38 +1016,162 @@ export function ManualResearchPipelineCard({
     flashNotice('تایید استثنایی حذف شد؛ دروازه تکمیل دوباره سخت‌گیرانه اعمال می‌شود.');
   };
 
+  const wf = session?.workflowState ?? 'idle';
+  const autoStep: 1 | 2 | 3 | 4 =
+    wf === 'discovery_response_validated' ||
+    wf === 'local_research_running' ||
+    wf === 'local_research_partial'
+      ? 2
+      : wf === 'local_research_complete' || wf === 'curation_package_ready'
+        ? 3
+        : wf === 'curation_response_validated' ||
+            wf === 'followup_package_ready' ||
+            wf === 'ready_for_prompt'
+          ? 4
+          : 1;
+  const activeStep: 1 | 2 | 3 | 4 = manualStep ?? autoStep;
+
+  const hasStep1Done = Boolean(
+    session &&
+      (wf === 'discovery_response_validated' ||
+        wf === 'local_research_running' ||
+        wf === 'local_research_partial' ||
+        wf === 'local_research_complete' ||
+        wf === 'curation_package_ready' ||
+        wf === 'curation_response_validated' ||
+        wf === 'followup_package_ready' ||
+        wf === 'ready_for_prompt'),
+  );
+  const hasStep2Done = Boolean(snap);
+  const hasStep3Done = Boolean(
+    session &&
+      (wf === 'curation_response_validated' ||
+        wf === 'followup_package_ready' ||
+        wf === 'ready_for_prompt'),
+  );
+  const hasStep4Done = Boolean(gate?.sufficiencyMet);
+
+  const renderInlineImportDrawer = (stage: 'discovery' | 'curation' | 'followup') => {
+    if (activeImportStage !== stage) return null;
+    return (
+      <View style={styles.importBox}>
+        <View style={styles.headerRow}>
+          <Text style={[styles.stepTitle, styles.faRtl]}>
+            {stage === 'discovery'
+              ? 'وارد کردن پاسخ JSON مرحله ۱ (پلان)'
+              : stage === 'curation'
+                ? 'وارد کردن پاسخ JSON مرحله ۲ (ممیزی و منابع وب)'
+                : 'وارد کردن پاسخ JSON پیگیری (Follow-up)'}
+          </Text>
+          <PressableFeedback
+            accessibilityRole="button"
+            accessibilityLabel="بستن کادر وارد کردن پاسخ"
+            onPress={() => setActiveImportStage(null)}
+            hitSlop={8}
+          >
+            <X size={16} color={palette.quiet} />
+          </PressableFeedback>
+        </View>
+        <View style={styles.btnRow}>
+          {(Platform.OS === 'web' || Platform.OS === 'android') && (
+            <Action
+              title="انتخاب فایل (.json/.md)"
+              onPress={() => void handlePickFileForStage(stage)}
+              icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
+            />
+          )}
+          <Action
+            title="چسباندن از کلیپ‌بورد"
+            onPress={() => void handlePasteFromClipboard()}
+            icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
+          />
+        </View>
+        {safCandidates && safCandidates.stage === stage && safCandidates.items.length > 0 && (
+          <View style={styles.auditDetails}>
+            <Text style={[styles.inputLabel, styles.faRtl]}>
+              چند فایل در پوشه پیدا شد — فایل پاسخ موردنظر را انتخاب کنید:
+            </Text>
+            <View style={styles.btnRow}>
+              {safCandidates.items.slice(0, 8).map((cand) => (
+                <PressableFeedback
+                  key={cand.uri}
+                  onPress={() => void handleSelectSafCandidate(cand)}
+                  style={styles.miniChip}
+                >
+                  <Text style={[styles.miniChipText, styles.enLtr]}>{cand.name}</Text>
+                </PressableFeedback>
+              ))}
+            </View>
+          </View>
+        )}
+        <TextInput
+          value={importDraft}
+          onChangeText={setImportDraft}
+          placeholder="پاسخ JSON یا خروجی ```json ... ``` را اینجا بچسبانید..."
+          placeholderTextColor={palette.quiet}
+          multiline
+          textAlignVertical="top"
+          style={[styles.input, styles.multilineInput, styles.enLtr]}
+        />
+        <Action
+          title="اعتبارسنجی و Import"
+          primary
+          disabled={!importDraft.trim()}
+          onPress={() => void applyImportedText(stage, importDraft)}
+          icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
+        />
+      </View>
+    );
+  };
+
   return (
     <View style={styles.card}>
+      {/* Compact Header */}
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
           <Sparkles size={16} color={palette.accent} strokeWidth={2} />
-          <Text style={[styles.cardTitle, styles.faRtl]}>
-            خط لوله تحقیق دستی (بدون API هوش مصنوعی)
-          </Text>
+          <Text style={[styles.cardTitle, styles.faRtl]}>تحقیق ۴ موتوره با هوش مصنوعی خارجی</Text>
         </View>
-        {session && (
-          <View style={styles.stateBadge}>
-            <Text style={[styles.stateBadgeText, styles.faRtl]}>
-              {workflowLabelFa(session.workflowState)}
-            </Text>
-          </View>
-        )}
+        <PressableFeedback
+          accessibilityRole="button"
+          onPress={() => setShowAllSteps((prev) => !prev)}
+          style={styles.miniLinkBtn}
+        >
+          <Text style={[styles.miniLinkText, styles.faRtl]}>
+            {showAllSteps ? 'نمای مرحله‌ای' : 'نمایش همه'}
+          </Text>
+        </PressableFeedback>
       </View>
 
       <Text style={[styles.subtext, styles.faRtl]}>
-        بسته‌ها را دانلود و به هر هوش مصنوعی دلخواه بدهید، سپس پاسخ JSON را Import کنید. چهار موتور
-        داخلی (یوتیوب، رادار، پایتون اسکات، آنالیز کانال) روی دستگاه اجرا می‌شوند و هیچ LLM خارجی از
-        داخل اپ صدا زده نمی‌شود. اخبار تب Space News و YouTube News نیز مستقل و مستثنی هستند.
+        {session ? `وضعیت فعلی: ${workflowLabelFa(session.workflowState)} · ` : ''}
+        بسته را به هر AI بدهید و خروجی JSON را برگردانید (موتورهای اپ روی دستگاه اجرا می‌شوند).
       </Text>
 
-      {/* Engine Status Strip */}
+      {/* Clean Tabular 4-Engine Metric Row */}
       <View style={styles.engineStrip}>
         {(
           [
-            { id: 'youtubeSearch' as const, label: 'یوتیوب', count: snap?.youtubeSearch.records.length ?? 0 },
-            { id: 'opportunityRadar' as const, label: 'رادار', count: snap?.opportunityRadar.records.length ?? 0 },
-            { id: 'pythonScout' as const, label: 'پایتون', count: snap?.pythonScout.records.length ?? 0 },
-            { id: 'channelAnalyzer' as const, label: 'کانال', count: snap?.channelAnalyzer.channels.length ?? 0 },
+            {
+              id: 'youtubeSearch' as const,
+              label: 'یوتیوب',
+              count: snap?.youtubeSearch.records.length ?? 0,
+            },
+            {
+              id: 'opportunityRadar' as const,
+              label: 'رادار',
+              count: snap?.opportunityRadar.records.length ?? 0,
+            },
+            {
+              id: 'pythonScout' as const,
+              label: 'پایتون',
+              count: snap?.pythonScout.records.length ?? 0,
+            },
+            {
+              id: 'channelAnalyzer' as const,
+              label: 'کانال',
+              count: snap?.channelAnalyzer.channels.length ?? 0,
+            },
           ] as const
         ).map((item, idx) => {
           const st = snap?.[item.id].status;
@@ -1059,335 +1189,392 @@ export function ManualResearchPipelineCard({
               <View style={styles.engineCell}>
                 <Text style={styles.engineVal}>{item.count}</Text>
                 <Text style={[styles.engineKey, styles.faRtl]}>{item.label}</Text>
-                <Text style={[styles.engineStatus, { color }]}>
-                  {snap ? statusBadgeLabel(st) : '—'}
-                </Text>
+                <View style={styles.engineStatusRow}>
+                  <View style={[styles.statusDotSm, { backgroundColor: color }]} />
+                  <Text style={[styles.engineStatus, { color }]}>
+                    {snap ? statusBadgeLabel(st) : '—'}
+                  </Text>
+                </View>
               </View>
             </View>
           );
         })}
       </View>
 
-      {/* Stage A */}
-      <View style={styles.stepBox}>
-        <Text style={[styles.stepTitle, styles.faRtl]}>۱. مرحله A — طراحی کوئری و پلان</Text>
-        <View style={styles.btnRow}>
-          <Action
-            title="ساخت بسته مرحله ۱"
-            primary={!session}
-            onPress={() => void handleExportDiscovery(false)}
-            icon={<Download size={14} color={!session ? palette.black : palette.text} strokeWidth={2} />}
-          />
-          <Action
-            title="کپی بسته ۱"
-            onPress={() => void handleExportDiscovery(true)}
-            icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-          />
-          <Action
-            title="Import پاسخ ۱"
-            onPress={() => {
-              setActiveImportStage(activeImportStage === 'discovery' ? null : 'discovery');
-              setErrorMsg('');
-            }}
-            icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
-          />
-        </View>
-      </View>
-
-      {/* Editable Plan + Run 4 Engines */}
-      <View style={styles.stepBox}>
-        <View style={styles.headerRow}>
-          <Text style={[styles.stepTitle, styles.faRtl]}>۲. پلان و اجرای چهار موتور محلی</Text>
-          <PressableFeedback onPress={() => setPlanOpen((v) => !v)} style={styles.miniChip}>
-            <Text style={[styles.miniChipText, styles.faRtl]}>
-              {planOpen ? 'بستن ویرایش' : 'ویرایش پلان'}
-            </Text>
-          </PressableFeedback>
-        </View>
-
-        {planOpen && (
-          <View style={styles.planInputs}>
-            <Text style={[styles.inputLabel, styles.faRtl]}>کوئری YouTube Search</Text>
-            <TextInput
-              value={draftYtQuery}
-              onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
-              placeholder="e.g. Webb telescope dark matter explained"
-              placeholderTextColor={palette.quiet}
-              style={[styles.input, styles.enLtr]}
-            />
-            <Text style={[styles.inputLabel, styles.faRtl]}>کوئری Opportunity Radar</Text>
-            <TextInput
-              value={draftRadarQuery}
-              onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
-              placeholder="e.g. black hole breakthrough"
-              placeholderTextColor={palette.quiet}
-              style={[styles.input, styles.enLtr]}
-            />
-            {isAndroid && (
-              <>
-                <View style={styles.headerRow}>
-                  <Text style={[styles.inputLabel, styles.faRtl]}>موضوع Python Scout (Android)</Text>
-                  <PressableFeedback
-                    onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
-                    style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
-                  >
-                    <Text style={[styles.miniChipText, styles.faRtl]}>
-                      {draftPythonEnabled ? 'فعال' : 'خاموش'}
-                    </Text>
-                  </PressableFeedback>
-                </View>
-                <TextInput
-                  value={draftPythonTopic}
-                  onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
-                  placeholder="Python Scout breakout topic"
-                  placeholderTextColor={palette.quiet}
-                  style={[styles.input, styles.enLtr]}
-                />
-              </>
-            )}
-            <Text style={[styles.inputLabel, styles.faRtl]}>
-              کانال‌های Channel Analyzer (با کاما جدا کنید: @handle یا UC...)
-            </Text>
-            <TextInput
-              value={draftChannels}
-              onChangeText={(val) => updateDraftPlan({ channels: val })}
-              placeholder="@pbsspacetime, @astrumspace"
-              placeholderTextColor={palette.quiet}
-              style={[styles.input, styles.enLtr]}
-            />
-          </View>
-        )}
-
-        <View style={styles.btnRow}>
-          {busy ? (
-            <Action
-              title="لغو اجرا"
-              onPress={() => abortRef.current?.abort()}
-              icon={<X size={14} color={palette.danger} strokeWidth={2} />}
-            />
-          ) : (
-            <Action
-              title="اجرای ۴ موتور"
-              primary={session?.workflowState === 'discovery_response_validated'}
-              onPress={() => void handleRunEngines()}
-              icon={<Play size={14} color={session?.workflowState === 'discovery_response_validated' ? palette.black : palette.text} strokeWidth={2} />}
-            />
-          )}
-          {!busy && failedOrEmptyEngines.length > 0 && (
-            <Action
-              title={`تلاش مجدد (${failedOrEmptyEngines.length})`}
-              onPress={() => void handleRunEngines(failedOrEmptyEngines)}
-              icon={<RefreshCw size={13} color={palette.amber} strokeWidth={2} />}
-            />
-          )}
-        </View>
-
-        {busy && progress && (
-          <View style={styles.progressBox}>
-            <ActivityIndicator size="small" color={palette.accent} />
-            <Text style={[styles.progressText, styles.faRtl]}>
-              {displayFaText(progress.messageFa)} ({progress.completedCount}/{progress.totalCount})
-            </Text>
-          </View>
-        )}
-      </View>
-
-      {/* Stage B */}
-      <View style={styles.stepBox}>
-        <Text style={[styles.stepTitle, styles.faRtl]}>
-          ۳. مرحله B — ممیزی کامل شواهد و تحقیق وب
-        </Text>
-        <View style={styles.btnRow}>
-          <Action
-            title="ساخت بسته مرحله ۲"
-            primary={Boolean(snap && session?.workflowState === 'local_research_complete')}
-            disabled={!snap}
-            onPress={() => void handleExportCuration(false)}
-            icon={<Download size={14} color={snap && session?.workflowState === 'local_research_complete' ? palette.black : palette.text} strokeWidth={2} />}
-          />
-          <Action
-            title="کپی بسته ۲"
-            disabled={!snap}
-            onPress={() => void handleExportCuration(true)}
-            icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-          />
-          <Action
-            title="Import پاسخ ۲"
-            disabled={!snap}
-            onPress={() => {
-              setActiveImportStage(activeImportStage === 'curation' ? null : 'curation');
-              setErrorMsg('');
-            }}
-            icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
-          />
-        </View>
-      </View>
-
-      {/* Import Drawer */}
-      {activeImportStage && (
-        <View style={styles.importBox}>
-          <View style={styles.headerRow}>
-            <Text style={[styles.stepTitle, styles.faRtl]}>
-              {activeImportStage === 'discovery'
-                ? 'Import پاسخ JSON مرحله ۱'
-                : activeImportStage === 'curation'
-                  ? 'Import پاسخ JSON مرحله ۲'
-                  : 'Import پاسخ JSON پیگیری'}
-            </Text>
-            <PressableFeedback onPress={() => setActiveImportStage(null)}>
-              <X size={16} color={palette.quiet} />
-            </PressableFeedback>
-          </View>
-          <View style={styles.btnRow}>
-            {(Platform.OS === 'web' || Platform.OS === 'android') && (
-              <Action
-                title="انتخاب فایل (.json/.md)"
-                onPress={() => void handlePickFileForStage(activeImportStage)}
-                icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
-              />
-            )}
-            <Action
-              title="چسباندن از کلیپ‌بورد"
-              onPress={() => void handlePasteFromClipboard()}
-              icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
-            />
-          </View>
-          {safCandidates && safCandidates.stage === activeImportStage && safCandidates.items.length > 0 && (
-            <View style={styles.auditDetails}>
-              <Text style={[styles.inputLabel, styles.faRtl]}>
-                چند فایل در پوشه پیدا شد — فایل پاسخ موردنظر را انتخاب کنید:
-              </Text>
-              <View style={styles.btnRow}>
-                {safCandidates.items.slice(0, 8).map((cand) => (
-                  <PressableFeedback
-                    key={cand.uri}
-                    onPress={() => void handleSelectSafCandidate(cand)}
-                    style={styles.miniChip}
-                  >
-                    <Text style={[styles.miniChipText, styles.enLtr]}>{cand.name}</Text>
-                  </PressableFeedback>
-                ))}
-              </View>
-            </View>
-          )}
-          <TextInput
-            value={importDraft}
-            onChangeText={setImportDraft}
-            placeholder="پاسخ JSON یا خروجی ```json ... ``` را اینجا بچسبانید..."
-            placeholderTextColor={palette.quiet}
-            multiline
-            textAlignVertical="top"
-            style={[styles.input, styles.multilineInput, styles.enLtr]}
-          />
-          <Action
-            title="اعتبارسنجی و Import"
-            primary
-            disabled={!importDraft.trim()}
-            onPress={() => void applyImportedText(activeImportStage, importDraft)}
-            icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
-          />
+      {/* 4-Step Visual Stepper Rail */}
+      {!showAllSteps && (
+        <View style={styles.stepperRail}>
+          {(
+            [
+              { step: 1 as const, label: '۱. پلان AI', done: hasStep1Done },
+              { step: 2 as const, label: '۲. اجرای موتورها', done: hasStep2Done },
+              { step: 3 as const, label: '۳. ممیزی', done: hasStep3Done },
+              { step: 4 as const, label: '۴. تکمیل', done: hasStep4Done },
+            ] as const
+          ).map((item) => {
+            const selected = activeStep === item.step;
+            return (
+              <PressableFeedback
+                key={item.step}
+                accessibilityRole="tab"
+                accessibilityState={{ selected }}
+                onPress={() => {
+                  setManualStep(item.step);
+                  setErrorMsg('');
+                }}
+                style={[
+                  styles.stepperNode,
+                  selected && styles.stepperNodeActive,
+                  !selected && item.done && styles.stepperNodeDone,
+                ]}
+              >
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.stepperLabel,
+                    styles.faRtl,
+                    selected && styles.stepperLabelActive,
+                    !selected && item.done && styles.stepperLabelDone,
+                  ]}
+                >
+                  {item.done && !selected ? `✓ ${item.label}` : item.label}
+                </Text>
+              </PressableFeedback>
+            );
+          })}
         </View>
       )}
 
-      {/* Completeness Gate & Audit Summary */}
-      {session && gate && (
-        <View style={styles.gateBox}>
+      {/* Stage 1: Discovery Package & AI Query Plan */}
+      {(showAllSteps || activeStep === 1) && (
+        <View style={styles.stepSection}>
           <View style={styles.headerRow}>
-            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flex: 1 }}>
-              {gate.sufficiencyMet ? (
-                <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
-              ) : (
-                <AlertTriangle size={15} color={palette.amber} strokeWidth={2} />
-              )}
-              <Text style={[styles.gateText, styles.faRtl]}>
-                {displayFaText(gate.summaryFa)}
-              </Text>
-            </View>
-            <PressableFeedback onPress={() => setAuditOpen((v) => !v)} style={styles.miniChip}>
+            <Text style={[styles.stepTitle, styles.faRtl]}>
+              مرحله ۱ — دریافت پلان جست‌وجو از هوش مصنوعی
+            </Text>
+          </View>
+          <Text style={[styles.stepDesc, styles.faRtl]}>
+            بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ را Import کنید.
+          </Text>
+          <View style={styles.btnRow}>
+            <Action
+              title="ساخت بسته مرحله ۱"
+              primary={autoStep === 1}
+              onPress={() => void handleExportDiscovery(false)}
+              icon={
+                <Download
+                  size={14}
+                  color={autoStep === 1 ? palette.black : palette.text}
+                  strokeWidth={2}
+                />
+              }
+            />
+            <Action
+              title="کپی بسته ۱"
+              onPress={() => void handleExportDiscovery(true)}
+              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+            />
+            <Action
+              title="Import پاسخ ۱"
+              onPress={() => {
+                setActiveImportStage(activeImportStage === 'discovery' ? null : 'discovery');
+                setErrorMsg('');
+              }}
+              icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+            />
+          </View>
+          {renderInlineImportDrawer('discovery')}
+        </View>
+      )}
+
+      {/* Stage 2: Editable Plan + Run 4 Engines */}
+      {(showAllSteps || activeStep === 2) && (
+        <View style={styles.stepSection}>
+          <View style={styles.headerRow}>
+            <Text style={[styles.stepTitle, styles.faRtl]}>
+              مرحله ۲ — اجرای چهار موتور داخلی روی دستگاه
+            </Text>
+            <PressableFeedback
+              accessibilityRole="button"
+              onPress={() => setPlanOpen((v) => !v)}
+              style={styles.miniChip}
+            >
               <Text style={[styles.miniChipText, styles.faRtl]}>
-                {auditOpen ? 'بستن گزارش' : 'گزارش ممیزی'}
+                {planOpen ? 'بستن ویرایش کوئری' : 'ویرایش کوئری‌ها'}
               </Text>
             </PressableFeedback>
           </View>
 
-          {!gate.sufficiencyMet && (
-            <View style={styles.btnRow}>
-              <Action
-                title="ساخت بسته پیگیری (Follow-up)"
-                onPress={() => void handleExportFollowup(false)}
-                icon={<Download size={13} color={palette.amber} strokeWidth={2} />}
-              />
-              <Action
-                title="Import پاسخ پیگیری"
-                onPress={() => setActiveImportStage('followup')}
-                icon={<FileUp size={13} color={palette.secondary} strokeWidth={1.9} />}
-              />
-              <PressableFeedback
-                onPress={() => setOverrideOpen((v) => !v)}
-                style={styles.miniChip}
-              >
-                <Text style={[styles.miniChipText, styles.faRtl]}>
-                  {overrideOpen ? 'بستن عبور استثنایی' : 'تایید دستی (Override)'}
-                </Text>
-              </PressableFeedback>
-            </View>
+          {!planOpen && (
+            <Text numberOfLines={2} style={[styles.stepDesc, styles.enLtr]}>
+              YT: {draftYtQuery || '—'} · Radar: {draftRadarQuery || '—'}
+              {draftChannels ? ` · Channels: ${draftChannels}` : ''}
+            </Text>
           )}
 
-          {session.completenessOverride?.enabled && (
-            <View style={styles.btnRow}>
-              <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
-                {displayFaText(`تایید استثنایی فعال: ${session.completenessOverride.reason}`)}
-              </Text>
-              <PressableFeedback onPress={handleClearCompletenessOverride} style={styles.miniChip}>
-                <Text style={[styles.miniChipText, styles.faRtl]}>لغو تایید</Text>
-              </PressableFeedback>
-            </View>
-          )}
-
-          {overrideOpen && !gate.sufficiencyMet && (
+          {planOpen && (
             <View style={styles.planInputs}>
+              <Text style={[styles.inputLabel, styles.faRtl]}>کوئری YouTube Search</Text>
+              <TextInput
+                value={draftYtQuery}
+                onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
+                placeholder="e.g. Webb telescope dark matter explained"
+                placeholderTextColor={palette.quiet}
+                style={[styles.input, styles.enLtr]}
+              />
+              <Text style={[styles.inputLabel, styles.faRtl]}>کوئری Opportunity Radar</Text>
+              <TextInput
+                value={draftRadarQuery}
+                onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
+                placeholder="e.g. black hole breakthrough"
+                placeholderTextColor={palette.quiet}
+                style={[styles.input, styles.enLtr]}
+              />
+              {isAndroid && (
+                <>
+                  <View style={styles.headerRow}>
+                    <Text style={[styles.inputLabel, styles.faRtl]}>موضوع Python Scout (Android)</Text>
+                    <PressableFeedback
+                      onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
+                      style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
+                    >
+                      <Text style={[styles.miniChipText, styles.faRtl]}>
+                        {draftPythonEnabled ? 'فعال' : 'خاموش'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+                  <TextInput
+                    value={draftPythonTopic}
+                    onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
+                    placeholder="Python Scout breakout topic"
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.input, styles.enLtr]}
+                  />
+                </>
+              )}
               <Text style={[styles.inputLabel, styles.faRtl]}>
-                دلیل علمی یا اجرایی برای ساخت پرامپت بدون رفع کامل شکاف‌ها (داخل پرامپت درج می‌شود):
+                کانال‌های Channel Analyzer (با کاما جدا کنید: @handle یا UC...)
               </Text>
               <TextInput
-                value={overrideReasonDraft}
-                onChangeText={setOverrideReasonDraft}
-                placeholder="مثلاً: کلید YouTube سهمیه ندارد / داده‌های موجود کافی است..."
+                value={draftChannels}
+                onChangeText={(val) => updateDraftPlan({ channels: val })}
+                placeholder="@pbsspacetime, @astrumspace"
                 placeholderTextColor={palette.quiet}
-                style={[styles.input, styles.faRtl]}
-              />
-              <Action
-                title="ثبت تایید استثنایی و آماده‌سازی پرامپت"
-                onPress={handleApplyCompletenessOverride}
-                icon={<ShieldCheck size={13} color={palette.amber} strokeWidth={2} />}
+                style={[styles.input, styles.enLtr]}
               />
             </View>
           )}
 
-          {auditOpen && (
-            <View style={styles.auditDetails}>
-              <Text style={[styles.auditLine, styles.faRtl]}>
-                {displayFaText(
-                  `ارجاع‌های معتبر: ${session.audit.acceptedVideos.length + session.audit.acceptedChannels.length} · ردشده (نویز): ${session.audit.rejectedItems.length} · جعلی ردشده: ${session.counts.invalidRefsRejected} · منابع وب (AI-reported / تأییدنشده توسط اپ): ${session.externalSources.length}`,
-                )}
+          <View style={styles.btnRow}>
+            {busy ? (
+              <Action
+                title="لغو اجرا"
+                onPress={() => abortRef.current?.abort()}
+                icon={<X size={14} color={palette.danger} strokeWidth={2} />}
+              />
+            ) : (
+              <Action
+                title="اجرای ۴ موتور"
+                primary={autoStep === 2}
+                onPress={() => void handleRunEngines()}
+                icon={
+                  <Play
+                    size={14}
+                    color={autoStep === 2 ? palette.black : palette.text}
+                    strokeWidth={2}
+                  />
+                }
+              />
+            )}
+            {!busy && failedOrEmptyEngines.length > 0 && (
+              <Action
+                title={`تلاش مجدد (${failedOrEmptyEngines.length})`}
+                onPress={() => void handleRunEngines(failedOrEmptyEngines)}
+                icon={<RefreshCw size={13} color={palette.amber} strokeWidth={2} />}
+              />
+            )}
+          </View>
+
+          {busy && progress && (
+            <View style={styles.progressBox}>
+              <ActivityIndicator size="small" color={palette.accent} />
+              <Text style={[styles.progressText, styles.faRtl]}>
+                {displayFaText(progress.messageFa)} ({progress.completedCount}/{progress.totalCount})
               </Text>
-              {gate.gaps.map((g) => (
-                <View key={g} style={styles.gapRow}>
-                  <AlertCircle size={13} color={palette.amber} strokeWidth={2} />
-                  <Text style={[styles.auditLine, styles.faRtl]}>{displayFaText(g)}</Text>
-                </View>
-              ))}
-              {session.externalSources.slice(0, 6).map((src) => (
-                <Text key={src.url} style={[styles.auditUrlLine, styles.enLtr]}>
-                  • [{src.isPreprint ? 'PREPRINT' : src.peerReviewed ? 'Peer-reviewed' : 'AI-reported / unverified'}] {src.title} — {src.url}
-                </Text>
-              ))}
-              {(session.warnings ?? []).slice(0, 6).map((w) => (
-                <Text key={w} style={[styles.warnLine, styles.faRtl]}>
-                  {displayFaText(`• ${w}`)}
-                </Text>
-              ))}
             </View>
+          )}
+        </View>
+      )}
+
+      {/* Stage 3: Stage B Evidence Curation & Web Research */}
+      {(showAllSteps || activeStep === 3) && (
+        <View style={styles.stepSection}>
+          <Text style={[styles.stepTitle, styles.faRtl]}>
+            مرحله ۳ — ممیزی داده‌ها و تحقیق وب علمی
+          </Text>
+          <Text style={[styles.stepDesc, styles.faRtl]}>
+            {snap
+              ? 'Snapshot واقعی آماده است؛ بسته مرحله ۲ را به AI بدهید تا نویزها حذف و منابع علمی اضافه شوند.'
+              : 'ابتدا مرحله ۲ (اجرای ۴ موتور) را اجرا کنید تا داده‌های واقعی گردآوری شوند.'}
+          </Text>
+          <View style={styles.btnRow}>
+            <Action
+              title="ساخت بسته مرحله ۲"
+              primary={autoStep === 3 && Boolean(snap)}
+              disabled={!snap}
+              onPress={() => void handleExportCuration(false)}
+              icon={
+                <Download
+                  size={14}
+                  color={autoStep === 3 && snap ? palette.black : palette.text}
+                  strokeWidth={2}
+                />
+              }
+            />
+            <Action
+              title="کپی بسته ۲"
+              disabled={!snap}
+              onPress={() => void handleExportCuration(true)}
+              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+            />
+            <Action
+              title="Import پاسخ ۲"
+              disabled={!snap}
+              onPress={() => {
+                setActiveImportStage(activeImportStage === 'curation' ? null : 'curation');
+                setErrorMsg('');
+              }}
+              icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+            />
+          </View>
+          {renderInlineImportDrawer('curation')}
+        </View>
+      )}
+
+      {/* Stage 4: Completeness Gate, Follow-up & Audit Report */}
+      {(showAllSteps || activeStep === 4) && (
+        <View style={styles.stepSection}>
+          <Text style={[styles.stepTitle, styles.faRtl]}>
+            مرحله ۴ — دروازه تکمیل و گزارش ممیزی
+          </Text>
+          {session && gate ? (
+            <View style={styles.gateContainer}>
+              <View style={styles.headerRow}>
+                <View style={styles.gateStatusRow}>
+                  {gate.sufficiencyMet ? (
+                    <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
+                  ) : (
+                    <AlertTriangle size={15} color={palette.amber} strokeWidth={2} />
+                  )}
+                  <Text style={[styles.gateText, styles.faRtl]}>
+                    {displayFaText(gate.summaryFa)}
+                  </Text>
+                </View>
+                <PressableFeedback
+                  onPress={() => setAuditOpen((v) => !v)}
+                  style={styles.miniChip}
+                >
+                  <Text style={[styles.miniChipText, styles.faRtl]}>
+                    {auditOpen ? 'بستن گزارش' : 'گزارش ممیزی'}
+                  </Text>
+                </PressableFeedback>
+              </View>
+
+              {!gate.sufficiencyMet && (
+                <View style={styles.btnRow}>
+                  <Action
+                    title="ساخت بسته پیگیری (Follow-up)"
+                    primary={!session.completenessOverride?.enabled}
+                    onPress={() => void handleExportFollowup(false)}
+                    icon={
+                      <Download
+                        size={13}
+                        color={!session.completenessOverride?.enabled ? palette.black : palette.amber}
+                        strokeWidth={2}
+                      />
+                    }
+                  />
+                  <Action
+                    title="Import پاسخ پیگیری"
+                    onPress={() =>
+                      setActiveImportStage(activeImportStage === 'followup' ? null : 'followup')
+                    }
+                    icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                  />
+                  <PressableFeedback
+                    onPress={() => setOverrideOpen((v) => !v)}
+                    style={styles.miniChip}
+                  >
+                    <Text style={[styles.miniChipText, styles.faRtl]}>
+                      {overrideOpen ? 'بستن عبور استثنایی' : 'تایید دستی (Override)'}
+                    </Text>
+                  </PressableFeedback>
+                </View>
+              )}
+
+              {renderInlineImportDrawer('followup')}
+
+              {session.completenessOverride?.enabled && (
+                <View style={styles.btnRow}>
+                  <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                    {displayFaText(`تایید استثنایی فعال: ${session.completenessOverride.reason}`)}
+                  </Text>
+                  <PressableFeedback onPress={handleClearCompletenessOverride} style={styles.miniChip}>
+                    <Text style={[styles.miniChipText, styles.faRtl]}>لغو تایید</Text>
+                  </PressableFeedback>
+                </View>
+              )}
+
+              {overrideOpen && !gate.sufficiencyMet && (
+                <View style={styles.planInputs}>
+                  <Text style={[styles.inputLabel, styles.faRtl]}>
+                    دلیل علمی یا اجرایی برای ساخت پرامپت بدون رفع کامل شکاف‌ها (داخل پرامپت درج می‌شود):
+                  </Text>
+                  <TextInput
+                    value={overrideReasonDraft}
+                    onChangeText={setOverrideReasonDraft}
+                    placeholder="مثلاً: کلید YouTube سهمیه ندارد / داده‌های موجود کافی است..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.input, styles.faRtl]}
+                  />
+                  <Action
+                    title="ثبت تایید استثنایی و آماده‌سازی پرامپت"
+                    onPress={handleApplyCompletenessOverride}
+                    icon={<ShieldCheck size={13} color={palette.amber} strokeWidth={2} />}
+                  />
+                </View>
+              )}
+
+              {auditOpen && (
+                <View style={styles.auditDetails}>
+                  <Text style={[styles.auditLine, styles.faRtl]}>
+                    {displayFaText(
+                      `ارجاع‌های معتبر: ${session.audit.acceptedVideos.length + session.audit.acceptedChannels.length} · ردشده (نویز): ${session.audit.rejectedItems.length} · جعلی ردشده: ${session.counts.invalidRefsRejected} · منابع وب (AI-reported / تأییدنشده توسط اپ): ${session.externalSources.length}`,
+                    )}
+                  </Text>
+                  {gate.gaps.map((g) => (
+                    <View key={g} style={styles.gapRow}>
+                      <AlertCircle size={13} color={palette.amber} strokeWidth={2} />
+                      <Text style={[styles.auditLine, styles.faRtl]}>{displayFaText(g)}</Text>
+                    </View>
+                  ))}
+                  {session.externalSources.slice(0, 6).map((src) => (
+                    <Text key={src.url} style={[styles.auditUrlLine, styles.enLtr]}>
+                      • [{src.isPreprint ? 'PREPRINT' : src.peerReviewed ? 'Peer-reviewed' : 'AI-reported / unverified'}] {src.title} — {src.url}
+                    </Text>
+                  ))}
+                  {(session.warnings ?? []).slice(0, 6).map((w) => (
+                    <Text key={w} style={[styles.warnLine, styles.faRtl]}>
+                      {displayFaText(`• ${w}`)}
+                    </Text>
+                  ))}
+                </View>
+              )}
+            </View>
+          ) : (
+            <Text style={[styles.stepDesc, styles.faRtl]}>
+              پس از تکمیل مراحل ۱ تا ۳، وضعیت کفایت داده‌ها و گزارش منابع وب اینجا نمایش داده می‌شود.
+            </Text>
           )}
         </View>
       )}
@@ -1406,7 +1593,7 @@ export function ManualResearchPipelineCard({
 const getStyles = createThemedStyles((palette: ScoutPalette) =>
   StyleSheet.create({
     card: {
-      borderRadius: 20,
+      borderRadius: 18,
       borderWidth: 1,
       borderColor: palette.line,
       borderTopColor: palette.specular,
@@ -1431,17 +1618,13 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 13.5,
       fontWeight: '700',
     },
-    stateBadge: {
-      borderRadius: 999,
-      borderWidth: 1,
-      borderColor: palette.accentBorder,
-      backgroundColor: palette.accentSoft,
-      paddingHorizontal: 9,
-      paddingVertical: 3,
+    miniLinkBtn: {
+      paddingVertical: 4,
+      paddingHorizontal: 6,
     },
-    stateBadgeText: {
+    miniLinkText: {
       color: palette.accent,
-      fontSize: 10.5,
+      fontSize: 11.5,
       fontWeight: '700',
     },
     subtext: {
@@ -1452,12 +1635,12 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     engineStrip: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
-      borderRadius: 14,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: palette.line,
-      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.78)',
-      paddingVertical: 9,
-      paddingHorizontal: 6,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.65)',
+      paddingVertical: 8,
+      paddingHorizontal: 4,
     },
     engineStripWrap: {
       flex: 1,
@@ -1480,6 +1663,16 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 10.5,
       fontWeight: '600',
     },
+    engineStatusRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 4,
+    },
+    statusDotSm: {
+      width: 5,
+      height: 5,
+      borderRadius: 3,
+    },
     engineStatus: {
       fontSize: 9.5,
       fontWeight: '700',
@@ -1489,16 +1682,59 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       height: 28,
       backgroundColor: palette.line,
     },
-    stepBox: {
-      gap: 8,
-      paddingTop: 8,
+    stepperRail: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      gap: 4,
+      padding: 4,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.7)',
+    },
+    stepperNode: {
+      flex: 1,
+      minHeight: 34,
+      alignItems: 'center',
+      justifyContent: 'center',
+      borderRadius: 8,
+      paddingHorizontal: 4,
+    },
+    stepperNodeActive: {
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+    },
+    stepperNodeDone: {
+      backgroundColor: palette.liveSoft,
+    },
+    stepperLabel: {
+      color: palette.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    stepperLabelActive: {
+      color: palette.accent,
+      fontWeight: '700',
+    },
+    stepperLabelDone: {
+      color: palette.live,
+      fontWeight: '700',
+    },
+    stepSection: {
+      gap: 9,
+      paddingTop: 10,
       borderTopWidth: 1,
       borderTopColor: palette.line,
     },
     stepTitle: {
       color: palette.text,
-      fontSize: 12.5,
+      fontSize: 13,
       fontWeight: '700',
+    },
+    stepDesc: {
+      color: palette.secondary,
+      fontSize: 12,
+      lineHeight: 18,
     },
     btnRow: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
@@ -1507,7 +1743,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       alignItems: 'center',
     },
     miniChip: {
-      borderRadius: 999,
+      borderRadius: 8,
       borderWidth: 1,
       borderColor: palette.lineStrong,
       paddingHorizontal: 9,
@@ -1524,6 +1760,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     },
     planInputs: {
       gap: 6,
+      paddingTop: 4,
     },
     inputLabel: {
       color: palette.quiet,
@@ -1531,7 +1768,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontWeight: '600',
     },
     input: {
-      borderRadius: 12,
+      borderRadius: 11,
       borderWidth: 1,
       borderColor: palette.lineStrong,
       backgroundColor: palette.isObsidian ? palette.raised : 'rgba(6, 12, 24, 0.72)',
@@ -1541,12 +1778,13 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 12.5,
     },
     multilineInput: {
-      minHeight: 110,
+      minHeight: 104,
     },
     progressBox: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
       gap: 8,
+      paddingTop: 4,
     },
     progressText: {
       color: palette.faText,
@@ -1554,20 +1792,22 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flex: 1,
     },
     importBox: {
-      borderRadius: 14,
+      borderRadius: 12,
       borderWidth: 1,
       borderColor: palette.accentBorder,
       backgroundColor: palette.accentSoft,
       padding: 11,
       gap: 8,
+      marginTop: 4,
     },
-    gateBox: {
-      borderRadius: 14,
-      borderWidth: 1,
-      borderColor: palette.lineStrong,
-      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.65)',
-      padding: 11,
-      gap: 8,
+    gateContainer: {
+      gap: 9,
+    },
+    gateStatusRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 6,
+      flex: 1,
     },
     gateText: {
       color: palette.faText,
@@ -1576,8 +1816,8 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flex: 1,
     },
     auditDetails: {
-      gap: 5,
-      paddingTop: 6,
+      gap: 6,
+      paddingTop: 8,
       borderTopWidth: 1,
       borderTopColor: palette.line,
     },
@@ -1606,7 +1846,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
       gap: 7,
-      borderRadius: 12,
+      borderRadius: 11,
       borderWidth: 1,
       borderColor: palette.liveBorder,
       backgroundColor: palette.liveSoft,

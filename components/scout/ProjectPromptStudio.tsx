@@ -13,11 +13,13 @@ import {
   Copy,
   Download,
   FileText,
+  FolderKanban,
   Globe,
   Languages,
   Mic,
   Newspaper,
   PenLine,
+  Search,
   Share2,
   ShieldCheck,
   SlidersHorizontal,
@@ -124,7 +126,7 @@ import {
 } from '@/lib/scout/youtube-transcripts';
 
 type PreviewTab = 'main' | 'persian' | 'check';
-type MobileSectionTab = 'config' | 'workspace';
+type StudioStepTab = 'research' | 'settings' | 'workspace';
 type CopyTarget = 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed' | null;
 
 export interface ProjectPromptStudioProps {
@@ -159,10 +161,12 @@ export function ProjectPromptStudio({
   const isWideDesktop = windowWidth >= 1020;
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
 
-  const [mobileTab, setMobileTab] = useState<MobileSectionTab>('config');
+  const [studioStep, setStudioStep] = useState<StudioStepTab>('research');
+  const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [translatingManual, setTranslatingManual] = useState(false);
   const [manualTranslateNote, setManualTranslateNote] = useState('');
   const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
+  const [identityExpanded, setIdentityExpanded] = useState(false);
   const [voiceExpanded, setVoiceExpanded] = useState(false);
   const [cosyExpanded, setCosyExpanded] = useState(false);
   const [showAllCosy, setShowAllCosy] = useState(false);
@@ -922,10 +926,12 @@ export function ProjectPromptStudio({
         : palette.danger;
 
   const unresolvedGapsCount = built.audit.gaps.filter((g) => !g.resolved).length;
-  const desktopColumnsHeight = Math.max(520, Math.min(860, windowHeight - 230));
+  const desktopColumnsHeight = Math.max(540, Math.min(860, windowHeight - 210));
+  const activeDesktopTab: 'research' | 'settings' =
+    studioStep === 'workspace' ? 'settings' : studioStep;
 
-  const switchToMobileTab = (next: MobileSectionTab) => {
-    setMobileTab(next);
+  const switchStudioStep = (next: StudioStepTab) => {
+    setStudioStep(next);
     mobileScrollRef.current?.scrollTo({ y: 0, animated: false });
   };
 
@@ -998,15 +1004,15 @@ export function ProjectPromptStudio({
     );
   };
 
-  const renderControlsSections = () => (
+  const renderResearchStep = () => (
     <View style={styles.controlsStack}>
-      {/* Source Mode Switcher: Full App Research vs Manual Topic-Only (Zero Research Engines) */}
+      {/* Source Mode Switcher */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
           <View style={styles.groupHead}>
-            <Text style={[styles.groupLabel, styles.faRtl]}>حالت ساخت پرامپت</Text>
+            <Text style={[styles.groupLabel, styles.faRtl]}>مسیر گردآوری شواهد</Text>
             <Text style={[styles.groupHint, styles.faRtl]}>
-              {isManualMode ? 'بدون دخالت موتورهای تحقیق' : 'با داده‌های تحقیق برنامه'}
+              {isManualMode ? 'فقط موضوع دستی' : 'تحقیق ۴ موتوره + وب علمی'}
             </Text>
           </View>
           <View style={styles.segmentTrack}>
@@ -1062,13 +1068,13 @@ export function ProjectPromptStudio({
             <View style={styles.cardTitleGroup}>
               <PenLine size={16} color={palette.live} strokeWidth={2} />
               <Text style={[styles.cardTitle, styles.faRtl]}>
-                موضوع دستی — فقط پرامپت و تنظیمات کانال
+                موضوع دستی — بدون موتورهای تحقیق
               </Text>
             </View>
           </View>
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            رادار، پایتون اسکواد، تحلیل کانال، اخبار و سرچ یوتیوب کاملاً خاموش هستند؛ فقط موضوع شما +
-            هویت کانال V2.1 + CosyVoice 3 + تمام تنظیمات این صفحه در پرامپت اعمال می‌شوند.
+            موضوع و زاویه دلخواه را وارد کنید؛ هویت کانال V2.1، CosyVoice 3 و تنظیمات خروجی مستقیم
+            روی آن اعمال می‌شوند.
           </Text>
           <View style={styles.group}>
             <Text style={[styles.groupLabel, styles.faRtl]}>
@@ -1208,8 +1214,12 @@ export function ProjectPromptStudio({
           onClearNotice={resetFeedback}
         />
       )}
+    </View>
+  );
 
-      {/* Workflow & Output Mode */}
+  const renderSettingsStep = () => (
+    <View style={styles.controlsStack}>
+      {/* Core Script & Format Essentials */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
           <View style={styles.groupHead}>
@@ -1414,10 +1424,9 @@ export function ProjectPromptStudio({
             </View>
           </>
         )}
-      </View>
 
-      {/* Tone & Audience */}
-      <View style={styles.glassCard}>
+        <View style={styles.hairlineDivider} />
+
         <View style={styles.group}>
           <View style={styles.groupHead}>
             <Text style={[styles.groupLabel, styles.faRtl]}>۳. لحن انگلیسی یوتیوب</Text>
@@ -1439,7 +1448,7 @@ export function ProjectPromptStudio({
                   style={[styles.toneTile, selected && styles.toneTileActive]}
                 >
                   <Text
-                    numberOfLines={1}
+                    numberOfLines={2}
                     style={[styles.toneText, styles.faRtl, selected && styles.toneTextActive]}
                   >
                     {entry.label}
@@ -1505,302 +1514,332 @@ export function ProjectPromptStudio({
         </View>
       </View>
 
-      {/* Channel Identity (V2.1) & CosyVoice 3 Strategy Card */}
+      {/* Progressive Disclosure Drawers: Identity V2.1, Voice Card, CosyVoice 3 */}
       <View style={styles.glassCard}>
-        <View style={styles.cardHeaderRow}>
-          <View style={styles.cardTitleGroup}>
-            <Compass size={16} color={palette.accent} strokeWidth={2} />
-            <Text style={[styles.cardTitle, styles.faRtl]}>هویت کانال (V2.1) و استراتژی صدا</Text>
-          </View>
-        </View>
-
-        <View style={styles.optionsRow}>
+        {/* 1. Channel Identity V2.1 & Strategy Accordion */}
+        <View style={styles.voiceBox}>
           <PressableFeedback
-            accessibilityRole="switch"
-            accessibilityState={{
-              checked: effectiveIncludeChannelIdentity,
-              disabled: isFullProductionWorkflow,
-            }}
-            onPress={() => {
-              if (isFullProductionWorkflow) return;
-              const next = !includeChannelIdentity;
-              setIncludeChannelIdentity(next);
-              persistPrefs({ includeChannelIdentity: next });
-              resetFeedback();
-            }}
-            style={[styles.toggleChip, effectiveIncludeChannelIdentity && styles.toggleChipActive]}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: identityExpanded }}
+            onPress={() => setIdentityExpanded((prev) => !prev)}
+            style={styles.voiceHeader}
           >
-            <Compass
-              size={14}
-              color={effectiveIncludeChannelIdentity ? palette.live : palette.quiet}
-              strokeWidth={2}
-            />
-            <Text
-              style={[
-                styles.toggleText,
-                styles.faRtl,
-                effectiveIncludeChannelIdentity && styles.toggleTextActive,
-              ]}
-            >
-              تزریق هوشمند هویت کانال{isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
-            </Text>
+            <View style={styles.voiceTitleRow}>
+              <Compass size={15} color={palette.accent} strokeWidth={2} />
+              <View style={styles.accordionTitleCol}>
+                <Text style={[styles.voiceTitle, styles.faRtl]}>
+                  هویت کانال (V2.1)، ستون و فکت‌چک
+                </Text>
+                <Text numberOfLines={1} style={[styles.accordionSub, styles.faRtl]}>
+                  {`${built.resolvedPillar.labelFa} · ${built.resolvedNarrativeMode.labelFa} · ${requireWebVerification ? 'فکت‌چک وب فعال' : 'بدون فکت‌چک وب'}`}
+                </Text>
+              </View>
+            </View>
+            {identityExpanded ? (
+              <ChevronUp size={16} color={palette.secondary} strokeWidth={2} />
+            ) : (
+              <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
+            )}
           </PressableFeedback>
-
-          <PressableFeedback
-            accessibilityRole="switch"
-            accessibilityState={{
-              checked: effectiveIncludeCosyVoicePlan,
-              disabled: isFullProductionWorkflow,
-            }}
-            onPress={() => {
-              if (isFullProductionWorkflow) return;
-              const next = !includeCosyVoicePlan;
-              setIncludeCosyVoicePlan(next);
-              persistPrefs({ includeCosyVoicePlan: next });
-              resetFeedback();
-            }}
-            style={[styles.toggleChip, effectiveIncludeCosyVoicePlan && styles.toggleChipActive]}
-          >
-            <Volume2
-              size={14}
-              color={effectiveIncludeCosyVoicePlan ? palette.live : palette.quiet}
-              strokeWidth={2}
-            />
-            <Text
-              style={[
-                styles.toggleText,
-                styles.faRtl,
-                effectiveIncludeCosyVoicePlan && styles.toggleTextActive,
-              ]}
-            >
-              پروفایل CosyVoice 3 ({built.embeddedCosyVoiceCodes.join('·')})
-              {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
-            </Text>
-          </PressableFeedback>
-        </View>
-        {isFullProductionWorkflow && (
-          <Text style={[styles.toneHint, styles.faRtl]}>
-            در حالت تولید کامل ویدئو (پیش‌فرض)، هویت کانال V2.1، کدهای A–Q و خروجی دقیق ۲ فایل متنی
-            اجباری هستند.
-          </Text>
-        )}
-
-        <View style={styles.group}>
-          <View style={styles.groupHead}>
-            <Text style={[styles.groupLabel, styles.faRtl]}>ستون محتوایی کانال</Text>
-            <Text style={[styles.groupHint, styles.faRtl]}>
-              {built.resolvedPillar.autoDetected ? 'تشخیص خودکار: ' : ''}
-              {built.resolvedPillar.labelFa}
-            </Text>
-          </View>
-          <View style={styles.chipRow}>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityState={{ selected: pillar === 'auto' }}
-              onPress={() => {
-                setPillar('auto');
-                persistPrefs({ pillar: 'auto' });
-                resetFeedback();
-              }}
-              style={[styles.toneChip, pillar === 'auto' && styles.toneChipActive]}
-            >
-              <Text
-                style={[styles.toneText, styles.faRtl, pillar === 'auto' && styles.toneTextActive]}
-              >
-                خودکار
-              </Text>
-            </PressableFeedback>
-            {CHANNEL_PILLARS.map((p) => {
-              const selected = pillar === p.id;
-              return (
+          {identityExpanded && (
+            <View style={styles.voiceFields}>
+              <View style={styles.optionsRow}>
                 <PressableFeedback
-                  key={p.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
+                  accessibilityRole="switch"
+                  accessibilityState={{
+                    checked: effectiveIncludeChannelIdentity,
+                    disabled: isFullProductionWorkflow,
+                  }}
                   onPress={() => {
-                    setPillar(p.id);
-                    persistPrefs({ pillar: p.id });
+                    if (isFullProductionWorkflow) return;
+                    const next = !includeChannelIdentity;
+                    setIncludeChannelIdentity(next);
+                    persistPrefs({ includeChannelIdentity: next });
                     resetFeedback();
                   }}
-                  style={[styles.toneChip, selected && styles.toneChipActive]}
+                  style={[styles.toggleChip, effectiveIncludeChannelIdentity && styles.toggleChipActive]}
                 >
-                  <Text style={[styles.toneText, styles.faRtl, selected && styles.toneTextActive]}>
-                    {p.labelFa}
+                  <Compass
+                    size={14}
+                    color={effectiveIncludeChannelIdentity ? palette.live : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      styles.faRtl,
+                      effectiveIncludeChannelIdentity && styles.toggleTextActive,
+                    ]}
+                  >
+                    تزریق هوشمند هویت کانال{isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
                   </Text>
                 </PressableFeedback>
-              );
-            })}
-          </View>
-          {pillar === 'auto' && (
-            <Text
-              style={[
-                styles.toneHint,
-                styles.faRtl,
-                (built.resolvedPillar.confidence === 'low' || built.resolvedPillar.tied) && {
-                  color: palette.amber,
-                },
-              ]}
-            >
-              {built.resolvedPillar.tied
-                ? 'تشخیص بین دو ستون برابر بود؛ بهتر است ستون اصلی را دستی انتخاب کنی.'
-                : built.resolvedPillar.confidence === 'low'
-                  ? 'کلیدواژه قطعی برای ستون پیدا نشد (پیش‌فرض: ستون ۱) — اگر موضوع فرق دارد، دستی انتخاب کن.'
-                  : `تشخیص ${built.resolvedPillar.confidence === 'high' ? 'مطمئن' : 'متوسط'} بر اساس: ${built.resolvedPillar.matchedTerms.join('، ')}`}
-            </Text>
+
+                <PressableFeedback
+                  accessibilityRole="switch"
+                  accessibilityState={{
+                    checked: effectiveIncludeCosyVoicePlan,
+                    disabled: isFullProductionWorkflow,
+                  }}
+                  onPress={() => {
+                    if (isFullProductionWorkflow) return;
+                    const next = !includeCosyVoicePlan;
+                    setIncludeCosyVoicePlan(next);
+                    persistPrefs({ includeCosyVoicePlan: next });
+                    resetFeedback();
+                  }}
+                  style={[styles.toggleChip, effectiveIncludeCosyVoicePlan && styles.toggleChipActive]}
+                >
+                  <Volume2
+                    size={14}
+                    color={effectiveIncludeCosyVoicePlan ? palette.live : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      styles.faRtl,
+                      effectiveIncludeCosyVoicePlan && styles.toggleTextActive,
+                    ]}
+                  >
+                    پروفایل CosyVoice 3 ({built.embeddedCosyVoiceCodes.join('·')})
+                    {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
+                  </Text>
+                </PressableFeedback>
+              </View>
+              {isFullProductionWorkflow && (
+                <Text style={[styles.toneHint, styles.faRtl]}>
+                  در حالت تولید کامل ویدئو، هویت کانال V2.1، کدهای A–Q و خروجی دقیق ۲ فایل متنی
+                  اجباری هستند.
+                </Text>
+              )}
+
+              <View style={styles.group}>
+                <View style={styles.groupHead}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>ستون محتوایی کانال</Text>
+                  <Text style={[styles.groupHint, styles.faRtl]}>
+                    {built.resolvedPillar.autoDetected ? 'تشخیص خودکار: ' : ''}
+                    {built.resolvedPillar.labelFa}
+                  </Text>
+                </View>
+                <View style={styles.chipRow}>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: pillar === 'auto' }}
+                    onPress={() => {
+                      setPillar('auto');
+                      persistPrefs({ pillar: 'auto' });
+                      resetFeedback();
+                    }}
+                    style={[styles.toneChip, pillar === 'auto' && styles.toneChipActive]}
+                  >
+                    <Text
+                      style={[
+                        styles.toneText,
+                        styles.faRtl,
+                        pillar === 'auto' && styles.toneTextActive,
+                      ]}
+                    >
+                      خودکار
+                    </Text>
+                  </PressableFeedback>
+                  {CHANNEL_PILLARS.map((p) => {
+                    const selected = pillar === p.id;
+                    return (
+                      <PressableFeedback
+                        key={p.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          setPillar(p.id);
+                          persistPrefs({ pillar: p.id });
+                          resetFeedback();
+                        }}
+                        style={[styles.toneChip, selected && styles.toneChipActive]}
+                      >
+                        <Text
+                          style={[styles.toneText, styles.faRtl, selected && styles.toneTextActive]}
+                        >
+                          {p.labelFa}
+                        </Text>
+                      </PressableFeedback>
+                    );
+                  })}
+                </View>
+                {pillar === 'auto' && (
+                  <Text
+                    style={[
+                      styles.toneHint,
+                      styles.faRtl,
+                      (built.resolvedPillar.confidence === 'low' || built.resolvedPillar.tied) && {
+                        color: palette.amber,
+                      },
+                    ]}
+                  >
+                    {built.resolvedPillar.tied
+                      ? 'تشخیص بین دو ستون برابر بود؛ بهتر است ستون اصلی را دستی انتخاب کنی.'
+                      : built.resolvedPillar.confidence === 'low'
+                        ? 'کلیدواژه قطعی برای ستون پیدا نشد (پیش‌فرض: ستون ۱) — اگر موضوع فرق دارد، دستی انتخاب کن.'
+                        : `تشخیص ${built.resolvedPillar.confidence === 'high' ? 'مطمئن' : 'متوسط'} بر اساس: ${built.resolvedPillar.matchedTerms.join('، ')}`}
+                  </Text>
+                )}
+              </View>
+
+              <View style={styles.group}>
+                <View style={styles.groupHead}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>حالت روایت (Show How We Know)</Text>
+                  <Text style={[styles.groupHint, styles.faRtl]}>
+                    {built.resolvedNarrativeMode.autoDetected ? 'خودکار: ' : ''}
+                    {built.resolvedNarrativeMode.labelFa}
+                  </Text>
+                </View>
+                <View style={styles.segmentTrack}>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: narrativeMode === 'auto' }}
+                    onPress={() => {
+                      setNarrativeMode('auto');
+                      persistPrefs({ narrativeMode: 'auto' });
+                      resetFeedback();
+                    }}
+                    style={[
+                      styles.segmentOption,
+                      narrativeMode === 'auto' && styles.segmentOptionActive,
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.segmentOptionText,
+                        styles.faRtl,
+                        narrativeMode === 'auto' && styles.segmentOptionTextActive,
+                      ]}
+                    >
+                      خودکار
+                    </Text>
+                  </PressableFeedback>
+                  {NARRATIVE_MODES.map((nm) => {
+                    const selected = narrativeMode === nm.id;
+                    return (
+                      <PressableFeedback
+                        key={nm.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          setNarrativeMode(nm.id);
+                          persistPrefs({ narrativeMode: nm.id });
+                          resetFeedback();
+                        }}
+                        style={[styles.segmentOption, selected && styles.segmentOptionActive]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.segmentOptionText,
+                            styles.faRtl,
+                            selected && styles.segmentOptionTextActive,
+                          ]}
+                        >
+                          {nm.id === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس'}
+                        </Text>
+                      </PressableFeedback>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.group}>
+                <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
+                <View style={styles.segmentTrack}>
+                  {PRODUCTION_LEVELS.map((lv) => {
+                    const selected = productionLevel === lv.id;
+                    return (
+                      <PressableFeedback
+                        key={lv.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          setProductionLevel(lv.id);
+                          persistPrefs({ productionLevel: lv.id });
+                          resetFeedback();
+                        }}
+                        style={[styles.segmentOption, selected && styles.segmentOptionLive]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.segmentOptionText,
+                            styles.faRtl,
+                            selected && styles.segmentOptionTextLive,
+                          ]}
+                        >
+                          {lv.id === 'standard'
+                            ? 'Standard'
+                            : lv.id === 'signature'
+                              ? 'Signature'
+                              : 'Update'}
+                        </Text>
+                      </PressableFeedback>
+                    );
+                  })}
+                </View>
+              </View>
+
+              <View style={styles.optionsRow}>
+                <PressableFeedback
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: requireWebVerification }}
+                  onPress={() => {
+                    const next = !requireWebVerification;
+                    setRequireWebVerification(next);
+                    persistPrefs({ requireWebVerification: next });
+                    resetFeedback();
+                  }}
+                  style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
+                >
+                  <Globe
+                    size={14}
+                    color={requireWebVerification ? palette.live : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    style={[
+                      styles.toggleText,
+                      styles.faRtl,
+                      requireWebVerification && styles.toggleTextActive,
+                    ]}
+                  >
+                    جست‌وجوی وب + تحقیق مستقل و فکت‌چک
+                  </Text>
+                </PressableFeedback>
+
+                <PressableFeedback
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: persianStyle === 'natural' }}
+                  onPress={() => {
+                    const next: PersianOutputStyle =
+                      persianStyle === 'natural' ? 'faithful' : 'natural';
+                    setPersianStyle(next);
+                    persistPrefs({ persianStyle: next });
+                    resetFeedback();
+                  }}
+                  style={styles.langBadge}
+                >
+                  <Languages size={14} color={palette.accent} strokeWidth={2} />
+                  <Text style={[styles.langBadgeText, styles.faRtl]}>
+                    {persianStyle === 'natural'
+                      ? 'سبک فارسی: گوش‌پسند'
+                      : 'سبک فارسی: ترجمه وفادار'}
+                  </Text>
+                </PressableFeedback>
+              </View>
+            </View>
           )}
         </View>
 
         <View style={styles.hairlineDivider} />
 
-        <View style={styles.group}>
-          <View style={styles.groupHead}>
-            <Text style={[styles.groupLabel, styles.faRtl]}>حالت روایت (Show How We Know)</Text>
-            <Text style={[styles.groupHint, styles.faRtl]}>
-              {built.resolvedNarrativeMode.autoDetected ? 'خودکار: ' : ''}
-              {built.resolvedNarrativeMode.labelFa}
-            </Text>
-          </View>
-          <View style={styles.segmentTrack}>
-            <PressableFeedback
-              accessibilityRole="button"
-              accessibilityState={{ selected: narrativeMode === 'auto' }}
-              onPress={() => {
-                setNarrativeMode('auto');
-                persistPrefs({ narrativeMode: 'auto' });
-                resetFeedback();
-              }}
-              style={[styles.segmentOption, narrativeMode === 'auto' && styles.segmentOptionActive]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.segmentOptionText,
-                  styles.faRtl,
-                  narrativeMode === 'auto' && styles.segmentOptionTextActive,
-                ]}
-              >
-                خودکار
-              </Text>
-            </PressableFeedback>
-            {NARRATIVE_MODES.map((nm) => {
-              const selected = narrativeMode === nm.id;
-              return (
-                <PressableFeedback
-                  key={nm.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    setNarrativeMode(nm.id);
-                    persistPrefs({ narrativeMode: nm.id });
-                    resetFeedback();
-                  }}
-                  style={[styles.segmentOption, selected && styles.segmentOptionActive]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.segmentOptionText,
-                      styles.faRtl,
-                      selected && styles.segmentOptionTextActive,
-                    ]}
-                  >
-                    {nm.id === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس'}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-        </View>
-
-        <View style={styles.group}>
-          <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
-          <View style={styles.segmentTrack}>
-            {PRODUCTION_LEVELS.map((lv) => {
-              const selected = productionLevel === lv.id;
-              return (
-                <PressableFeedback
-                  key={lv.id}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected }}
-                  onPress={() => {
-                    setProductionLevel(lv.id);
-                    persistPrefs({ productionLevel: lv.id });
-                    resetFeedback();
-                  }}
-                  style={[styles.segmentOption, selected && styles.segmentOptionLive]}
-                >
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.segmentOptionText,
-                      styles.faRtl,
-                      selected && styles.segmentOptionTextLive,
-                    ]}
-                  >
-                    {lv.id === 'standard'
-                      ? 'Standard'
-                      : lv.id === 'signature'
-                        ? 'Signature'
-                        : 'Update'}
-                  </Text>
-                </PressableFeedback>
-              );
-            })}
-          </View>
-        </View>
-      </View>
-
-      {/* Sources, Verification & Voice Card */}
-      <View style={styles.glassCard}>
-        <View style={styles.optionsRow}>
-          <PressableFeedback
-            accessibilityRole="switch"
-            accessibilityState={{ checked: requireWebVerification }}
-            onPress={() => {
-              const next = !requireWebVerification;
-              setRequireWebVerification(next);
-              persistPrefs({ requireWebVerification: next });
-              resetFeedback();
-            }}
-            style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
-          >
-            <Globe
-              size={14}
-              color={requireWebVerification ? palette.live : palette.quiet}
-              strokeWidth={2}
-            />
-            <Text
-              style={[
-                styles.toggleText,
-                styles.faRtl,
-                requireWebVerification && styles.toggleTextActive,
-              ]}
-            >
-              جست‌وجوی وب + تحقیق مستقل و فکت‌چک
-            </Text>
-          </PressableFeedback>
-
-          <PressableFeedback
-            accessibilityRole="button"
-            accessibilityState={{ selected: persianStyle === 'natural' }}
-            onPress={() => {
-              const next: PersianOutputStyle = persianStyle === 'natural' ? 'faithful' : 'natural';
-              setPersianStyle(next);
-              persistPrefs({ persianStyle: next });
-              resetFeedback();
-            }}
-            style={styles.langBadge}
-          >
-            <Languages size={14} color={palette.accent} strokeWidth={2} />
-            <Text style={[styles.langBadgeText, styles.faRtl]}>
-              {persianStyle === 'natural' ? 'سبک فارسی: گوش‌پسند' : 'سبک فارسی: ترجمه وفادار'}
-            </Text>
-          </PressableFeedback>
-        </View>
-
-        <View style={styles.hairlineDivider} />
-
-        {/* Creator Voice Card */}
+        {/* 2. Creator Voice Card */}
         <View style={styles.voiceBox}>
           <PressableFeedback
             accessibilityRole="button"
@@ -1814,10 +1853,16 @@ export function ProjectPromptStudio({
                 color={hasVoiceCardContent(voiceCard) ? palette.live : palette.secondary}
                 strokeWidth={2}
               />
-              <Text style={[styles.voiceTitle, styles.faRtl]}>
-                کارت صدای کانال (متنی و آماده صداگذاری AI)
-                {hasVoiceCardContent(voiceCard) ? ' · فعال' : ''}
-              </Text>
+              <View style={styles.accordionTitleCol}>
+                <Text style={[styles.voiceTitle, styles.faRtl]}>
+                  کارت صدای کانال (متنی و آماده TTS)
+                </Text>
+                <Text numberOfLines={1} style={[styles.accordionSub, styles.faRtl]}>
+                  {hasVoiceCardContent(voiceCard)
+                    ? 'فعال · لحن اختصاصی گوینده ذخیره شده'
+                    : 'اختیاری · انتخاب سبک بیان یا نمونه متن'}
+                </Text>
+              </View>
             </View>
             {voiceExpanded ? (
               <ChevronUp size={16} color={palette.secondary} strokeWidth={2} />
@@ -1943,7 +1988,7 @@ export function ProjectPromptStudio({
 
         <View style={styles.hairlineDivider} />
 
-        {/* Collapsible CosyVoice 3 v4.0 Quick-Copy Instructions & Section 9 Fixes */}
+        {/* 3. CosyVoice 3 v4.0 Quick-Copy Instructions & Section 9 Fixes */}
         <View style={styles.voiceBox}>
           <PressableFeedback
             accessibilityRole="button"
@@ -1953,9 +1998,14 @@ export function ProjectPromptStudio({
           >
             <View style={styles.voiceTitleRow}>
               <Volume2 size={15} color={palette.nebula} strokeWidth={2} />
-              <Text style={[styles.voiceTitle, styles.faRtl]}>
-                دستورهای آماده CosyVoice 3 (نسخه ۴) · {built.embeddedCosyVoiceCodes.join('، ')}
-              </Text>
+              <View style={styles.accordionTitleCol}>
+                <Text style={[styles.voiceTitle, styles.faRtl]}>
+                  دستورهای آماده CosyVoice 3 (نسخه ۴)
+                </Text>
+                <Text numberOfLines={1} style={[styles.accordionSub, styles.faRtl]}>
+                  {`کدهای پیشنهادی همین پرامپت: ${built.embeddedCosyVoiceCodes.join('، ')}`}
+                </Text>
+              </View>
             </View>
             {cosyExpanded ? (
               <ChevronUp size={16} color={palette.secondary} strokeWidth={2} />
@@ -2065,53 +2115,68 @@ export function ProjectPromptStudio({
     const curatedRefCount = researchSession
       ? researchSession.audit.acceptedVideos.length + researchSession.audit.acceptedChannels.length
       : 0;
+
+    // Single crisp contextual status notice at most (zero stacked notification banners)
+    const statusNotice =
+      !isManualMode && researchSession && curatedRefCount > 0
+        ? {
+            tone: 'live' as const,
+            text: `پرامپت متصل به پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب) — تغییرات تنظیمات آنی اعمال می‌شوند.`,
+          }
+        : !isManualMode
+          ? {
+              tone: 'info' as const,
+              text: 'برای تزریق داده‌های ۴ موتور و منابع وب علمی، از مرحله «تحقیق و موضوع» بسته را به AI بدهید و پاسخ را Import کنید.',
+            }
+          : built.isEmpty
+            ? {
+                tone: 'amber' as const,
+                text: 'هنوز توضیح دستی وارد نشده؛ پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.',
+              }
+            : built.isLarge
+              ? {
+                  tone: 'amber' as const,
+                  text: `این پرامپت پرحجم است (${built.charCount.toLocaleString()} کاراکتر). از مدل با پنجره متن بلند استفاده کنید.`,
+                }
+              : null;
+
     return (
-    <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
-      {!isManualMode && researchSession && curatedRefCount > 0 ? (
-        <View
-          style={[
-            styles.noticeBox,
-            { borderColor: palette.liveBorder, backgroundColor: palette.liveSoft },
-          ]}
-        >
-          <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
-          <Text style={[styles.noticeText, styles.faRtl, { color: palette.live }]}>
-            {displayFaText(
-              `پرامپت متصل به نشست پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب AI-reported) — تغییر تنظیمات پایین پرامپت را آنی به‌روز می‌کند.`,
+      <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
+        {statusNotice && (
+          <View
+            style={[
+              styles.noticeBox,
+              statusNotice.tone === 'live'
+                ? { borderColor: palette.liveBorder, backgroundColor: palette.liveSoft }
+                : statusNotice.tone === 'info'
+                  ? { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft }
+                  : null,
+            ]}
+          >
+            {statusNotice.tone === 'live' ? (
+              <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
+            ) : statusNotice.tone === 'info' ? (
+              <Sparkles size={14} color={palette.accent} strokeWidth={2} />
+            ) : (
+              <AlertCircle size={14} color={palette.amber} strokeWidth={2} />
             )}
-          </Text>
-        </View>
-      ) : null}
-      {!isManualMode && (!researchSession || curatedRefCount === 0) && (
-        <View style={styles.noticeBox}>
-          <Sparkles size={15} color={palette.nebula} strokeWidth={2} />
-          <Text style={[styles.noticeText, styles.faRtl]}>
-            پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است. برای افزودن داده‌های ممیزی‌شده چهار موتور
-            و منابع وب علمی، از کارت «خط لوله تحقیق دستی» بسته مرحله ۱ را بسازید و پاسخ AI را Import کنید.
-          </Text>
-        </View>
-      )}
-      {isManualMode && built.isEmpty && (
-        <View style={styles.noticeBox}>
-          <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
-          <Text style={[styles.noticeText, styles.faRtl]}>
-            هنوز توضیح یا موضوع مشخصی وارد نشده؛ پرامپت بر پایه عنوان پروژه و استاندارد کانال آماده
-            شده است.
-          </Text>
-        </View>
-      )}
+            <Text
+              style={[
+                styles.noticeText,
+                styles.faRtl,
+                statusNotice.tone === 'live'
+                  ? { color: palette.live }
+                  : statusNotice.tone === 'info'
+                    ? { color: palette.accent }
+                    : null,
+              ]}
+            >
+              {displayFaText(statusNotice.text)}
+            </Text>
+          </View>
+        )}
 
-      {built.isLarge && (
-        <View style={styles.noticeBox}>
-          <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
-          <Text style={[styles.noticeText, styles.faRtl]}>
-            این پرامپت پرحجم است ({built.charCount.toLocaleString()} کاراکتر). برای نتیجه دقیق‌تر آن
-            را به مدلی با حافظه بلند بدهید.
-          </Text>
-        </View>
-      )}
-
-      {!!copyError && <ErrorBanner>{copyError}</ErrorBanner>}
+        {!!copyError && <ErrorBanner>{copyError}</ErrorBanner>}
 
       <View style={[styles.previewCard, isWideDesktop && styles.previewCardDesktop]}>
         <View style={styles.previewHead}>
@@ -2183,18 +2248,10 @@ export function ProjectPromptStudio({
 
           <View style={styles.previewMetaActions}>
             {previewTab !== 'check' ? (
-              <>
-                {researchSession && !isManualMode && (
-                  <View style={[styles.lenChip, styles.lenChipActive]}>
-                    <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                      متصل به نشست پژوهش دستی
-                    </Text>
-                  </View>
-                )}
-                <Text style={styles.previewCount}>
-                  {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
-                </Text>
-              </>
+              <Text style={[styles.previewCount, styles.faRtl]}>
+                {researchSession && !isManualMode ? 'پژوهش دستی متصل · ' : ''}
+                {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
+              </Text>
             ) : (
               <Text style={[styles.previewCount, styles.faRtl]}>
                 بررسی آفلاین + تحلیل عمیق هوشمند
@@ -2797,22 +2854,42 @@ export function ProjectPromptStudio({
           accessibilityRole="button"
           accessibilityLabel="بازگشت به پروژه‌ها"
           onPress={handleBackNavigation}
-          style={styles.backPill}
+          style={styles.backLink}
         >
           <BackIcon size={15} color={palette.text} strokeWidth={2} />
-          <Text numberOfLines={1} style={[styles.backPillText, styles.faRtl]}>
+          <Text numberOfLines={1} style={[styles.backLinkText, styles.faRtl]}>
             پروژه‌ها
           </Text>
         </PressableFeedback>
 
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 }}>
-          {/* Single unified interactive Readiness pill — toggles checklist drawer */}
+        <View style={styles.topBarRightGroup}>
+          {projects.length > 1 && (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityState={{ expanded: projectMenuOpen }}
+              accessibilityLabel="تغییر پروژه فعال"
+              onPress={() => setProjectMenuOpen((prev) => !prev)}
+              style={styles.projectSwitchBtn}
+            >
+              <FolderKanban size={13} color={palette.secondary} strokeWidth={1.9} />
+              <Text numberOfLines={1} style={[styles.projectSwitchBtnText, styles.faRtl]}>
+                تغییر پروژه ({projects.length})
+              </Text>
+              {projectMenuOpen ? (
+                <ChevronUp size={13} color={palette.quiet} strokeWidth={2} />
+              ) : (
+                <ChevronDown size={13} color={palette.quiet} strokeWidth={2} />
+              )}
+            </PressableFeedback>
+          )}
+
+          {/* Unboxed clean readiness status button */}
           <PressableFeedback
             accessibilityRole="button"
             accessibilityState={{ expanded: auditExpanded }}
             accessibilityLabel="بررسی چک‌لیست آمادگی داده‌های پروژه"
             onPress={() => setAuditExpanded((prev) => !prev)}
-            style={[styles.readinessPill, { borderColor: auditToneColor }]}
+            style={styles.readinessBtn}
           >
             <ShieldCheck size={14} color={auditToneColor} strokeWidth={2} />
             {isManualMode ? (
@@ -2820,33 +2897,66 @@ export function ProjectPromptStudio({
                 numberOfLines={1}
                 style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
               >
-                موضوع دستی · آماده پرامپت
+                موضوع دستی
               </Text>
             ) : (
-              <>
-                <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
-                  {built.audit.readinessScore}/100
-                </Text>
-                <Text
-                  numberOfLines={1}
-                  style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
-                >
-                  {built.audit.readinessLevel === 'strong'
-                    ? 'آماده تولید'
-                    : built.audit.readinessLevel === 'moderate'
-                      ? 'آمادگی متوسط'
-                      : 'نیاز به داده'}
-                </Text>
-              </>
+              <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
+                {built.audit.readinessScore}/100 ·{' '}
+                {built.audit.readinessLevel === 'strong'
+                  ? 'آماده'
+                  : built.audit.readinessLevel === 'moderate'
+                    ? 'متوسط'
+                    : 'ناقص'}
+              </Text>
             )}
             {auditExpanded ? (
-              <ChevronUp size={14} color={auditToneColor} strokeWidth={2} />
+              <ChevronUp size={13} color={auditToneColor} strokeWidth={2} />
             ) : (
-              <ChevronDown size={14} color={auditToneColor} strokeWidth={2} />
+              <ChevronDown size={13} color={auditToneColor} strokeWidth={2} />
             )}
           </PressableFeedback>
         </View>
       </View>
+
+      {projectMenuOpen && projects.length > 1 && (
+        <View style={styles.auditDrawer}>
+          <Text style={[styles.auditDrawerTitle, styles.faRtl, { color: palette.secondary }]}>
+            انتخاب پروژه دیگر:
+          </Text>
+          <View style={styles.chipRow}>
+            {projects.map((candidate) => {
+              const selected = candidate.id === project.id;
+              const candidateFa = hasPersianScript(candidate.name);
+              return (
+                <PressableFeedback
+                  key={candidate.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    setProjectMenuOpen(false);
+                    if (!selected) {
+                      resetFeedback();
+                      onSelectProject(candidate.id);
+                    }
+                  }}
+                  style={[styles.projectChip, selected && styles.projectChipActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.projectChipText,
+                      candidateFa && styles.faRtl,
+                      selected && styles.projectChipTextActive,
+                    ]}
+                  >
+                    {candidateFa ? displayFaText(candidate.name) : candidate.name}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+        </View>
+      )}
 
       {auditExpanded && (
         <View style={styles.auditDrawer}>
@@ -2874,25 +2984,16 @@ export function ProjectPromptStudio({
       )}
 
       <View style={styles.heroHeaderContent}>
-        <View style={styles.heroTitleRow}>
-          <View style={styles.iconBadge}>
-            <Sparkles size={18} color={palette.accent} strokeWidth={2} />
-          </View>
-          <View style={styles.heroTitleTextCol}>
-            <Text accessibilityRole="header" style={[styles.pageTitle, styles.faRtl]}>
-              استودیو پرامپت وایرال یوتیوب
-            </Text>
-            <Text
-              numberOfLines={1}
-              style={[styles.projectHeading, titleIsFa ? styles.faRtl : styles.enTitleAnchored]}
-            >
-              {titleIsFa ? displayFaText(project.name) : project.name}
-            </Text>
-          </View>
-        </View>
+        <Text
+          numberOfLines={2}
+          accessibilityRole="header"
+          style={[styles.projectMainTitle, titleIsFa ? styles.faRtl : styles.enTitleAnchored]}
+        >
+          {titleIsFa ? displayFaText(project.name) : project.name}
+        </Text>
         {!!briefText && (
           <Text
-            numberOfLines={2}
+            numberOfLines={1}
             style={[styles.projectBrief, briefIsFa ? styles.faRtl : styles.enTitleAnchored]}
           >
             {briefIsFa ? displayFaText(briefText) : briefText}
@@ -2901,58 +3002,20 @@ export function ProjectPromptStudio({
         <Text style={[styles.metaSummaryLine, styles.faRtl]}>{summaryBits.join(' · ')}</Text>
       </View>
 
-      {projects.length > 1 && (
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={styles.projectSwitcherRow}
-        >
-          {projects.map((candidate) => {
-            const selected = candidate.id === project.id;
-            const candidateFa = hasPersianScript(candidate.name);
-            return (
-              <PressableFeedback
-                key={candidate.id}
-                accessibilityRole="button"
-                accessibilityState={{ selected }}
-                onPress={() => {
-                  if (!selected) {
-                    resetFeedback();
-                    onSelectProject(candidate.id);
-                  }
-                }}
-                style={[styles.projectChip, selected && styles.projectChipActive]}
-              >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.projectChipText,
-                    candidateFa && styles.faRtl,
-                    selected && styles.projectChipTextActive,
-                  ]}
-                >
-                  {candidateFa ? displayFaText(candidate.name) : candidate.name}
-                </Text>
-              </PressableFeedback>
-            );
-          })}
-        </ScrollView>
-      )}
-
       {!isWideDesktop && (
         <View style={styles.mobileSegmentBar}>
           <PressableFeedback
             accessibilityRole="tab"
-            accessibilityState={{ selected: mobileTab === 'config' }}
-            onPress={() => switchToMobileTab('config')}
+            accessibilityState={{ selected: studioStep === 'research' }}
+            onPress={() => switchStudioStep('research')}
             style={[
               styles.mobileSegmentBtn,
-              mobileTab === 'config' && styles.mobileSegmentBtnActive,
+              studioStep === 'research' && styles.mobileSegmentBtnActive,
             ]}
           >
-            <SlidersHorizontal
-              size={14}
-              color={mobileTab === 'config' ? palette.accent : palette.quiet}
+            <Search
+              size={12}
+              color={studioStep === 'research' ? palette.accent : palette.quiet}
               strokeWidth={2}
             />
             <Text
@@ -2960,24 +3023,24 @@ export function ProjectPromptStudio({
               style={[
                 styles.mobileSegmentLabel,
                 styles.faRtl,
-                mobileTab === 'config' && styles.mobileSegmentLabelActive,
+                studioStep === 'research' && styles.mobileSegmentLabelActive,
               ]}
             >
-              تنظیمات و تحقیق
+              ۱. تحقیق
             </Text>
           </PressableFeedback>
           <PressableFeedback
             accessibilityRole="tab"
-            accessibilityState={{ selected: mobileTab === 'workspace' }}
-            onPress={() => switchToMobileTab('workspace')}
+            accessibilityState={{ selected: studioStep === 'settings' }}
+            onPress={() => switchStudioStep('settings')}
             style={[
               styles.mobileSegmentBtn,
-              mobileTab === 'workspace' && styles.mobileSegmentBtnActive,
+              studioStep === 'settings' && styles.mobileSegmentBtnActive,
             ]}
           >
-            <FileText
-              size={14}
-              color={mobileTab === 'workspace' ? palette.accent : palette.quiet}
+            <SlidersHorizontal
+              size={12}
+              color={studioStep === 'settings' ? palette.accent : palette.quiet}
               strokeWidth={2}
             />
             <Text
@@ -2985,10 +3048,35 @@ export function ProjectPromptStudio({
               style={[
                 styles.mobileSegmentLabel,
                 styles.faRtl,
-                mobileTab === 'workspace' && styles.mobileSegmentLabelActive,
+                studioStep === 'settings' && styles.mobileSegmentLabelActive,
               ]}
             >
-              پرامپت و تست AI
+              ۲. تنظیمات
+            </Text>
+          </PressableFeedback>
+          <PressableFeedback
+            accessibilityRole="tab"
+            accessibilityState={{ selected: studioStep === 'workspace' }}
+            onPress={() => switchStudioStep('workspace')}
+            style={[
+              styles.mobileSegmentBtn,
+              studioStep === 'workspace' && styles.mobileSegmentBtnActive,
+            ]}
+          >
+            <FileText
+              size={12}
+              color={studioStep === 'workspace' ? palette.accent : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.mobileSegmentLabel,
+                styles.faRtl,
+                studioStep === 'workspace' && styles.mobileSegmentLabelActive,
+              ]}
+            >
+              ۳. خروجی
             </Text>
           </PressableFeedback>
         </View>
@@ -3004,14 +3092,68 @@ export function ProjectPromptStudio({
           <View
             style={[styles.desktopSplit, styles.studioFrameWide, { height: desktopColumnsHeight }]}
           >
-            <ScrollView
-              style={styles.desktopControlsScroll}
-              contentContainerStyle={styles.desktopControlsContent}
-              keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-            >
-              {renderControlsSections()}
-            </ScrollView>
+            <View style={styles.desktopControlsColumn}>
+              <View style={styles.desktopControlsTabs}>
+                <PressableFeedback
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeDesktopTab === 'research' }}
+                  onPress={() => switchStudioStep('research')}
+                  style={[
+                    styles.mobileSegmentBtn,
+                    activeDesktopTab === 'research' && styles.mobileSegmentBtnActive,
+                  ]}
+                >
+                  <Search
+                    size={13}
+                    color={activeDesktopTab === 'research' ? palette.accent : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.mobileSegmentLabel,
+                      styles.faRtl,
+                      activeDesktopTab === 'research' && styles.mobileSegmentLabelActive,
+                    ]}
+                  >
+                    ۱. تحقیق و موضوع
+                  </Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="tab"
+                  accessibilityState={{ selected: activeDesktopTab === 'settings' }}
+                  onPress={() => switchStudioStep('settings')}
+                  style={[
+                    styles.mobileSegmentBtn,
+                    activeDesktopTab === 'settings' && styles.mobileSegmentBtnActive,
+                  ]}
+                >
+                  <SlidersHorizontal
+                    size={13}
+                    color={activeDesktopTab === 'settings' ? palette.accent : palette.quiet}
+                    strokeWidth={2}
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.mobileSegmentLabel,
+                      styles.faRtl,
+                      activeDesktopTab === 'settings' && styles.mobileSegmentLabelActive,
+                    ]}
+                  >
+                    ۲. تنظیمات سناریو و صدا
+                  </Text>
+                </PressableFeedback>
+              </View>
+              <ScrollView
+                style={styles.desktopControlsScroll}
+                contentContainerStyle={styles.desktopControlsContent}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                {activeDesktopTab === 'research' ? renderResearchStep() : renderSettingsStep()}
+              </ScrollView>
+            </View>
             <View style={styles.desktopWorkspaceColumn}>{renderWorkspacePane()}</View>
           </View>
         </View>
@@ -3032,25 +3174,43 @@ export function ProjectPromptStudio({
         showsVerticalScrollIndicator={false}
       >
         {renderTopChrome()}
-        {mobileTab === 'config' ? renderControlsSections() : renderWorkspacePane()}
+        {studioStep === 'research'
+          ? renderResearchStep()
+          : studioStep === 'settings'
+            ? renderSettingsStep()
+            : renderWorkspacePane()}
       </ScrollView>
 
-      {/* Single clean sticky bar with ONE contextual primary CTA (plus Share icon on native) */}
+      {/* Single clean contextual sticky bar */}
       <View style={[styles.mobileStickyBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-        {mobileTab === 'config' ? (
+        {studioStep === 'research' ? (
           <Action
-            title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
-            primary={copiedTarget !== 'main'}
-            tone={copiedTarget === 'main' ? 'live' : 'default'}
-            onPress={() => void handleCopyText('main')}
-            icon={
-              copiedTarget === 'main' ? (
-                <Check size={14} color={palette.live} strokeWidth={2.2} />
-              ) : (
-                <Copy size={14} color={palette.black} strokeWidth={2} />
-              )
-            }
+            title="ادامه به تنظیمات پرامپت"
+            primary
+            onPress={() => switchStudioStep('settings')}
+            icon={<SlidersHorizontal size={14} color={palette.black} strokeWidth={2} />}
           />
+        ) : studioStep === 'settings' ? (
+          <>
+            <Action
+              title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
+              primary={copiedTarget !== 'main'}
+              tone={copiedTarget === 'main' ? 'live' : 'default'}
+              onPress={() => void handleCopyText('main')}
+              icon={
+                copiedTarget === 'main' ? (
+                  <Check size={14} color={palette.live} strokeWidth={2.2} />
+                ) : (
+                  <Copy size={14} color={palette.black} strokeWidth={2} />
+                )
+              }
+            />
+            <Action
+              title="مشاهده خروجی و تست"
+              onPress={() => switchStudioStep('workspace')}
+              icon={<FileText size={14} color={palette.accent} strokeWidth={2} />}
+            />
+          </>
         ) : (
           <>
             {renderPrimaryOutputButton()}
@@ -3088,14 +3248,14 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     },
     desktopContainer: {
       flex: 1,
-      paddingTop: 14,
+      paddingTop: 12,
       paddingBottom: 14,
       paddingHorizontal: 20,
-      gap: 14,
+      gap: 12,
     },
     studioFrameWide: {
       width: '100%',
-      maxWidth: 1120,
+      maxWidth: 1180,
       alignSelf: 'center',
     },
     desktopSplit: {
@@ -3104,10 +3264,25 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       gap: 16,
       minHeight: 0,
     },
-    desktopControlsScroll: {
-      width: 410,
+    desktopControlsColumn: {
+      width: 460,
       flexGrow: 0,
       flexShrink: 0,
+      gap: 10,
+      minHeight: 0,
+    },
+    desktopControlsTabs: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      backgroundColor: glassSurface,
+      borderRadius: 13,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      padding: 4,
+      gap: 4,
+    },
+    desktopControlsScroll: {
+      flex: 1,
+      minHeight: 0,
     },
     desktopControlsContent: {
       paddingBottom: 24,
@@ -3130,7 +3305,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       alignSelf: 'center',
     },
     topHeaderBlock: {
-      gap: 12,
+      gap: 10,
     },
     topBar: {
       flexDirection: 'row',
@@ -3138,49 +3313,70 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       justifyContent: 'space-between',
       gap: 10,
     },
-    backPill: {
+    topBarRightGroup: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+      flexShrink: 1,
+    },
+    backLink: {
       flexDirection: 'row',
       alignItems: 'center',
       gap: 6,
-      minHeight: 38,
-      paddingHorizontal: 13,
-      borderRadius: 999,
+      minHeight: 36,
+      paddingHorizontal: 11,
+      borderRadius: 10,
       backgroundColor: glassSurface,
       borderWidth: 1,
       borderColor: palette.lineStrong,
-      borderTopColor: palette.specular,
     },
-    backPillText: {
+    backLinkText: {
       color: palette.text,
-      fontSize: 13,
+      fontSize: 12.5,
       fontWeight: '700',
     },
-    readinessPill: {
+    projectSwitchBtn: {
       flexDirection: 'row',
       alignItems: 'center',
-      gap: 6,
-      flexShrink: 1,
-      minHeight: 38,
-      paddingHorizontal: 12,
-      borderRadius: 999,
+      gap: 5,
+      minHeight: 36,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      backgroundColor: glassSurface,
       borderWidth: 1,
+      borderColor: palette.line,
+    },
+    projectSwitchBtnText: {
+      color: palette.secondary,
+      fontSize: 12,
+      fontWeight: '600',
+    },
+    readinessBtn: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      flexShrink: 1,
+      minHeight: 36,
+      paddingHorizontal: 10,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.line,
       backgroundColor: glassSurface,
     },
     readinessScore: {
-      fontSize: 12.5,
+      fontSize: 12,
       fontWeight: '800',
       fontVariant: ['tabular-nums'],
     },
     readinessLabel: {
       fontSize: 11.5,
-      fontWeight: '600',
+      fontWeight: '700',
       flexShrink: 1,
     },
     auditDrawer: {
-      borderRadius: 16,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: palette.lineStrong,
-      borderTopColor: palette.specular,
       backgroundColor: glassSurface,
       padding: 13,
       gap: 8,
@@ -3207,41 +3403,15 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       lineHeight: 17,
     },
     heroHeaderContent: {
-      gap: 6,
+      gap: 4,
       paddingVertical: 2,
     },
-    heroTitleRow: {
-      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
-      alignItems: 'center',
-      gap: 12,
-    },
-    heroTitleTextCol: {
-      flex: 1,
-      minWidth: 0,
-      gap: 2,
-    },
-    iconBadge: {
-      width: 42,
-      height: 42,
-      borderRadius: 13,
-      backgroundColor: palette.accentSoft,
-      borderWidth: 1,
-      borderColor: palette.accentBorder,
-      borderTopColor: palette.specular,
-      alignItems: 'center',
-      justifyContent: 'center',
-    },
-    pageTitle: {
+    projectMainTitle: {
       color: palette.text,
-      fontSize: 22,
+      fontSize: 20,
       fontWeight: '800',
-      lineHeight: 28,
+      lineHeight: 26,
       letterSpacing: -0.3,
-    },
-    projectHeading: {
-      color: palette.accent,
-      fontSize: 14.5,
-      fontWeight: '700',
     },
     projectBrief: {
       color: palette.secondary,
@@ -3296,13 +3466,13 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     },
     mobileSegmentBtn: {
       flex: 1,
-      minHeight: 42,
+      minHeight: 40,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
-      gap: 6,
+      gap: 5,
       borderRadius: 11,
-      paddingHorizontal: 10,
+      paddingHorizontal: 6,
     },
     mobileSegmentBtnActive: {
       backgroundColor: palette.accentSoft,
@@ -3311,7 +3481,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     },
     mobileSegmentLabel: {
       color: palette.quiet,
-      fontSize: 12.5,
+      fontSize: 12,
       fontWeight: '600',
     },
     mobileSegmentLabelActive: {
@@ -3319,7 +3489,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       fontWeight: '700',
     },
     controlsStack: {
-      gap: 12,
+      gap: 10,
     },
     glassCard: {
       borderRadius: 20,
@@ -3327,8 +3497,8 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       borderColor: palette.line,
       borderTopColor: palette.specular,
       backgroundColor: glassSurface,
-      padding: 15,
-      gap: 12,
+      padding: 13,
+      gap: 10,
     },
     cardHeaderRow: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
@@ -3555,15 +3725,15 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     },
     modeTile: {
       width: '48.5%',
-      minHeight: 68,
+      minHeight: 60,
       justifyContent: 'center',
       borderRadius: 14,
       borderWidth: 1,
       borderColor: palette.line,
       backgroundColor: glassSurfaceElevated,
-      paddingHorizontal: 11,
-      paddingVertical: 9,
-      gap: 3,
+      paddingHorizontal: 10,
+      paddingVertical: 7,
+      gap: 2,
     },
     modeTileActive: {
       borderColor: palette.nebulaBorder,
@@ -3585,18 +3755,18 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     toneGrid: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       flexWrap: 'wrap',
-      gap: 7,
+      gap: 6,
     },
     toneTile: {
       width: '48.5%',
-      minHeight: 38,
+      minHeight: 36,
       justifyContent: 'center',
       borderRadius: 11,
       borderWidth: 1,
       borderColor: palette.line,
       backgroundColor: glassSurfaceElevated,
-      paddingHorizontal: 10,
-      paddingVertical: 7,
+      paddingHorizontal: 9,
+      paddingVertical: 6,
     },
     toneTileActive: {
       borderColor: palette.accentBorder,
@@ -3738,8 +3908,8 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       gap: 8,
     },
     voiceHeader: {
-      minHeight: 40,
-      flexDirection: 'row',
+      minHeight: 44,
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
       justifyContent: 'space-between',
       gap: 8,
@@ -3748,16 +3918,25 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       flex: 1,
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
-      gap: 7,
+      gap: 9,
+    },
+    accordionTitleCol: {
+      flex: 1,
+      gap: 2,
     },
     voiceTitle: {
-      flex: 1,
       color: palette.text,
-      fontSize: 12.5,
+      fontSize: 13,
       fontWeight: '700',
     },
+    accordionSub: {
+      color: palette.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+    },
     voiceFields: {
-      gap: 8,
+      gap: 10,
+      paddingTop: 4,
     },
     voiceSaveRow: {
       flexDirection: 'row',

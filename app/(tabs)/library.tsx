@@ -35,6 +35,7 @@ import {
   Share,
   Text,
   TextInput,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
@@ -207,6 +208,8 @@ export default function Library() {
   const navigation = useNavigation();
   const { openSettings } = useLocalSearchParams<{ openSettings?: string }>();
   const insets = useSafeAreaInsets();
+  const { width: windowWidth } = useWindowDimensions();
+  const isWide = windowWidth >= 860;
   const listRef = useRef<FlatList<LibraryEntry>>(null);
   const notesListRef = useRef<FlatList<UnifiedNoteItem> | null>(null);
   const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
@@ -1115,28 +1118,77 @@ export default function Library() {
               ref={scrollRef}
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={false}
-              contentContainerStyle={[styles.list, ui.screenFrame, { paddingBottom: bottomPad }]}
+              contentContainerStyle={[
+                styles.list,
+                ui.screenFrame,
+                isWide && styles.projectsWideFrame,
+                { paddingBottom: bottomPad },
+              ]}
             >
               {topChrome}
 
               <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
-                {/* Primary Focal Anchor: New Project Composer */}
+                {/* Primary Focal Anchor: Streamlined New Project Composer */}
                 <View style={styles.composerCard}>
-                  <Text accessibilityRole="header" style={styles.composerTitle}>
-                    New project
-                  </Text>
-                  <TextInput
-                    value={newProjectTitle}
-                    onChangeText={setNewProjectTitle}
-                    placeholder="Topic or video title (e.g. JWST Deep Dive)"
-                    placeholderTextColor={palette.quiet}
-                    style={[
-                      styles.composerInput,
-                      hasPersianScript(newProjectTitle) && styles.glossaryTargetFa,
-                    ]}
-                    returnKeyType={showBriefInput ? 'next' : 'done'}
-                    onSubmitEditing={() => handleCreateProject(!showBriefInput)}
-                  />
+                  <View style={styles.composerHead}>
+                    <View style={styles.composerTitleGroup}>
+                      <FolderPlus size={16} color={palette.accent} strokeWidth={2} />
+                      <Text accessibilityRole="header" style={styles.composerTitle}>
+                        New project
+                      </Text>
+                    </View>
+                    <PressableFeedback
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked: startManualMode }}
+                      onPress={() => setStartManualMode((prev) => !prev)}
+                      style={[
+                        styles.modeToggleChip,
+                        startManualMode && styles.modeToggleChipActive,
+                      ]}
+                    >
+                      <View
+                        style={[
+                          styles.statusDot,
+                          { backgroundColor: startManualMode ? palette.amber : palette.accent },
+                        ]}
+                      />
+                      <Text
+                        numberOfLines={1}
+                        style={[
+                          styles.modeToggleText,
+                          startManualMode && { color: palette.amber, fontWeight: '700' },
+                        ]}
+                      >
+                        {startManualMode ? 'Manual topic only' : '4-Engine research'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+
+                  <View style={[styles.composerInputRow, isWide && styles.composerInputRowWide]}>
+                    <TextInput
+                      value={newProjectTitle}
+                      onChangeText={setNewProjectTitle}
+                      placeholder="Topic or video title (e.g. JWST Deep Dive)"
+                      placeholderTextColor={palette.quiet}
+                      style={[
+                        styles.composerInput,
+                        isWide && { flex: 1 },
+                        hasPersianScript(newProjectTitle) && styles.glossaryTargetFa,
+                      ]}
+                      returnKeyType={showBriefInput ? 'next' : 'done'}
+                      onSubmitEditing={() => handleCreateProject(!showBriefInput)}
+                    />
+                    {isWide && (
+                      <Action
+                        title="Create & Prompt"
+                        primary
+                        disabled={!newProjectTitle.trim()}
+                        onPress={() => handleCreateProject(true)}
+                        icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                      />
+                    )}
+                  </View>
+
                   {showBriefInput && (
                     <TextInput
                       value={newProjectBrief}
@@ -1151,66 +1203,38 @@ export default function Library() {
                       onSubmitEditing={() => handleCreateProject(true)}
                     />
                   )}
+
                   <View style={styles.composerFooter}>
-                    <View
-                      style={{
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 10,
-                        flexWrap: 'wrap',
-                      }}
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      accessibilityState={{ expanded: showBriefInput }}
+                      onPress={() => setShowBriefInput((prev) => !prev)}
+                      style={styles.briefToggle}
                     >
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        accessibilityState={{ expanded: showBriefInput }}
-                        onPress={() => setShowBriefInput((prev) => !prev)}
-                        style={styles.briefToggle}
-                      >
-                        {showBriefInput ? (
-                          <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
-                        ) : (
-                          <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
-                        )}
-                        <Text numberOfLines={1} style={styles.briefToggleText}>
-                          {showBriefInput ? 'Hide brief' : 'Add brief'}
-                        </Text>
-                      </PressableFeedback>
-                      <PressableFeedback
-                        accessibilityRole="switch"
-                        accessibilityState={{ checked: startManualMode }}
-                        onPress={() => setStartManualMode((prev) => !prev)}
-                        style={[
-                          styles.briefToggle,
-                          startManualMode && {
-                            borderColor: palette.accentBorder,
-                            backgroundColor: palette.accentSoft,
-                          },
-                        ]}
-                      >
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.briefToggleText,
-                            startManualMode && { color: palette.accent, fontWeight: '700' },
-                          ]}
-                        >
-                          {startManualMode ? '✓ Manual topic only' : 'Manual topic only'}
-                        </Text>
-                      </PressableFeedback>
-                    </View>
+                      {showBriefInput ? (
+                        <ChevronUp size={14} color={palette.secondary} strokeWidth={2} />
+                      ) : (
+                        <ChevronDown size={14} color={palette.secondary} strokeWidth={2} />
+                      )}
+                      <Text numberOfLines={1} style={styles.briefToggleText}>
+                        {showBriefInput ? 'Hide brief' : 'Add brief / angle'}
+                      </Text>
+                    </PressableFeedback>
                     <View style={styles.composerActions}>
                       <Action
-                        title="Create"
+                        title="Save only"
                         disabled={!newProjectTitle.trim()}
                         onPress={() => handleCreateProject(false)}
                       />
-                      <Action
-                        title="Create & Prompt"
-                        primary
-                        disabled={!newProjectTitle.trim()}
-                        onPress={() => handleCreateProject(true)}
-                        icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
-                      />
+                      {!isWide && (
+                        <Action
+                          title="Create & Prompt"
+                          primary
+                          disabled={!newProjectTitle.trim()}
+                          onPress={() => handleCreateProject(true)}
+                          icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                        />
+                      )}
                     </View>
                   </View>
                 </View>
@@ -1224,11 +1248,13 @@ export default function Library() {
                     <Text accessibilityRole="header" style={styles.sectionLabel}>
                       Your projects
                     </Text>
-                    <Text style={styles.sectionMeta}>{projects.length}</Text>
+                    <Text style={styles.sectionMeta}>
+                      {projects.length === 1 ? '1 workspace' : `${projects.length} workspaces`}
+                    </Text>
                   </View>
 
                   {projects.length > 0 ? (
-                    <View style={styles.projectList}>
+                    <View style={[styles.projectList, isWide && styles.projectGridWide]}>
                       {projects.map((project) => {
                         const storyCount = project.storyIds.length;
                         const videoCount = project.videoIds.length;
@@ -1258,88 +1284,45 @@ export default function Library() {
                             )
                           : 0;
                         const hasCuratedSession = savedSession !== undefined && sessionSourceTotal > 0;
+
+                        const statusLabel = isManualProject
+                          ? 'حالت دستی'
+                          : hasCuratedSession
+                            ? `پژوهش · ${sessionSourceTotal} منبع`
+                            : savedSession
+                              ? 'در جریان پژوهش'
+                              : 'آماده تحقیق';
+                        const statusColor = isManualProject
+                          ? palette.amber
+                          : hasCuratedSession
+                            ? palette.live
+                            : savedSession
+                              ? palette.amber
+                              : palette.quiet;
+
                         return (
-                          <View key={project.id} style={styles.projectCard}>
-                            <PressableFeedback
-                              accessibilityRole="button"
-                              accessibilityLabel={`View ${project.name} saved items`}
-                              onPress={() => {
-                                setProjectFilter(project.id);
-                                setSecondaryView('saved');
-                                setSection('settings');
-                              }}
-                              style={styles.projectBody}
-                            >
-                              <View style={styles.projectTitleRow}>
+                          <View
+                            key={project.id}
+                            style={[styles.projectCard, isWide && styles.projectCardWide]}
+                          >
+                            {/* Clean unboxed top utility & status row */}
+                            <View style={styles.projectTopRow}>
+                              <View style={styles.projectStatusInline}>
+                                <View
+                                  style={[styles.statusDot, { backgroundColor: statusColor }]}
+                                />
                                 <Text
-                                  numberOfLines={2}
+                                  numberOfLines={1}
                                   style={[
-                                    styles.projectTitle,
-                                    { flex: 1 },
-                                    nameFa && styles.glossaryTargetFa,
+                                    styles.projectStatusText,
+                                    styles.faRtlInline,
+                                    { color: statusColor },
                                   ]}
                                 >
-                                  {nameFa ? displayFaText(project.name) : project.name}
+                                  {statusLabel}
                                 </Text>
-                                {isManualProject ? (
-                                  <View style={styles.statusPillAmber}>
-                                    <Text style={styles.statusTextAmber}>حالت دستی</Text>
-                                  </View>
-                                ) : hasCuratedSession ? (
-                                  <View style={styles.statusPillLive}>
-                                    <Text style={styles.statusTextLive}>
-                                      {`پژوهش · ${sessionSourceTotal} منبع`}
-                                    </Text>
-                                  </View>
-                                ) : savedSession ? (
-                                  <View style={styles.statusPillAmber}>
-                                    <Text style={styles.statusTextAmber}>در جریان پژوهش</Text>
-                                  </View>
-                                ) : (
-                                  <View style={styles.statusPillNeutral}>
-                                    <Text style={styles.statusTextNeutral}>آماده تحقیق</Text>
-                                  </View>
-                                )}
                               </View>
-                              {!!project.description?.trim() && (
-                                <Text
-                                  numberOfLines={2}
-                                  style={[styles.projectBrief, briefFa && styles.glossaryTargetFa]}
-                                >
-                                  {briefFa
-                                    ? displayFaText(project.description.trim())
-                                    : project.description.trim()}
-                                </Text>
-                              )}
-                              <Text numberOfLines={1} style={styles.projectMeta}>
-                                {metaText} · View saved
-                              </Text>
-                            </PressableFeedback>
-
-                            <View style={styles.projectFooter}>
-                              <Action
-                                title="Prompt"
-                                primary
-                                onPress={() =>
-                                  handleOpenProjectPrompt(
-                                    project.id,
-                                    isManualProject ? 'manual' : 'research',
-                                  )
-                                }
-                                icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
-                              />
-                              <View style={styles.rowActions}>
-                                <Action
-                                  title={copiedProjectId === project.id ? 'Copied' : 'MD'}
-                                  onPress={() => void handleExportProject(project.id, false)}
-                                  icon={
-                                    copiedProjectId === project.id ? (
-                                      <Check size={13} color={palette.live} strokeWidth={2} />
-                                    ) : (
-                                      <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
-                                    )
-                                  }
-                                />
+                              <View style={styles.projectIconRow}>
                                 {project.storyIds.length > 0 &&
                                   (packingProjectId === project.id ? (
                                     <PressableFeedback
@@ -1348,14 +1331,11 @@ export default function Library() {
                                       hitSlop={6}
                                       onPress={handleCancelPack}
                                       style={[
-                                        styles.iconBtn,
-                                        {
-                                          backgroundColor: palette.dangerSoft,
-                                          borderColor: palette.dangerBorder,
-                                        },
+                                        styles.quietIconBtn,
+                                        { borderColor: palette.dangerBorder },
                                       ]}
                                     >
-                                      <X size={15} color={palette.danger} strokeWidth={2} />
+                                      <X size={14} color={palette.danger} strokeWidth={2} />
                                     </PressableFeedback>
                                   ) : (
                                     <PressableFeedback
@@ -1364,11 +1344,11 @@ export default function Library() {
                                       hitSlop={6}
                                       isDisabled={Boolean(packingProjectId)}
                                       onPress={() => void handlePackProject(project.id)}
-                                      style={styles.iconBtn}
+                                      style={styles.quietIconBtn}
                                     >
                                       <HardDriveDownload
-                                        size={15}
-                                        color={palette.accent}
+                                        size={14}
+                                        color={palette.secondary}
                                         strokeWidth={1.85}
                                       />
                                     </PressableFeedback>
@@ -1379,9 +1359,9 @@ export default function Library() {
                                     accessibilityLabel={`Share ${project.name}`}
                                     hitSlop={6}
                                     onPress={() => void handleExportProject(project.id, true)}
-                                    style={styles.iconBtn}
+                                    style={styles.quietIconBtn}
                                   >
-                                    <Share2 size={15} color={palette.accent} strokeWidth={1.85} />
+                                    <Share2 size={14} color={palette.secondary} strokeWidth={1.85} />
                                   </PressableFeedback>
                                 )}
                                 {confirmDeleteProjectId === project.id ? (
@@ -1415,11 +1395,86 @@ export default function Library() {
                                     accessibilityLabel={`Delete ${project.name}`}
                                     hitSlop={6}
                                     onPress={() => setConfirmDeleteProjectId(project.id)}
-                                    style={styles.iconBtn}
+                                    style={styles.quietIconBtn}
                                   >
-                                    <Trash2 size={15} color={palette.danger} strokeWidth={1.85} />
+                                    <Trash2 size={14} color={palette.quiet} strokeWidth={1.85} />
                                   </PressableFeedback>
                                 )}
+                              </View>
+                            </View>
+
+                            {/* Tappable Project Body */}
+                            <PressableFeedback
+                              accessibilityRole="button"
+                              accessibilityLabel={`Open ${project.name} in prompt studio`}
+                              onPress={() =>
+                                handleOpenProjectPrompt(
+                                  project.id,
+                                  isManualProject ? 'manual' : 'research',
+                                )
+                              }
+                              style={styles.projectBody}
+                            >
+                              <Text
+                                numberOfLines={2}
+                                style={[
+                                  styles.projectTitle,
+                                  nameFa && styles.glossaryTargetFa,
+                                ]}
+                              >
+                                {nameFa ? displayFaText(project.name) : project.name}
+                              </Text>
+                              {!!project.description?.trim() && (
+                                <Text
+                                  numberOfLines={2}
+                                  style={[styles.projectBrief, briefFa && styles.glossaryTargetFa]}
+                                >
+                                  {briefFa
+                                    ? displayFaText(project.description.trim())
+                                    : project.description.trim()}
+                                </Text>
+                              )}
+                            </PressableFeedback>
+
+                            {/* Clean Bottom Bar: Linked Saved Shortcut + Primary Open Studio CTA */}
+                            <View style={styles.projectBottomRow}>
+                              <PressableFeedback
+                                accessibilityRole="button"
+                                accessibilityLabel={`View ${project.name} saved items`}
+                                onPress={() => {
+                                  setProjectFilter(project.id);
+                                  setSecondaryView('saved');
+                                  setSection('settings');
+                                }}
+                                style={styles.savedLinkBtn}
+                              >
+                                <Text numberOfLines={1} style={styles.projectMeta}>
+                                  {metaText} · View saved
+                                </Text>
+                              </PressableFeedback>
+                              <View style={styles.rowActions}>
+                                <Action
+                                  title={copiedProjectId === project.id ? 'Copied' : 'MD'}
+                                  onPress={() => void handleExportProject(project.id, false)}
+                                  icon={
+                                    copiedProjectId === project.id ? (
+                                      <Check size={13} color={palette.live} strokeWidth={2} />
+                                    ) : (
+                                      <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
+                                    )
+                                  }
+                                />
+                                <Action
+                                  title="Open Studio"
+                                  primary
+                                  onPress={() =>
+                                    handleOpenProjectPrompt(
+                                      project.id,
+                                      isManualProject ? 'manual' : 'research',
+                                    )
+                                  }
+                                  icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                                />
                               </View>
                             </View>
                           </View>
@@ -1431,18 +1486,17 @@ export default function Library() {
                       <FolderPlus size={22} color={palette.accent} strokeWidth={1.8} />
                       <Text style={styles.emptyProjectsTitle}>No projects yet</Text>
                       <Text style={styles.emptyProjectsText}>
-                        Add a topic above to open the prompt builder and pull live sources from
-                        across the app.
+                        Add a topic above to open the research and prompt studio.
                       </Text>
                     </View>
                   )}
                 </View>
 
-                {/* Calm Connected Engines Overview */}
+                {/* Cleanly Grouped Feeds & Research Engines Status Strip */}
                 <View style={styles.sectionBlock}>
                   <View style={styles.sectionHeader}>
                     <Text accessibilityRole="header" style={styles.sectionLabel}>
-                      Connected engines
+                      Workspace sources & engines
                     </Text>
                     <PressableFeedback
                       accessibilityRole="button"
@@ -1465,66 +1519,105 @@ export default function Library() {
                       </Text>
                     </PressableFeedback>
                   </View>
-                  <View style={styles.engineGridCard}>
-                    {(
-                      [
-                        { key: 'space', label: 'Space', count: spaceItems.length, href: '/' },
-                        {
-                          key: 'yt-news',
-                          label: 'YT News',
-                          count: youtubeItems.length,
-                          href: '/youtube-news',
-                        },
-                        {
-                          key: 'radar',
-                          label: 'Radar',
-                          count: radarCount,
-                          href: '/opportunity-radar',
-                        },
-                        {
-                          key: 'python',
-                          label: 'Python',
-                          count: pythonCount,
-                          href: '/opportunity-radar',
-                        },
-                        {
-                          key: 'channel',
-                          label: 'Channel',
-                          count: channelCount,
-                          href: '/opportunity-radar',
-                        },
-                        {
-                          key: 'search',
-                          label: 'Search',
-                          count: searchCount,
-                          href: '/youtube-search',
-                        },
-                      ] as const
-                    ).map((eng) => {
-                      const loaded = eng.count > 0;
-                      return (
-                        <PressableFeedback
-                          key={eng.key}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Open ${eng.label} (${eng.count} items)`}
-                          onPress={() => router.navigate(eng.href)}
-                          style={styles.engineCell}
-                        >
-                          <View style={styles.engineCellTop}>
-                            <View style={[styles.engineDot, loaded && styles.engineDotActive]} />
-                            <Text numberOfLines={1} style={styles.engineCellLabel}>
-                              {eng.label}
-                            </Text>
-                          </View>
-                          <Text
-                            numberOfLines={1}
-                            style={[styles.engineCellCount, loaded && styles.engineCellCountActive]}
-                          >
-                            {eng.count}
-                          </Text>
-                        </PressableFeedback>
-                      );
-                    })}
+                  <View style={[styles.enginesCard, isWide && styles.enginesCardWide]}>
+                    <View style={styles.engineGroupCol}>
+                      <Text style={styles.engineGroupLabel}>News Desks (Independent)</Text>
+                      <View style={styles.engineRowList}>
+                        {(
+                          [
+                            { key: 'space', label: 'Space News', count: spaceItems.length, href: '/' },
+                            {
+                              key: 'yt-news',
+                              label: 'YouTube News',
+                              count: youtubeItems.length,
+                              href: '/youtube-news',
+                            },
+                          ] as const
+                        ).map((eng) => {
+                          const loaded = eng.count > 0;
+                          return (
+                            <PressableFeedback
+                              key={eng.key}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Open ${eng.label} (${eng.count} items)`}
+                              onPress={() => router.navigate(eng.href)}
+                              style={styles.engineRowItem}
+                            >
+                              <View
+                                style={[styles.engineDot, loaded && styles.engineDotActive]}
+                              />
+                              <Text numberOfLines={1} style={styles.engineCellLabel}>
+                                {eng.label}
+                              </Text>
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.engineRowCount, loaded && styles.engineCellCountActive]}
+                              >
+                                {eng.count}
+                              </Text>
+                            </PressableFeedback>
+                          );
+                        })}
+                      </View>
+                    </View>
+                    <View style={isWide ? styles.engineGroupDividerV : styles.engineGroupDividerH} />
+                    <View style={[styles.engineGroupCol, isWide && { flex: 1.5 }]}>
+                      <Text style={styles.engineGroupLabel}>4 Research Engines</Text>
+                      <View style={styles.engineRowList}>
+                        {(
+                          [
+                            {
+                              key: 'search',
+                              label: 'Search',
+                              count: searchCount,
+                              href: '/youtube-search',
+                            },
+                            {
+                              key: 'radar',
+                              label: 'Radar',
+                              count: radarCount,
+                              href: '/opportunity-radar',
+                            },
+                            {
+                              key: 'python',
+                              label: 'Python',
+                              count: pythonCount,
+                              href: '/opportunity-radar',
+                            },
+                            {
+                              key: 'channel',
+                              label: 'Channel',
+                              count: channelCount,
+                              href: '/opportunity-radar',
+                            },
+                          ] as const
+                        ).map((eng) => {
+                          const loaded = eng.count > 0;
+                          return (
+                            <PressableFeedback
+                              key={eng.key}
+                              accessibilityRole="button"
+                              accessibilityLabel={`Open ${eng.label} (${eng.count} items)`}
+                              onPress={() => router.navigate(eng.href)}
+                              style={styles.engineRowItem}
+                            >
+                              <View
+                                style={[styles.engineDot, loaded && styles.engineDotActive]}
+                              />
+                              <Text numberOfLines={1} style={styles.engineCellLabel}>
+                                {eng.label}
+                              </Text>
+                              <Text
+                                numberOfLines={1}
+                                style={[styles.engineRowCount, loaded && styles.engineCellCountActive]}
+                              >
+                                {eng.count}
+                              </Text>
+                            </PressableFeedback>
+                          );
+                        })}
+                      </View>
+                    </View>
                   </View>
                 </View>
               </Animated.View>
@@ -1993,9 +2086,12 @@ const getStyles = createThemedStyles((p) => ({
     paddingHorizontal: 14,
     paddingTop: 10,
   },
+  projectsWideFrame: {
+    maxWidth: 1020,
+  },
   topChrome: {
-    gap: 12,
-    marginBottom: 14,
+    gap: 10,
+    marginBottom: 16,
   },
   titleRow: {
     flexDirection: 'row',
@@ -2019,7 +2115,7 @@ const getStyles = createThemedStyles((p) => ({
   segmentBar: {
     flexDirection: 'row',
     backgroundColor: p.panel,
-    borderRadius: 15,
+    borderRadius: 14,
     borderWidth: 1,
     borderColor: p.lineStrong,
     padding: 4,
@@ -2030,10 +2126,10 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 5,
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 11,
+    gap: 6,
+    paddingVertical: 9,
+    paddingHorizontal: 10,
+    borderRadius: 10,
   },
   segmentBtnActive: {
     backgroundColor: p.accentSoft,
@@ -2042,7 +2138,7 @@ const getStyles = createThemedStyles((p) => ({
   },
   segmentLabel: {
     color: p.quiet,
-    fontSize: 12.5,
+    fontSize: 13,
     fontWeight: '600',
   },
   segmentLabelActive: {
@@ -2051,7 +2147,7 @@ const getStyles = createThemedStyles((p) => ({
   },
   segmentCount: {
     color: p.quiet,
-    fontSize: 11,
+    fontSize: 11.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
@@ -2060,31 +2156,28 @@ const getStyles = createThemedStyles((p) => ({
   },
   secondaryBar: {
     flexDirection: 'row',
-    backgroundColor: p.surfaceSoft,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: p.line,
-    padding: 3,
-    gap: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: p.line,
+    gap: 6,
+    paddingBottom: 2,
   },
   secondaryBtn: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 4,
-    paddingVertical: 7,
-    paddingHorizontal: 6,
-    borderRadius: 9,
+    gap: 5,
+    paddingVertical: 9,
+    paddingHorizontal: 8,
+    borderBottomWidth: 2,
+    borderBottomColor: 'transparent',
   },
   secondaryBtnActive: {
-    backgroundColor: p.panel,
-    borderWidth: 1,
-    borderColor: p.lineStrong,
+    borderBottomColor: p.accent,
   },
   secondaryLabel: {
     color: p.quiet,
-    fontSize: 11.5,
+    fontSize: 12.5,
     fontWeight: '600',
   },
   secondaryLabelActive: {
@@ -2098,13 +2191,13 @@ const getStyles = createThemedStyles((p) => ({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   sectionLabel: {
     color: p.secondary,
-    fontSize: 12.5,
+    fontSize: 12,
     fontWeight: '700',
-    letterSpacing: 0.2,
+    letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
   sectionMeta: {
@@ -2115,11 +2208,22 @@ const getStyles = createThemedStyles((p) => ({
   },
   composerCard: {
     backgroundColor: p.panel,
-    borderRadius: 20,
+    borderRadius: 18,
     borderWidth: 1,
     borderColor: p.lineStrong,
     padding: 16,
-    gap: 11,
+    gap: 12,
+  },
+  composerHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  composerTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
   },
   composerTitle: {
     color: p.text,
@@ -2127,13 +2231,40 @@ const getStyles = createThemedStyles((p) => ({
     fontWeight: '700',
     letterSpacing: -0.2,
   },
+  modeToggleChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    minHeight: 32,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    borderWidth: 1,
+    borderColor: p.line,
+    backgroundColor: p.raised,
+  },
+  modeToggleChipActive: {
+    borderColor: p.amberBorder,
+    backgroundColor: p.amberSoft,
+  },
+  modeToggleText: {
+    color: p.secondary,
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  composerInputRow: {
+    gap: 10,
+  },
+  composerInputRowWide: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   composerInput: {
     minHeight: 44,
     width: '100%',
     backgroundColor: p.raised,
     borderColor: p.lineStrong,
     borderWidth: 1,
-    borderRadius: 13,
+    borderRadius: 12,
     paddingHorizontal: 13,
     paddingVertical: 10,
     color: p.text,
@@ -2145,14 +2276,13 @@ const getStyles = createThemedStyles((p) => ({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingTop: 2,
   },
   briefToggle: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    minHeight: 38,
-    paddingHorizontal: 6,
+    minHeight: 36,
+    paddingHorizontal: 4,
   },
   briefToggleText: {
     color: p.secondary,
@@ -2165,26 +2295,67 @@ const getStyles = createThemedStyles((p) => ({
     gap: 8,
   },
   projectList: {
-    gap: 10,
+    gap: 12,
+  },
+  projectGridWide: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 14,
+    alignItems: 'stretch',
   },
   projectCard: {
     backgroundColor: p.panel,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: p.line,
-    overflow: 'hidden',
+    padding: 16,
+    gap: 12,
+    justifyContent: 'space-between',
   },
-  projectBody: {
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 12,
-    gap: 5,
+  projectCardWide: {
+    width: '48.8%',
   },
-  projectTitleRow: {
+  projectTopRow: {
     flexDirection: 'row',
-    alignItems: 'flex-start',
+    alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
+  },
+  projectStatusInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  statusDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4,
+  },
+  projectStatusText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  projectIconRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  quietIconBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: p.surfaceSoft,
+    borderWidth: 1,
+    borderColor: p.line,
+  },
+  projectBody: {
+    flex: 1,
+    justifyContent: 'flex-start',
+    gap: 5,
   },
   projectBrief: {
     color: p.secondary,
@@ -2196,19 +2367,20 @@ const getStyles = createThemedStyles((p) => ({
     fontSize: 12,
     fontWeight: '500',
     fontVariant: ['tabular-nums'],
-    marginTop: 2,
   },
-  projectFooter: {
+  projectBottomRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
+    gap: 10,
+    paddingTop: 12,
     borderTopWidth: 1,
     borderTopColor: p.line,
-    backgroundColor: p.surfaceSoft,
+  },
+  savedLinkBtn: {
+    paddingVertical: 4,
+    flexShrink: 1,
   },
   confirmRow: {
     flexDirection: 'row',
@@ -2216,9 +2388,9 @@ const getStyles = createThemedStyles((p) => ({
     gap: 6,
   },
   confirmDeleteBtn: {
-    minHeight: 38,
-    paddingHorizontal: 12,
-    borderRadius: 11,
+    minHeight: 32,
+    paddingHorizontal: 10,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: p.dangerSoft,
@@ -2227,13 +2399,13 @@ const getStyles = createThemedStyles((p) => ({
   },
   confirmDeleteText: {
     color: p.danger,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '700',
   },
   confirmCancelBtn: {
-    minHeight: 38,
-    paddingHorizontal: 10,
-    borderRadius: 11,
+    minHeight: 32,
+    paddingHorizontal: 9,
+    borderRadius: 9,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: p.panel,
@@ -2242,13 +2414,13 @@ const getStyles = createThemedStyles((p) => ({
   },
   confirmCancelText: {
     color: p.secondary,
-    fontSize: 12,
+    fontSize: 11.5,
     fontWeight: '600',
   },
   emptyProjectsCard: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 26,
+    paddingVertical: 28,
     paddingHorizontal: 20,
     borderRadius: 18,
     backgroundColor: p.surfaceSoft,
@@ -2268,30 +2440,53 @@ const getStyles = createThemedStyles((p) => ({
     textAlign: 'center',
     maxWidth: 320,
   },
-  engineGridCard: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
+  enginesCard: {
     backgroundColor: p.panel,
-    borderRadius: 18,
+    borderRadius: 16,
     borderWidth: 1,
     borderColor: p.line,
-    overflow: 'hidden',
+    padding: 14,
+    gap: 12,
   },
-  engineCell: {
-    width: '33.333%',
-    minHeight: 68,
-    paddingHorizontal: 12,
-    paddingVertical: 12,
-    borderRightWidth: 1,
-    borderBottomWidth: 1,
-    borderColor: p.line,
-    justifyContent: 'space-between',
-    gap: 6,
+  enginesCardWide: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 16,
   },
-  engineCellTop: {
+  engineGroupCol: {
+    flex: 1,
+    gap: 8,
+  },
+  engineGroupLabel: {
+    color: p.quiet,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.3,
+    textTransform: 'uppercase',
+  },
+  engineGroupDividerH: {
+    height: 1,
+    backgroundColor: p.line,
+  },
+  engineGroupDividerV: {
+    width: 1,
+    backgroundColor: p.line,
+  },
+  engineRowList: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  engineRowItem: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: p.raised,
+    borderWidth: 1,
+    borderColor: p.line,
   },
   engineDot: {
     width: 6,
@@ -2306,12 +2501,12 @@ const getStyles = createThemedStyles((p) => ({
   },
   engineCellLabel: {
     color: p.secondary,
-    fontSize: 11.5,
+    fontSize: 12,
     fontWeight: '600',
   },
-  engineCellCount: {
+  engineRowCount: {
     color: p.quiet,
-    fontSize: 18,
+    fontSize: 12.5,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
