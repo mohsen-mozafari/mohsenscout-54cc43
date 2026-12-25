@@ -83,6 +83,7 @@ import {
   type ProductionTag,
   type ThemeMode,
 } from '@/lib/scout/research-store';
+import { usePipelineRuntime } from '@/lib/scout/pipeline-runtime-store';
 import {
   clearSavedExcelReports,
   downloadProjectOfflinePack,
@@ -272,6 +273,7 @@ export default function Library() {
   const createProject = useResearch((s) => s.createProject);
   const deleteProject = useResearch((s) => s.deleteProject);
   const researchSessionsByProject = useResearch((s) => s.researchSessionsByProject);
+  const pipelineRuntimeByProject = usePipelineRuntime((s) => s.byProject);
   const projectStudioPrefsByProject = useResearch((s) => s.projectStudioPrefsByProject);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
   const glossary = useResearch((s) => s.glossary);
@@ -1358,22 +1360,30 @@ export default function Library() {
                         const hasCuratedSession =
                           savedSession !== undefined && sessionSourceTotal > 0;
 
-                        const statusLabel = isManualProject
-                          ? 'حالت دستی'
-                          : brain?.nextAction.priority === 'ready'
-                            ? `آماده پرامپت (${brain.readinessScore}٪)`
-                            : hasCuratedSession
-                              ? `پژوهش · ${brain?.readinessScore ?? 0}٪`
-                              : savedSession
-                                ? `در جریان · ${brain?.readinessScore ?? 0}٪`
-                                : `آماده تحقیق · ${brain?.readinessScore ?? 5}٪`;
-                        const statusColor = isManualProject
-                          ? palette.amber
-                          : brain?.nextAction.priority === 'ready'
-                            ? palette.live
-                            : savedSession || (brain?.matchedCacheCount ?? 0) > 0
-                              ? palette.amber
-                              : palette.quiet;
+                        const runtime = pipelineRuntimeByProject[project.id];
+                        const isBackgroundRunning = runtime?.busy ?? false;
+                        const statusLabel = isBackgroundRunning
+                          ? runtime?.progress
+                            ? `در حال اجرا (${runtime.progress.completedCount}/${runtime.progress.totalCount})`
+                            : 'در حال اجرا در پس‌زمینه…'
+                          : isManualProject
+                            ? 'حالت دستی'
+                            : brain?.nextAction.priority === 'ready'
+                              ? `آماده پرامپت (${brain.readinessScore}٪)`
+                              : hasCuratedSession
+                                ? `پژوهش · ${brain?.readinessScore ?? 0}٪`
+                                : savedSession
+                                  ? `در جریان · ${brain?.readinessScore ?? 0}٪`
+                                  : `آماده تحقیق · ${brain?.readinessScore ?? 5}٪`;
+                        const statusColor = isBackgroundRunning
+                          ? palette.accent
+                          : isManualProject
+                            ? palette.amber
+                            : brain?.nextAction.priority === 'ready'
+                              ? palette.live
+                              : savedSession || (brain?.matchedCacheCount ?? 0) > 0
+                                ? palette.amber
+                                : palette.quiet;
 
                         return (
                           <View

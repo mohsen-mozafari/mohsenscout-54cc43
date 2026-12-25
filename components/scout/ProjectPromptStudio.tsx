@@ -1666,90 +1666,9 @@ export function ProjectPromptStudio({
                 <View style={{ gap: 6, paddingVertical: 6 }}>
                   <View style={styles.chipRow}>
                     <Action
-                      title="چسباندن"
-                      onPress={() => {
-                        void Clipboard.getStringAsync()
-                          .then((clip) => {
-                            if (!clip.trim()) {
-                              setPhase1ImportNotice('کلیپ‌بورد خالی است.');
-                              return;
-                            }
-                            setPhase1RawInput(clip);
-                            setPhase1ImportNotice('');
-                          })
-                          .catch(() => setPhase1ImportNotice('خواندن کلیپ‌بورد مجاز نیست.'));
-                      }}
-                    />
-                    <Action
-                      title="آپلود"
-                      onPress={() => {
-                        void pickUtf8TextFile().then((picked) => {
-                          if (!mountedRef.current || picked.cancelled) return;
-                          if (picked.candidates && picked.candidates.length > 0) {
-                            setPhase1SafCandidates(picked.candidates);
-                            setPhase1ImportNotice('');
-                            return;
-                          }
-                          if (picked.ok && picked.content) {
-                            setPhase1SafCandidates(null);
-                            setPhase1RawInput(picked.content);
-                            setPhase1ImportNotice('');
-                            return;
-                          }
-                          setPhase1SafCandidates(null);
-                          setPhase1ImportNotice(picked.error ?? 'خواندن فایل انجام نشد.');
-                        });
-                      }}
-                    />
-                  </View>
-                  {phase1SafCandidates && phase1SafCandidates.length > 0 && (
-                    <View style={{ gap: 6 }}>
-                      <Text style={[styles.toneHint, styles.faRtl]}>
-                        چند فایل در پوشه پیدا شد — فایل پاسخ مرحله ۱ را انتخاب کنید:
-                      </Text>
-                      <View style={styles.chipRow}>
-                        {phase1SafCandidates.slice(0, 8).map((cand) => (
-                          <PressableFeedback
-                            key={cand.uri}
-                            accessibilityRole="button"
-                            onPress={() => {
-                              void readAndroidSafTextFile(cand.uri).then((loaded) => {
-                                if (!mountedRef.current) return;
-                                if (loaded.ok && loaded.content) {
-                                  setPhase1SafCandidates(null);
-                                  setPhase1RawInput(loaded.content);
-                                  setPhase1ImportNotice('');
-                                  return;
-                                }
-                                setPhase1ImportNotice(
-                                  loaded.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.',
-                                );
-                              });
-                            }}
-                            style={styles.lenChip}
-                          >
-                            <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                          </PressableFeedback>
-                        ))}
-                      </View>
-                    </View>
-                  )}
-                  <TextInput
-                    value={phase1RawInput}
-                    onChangeText={(val) => {
-                      setPhase1RawInput(val);
-                      setPhase1ImportNotice('');
-                    }}
-                    placeholder="کل پاسخ مرحله ۱ (Option A / B / C یا 1 / 2 / 3) را اینجا بچسبان..."
-                    placeholderTextColor={palette.quiet}
-                    style={[styles.focusInput, styles.faRtl, { minHeight: 84 }]}
-                    multiline
-                    textAlignVertical="top"
-                  />
-                  <View style={styles.chipRow}>
-                    <Action
                       title="تحلیل و پر کردن گزینه‌ها"
                       primary
+                      disabled={!phase1RawInput.trim()}
                       onPress={() => {
                         const parsed = parsePhase1PackagingResponse(phase1RawInput);
                         setPhase1ParsedOptions(parsed);
@@ -1775,6 +1694,46 @@ export function ProjectPromptStudio({
                       }}
                     />
                     <Action
+                      title="چسباندن"
+                      onPress={() => {
+                        void Clipboard.getStringAsync()
+                          .then((clip) => {
+                            if (!clip.trim()) {
+                              setPhase1ImportNotice('کلیپ‌بورد خالی است.');
+                              return;
+                            }
+                            setPhase1RawInput(clip);
+                            setPhase1ImportNotice(
+                              `متن از کلیپ‌بورد چسبانده شد (${clip.length.toLocaleString()} کاراکتر).`,
+                            );
+                          })
+                          .catch(() => setPhase1ImportNotice('خواندن کلیپ‌بورد مجاز نیست.'));
+                      }}
+                    />
+                    <Action
+                      title="آپلود"
+                      onPress={() => {
+                        void pickUtf8TextFile().then((picked) => {
+                          if (!mountedRef.current || picked.cancelled) return;
+                          if (picked.candidates && picked.candidates.length > 0) {
+                            setPhase1SafCandidates(picked.candidates);
+                            setPhase1ImportNotice('');
+                            return;
+                          }
+                          if (picked.ok && picked.content) {
+                            setPhase1SafCandidates(null);
+                            setPhase1RawInput(picked.content);
+                            setPhase1ImportNotice(
+                              `فایل «${picked.fileName || 'response.txt'}» بارگذاری شد (${picked.content.length.toLocaleString()} کاراکتر).`,
+                            );
+                            return;
+                          }
+                          setPhase1SafCandidates(null);
+                          setPhase1ImportNotice(picked.error ?? 'خواندن فایل انجام نشد.');
+                        });
+                      }}
+                    />
+                    <Action
                       title="بستن"
                       onPress={() => {
                         setPhase1ImportOpen(false);
@@ -1787,6 +1746,53 @@ export function ProjectPromptStudio({
                       {displayFaText(phase1ImportNotice)}
                     </Text>
                   )}
+                  {phase1SafCandidates && phase1SafCandidates.length > 0 && (
+                    <View style={{ gap: 6 }}>
+                      <Text style={[styles.toneHint, styles.faRtl]}>
+                        چند فایل در پوشه پیدا شد — فایل پاسخ مرحله ۱ را انتخاب کنید:
+                      </Text>
+                      <View style={styles.chipRow}>
+                        {phase1SafCandidates.slice(0, 8).map((cand) => (
+                          <PressableFeedback
+                            key={cand.uri}
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                                if (!mountedRef.current) return;
+                                if (loaded.ok && loaded.content) {
+                                  setPhase1SafCandidates(null);
+                                  setPhase1RawInput(loaded.content);
+                                  setPhase1ImportNotice(
+                                    `فایل «${loaded.fileName || cand.name}» بارگذاری شد.`,
+                                  );
+                                  return;
+                                }
+                                setPhase1ImportNotice(
+                                  loaded.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.',
+                                );
+                              });
+                            }}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                          </PressableFeedback>
+                        ))}
+                      </View>
+                    </View>
+                  )}
+                  <TextInput
+                    value={phase1RawInput}
+                    onChangeText={(val) => {
+                      setPhase1RawInput(val);
+                      setPhase1ImportNotice('');
+                    }}
+                    placeholder="کل پاسخ مرحله ۱ (Option A / B / C یا 1 / 2 / 3) را اینجا بچسبان..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.focusInput, styles.faRtl, { height: 140, maxHeight: 180 }]}
+                    multiline
+                    scrollEnabled
+                    textAlignVertical="top"
+                  />
                   {phase1ParsedOptions.length > 1 && (
                     <View style={styles.chipRow}>
                       {phase1ParsedOptions.map((opt) => (
@@ -3357,8 +3363,9 @@ export function ProjectPromptStudio({
                     placeholder="Paste script_audit JSON response from your external AI here..."
                     placeholderTextColor={palette.quiet}
                     multiline
+                    scrollEnabled
                     textAlignVertical="top"
-                    style={[styles.checkerInput, styles.enLtr, { minHeight: 96 }]}
+                    style={[styles.checkerInput, styles.enLtr, { height: 140, maxHeight: 180 }]}
                   />
                 </View>
               )}

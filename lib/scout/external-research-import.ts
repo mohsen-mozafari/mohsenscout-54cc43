@@ -245,13 +245,187 @@ export function extractJsonPayloadFromImportText(rawText: string):
   return { ok: false, error: 'ساختار JSON معتبر در متن ورودی پیدا نشد.' };
 }
 
-const channelTargetSchema = z.union([
-  z.string().min(2),
-  z.object({
-    target: z.string().min(2),
-    reason: z.string().optional(),
-  }),
-]);
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value && typeof value === 'object' && !Array.isArray(value));
+}
+
+function pickFirstString(obj: Record<string, unknown>, keys: readonly string[]): string | undefined {
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
+  }
+  return undefined;
+}
+
+function normalizeStringArrayItem(value: unknown): unknown {
+  if (typeof value === 'string') return value.trim();
+  if (!isPlainRecord(value)) return value;
+  const head = pickFirstString(value, [
+    'signal',
+    'trend',
+    'title',
+    'topic',
+    'label',
+    'insight',
+    'gap',
+    'need',
+    'requirement',
+    'hook',
+    'claim',
+    'warning',
+    'limitation',
+    'name',
+  ]);
+  const body = pickFirstString(value, [
+    'summary',
+    'description',
+    'evidence',
+    'detail',
+    'details',
+    'message',
+    'observation',
+    'fact',
+    'notes',
+    'note',
+    'reason',
+    'rationale',
+    'context',
+    'text',
+  ]);
+  const url = pickFirstString(value, ['url', 'link']);
+  if (head && body && body.toLowerCase() !== head.toLowerCase()) {
+    return url ? `${head} — ${body} (${url})` : `${head} — ${body}`;
+  }
+  const single = head ?? body;
+  if (!single) return value;
+  return url && !single.includes(url) ? `${single} (${url})` : single;
+}
+
+function normalizeConfidence(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  const key = value.trim().toLowerCase();
+  if (key === 'high' || key === 'medium' || key === 'low') return key;
+  return undefined;
+}
+
+function normalizeChannelTargetInput(value: unknown): unknown {
+  if (typeof value === 'string') return value.trim();
+  if (!isPlainRecord(value)) return value;
+  const target = pickFirstString(value, [
+    'target',
+    'channelTarget',
+    'channelId',
+    'channel_id',
+    'handle',
+    'channelHandle',
+    'url',
+    'channelUrl',
+    'channel_url',
+    'link',
+    'id',
+  ]);
+  const reason = pickFirstString(value, ['reason', 'rationale', 'why', 'notes', 'note', 'fit']);
+  if (!target) return value;
+  return {
+    target,
+    ...(reason ? { reason } : {}),
+  };
+}
+
+function normalizeChannelCandidateInput(value: unknown): unknown {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length >= 2 ? { target: trimmed, rationale: '' } : value;
+  }
+  if (!isPlainRecord(value)) return value;
+  const explicitTarget = pickFirstString(value, [
+    'target',
+    'channelTarget',
+    'channelId',
+    'channel_id',
+    'handle',
+    'channelHandle',
+    'url',
+    'channelUrl',
+    'channel_url',
+    'link',
+    'id',
+  ]);
+  const rawChannelAlias =
+    !explicitTarget && typeof value.channel === 'string' ? value.channel.trim() : '';
+  const target =
+    explicitTarget ??
+    (/^(?:UC[a-zA-Z0-9_-]{22}|@[a-zA-Z0-9._-]{2,}|https?:\/\/)/i.test(rawChannelAlias)
+      ? rawChannelAlias
+      : undefined);
+  const title = pickFirstString(value, ['title', 'name', 'channelTitle', 'channelName']);
+  const rationale =
+    pickFirstString(value, ['rationale', 'reason', 'why', 'notes', 'note', 'fit', 'description']) ??
+    '';
+  const confidence = normalizeConfidence(value.confidence);
+  return {
+    ...value,
+    ...(target ? { target } : {}),
+    ...(title ? { title } : {}),
+    rationale,
+    ...(confidence !== undefined ? { confidence } : { confidence: undefined }),
+  };
+}
+
+function normalizeYoutubeEvidenceInput(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const title = pickFirstString(value, ['title', 'videoTitle', 'name']);
+  const url = pickFirstString(value, ['url', 'videoUrl', 'link']);
+  const channel = pickFirstString(value, ['channel', 'channelTitle', 'channelName', 'creator']);
+  const notes =
+    pickFirstString(value, ['notes', 'note', 'summary', 'reason', 'description', 'evidence']) ?? '';
+  return {
+    ...value,
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+    ...(channel ? { channel } : {}),
+    notes,
+  };
+}
+
+function normalizeWebSignalInput(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const title = pickFirstString(value, ['title', 'headline', 'name']);
+  const url = pickFirstString(value, ['url', 'link', 'sourceUrl']);
+  const publisher = pickFirstString(value, ['publisher', 'source', 'sourceName', 'domain']);
+  const rawDate = value.publishedAt ?? value.date ?? value.year;
+  const publishedAt =
+    typeof rawDate === 'string' && rawDate.trim()
+      ? rawDate.trim()
+      : typeof rawDate === 'number' && Number.isFinite(rawDate)
+        ? String(rawDate)
+        : undefined;
+  const summary =
+    pickFirstString(value, ['summary', 'snippet', 'note', 'notes', 'description', 'keyFact']) ?? '';
+  const caveats = pickFirstString(value, ['caveats', 'caveat', 'limitation', 'limitations']);
+  return {
+    ...value,
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+    ...(publisher ? { publisher } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
+    summary,
+    ...(caveats ? { caveats } : {}),
+  };
+}
+
+const resilientStringSchema = z.preprocess(normalizeStringArrayItem, z.string().min(1));
+
+const channelTargetSchema = z.preprocess(
+  normalizeChannelTargetInput,
+  z.union([
+    z.string().min(2),
+    z.object({
+      target: z.string().min(2),
+      reason: z.string().optional(),
+    }),
+  ]),
+);
 
 const discoveryResponseSchema = z.object({
   packageType: z.literal(PACKAGE_TYPE_RESPONSE),
@@ -269,35 +443,44 @@ const discoveryResponseSchema = z.object({
   liveWebSearchAvailable: z.boolean().optional(),
   youtubeDiscoveryEvidence: z
     .array(
-      z.object({
-        title: z.string().min(1),
-        url: z.string().optional(),
-        channel: z.string().optional(),
-        notes: z.string().default(''),
-      }),
+      z.preprocess(
+        normalizeYoutubeEvidenceInput,
+        z.object({
+          title: z.string().min(1),
+          url: z.string().optional(),
+          channel: z.string().optional(),
+          notes: z.string().default(''),
+        }),
+      ),
     )
     .optional(),
   channelCandidates: z
     .array(
-      z.object({
-        target: z.string().min(2),
-        title: z.string().optional(),
-        rationale: z.string().default(''),
-        confidence: z.enum(['high', 'medium', 'low']).optional(),
-      }),
+      z.preprocess(
+        normalizeChannelCandidateInput,
+        z.object({
+          target: z.string().min(2),
+          title: z.string().optional(),
+          rationale: z.string().default(''),
+          confidence: z.enum(['high', 'medium', 'low']).optional(),
+        }),
+      ),
     )
     .optional(),
-  trendSignals: z.array(z.string()).optional(),
+  trendSignals: z.array(resilientStringSchema).optional(),
   webDiscoverySignals: z
     .array(
-      z.object({
-        title: z.string().min(1),
-        url: z.string().optional(),
-        publisher: z.string().optional(),
-        publishedAt: z.string().optional(),
-        summary: z.string().default(''),
-        caveats: z.string().optional(),
-      }),
+      z.preprocess(
+        normalizeWebSignalInput,
+        z.object({
+          title: z.string().min(1),
+          url: z.string().optional(),
+          publisher: z.string().optional(),
+          publishedAt: z.string().optional(),
+          summary: z.string().default(''),
+          caveats: z.string().optional(),
+        }),
+      ),
     )
     .optional(),
   youtubeSearch: z.object({
@@ -334,9 +517,9 @@ const discoveryResponseSchema = z.object({
   channelAnalyzerTargets: z.array(channelTargetSchema).default([]),
   videoIntelEnabled: z.boolean().optional(),
   videoIntelMaxVideos: z.number().int().min(0).max(6).optional(),
-  externalWebResearchQueries: z.array(z.string()).optional(),
-  warnings: z.array(z.string()).optional(),
-  limitations: z.array(z.string()).optional(),
+  externalWebResearchQueries: z.array(resilientStringSchema).optional(),
+  warnings: z.array(resilientStringSchema).optional(),
+  limitations: z.array(resilientStringSchema).optional(),
 });
 
 const SOURCE_TYPE_VALUES = [
@@ -470,27 +653,105 @@ function coerceFactClaimEpistemicStatus(value: unknown): unknown {
   return 'speculation';
 }
 
-const externalSourceSchema = z.object({
-  title: z.string().min(1),
-  url: z.string().min(8),
-  publisher: z.string().optional(),
-  sourceType: z.preprocess(coerceSourceType, z.enum(SOURCE_TYPE_VALUES).optional()),
-  publishedAt: z.string().optional(),
-  eventDate: z.string().optional(),
-  retrievedAt: z.string().optional(),
-  doi: z.string().optional(),
-  arxivId: z.string().optional(),
-  missionId: z.string().optional(),
-  snippet: z.string().optional(),
-  supportsClaim: z.string().optional(),
-  caveats: z.string().optional(),
-  epistemicStatus: z.preprocess(
-    coerceSourceEpistemicStatus,
-    z.enum(SOURCE_EPISTEMIC_VALUES).optional(),
-  ),
-  isPreprint: z.boolean().optional(),
-  peerReviewed: z.boolean().optional(),
-});
+function normalizeExternalSourceInput(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const title = pickFirstString(value, ['title', 'headline', 'name']);
+  const url = pickFirstString(value, ['url', 'link', 'sourceUrl']);
+  const publisher = pickFirstString(value, ['publisher', 'source', 'sourceName', 'domain']);
+  const rawDate = value.publishedAt ?? value.date ?? value.year;
+  const publishedAt =
+    typeof rawDate === 'string' && rawDate.trim()
+      ? rawDate.trim()
+      : typeof rawDate === 'number' && Number.isFinite(rawDate)
+        ? String(rawDate)
+        : undefined;
+  const snippet = pickFirstString(value, [
+    'snippet',
+    'summary',
+    'description',
+    'keyFact',
+    'excerpt',
+  ]);
+  const caveats = pickFirstString(value, ['caveats', 'caveat', 'limitation', 'limitations']);
+  return {
+    ...value,
+    ...(title ? { title } : {}),
+    ...(url ? { url } : {}),
+    ...(publisher ? { publisher } : {}),
+    ...(publishedAt ? { publishedAt } : {}),
+    ...(snippet ? { snippet } : {}),
+    ...(caveats ? { caveats } : {}),
+  };
+}
+
+function normalizeSelectedRecordInput(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const recordId = pickFirstString(value, ['recordId', 'id', 'videoId', 'channelId']);
+  const reason = pickFirstString(value, ['reason', 'note', 'notes', 'rationale', 'explanation']);
+  const engineId = typeof value.engineId === 'string' ? value.engineId.trim() : value.engineId;
+  return {
+    ...value,
+    ...(recordId ? { recordId } : {}),
+    ...(reason ? { reason } : {}),
+    engineId,
+  };
+}
+
+function normalizeRejectedRecordInput(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const recordId = pickFirstString(value, ['recordId', 'id', 'videoId', 'channelId']);
+  const reason = pickFirstString(value, ['reason', 'note', 'notes', 'rationale', 'explanation']);
+  const label = pickFirstString(value, ['label', 'title', 'name']);
+  const engineId = typeof value.engineId === 'string' ? value.engineId.trim() : value.engineId;
+  return {
+    ...value,
+    ...(recordId ? { recordId } : {}),
+    ...(label ? { label } : {}),
+    ...(reason ? { reason } : {}),
+    engineId,
+  };
+}
+
+function normalizeFactClaimInput(value: unknown): unknown {
+  if (!isPlainRecord(value)) return value;
+  const claim = pickFirstString(value, ['claim', 'statement', 'fact', 'text']);
+  const rawRefs = value.evidenceRefs ?? value.refs ?? value.sources;
+  const evidenceRefs = Array.isArray(rawRefs)
+    ? rawRefs.map((r) => (typeof r === 'string' ? r.trim() : '')).filter(Boolean)
+    : typeof rawRefs === 'string' && rawRefs.trim()
+      ? [rawRefs.trim()]
+      : undefined;
+  return {
+    ...value,
+    ...(claim ? { claim } : {}),
+    ...(evidenceRefs !== undefined ? { evidenceRefs } : {}),
+  };
+}
+
+const externalSourceSchema = z.preprocess(
+  normalizeExternalSourceInput,
+  z.object({
+    title: z.string().min(1),
+    url: z.string().min(8),
+    publisher: z.string().optional(),
+    sourceType: z.preprocess(coerceSourceType, z.enum(SOURCE_TYPE_VALUES).optional()),
+    publishedAt: z.string().optional(),
+    eventDate: z.string().optional(),
+    retrievedAt: z.string().optional(),
+    doi: z.string().optional(),
+    arxivId: z.string().optional(),
+    missionId: z.string().optional(),
+    snippet: z.string().optional(),
+    supportsClaim: z.string().optional(),
+    caveats: z.string().optional(),
+    epistemicStatus: z.preprocess(
+      coerceSourceEpistemicStatus,
+      z.enum(SOURCE_EPISTEMIC_VALUES).optional(),
+    ),
+    isPreprint: z.boolean().optional(),
+    peerReviewed: z.boolean().optional(),
+  }),
+);
 
 const curationResponseSchema = z.object({
   packageType: z.literal(PACKAGE_TYPE_RESPONSE),
@@ -512,46 +773,55 @@ const curationResponseSchema = z.object({
     .optional(),
   selectedRecords: z
     .array(
-      z.object({
-        engineId: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer']),
-        recordId: z.string().min(2),
-        runId: z.string().optional(),
-        role: z.preprocess(coerceSelectedRecordRole, z.enum(SELECTED_ROLE_VALUES).optional()),
-        reason: z.string().default(''),
-      }),
+      z.preprocess(
+        normalizeSelectedRecordInput,
+        z.object({
+          engineId: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer']),
+          recordId: z.string().min(2),
+          runId: z.string().optional(),
+          role: z.preprocess(coerceSelectedRecordRole, z.enum(SELECTED_ROLE_VALUES).optional()),
+          reason: z.string().default(''),
+        }),
+      ),
     )
     .default([]),
   rejectedRecords: z
     .array(
-      z.object({
-        engineId: z.enum([
-          'youtubeSearch',
-          'opportunityRadar',
-          'pythonScout',
-          'channelAnalyzer',
-          'externalWebDiscovery',
-        ]),
-        recordId: z.string().min(1),
-        label: z.string().optional(),
-        reason: z.string().default(''),
-      }),
+      z.preprocess(
+        normalizeRejectedRecordInput,
+        z.object({
+          engineId: z.enum([
+            'youtubeSearch',
+            'opportunityRadar',
+            'pythonScout',
+            'channelAnalyzer',
+            'externalWebDiscovery',
+          ]),
+          recordId: z.string().min(1),
+          label: z.string().optional(),
+          reason: z.string().default(''),
+        }),
+      ),
     )
     .optional(),
-  crossEngineInsights: z.array(z.string()).optional(),
-  channelInsights: z.array(z.string()).optional(),
+  crossEngineInsights: z.array(resilientStringSchema).optional(),
+  channelInsights: z.array(resilientStringSchema).optional(),
   externalSources: z.array(externalSourceSchema).default([]),
   factClaims: z
     .array(
-      z.object({
-        claim: z.string().min(1),
-        epistemicStatus: z.preprocess(
-          coerceFactClaimEpistemicStatus,
-          z.enum(FACT_CLAIM_EPISTEMIC_VALUES),
-        ),
-        evidenceRefs: z.array(z.string()).default([]),
-        caveats: z.string().optional(),
-        confidenceRationale: z.string().optional(),
-      }),
+      z.preprocess(
+        normalizeFactClaimInput,
+        z.object({
+          claim: z.string().min(1),
+          epistemicStatus: z.preprocess(
+            coerceFactClaimEpistemicStatus,
+            z.enum(FACT_CLAIM_EPISTEMIC_VALUES),
+          ),
+          evidenceRefs: z.array(z.string()).default([]),
+          caveats: z.string().optional(),
+          confidenceRationale: z.string().optional(),
+        }),
+      ),
     )
     .optional(),
   candidateAngles: z
@@ -565,20 +835,20 @@ const curationResponseSchema = z.object({
       }),
     )
     .optional(),
-  titleAndHookSignals: z.array(z.string()).optional(),
-  scienceGaps: z.array(z.string()).optional(),
-  productionResearchNeeds: z.array(z.string()).optional(),
-  missingRequirements: z.array(z.string()).optional(),
+  titleAndHookSignals: z.array(resilientStringSchema).optional(),
+  scienceGaps: z.array(resilientStringSchema).optional(),
+  productionResearchNeeds: z.array(resilientStringSchema).optional(),
+  missingRequirements: z.array(resilientStringSchema).optional(),
   episodeBrief: z
     .object({
       unfairAdvantageAngle: z.string().default(''),
-      keyPhysicalMechanisms: z.array(z.string()).default([]),
-      commonMisconceptions: z.array(z.string()).default([]),
-      openQuestions: z.array(z.string()).default([]),
-      recommendedTitles: z.array(z.string()).default([]),
-      recommendedHooks: z.array(z.string()).default([]),
-      seoPrimaryKeywords: z.array(z.string()).default([]),
-      disambiguatedSearchQueries: z.array(z.string()).default([]),
+      keyPhysicalMechanisms: z.array(resilientStringSchema).default([]),
+      commonMisconceptions: z.array(resilientStringSchema).default([]),
+      openQuestions: z.array(resilientStringSchema).default([]),
+      recommendedTitles: z.array(resilientStringSchema).default([]),
+      recommendedHooks: z.array(resilientStringSchema).default([]),
+      seoPrimaryKeywords: z.array(resilientStringSchema).default([]),
+      disambiguatedSearchQueries: z.array(resilientStringSchema).default([]),
       executiveSummary: z.string().optional(),
       persianSummaryFa: z.string().optional(),
     })
@@ -590,8 +860,8 @@ const curationResponseSchema = z.object({
       youtubeQuery: z.string().optional(),
       radarQuery: z.string().optional(),
       pythonTopic: z.string().optional(),
-      channelTargets: z.array(z.string()).optional(),
-      webQueries: z.array(z.string()).optional(),
+      channelTargets: z.array(resilientStringSchema).optional(),
+      webQueries: z.array(resilientStringSchema).optional(),
     })
     .optional(),
   qualityPassed: z.boolean().default(false),
@@ -647,7 +917,7 @@ const followupResponseSchema = z.object({
   pythonScout: discoveryResponseSchema.shape.pythonScout.optional(),
   channelAnalyzerTargets: z.array(channelTargetSchema).optional(),
   externalSources: z.array(externalSourceSchema).optional(),
-  warnings: z.array(z.string()).optional(),
+  warnings: z.array(resilientStringSchema).optional(),
   completenessNote: z.string().optional(),
   completenessNoteFa: z.string().optional(),
 });
@@ -684,7 +954,7 @@ const scriptAuditResponseSchema = z.object({
     )
     .default([]),
   fixPromptEn: z.string().default(''),
-  warnings: z.array(z.string()).optional(),
+  warnings: z.array(resilientStringSchema).optional(),
 });
 
 function validateEnvelopeMatch(params: {

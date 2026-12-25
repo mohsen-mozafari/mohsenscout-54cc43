@@ -1,7 +1,11 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform, Share } from 'react-native';
 
-import { saveAndroidTextToDownloads, shareAndroidTextFile } from './python-scout';
+import {
+  pickAndroidTextFile,
+  saveAndroidTextToDownloads,
+  shareAndroidTextFile,
+} from './python-scout';
 
 export interface SaveTextFileResult {
   ok: boolean;
@@ -40,6 +44,10 @@ export function sanitizeExportFileName(fileName: string): string {
   return fileName.replace(/[^a-zA-Z0-9._-]+/g, '-').slice(0, 120) || 'research-package.md';
 }
 
+function stripUtf8Bom(text: string): string {
+  return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+}
+
 export function isSupportedTextResponseFileName(nameOrUri: string): boolean {
   let decoded = nameOrUri;
   try {
@@ -47,7 +55,9 @@ export function isSupportedTextResponseFileName(nameOrUri: string): boolean {
   } catch {
     decoded = nameOrUri;
   }
-  return /\.(?:json|txt|md)$/i.test(decoded.trim());
+  const withoutQueryOrHash = decoded.split(/[?#]/)[0] ?? decoded;
+  const trimmed = withoutQueryOrHash.trim();
+  return /\.(?:json|txt|md)(?:\.txt)?$/i.test(trimmed);
 }
 
 export function extractSafDisplayName(uri: string): string {
@@ -57,7 +67,8 @@ export function extractSafDisplayName(uri: string): string {
   } catch {
     decoded = uri;
   }
-  const slashParts = decoded.split(/[/:]/);
+  const withoutQueryOrHash = decoded.split(/[?#]/)[0] ?? decoded;
+  const slashParts = withoutQueryOrHash.split(/[/:]/).filter(Boolean);
   return slashParts[slashParts.length - 1] || 'response.json';
 }
 
@@ -225,9 +236,13 @@ export async function exportUtf8TextFile(
 export async function readAndroidSafTextFile(uri: string): Promise<PickTextFileResult> {
   try {
     const saf = FileSystem.StorageAccessFramework;
-    const content = saf?.readAsStringAsync
+    const rawContent = saf?.readAsStringAsync
       ? await saf.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 })
       : await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.UTF8 });
+    const content = stripUtf8Bom(rawContent);
+    if (!content.trim()) {
+      return { ok: false, error: 'فایل انتخاب‌شده خالی است.' };
+    }
     const bytes = computeUtf8ByteSize(content);
     if (bytes > MAX_IMPORT_BYTES) {
       return { ok: false, error: 'حجم فایل انتخاب‌شده بیش از ۴ مگابایت UTF-8 است.' };
@@ -284,7 +299,11 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
           reader.addEventListener(
             'load',
             () => {
-              const text = typeof reader.result === 'string' ? reader.result : '';
+              const text = stripUtf8Bom(typeof reader.result === 'string' ? reader.result : '');
+              if (!text.trim()) {
+                finish({ ok: false, error: 'فایل انتخاب‌شده خالی است.' });
+                return;
+              }
               if (computeUtf8ByteSize(text) > MAX_IMPORT_BYTES) {
                 finish({ ok: false, error: 'حجم فایل انتخاب‌شده بیش از ۴ مگابایت UTF-8 است.' });
                 return;
@@ -314,12 +333,42 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
   }
 
   if (Platform.OS === 'android') {
+    // 1. Native single-file system picker (ACTION_OPEN_DOCUMENT / ACTION_GET_CONTENT).
+    // Lets the user tap a single .json / .txt / .md file directly in Downloads or any folder.
+    const nativePick = await pickAndroidTextFile();
+    if (!nativePick.unsupported) {
+      if (nativePick.cancelled) {
+        return { ok: false, cancelled: true };
+      }
+      if (nativePick.ok && typeof nativePick.content === 'string') {
+        const cleaned = stripUtf8Bom(nativePick.content);
+        if (!cleaned.trim()) {
+          return { ok: false, error: 'فایل انتخاب‌شده خالی است.' };
+        }
+        if (computeUtf8ByteSize(cleaned) > MAX_IMPORT_BYTES) {
+          return { ok: false, error: 'حجم فایل انتخاب‌شده بیش از ۴ مگابایت UTF-8 است.' };
+        }
+        return {
+          ok: true,
+          fileName: nativePick.fileName || 'response.json',
+          content: cleaned,
+        };
+      }
+      return {
+        ok: false,
+        error:
+          nativePick.error ??
+          'خواندن فایل انتخاب‌شده انجام نشد؛ لطفاً از Paste متن JSON استفاده کنید.',
+      };
+    }
+
+    // 2. Legacy SAF folder fallback (only reached on older APK binaries before native rebuild).
     const saf = FileSystem.StorageAccessFramework;
     if (!saf?.requestDirectoryPermissionsAsync || !saf?.readDirectoryAsync) {
       return {
         ok: false,
         error:
-          'انتخاب فایل پوشه‌ای در این دستگاه پشتیبانی نمی‌شود؛ لطفاً از چسباندن متن JSON (Paste) استفاده کنید.',
+          'انتخاب فایل در این نسخه پشتیبانی نمی‌شود؛ لطفاً از چسباندن متن JSON (Paste) استفاده کنید.',
       };
     }
     try {
@@ -336,7 +385,8 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
       if (candidates.length === 0) {
         return {
           ok: false,
-          error: 'هیچ فایل .json یا .txt یا .md در پوشه انتخاب‌شده پیدا نشد.',
+          error:
+            'هیچ فایل .json یا .txt یا .md در پوشه انتخاب‌شده پیدا نشد. اگر روی APK قدیمی هستید، پس از آپدیت بیلد می‌توانید فایل را مستقیم انتخاب کنید یا متن را Paste کنید.',
         };
       }
       if (candidates.length === 1 && candidates[0]) {

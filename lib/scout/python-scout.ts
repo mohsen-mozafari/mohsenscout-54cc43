@@ -55,6 +55,15 @@ type NativeScoutPythonModule = {
     content: string,
     mimeType: string,
   ) => Promise<{ ok: boolean; uri?: string; bytesWritten?: number }>;
+  pickTextFile?: () => Promise<{
+    ok: boolean;
+    cancelled?: boolean;
+    fileName?: string;
+    content?: string;
+    bytesRead?: number;
+    error?: string;
+    unsupported?: boolean;
+  }>;
 };
 
 let pythonScanCounter = 0;
@@ -255,5 +264,39 @@ export async function shareAndroidTextFile(
     };
   } catch {
     return { ok: false };
+  }
+}
+
+export async function pickAndroidTextFile(): Promise<{
+  ok: boolean;
+  cancelled?: boolean;
+  fileName?: string;
+  content?: string;
+  bytesRead?: number;
+  error?: string;
+  unsupported?: boolean;
+}> {
+  if (Platform.OS !== 'android') return { ok: false, unsupported: true };
+  try {
+    const mod = nativeModule();
+    if (typeof mod.pickTextFile !== 'function') return { ok: false, unsupported: true };
+    const result = await mod.pickTextFile();
+    return {
+      ok: result.ok,
+      cancelled: result.cancelled === true,
+      fileName: typeof result.fileName === 'string' ? result.fileName : undefined,
+      content: typeof result.content === 'string' ? result.content : undefined,
+      bytesRead:
+        typeof result.bytesRead === 'number' && Number.isFinite(result.bytesRead)
+          ? result.bytesRead
+          : undefined,
+      error: typeof result.error === 'string' ? result.error : undefined,
+      unsupported: result.unsupported === true,
+    };
+  } catch (err: unknown) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : 'خطا در باز کردن انتخاب‌گر فایل اندروید.',
+    };
   }
 }

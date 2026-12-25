@@ -16,7 +16,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react-native';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -67,12 +67,18 @@ import type {
   ExternalResearchSession,
   ManualPipelineWorkflowState,
   ProjectStudioPrefs,
-  ResearchEngineProgress,
   ResearchImportRecord,
   ResearchPackageMetadata,
   ResearchSessionCounts,
 } from '@/lib/scout/research-types';
 import { resolveTargetYouTubeDuration } from '@/lib/scout/research-quality-helpers';
+import {
+  cancelPipelineRun,
+  EMPTY_PIPELINE_RUNTIME,
+  startPipelineBackgroundTask,
+  usePipelineRuntime,
+  type ImportStage,
+} from '@/lib/scout/pipeline-runtime-store';
 import {
   exportUtf8TextFile,
   pickUtf8TextFile,
@@ -320,25 +326,57 @@ export function ManualResearchPipelineCard({
     prefs,
   });
 
-  const [busy, setBusy] = useState(false);
   const [hasYtKey, setHasYtKey] = useState(true);
-  const [progress, setProgress] = useState<ResearchEngineProgress | null>(null);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [noticeMsg, setNoticeMsg] = useState('');
-  const [importDraft, setImportDraft] = useState('');
-  const [activeImportStage, setActiveImportStage] = useState<
-    'discovery' | 'curation' | 'followup' | null
-  >(null);
-  const [safCandidates, setSafCandidates] = useState<{
-    stage: 'discovery' | 'curation' | 'followup';
-    items: PickTextFileCandidate[];
-  } | null>(null);
-  const [planOpen, setPlanOpen] = useState(false);
-  const [auditOpen, setAuditOpen] = useState(false);
-  const [overrideOpen, setOverrideOpen] = useState(false);
-  const [overrideReasonDraft, setOverrideReasonDraft] = useState('');
-  const [manualStep, setManualStep] = useState<1 | 2 | 3 | 4 | null>(null);
-  const [showAllSteps, setShowAllSteps] = useState(false);
+  const runtime = usePipelineRuntime((s) => s.byProject[projectId] ?? EMPTY_PIPELINE_RUNTIME);
+  const {
+    busy,
+    progress,
+    errorMsg,
+    noticeMsg,
+    activeImportStage,
+    importDrafts,
+    lastPickedFiles,
+    safCandidates,
+    planOpen,
+    auditOpen,
+    overrideOpen,
+    overrideReasonDraft,
+    manualStep,
+    showAllSteps,
+    draftPlanEdit,
+  } = runtime;
+
+  const patchRuntime = (
+    patch:
+      | Partial<typeof EMPTY_PIPELINE_RUNTIME>
+      | ((prev: typeof EMPTY_PIPELINE_RUNTIME) => Partial<typeof EMPTY_PIPELINE_RUNTIME>),
+  ) => usePipelineRuntime.getState().patchProject(projectId, patch);
+  const setErrorMsg = (val: string) => patchRuntime({ errorMsg: val });
+  const setNoticeMsg = (val: string) => patchRuntime({ noticeMsg: val });
+  const setActiveImportStage = (stage: ImportStage | null) =>
+    patchRuntime({ activeImportStage: stage });
+  const setImportDraftForStage = (stage: ImportStage, val: string) =>
+    usePipelineRuntime.getState().setImportDraft(projectId, stage, val);
+  const setLastPickedFileForStage = (
+    stage: ImportStage,
+    meta: { name: string; bytes: number } | null,
+  ) => usePipelineRuntime.getState().setLastPickedFile(projectId, stage, meta);
+  const setSafCandidates = (val: { stage: ImportStage; items: PickTextFileCandidate[] } | null) =>
+    patchRuntime({ safCandidates: val });
+  const setPlanOpen = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchRuntime((prev) => ({ planOpen: typeof val === 'function' ? val(prev.planOpen) : val }));
+  const setAuditOpen = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchRuntime((prev) => ({ auditOpen: typeof val === 'function' ? val(prev.auditOpen) : val }));
+  const setOverrideOpen = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchRuntime((prev) => ({
+      overrideOpen: typeof val === 'function' ? val(prev.overrideOpen) : val,
+    }));
+  const setOverrideReasonDraft = (val: string) => patchRuntime({ overrideReasonDraft: val });
+  const setManualStep = (val: 1 | 2 | 3 | 4 | null) => patchRuntime({ manualStep: val });
+  const setShowAllSteps = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchRuntime((prev) => ({
+      showAllSteps: typeof val === 'function' ? val(prev.showAllSteps) : val,
+    }));
 
   useEffect(() => {
     let active = true;
@@ -422,16 +460,8 @@ export function ManualResearchPipelineCard({
 
   const activePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
   const planSyncKey = `${projectId}|${fingerprint}|${activePlan.approvedRequestId ?? 'none'}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
-  const [draftPlanEdit, setDraftPlanEdit] = useState<{
-    syncKey: string;
-    ytQuery?: string;
-    radarQuery?: string;
-    pythonTopic?: string;
-    pythonEnabled?: boolean;
-    channels?: string;
-  }>({ syncKey: planSyncKey });
 
-  const activeDraft = draftPlanEdit.syncKey === planSyncKey ? draftPlanEdit : null;
+  const activeDraft = draftPlanEdit?.syncKey === planSyncKey ? draftPlanEdit : null;
   const draftYtQuery = activeDraft?.ytQuery ?? activePlan.youtubeSearch.query;
   const draftRadarQuery = activeDraft?.radarQuery ?? activePlan.opportunityRadar.query;
   const draftPythonTopic = activeDraft?.pythonTopic ?? activePlan.pythonScout.topic;
@@ -445,23 +475,19 @@ export function ManualResearchPipelineCard({
     pythonEnabled?: boolean;
     channels?: string;
   }) => {
-    setDraftPlanEdit((prev) => ({
-      ...(prev.syncKey === planSyncKey ? prev : { syncKey: planSyncKey }),
-      syncKey: planSyncKey,
-      ...patch,
+    patchRuntime((prev) => ({
+      draftPlanEdit: {
+        ...(prev.draftPlanEdit?.syncKey === planSyncKey
+          ? prev.draftPlanEdit
+          : { syncKey: planSyncKey }),
+        syncKey: planSyncKey,
+        ...patch,
+      },
     }));
   };
 
-  const abortRef = useRef<AbortController | null>(null);
-  const mountedRef = useRef(true);
-
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-      abortRef.current?.abort();
-    };
-  }, []);
+  // NOTE: Background 4-engine runs live in `usePipelineRuntime` and MUST NOT abort on unmount,
+  // so leaving the Projects tab or switching screens keeps research running safely.
 
   const ensureBaseSession = (patch: Partial<ExternalResearchSession>): ExternalResearchSession => {
     const basePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
@@ -765,7 +791,8 @@ export function ManualResearchPipelineCard({
         imports: [...(session?.imports ?? []), importRec],
       });
       onSaveSession(next);
-      setImportDraft('');
+      setImportDraftForStage('discovery', '');
+      setLastPickedFileForStage('discovery', null);
       setActiveImportStage(null);
       setManualStep(null);
       setPlanOpen(false);
@@ -862,7 +889,8 @@ export function ManualResearchPipelineCard({
         imports: [...(session.imports ?? []), importRec],
       });
       onSaveSession(next);
-      setImportDraft('');
+      setImportDraftForStage('curation', '');
+      setLastPickedFileForStage('curation', null);
       setActiveImportStage(null);
       setManualStep(null);
       setAuditOpen(true);
@@ -1020,7 +1048,8 @@ export function ManualResearchPipelineCard({
       imports: [...(session.imports ?? []), importRec],
     });
     onSaveSession(next);
-    setImportDraft('');
+    setImportDraftForStage('followup', '');
+    setLastPickedFileForStage('followup', null);
     setActiveImportStage(null);
     setManualStep(null);
     if (hasEngineUpdates) setPlanOpen(true);
@@ -1032,7 +1061,7 @@ export function ManualResearchPipelineCard({
     );
   };
 
-  const handlePickFileForStage = async (stage: 'discovery' | 'curation' | 'followup') => {
+  const handlePickFileForStage = async (stage: ImportStage) => {
     if (stage === 'curation' && !snapshotLink.linked) {
       setErrorMsg(snapshotLink.reasonFa || 'مرحله ۳ قفل است: ابتدا مراحل ۱ و ۲ را تکمیل کنید.');
       return;
@@ -1041,20 +1070,29 @@ export function ManualResearchPipelineCard({
       setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ را تکمیل کنید.');
       return;
     }
+    setActiveImportStage(stage);
+    setErrorMsg('');
     const picked = await pickUtf8TextFile();
     if (picked.cancelled) return;
     if (picked.candidates && picked.candidates.length > 0) {
-      setActiveImportStage(stage);
       setSafCandidates({ stage, items: picked.candidates });
-      setErrorMsg('');
+      setNoticeMsg('چند فایل پیدا شد — روی نام فایل پاسخ موردنظر بزنید.');
       return;
     }
     if (!picked.ok || !picked.content) {
-      setErrorMsg(picked.error ?? 'فایل خوانده نشد.');
+      setSafCandidates(null);
+      setErrorMsg(picked.error ?? 'فایل خوانده نشد. می‌توانید متن JSON را Paste کنید.');
       return;
     }
     setSafCandidates(null);
-    setActiveImportStage(stage);
+    setImportDraftForStage(stage, picked.content);
+    setLastPickedFileForStage(stage, {
+      name: picked.fileName || 'response.json',
+      bytes: picked.content.length,
+    });
+    setNoticeMsg(
+      `فایل «${picked.fileName || 'response.json'}» بارگذاری شد (${picked.content.length.toLocaleString()} کاراکتر). در حال اعتبارسنجی…`,
+    );
     await applyImportedText(stage, picked.content);
   };
 
@@ -1067,18 +1105,29 @@ export function ManualResearchPipelineCard({
     }
     const targetStage = safCandidates.stage;
     setSafCandidates(null);
+    setImportDraftForStage(targetStage, loaded.content);
+    setLastPickedFileForStage(targetStage, {
+      name: loaded.fileName || candidate.name,
+      bytes: loaded.content.length,
+    });
     await applyImportedText(targetStage, loaded.content);
   };
 
-  const handlePasteFromClipboard = async () => {
+  const handlePasteFromClipboard = async (stageOverride?: ImportStage) => {
+    const targetStage = stageOverride ?? activeImportStage ?? 'discovery';
+    setActiveImportStage(targetStage);
     try {
       const text = await Clipboard.getStringAsync();
       if (!text.trim()) {
         setErrorMsg('کلیپ‌بورد خالی است.');
         return;
       }
-      setImportDraft(text);
+      setImportDraftForStage(targetStage, text);
+      setLastPickedFileForStage(targetStage, null);
       setErrorMsg('');
+      setNoticeMsg(
+        `متن از کلیپ‌بورد چسبانده شد (${text.length.toLocaleString()} کاراکتر). روی «اعتبارسنجی و Import» بزنید.`,
+      );
     } catch {
       setErrorMsg('خواندن کلیپ‌بورد مجاز نیست؛ متن را داخل کادر بچسبانید.');
     }
@@ -1111,127 +1160,125 @@ export function ManualResearchPipelineCard({
     const boundRequestId = fromFollowup
       ? followupAuth.importRecord?.requestId
       : plan.approvedRequestId;
-    abortRef.current?.abort();
-    const controller = new AbortController();
-    abortRef.current = controller;
-    setBusy(true);
-    setErrorMsg('');
-    setNoticeMsg('');
     const runningSession = ensureBaseSession({
       workflowState: 'local_research_running',
       plan,
     });
-    onSaveSession(runningSession);
-    setProgress({
-      engineId: 'youtubeSearch',
-      status: 'running',
-      messageFa: 'شروع اجرای چهار موتور محلی…',
-      completedCount: 0,
-      totalCount: targetEngines?.length ?? (isAndroid ? 4 : 3),
-    });
-    try {
-      const res = await runFourLocalEnginesFromPlan({
-        topic,
-        plan,
-        youtubeApiKey: ytKey,
-        isAndroid,
-        existingSnapshot: targetEngines ? session?.researchSnapshot : undefined,
-        onlyEngines: targetEngines,
-        planRequestId: boundRequestId,
-        planFingerprint: fingerprint,
-        signal: controller.signal,
-        onProgress: (p) => {
-          if (mountedRef.current && !controller.signal.aborted) {
-            setProgress(p);
-          }
-        },
-      });
-      if (!mountedRef.current || controller.signal.aborted) return;
-      const coreOkCount = [
-        res.statuses.youtubeSearch,
-        res.statuses.opportunityRadar,
-        res.statuses.channelAnalyzer,
-        ...(isAndroid ? [res.statuses.pythonScout] : []),
-      ].filter((s) => s === 'complete').length;
-      const anyFailed = Object.values(res.statuses).some((s) => s === 'failed');
-      const baseAudit = session?.audit ?? {
-        acceptedVideos: [],
-        acceptedChannels: [],
-        rejectedItems: [],
-        webFindings: [],
-        qualityPassed: false,
-        refinementNeeded: false,
-        completenessNoteFa: '',
-      };
-      const counts = computeCounts({
-        snapshot: res.snapshot,
-        audit: baseAudit,
-        externalSources: session?.externalSources ?? [],
-        invalidRefsRejected: session?.counts.invalidRefsRejected,
-        executionLog: res.executionLog,
-      });
-      const gateAfterRun = evaluateLocalCompletenessGate({
-        snapshot: res.snapshot,
-        session: {
+    const saveDirectlyToStore = (next: ExternalResearchSession) => {
+      // Save directly into Zustand store by projectId so leaving this screen NEVER drops results.
+      useResearch.getState().setProjectResearchSession(projectId, next);
+    };
+    const baseSnapshotAtStart = session?.researchSnapshot;
+    const baseAuditAtStart = session?.audit ?? {
+      acceptedVideos: [],
+      acceptedChannels: [],
+      rejectedItems: [],
+      webFindings: [],
+      qualityPassed: false,
+      refinementNeeded: false,
+      completenessNoteFa: '',
+    };
+    const baseExternalAtStart = session?.externalSources ?? [];
+    const baseInvalidRefsAtStart = session?.counts.invalidRefsRejected;
+    const baseWarningsAtStart = session?.warnings ?? [];
+    const baseOverrideAtStart = session?.completenessOverride;
+    const basePendingReasonAtStart = session?.pendingRecurationReasonFa;
+    const basePendingFlagAtStart = session?.pendingRecuration;
+
+    await startPipelineBackgroundTask({
+      projectId,
+      initialProgress: {
+        engineId: 'youtubeSearch',
+        status: 'running',
+        messageFa: 'شروع اجرای چهار موتور محلی در پس‌زمینه…',
+        completedCount: 0,
+        totalCount: targetEngines?.length ?? (isAndroid ? 4 : 3),
+      },
+      runningSession,
+      onSaveSession: saveDirectlyToStore,
+      execute: async ({ signal, onProgress }) => {
+        const res = await runFourLocalEnginesFromPlan({
+          topic,
+          plan,
+          youtubeApiKey: ytKey,
+          isAndroid,
+          existingSnapshot: targetEngines ? baseSnapshotAtStart : undefined,
+          onlyEngines: targetEngines,
+          planRequestId: boundRequestId,
+          planFingerprint: fingerprint,
+          signal,
+          onProgress,
+        });
+        const coreOkCount = [
+          res.statuses.youtubeSearch,
+          res.statuses.opportunityRadar,
+          res.statuses.channelAnalyzer,
+          ...(isAndroid ? [res.statuses.pythonScout] : []),
+        ].filter((s) => s === 'complete').length;
+        const anyFailed = Object.values(res.statuses).some((s) => s === 'failed');
+        const counts = computeCounts({
+          snapshot: res.snapshot,
+          audit: baseAuditAtStart,
+          externalSources: baseExternalAtStart,
+          invalidRefsRejected: baseInvalidRefsAtStart,
+          executionLog: res.executionLog,
+        });
+        const gateAfterRun = evaluateLocalCompletenessGate({
+          snapshot: res.snapshot,
+          session: {
+            ...runningSession,
+            researchSnapshot: res.snapshot,
+            audit: baseAuditAtStart,
+          },
+          isAndroid,
+          hasYouTubeApiKey: true,
+          quotaLimited: isSnapshotQuotaLimited(res.snapshot),
+          userOverride: baseOverrideAtStart,
+          currentFingerprint: fingerprint,
+        });
+        const hadPreviousCuration =
+          baseAuditAtStart.acceptedVideos.length > 0 ||
+          baseAuditAtStart.acceptedChannels.length > 0 ||
+          baseExternalAtStart.length > 0 ||
+          baseAuditAtStart.webFindings.length > 0;
+        const nextSession: ExternalResearchSession = {
           ...runningSession,
+          workflowState:
+            coreOkCount === 0 || anyFailed ? 'local_research_partial' : 'local_research_complete',
+          plan,
           researchSnapshot: res.snapshot,
-          audit: baseAudit,
-        },
-        isAndroid,
-        hasYouTubeApiKey: true,
-        quotaLimited: isSnapshotQuotaLimited(res.snapshot),
-        userOverride: session?.completenessOverride,
-        currentFingerprint: fingerprint,
-      });
-      const hadPreviousCuration =
-        (session?.audit.acceptedVideos.length ?? 0) > 0 ||
-        (session?.audit.acceptedChannels.length ?? 0) > 0 ||
-        (session?.externalSources.length ?? 0) > 0 ||
-        (session?.audit.webFindings.length ?? 0) > 0;
-      const next = ensureBaseSession({
-        workflowState:
-          coreOkCount === 0 || anyFailed ? 'local_research_partial' : 'local_research_complete',
-        plan,
-        researchSnapshot: res.snapshot,
-        executionLog: res.executionLog,
-        counts,
-        sufficiencyMet: gateAfterRun.sufficiencyMet,
-        sufficiencyStatus: gateAfterRun.status,
-        sufficiencyReason: gateAfterRun.summaryFa,
-        completenessGate: gateAfterRun,
-        pendingRecuration: hadPreviousCuration ? true : session?.pendingRecuration,
-        pendingRecurationReasonFa: hadPreviousCuration
-          ? 'داده‌های ۴ موتور پس از ممیزی Stage B به‌روزرسانی شدند؛ برای پوشش موارد جدید، بسته Stage B را دوباره خروجی بگیرید و Import کنید.'
-          : session?.pendingRecurationReasonFa,
-        warnings: Array.from(new Set([...(session?.warnings ?? []), ...res.warnings])),
-        channelExtractionNote: res.channelExtractionNote,
-      });
-      onSaveSession(next);
-      setManualStep(null);
-      flashNotice(
-        `اجرای موتورها انجام شد: YT=${res.snapshot.youtubeSearch.records.length} · Radar=${res.snapshot.opportunityRadar.records.length} · Python=${res.snapshot.pythonScout.records.length} · Channels=${res.snapshot.channelAnalyzer.channels.length}.`,
-      );
-    } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') {
-        onSaveSession(
-          ensureBaseSession({
-            workflowState: session?.researchSnapshot
-              ? 'local_research_partial'
-              : 'discovery_response_validated',
-          }),
-        );
-        flashNotice('اجرای موتورها لغو شد.');
-        return;
-      }
-      onSaveSession(ensureBaseSession({ workflowState: 'local_research_partial' }));
-      setErrorMsg(err instanceof Error ? err.message : 'اجرای موتورهای محلی ناموفق بود.');
-    } finally {
-      if (abortRef.current === controller) abortRef.current = null;
-      if (mountedRef.current) {
-        setBusy(false);
-        setProgress(null);
-      }
-    }
+          executionLog: res.executionLog,
+          counts,
+          sufficiencyMet: gateAfterRun.sufficiencyMet,
+          sufficiencyStatus: gateAfterRun.status,
+          sufficiencyReason: gateAfterRun.summaryFa,
+          completenessGate: gateAfterRun,
+          pendingRecuration: hadPreviousCuration ? true : basePendingFlagAtStart,
+          pendingRecurationReasonFa: hadPreviousCuration
+            ? 'داده‌های ۴ موتور پس از ممیزی Stage B به‌روزرسانی شدند؛ برای پوشش موارد جدید، بسته Stage B را دوباره خروجی بگیرید و Import کنید.'
+            : basePendingReasonAtStart,
+          warnings: Array.from(new Set([...baseWarningsAtStart, ...res.warnings])),
+          channelExtractionNote: res.channelExtractionNote,
+          completedAt: new Date().toISOString(),
+        };
+        return {
+          nextSession,
+          noticeMsg: `اجرای موتورها انجام شد: YT=${res.snapshot.youtubeSearch.records.length} · Radar=${res.snapshot.opportunityRadar.records.length} · Python=${res.snapshot.pythonScout.records.length} · Channels=${res.snapshot.channelAnalyzer.channels.length}.`,
+        };
+      },
+      onAbortSession: () => ({
+        ...runningSession,
+        workflowState: baseSnapshotAtStart
+          ? 'local_research_partial'
+          : 'discovery_response_validated',
+        completedAt: new Date().toISOString(),
+      }),
+      onFailureSession: () => ({
+        ...runningSession,
+        workflowState: 'local_research_partial',
+        completedAt: new Date().toISOString(),
+      }),
+    });
   };
 
   const snap = session?.researchSnapshot;
@@ -1314,8 +1361,10 @@ export function ManualResearchPipelineCard({
     flashNotice('تایید استثنایی حذف شد؛ دروازه تکمیل دوباره سخت‌گیرانه اعمال می‌شود.');
   };
 
-  const renderInlineImportDrawer = (stage: 'discovery' | 'curation' | 'followup') => {
+  const renderInlineImportDrawer = (stage: ImportStage) => {
     if (activeImportStage !== stage) return null;
+    const stageDraft = importDrafts[stage] ?? '';
+    const pickedMeta = lastPickedFiles[stage];
     return (
       <View style={styles.importBox}>
         <View style={styles.headerRow}>
@@ -1335,10 +1384,18 @@ export function ManualResearchPipelineCard({
             <X size={16} color={palette.quiet} />
           </PressableFeedback>
         </View>
+        {/* Validation & file action buttons live RIGHT AT THE TOP so users never scroll past long JSON */}
         <View style={styles.btnRow}>
           <Action
+            title="اعتبارسنجی و Import"
+            primary
+            disabled={!stageDraft.trim()}
+            onPress={() => void applyImportedText(stage, stageDraft)}
+            icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
+          />
+          <Action
             title="چسباندن"
-            onPress={() => void handlePasteFromClipboard()}
+            onPress={() => void handlePasteFromClipboard(stage)}
             icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
           />
           <Action
@@ -1346,7 +1403,32 @@ export function ManualResearchPipelineCard({
             onPress={() => void handlePickFileForStage(stage)}
             icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
           />
+          {stageDraft.length > 0 && (
+            <Action
+              title="پاک کردن"
+              onPress={() => {
+                setImportDraftForStage(stage, '');
+                setLastPickedFileForStage(stage, null);
+                setErrorMsg('');
+              }}
+              icon={<X size={13} color={palette.quiet} strokeWidth={2} />}
+            />
+          )}
         </View>
+        {(stageDraft.length > 0 || pickedMeta) && (
+          <Text style={[styles.inputLabel, styles.faRtl]}>
+            {displayFaText(
+              `${pickedMeta ? `فایل: ${pickedMeta.name} · ` : ''}${stageDraft.length.toLocaleString()} کاراکتر آماده اعتبارسنجی`,
+            )}
+          </Text>
+        )}
+        {!!errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
+        {!!noticeMsg && (
+          <View style={styles.noticeBox}>
+            <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
+            <Text style={[styles.noticeText, styles.faRtl]}>{displayFaText(noticeMsg)}</Text>
+          </View>
+        )}
         {safCandidates && safCandidates.stage === stage && safCandidates.items.length > 0 && (
           <View style={styles.auditDetails}>
             <Text style={[styles.inputLabel, styles.faRtl]}>
@@ -1366,20 +1448,14 @@ export function ManualResearchPipelineCard({
           </View>
         )}
         <TextInput
-          value={importDraft}
-          onChangeText={setImportDraft}
+          value={stageDraft}
+          onChangeText={(val) => setImportDraftForStage(stage, val)}
           placeholder="پاسخ JSON یا خروجی ```json ... ``` را اینجا بچسبانید..."
           placeholderTextColor={palette.quiet}
           multiline
+          scrollEnabled
           textAlignVertical="top"
           style={[styles.input, styles.multilineInput, styles.enLtr]}
-        />
-        <Action
-          title="اعتبارسنجی و Import"
-          primary
-          disabled={!importDraft.trim()}
-          onPress={() => void applyImportedText(stage, importDraft)}
-          icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
         />
       </View>
     );
@@ -1631,7 +1707,7 @@ export function ManualResearchPipelineCard({
               onPress={() => {
                 setActiveImportStage('discovery');
                 setErrorMsg('');
-                void handlePasteFromClipboard();
+                void handlePasteFromClipboard('discovery');
               }}
               icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
             />
@@ -1739,7 +1815,7 @@ export function ManualResearchPipelineCard({
             {busy ? (
               <Action
                 title="لغو اجرا"
-                onPress={() => abortRef.current?.abort()}
+                onPress={() => cancelPipelineRun(projectId)}
                 icon={<X size={14} color={palette.danger} strokeWidth={2} />}
               />
             ) : (
@@ -1825,7 +1901,7 @@ export function ManualResearchPipelineCard({
               onPress={() => {
                 setActiveImportStage('curation');
                 setErrorMsg('');
-                void handlePasteFromClipboard();
+                void handlePasteFromClipboard('curation');
               }}
               icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
             />
@@ -1937,7 +2013,7 @@ export function ManualResearchPipelineCard({
                       onPress={() => {
                         setActiveImportStage('followup');
                         setErrorMsg('');
-                        void handlePasteFromClipboard();
+                        void handlePasteFromClipboard('followup');
                       }}
                       icon={
                         <ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />
@@ -2037,13 +2113,13 @@ export function ManualResearchPipelineCard({
         </View>
       )}
 
-      {!!noticeMsg && (
+      {!activeImportStage && !!noticeMsg && (
         <View style={styles.noticeBox}>
           <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl]}>{displayFaText(noticeMsg)}</Text>
         </View>
       )}
-      {!!errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
+      {!activeImportStage && !!errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
     </View>
   );
 }
@@ -2295,7 +2371,8 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 12.5,
     },
     multilineInput: {
-      minHeight: 104,
+      height: 156,
+      maxHeight: 200,
     },
     progressBox: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',

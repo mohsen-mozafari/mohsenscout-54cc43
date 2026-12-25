@@ -1,17 +1,21 @@
 package me.bilt.scout.python
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.charset.StandardCharsets
 import java.util.Collections
@@ -23,6 +27,7 @@ import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 class ScoutPythonModule : Module() {
   private data class ScanTask(
@@ -41,11 +46,14 @@ class ScoutPythonModule : Module() {
   )
   private val pendingPromises: MutableSet<Promise> = Collections.synchronizedSet(mutableSetOf())
   private val activeScans: ConcurrentHashMap<String, ScanTask> = ConcurrentHashMap()
+  private val pendingPickPromise: AtomicReference<Promise?> = AtomicReference(null)
 
   private companion object {
     const val MAX_RETAINED_WORKBOOKS = 15
     const val MAX_WORKBOOK_AGE_MS = 30L * 24L * 60L * 60L * 1000L
     const val MAX_QUEUED_ANALYSES = 4
+    const val PICK_TEXT_FILE_REQUEST_CODE = 48127
+    const val MAX_IMPORT_TEXT_BYTES = 4_000_000
   }
 
   private fun pruneOldWorkbooks(outputDirectory: File, nowMs: Long = System.currentTimeMillis()): Int {
@@ -430,7 +438,182 @@ class ScoutPythonModule : Module() {
       }
     }
 
+    AsyncFunction("pickTextFile") { promise: Promise ->
+      val activity = appContext.currentActivity
+      if (activity == null) {
+        promise.resolve(
+          mapOf(
+            "ok" to false,
+            "error" to "صفحه اندروید برای باز کردن فایل‌منیجر آماده نیست."
+          )
+        )
+        return@AsyncFunction
+      }
+      val previous = pendingPickPromise.getAndSet(promise)
+      previous?.resolve(mapOf("ok" to false, "cancelled" to true))
+
+      activity.runOnUiThread {
+        try {
+          val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(
+              Intent.EXTRA_MIME_TYPES,
+              arrayOf(
+                "application/json",
+                "text/plain",
+                "text/markdown",
+                "text/*",
+                "application/octet-stream"
+              )
+            )
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+          }
+          activity.startActivityForResult(intent, PICK_TEXT_FILE_REQUEST_CODE)
+        } catch (_: ActivityNotFoundException) {
+          try {
+            val fallback = Intent(Intent.ACTION_GET_CONTENT).apply {
+              addCategory(Intent.CATEGORY_OPENABLE)
+              type = "*/*"
+              addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            activity.startActivityForResult(
+              Intent.createChooser(fallback, "انتخاب فایل JSON یا TXT"),
+              PICK_TEXT_FILE_REQUEST_CODE
+            )
+          } catch (fallbackErr: Exception) {
+            if (pendingPickPromise.compareAndSet(promise, null)) {
+              promise.resolve(
+                mapOf(
+                  "ok" to false,
+                  "error" to (fallbackErr.message ?: "باز کردن انتخاب‌گر فایل در این دستگاه ممکن نشد.")
+                )
+              )
+            }
+          }
+        } catch (err: Exception) {
+          if (pendingPickPromise.compareAndSet(promise, null)) {
+            promise.resolve(
+              mapOf(
+                "ok" to false,
+                "error" to (err.message ?: "باز کردن انتخاب‌گر فایل در این دستگاه ممکن نشد.")
+              )
+            )
+          }
+        }
+      }
+    }
+
+    OnActivityResult { _, payload ->
+      if (payload.requestCode != PICK_TEXT_FILE_REQUEST_CODE) return@OnActivityResult
+      val promise = pendingPickPromise.getAndSet(null) ?: return@OnActivityResult
+      val uri: Uri? = payload.data?.data
+      if (payload.resultCode != Activity.RESULT_OK || uri == null) {
+        promise.resolve(mapOf("ok" to false, "cancelled" to true))
+        return@OnActivityResult
+      }
+      Thread {
+        try {
+          val resolver = applicationContext().contentResolver
+          var displayName = "response.json"
+          var reportedSize = -1L
+          try {
+            resolver.query(
+              uri,
+              arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+              null,
+              null,
+              null
+            )?.use { cursor ->
+              if (cursor.moveToFirst()) {
+                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (nameIdx >= 0) {
+                  val found = cursor.getString(nameIdx)
+                  if (!found.isNullOrBlank()) displayName = found
+                }
+                val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                  reportedSize = cursor.getLong(sizeIdx)
+                }
+              }
+            }
+          } catch (_: Exception) {
+            displayName = uri.lastPathSegment ?: "response.json"
+          }
+          if (reportedSize > MAX_IMPORT_TEXT_BYTES.toLong()) {
+            promise.resolve(
+              mapOf(
+                "ok" to false,
+                "error" to "حجم فایل انتخاب‌شده بیش از ۴ مگابایت است."
+              )
+            )
+            return@Thread
+          }
+          val bytes = resolver.openInputStream(uri)?.use { input ->
+            val out = ByteArrayOutputStream()
+            val buf = ByteArray(16 * 1024)
+            var total = 0
+            while (true) {
+              val read = input.read(buf)
+              if (read <= 0) break
+              total += read
+              if (total > MAX_IMPORT_TEXT_BYTES) {
+                throw IllegalArgumentException("FILE_TOO_LARGE")
+              }
+              out.write(buf, 0, read)
+            }
+            out.toByteArray()
+          }
+          if (bytes == null) {
+            promise.resolve(
+              mapOf(
+                "ok" to false,
+                "error" to "امکان باز کردن محتوای فایل انتخاب‌شده وجود ندارد."
+              )
+            )
+            return@Thread
+          }
+          val rawText = String(bytes, StandardCharsets.UTF_8)
+          val text = if (rawText.startsWith("\uFEFF")) rawText.substring(1) else rawText
+          promise.resolve(
+            mapOf(
+              "ok" to true,
+              "fileName" to displayName,
+              "content" to text,
+              "bytesRead" to bytes.size
+            )
+          )
+        } catch (err: IllegalArgumentException) {
+          if (err.message == "FILE_TOO_LARGE") {
+            promise.resolve(
+              mapOf(
+                "ok" to false,
+                "error" to "حجم فایل انتخاب‌شده بیش از ۴ مگابایت است."
+              )
+            )
+          } else {
+            promise.resolve(
+              mapOf(
+                "ok" to false,
+                "error" to (err.message ?: "خواندن فایل انتخاب‌شده ناموفق بود.")
+              )
+            )
+          }
+        } catch (err: Exception) {
+          promise.resolve(
+            mapOf(
+              "ok" to false,
+              "error" to (err.message ?: "خواندن فایل انتخاب‌شده ناموفق بود.")
+            )
+          )
+        }
+      }.start()
+    }
+
     OnDestroy {
+      pendingPickPromise.getAndSet(null)?.resolve(
+        mapOf("ok" to false, "cancelled" to true)
+      )
       for (task in activeScans.values) {
         task.cancelled.set(true)
         task.future?.cancel(true)
