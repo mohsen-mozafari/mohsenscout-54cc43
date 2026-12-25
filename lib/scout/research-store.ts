@@ -15,6 +15,7 @@ import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
 import type { GeminiResearchResult, ProjectStudioPrefs } from './gemini-types';
+import { mergeProjectResearchResults } from './research-quality-helpers';
 import type { ChannelDataset } from './vendor/tubescope/types';
 import {
   DAILY_YOUTUBE_QUOTA_LIMIT,
@@ -614,7 +615,23 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
       })
       .optional(),
   }),
-  groundedSources: z.array(z.object({ title: z.string(), url: z.string() })),
+  groundedSources: z.array(
+    z.object({
+      title: z.string(),
+      url: z.string(),
+      domain: z.string().optional(),
+      sourceType: z
+        .enum(['institutional', 'peer_reviewed', 'preprint', 'news', 'web', 'video'])
+        .optional(),
+      retrievedAt: z.string().optional(),
+      publishedAt: z.string().optional(),
+      eventDate: z.string().optional(),
+      query: z.string().optional(),
+      snippet: z.string().optional(),
+      verificationStatus: z.enum(['verified_retrieval_metadata', 'unverified']).optional(),
+      provider: z.enum(['gemini', 'groq']).optional(),
+    }),
+  ),
   searchQueries: z.array(z.string()),
   counts: z.object({
     youtubeRaw: z.number(),
@@ -1140,6 +1157,73 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
   dataLimitations: z.array(z.string()).optional(),
   externalSearchQueries: z.array(z.string()).optional(),
   partialResult: z.boolean().optional(),
+  failureDomains: z
+    .array(
+      z.enum([
+        'planning',
+        'engine',
+        'web_retrieval',
+        'synthesis',
+        'insufficient_evidence',
+        'fatal',
+      ]),
+    )
+    .optional(),
+  engineOutcomes: z
+    .record(
+      z.string(),
+      z.object({
+        outcome: z.enum([
+          'success_with_data',
+          'success_empty',
+          'cached_with_data',
+          'failed_transient',
+          'failed_permanent',
+          'quota_limited',
+          'skipped',
+        ]),
+        reason: z.string().optional(),
+        recoveryAttempted: z.boolean().optional(),
+        recoveryOutcome: z.string().optional(),
+        queriesTried: z.array(z.string()).optional(),
+      }),
+    )
+    .optional(),
+  verifiedWebDomainsCount: z.number().optional(),
+  webVerificationMetadataStatus: z
+    .enum(['verified_retrieval_metadata', 'ungrounded', 'unavailable', 'failed'])
+    .optional(),
+  channelExtractionNote: z.string().optional(),
+  accumulationMeta: z
+    .object({
+      accumulatedRunsCount: z.number(),
+      providersContributed: z.array(z.string()),
+      modelsContributed: z.array(z.string()),
+      firstCollectedAt: z.number(),
+      lastUpdatedAt: z.number(),
+      latestRunStatus: z.enum(['ok', 'partial', 'failed']),
+      latestRunProvider: z.string().optional(),
+      latestRunModel: z.string().optional(),
+      latestRunCompletedAt: z.number().optional(),
+      preservedPriorDataOnLatestRun: z.boolean().optional(),
+      sourceRunHistory: z
+        .array(
+          z.object({
+            runId: z.string(),
+            provider: z.string(),
+            model: z.string(),
+            completedAt: z.number(),
+            status: z.enum(['ok', 'partial', 'failed']),
+            youtubeCount: z.number(),
+            radarCount: z.number(),
+            pythonCount: z.number(),
+            channelCount: z.number(),
+            groundedSourcesCount: z.number(),
+          }),
+        )
+        .optional(),
+    })
+    .optional(),
   errorKind: z.string().optional(),
   errorMessage: z.string().optional(),
   completedAt: z.number(),
@@ -1849,7 +1933,10 @@ export function replayPreReadyMutations(
         if (!m.result) {
           delete nextMap[m.projectId];
         } else {
-          nextMap[m.projectId] = m.result;
+          const prev = Object.prototype.hasOwnProperty.call(nextMap, m.projectId)
+            ? nextMap[m.projectId]
+            : undefined;
+          nextMap[m.projectId] = mergeProjectResearchResults(prev, m.result);
           const entries = Object.entries(nextMap);
           if (entries.length > GEMINI_RESEARCH_MAX) {
             entries.sort((a, b) => b[1].completedAt - a[1].completedAt);
@@ -2665,7 +2752,10 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     if (!result) {
       delete nextMap[projectId];
     } else {
-      nextMap[projectId] = result;
+      const prev = Object.prototype.hasOwnProperty.call(nextMap, projectId)
+        ? nextMap[projectId]
+        : undefined;
+      nextMap[projectId] = mergeProjectResearchResults(prev, result);
       const entries = Object.entries(nextMap);
       if (entries.length > GEMINI_RESEARCH_MAX) {
         entries.sort((a, b) => b[1].completedAt - a[1].completedAt);

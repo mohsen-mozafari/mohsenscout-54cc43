@@ -1,0 +1,784 @@
+import type { GroundedSource } from './gemini-client';
+import type {
+  ChannelAnalyzerEngineRecord,
+  DetailedEngineOutcome,
+  FourEngineResearchSnapshot,
+  GeminiResearchResult,
+  OpportunityRadarEngineRecord,
+  ResearchAccumulationMeta,
+  VideoIntelligenceRecord,
+  YouTubeSearchEngineRecord,
+} from './gemini-types';
+import { resolveTargetYouTubeDuration } from './research-director-prompts';
+
+const AMBIGUOUS_SINGLE_WORDS = new Set([
+  'sun',
+  'moon',
+  'mars',
+  'venus',
+  'mercury',
+  'jupiter',
+  'saturn',
+  'uranus',
+  'neptune',
+  'pluto',
+  'titan',
+  'europa',
+  'nova',
+  'eclipse',
+  'horizon',
+  'star',
+  'stars',
+  'galaxy',
+  'orbit',
+  'comet',
+  'void',
+  'dark',
+  'aurora',
+  'pulsar',
+  'quasar',
+  'cosmos',
+  'nebula',
+  'space',
+  'time',
+  'gravity',
+  'light',
+  'ring',
+  'rings',
+  'probe',
+  'voyager',
+]);
+
+const STRONG_SCIENCE_ANCHOR_RE =
+  /\b(nasa|esa|jpl|stsci|eso|jwst|webb|hubble|astrophysics|astronomy|cosmology|planetary science|solar physics|heliophysics|parker solar|coronal|exoplanet|supernova|black hole|neutron star|neutrino|spectroscopy|telescope|spacecraft|mission|astrophysicist|documentary|explainer|physics|science)\b/i;
+
+const HOMONYM_SPACE_WORD_RE =
+  /\b(sun|solar|moon|lunar|mars|mercury|venus|jupiter|saturn|uranus|neptune|pluto|titan|europa|enceladus|nova|eclipse|horizon|galaxy|star|aurora|pulsar|quasar|orbit|comet|asteroid|cosmos|nebula|universe|space)\b/i;
+
+const NOISE_QUERY_TERM_RE =
+  /\b(lyrics|karaoke|soundtrack|official music video|guitar cover|fortnite|minecraft|roblox|trailer 4k|skincare|makeup|horoscope|zodiac|tarot)\b/i;
+
+export interface QueryValidationResult {
+  query: string;
+  adjusted: boolean;
+  reasons: string[];
+  yearContradictionFixed?: boolean;
+  suggestedDays?: number;
+}
+
+/**
+ * Validates and disambiguates an engine search query against the episode topic.
+ * Rejects bare generic single-word terms (e.g. "Sun"), removes obvious non-science
+ * homonym noise, and resolves contradictions between explicit years in the query
+ * and an overly narrow `days` window.
+ */
+export function validateAndDisambiguateQuery(params: {
+  query: string;
+  topic: string;
+  days?: number;
+  currentYear?: number;
+}): QueryValidationResult {
+  const currentYear = params.currentYear ?? new Date().getFullYear();
+  let q = (params.query || params.topic || '').trim().replace(/\s+/g, ' ');
+  const reasons: string[] = [];
+  let adjusted = false;
+  let yearContradictionFixed = false;
+  let suggestedDays = params.days;
+
+  if (!q) {
+    q = `${params.topic.trim() || 'deep space'} astrophysics astronomy NASA`;
+    adjusted = true;
+    reasons.push('empty_query_fallback');
+  }
+
+  if (NOISE_QUERY_TERM_RE.test(q)) {
+    q = q.replace(NOISE_QUERY_TERM_RE, '').replace(/\s+/g, ' ').trim();
+    adjusted = true;
+    reasons.push('removed_non_science_noise_term');
+  }
+
+  const tokens = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const isBareAmbiguous =
+    tokens.length === 1 &&
+    (AMBIGUOUS_SINGLE_WORDS.has(tokens[0]) || tokens[0].length <= 5);
+  const lacksScienceContext = !STRONG_SCIENCE_ANCHOR_RE.test(q);
+
+  if (isBareAmbiguous) {
+    q = `${q} NASA astronomy astrophysics explained`;
+    adjusted = true;
+    reasons.push('disambiguated_single_generic_term');
+  } else if (lacksScienceContext && HOMONYM_SPACE_WORD_RE.test(q)) {
+    q = `${q} astronomy astrophysics NASA`;
+    adjusted = true;
+    reasons.push('anchored_homonym_space_term');
+  } else if (lacksScienceContext && tokens.length <= 3) {
+    q = `${q} space science astrophysics`;
+    adjusted = true;
+    reasons.push('anchored_short_topic_query');
+  }
+
+  // Detect explicit historical year in query contradicting narrow `days` filter
+  const yearMatches = q.match(/\b(19\d\d|20[0-2]\d)\b/g);
+  if (yearMatches && typeof params.days === 'number' && params.days > 0) {
+    const oldestMentioned = Math.min(...yearMatches.map((y) => Number.parseInt(y, 10)));
+    const ageYears = currentYear - oldestMentioned;
+    if (Number.isFinite(ageYears) && ageYears >= 1 && params.days < ageYears * 365 + 180) {
+      suggestedDays = 0; // Remove restrictive date filter so older benchmark videos can match
+      yearContradictionFixed = true;
+      adjusted = true;
+      reasons.push(`widened_days_for_year_${oldestMentioned}`);
+    }
+  }
+
+  return {
+    query: q,
+    adjusted,
+    reasons,
+    ...(yearContradictionFixed ? { yearContradictionFixed, suggestedDays } : {}),
+  };
+}
+
+/**
+ * Generates genuinely distinct recovery query variants that never duplicate
+ * any query already executed.
+ */
+export function buildRecoveryQueryVariants(
+  topic: string,
+  alreadyTried: readonly string[],
+): string[] {
+  const cleanTopic = topic.trim().replace(/\s+/g, ' ');
+  const triedSet = new Set(alreadyTried.map((q) => q.trim().toLowerCase()));
+  const baseCandidates = [
+    `${cleanTopic} documentary explained`,
+    `${cleanTopic} NASA ESA discovery`,
+    `${cleanTopic} astrophysics breakdown`,
+    `${cleanTopic} science video`,
+    cleanTopic.split(/\s+/).slice(0, 3).join(' ') + ' astronomy',
+  ];
+  const out: string[] = [];
+  for (const cand of baseCandidates) {
+    const normalized = cand.trim().replace(/\s+/g, ' ');
+    if (!normalized) continue;
+    if (triedSet.has(normalized.toLowerCase())) continue;
+    triedSet.add(normalized.toLowerCase());
+    out.push(normalized);
+  }
+  return out;
+}
+
+export interface TwoTrackFilterPlan {
+  duration: 'any' | 'short' | 'medium' | 'long';
+  /** Evergreen track for YouTube Search (0 = all time unless user set explicit days or query demands recent). */
+  ytDays: number;
+  /** Recent breakout velocity track for Opportunity Radar. */
+  radarDays: number;
+  pythonSince: 'any' | 'hour' | 'today' | 'week' | 'month' | 'year';
+  isEvergreenDefault: boolean;
+}
+
+/**
+ * Two-track YouTube filter resolver:
+ * - Maps 8–10m / 12–15m episodes to YouTube API `medium` (4–20m), NOT `long` (>20m)!
+ * - Maps 18–25m episodes to `'any'` so both `medium` (18–20m) and `long` (>20m) competitors appear.
+ * - Uses evergreen window (`0` = all time) for YouTube Search benchmarks and a recent window for Radar
+ *   unless the user explicitly selected `searchDays`.
+ */
+export function resolveTwoTrackYouTubeFilters(params: {
+  mode: string;
+  lengthLabel?: string;
+  longLength?: '8-10m' | '12-15m' | '18-25m';
+  explicitDays?: number;
+  topic: string;
+}): TwoTrackFilterPlan {
+  const duration = resolveTargetYouTubeDuration(
+    params.mode,
+    params.lengthLabel,
+    params.longLength,
+  );
+  const hasExplicitDays =
+    typeof params.explicitDays === 'number' &&
+    Number.isFinite(params.explicitDays) &&
+    params.explicitDays > 0;
+  const recentCue = /\b(2025|2026|2027|latest|breaking|this week|this month|just discovered|new discovery)\b/i.test(
+    params.topic,
+  );
+
+  if (hasExplicitDays) {
+    const days = Math.round(params.explicitDays!);
+    const pythonSince: TwoTrackFilterPlan['pythonSince'] =
+      days <= 1 ? 'today' : days <= 7 ? 'week' : days <= 31 ? 'month' : 'year';
+    return {
+      duration,
+      ytDays: days,
+      radarDays: Math.min(days, 365),
+      pythonSince,
+      isEvergreenDefault: false,
+    };
+  }
+
+  return {
+    duration,
+    ytDays: recentCue ? 365 : 0, // Evergreen benchmarks by default (0 = all time)
+    radarDays: 365, // Recent breakout/velocity track
+    pythonSince: 'year',
+    isEvergreenDefault: !recentCue,
+  };
+}
+
+export interface ExtractedPythonChannelTarget {
+  target: string;
+  kind: 'channel_id' | 'handle';
+  sourceField: 'Channel ID' | 'Channel URL' | 'Handle';
+}
+
+function trimmedString(v: unknown): string {
+  return typeof v === 'string' ? v.trim() : '';
+}
+
+function pythonRowDedupeKey(row: Record<string, unknown>, fallbackIdx: number): string {
+  const title = typeof row.Title === 'string' ? row.Title : '';
+  return extractVideoIdFromPythonRow(row) ?? `py_row_${fallbackIdx}_${title}`;
+}
+
+/**
+ * Extracts a real YouTube channel ID (`UC...`) or handle (`@handle`) from a Python Scout row.
+ * Note: `tools/youtube-scout/scripts/scout.py` emits `"Channel URL"` and `"Handle"` (not `"Channel ID"`).
+ * NEVER treats a display name (`"Creator"`) as a channel ID.
+ */
+export function extractChannelTargetFromPythonRow(
+  row: Record<string, unknown>,
+): ExtractedPythonChannelTarget | null {
+  // 1. Direct Channel ID if present
+  const directId = trimmedString(row['Channel ID'] ?? row.channel_id ?? row.channelId);
+  if (/^UC[a-zA-Z0-9_-]{22}$/.test(directId)) {
+    return { target: directId, kind: 'channel_id', sourceField: 'Channel ID' };
+  }
+
+  // 2. Parse Channel URL (e.g., https://www.youtube.com/channel/UC... or /@handle)
+  const rawUrl = trimmedString(row['Channel URL'] ?? row.channel_url ?? row.channelUrl);
+  if (rawUrl) {
+    const idMatch = rawUrl.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]{22})/i);
+    if (idMatch?.[1]) {
+      return { target: idMatch[1], kind: 'channel_id', sourceField: 'Channel URL' };
+    }
+    const handleMatch = rawUrl.match(/youtube\.com\/(@[a-zA-Z0-9._-]{3,40})/i);
+    if (handleMatch?.[1]) {
+      return { target: handleMatch[1], kind: 'handle', sourceField: 'Channel URL' };
+    }
+  }
+
+  // 3. Explicit Handle column emitted by scout.py
+  const rawHandle = trimmedString(row.Handle ?? row.handle);
+  if (rawHandle) {
+    const normalized = rawHandle.startsWith('@') ? rawHandle : `@${rawHandle}`;
+    if (/^@[a-zA-Z0-9._-]{3,40}$/.test(normalized) && !/\s/.test(normalized)) {
+      return { target: normalized, kind: 'handle', sourceField: 'Handle' };
+    }
+  }
+
+  return null;
+}
+
+export function extractVideoIdFromPythonRow(row: Record<string, unknown>): string | null {
+  const raw =
+    typeof row['Video ID'] === 'string'
+      ? row['Video ID']
+      : typeof row.video_id === 'string'
+        ? row.video_id
+        : typeof row.videoId === 'string'
+          ? row.videoId
+          : typeof row.id === 'string'
+            ? row.id
+            : '';
+  const clean = raw.trim();
+  return /^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : null;
+}
+
+export function canonicalizeWebUrl(url: string): string {
+  try {
+    const u = new URL(url.trim());
+    u.hash = '';
+    const dropParams = ['utm_source', 'utm_medium', 'utm_campaign', 'utm_term', 'utm_content', 'fbclid'];
+    for (const p of dropParams) u.searchParams.delete(p);
+    return u.toString().replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return url.trim().toLowerCase().replace(/\/+$/, '');
+  }
+}
+
+export function countUniqueWebDomains(sources: readonly GroundedSource[]): number {
+  const domains = new Set<string>();
+  for (const s of sources) {
+    if (s.domain) {
+      domains.add(s.domain.toLowerCase());
+      continue;
+    }
+    try {
+      domains.add(new URL(s.url).hostname.replace(/^www\./i, '').toLowerCase());
+    } catch {
+      // ignore malformed URL
+    }
+  }
+  return domains.size;
+}
+
+export function classifyDetailedEngineOutcome(params: {
+  status: 'ok' | 'skipped' | 'failed' | 'empty';
+  itemCount: number;
+  fromCache?: boolean;
+  error?: string;
+}): DetailedEngineOutcome {
+  if (params.status === 'skipped') return 'skipped';
+  if (params.status === 'failed') {
+    const err = (params.error ?? '').toLowerCase();
+    if (/quota|403|daily limit/.test(err)) return 'quota_limited';
+    if (/timeout|network|econnreset|enotfound|etimedout|502|503|504|429|rate/.test(err)) {
+      return 'failed_transient';
+    }
+    return 'failed_permanent';
+  }
+  if (params.itemCount === 0 || params.status === 'empty') return 'success_empty';
+  return params.fromCache ? 'cached_with_data' : 'success_with_data';
+}
+
+function preferDefined<T>(newer: T | null | undefined, older: T | null | undefined): T | null | undefined {
+  if (newer !== null && newer !== undefined && newer !== '') return newer;
+  return older;
+}
+
+function mergeYtRecord(
+  older: YouTubeSearchEngineRecord,
+  newer: YouTubeSearchEngineRecord,
+): YouTubeSearchEngineRecord {
+  return {
+    ...older,
+    ...newer,
+    views: preferDefined(newer.views, older.views) ?? null,
+    likes: preferDefined(newer.likes, older.likes) ?? null,
+    comments: preferDefined(newer.comments, older.comments) ?? null,
+    subscribers: preferDefined(newer.subscribers, older.subscribers) ?? null,
+    viewsPerDay: preferDefined(newer.viewsPerDay, older.viewsPerDay) ?? null,
+    engagementRatePct: preferDefined(newer.engagementRatePct, older.engagementRatePct) ?? null,
+    publishedAt: preferDefined(newer.publishedAt, older.publishedAt) ?? null,
+    duration: preferDefined(newer.duration, older.duration) ?? null,
+    channelId: preferDefined(newer.channelId, older.channelId) ?? null,
+    seenInQueries: Array.from(
+      new Set([...(older.seenInQueries ?? [older.query]), ...(newer.seenInQueries ?? [newer.query])]),
+    ).filter(Boolean),
+  };
+}
+
+function mergeRadarRecord(
+  older: OpportunityRadarEngineRecord,
+  newer: OpportunityRadarEngineRecord,
+): OpportunityRadarEngineRecord {
+  return {
+    ...older,
+    ...newer,
+    views: preferDefined(newer.views, older.views) ?? null,
+    subscribers: preferDefined(newer.subscribers, older.subscribers) ?? null,
+    viewsPerSub: preferDefined(newer.viewsPerSub, older.viewsPerSub) ?? null,
+    viewsPerDay: preferDefined(newer.viewsPerDay, older.viewsPerDay) ?? null,
+    momentumScore: preferDefined(newer.momentumScore, older.momentumScore) ?? null,
+    engagementRatePct: preferDefined(newer.engagementRatePct, older.engagementRatePct) ?? null,
+    durationSeconds: preferDefined(newer.durationSeconds, older.durationSeconds) ?? null,
+    titleFormat: preferDefined(newer.titleFormat, older.titleFormat) ?? null,
+    channelId: preferDefined(newer.channelId, older.channelId) ?? null,
+    scoreReasons:
+      newer.scoreReasons && newer.scoreReasons.length > 0 ? newer.scoreReasons : older.scoreReasons,
+  };
+}
+
+function mergeChannelRecord(
+  older: ChannelAnalyzerEngineRecord,
+  newer: ChannelAnalyzerEngineRecord,
+): ChannelAnalyzerEngineRecord {
+  return {
+    ...older,
+    ...newer,
+    subscriberCount: preferDefined(newer.subscriberCount, older.subscriberCount) ?? null,
+    medianViews: preferDefined(newer.medianViews, older.medianViews) ?? null,
+    meanViews: preferDefined(newer.meanViews, older.meanViews) ?? null,
+    uploadsPerMonth: preferDefined(newer.uploadsPerMonth, older.uploadsPerMonth) ?? null,
+    viewsSkew: preferDefined(newer.viewsSkew, older.viewsSkew) ?? null,
+    consistencyCV: preferDefined(newer.consistencyCV, older.consistencyCV) ?? null,
+    topTags: newer.topTags && newer.topTags.length > 0 ? newer.topTags : older.topTags,
+    titlePhrases:
+      newer.titlePhrases && newer.titlePhrases.length > 0 ? newer.titlePhrases : older.titlePhrases,
+    topOutliers: newer.topOutliers.length >= older.topOutliers.length ? newer.topOutliers : older.topOutliers,
+  };
+}
+
+function mergeVideoIntelRecord(
+  older: VideoIntelligenceRecord,
+  newer: VideoIntelligenceRecord,
+): VideoIntelligenceRecord {
+  // Always prefer real captions over 'none'
+  if (older.transcriptSource === 'captions' && newer.transcriptSource !== 'captions') {
+    return {
+      ...newer,
+      ...older,
+      topComments: newer.topComments.length > older.topComments.length ? newer.topComments : older.topComments,
+      chapters: newer.chapters.length > older.chapters.length ? newer.chapters : older.chapters,
+    };
+  }
+  return {
+    ...older,
+    ...newer,
+    openingHook: preferDefined(newer.openingHook, older.openingHook) ?? null,
+    transcriptExcerpt: preferDefined(newer.transcriptExcerpt, older.transcriptExcerpt) ?? null,
+    description: newer.description || older.description,
+    topComments: newer.topComments.length >= older.topComments.length ? newer.topComments : older.topComments,
+    chapters: newer.chapters.length >= older.chapters.length ? newer.chapters : older.chapters,
+  };
+}
+
+function mergeSnapshots(
+  prevSnap: FourEngineResearchSnapshot | undefined,
+  nextSnap: FourEngineResearchSnapshot | undefined,
+): FourEngineResearchSnapshot | undefined {
+  if (!prevSnap) return nextSnap;
+  if (!nextSnap) return prevSnap;
+
+  // YouTube Search records (dedupe by videoId)
+  const ytMap = new Map<string, YouTubeSearchEngineRecord>();
+  for (const r of prevSnap.youtubeSearch.records) ytMap.set(r.videoId, r);
+  for (const r of nextSnap.youtubeSearch.records) {
+    const existing = ytMap.get(r.videoId);
+    ytMap.set(r.videoId, existing ? mergeYtRecord(existing, r) : r);
+  }
+  const mergedYtRecords = [...ytMap.values()].slice(0, 60);
+
+  // Opportunity Radar records (dedupe by videoId) + preserve separate Radar runs/baselines
+  const radMap = new Map<string, OpportunityRadarEngineRecord>();
+  for (const r of prevSnap.opportunityRadar.records) radMap.set(r.videoId, r);
+  for (const r of nextSnap.opportunityRadar.records) {
+    const existing = radMap.get(r.videoId);
+    radMap.set(r.videoId, existing ? mergeRadarRecord(existing, r) : r);
+  }
+  const mergedRadRecords = [...radMap.values()].slice(0, 60);
+  const mergedRadRuns = [
+    ...(prevSnap.opportunityRadar.runs ?? []),
+    ...(nextSnap.opportunityRadar.runs ?? []).filter(
+      (nr) =>
+        !(prevSnap.opportunityRadar.runs ?? []).some(
+          (pr) => pr.retrievedAt === nr.retrievedAt && pr.query === nr.query,
+        ),
+    ),
+  ].map((run, idx) => ({ ...run, runIndex: idx + 1 }));
+
+  // Python Scout records (dedupe by Video ID) + preserve separate runs
+  const pyMap = new Map<string, Record<string, unknown>>();
+  prevSnap.pythonScout.records.forEach((r, i) => pyMap.set(pythonRowDedupeKey(r, i), r));
+  nextSnap.pythonScout.records.forEach((r, i) => {
+    const k = pythonRowDedupeKey(r, i + 1000);
+    const existing = pyMap.get(k);
+    pyMap.set(k, existing ? { ...existing, ...r } : r);
+  });
+  const mergedPyRecords = [...pyMap.values()].slice(0, 60);
+  const mergedPyRuns = [
+    ...(prevSnap.pythonScout.runs ?? []),
+    ...(nextSnap.pythonScout.runs ?? []).filter(
+      (nr) =>
+        !(prevSnap.pythonScout.runs ?? []).some(
+          (pr) => pr.retrievedAt === nr.retrievedAt && pr.topic === nr.topic,
+        ),
+    ),
+  ].map((run, idx) => ({ ...run, runIndex: idx + 1 }));
+
+  // Channel Analyzer records (dedupe by channelId)
+  const chMap = new Map<string, ChannelAnalyzerEngineRecord>();
+  for (const c of prevSnap.channelAnalyzer.channels) chMap.set(c.channelId, c);
+  for (const c of nextSnap.channelAnalyzer.channels) {
+    const existing = chMap.get(c.channelId);
+    chMap.set(c.channelId, existing ? mergeChannelRecord(existing, c) : c);
+  }
+  const mergedChannels = [...chMap.values()].slice(0, 20);
+
+  // Video Intelligence (dedupe by videoId, prefer captions)
+  const viMap = new Map<string, VideoIntelligenceRecord>();
+  for (const v of prevSnap.videoIntelligence?.records ?? []) viMap.set(v.videoId, v);
+  for (const v of nextSnap.videoIntelligence?.records ?? []) {
+    const existing = viMap.get(v.videoId);
+    viMap.set(v.videoId, existing ? mergeVideoIntelRecord(existing, v) : v);
+  }
+  const mergedVi = [...viMap.values()].slice(0, 12);
+
+  return {
+    collectedAt: nextSnap.collectedAt || prevSnap.collectedAt,
+    freshness:
+      prevSnap.freshness === 'live' && nextSnap.freshness === 'live' ? 'live' : 'mixed',
+    youtubeSearch: {
+      ...(mergedYtRecords.length > 0 && nextSnap.youtubeSearch.records.length === 0
+        ? prevSnap.youtubeSearch
+        : nextSnap.youtubeSearch),
+      status: mergedYtRecords.length > 0 ? 'ok' : nextSnap.youtubeSearch.status,
+      includedCount: mergedYtRecords.length,
+      totalAvailable: Math.max(
+        prevSnap.youtubeSearch.totalAvailable,
+        nextSnap.youtubeSearch.totalAvailable,
+        mergedYtRecords.length,
+      ),
+      records: mergedYtRecords,
+    },
+    opportunityRadar: {
+      ...(mergedRadRecords.length > 0 && nextSnap.opportunityRadar.records.length === 0
+        ? prevSnap.opportunityRadar
+        : nextSnap.opportunityRadar),
+      status: mergedRadRecords.length > 0 ? 'ok' : nextSnap.opportunityRadar.status,
+      includedCount: mergedRadRecords.length,
+      totalAvailable: Math.max(
+        prevSnap.opportunityRadar.totalAvailable,
+        nextSnap.opportunityRadar.totalAvailable,
+        mergedRadRecords.length,
+      ),
+      records: mergedRadRecords,
+      ...(mergedRadRuns.length > 0 ? { runs: mergedRadRuns } : {}),
+    },
+    pythonScout: {
+      ...(mergedPyRecords.length > 0 && nextSnap.pythonScout.records.length === 0
+        ? prevSnap.pythonScout
+        : nextSnap.pythonScout),
+      status: mergedPyRecords.length > 0 ? 'ok' : nextSnap.pythonScout.status,
+      ok: mergedPyRecords.length > 0 || nextSnap.pythonScout.ok,
+      includedCount: mergedPyRecords.length,
+      totalAvailable: Math.max(
+        prevSnap.pythonScout.totalAvailable,
+        nextSnap.pythonScout.totalAvailable,
+        mergedPyRecords.length,
+      ),
+      records: mergedPyRecords,
+      ...(mergedPyRuns.length > 0 ? { runs: mergedPyRuns } : {}),
+    },
+    channelAnalyzer: {
+      ...(mergedChannels.length > 0 && nextSnap.channelAnalyzer.channels.length === 0
+        ? prevSnap.channelAnalyzer
+        : nextSnap.channelAnalyzer),
+      status: mergedChannels.length > 0 ? 'ok' : nextSnap.channelAnalyzer.status,
+      targetIds: Array.from(
+        new Set([...prevSnap.channelAnalyzer.targetIds, ...nextSnap.channelAnalyzer.targetIds]),
+      ),
+      includedCount: mergedChannels.length,
+      totalAvailable: Math.max(
+        prevSnap.channelAnalyzer.totalAvailable,
+        nextSnap.channelAnalyzer.totalAvailable,
+        mergedChannels.length,
+      ),
+      channels: mergedChannels,
+    },
+    ...(mergedVi.length > 0 || nextSnap.videoIntelligence
+      ? {
+          videoIntelligence: {
+            status: mergedVi.length > 0 ? 'ok' : (nextSnap.videoIntelligence?.status ?? 'empty'),
+            records: mergedVi,
+            errors: nextSnap.videoIntelligence?.errors ?? prevSnap.videoIntelligence?.errors ?? [],
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * Accumulates validated research data across runs for the same project.
+ * - Switching providers (e.g. Gemini -> Groq) NEVER wipes prior collected data.
+ * - Empty or failed runs NEVER wipe valid prior evidence.
+ * - Deduplicates videos by `videoId`, channels by `channelId`, and URLs by canonical URL.
+ * - Keeps separate Radar run baselines and Python run records intact.
+ */
+export function mergeProjectResearchResults(
+  prev: GeminiResearchResult | null | undefined,
+  next: GeminiResearchResult,
+): GeminiResearchResult {
+  if (!prev) {
+    const provider: string = next.providerUsed ?? 'unknown';
+    const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.partialResult
+      ? 'partial'
+      : 'ok';
+    return {
+      ...next,
+      accumulationMeta: {
+        accumulatedRunsCount: 1,
+        providersContributed: [provider],
+        modelsContributed: next.modelUsed ? [next.modelUsed] : [],
+        firstCollectedAt: next.completedAt,
+        lastUpdatedAt: next.completedAt,
+        latestRunStatus,
+        latestRunProvider: provider,
+        latestRunModel: next.modelUsed,
+        latestRunCompletedAt: next.completedAt,
+        preservedPriorDataOnLatestRun: false,
+        sourceRunHistory: [
+          {
+            runId: `${next.completedAt}_1`,
+            provider,
+            model: next.modelUsed,
+            completedAt: next.completedAt,
+            status: latestRunStatus,
+            youtubeCount: next.researchSnapshot?.youtubeSearch.includedCount ?? 0,
+            radarCount: next.researchSnapshot?.opportunityRadar.includedCount ?? 0,
+            pythonCount: next.researchSnapshot?.pythonScout.includedCount ?? 0,
+            channelCount: next.researchSnapshot?.channelAnalyzer.includedCount ?? 0,
+            groundedSourcesCount: next.groundedSources.length,
+          },
+        ],
+      },
+    };
+  }
+
+  // Merge snapshot records cleanly
+  const mergedSnapshot = mergeSnapshots(prev.researchSnapshot, next.researchSnapshot);
+
+  // Merge groundedSources by canonical URL (prefer entry with verified retrieval metadata)
+  const sourceMap = new Map<string, GroundedSource>();
+  for (const s of prev.groundedSources) {
+    sourceMap.set(canonicalizeWebUrl(s.url), s);
+  }
+  for (const s of next.groundedSources) {
+    const k = canonicalizeWebUrl(s.url);
+    const existing = sourceMap.get(k);
+    if (!existing) {
+      sourceMap.set(k, s);
+    } else if (
+      s.verificationStatus === 'verified_retrieval_metadata' &&
+      existing.verificationStatus !== 'verified_retrieval_metadata'
+    ) {
+      sourceMap.set(k, { ...existing, ...s });
+    } else {
+      sourceMap.set(k, {
+        ...s,
+        ...existing,
+        snippet: s.snippet || existing.snippet,
+        publishedAt: s.publishedAt || existing.publishedAt,
+      });
+    }
+  }
+  const mergedGroundedSources = [...sourceMap.values()].slice(0, 60);
+
+  // Merge audit accepted items
+  const videoMap = new Map<string, GeminiResearchResult['audit']['acceptedVideos'][number]>();
+  for (const v of prev.audit.acceptedVideos) videoMap.set(v.videoId, v);
+  for (const v of next.audit.acceptedVideos) videoMap.set(v.videoId, v);
+
+  const chMap = new Map<string, GeminiResearchResult['audit']['acceptedChannels'][number]>();
+  for (const c of prev.audit.acceptedChannels) chMap.set(c.channelId, c);
+  for (const c of next.audit.acceptedChannels) chMap.set(c.channelId, c);
+
+  const wfMap = new Map<string, GeminiResearchResult['audit']['webFindings'][number]>();
+  for (const w of prev.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
+  for (const w of next.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
+
+  const mergedAudit = {
+    ...prev.audit,
+    ...next.audit,
+    acceptedVideos: [...videoMap.values()].slice(0, 60),
+    acceptedChannels: [...chMap.values()].slice(0, 20),
+    webFindings: [...wfMap.values()].slice(0, 40),
+    episodeBrief: next.audit.episodeBrief ?? prev.audit.episodeBrief,
+    completenessNoteFa:
+      next.audit.completenessNoteFa && !next.partialResult
+        ? next.audit.completenessNoteFa
+        : prev.audit.completenessNoteFa || next.audit.completenessNoteFa,
+  };
+
+  const nextHasLessData =
+    (next.researchSnapshot?.youtubeSearch.includedCount ?? 0) === 0 &&
+    (prev.researchSnapshot?.youtubeSearch.includedCount ?? 0) > 0;
+  const preservedPriorDataOnLatestRun =
+    Boolean(next.partialResult) ||
+    nextHasLessData ||
+    (next.groundedSources.length === 0 && prev.groundedSources.length > 0);
+
+  const prevMeta = prev.accumulationMeta;
+  const nextProvider: string = next.providerUsed ?? 'unknown';
+  const providersContributed = Array.from(
+    new Set([
+      ...(prevMeta?.providersContributed ?? [prev.providerUsed ?? 'unknown']),
+      nextProvider,
+    ]),
+  ).filter(Boolean);
+  const modelsContributed = Array.from(
+    new Set([
+      ...(prevMeta?.modelsContributed ?? (prev.modelUsed ? [prev.modelUsed] : [])),
+      ...(next.modelUsed ? [next.modelUsed] : []),
+    ]),
+  ).filter(Boolean);
+
+  const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.partialResult
+    ? 'partial'
+    : 'ok';
+  const prevHistory = prevMeta?.sourceRunHistory ?? [
+    {
+      runId: `${prev.completedAt}_1`,
+      provider: prev.providerUsed ?? 'unknown',
+      model: prev.modelUsed,
+      completedAt: prev.completedAt,
+      status: prev.partialResult ? ('partial' as const) : ('ok' as const),
+      youtubeCount: prev.researchSnapshot?.youtubeSearch.includedCount ?? 0,
+      radarCount: prev.researchSnapshot?.opportunityRadar.includedCount ?? 0,
+      pythonCount: prev.researchSnapshot?.pythonScout.includedCount ?? 0,
+      channelCount: prev.researchSnapshot?.channelAnalyzer.includedCount ?? 0,
+      groundedSourcesCount: prev.groundedSources.length,
+    },
+  ];
+  const nextRunCount = (prevMeta?.accumulatedRunsCount ?? prevHistory.length) + 1;
+  const sourceRunHistory = [
+    ...prevHistory.slice(-9),
+    {
+      runId: `${next.completedAt}_${nextRunCount}`,
+      provider: nextProvider,
+      model: next.modelUsed,
+      completedAt: next.completedAt,
+      status: latestRunStatus,
+      youtubeCount: next.researchSnapshot?.youtubeSearch.includedCount ?? 0,
+      radarCount: next.researchSnapshot?.opportunityRadar.includedCount ?? 0,
+      pythonCount: next.researchSnapshot?.pythonScout.includedCount ?? 0,
+      channelCount: next.researchSnapshot?.channelAnalyzer.includedCount ?? 0,
+      groundedSourcesCount: next.groundedSources.length,
+    },
+  ];
+
+  const mergedCounts = {
+    ...next.counts,
+    youtubeRaw: Math.max(prev.counts.youtubeRaw, next.counts.youtubeRaw, mergedSnapshot?.youtubeSearch.includedCount ?? 0),
+    youtubeAccepted: Math.max(mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length, prev.counts.youtubeAccepted, next.counts.youtubeAccepted),
+    radarRaw: Math.max(prev.counts.radarRaw, next.counts.radarRaw, mergedSnapshot?.opportunityRadar.includedCount ?? 0),
+    radarAccepted: Math.max(mergedAudit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length, prev.counts.radarAccepted, next.counts.radarAccepted),
+    pythonRaw: Math.max(prev.counts.pythonRaw, next.counts.pythonRaw, mergedSnapshot?.pythonScout.includedCount ?? 0),
+    pythonAccepted: Math.max(mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length, prev.counts.pythonAccepted, next.counts.pythonAccepted),
+    channelsRaw: Math.max(prev.counts.channelsRaw, next.counts.channelsRaw, mergedSnapshot?.channelAnalyzer.includedCount ?? 0),
+    channelsAccepted: Math.max(mergedAudit.acceptedChannels.length, prev.counts.channelsAccepted, next.counts.channelsAccepted),
+    webFindingsCount: mergedAudit.webFindings.length,
+    groundedSourcesCount: mergedGroundedSources.length,
+  };
+
+  return {
+    ...next,
+    providerUsed: providersContributed.length > 1 ? 'mixed' : next.providerUsed,
+    grounded: prev.grounded || next.grounded,
+    groundedSources: mergedGroundedSources,
+    verifiedWebDomainsCount: countUniqueWebDomains(mergedGroundedSources),
+    searchQueries: Array.from(new Set([...prev.searchQueries, ...next.searchQueries])).slice(0, 20),
+    externalSearchQueries: Array.from(
+      new Set([...(prev.externalSearchQueries ?? []), ...(next.externalSearchQueries ?? [])]),
+    ).slice(0, 15),
+    researchSnapshot: mergedSnapshot,
+    audit: mergedAudit,
+    counts: mergedCounts,
+    competitorAnalysis: next.competitorAnalysis ?? prev.competitorAnalysis,
+    contentOpportunity: next.contentOpportunity ?? prev.contentOpportunity,
+    recommendedPackaging: next.recommendedPackaging ?? prev.recommendedPackaging,
+    accumulationMeta: {
+      accumulatedRunsCount: nextRunCount,
+      providersContributed,
+      modelsContributed,
+      firstCollectedAt: prevMeta?.firstCollectedAt ?? prev.completedAt,
+      lastUpdatedAt: next.completedAt,
+      latestRunStatus,
+      latestRunProvider: nextProvider,
+      latestRunModel: next.modelUsed,
+      latestRunCompletedAt: next.completedAt,
+      preservedPriorDataOnLatestRun,
+      sourceRunHistory,
+    },
+  };
+}

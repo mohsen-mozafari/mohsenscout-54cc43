@@ -1970,7 +1970,7 @@ void test('Gemini orchestrator widens empty Radar once, surfaces tool errors int
         ],
         runRadarSearch: async (_q, opts) => {
           radarQueries.push({ days: opts.days, order: opts.order, duration: opts.duration });
-          if (opts.days < 365) {
+          if (opts.days <= 365) {
             return { ...mockRadar, candidates: [], analyzedVideos: 0, scoredVideos: 0 };
           }
           return mockRadar;
@@ -1984,7 +1984,7 @@ void test('Gemini orchestrator widens empty Radar once, surfaces tool errors int
   );
 
   assert.ok(
-    radarQueries.some((q) => q.days === 365 && q.order === 'relevance' && q.duration === 'any'),
+    radarQueries.some((q) => q.days === 730 && q.order === 'relevance' && q.duration === 'any'),
   );
   assert.equal(res.counts.youtubeAccepted, 2);
   assert.equal(res.counts.radarAccepted, 1);

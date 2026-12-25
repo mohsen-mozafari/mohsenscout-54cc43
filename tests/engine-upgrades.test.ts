@@ -2170,7 +2170,9 @@ void test('Autonomous Research Readiness — credits auto-matched intel & full T
     emptyBuilt.audit.gaps.some(
       (g) =>
         g.id === 'no-stories' &&
-        (g.labelFa.includes('تحقیق خودکار') || g.labelFa.includes('تحقیق با Gemini')),
+        (g.labelFa.includes('تحقیق خودکار') ||
+          g.labelFa.includes('تحقیق هوشمند') ||
+          g.labelFa.includes('تحقیق با Gemini')),
     ),
   );
 

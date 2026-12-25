@@ -1,3 +1,8 @@
+import {
+  GROQ_CONSERVATIVE_TPM_LIMIT,
+  GROQ_SAFETY_MARGIN_TOKENS,
+  parseDurationHeaderToMs,
+} from './ai-request-scheduler';
 import type { GroundedSource } from './gemini-client';
 import { estimateTokenCount } from './research-director-prompts';
 
@@ -67,6 +72,103 @@ export class GroqApiError extends Error {
   }
 }
 
+export interface GroqPreflightBudgetResult {
+  ok: boolean;
+  estimatedInputTokens: number;
+  requestedCompletionTokens: number;
+  safetyMarginTokens: number;
+  estimatedTotalTokens: number;
+  limitTokens: number;
+  reason?: string;
+}
+
+/**
+ * Validates that a Groq request fits inside the effective per-minute token ceiling
+ * before issuing an HTTP call.
+ */
+export function validateGroqPreflightBudget(params: {
+  estimatedInputTokens: number;
+  requestedCompletionTokens: number;
+  limitTokens?: number;
+  safetyMarginTokens?: number;
+}): GroqPreflightBudgetResult {
+  const limitTokens = Math.max(1_000, params.limitTokens ?? GROQ_CONSERVATIVE_TPM_LIMIT);
+  const safetyMarginTokens = Math.max(100, params.safetyMarginTokens ?? GROQ_SAFETY_MARGIN_TOKENS);
+  const estimatedInputTokens = Math.max(0, Math.ceil(params.estimatedInputTokens));
+  const requestedCompletionTokens = Math.max(0, Math.ceil(params.requestedCompletionTokens));
+  const estimatedTotalTokens =
+    estimatedInputTokens + requestedCompletionTokens + safetyMarginTokens;
+
+  if (estimatedTotalTokens > limitTokens) {
+    return {
+      ok: false,
+      estimatedInputTokens,
+      requestedCompletionTokens,
+      safetyMarginTokens,
+      estimatedTotalTokens,
+      limitTokens,
+      reason: `Estimated request (${estimatedInputTokens} in + ${requestedCompletionTokens} out + ${safetyMarginTokens} margin = ${estimatedTotalTokens}) exceeds Groq TPM limit (${limitTokens}).`,
+    };
+  }
+  return {
+    ok: true,
+    estimatedInputTokens,
+    requestedCompletionTokens,
+    safetyMarginTokens,
+    estimatedTotalTokens,
+    limitTokens,
+  };
+}
+
+/**
+ * Checks whether a JSON schema obeys OpenAI/Groq strict structured-output rules:
+ * every object schema must declare `additionalProperties: false` and list all
+ * keys in `properties` inside `required`.
+ */
+export function isStrictJsonSchemaCompatible(schema: unknown): boolean {
+  if (!isPlainRecord(schema)) return false;
+  if (schema.type === 'object' || isPlainRecord(schema.properties)) {
+    if (schema.additionalProperties !== false) return false;
+    const props = isPlainRecord(schema.properties) ? Object.keys(schema.properties) : [];
+    const req = Array.isArray(schema.required)
+      ? schema.required.filter((x): x is string => typeof x === 'string')
+      : [];
+    const reqSet = new Set(req);
+    for (const key of props) {
+      if (!reqSet.has(key)) return false;
+    }
+    if (isPlainRecord(schema.properties)) {
+      for (const child of Object.values(schema.properties)) {
+        if (!isStrictJsonSchemaCompatible(child)) return false;
+      }
+    }
+    return true;
+  }
+  if (schema.type === 'array' && schema.items !== undefined) {
+    return isStrictJsonSchemaCompatible(schema.items);
+  }
+  return true;
+}
+
+/**
+ * Calibrates conservative chars-per-token ratio against actual API usage.
+ */
+export function calibrateTokenEstimate(
+  promptChars: number,
+  actualPromptTokens: number | undefined,
+  previousRatio = 3.5,
+): number {
+  if (!actualPromptTokens || actualPromptTokens <= 0 || promptChars <= 0) {
+    return previousRatio;
+  }
+  const observedRatio = promptChars / actualPromptTokens;
+  if (!Number.isFinite(observedRatio) || observedRatio < 1.5 || observedRatio > 8) {
+    return previousRatio;
+  }
+  // Bias slightly conservative (lower chars/token = higher estimate) to prevent TPM surprises.
+  return Math.max(2.4, Math.min(4.5, previousRatio * 0.65 + observedRatio * 0.35 - 0.1));
+}
+
 export interface GroqBrowserSearchOptions {
   apiKey: string;
   model?: string;
@@ -74,6 +176,12 @@ export interface GroqBrowserSearchOptions {
   prompt: string;
   reasoningEffort?: 'low' | 'medium' | 'high';
   maxCompletionTokens?: number;
+  /** When true (default), requests `tool_choice: 'required'` so search must execute. */
+  requireSearchTool?: boolean;
+  /** Optional known TPM ceiling from previous rate-limit headers (defaults to 8K conservative). */
+  tpmLimitTokens?: number;
+  /** Optional hook invoked before a fallback attempt if `tool_choice: 'required'` is rejected. */
+  onBeforeAttempt?: (info: { attempt: number; reason: string }) => Promise<void> | void;
   timeoutMs?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
@@ -84,6 +192,9 @@ export interface GroqBrowserSearchResult {
   model: string;
   groundedSources: GroundedSource[];
   searchQueries: string[];
+  hasRetrievalMetadata: boolean;
+  verificationMetadataStatus: 'verified_retrieval_metadata' | 'ungrounded';
+  httpAttempts: number;
   usage?: GroqUsageInfo;
   rateLimit?: GroqRateLimitInfo;
   estimatedPromptTokens: number;
@@ -100,6 +211,12 @@ export interface GroqStructuredOptions {
   reasoningEffort?: 'low' | 'medium' | 'high';
   temperature?: number;
   maxCompletionTokens?: number;
+  /** Optional known TPM ceiling from previous rate-limit headers (defaults to 8K conservative). */
+  tpmLimitTokens?: number;
+  /** When true, never issues a second HTTP call inside the client wrapper. */
+  disableInternalRetry?: boolean;
+  /** Optional scheduler/counter hook called before any fallback HTTP call. */
+  onBeforeRetry?: (info: { reason: string; estimatedPromptTokens: number }) => Promise<void> | void;
   timeoutMs?: number;
   signal?: AbortSignal;
   fetchImpl?: typeof fetch;
@@ -110,6 +227,8 @@ export interface GroqStructuredResult {
   parsedJson: Record<string, unknown>;
   model: string;
   usedJsonSchemaMode: boolean;
+  strictSchemaUsed: boolean;
+  httpAttempts: number;
   usage?: GroqUsageInfo;
   rateLimit?: GroqRateLimitInfo;
   estimatedPromptTokens: number;
@@ -126,26 +245,11 @@ function parseOptionalIntHeader(value: string | null): number | undefined {
 }
 
 function parseRetryAfterHeaderMs(headers: Headers): number | undefined {
-  const raw = headers.get('retry-after')?.trim();
-  if (!raw) return undefined;
-  const secs = Number.parseFloat(raw);
-  if (Number.isFinite(secs) && secs >= 0) {
-    return Math.round(secs * 1000);
-  }
-  const resetReq = headers.get('x-ratelimit-reset-requests')?.trim();
-  if (resetReq) {
-    const match = resetReq.match(/([\d.]+)\s*(ms|s|m)/i);
-    if (match) {
-      const val = Number.parseFloat(match[1]);
-      const unit = match[2].toLowerCase();
-      if (Number.isFinite(val)) {
-        if (unit === 'ms') return Math.round(val);
-        if (unit === 'm') return Math.round(val * 60_000);
-        return Math.round(val * 1000);
-      }
-    }
-  }
-  return undefined;
+  const fromRetryAfter = parseDurationHeaderToMs(headers.get('retry-after'));
+  if (fromRetryAfter !== undefined) return fromRetryAfter;
+  const fromResetTokens = parseDurationHeaderToMs(headers.get('x-ratelimit-reset-tokens'));
+  if (fromResetTokens !== undefined) return fromResetTokens;
+  return parseDurationHeaderToMs(headers.get('x-ratelimit-reset-requests'));
 }
 
 export function extractGroqRateLimitHeaders(headers: Headers): GroqRateLimitInfo | undefined {
@@ -313,68 +417,124 @@ function extractMessageContentText(message: Record<string, unknown>): string {
   return '';
 }
 
-function extractUrlsFromText(text: string, out: GroundedSource[], seen: Set<string>): void {
-  const matches = text.match(/https?:\/\/[^\s"'<>)\]]+/g) ?? [];
-  for (const rawUrl of matches) {
-    const cleaned = rawUrl.replace(/[.,;:!?]+$/, '').trim();
-    if (!cleaned || seen.has(cleaned)) continue;
-    seen.add(cleaned);
-    let title = cleaned;
-    try {
-      title = new URL(cleaned).hostname.replace(/^www\./, '');
-    } catch {
-      title = cleaned;
-    }
-    out.push({ title, url: cleaned });
+function classifySourceTypeFromDomain(domain: string): GroundedSource['sourceType'] {
+  const d = domain.toLowerCase();
+  if (/(^|\.)(nasa\.gov|esa\.int|jpl\.nasa\.gov|stsci\.edu|eso\.org|cern\.ch|eventhorizontelescope\.org|noirlab\.edu|jaxa\.jp)$/.test(d)) {
+    return 'institutional';
+  }
+  if (/(^|\.)(arxiv\.org|biorxiv\.org)$/.test(d)) return 'preprint';
+  if (/(^|\.)(nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|aanda\.org|aps\.org|ui\.adsabs\.harvard\.edu|doi\.org)$/.test(d)) {
+    return 'peer_reviewed';
+  }
+  if (/(^|\.)(youtube\.com|youtu\.be)$/.test(d)) return 'video';
+  if (/(space\.com|sciencedaily\.com|phys\.org|skyandtelescope\.org|universetoday\.com|newscientist\.com|reuters\.com|bbc\.)/.test(d)) {
+    return 'news';
+  }
+  return 'web';
+}
+
+function extractDomain(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./i, '').toLowerCase();
+  } catch {
+    return '';
   }
 }
 
+/**
+ * Extracts verified grounded web sources STRICTLY from real retrieval metadata:
+ * `message.executed_tools[].search_results.results` and `message.annotations[].url_citation`.
+ *
+ * INVARIANT: Ordinary URLs typed in assistant prose (`message.content`) or unparsed tool text
+ * are NEVER treated as verified grounded sources.
+ */
 function extractGroqBrowserSources(
   message: Record<string, unknown>,
-  contentText: string,
-): { groundedSources: GroundedSource[]; searchQueries: string[] } {
+  retrievedAtIso: string,
+): {
+  groundedSources: GroundedSource[];
+  searchQueries: string[];
+  hasRetrievalMetadata: boolean;
+} {
   const sources: GroundedSource[] = [];
   const seenUrls = new Set<string>();
   const searchQueries: string[] = [];
   const seenQueries = new Set<string>();
+  let hasRetrievalMetadata = false;
 
-  const pushSource = (urlRaw: unknown, titleRaw?: unknown) => {
+  const pushSource = (
+    urlRaw: unknown,
+    meta?: { title?: unknown; snippet?: unknown; publishedAt?: unknown; query?: string },
+  ) => {
     if (typeof urlRaw !== 'string') return;
     const url = urlRaw.trim();
     if (!/^https?:\/\//i.test(url) || seenUrls.has(url)) return;
     seenUrls.add(url);
-    const title = typeof titleRaw === 'string' && titleRaw.trim() ? titleRaw.trim() : url;
-    sources.push({ title, url });
+    const domain = extractDomain(url);
+    const title =
+      typeof meta?.title === 'string' && meta.title.trim() ? meta.title.trim() : domain || url;
+    const snippet =
+      typeof meta?.snippet === 'string' && meta.snippet.trim()
+        ? meta.snippet.trim().slice(0, 320)
+        : undefined;
+    const publishedAt =
+      typeof meta?.publishedAt === 'string' && meta.publishedAt.trim()
+        ? meta.publishedAt.trim()
+        : undefined;
+    sources.push({
+      title,
+      url,
+      ...(domain ? { domain, sourceType: classifySourceTypeFromDomain(domain) } : {}),
+      retrievedAt: retrievedAtIso,
+      ...(publishedAt ? { publishedAt } : {}),
+      ...(meta?.query ? { query: meta.query } : {}),
+      ...(snippet ? { snippet } : {}),
+      verificationStatus: 'verified_retrieval_metadata',
+      provider: 'groq',
+    });
   };
 
-  const pushQuery = (qRaw: unknown) => {
-    if (typeof qRaw !== 'string') return;
+  const pushQuery = (qRaw: unknown): string | undefined => {
+    if (typeof qRaw !== 'string') return undefined;
     const q = qRaw.trim();
-    if (!q || seenQueries.has(q)) return;
-    seenQueries.add(q);
-    searchQueries.push(q);
+    if (!q) return undefined;
+    if (!seenQueries.has(q)) {
+      seenQueries.add(q);
+      searchQueries.push(q);
+    }
+    return q;
   };
 
   if (Array.isArray(message.executed_tools)) {
     for (const toolEntry of message.executed_tools) {
       if (!isPlainRecord(toolEntry)) continue;
+      let toolQuery: string | undefined;
       const argsRaw = toolEntry.arguments;
       if (typeof argsRaw === 'string') {
         const parsedArgs = tryParseJsonRecord(argsRaw);
         if (parsedArgs && typeof parsedArgs.query === 'string') {
-          pushQuery(parsedArgs.query);
+          toolQuery = pushQuery(parsedArgs.query);
         }
       } else if (isPlainRecord(argsRaw) && typeof argsRaw.query === 'string') {
-        pushQuery(argsRaw.query);
+        toolQuery = pushQuery(argsRaw.query);
       }
 
-      if (isPlainRecord(toolEntry.search_results) && Array.isArray(toolEntry.search_results.results)) {
-        for (const r of toolEntry.search_results.results) {
-          if (isPlainRecord(r)) pushSource(r.url, r.title);
+      if (
+        isPlainRecord(toolEntry.search_results) &&
+        Array.isArray(toolEntry.search_results.results)
+      ) {
+        if (toolEntry.search_results.results.length > 0) {
+          hasRetrievalMetadata = true;
         }
-      }
-      if (typeof toolEntry.output === 'string') {
-        extractUrlsFromText(toolEntry.output, sources, seenUrls);
+        for (const r of toolEntry.search_results.results) {
+          if (!isPlainRecord(r)) continue;
+          pushSource(r.url, {
+            title: r.title,
+            snippet: r.content ?? r.snippet ?? r.description,
+            publishedAt: r.published_date ?? r.publishedAt ?? r.date,
+            query: toolQuery,
+          });
+        }
       }
     }
   }
@@ -383,18 +543,25 @@ function extractGroqBrowserSources(
     for (const ann of message.annotations) {
       if (!isPlainRecord(ann)) continue;
       if (isPlainRecord(ann.url_citation)) {
-        pushSource(ann.url_citation.url, ann.url_citation.title);
+        const c = ann.url_citation;
+        if (typeof c.url === 'string' && /^https?:\/\//i.test(c.url.trim())) {
+          hasRetrievalMetadata = true;
+          pushSource(c.url, {
+            title: c.title,
+            snippet: c.content ?? c.snippet,
+          });
+        }
+      } else if (typeof ann.url === 'string' && /^https?:\/\//i.test(ann.url.trim())) {
+        hasRetrievalMetadata = true;
+        pushSource(ann.url, { title: ann.title });
       }
-      pushSource(ann.url, ann.title);
     }
   }
-
-  // Also capture explicit citation URLs written in the assistant summary
-  extractUrlsFromText(contentText, sources, seenUrls);
 
   return {
     groundedSources: sources,
     searchQueries,
+    hasRetrievalMetadata,
   };
 }
 
@@ -546,45 +713,82 @@ async function postGroqChatCompletion(params: {
 
 /**
  * Live Web Search via Groq `browser_search` (`tools: [{ type: 'browser_search' }]`).
- * INVARIANT: NEVER combines `browser_search` with `response_format`!
+ * INVARIANT 1: NEVER combines `browser_search` with `response_format`!
+ * INVARIANT 2: ONLY actual retrieval metadata counts as verified grounded sources
+ *              (ordinary prose URLs written by the model are NEVER counted as grounded).
  */
 export async function runGroqBrowserSearch(
   options: GroqBrowserSearchOptions,
 ): Promise<GroqBrowserSearchResult> {
   const model = (options.model || GROQ_DEFAULT_MODEL).trim() || GROQ_DEFAULT_MODEL;
+  const requireSearchTool = options.requireSearchTool !== false;
   const messages: Array<{ role: 'system' | 'user'; content: string }> = [];
   if (options.systemInstruction?.trim()) {
     messages.push({ role: 'system', content: options.systemInstruction.trim() });
   }
   messages.push({ role: 'user', content: options.prompt });
 
+  const maxCompletionTokens = options.maxCompletionTokens ?? 1400;
   const estimatedPromptTokens = estimateTokenCount(
     `${options.systemInstruction ?? ''}\n${options.prompt}`,
   );
+  const preflight = validateGroqPreflightBudget({
+    estimatedInputTokens: estimatedPromptTokens,
+    requestedCompletionTokens: maxCompletionTokens,
+    limitTokens: options.tpmLimitTokens,
+  });
+  if (!preflight.ok) {
+    throw new GroqApiError(
+      `اندازه درخواست جستجوی وب Groq از سقف TPM فراتر رفت: ${preflight.reason}`,
+      'tpm_exceeded',
+      { model },
+    );
+  }
 
-  // IMPORTANT: Explicitly omit `response_format` when sending `tools: [{ type: 'browser_search' }]`
-  const body: Record<string, unknown> = {
-    model,
-    messages,
-    tools: [{ type: 'browser_search' }],
-    tool_choice: 'auto',
-    temperature: 0.15,
-    max_completion_tokens: options.maxCompletionTokens ?? 2600,
-    reasoning_effort: options.reasoningEffort ?? 'medium',
+  let httpAttempts = 0;
+  const doRequest = async (toolChoice: 'required' | 'auto') => {
+    httpAttempts += 1;
+    // IMPORTANT: Explicitly omit `response_format` when sending `tools: [{ type: 'browser_search' }]`
+    const body: Record<string, unknown> = {
+      model,
+      messages,
+      tools: [{ type: 'browser_search' }],
+      tool_choice: toolChoice,
+      temperature: 0.15,
+      max_completion_tokens: maxCompletionTokens,
+      reasoning_effort: options.reasoningEffort ?? 'low',
+    };
+    return postGroqChatCompletion({
+      apiKey: options.apiKey,
+      model,
+      body,
+      timeoutMs: options.timeoutMs ?? DEFAULT_GROQ_TIMEOUT_MS,
+      signal: options.signal,
+      fetchImpl: options.fetchImpl,
+    });
   };
 
-  const result = await postGroqChatCompletion({
-    apiKey: options.apiKey,
-    model,
-    body,
-    timeoutMs: options.timeoutMs ?? DEFAULT_GROQ_TIMEOUT_MS,
-    signal: options.signal,
-    fetchImpl: options.fetchImpl,
-  });
+  let result: Awaited<ReturnType<typeof postGroqChatCompletion>>;
+  try {
+    result = await doRequest(requireSearchTool ? 'required' : 'auto');
+  } catch (err) {
+    if (
+      requireSearchTool &&
+      err instanceof GroqApiError &&
+      err.kind === 'bad_request' &&
+      /tool_choice|required/i.test(err.message)
+    ) {
+      await options.onBeforeAttempt?.({ attempt: 2, reason: 'tool_choice_auto_fallback' });
+      result = await doRequest('auto');
+    } else {
+      throw err;
+    }
+  }
 
-  const { groundedSources, searchQueries } = extractGroqBrowserSources(
+  const retrievedAtIso = new Date().toISOString();
+  const { groundedSources, searchQueries, hasRetrievalMetadata } = extractGroqBrowserSources(
     result.message,
-    result.content,
+    retrievedAtIso,
   );
 
   if (!result.content && groundedSources.length === 0) {
@@ -599,6 +803,12 @@ export async function runGroqBrowserSearch(
     model: result.model,
     groundedSources,
     searchQueries,
+    hasRetrievalMetadata,
+    verificationMetadataStatus:
+      hasRetrievalMetadata && groundedSources.length > 0
+        ? 'verified_retrieval_metadata'
+        : 'ungrounded',
+    httpAttempts,
     usage: result.usage,
     rateLimit: result.rateLimit,
     estimatedPromptTokens,
@@ -608,7 +818,8 @@ export async function runGroqBrowserSearch(
 /**
  * Structured JSON call via Groq `response_format`.
  * INVARIANT: NEVER includes `tools` / `browser_search`!
- * Attempts `json_schema` first and cleanly falls back to `json_object` if schema constraints are rejected.
+ * Uses `strict: true` automatically when the schema satisfies strict JSON schema constraints.
+ * Avoids blind unscheduled full-prompt retries on invalid JSON output.
  */
 export async function generateWithGroqStructured(
   options: GroqStructuredOptions,
@@ -620,9 +831,29 @@ export async function generateWithGroqStructured(
   }
   messages.push({ role: 'user', content: options.prompt });
 
+  const maxCompletionTokens = options.maxCompletionTokens ?? 1800;
   const estimatedPromptTokens = estimateTokenCount(
     `${options.systemInstruction ?? ''}\n${options.prompt}`,
   );
+  const preflight = validateGroqPreflightBudget({
+    estimatedInputTokens: estimatedPromptTokens,
+    requestedCompletionTokens: maxCompletionTokens,
+    limitTokens: options.tpmLimitTokens,
+  });
+  if (!preflight.ok) {
+    throw new GroqApiError(
+      `اندازه درخواست ساختاری Groq از سقف TPM فراتر رفت: ${preflight.reason}`,
+      'tpm_exceeded',
+      { model },
+    );
+  }
+
+  const strictSchemaUsed =
+    options.strictSchema !== undefined
+      ? options.strictSchema && isStrictJsonSchemaCompatible(options.jsonSchema)
+      : isStrictJsonSchemaCompatible(options.jsonSchema);
+
+  let httpAttempts = 0;
 
   const attemptStructured = async (
     useJsonSchema: boolean,
@@ -631,12 +862,13 @@ export async function generateWithGroqStructured(
     parsedJson: Record<string, unknown>;
     usedJsonSchemaMode: boolean;
   }> => {
+    httpAttempts += 1;
     const responseFormat: Record<string, unknown> = useJsonSchema
       ? {
           type: 'json_schema',
           json_schema: {
             name: options.schemaName,
-            strict: options.strictSchema ?? false,
+            strict: strictSchemaUsed,
             schema: options.jsonSchema,
           },
         }
@@ -647,8 +879,8 @@ export async function generateWithGroqStructured(
       messages,
       response_format: responseFormat,
       temperature: options.temperature ?? 0.2,
-      max_completion_tokens: options.maxCompletionTokens ?? 4096,
-      reasoning_effort: options.reasoningEffort ?? 'medium',
+      max_completion_tokens: maxCompletionTokens,
+      reasoning_effort: options.reasoningEffort ?? 'low',
     };
 
     const result = await postGroqChatCompletion({
@@ -677,20 +909,40 @@ export async function generateWithGroqStructured(
       parsedJson: first.parsedJson,
       model: first.result.model,
       usedJsonSchemaMode: first.usedJsonSchemaMode,
+      strictSchemaUsed,
+      httpAttempts,
       usage: first.result.usage,
       rateLimit: first.result.rateLimit,
       estimatedPromptTokens,
     };
   } catch (err) {
-    if (err instanceof GroqApiError && err.kind === 'schema_error') {
+    // Only fall back from json_schema -> json_object on an explicit HTTP 400 schema rejection
+    // (NOT by blindly re-sending a huge prompt after an unparseable response!).
+    const isServerSchemaRejection =
+      err instanceof GroqApiError && err.kind === 'schema_error' && err.status === 400;
+    if (isServerSchemaRejection && !options.disableInternalRetry) {
+      const fallbackPromptSuffix =
+        '\n\nIMPORTANT: Respond with ONE valid JSON object ONLY matching the requested keys.';
+      const retryEstimatedInput =
+        estimatedPromptTokens + estimateTokenCount(fallbackPromptSuffix);
+      const retryPreflight = validateGroqPreflightBudget({
+        estimatedInputTokens: retryEstimatedInput,
+        requestedCompletionTokens: maxCompletionTokens,
+        limitTokens: err.rateLimit?.limitTokens ?? options.tpmLimitTokens,
+      });
+      if (!retryPreflight.ok) {
+        throw err;
+      }
+      await options.onBeforeRetry?.({
+        reason: 'json_schema_400_fallback',
+        estimatedPromptTokens: retryEstimatedInput,
+      });
       const fallbackMessages = messages.map((m, idx) =>
         idx === messages.length - 1
-          ? {
-              ...m,
-              content: `${m.content}\n\nIMPORTANT: Respond with ONE valid JSON object ONLY matching the requested keys.`,
-            }
+          ? { ...m, content: `${m.content}${fallbackPromptSuffix}` }
           : m,
       );
+      httpAttempts += 1;
       const secondResult = await postGroqChatCompletion({
         apiKey: options.apiKey,
         model,
@@ -699,8 +951,8 @@ export async function generateWithGroqStructured(
           messages: fallbackMessages,
           response_format: { type: 'json_object' },
           temperature: options.temperature ?? 0.2,
-          max_completion_tokens: options.maxCompletionTokens ?? 4096,
-          reasoning_effort: options.reasoningEffort ?? 'medium',
+          max_completion_tokens: maxCompletionTokens,
+          reasoning_effort: options.reasoningEffort ?? 'low',
         },
         timeoutMs: options.timeoutMs ?? DEFAULT_GROQ_TIMEOUT_MS,
         signal: options.signal,
@@ -715,9 +967,11 @@ export async function generateWithGroqStructured(
         parsedJson: parsedFallback,
         model: secondResult.model,
         usedJsonSchemaMode: false,
+        strictSchemaUsed: false,
+        httpAttempts,
         usage: secondResult.usage,
         rateLimit: secondResult.rateLimit,
-        estimatedPromptTokens,
+        estimatedPromptTokens: retryEstimatedInput,
       };
     }
     throw err;
@@ -754,7 +1008,7 @@ export async function generateTextWithGroq(options: {
       model,
       messages,
       temperature: options.temperature ?? 0.25,
-      max_completion_tokens: options.maxCompletionTokens ?? 3200,
+      max_completion_tokens: options.maxCompletionTokens ?? 1800,
     },
     timeoutMs: options.timeoutMs ?? DEFAULT_GROQ_TIMEOUT_MS,
     signal: options.signal,

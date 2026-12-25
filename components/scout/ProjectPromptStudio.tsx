@@ -865,10 +865,12 @@ export function ProjectPromptStudio({
         recordGeminiTelemetry(res.modelUsed, fallbackNote);
       }
       setProjectGeminiResearch(targetProjectId, res);
+      const accumulated =
+        useResearch.getState().geminiResearchByProject[targetProjectId] ?? res;
       setGeminiByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
-          result: res,
+          result: accumulated,
           error: '',
         },
       }));
@@ -951,6 +953,9 @@ export function ProjectPromptStudio({
     geminiScriptAbortRef.current?.abort();
     const controller = new AbortController();
     geminiScriptAbortRef.current = controller;
+    const auditStartsWithGroq =
+      aiProviderMode === 'groq' ||
+      (aiProviderMode === 'auto' && !geminiApiKey && Boolean(groqApiKey));
     setGeminiScriptAuditByProject((prev) => ({
       ...prev,
       [targetProjectId]: {
@@ -1034,10 +1039,16 @@ export function ProjectPromptStudio({
     } catch (err) {
       if (err instanceof Error && err.name === 'AbortError') return;
       void persistGeminiQuotaLedger();
-      const msg = err instanceof Error ? err.message : 'تحلیل عمیق با Gemini ناموفق بود.';
-      if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
-      else if (msg.includes('سهمیه روزانه')) markGemini('Quota');
-      else if (geminiStatus === 'Quota') markGemini('Not tested');
+      const msg = err instanceof Error ? err.message : 'تحلیل عمیق با هوش مصنوعی ناموفق بود.';
+      if (msg.includes('نامعتبر') || msg.includes('invalid')) {
+        if (auditStartsWithGroq) markGroq('Invalid');
+        else markGemini('Invalid');
+      } else if (msg.includes('سهمیه روزانه')) {
+        if (auditStartsWithGroq) markGroq('Quota');
+        else markGemini('Quota');
+      } else if (!auditStartsWithGroq && geminiStatus === 'Quota') {
+        markGemini('Not tested');
+      }
       if (mountedRef.current) {
         setGeminiScriptAuditByProject((prev) => ({
           ...prev,
@@ -1150,7 +1161,7 @@ export function ProjectPromptStudio({
             glossaryCount: built.glossaryCount,
             verifiedUrlCount: built.audit.verifiedUrlCount,
           }),
-          'موتور تحقیق آفلاین خاموش است — در انتظار «تحقیق با Gemini»',
+          'موتور تحقیق آفلاین خاموش است — در انتظار «تحقیق هوشمند»',
         ];
 
   const titleIsFa = hasPersianScript(project.name);
@@ -1418,12 +1429,12 @@ export function ProjectPromptStudio({
           <View style={styles.cardHeaderRow}>
             <View style={styles.cardTitleGroup}>
               <Sparkles size={16} color={palette.nebula} strokeWidth={2} />
-              <Text style={[styles.cardTitle, styles.faRtl]}>دستیار هوشمند تحقیق Gemini</Text>
+              <Text style={[styles.cardTitle, styles.faRtl]}>دستیار هوشمند تحقیق</Text>
             </View>
             {geminiRunning ? (
               <PressableFeedback
                 accessibilityRole="button"
-                accessibilityLabel="توقف دستیار Gemini"
+                accessibilityLabel="توقف تحقیق هوشمند"
                 onPress={handleCancelGeminiResearch}
                 style={[styles.liveBtn, styles.liveBtnStop]}
               >
@@ -1435,7 +1446,7 @@ export function ProjectPromptStudio({
             ) : (
               <PressableFeedback
                 accessibilityRole="button"
-                accessibilityLabel="اجرای تحقیق هوشمند با Gemini"
+                accessibilityLabel="اجرای تحقیق هوشمند"
                 onPress={() => void handleStartGeminiResearch()}
                 style={[styles.liveBtn, styles.liveBtnStart]}
               >
@@ -1445,17 +1456,18 @@ export function ProjectPromptStudio({
                   <Sparkles size={14} color={palette.nebula} strokeWidth={2.1} />
                 )}
                 <Text style={[styles.liveBtnText, styles.faRtl, { color: palette.nebula }]}>
-                  {geminiResult ? 'اجرای مجدد' : 'تحقیق با Gemini'}
+                  {geminiResult ? 'اجرای مجدد' : 'تحقیق هوشمند'}
                 </Text>
               </PressableFeedback>
             )}
           </View>
 
           <Text style={[styles.cardSubtext, styles.faRtl]}>
-            اخبار داخلی اپ (Space News / YouTube News) به این بخش متصل نیستند. Gemini به‌عنوان مدیر
-            تحقیق، ابتدا نقشه کوئری‌ها را می‌سازد، ۴ موتور داخلی (یوتیوب، رادار، پایتون اسکات و آنالیز
-            کانال) و اطلاعات ویدئو را صدا می‌زند، نتایج را بازبینی و در صورت نیاز اصلاح می‌کند، تحقیق
-            زنده وب علمی انجام می‌دهد و سپس کامپایلر محلی پرامپت کامل را می‌سازد.
+            اخبار داخلی اپ (Space News / YouTube News) به این بخش متصل نیستند. دستیار هوشمند تحقیق
+            ابتدا نقشه کوئری‌ها را می‌سازد، ۴ موتور داخلی (یوتیوب، رادار، پایتون اسکات و آنالیز
+            کانال) و اطلاعات ویدئو را اجرا می‌کند، نتایج را بازبینی و در صورت نیاز بازیابی می‌کند،
+            تحقیق زنده وب علمی انجام می‌دهد و داده‌های جدید را بدون حذف نتایج قبلی پروژه انباشت
+            می‌کند.
           </Text>
 
           <View style={styles.segmentTrack}>
@@ -1611,7 +1623,7 @@ export function ProjectPromptStudio({
                         : geminiResult.functionCallingOutcome === 'deterministic_fallback'
                           ? ' · Deterministic Fallback'
                           : geminiResult.functionCallingOutcome === 'gemini_failed'
-                            ? ' · Gemini Failed'
+                            ? ' · Planning Failed'
                             : geminiResult.orchestrationMode
                               ? ` · ${
                                   geminiResult.orchestrationMode === 'four_engine_direct'
@@ -1634,28 +1646,32 @@ export function ProjectPromptStudio({
                     {geminiResult.researchSnapshot?.freshness
                       ? ` · ${geminiResult.researchSnapshot.freshness}`
                       : ''}
+                    {geminiResult.accumulationMeta &&
+                    geminiResult.accumulationMeta.accumulatedRunsCount > 1
+                      ? ` · accumulated(${geminiResult.accumulationMeta.accumulatedRunsCount})`
+                      : ''}
                     {geminiResult.budgetSummary
-                      ? ` · ${geminiResult.budgetSummary.httpAttemptsUsed}/${geminiResult.budgetSummary.maxHttpAttempts} http · ${geminiResult.budgetSummary.geminiApiCalls ?? geminiResult.budgetSummary.httpAttemptsUsed} api · ${geminiResult.budgetSummary.totalToolCalls} tools`
+                      ? ` · ${geminiResult.budgetSummary.httpAttemptsUsed}/${geminiResult.budgetSummary.maxHttpAttempts} http · ${(geminiResult.budgetSummary.geminiApiCalls ?? 0) + (geminiResult.budgetSummary.groqApiCalls ?? 0)} api · ${geminiResult.budgetSummary.totalToolCalls} tools`
                       : typeof geminiResult.httpAttempts === 'number'
                         ? ` · ${geminiResult.httpAttempts} http`
                         : ''}
                     {' · '}
                     {geminiResult.liveResearchStatus === 'grounded'
-                      ? 'Google Grounded'
+                      ? 'Web Grounded'
                       : geminiResult.liveResearchStatus === 'unavailable'
                         ? 'Web Grounding Unavailable'
                         : geminiResult.liveResearchStatus === 'failed'
-                          ? 'Partial (Gemini Failed)'
+                          ? 'Partial (AI Failed)'
                           : geminiResult.liveResearchStatus === 'ungrounded'
                             ? 'Ungrounded'
                             : geminiResult.sourceMode === 'google_grounded'
-                              ? 'Google Grounded'
+                              ? 'Web Grounded'
                               : '4-Engine Only'}
                   </Text>
                   <Text style={[styles.liveSummaryText, styles.faRtl]}>
                     {displayFaText(
                       geminiResult.researchSnapshot
-                        ? `۴ موتور: YT=${geminiResult.researchSnapshot.youtubeSearch.status}(${geminiResult.researchSnapshot.youtubeSearch.includedCount}) · Radar=${geminiResult.researchSnapshot.opportunityRadar.status}(${geminiResult.researchSnapshot.opportunityRadar.includedCount}) · Python=${geminiResult.researchSnapshot.pythonScout.status}(${geminiResult.researchSnapshot.pythonScout.includedCount}) · Channels=${geminiResult.researchSnapshot.channelAnalyzer.status}(${geminiResult.researchSnapshot.channelAnalyzer.includedCount}) · وب زنده: ${geminiResult.counts.webFindingsCount}${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک)` : ''}${(geminiResult.externalVideoCandidates?.length ?? 0) > 0 ? ` · کاندید وب: ${geminiResult.externalVideoCandidates?.length}` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`
+                        ? `۴ موتور: YT=${geminiResult.researchSnapshot.youtubeSearch.status}(${geminiResult.researchSnapshot.youtubeSearch.includedCount}) · Radar=${geminiResult.researchSnapshot.opportunityRadar.status}(${geminiResult.researchSnapshot.opportunityRadar.includedCount}) · Python=${geminiResult.researchSnapshot.pythonScout.status}(${geminiResult.researchSnapshot.pythonScout.includedCount}) · Channels=${geminiResult.researchSnapshot.channelAnalyzer.status}(${geminiResult.researchSnapshot.channelAnalyzer.includedCount}) · وب زنده: ${geminiResult.counts.webFindingsCount}${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک)` : ''}${(geminiResult.verifiedWebDomainsCount ?? 0) > 0 ? ` · ${geminiResult.verifiedWebDomainsCount} دامنه` : ''}${(geminiResult.externalVideoCandidates?.length ?? 0) > 0 ? ` · کاندید وب: ${geminiResult.externalVideoCandidates?.length}` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`
                         : `تأییدشده: ${geminiResult.counts.youtubeAccepted}/${geminiResult.counts.youtubeRaw} یوتیوب · ${geminiResult.counts.radarAccepted}/${geminiResult.counts.radarRaw} رادار · ${geminiResult.counts.pythonAccepted}/${geminiResult.counts.pythonRaw} پایتون · ${geminiResult.counts.channelsAccepted}/${geminiResult.counts.channelsRaw} کانال · ${geminiResult.counts.webFindingsCount} یافته علمی${geminiResult.counts.groundedSourcesCount > 0 ? ` (${geminiResult.counts.groundedSourcesCount} لینک وب)` : ''} | حذف نویز: ${geminiResult.counts.rejectedTotal}`,
                     )}
                   </Text>
@@ -1863,7 +1879,7 @@ export function ProjectPromptStudio({
                   {geminiResult.audit.rejectedItems.length > 0 && (
                     <View style={{ gap: 4 }}>
                       <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                        موارد نامرتبط حذف‌شده توسط Gemini ({geminiResult.audit.rejectedItems.length}
+                        موارد نامرتبط حذف‌شده ({geminiResult.audit.rejectedItems.length}
                         ):
                       </Text>
                       {geminiResult.audit.rejectedItems.slice(0, 8).map((item) => (
@@ -1972,7 +1988,7 @@ export function ProjectPromptStudio({
                 (geminiResult?.audit.episodeBrief?.recommendedTitles.length ?? 0) > 0 && (
                   <View style={{ gap: 5 }}>
                     <Text style={[styles.toneHint, styles.faRtl]}>
-                      انتخاب سریع از تیترهای پیشنهادی Gemini (یا تیتر خودت را پایین بچسبان):
+                      انتخاب سریع از تیترهای پیشنهادی (یا تیتر خودت را پایین بچسبان):
                     </Text>
                     <View style={styles.chipRow}>
                       {geminiResult?.audit.episodeBrief?.recommendedTitles.map((titleSeed) => {
@@ -2793,7 +2809,7 @@ export function ProjectPromptStudio({
           <Text style={[styles.noticeText, styles.faRtl]}>
             تحقیق آفلاین خودکار غیرفعال است؛ این پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است. برای
             دریافت مرجع‌های ممیزی‌شده یوتیوب، رادار، پایتون اسکات، آنالیز کانال و منابع زنده وب علمی
-            دکمه «تحقیق با Gemini» را بزنید.
+            دکمه «تحقیق هوشمند» را بزنید.
           </Text>
         </View>
       )}
@@ -2893,7 +2909,7 @@ export function ProjectPromptStudio({
                 {geminiResult && !isManualMode && (
                   <View style={[styles.lenChip, styles.lenChipActive]}>
                     <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                      خروجی تأییدشده Gemini
+                      خروجی تأییدشده تحقیق هوشمند
                     </Text>
                   </View>
                 )}
@@ -2903,7 +2919,7 @@ export function ProjectPromptStudio({
               </>
             ) : (
               <Text style={[styles.previewCount, styles.faRtl]}>
-                بررسی آفلاین + تحلیل عمیق Gemini
+                بررسی آفلاین + تحلیل عمیق هوشمند
               </Text>
             )}
             {isWideDesktop && (
@@ -2971,7 +2987,7 @@ export function ProjectPromptStudio({
                   style={[styles.lenChip, styles.lenChipActive]}
                 >
                   <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                    {geminiScriptBusy ? 'در حال تحلیل Gemini…' : 'تحلیل عمیق با Gemini'}
+                    {geminiScriptBusy ? 'در حال تحلیل عمیق…' : 'تحلیل عمیق با هوش مصنوعی'}
                   </Text>
                 </PressableFeedback>
                 {scriptAudit?.extraction.extracted && (
@@ -3161,7 +3177,7 @@ export function ProjectPromptStudio({
                   <View style={styles.extractionBannerTextCol}>
                     <Text style={[styles.extractionTitle, styles.faRtl]}>
                       {displayFaText(
-                        `تحلیل هوشمند Gemini (${activeGeminiScriptAudit.modelUsed}) — امتیاز ${activeGeminiScriptAudit.overallScore}/100`,
+                        `تحلیل هوشمند (${activeGeminiScriptAudit.modelUsed}) — امتیاز ${activeGeminiScriptAudit.overallScore}/100`,
                       )}
                     </Text>
                     <Text style={[styles.checkerMetricsText, styles.faRtl]}>
@@ -3206,8 +3222,8 @@ export function ProjectPromptStudio({
                   <Action
                     title={
                       copiedTarget === 'fix'
-                        ? 'پرامپت اصلاح Gemini کپی شد'
-                        : 'کپی پرامپت اصلاح جراحی Gemini'
+                        ? 'پرامپت اصلاح کپی شد'
+                        : 'کپی پرامپت اصلاح جراحی'
                     }
                     tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
                     onPress={() => void handleCopyText('fix')}

@@ -46,6 +46,7 @@ import { createTtlCache } from './gemini-quota-manager';
 import {
   GROQ_DEFAULT_MODEL,
   GroqApiError,
+  calibrateTokenEstimate,
   generateWithGroqStructured,
   runGroqBrowserSearch,
   type GroqBrowserSearchOptions,
@@ -55,6 +56,7 @@ import {
   type GroqStructuredResult,
 } from './groq-client';
 import {
+  GROQ_STAGE_BUDGETS,
   RESEARCH_DIRECTOR_PROMPT_TEMPLATE_VERSION,
   STAGE2_PLAN_JSON_SCHEMA,
   STAGE5_SYNTHESIS_JSON_SCHEMA,
@@ -66,6 +68,15 @@ import {
   estimateTokenCount,
   type ResearchDirectorCommonContextInput,
 } from './research-director-prompts';
+import {
+  buildRecoveryQueryVariants,
+  classifyDetailedEngineOutcome,
+  countUniqueWebDomains,
+  extractChannelTargetFromPythonRow,
+  extractVideoIdFromPythonRow,
+  resolveTwoTrackYouTubeFilters,
+  validateAndDisambiguateQuery,
+} from './research-quality-helpers';
 import type { ScienceSearchParams, ScienceSearchResult } from './science-search';
 import type {
   AiFailoverEvent,
@@ -357,12 +368,14 @@ export function discoverTopChannelsFromSnapshot(
     subs: number,
     breakout: number,
   ) => {
-    const id = (channelId ?? '').trim();
-    if (!/^UC[a-zA-Z0-9_-]{22}$/.test(id)) return;
+    const target = (channelId ?? '').trim();
+    const isValidChannelId = /^UC[a-zA-Z0-9_-]{22}$/.test(target);
+    const isValidHandle = /^@[a-zA-Z0-9._-]{3,40}$/.test(target);
+    if (!isValidChannelId && !isValidHandle) return;
     if (NOISE_CHANNEL_RE.test(title)) return;
     if (!options?.allowSmallChannels && subs > 0 && subs < 5_000) return;
 
-    const existing = byId.get(id);
+    const existing = byId.get(target);
     if (existing) {
       existing.appearances += 1;
       if (views > existing.maxViews) existing.maxViews = views;
@@ -372,9 +385,9 @@ export function discoverTopChannelsFromSnapshot(
       if (!existing.title && title) existing.title = title;
       return;
     }
-    byId.set(id, {
-      channelId: id,
-      title: title.trim() || id,
+    byId.set(target, {
+      channelId: target,
+      title: title.trim() || target,
       appearances: 1,
       maxViews: views,
       maxBreakout: breakout,
@@ -395,12 +408,16 @@ export function discoverTopChannelsFromSnapshot(
     upsert(c.video.channelId, c.video.channel, 'Radar', views, subs, breakout);
   }
   for (const row of snapshot.pythonResponse?.rows ?? []) {
-    const rawId = safeStr(row['Channel ID'] ?? row.channel_id ?? row.channelId).trim();
+    // Extract real UC... channel ID or @handle from Channel ID, Channel URL, or Handle columns
+    // (scout.py emits Channel URL and Handle, NOT Channel ID). Never use display name Creator as ID.
+    const extracted = extractChannelTargetFromPythonRow(row);
     const f = extractPythonRowFields(row);
     const views = parseCompactCountNumber(f.views);
     const subs = parseCompactCountNumber(f.subscribers);
     const breakout = Number.parseFloat(f.breakout.replace(/x/i, '')) || 0;
-    upsert(rawId, f.channel, 'Python', views, subs, breakout);
+    if (extracted) {
+      upsert(extracted.target, f.channel, 'Python', views, subs, breakout);
+    }
   }
 
   return [...byId.values()]
@@ -2179,9 +2196,6 @@ export async function runGeminiOrchestratedResearch(
   });
 
   const disambiguatedQuery = buildDisambiguatedTopicQuery(topic);
-  const preferredDuration: Options['duration'] = input.mode === 'short' ? 'short' : 'long';
-  const hasExplicitDuration = input.mode === 'short' || input.mode === 'long';
-  const hasExplicitLanguage = input.searchLanguage === 'en' || input.searchLanguage === 'fa';
   const explicitDays =
     typeof input.searchDays === 'number' &&
     Number.isFinite(input.searchDays) &&
@@ -2189,9 +2203,25 @@ export async function runGeminiOrchestratedResearch(
       ? Math.round(input.searchDays)
       : undefined;
   const hasExplicitDays = explicitDays !== undefined;
+  const longLengthHint =
+    input.targetLength === '8-10m' || input.targetLength === '12-15m' || input.targetLength === '18-25m'
+      ? input.targetLength
+      : undefined;
+  const twoTrackFilters = resolveTwoTrackYouTubeFilters({
+    mode: input.mode,
+    lengthLabel: input.lengthLabel,
+    longLength: longLengthHint,
+    explicitDays,
+    topic,
+  });
+  const preferredDuration: Options['duration'] = twoTrackFilters.duration;
+  const hasExplicitDuration =
+    (input.mode === 'short' || input.mode === 'long') && preferredDuration !== 'any';
+  const hasExplicitLanguage = input.searchLanguage === 'en' || input.searchLanguage === 'fa';
   const searchLang: 'en' | 'fa' = hasExplicitLanguage && input.searchLanguage ? input.searchLanguage : 'en';
   const searchRegion: '' | 'US' | 'GB' | 'DE' | 'JP' | 'IR' = input.searchRegion ?? '';
-  const searchDays = explicitDays ?? 365;
+  const searchDays = twoTrackFilters.ytDays;
+  const radarDays = twoTrackFilters.radarDays;
 
   const ytOptions: Options = {
     order: 'relevance',
@@ -2204,20 +2234,12 @@ export async function runGeminiOrchestratedResearch(
   const radarOptions: Options = {
     order: 'viewCount',
     duration: preferredDuration,
-    days: Math.min(searchDays, 180),
+    days: radarDays,
     count: 30,
     language: searchLang,
     regionCode: searchRegion,
   };
-  const pythonSince: GeminiPythonScoutPlan['since'] = !hasExplicitDays
-    ? 'year'
-    : searchDays <= 1
-      ? 'today'
-      : searchDays <= 7
-        ? 'week'
-        : searchDays <= 31
-          ? 'month'
-          : 'year';
+  const pythonSince: GeminiPythonScoutPlan['since'] = twoTrackFilters.pythonSince;
   const pythonPlan: GeminiPythonScoutPlan = {
     enabled: isAndroid && hasYouTubeKey,
     topic: disambiguatedQuery,
@@ -2494,12 +2516,31 @@ export async function runGeminiOrchestratedResearch(
   const scheduleAiCall = async <T>(
     stage: GeminiResearchStage,
     fn: (provider: AiProviderId) => Promise<T>,
+    budgetMeta?: { estimatedInputTokens?: number; completionBudgetTokens?: number; model?: string },
   ): Promise<T> => {
-    if (isAiSchedulerInstance(options?.scheduler) && scheduler.getRemainingWaitMs() > 0) {
+    if (isAiSchedulerInstance(options?.scheduler) && scheduler.getRemainingWaitMs(activeProvider) > 0) {
       recordStage('scheduler_wait', `${activeProvider}:${stage}`);
     }
-    return scheduler.schedule({ provider: activeProvider, stage }, () => fn(activeProvider), options?.signal);
+    return scheduler.schedule(
+      {
+        provider: activeProvider,
+        stage,
+        model: budgetMeta?.model ?? (activeProvider === 'groq' ? groqModel : modelUsed || effectiveSelectedModel),
+        estimatedInputTokens: budgetMeta?.estimatedInputTokens,
+        completionBudgetTokens: budgetMeta?.completionBudgetTokens,
+      },
+      () => fn(activeProvider),
+      options?.signal,
+    );
   };
+
+  const failureDomains = new Set<
+    'planning' | 'engine' | 'web_retrieval' | 'synthesis' | 'insufficient_evidence' | 'fatal'
+  >();
+  let channelExtractionNote: string | undefined;
+  let webVerificationMetadataStatus: GeminiResearchResult['webVerificationMetadataStatus'] =
+    'ungrounded';
+  let groqCharsPerToken = 3.5;
 
   // ── STAGE 1: PREPARE CONTEXT (IMMUTABLE SNAPSHOT) ──
   recordStage('prepare_context', RESEARCH_DIRECTOR_PROMPT_TEMPLATE_VERSION);
@@ -2522,6 +2563,7 @@ export async function runGeminiOrchestratedResearch(
     workflow: input.workflow,
     tone: input.tone,
     lengthLabel: input.lengthLabel,
+    longLength: longLengthHint,
     audienceDepth: input.audienceDepth,
     pillar: resolvedPillar,
     narrativeMode: resolvedNarrativeMode,
@@ -2554,7 +2596,7 @@ export async function runGeminiOrchestratedResearch(
       query: disambiguatedQuery,
       order: 'viewCount',
       duration: preferredDuration,
-      days: Math.min(searchDays, 180),
+      days: radarDays,
       count: 30,
       language: searchLang,
       region: searchRegion,
@@ -2637,81 +2679,173 @@ export async function runGeminiOrchestratedResearch(
       const promptChars = built.systemInstruction.length + built.userPrompt.length;
       const estimatedPromptTokens = estimateTokenCount(
         `${built.systemInstruction}\n${built.userPrompt}`,
+        provider === 'groq' ? groqCharsPerToken : 3.5,
       );
 
       if (provider === 'groq') {
+        const stageCap =
+          params.stage === 'planning_request'
+            ? GROQ_STAGE_BUDGETS.planning_request.maxCompletionTokens
+            : params.stage === 'curation_synthesis'
+              ? GROQ_STAGE_BUDGETS.curation_synthesis.maxCompletionTokens
+              : GROQ_STAGE_BUDGETS.sufficiency_gate.maxCompletionTokens;
+        const groqMaxOut = Math.min(params.maxOutputTokens, stageCap);
+        const groqBudget = scheduler.getRemainingGroqTokenBudget();
         groqCallCount += 1;
-        const gRes = await callGroqStructured({
-          apiKey: groqKey,
-          model: groqModel,
-          systemInstruction: built.systemInstruction,
-          prompt: built.userPrompt,
-          schemaName: params.schemaName,
-          jsonSchema: params.jsonSchema,
-          reasoningEffort: 'low',
-          maxCompletionTokens: params.maxOutputTokens,
-          signal: options?.signal,
-        });
-        callSucceeded = true;
-        modelUsed = gRes.model || groqModel;
-        if (gRes.rateLimit) options?.deps?.onGroqRateLimit?.(gRes.rateLimit);
-        pushTokenBudget({
-          stage: params.stage,
-          provider: 'groq',
-          model: modelUsed,
-          promptChars,
-          estimatedPromptTokens: gRes.estimatedPromptTokens || estimatedPromptTokens,
-          compacted: Boolean(built.compacted),
-        });
-        return {
-          parsed: gRes.parsedJson,
-          rawText: gRes.text,
-          model: modelUsed,
-        };
+        try {
+          const gRes = await callGroqStructured({
+            apiKey: groqKey,
+            model: groqModel,
+            systemInstruction: built.systemInstruction,
+            prompt: built.userPrompt,
+            schemaName: params.schemaName,
+            jsonSchema: params.jsonSchema,
+            reasoningEffort: 'low',
+            maxCompletionTokens: groqMaxOut,
+            tpmLimitTokens: groqBudget.limitTokens,
+            onBeforeRetry: () => {
+              groqCallCount += 1;
+            },
+            signal: options?.signal,
+          });
+          callSucceeded = true;
+          modelUsed = gRes.model || groqModel;
+          if (gRes.rateLimit) {
+            scheduler.recordRateLimit('groq', { ...gRes.rateLimit, model: modelUsed });
+            options?.deps?.onGroqRateLimit?.(gRes.rateLimit);
+          }
+          if (gRes.usage) {
+            scheduler.recordUsage('groq', { ...gRes.usage, model: modelUsed }, params.stage);
+            groqCharsPerToken = calibrateTokenEstimate(
+              promptChars,
+              gRes.usage.promptTokens,
+              groqCharsPerToken,
+            );
+          }
+          pushTokenBudget({
+            stage: params.stage,
+            provider: 'groq',
+            model: modelUsed,
+            promptChars,
+            estimatedPromptTokens: gRes.estimatedPromptTokens || estimatedPromptTokens,
+            estimatedCompletionTokens: groqMaxOut,
+            actualPromptTokens: gRes.usage?.promptTokens,
+            actualCompletionTokens: gRes.usage?.completionTokens,
+            budgetCeilingTokens: groqBudget.limitTokens,
+            compacted: Boolean(built.compacted),
+            timestamp: new Date().toISOString(),
+          });
+          return {
+            parsed: gRes.parsedJson,
+            rawText: gRes.text,
+            model: modelUsed,
+          };
+        } catch (groqErr) {
+          if (groqErr instanceof GroqApiError) {
+            scheduler.recordRateLimit('groq', {
+              ...groqErr.rateLimit,
+              retryAfterMs: groqErr.retryDelayMs,
+              errorKind: groqErr.kind,
+              model: groqModel,
+            });
+            if (groqErr.rateLimit) options?.deps?.onGroqRateLimit?.(groqErr.rateLimit);
+            pushTokenBudget({
+              stage: params.stage,
+              provider: 'groq',
+              model: groqModel,
+              promptChars,
+              estimatedPromptTokens,
+              estimatedCompletionTokens: groqMaxOut,
+              budgetCeilingTokens: groqBudget.limitTokens,
+              compacted: Boolean(built.compacted),
+              errorKind: groqErr.kind,
+              timestamp: new Date().toISOString(),
+            });
+          }
+          throw groqErr;
+        }
       }
 
       logicalGeminiTurns += 1;
-      const res = await trackedCallGemini({
-        apiKey: geminiKey,
-        systemInstruction: built.systemInstruction,
-        prompt: built.userPrompt,
-        selectedModel: effectiveSelectedModel,
-        discoveredModels: effectiveDiscoveredModels,
-        enableGoogleSearch: false,
-        jsonMode: true,
-        thinkingMode: 'low',
-        taskTier: params.taskTier === 'strong' ? 'balanced' : (params.taskTier ?? 'balanced'),
-        maxOutputTokens: params.maxOutputTokens,
-        session,
-        signal: options?.signal,
-        onModelAttempt: (m) => {
-          modelUsed = m;
-        },
-      });
-      callSucceeded = true;
-      modelUsed = res.model || modelUsed;
-      pushFallbackEvents(res.fallbackHistory);
-      pushTokenBudget({
-        stage: params.stage,
-        provider: 'gemini',
-        model: modelUsed || effectiveSelectedModel,
-        promptChars,
-        estimatedPromptTokens,
-        compacted: Boolean(built.compacted),
-      });
-      return {
-        parsed: asRecord(extractJsonFromGeminiText(res.text)),
-        rawText: res.text,
-        model: modelUsed,
-      };
+      try {
+        const res = await trackedCallGemini({
+          apiKey: geminiKey,
+          systemInstruction: built.systemInstruction,
+          prompt: built.userPrompt,
+          selectedModel: effectiveSelectedModel,
+          discoveredModels: effectiveDiscoveredModels,
+          enableGoogleSearch: false,
+          jsonMode: true,
+          thinkingMode: 'low',
+          taskTier: params.taskTier === 'strong' ? 'balanced' : (params.taskTier ?? 'balanced'),
+          maxOutputTokens: params.maxOutputTokens,
+          session,
+          signal: options?.signal,
+          onModelAttempt: (m) => {
+            modelUsed = m;
+          },
+        });
+        callSucceeded = true;
+        modelUsed = res.model || modelUsed;
+        pushFallbackEvents(res.fallbackHistory);
+        pushTokenBudget({
+          stage: params.stage,
+          provider: 'gemini',
+          model: modelUsed || effectiveSelectedModel,
+          promptChars,
+          estimatedPromptTokens,
+          estimatedCompletionTokens: params.maxOutputTokens,
+          compacted: Boolean(built.compacted),
+          timestamp: new Date().toISOString(),
+        });
+        return {
+          parsed: asRecord(extractJsonFromGeminiText(res.text)),
+          rawText: res.text,
+          model: modelUsed,
+        };
+      } catch (gemErr) {
+        if (gemErr instanceof GeminiApiError && gemErr.retryDelayMs) {
+          scheduler.recordRateLimit('gemini', {
+            retryAfterMs: gemErr.retryDelayMs,
+            errorKind: gemErr.kind,
+            model: gemErr.model,
+          });
+        }
+        throw gemErr;
+      }
     };
 
+    const previewBuilt = params.buildPrompt(activeProvider);
+    const previewInputTokens = estimateTokenCount(
+      `${previewBuilt.systemInstruction}\n${previewBuilt.userPrompt}`,
+      activeProvider === 'groq' ? groqCharsPerToken : 3.5,
+    );
+    const previewCompTokens =
+      activeProvider === 'groq'
+        ? Math.min(
+            params.maxOutputTokens,
+            params.stage === 'planning_request'
+              ? GROQ_STAGE_BUDGETS.planning_request.maxCompletionTokens
+              : params.stage === 'curation_synthesis'
+                ? GROQ_STAGE_BUDGETS.curation_synthesis.maxCompletionTokens
+                : GROQ_STAGE_BUDGETS.sufficiency_gate.maxCompletionTokens,
+          )
+        : params.maxOutputTokens;
+
     try {
-      return await scheduleAiCall(params.stage, (provider) => runWithProvider(provider));
+      return await scheduleAiCall(params.stage, (provider) => runWithProvider(provider), {
+        estimatedInputTokens: previewInputTokens,
+        completionBudgetTokens: previewCompTokens,
+      });
     } catch (err: unknown) {
       if (err instanceof Error && err.name === 'AbortError') throw err;
       if (triggerFailoverToGroq(params.stage, err)) {
-        return await scheduleAiCall(params.stage, (provider) => runWithProvider(provider));
+        const groqBuilt = params.buildPrompt('groq');
+        return await scheduleAiCall('planning_request' === params.stage ? 'planning_request' : params.stage, (provider) => runWithProvider(provider), {
+          estimatedInputTokens: estimateTokenCount(`${groqBuilt.systemInstruction}\n${groqBuilt.userPrompt}`, groqCharsPerToken),
+          completionBudgetTokens: GROQ_STAGE_BUDGETS.curation_synthesis.maxCompletionTokens,
+          model: groqModel,
+        });
       }
       throw err;
     }
@@ -2730,35 +2864,75 @@ export async function runGeminiOrchestratedResearch(
       const promptChars = built.systemInstruction.length + built.userPrompt.length;
       const estimatedPromptTokens = estimateTokenCount(
         `${built.systemInstruction}\n${built.userPrompt}`,
+        provider === 'groq' ? groqCharsPerToken : 3.5,
       );
 
       if (provider === 'groq') {
+        const groqBudget = scheduler.getRemainingGroqTokenBudget();
+        const groqSearchMaxOut = GROQ_STAGE_BUDGETS.web_research.maxCompletionTokens;
         groqCallCount += 1;
-        const gSearch = await callGroqSearch({
-          apiKey: groqKey,
-          model: groqModel,
-          systemInstruction: built.systemInstruction,
-          prompt: built.userPrompt,
-          reasoningEffort: 'low',
-          maxCompletionTokens: 3072,
-          signal: options?.signal,
-        });
-        callSucceeded = true;
-        modelUsed = gSearch.model || groqModel;
-        if (gSearch.rateLimit) options?.deps?.onGroqRateLimit?.(gSearch.rateLimit);
-        if (gSearch.groundedSources.length > 0) grounded = true;
-        pushGroundedSources(gSearch.groundedSources);
-        allSearchQueries.push(...gSearch.searchQueries);
-        if (gSearch.text) groundingBriefText += `\n${gSearch.text}`;
-        pushTokenBudget({
-          stage: 'web_research',
-          provider: 'groq',
-          model: modelUsed,
-          promptChars,
-          estimatedPromptTokens: gSearch.estimatedPromptTokens || estimatedPromptTokens,
-          compacted: false,
-        });
-        return allGroundedSources.length - beforeCount;
+        try {
+          const gSearch = await callGroqSearch({
+            apiKey: groqKey,
+            model: groqModel,
+            systemInstruction: built.systemInstruction,
+            prompt: built.userPrompt,
+            reasoningEffort: 'low',
+            maxCompletionTokens: groqSearchMaxOut,
+            requireSearchTool: input.requireWebVerification !== false,
+            tpmLimitTokens: groqBudget.limitTokens,
+            onBeforeAttempt: () => {
+              groqCallCount += 1;
+            },
+            signal: options?.signal,
+          });
+          callSucceeded = true;
+          modelUsed = gSearch.model || groqModel;
+          if (gSearch.rateLimit) {
+            scheduler.recordRateLimit('groq', { ...gSearch.rateLimit, model: modelUsed });
+            options?.deps?.onGroqRateLimit?.(gSearch.rateLimit);
+          }
+          if (gSearch.usage) {
+            scheduler.recordUsage('groq', { ...gSearch.usage, model: modelUsed }, 'web_research');
+            groqCharsPerToken = calibrateTokenEstimate(
+              promptChars,
+              gSearch.usage.promptTokens,
+              groqCharsPerToken,
+            );
+          }
+          if (gSearch.groundedSources.length > 0) {
+            grounded = true;
+            webVerificationMetadataStatus = 'verified_retrieval_metadata';
+          }
+          pushGroundedSources(gSearch.groundedSources);
+          allSearchQueries.push(...gSearch.searchQueries);
+          if (gSearch.text) groundingBriefText += `\n${gSearch.text}`;
+          pushTokenBudget({
+            stage: 'web_research',
+            provider: 'groq',
+            model: modelUsed,
+            promptChars,
+            estimatedPromptTokens: gSearch.estimatedPromptTokens || estimatedPromptTokens,
+            estimatedCompletionTokens: groqSearchMaxOut,
+            actualPromptTokens: gSearch.usage?.promptTokens,
+            actualCompletionTokens: gSearch.usage?.completionTokens,
+            budgetCeilingTokens: groqBudget.limitTokens,
+            compacted: false,
+            timestamp: new Date().toISOString(),
+          });
+          return allGroundedSources.length - beforeCount;
+        } catch (groqErr) {
+          if (groqErr instanceof GroqApiError) {
+            scheduler.recordRateLimit('groq', {
+              ...groqErr.rateLimit,
+              retryAfterMs: groqErr.retryDelayMs,
+              errorKind: groqErr.kind,
+              model: groqModel,
+            });
+            if (groqErr.rateLimit) options?.deps?.onGroqRateLimit?.(groqErr.rateLimit);
+          }
+          throw groqErr;
+        }
       }
 
       logicalGeminiTurns += 1;
@@ -2781,10 +2955,30 @@ export async function runGeminiOrchestratedResearch(
       });
       callSucceeded = true;
       modelUsed = groundRes.model || modelUsed;
-      if (groundRes.grounded && groundRes.groundedSources.length > 0) grounded = true;
+      const enrichedSources: GroundedSource[] = groundRes.groundedSources.map((s) => {
+        let domain = s.domain;
+        if (!domain) {
+          try {
+            domain = new URL(s.url).hostname.replace(/^www\./i, '').toLowerCase();
+          } catch {
+            domain = undefined;
+          }
+        }
+        return {
+          ...s,
+          domain,
+          retrievedAt: s.retrievedAt ?? new Date().toISOString(),
+          verificationStatus: s.verificationStatus ?? 'verified_retrieval_metadata',
+          provider: 'gemini' as const,
+        };
+      });
+      if (groundRes.grounded && enrichedSources.length > 0) {
+        grounded = true;
+        webVerificationMetadataStatus = 'verified_retrieval_metadata';
+      }
       if (groundRes.groundingWarning) groundingWarning = groundRes.groundingWarning;
       pushFallbackEvents(groundRes.fallbackHistory);
-      pushGroundedSources(groundRes.groundedSources);
+      pushGroundedSources(enrichedSources);
       allSearchQueries.push(...groundRes.searchQueries);
       if (groundRes.text) groundingBriefText += `\n${groundRes.text}`;
       pushTokenBudget({
@@ -2793,13 +2987,22 @@ export async function runGeminiOrchestratedResearch(
         model: modelUsed || effectiveSelectedModel,
         promptChars,
         estimatedPromptTokens,
+        estimatedCompletionTokens: 4096,
         compacted: false,
+        timestamp: new Date().toISOString(),
       });
       return allGroundedSources.length - beforeCount;
     };
 
     try {
-      return await scheduleAiCall('web_research', (provider) => runSearchWithProvider(provider));
+      return await scheduleAiCall(
+        'web_research',
+        (provider) => runSearchWithProvider(provider),
+        {
+          completionBudgetTokens:
+            activeProvider === 'groq' ? GROQ_STAGE_BUDGETS.web_research.maxCompletionTokens : 4096,
+        },
+      );
     } catch (groundErr: unknown) {
       if (groundErr instanceof Error && groundErr.name === 'AbortError') throw groundErr;
       if (
@@ -2865,6 +3068,36 @@ export async function runGeminiOrchestratedResearch(
       });
 
       stage2Plan = parseStage2PlanFromJson(planRes.parsed, defaultStage2Plan);
+      // Independently validate & disambiguate model-generated queries and check year-vs-days contradictions
+      const ytCheck = validateAndDisambiguateQuery({
+        query: stage2Plan.youtubeSearch.query,
+        topic,
+        days: stage2Plan.youtubeSearch.days,
+      });
+      if (ytCheck.adjusted) {
+        stage2Plan.youtubeSearch.query = ytCheck.query;
+        if (ytCheck.yearContradictionFixed && ytCheck.suggestedDays !== undefined) {
+          stage2Plan.youtubeSearch.days = ytCheck.suggestedDays;
+        }
+      }
+      const radCheck = validateAndDisambiguateQuery({
+        query: stage2Plan.opportunityRadar.query,
+        topic,
+        days: stage2Plan.opportunityRadar.days,
+      });
+      if (radCheck.adjusted) {
+        stage2Plan.opportunityRadar.query = radCheck.query;
+        if (radCheck.yearContradictionFixed && radCheck.suggestedDays !== undefined) {
+          stage2Plan.opportunityRadar.days = radCheck.suggestedDays;
+        }
+      }
+      const pyCheck = validateAndDisambiguateQuery({
+        query: stage2Plan.pythonScout.topic,
+        topic,
+      });
+      if (pyCheck.adjusted) {
+        stage2Plan.pythonScout.topic = pyCheck.query;
+      }
       initialPlan = {
         topicInterpretation: stage2Plan.topicInterpretation,
         disambiguationRisk: stage2Plan.disambiguationRisk,
@@ -2936,16 +3169,19 @@ export async function runGeminiOrchestratedResearch(
       } else if (planErr instanceof GroqApiError && planErr.kind === 'invalid_key') {
         throw planErr;
       } else {
-        partialResult = true;
-        liveResearchStatus = 'failed';
+        // Recoverable planning failure: record domain ONLY — do NOT halt local engines,
+        // web research, or deterministic fallback compilation!
+        failureDomains.add('planning');
+        fallbackUsed = true;
+        fallbackReason = planErr instanceof Error ? planErr.message : 'AI planning request failed';
         functionCallingOutcome = 'gemini_failed';
         errorKind =
           planErr instanceof GeminiApiError || planErr instanceof GroqApiError
             ? planErr.kind
             : 'unknown';
-        errorMessage = planErr instanceof Error ? planErr.message : 'AI planning request failed';
+        errorMessage = fallbackReason;
         pushUniqueWarn(
-          `برنامه‌ریزی هوش مصنوعی با خطا مواجه شد (${errorMessage})؛ موتورهای داخلی با کوئری‌های ابهام‌زدایی‌شده اجرا می‌شوند.`,
+          `برنامه‌ریزی هوش مصنوعی با خطا مواجه شد (${errorMessage})؛ موتورهای داخلی و جستجوی وب با کوئری‌های ابهام‌زدایی‌شده ادامه می‌یابند.`,
         );
       }
     }
@@ -3072,6 +3308,10 @@ export async function runGeminiOrchestratedResearch(
         const discovered = discoverTopChannelsFromSnapshot(tempRaw, 3, {
           allowSmallChannels: true,
         }).map((d) => d.channelId);
+        if (discovered.length === 0 && (collector.pythonResponse?.rows.length ?? 0) > 0) {
+          channelExtractionNote =
+            'Python Scout returned rows, but none contained a valid Channel ID (UC...), Channel URL, or Handle for Channel Analyzer.';
+        }
         if (discovered.length > 0) {
           recordStage('channel_analysis', `pass1=${discovered.length}`);
           options?.onProgress?.({
@@ -3103,17 +3343,22 @@ export async function runGeminiOrchestratedResearch(
         }
       }
 
-      // Optional Video Intelligence enrichment (max 2-3 videos) locally in Stage 3
+      // Optional Video Intelligence enrichment (max 3 videos, deduplicated across ALL 3 engines:
+      // Radar breakouts, YouTube Search top matches, and Python Scout leaderboards)
       if (
         stage2Plan.videoIntelEnabled &&
         stage2Plan.videoIntelMaxVideos > 0 &&
         collector.videoIntelRecords.length === 0 &&
         !options?.signal?.aborted
       ) {
+        const pythonVideoIds = (collector.pythonResponse?.rows ?? [])
+          .map(extractVideoIdFromPythonRow)
+          .filter((id): id is string => Boolean(id));
         const viTargets = dedupeStrings(
           [
             ...(collector.radarAnalysis?.candidates ?? []).map((c) => c.video.id),
             ...collector.youtubeVideos.map((v) => v.id),
+            ...pythonVideoIds,
           ],
           stage2Plan.videoIntelMaxVideos,
         );
@@ -3320,14 +3565,16 @@ export async function runGeminiOrchestratedResearch(
       pushUniqueWarn(
         `تلفیق نهایی هوش مصنوعی متوقف شد (${errorMessage})؛ داده‌های جمع‌آوری‌شده ۴ موتور داخلی حفظ شدند.`,
       );
+      failureDomains.add('synthesis');
     }
   };
 
   // ── STAGE 5B: STATELESS CURATION & SYNTHESIS ──
+  // Run synthesis whenever not blocked by a fatal error (planning failures do NOT block synthesis!).
   if (
-    !partialResult &&
     !projectBillingBlocked &&
     !haltEnginesDueToFatalError &&
+    errorKind !== 'quota_daily' &&
     !options?.signal?.aborted
   ) {
     await runCurationSynthesisStage();
@@ -3477,10 +3724,36 @@ export async function runGeminiOrchestratedResearch(
       const fuWebQueries = toStringList(followUpJson?.webResearchQueries, 4);
 
       const enginePromises: Array<Promise<unknown>> = [];
+      const recoveryVariants = buildRecoveryQueryVariants(topic, [
+        ...collector.youtubeRuns.map((r) => r.query),
+        ...collector.radarRuns.map((r) => r.query),
+        ...collector.pythonRuns.map((r) => r.topic),
+      ]);
+      let variantIdx = 0;
+      const pickUniqueRecoveryQuery = (suggested: string, fallback: string): string => {
+        const triedLower = new Set([
+          ...collector.youtubeRuns.map((r) => r.query.trim().toLowerCase()),
+          ...collector.radarRuns.map((r) => r.query.trim().toLowerCase()),
+          ...collector.pythonRuns.map((r) => r.topic.trim().toLowerCase()),
+        ]);
+        const cleanSug = suggested.trim();
+        if (cleanSug && !triedLower.has(cleanSug.toLowerCase())) {
+          return cleanSug;
+        }
+        if (variantIdx < recoveryVariants.length) {
+          const picked = recoveryVariants[variantIdx];
+          variantIdx += 1;
+          return picked;
+        }
+        return fallback;
+      };
 
       if (missingCategories.includes('youtubeSearch') && hasYouTubeKey) {
         collector.youtubeError = undefined;
-        const q = safeStr(fuYtObj?.query).trim() || `${topic} astrophysics NASA`;
+        const q = pickUniqueRecoveryQuery(
+          safeStr(fuYtObj?.query),
+          `${topic} astrophysics documentary`,
+        );
         enginePromises.push(
           executeGeminiToolCall(
             {
@@ -3489,7 +3762,7 @@ export async function runGeminiOrchestratedResearch(
                 query: q,
                 order: parseOrderYt(fuYtObj?.order, 'relevance'),
                 duration: 'any',
-                days: 365,
+                days: 0, // Evergreen widen on recovery so older viral benchmarks are never dropped
                 count: 30,
                 language: '',
               },
@@ -3502,7 +3775,10 @@ export async function runGeminiOrchestratedResearch(
 
       if (missingCategories.includes('opportunityRadar') && hasYouTubeKey) {
         collector.radarError = undefined;
-        const q = safeStr(fuRadObj?.query).trim() || `${topic} space science`;
+        const q = pickUniqueRecoveryQuery(
+          safeStr(fuRadObj?.query),
+          `${topic} space science explained`,
+        );
         enginePromises.push(
           executeGeminiToolCall(
             {
@@ -3511,7 +3787,7 @@ export async function runGeminiOrchestratedResearch(
                 query: q,
                 order: parseOrderRadar(fuRadObj?.order, 'relevance'),
                 duration: 'any',
-                days: 365,
+                days: 730,
                 count: 30,
                 language: '',
               },
@@ -3524,14 +3800,17 @@ export async function runGeminiOrchestratedResearch(
 
       if (missingCategories.includes('pythonScout') && hasYouTubeKey && isAndroid) {
         collector.pythonError = undefined;
-        const pyTopic = safeStr(fuPyObj?.topic).trim() || `${topic} astronomy`;
+        const pyTopic = pickUniqueRecoveryQuery(
+          safeStr(fuPyObj?.topic),
+          `${topic} astronomy NASA`,
+        );
         enginePromises.push(
           executeGeminiToolCall(
             {
               name: 'run_python_scout',
               args: {
                 topic: pyTopic,
-                since: 'year',
+                since: 'any',
                 length: 'any',
                 sort: parsePythonSortVal(fuPyObj?.sort, 'breakout'),
                 maxResults: 30,
@@ -4004,7 +4283,100 @@ export async function runGeminiOrchestratedResearch(
       (sum, c) => sum + c.estimatedPromptTokens,
       0,
     ),
+    totalEstimatedCompletionTokens: tokenBudgetCalls.reduce(
+      (sum, c) => sum + (c.estimatedCompletionTokens ?? 0),
+      0,
+    ),
+    totalActualPromptTokens: tokenBudgetCalls.reduce(
+      (sum, c) => sum + (c.actualPromptTokens ?? 0),
+      0,
+    ),
+    totalActualCompletionTokens: tokenBudgetCalls.reduce(
+      (sum, c) => sum + (c.actualCompletionTokens ?? 0),
+      0,
+    ),
+    peakCallTokens: tokenBudgetCalls.reduce(
+      (max, c) => Math.max(max, c.estimatedPromptTokens + (c.estimatedCompletionTokens ?? 0)),
+      0,
+    ),
+    compactionsApplied: tokenBudgetCalls.filter((c) => c.compacted).length,
+    preflightRejectionsCount: tokenBudgetCalls.filter((c) => c.errorKind === 'tpm_exceeded').length,
     calls: tokenBudgetCalls,
+  };
+
+  if (researchSnapshot.youtubeSearch.status === 'failed' || researchSnapshot.opportunityRadar.status === 'failed' || researchSnapshot.pythonScout.status === 'failed' || researchSnapshot.channelAnalyzer.status === 'failed') {
+    failureDomains.add('engine');
+  }
+  if (input.requireWebVerification !== false && allGroundedSources.length === 0) {
+    failureDomains.add('web_retrieval');
+  }
+  if (!sufficiencyMet) {
+    failureDomains.add('insufficient_evidence');
+  }
+  if (haltEnginesDueToFatalError || projectBillingBlocked) {
+    failureDomains.add('fatal');
+  }
+
+  const engineOutcomes: NonNullable<GeminiResearchResult['engineOutcomes']> = {
+    youtubeSearch: {
+      outcome: classifyDetailedEngineOutcome({
+        status: researchSnapshot.youtubeSearch.status,
+        itemCount: researchSnapshot.youtubeSearch.includedCount,
+        fromCache: researchSnapshot.youtubeSearch.fromCache,
+        error: researchSnapshot.youtubeSearch.error,
+      }),
+      reason:
+        researchSnapshot.youtubeSearch.error ||
+        (researchSnapshot.youtubeSearch.includedCount === 0 ? 'Query returned zero videos under active filters' : undefined),
+      recoveryAttempted: collector.youtubeRuns.length > 1,
+      queriesTried: collector.youtubeRuns.map((r) => r.query),
+    },
+    opportunityRadar: {
+      outcome: classifyDetailedEngineOutcome({
+        status: researchSnapshot.opportunityRadar.status,
+        itemCount: researchSnapshot.opportunityRadar.includedCount,
+        fromCache: researchSnapshot.opportunityRadar.fromCache,
+        error: researchSnapshot.opportunityRadar.error,
+      }),
+      reason:
+        researchSnapshot.opportunityRadar.error ||
+        (researchSnapshot.opportunityRadar.includedCount === 0 ? 'Radar returned zero breakout candidates' : undefined),
+      recoveryAttempted: collector.radarRuns.length > 1,
+      queriesTried: collector.radarRuns.map((r) => r.query),
+    },
+    pythonScout: {
+      outcome: classifyDetailedEngineOutcome({
+        status: researchSnapshot.pythonScout.status,
+        itemCount: researchSnapshot.pythonScout.includedCount,
+        fromCache: researchSnapshot.pythonScout.fromCache,
+        error: researchSnapshot.pythonScout.error || researchSnapshot.pythonScout.skippedReason,
+      }),
+      reason:
+        researchSnapshot.pythonScout.error ||
+        researchSnapshot.pythonScout.skippedReason ||
+        (researchSnapshot.pythonScout.includedCount === 0 ? 'Python Scout returned zero rows' : undefined),
+      recoveryAttempted: collector.pythonRuns.length > 1,
+      queriesTried: collector.pythonRuns.map((r) => r.topic),
+    },
+    channelAnalyzer: {
+      outcome: classifyDetailedEngineOutcome({
+        status: researchSnapshot.channelAnalyzer.status,
+        itemCount: researchSnapshot.channelAnalyzer.includedCount,
+        fromCache: researchSnapshot.channelAnalyzer.fromCache,
+        error: researchSnapshot.channelAnalyzer.errors[0] || channelExtractionNote,
+      }),
+      reason: researchSnapshot.channelAnalyzer.errors[0] || channelExtractionNote,
+      recoveryAttempted: collector.channelRuns.length > 1,
+      queriesTried: collector.channelRuns.flatMap((r) => r.targets),
+    },
+    videoIntelligence: {
+      outcome: classifyDetailedEngineOutcome({
+        status: researchSnapshot.videoIntelligence?.status ?? 'empty',
+        itemCount: researchSnapshot.videoIntelligence?.records.length ?? 0,
+        error: researchSnapshot.videoIntelligence?.errors[0],
+      }),
+      reason: researchSnapshot.videoIntelligence?.errors[0],
+    },
   };
 
   recordStage('done', sufficiencyStatus);
@@ -4013,9 +4385,9 @@ export async function runGeminiOrchestratedResearch(
     round: Math.max(1, roundsCompleted),
     maxRounds: maxStagesUi,
     messageFa: partialResult
-      ? 'داده‌های جمع‌آوری‌شده ۴ موتور داخلی حفظ شد (پژوهش زنده هوش مصنوعی با خطا متوقف شد).'
+      ? 'داده‌های جمع‌آوری‌شده ۴ موتور داخلی حفظ شد (تحقیق زنده هوشمند با محدودیت متوقف شد).'
       : callSucceeded
-        ? `پژوهش هوشمند ۴ موتور داخلی تکمیل شد (${activeProvider === 'groq' ? 'Groq' : 'Gemini'} — وضعیت کفایت: ${sufficiencyStatus}).`
+        ? `پژوهش هوشمند ۴ موتور داخلی تکمیل شد (وضعیت کفایت: ${sufficiencyStatus}).`
         : 'تکمیل شد.',
     progressPct: 100,
     activeProvider,
@@ -4065,6 +4437,15 @@ export async function runGeminiOrchestratedResearch(
     dataLimitations,
     externalSearchQueries,
     groundedSources: allGroundedSources,
+    verifiedWebDomainsCount: countUniqueWebDomains(allGroundedSources),
+    webVerificationMetadataStatus:
+      grounded && allGroundedSources.length > 0
+        ? webVerificationMetadataStatus
+        : liveResearchStatus === 'failed'
+          ? 'failed'
+          : liveResearchStatus === 'unavailable'
+            ? 'unavailable'
+            : 'ungrounded',
     searchQueries: dedupeStrings(allSearchQueries, 10),
     counts,
     warnings,
@@ -4078,6 +4459,9 @@ export async function runGeminiOrchestratedResearch(
     budgetSummary,
     sourceMode,
     ...(partialResult ? { partialResult } : {}),
+    ...(failureDomains.size > 0 ? { failureDomains: [...failureDomains] } : {}),
+    engineOutcomes,
+    ...(channelExtractionNote ? { channelExtractionNote } : {}),
     ...(errorKind ? { errorKind } : {}),
     ...(errorMessage ? { errorMessage } : {}),
     completedAt: Date.now(),
@@ -4269,7 +4653,7 @@ export async function runGeminiScriptAudit(
       schemaName: 'script_audit_result',
       jsonSchema: SCRIPT_AUDIT_JSON_SCHEMA,
       reasoningEffort: 'low',
-      maxCompletionTokens: 4096,
+      maxCompletionTokens: GROQ_STAGE_BUDGETS.script_audit.maxCompletionTokens,
       signal: options?.signal,
     });
     parsed = gRes.parsedJson;

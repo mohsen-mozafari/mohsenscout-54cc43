@@ -144,6 +144,15 @@ export class GeminiApiError extends Error {
 export interface GroundedSource {
   title: string;
   url: string;
+  domain?: string;
+  sourceType?: 'institutional' | 'peer_reviewed' | 'preprint' | 'news' | 'web' | 'video';
+  retrievedAt?: string;
+  publishedAt?: string;
+  eventDate?: string;
+  query?: string;
+  snippet?: string;
+  verificationStatus?: 'verified_retrieval_metadata' | 'unverified';
+  provider?: 'gemini' | 'groq';
 }
 
 export interface GeminiCallOptions {

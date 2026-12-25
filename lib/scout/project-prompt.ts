@@ -652,7 +652,7 @@ function buildDataAudit(params: {
       id: 'no-stories',
       severity: 'critical',
       resolved: false,
-      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (روی «تحقیق با Gemini» بزن).',
+      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (روی «تحقیق هوشمند» بزن).',
       promptNoteEn:
         'NO research articles/news stories are attached (0 stories). Primary-source verification is mandatory before recording.',
     });
@@ -1437,6 +1437,22 @@ function formatEnrichedDataPacket(params: {
           lines.push(
             `- **Execution Budget:** HTTP transport attempts ${attemptsUsed}/${budget.maxHttpAttempts} | Gemini API calls: ${geminiCalls}${groqStatPart} (turns: ${turns}, fn invocations: ${fcCount}) | Local tool executions: ${totalCalls} (YT=${ytCalls}, Radar=${radCalls}, Python=${pyCalls}, Channel=${chCalls}, VideoIntel=${viCalls}) | YouTube search calls: ${ytQuotaUsed}/${ytQuotaMax} | External hydrations: ${extUsed}/${extMax} (${extCalls} transport calls)`,
           );
+          if (geminiResearch.accumulationMeta && geminiResearch.accumulationMeta.accumulatedRunsCount > 1) {
+            lines.push(
+              `- **Accumulated Research:** ${geminiResearch.accumulationMeta.accumulatedRunsCount} merged runs (providers: ${geminiResearch.accumulationMeta.providersContributed.join(', ')}; preserved prior data on latest run: ${geminiResearch.accumulationMeta.preservedPriorDataOnLatestRun ? 'yes' : 'no'})`,
+            );
+          }
+          if (geminiResearch.failureDomains && geminiResearch.failureDomains.length > 0) {
+            lines.push(`- **Failure Domains:** ${geminiResearch.failureDomains.join(', ')}`);
+          }
+          if (typeof geminiResearch.verifiedWebDomainsCount === 'number' && geminiResearch.verifiedWebDomainsCount > 0) {
+            lines.push(
+              `- **Verified Web Domains:** ${geminiResearch.verifiedWebDomainsCount} (${geminiResearch.webVerificationMetadataStatus ?? 'verified_retrieval_metadata'})`,
+            );
+          }
+          if (geminiResearch.channelExtractionNote) {
+            lines.push(`- **Channel Extraction Note:** ${geminiResearch.channelExtractionNote}`);
+          }
         }
         if (directorPlan) {
           lines.push(

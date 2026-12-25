@@ -37,6 +37,8 @@ export interface ResearchDirectorCommonContextInput {
   workflow: string;
   tone: string;
   lengthLabel: string;
+  longLength?: '8-10m' | '12-15m' | '18-25m';
+  shortLength?: '30-45s' | '45-60s';
   audienceDepth: string;
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
@@ -51,11 +53,44 @@ export interface ResearchDirectorCommonContextInput {
   provider?: AiProviderId;
 }
 
-export function estimateTokenCount(text: string): number {
+/**
+ * Stage-specific completion token budgets for Groq (designed to stay safely inside
+ * conservative 8,000 TPM free-tier limits alongside compacted prompts and safety margin).
+ */
+export const GROQ_STAGE_BUDGETS = {
+  planning_request: { maxCompletionTokens: 1200, maxInputTokens: 5400 },
+  web_research: { maxCompletionTokens: 1400, maxInputTokens: 2800 },
+  curation_synthesis: { maxCompletionTokens: 1800, maxInputTokens: 5200 },
+  sufficiency_gate: { maxCompletionTokens: 900, maxInputTokens: 5000 },
+  script_audit: { maxCompletionTokens: 1500, maxInputTokens: 5500 },
+} as const;
+
+/**
+ * Maps episode mode & target length to accurate YouTube Data API videoDuration filter.
+ * YouTube API buckets: short (<4m), medium (4-20m), long (>20m).
+ */
+export function resolveTargetYouTubeDuration(
+  mode: string,
+  lengthLabel?: string,
+  longLength?: '8-10m' | '12-15m' | '18-25m',
+): 'any' | 'short' | 'medium' | 'long' {
+  if (mode === 'short') return 'short';
+  const combined = `${longLength ?? ''} ${lengthLabel ?? ''}`.toLowerCase();
+  if (/\b(8\s*[-–]\s*10|10\s*m|12\s*[-–]\s*15|8-10m|12-15m)\b/.test(combined)) {
+    return 'medium';
+  }
+  if (/\b(18\s*[-–]\s*25|18-25m|15\s*[-–]\s*25)\b/.test(combined)) {
+    return 'any'; // Spans YouTube's medium (<=20m) and long (>20m) buckets
+  }
+  if (mode === 'long') return 'medium';
+  return 'any';
+}
+
+export function estimateTokenCount(text: string, charsPerToken = 3.5): number {
   const clean = text ?? '';
   if (!clean) return 0;
-  // Conservative average (~3.7 chars per token for mixed English/JSON/structural text)
-  return Math.ceil(clean.length / 3.7);
+  // Conservative default (~3.5 chars per token for mixed English/JSON/structural text)
+  return Math.ceil(clean.length / Math.max(2.0, charsPerToken));
 }
 
 /**
@@ -72,7 +107,7 @@ export function buildCommonResearchDirectorContext(
   return [
     `# MOHSEN SCOUT — STATELESS AI RESEARCH DIRECTOR (${RESEARCH_DIRECTOR_PROMPT_TEMPLATE_VERSION})`,
     'RESPONSIBILITY BOUNDARY:',
-    '- You are the AI Research Director. Four local app engines collect internal YouTube & outlier data that NO web search can retrieve; the local coordinator handles execution, retries, 60s pacing, sufficiency, and final local prompt assembly.',
+    '- You are the AI Research Director. Four local app engines collect internal YouTube & outlier data that NO web search can retrieve; the local coordinator handles execution, retries, provider-aware rate/token pacing, sufficiency, and final local prompt assembly.',
     '- VIRAL PERFORMANCE OBJECTIVE: Optimize every query, filter, curation choice, and competitor gap for HIGH-VIEW, high-momentum, breakout-proven YouTube science content — NOT a dry academic survey. Prioritize outliers (high views/sub, high views/day, high relativeToMedian), proven title/hook tension, and fresh trending scientific discoveries.',
     '- NEVER write the final production prompt or either script file (`cosyvoice_production_script.txt` / `clean_tts_script.txt`). NEVER mention or invent CosyVoice 3 A–Q delivery tags.',
     '- App Space News and YouTube News tabs are PERMANENTLY EXCLUDED (`acceptedNews: []`, `acceptedYouTubeUpdates: []`).',
@@ -84,7 +119,7 @@ export function buildCommonResearchDirectorContext(
     params.customFocus?.trim() ? `- Custom Focus: ${params.customFocus.trim()}` : '',
     `- Active Pillar: ${pillarMeta.enLabel} | Narrative Mode: ${modeMeta.enLabel} | Production Level: ${prodMeta.enLabel}`,
     `- Target Format: mode=${params.mode}, workflow=${params.workflow}, tone=${params.tone}, length=${params.lengthLabel}, audienceDepth=${params.audienceDepth}`,
-    `- Search Filter Constraints: duration=${params.mode === 'short' ? 'short' : 'long'}, days=${params.searchDays ?? 365}, language=${params.searchLanguage || 'en'}, region=${params.searchRegion || 'global'}`,
+    `- Search Filter Constraints: duration=${resolveTargetYouTubeDuration(params.mode, params.lengthLabel, params.longLength)}, days=${params.searchDays ?? 365}, language=${params.searchLanguage || 'en'}, region=${params.searchRegion || 'global'}`,
     `- Runtime: isAndroid=${params.isAndroid}, hasYouTubeApiKey=${params.hasYouTubeApiKey}, requireWebVerification=${params.requireWebVerification}`,
     '',
     buildGeminiChannelContext({
@@ -99,7 +134,7 @@ export function buildCommonResearchDirectorContext(
       compact: compactMode,
     }),
     '',
-    buildGeminiQualityPolicy(),
+    compactMode ? '' : buildGeminiQualityPolicy(),
     compactMode ? '' : `\n${buildGeminiHumanizerRules()}`,
   ]
     .filter(Boolean)
@@ -113,7 +148,11 @@ export function buildStage2InitialPlanningPrompt(
   params: ResearchDirectorCommonContextInput,
 ): { systemInstruction: string; userPrompt: string } {
   const systemInstruction = buildCommonResearchDirectorContext(params);
-  const preferredDuration = params.mode === 'short' ? 'short' : 'long';
+  const preferredDuration = resolveTargetYouTubeDuration(
+    params.mode,
+    params.lengthLabel,
+    params.longLength,
+  );
   const defaultDays = params.searchDays && params.searchDays > 0 ? params.searchDays : 365;
   const userPrompt = [
     '# STAGE 2: STATELESS INITIAL RESEARCH PLANNING REQUEST',
@@ -122,7 +161,7 @@ export function buildStage2InitialPlanningPrompt(
     'REQUIREMENTS:',
     '1. Think like a breakout YouTube strategist FIRST: disambiguate polysemous or generic terms (e.g. "Horizon", "Nova", "Sun", "Titan", "Mars", "Void", "Dark") into strict astrophysics / planetary science / space-exploration queries designed to uncover HIGH-DEMAND, high-momentum viral videos (never gaming, music, skincare, or pop culture).',
     '2. Provide clean, complementary parameters for ALL active internal engines (do not send identical lazy queries to every engine):',
-    `   - youtubeSearch (supply & top framing): { query, order ("relevance"|"date"|"viewCount"|"rating"), duration ("${preferredDuration}"), days (${defaultDays}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}"), definition ("any"|"high"), caption ("any"|"closedCaption"), eventType ("any"|"live"|"upcoming") }`,
+    `   - youtubeSearch (evergreen performance + top framing; note YouTube buckets: short<4m, medium=4-20m, long>20m): { query, order ("relevance"|"date"|"viewCount"|"rating"), duration ("${preferredDuration}"), days (${defaultDays}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}"), definition ("any"|"high"), caption ("any"|"closedCaption"), eventType ("any"|"live"|"upcoming") }`,
     `   - opportunityRadar (highest-value breakout/velocity engine): { query, order ("viewCount"|"relevance"|"date"), duration ("${preferredDuration}"), days (${Math.min(defaultDays, 365)}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}") }`,
     `   - pythonScout (Android multi-metric Excel leaderboard): { enabled (${params.isAndroid}), topic, since ("year"|"month"|"week"|"today"|"any"), length ("${preferredDuration}"), sort ("breakout"|"momentum"|"views"|"engagement"|"likes"|"recent"), maxResults (30) }`,
     '   - channelAnalyzer: ALWAYS set strategy="discover_from_engines" by default unless explicit verified UC... IDs or @handles were provided in Creator Brief; Pass-1 discovery will immediately audit real breakout & emerging (<5k) science creators returned by the 3 video engines (returning outliers, tags, winning title words, duration split, and best upload times).',
@@ -179,11 +218,12 @@ export function buildStage5WebSearchPrompt(params: {
 function clipSnapshotForTokenBudget(
   snapshot: FourEngineResearchSnapshot,
   compact: boolean,
+  ultraCompact = false,
 ): Record<string, unknown> {
-  const maxVideoRows = compact ? 18 : 30;
-  const maxChannelRows = compact ? 6 : 12;
-  const maxOutliersPerCh = compact ? 6 : 15;
-  const maxTagCount = compact ? 8 : 12;
+  const maxVideoRows = ultraCompact ? 6 : compact ? 12 : 30;
+  const maxChannelRows = ultraCompact ? 2 : compact ? 4 : 12;
+  const maxOutliersPerCh = ultraCompact ? 3 : compact ? 5 : 15;
+  const maxTagCount = ultraCompact ? 5 : compact ? 8 : 12;
 
   return {
     collectedAt: snapshot.collectedAt,
@@ -344,12 +384,12 @@ export function buildStage5CurationSynthesisPrompt(params: {
   const systemInstruction = buildCommonResearchDirectorContext(params.common);
   const compactDefault = params.common.provider === 'groq';
 
-  const makePromptBody = (compact: boolean) => {
-    const clippedSnap = clipSnapshotForTokenBudget(params.snapshot, compact);
+  const makePromptBody = (compact: boolean, ultraCompact = false) => {
+    const clippedSnap = clipSnapshotForTokenBudget(params.snapshot, compact, ultraCompact);
     const sourcesText =
       params.groundedSources.length > 0
         ? params.groundedSources
-            .slice(0, compact ? 12 : 20)
+            .slice(0, ultraCompact ? 6 : compact ? 10 : 20)
             .map((s, idx) => `${idx + 1}. ${s.title || 'Untitled'} — ${s.url}`)
             .join('\n')
         : 'NONE (No verified external web sources returned yet).';
@@ -367,7 +407,7 @@ export function buildStage5CurationSynthesisPrompt(params: {
       '## VERIFIED LIVE WEB SOURCES & SCIENTIFIC NOTES:',
       sourcesText,
       params.webNotes.trim()
-        ? `\nWEB RESEARCH NOTES:\n${params.webNotes.trim().slice(0, compact ? 2600 : 4800)}`
+        ? `\nWEB RESEARCH NOTES:\n${params.webNotes.trim().slice(0, ultraCompact ? 900 : compact ? 2000 : 4800)}`
         : '',
       '',
       '## COMPLETE FOUR-ENGINE COLLECTED DATASET:',
@@ -377,12 +417,14 @@ export function buildStage5CurationSynthesisPrompt(params: {
       .join('\n');
   };
 
-  let userPrompt = makePromptBody(compactDefault);
+  let userPrompt = makePromptBody(compactDefault, false);
   let compacted = compactDefault;
-  // Auto-compact only above provider-appropriate ceilings (Groq TPM ~14k; Gemini supports rich 30-row snapshots)
-  const compactionThreshold = params.common.provider === 'groq' ? 14_000 : 48_000;
-  if (!compacted && estimateTokenCount(systemInstruction + userPrompt) > compactionThreshold) {
-    userPrompt = makePromptBody(true);
+  const compactionThreshold =
+    params.common.provider === 'groq'
+      ? GROQ_STAGE_BUDGETS.curation_synthesis.maxInputTokens
+      : 48_000;
+  if (estimateTokenCount(systemInstruction + userPrompt) > compactionThreshold) {
+    userPrompt = makePromptBody(true, params.common.provider === 'groq');
     compacted = true;
   }
 

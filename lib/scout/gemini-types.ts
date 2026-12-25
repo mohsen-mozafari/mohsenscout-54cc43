@@ -14,12 +14,37 @@ export type AiProviderMode = 'auto' | 'gemini' | 'groq';
 export interface AiSchedulerWaitEvent {
   callIndex: number;
   provider: AiProviderId;
+  model?: string;
   stage: string;
   waitedMs: number;
   elapsedSincePrevStartMs: number;
   reason?: string;
   waitMs?: number;
   waitedAt?: string;
+  estimatedInputTokens?: number;
+  completionBudgetTokens?: number;
+  remainingTokens?: number;
+  resetTokens?: string;
+  errorKind?: string;
+}
+
+export interface AiSchedulerProviderAttemptLog {
+  callIndex: number;
+  provider: AiProviderId;
+  model?: string;
+  stage: string;
+  estimatedInputTokens: number;
+  completionBudgetTokens: number;
+  actualPromptTokens?: number;
+  actualCompletionTokens?: number;
+  remainingTokens?: number;
+  remainingRequests?: number;
+  resetTokens?: string;
+  resetRequests?: string;
+  waitedMs: number;
+  waitReason?: string;
+  errorKind?: string;
+  timestamp: string;
 }
 
 export interface AiSchedulerStats {
@@ -30,14 +55,20 @@ export interface AiSchedulerStats {
   waitsCount?: number;
   totalRequests?: number;
   totalTokensEstimated?: number;
+  callsByProvider?: Partial<Record<AiProviderId, number>>;
+  waitMsByProvider?: Partial<Record<AiProviderId, number>>;
+  attemptLogs?: AiSchedulerProviderAttemptLog[];
   rateLimitsByProvider?: Partial<
     Record<
       AiProviderId,
       {
+        limitRequests?: number;
         remainingRequests?: number;
+        limitTokens?: number;
         remainingTokens?: number;
         resetRequests?: string;
         resetTokens?: string;
+        retryAfterMs?: number;
       }
     >
   >;
@@ -65,7 +96,11 @@ export interface AiTokenBudgetCallEntry {
   estimatedCompletionTokens?: number;
   actualPromptTokens?: number;
   actualCompletionTokens?: number;
+  preflightTotalTokens?: number;
+  budgetCeilingTokens?: number;
+  trimmedForBudget?: boolean;
   truncated?: boolean;
+  errorKind?: string;
   timestamp?: string;
 }
 
@@ -81,6 +116,7 @@ export interface AiTokenBudgetReport {
   totalActualCompletionTokens?: number;
   budgetCeilingTokens?: number;
   compactionsCount?: number;
+  preflightRejectionsCount?: number;
 }
 
 export interface ResearchStageHistoryEntry {
@@ -352,6 +388,40 @@ export type GeminiSourceMode =
 export type GeminiLiveResearchStatus = 'grounded' | 'unavailable' | 'ungrounded' | 'failed';
 
 export type EngineRunStatus = 'ok' | 'skipped' | 'failed' | 'empty';
+
+export type DetailedEngineOutcome =
+  | 'success_with_data'
+  | 'success_empty'
+  | 'cached_with_data'
+  | 'failed_transient'
+  | 'failed_permanent'
+  | 'quota_limited'
+  | 'skipped';
+
+export interface ResearchAccumulationMeta {
+  accumulatedRunsCount: number;
+  providersContributed: string[];
+  modelsContributed: string[];
+  firstCollectedAt: number;
+  lastUpdatedAt: number;
+  latestRunStatus: 'ok' | 'partial' | 'failed';
+  latestRunProvider?: string;
+  latestRunModel?: string;
+  latestRunCompletedAt?: number;
+  preservedPriorDataOnLatestRun?: boolean;
+  sourceRunHistory?: Array<{
+    runId: string;
+    provider: string;
+    model: string;
+    completedAt: number;
+    status: 'ok' | 'partial' | 'failed';
+    youtubeCount: number;
+    radarCount: number;
+    pythonCount: number;
+    channelCount: number;
+    groundedSourcesCount: number;
+  }>;
+}
 
 export type GeminiEvidenceClassification =
   | 'OBSERVED / MEASURED'
@@ -778,6 +848,25 @@ export interface GeminiResearchResult {
   budgetSummary?: GeminiBudgetSummary;
   sourceMode?: GeminiSourceMode;
   partialResult?: boolean;
+  failureDomains?: Array<
+    'planning' | 'engine' | 'web_retrieval' | 'synthesis' | 'insufficient_evidence' | 'fatal'
+  >;
+  engineOutcomes?: Partial<
+    Record<
+      'youtubeSearch' | 'opportunityRadar' | 'pythonScout' | 'channelAnalyzer' | 'videoIntelligence',
+      {
+        outcome: DetailedEngineOutcome;
+        reason?: string;
+        recoveryAttempted?: boolean;
+        recoveryOutcome?: string;
+        queriesTried?: string[];
+      }
+    >
+  >;
+  verifiedWebDomainsCount?: number;
+  webVerificationMetadataStatus?: 'verified_retrieval_metadata' | 'ungrounded' | 'unavailable' | 'failed';
+  channelExtractionNote?: string;
+  accumulationMeta?: ResearchAccumulationMeta;
   errorKind?: string;
   errorMessage?: string;
   completedAt: number;
