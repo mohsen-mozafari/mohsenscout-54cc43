@@ -139,6 +139,67 @@ export function computeProjectFingerprintFromPrefs(params: {
   });
 }
 
+export const RESEARCH_FINGERPRINT_VERSION = 'r1';
+
+/**
+ * Computes a stable fingerprint for **research identity only** (independent of
+ * script-writing preferences such as workflow single/phase1/phase2, tone,
+ * selectedAngle, customFocus, persianStyle, pillar, or narrativeMode).
+ */
+export function computeResearchIdentityFingerprint(params: {
+  projectId: string;
+  topic: string;
+  brief?: string;
+  language?: string;
+  region?: string;
+  mode?: string;
+}): string {
+  const canonicalEntries: Array<[string, string]> = [
+    ['brief', (params.brief ?? '').trim().toLowerCase().replace(/\s+/g, ' ')],
+    ['language', (params.language ?? 'en').trim().toLowerCase()],
+    ['mode', (params.mode ?? 'long').trim().toLowerCase()],
+    ['projectId', params.projectId.trim()],
+    ['region', (params.region ?? '').trim().toUpperCase()],
+    ['topic', params.topic.trim().toLowerCase().replace(/\s+/g, ' ')],
+  ];
+  const raw = `${RESEARCH_FINGERPRINT_VERSION}|${JSON.stringify(canonicalEntries)}`;
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fp_${RESEARCH_FINGERPRINT_VERSION}_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function computeResearchIdentityFingerprintFromPrefs(params: {
+  projectId: string;
+  topic: string;
+  brief?: string;
+  prefs?: ProjectStudioPrefs;
+  language?: string;
+  region?: string;
+}): string {
+  return computeResearchIdentityFingerprint({
+    projectId: params.projectId,
+    topic: params.topic,
+    brief: params.brief,
+    mode: params.prefs?.mode ?? 'long',
+    language: params.language ?? 'en',
+    region: params.region ?? '',
+  });
+}
+
+/**
+ * Monotonic follow-up round index: 0/1 -> 2, 2 -> 3, etc.
+ */
+export function computeNextFollowupRoundIndex(roundsCompleted?: number | null): number {
+  const completed =
+    typeof roundsCompleted === 'number' && Number.isFinite(roundsCompleted)
+      ? Math.max(0, Math.floor(roundsCompleted))
+      : 0;
+  return Math.max(2, completed + 1);
+}
+
 function buildSafeSettingsObject(prefs: ProjectStudioPrefs | undefined, fallbackTopic: string) {
   return {
     topic: fallbackTopic,
@@ -229,6 +290,33 @@ function englishOnlyText(text: string | undefined): string {
   return trimmed;
 }
 
+export function summarizeTextForEnglishPackage(raw?: string, maxLen = 280): string {
+  if (!raw) return '';
+  const cleaned = raw.replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
+  if (!PERSIAN_SCRIPT_RE.test(cleaned)) {
+    return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen - 1)}…` : cleaned;
+  }
+  const latinParts = cleaned.match(/[A-Za-z0-9][A-Za-z0-9\-_.:/()'"]*/g);
+  if (latinParts && latinParts.length > 0) {
+    const joined = latinParts.join(' ');
+    return joined.length > maxLen ? `${joined.slice(0, maxLen - 1)}…` : joined;
+  }
+  return '';
+}
+
+export interface CreatorSeedReference {
+  kind: 'article' | 'video';
+  id: string;
+  title: string;
+  sourceOrChannel: string;
+  url?: string;
+  tag?: string;
+  note?: string;
+  excerpt?: string;
+  timestampNotes?: string[];
+}
+
 function sanitizeFileSlug(topic: string): string {
   return (
     topic
@@ -271,6 +359,7 @@ function buildSafeCodeFence(text: string, lang = 'text'): string {
 function buildHeaderEnvelope(params: {
   requestId: string;
   projectFingerprint: string;
+  researchFingerprint?: string;
   stage: ExternalPackageStage;
   roundIndex: number;
   createdAt: string;
@@ -284,6 +373,7 @@ function buildHeaderEnvelope(params: {
     packageVersion: RESEARCH_PACKAGE_VERSION,
     requestId: params.requestId,
     projectFingerprint: params.projectFingerprint,
+    ...(params.researchFingerprint ? { researchFingerprint: params.researchFingerprint } : {}),
     stage: params.stage,
     roundIndex: params.roundIndex,
     ...(params.parentRequestId ? { parentRequestId: params.parentRequestId } : {}),
@@ -305,24 +395,35 @@ export function buildDiscoveryRequestPackage(params: {
   brief?: string;
   prefs?: ProjectStudioPrefs;
   hardConstraints?: Record<string, unknown>;
+  creatorSeedReferences?: readonly CreatorSeedReference[];
   roundIndex?: number;
   isAndroid?: boolean;
   hasYouTubeApiKey?: boolean;
+  useResearchIdentityFingerprint?: boolean;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const roundIndex = params.roundIndex ?? 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('discovery', roundIndex);
-  const projectFingerprint = computeProjectFingerprintFromPrefs({
+  const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
     brief: params.brief,
     prefs: params.prefs,
   });
+  const projectFingerprint = params.useResearchIdentityFingerprint
+    ? researchFingerprint
+    : computeProjectFingerprintFromPrefs({
+        projectId: params.projectId,
+        topic: params.topic,
+        brief: params.brief,
+        prefs: params.prefs,
+      });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
+    researchFingerprint,
     stage: 'discovery',
     roundIndex,
     createdAt,
@@ -415,6 +516,25 @@ export function buildDiscoveryRequestPackage(params: {
     params.hardConstraints
       ? `- **Hard Constraints**: \`${JSON.stringify(params.hardConstraints)}\``
       : '',
+    params.creatorSeedReferences && params.creatorSeedReferences.length > 0
+      ? [
+          '',
+          '## Creator-Attached Project Seed References (Read First — Do NOT Ignore)',
+          ...params.creatorSeedReferences.slice(0, 12).map((ref) => {
+            const parts = [
+              `- **[${ref.kind.toUpperCase()}]** ${ref.title} (${ref.sourceOrChannel})`,
+              ref.url ? `  URL: ${ref.url}` : '',
+              ref.tag ? `  Tag: ${ref.tag}` : '',
+              ref.note ? `  Creator Note: ${summarizeTextForEnglishPackage(ref.note, 220)}` : '',
+              ref.excerpt ? `  Excerpt: ${summarizeTextForEnglishPackage(ref.excerpt, 240)}` : '',
+              ref.timestampNotes && ref.timestampNotes.length > 0
+                ? `  Timestamp Notes: ${ref.timestampNotes.slice(0, 4).join(' | ')}`
+                : '',
+            ].filter(Boolean);
+            return parts.join('\n');
+          }),
+        ].join('\n')
+      : '',
     '',
     buildFullIdentitySection({
       prefs: params.prefs,
@@ -452,6 +572,7 @@ export function buildDiscoveryRequestPackage(params: {
     metadata: {
       requestId,
       projectFingerprint,
+      researchFingerprint,
       stage: 'discovery',
       roundIndex,
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
@@ -475,21 +596,31 @@ export function buildCurationRequestPackage(params: {
   snapshot: FourEngineResearchSnapshot;
   roundIndex?: number;
   parentRequestId?: string;
+  useResearchIdentityFingerprint?: boolean;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const roundIndex = params.roundIndex ?? 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('curation', roundIndex);
-  const projectFingerprint = computeProjectFingerprintFromPrefs({
+  const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
     brief: params.brief,
     prefs: params.prefs,
   });
+  const projectFingerprint = params.useResearchIdentityFingerprint
+    ? researchFingerprint
+    : computeProjectFingerprintFromPrefs({
+        projectId: params.projectId,
+        topic: params.topic,
+        brief: params.brief,
+        prefs: params.prefs,
+      });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
+    researchFingerprint,
     stage: 'curation',
     roundIndex,
     parentRequestId: params.parentRequestId,
@@ -626,6 +757,7 @@ export function buildCurationRequestPackage(params: {
     metadata: {
       requestId,
       projectFingerprint,
+      researchFingerprint,
       stage: 'curation',
       roundIndex,
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
@@ -648,21 +780,31 @@ export function buildFollowupRequestPackage(params: {
   prefs?: ProjectStudioPrefs;
   session: ExternalResearchSession;
   gaps: readonly (string | StructuredResearchGap)[];
+  useResearchIdentityFingerprint?: boolean;
   createdAt?: string;
 }): GeneratedExternalPackage {
-  const roundIndex = (params.session.roundsCompleted || 1) + 1;
+  const roundIndex = computeNextFollowupRoundIndex(params.session.roundsCompleted);
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('followup', roundIndex);
-  const projectFingerprint = computeProjectFingerprintFromPrefs({
+  const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
     brief: params.brief,
     prefs: params.prefs,
   });
+  const projectFingerprint = params.useResearchIdentityFingerprint
+    ? researchFingerprint
+    : computeProjectFingerprintFromPrefs({
+        projectId: params.projectId,
+        topic: params.topic,
+        brief: params.brief,
+        prefs: params.prefs,
+      });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
+    researchFingerprint,
     stage: 'followup',
     roundIndex,
     parentRequestId: params.session.activeRequestId,
@@ -886,6 +1028,7 @@ export function buildFollowupRequestPackage(params: {
     metadata: {
       requestId,
       projectFingerprint,
+      researchFingerprint,
       stage: 'followup',
       roundIndex,
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
@@ -915,24 +1058,39 @@ export function buildScriptAuditRequestPackage(params: {
     caveats?: string;
     unresolvedEvidenceRefs?: readonly string[];
   }[];
+  episodeBrief?: {
+    unfairAdvantageAngle?: string;
+    keyPhysicalMechanisms?: readonly string[];
+    commonMisconceptions?: readonly string[];
+  };
   referenceUrls?: readonly string[];
   /** Deprecated alias kept for caller backwards compatibility; treated identically as unverified references. */
   verifiedUrls?: readonly string[];
   scriptVariant?: 'clean_tts' | 'cosyvoice_timed' | 'both';
+  useResearchIdentityFingerprint?: boolean;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('script_audit', 1);
-  const projectFingerprint = computeProjectFingerprintFromPrefs({
+  const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
     brief: params.brief,
     prefs: params.prefs,
   });
+  const projectFingerprint = params.useResearchIdentityFingerprint
+    ? researchFingerprint
+    : computeProjectFingerprintFromPrefs({
+        projectId: params.projectId,
+        topic: params.topic,
+        brief: params.brief,
+        prefs: params.prefs,
+      });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
+    researchFingerprint,
     stage: 'script_audit',
     roundIndex: 1,
     createdAt,
@@ -1032,6 +1190,51 @@ export function buildScriptAuditRequestPackage(params: {
       ? ['', '### Specific Local Audit Findings to Verify & Expand', ...localFindingsLines]
       : []),
     '',
+    params.prefs?.selectedAngle ||
+    params.prefs?.selectedThumbnailText ||
+    params.prefs?.selectedOpeningHook
+      ? [
+          '## Creative & Packaging Lock (Verify Script Delivers This Exact Promise)',
+          params.prefs.selectedAngle
+            ? `- **Locked Title/Angle**: ${params.prefs.selectedAngle}`
+            : '',
+          params.prefs.selectedThumbnailText
+            ? `- **Locked Thumbnail Text**: ${params.prefs.selectedThumbnailText}`
+            : '',
+          params.prefs.selectedThumbnailVisual
+            ? `- **Locked Thumbnail Visual**: ${params.prefs.selectedThumbnailVisual}`
+            : '',
+          params.prefs.selectedOpeningHook
+            ? `- **Locked Opening Hook (0–5s)**: ${params.prefs.selectedOpeningHook}`
+            : '',
+          params.prefs.selectedOpeningCode
+            ? `- **Locked Opening CosyVoice Code**: ${params.prefs.selectedOpeningCode}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : '',
+    params.episodeBrief &&
+    (params.episodeBrief.unfairAdvantageAngle ||
+      (params.episodeBrief.keyPhysicalMechanisms?.length ?? 0) > 0 ||
+      (params.episodeBrief.commonMisconceptions?.length ?? 0) > 0)
+      ? [
+          '## Episode Research Brief (Check Conceptual Accuracy & Depth)',
+          params.episodeBrief.unfairAdvantageAngle
+            ? `- **Unfair Advantage Angle**: ${params.episodeBrief.unfairAdvantageAngle}`
+            : '',
+          params.episodeBrief.keyPhysicalMechanisms &&
+          params.episodeBrief.keyPhysicalMechanisms.length > 0
+            ? `- **Key Physical Mechanisms**: ${params.episodeBrief.keyPhysicalMechanisms.join(' ; ')}`
+            : '',
+          params.episodeBrief.commonMisconceptions &&
+          params.episodeBrief.commonMisconceptions.length > 0
+            ? `- **Common Misconceptions to Avoid/Correct**: ${params.episodeBrief.commonMisconceptions.join(' ; ')}`
+            : '',
+        ]
+          .filter(Boolean)
+          .join('\n')
+      : '',
     factClaimLines.length > 0
       ? `## Structured Claim–Evidence Ledger (Check Caveats & Unresolved Refs)\n${factClaimLines.join('\n')}`
       : '',
@@ -1059,6 +1262,7 @@ export function buildScriptAuditRequestPackage(params: {
     metadata: {
       requestId,
       projectFingerprint,
+      researchFingerprint,
       stage: 'script_audit',
       roundIndex: 1,
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,

@@ -40,7 +40,9 @@ import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
   buildFollowupRequestPackage,
-  computeProjectFingerprintFromPrefs,
+  computeNextFollowupRoundIndex,
+  computeResearchIdentityFingerprintFromPrefs,
+  type CreatorSeedReference,
 } from '@/lib/scout/external-research-package';
 import {
   derivePipelineStepperState,
@@ -83,6 +85,7 @@ export interface ManualResearchPipelineCardProps {
   resolvedPillar: ResolvedChannelPillarId;
   resolvedNarrativeMode: ResolvedNarrativeModeId;
   selectedCosyCodes: CosyVoiceInstructionCode[];
+  creatorSeedReferences?: readonly CreatorSeedReference[];
   session: ExternalResearchSession | null;
   onSaveSession: (session: ExternalResearchSession) => void;
   onClearNotice?: () => void;
@@ -248,6 +251,7 @@ export function ManualResearchPipelineCard({
   resolvedPillar,
   resolvedNarrativeMode,
   selectedCosyCodes,
+  creatorSeedReferences,
   session,
   onSaveSession,
   onClearNotice,
@@ -257,8 +261,8 @@ export function ManualResearchPipelineCard({
   const isAndroid = Platform.OS === 'android';
 
   const topic = (prefs.manualTopic?.trim() || projectName).trim();
-  const brief = [projectDescription, prefs.customFocus].filter(Boolean).join('\n').trim();
-  const fingerprint = computeProjectFingerprintFromPrefs({
+  const brief = projectDescription.trim();
+  const fingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId,
     topic,
     brief,
@@ -363,6 +367,7 @@ export function ManualResearchPipelineCard({
       sufficiencyStatus: 'incomplete',
       sufficiencyReason: 'هنوز داده‌ای گردآوری نشده است.',
       projectFingerprint: fingerprint,
+      researchFingerprint: fingerprint,
       plan: basePlan,
       audit: {
         acceptedVideos: [],
@@ -399,6 +404,7 @@ export function ManualResearchPipelineCard({
       ...patch,
       topic,
       projectFingerprint: fingerprint,
+      researchFingerprint: fingerprint,
       resolvedPillar,
       resolvedNarrativeMode,
       selectedCosyCodes,
@@ -493,6 +499,8 @@ export function ManualResearchPipelineCard({
       roundIndex: (session?.roundsCompleted ?? 0) + 1,
       isAndroid,
       hasYouTubeApiKey: Boolean(ytKey),
+      creatorSeedReferences,
+      useResearchIdentityFingerprint: true,
     });
     const next = ensureBaseSession({
       workflowState: 'discovery_package_ready',
@@ -521,6 +529,7 @@ export function ManualResearchPipelineCard({
       snapshot: session.researchSnapshot,
       roundIndex: Math.max(1, session.roundsCompleted || 1),
       parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
+      useResearchIdentityFingerprint: true,
     });
     const next = ensureBaseSession({
       workflowState: 'curation_package_ready',
@@ -559,6 +568,7 @@ export function ManualResearchPipelineCard({
       prefs,
       session,
       gaps,
+      useResearchIdentityFingerprint: true,
     });
     const next = ensureBaseSession({
       workflowState: 'followup_package_ready',
@@ -615,6 +625,7 @@ export function ManualResearchPipelineCard({
         stage: 'discovery',
         roundIndex: expectedRound,
         projectFingerprint: fingerprint,
+        researchFingerprint: fingerprint,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
@@ -683,6 +694,7 @@ export function ManualResearchPipelineCard({
         stage: 'curation',
         roundIndex: curationRound,
         projectFingerprint: fingerprint,
+        researchFingerprint: fingerprint,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
@@ -700,6 +712,8 @@ export function ManualResearchPipelineCard({
         sufficiencyStatus: gate.status,
         sufficiencyReason: gate.summaryFa,
         completenessGate: gate,
+        pendingRecuration: false,
+        pendingRecurationReasonFa: undefined,
         warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
         imports: [...(session.imports ?? []), importRec],
       });
@@ -721,7 +735,7 @@ export function ManualResearchPipelineCard({
       setErrorMsg('ابتدا بسته پیگیری را بسازید.');
       return;
     }
-    const nextRound = (session.roundsCompleted ?? 1) + 1;
+    const nextRound = computeNextFollowupRoundIndex(session.roundsCompleted);
     const res = validateAndImportFollowupResponse({
       rawText: trimmed,
       expectedRequestId: expectedId,
@@ -825,6 +839,7 @@ export function ManualResearchPipelineCard({
       stage: 'followup',
       roundIndex: nextRound,
       projectFingerprint: fingerprint,
+      researchFingerprint: fingerprint,
       importedAt: new Date().toISOString(),
       valid: true,
       errors: [],
@@ -1004,6 +1019,11 @@ export function ManualResearchPipelineCard({
         userOverride: session?.completenessOverride,
         currentFingerprint: fingerprint,
       });
+      const hadPreviousCuration =
+        (session?.audit.acceptedVideos.length ?? 0) > 0 ||
+        (session?.audit.acceptedChannels.length ?? 0) > 0 ||
+        (session?.externalSources.length ?? 0) > 0 ||
+        (session?.audit.webFindings.length ?? 0) > 0;
       const next = ensureBaseSession({
         workflowState:
           coreOkCount === 0 || anyFailed ? 'local_research_partial' : 'local_research_complete',
@@ -1015,6 +1035,10 @@ export function ManualResearchPipelineCard({
         sufficiencyStatus: gateAfterRun.status,
         sufficiencyReason: gateAfterRun.summaryFa,
         completenessGate: gateAfterRun,
+        pendingRecuration: hadPreviousCuration ? true : session?.pendingRecuration,
+        pendingRecurationReasonFa: hadPreviousCuration
+          ? 'داده‌های ۴ موتور پس از ممیزی Stage B به‌روزرسانی شدند؛ برای پوشش موارد جدید، بسته Stage B را دوباره خروجی بگیرید و Import کنید.'
+          : session?.pendingRecurationReasonFa,
         warnings: Array.from(new Set([...(session?.warnings ?? []), ...res.warnings])),
         channelExtractionNote: res.channelExtractionNote,
       });
@@ -1342,6 +1366,29 @@ export function ManualResearchPipelineCard({
               </PressableFeedback>
             );
           })}
+        </View>
+      )}
+
+      {session?.pendingRecuration && (
+        <View
+          style={{
+            flexDirection: 'row-reverse',
+            alignItems: 'center',
+            gap: 8,
+            padding: 10,
+            borderRadius: 10,
+            borderWidth: 1,
+            borderColor: palette.amber,
+            backgroundColor: palette.amberSoft,
+          }}
+        >
+          <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
+          <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+            {displayFaText(
+              session.pendingRecurationReasonFa ||
+                'داده‌های ۴ موتور پس از ممیزی Stage B تغییر کرده‌اند؛ برای به‌روزرسانی ارجاعات معتبر، Stage B را دوباره خروجی بگیرید و Import کنید.',
+            )}
+          </Text>
         </View>
       )}
 

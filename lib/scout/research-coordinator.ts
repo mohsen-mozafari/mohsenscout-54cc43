@@ -11,8 +11,12 @@ import {
   buildRecoveryQueryVariants,
   countUniqueWebDomains,
   extractChannelTargetFromPythonRow,
+  isLikelyShortsFarmOrOffTopicCandidate,
+  stripPersianForEnglishQuery,
   validateAndDisambiguateQuery,
 } from './research-quality-helpers';
+import type { QuotaReservationKind } from './research-store';
+import type { QuotaBuckets } from './research-utils';
 import type {
   CompletenessOverrideInfo,
   DetailedEngineOutcome,
@@ -39,7 +43,58 @@ import { fetchYouTubeTranscriptAndChapters } from './youtube-transcripts';
 
 export interface CoordinatorChannelDiscovery {
   targets: string[];
+  backupTargets: string[];
   note?: string;
+}
+
+export interface CoordinatorQuotaEstimate {
+  searchCalls: number;
+  detailUnits: number;
+  totalEstimatedUnits: number;
+}
+
+export function estimateCoordinatorQuotaUnits(
+  plan: EngineExecutionPlan,
+  isAndroid: boolean,
+): CoordinatorQuotaEstimate {
+  const searchCalls =
+    (plan.youtubeSearch.query.trim() ? 1 : 0) +
+    (plan.opportunityRadar.query.trim() ? 1 : 0) +
+    (isAndroid && plan.pythonScout.enabled ? 1 : 0);
+  const channelCount = Math.max(1, Math.min(5, plan.channelAnalyzerTargets.length || 3));
+  const detailUnits =
+    (plan.youtubeSearch.query.trim() ? 1 : 0) +
+    (plan.opportunityRadar.query.trim() ? 2 : 0) +
+    (isAndroid && plan.pythonScout.enabled ? 3 : 0) +
+    channelCount * 6 +
+    (plan.videoIntelEnabled ? Math.min(5, plan.videoIntelMaxVideos ?? 3) * 2 : 0);
+  return {
+    searchCalls,
+    detailUnits,
+    totalEstimatedUnits: searchCalls * 100 + detailUnits,
+  };
+}
+
+export function parseDurationLabelToSeconds(raw?: string | number | null): number | null {
+  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) return raw;
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.toUpperCase() === 'LIVE') return null;
+  const iso = trimmed.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/i);
+  if (iso) {
+    return (
+      Number(iso[1] ?? 0) * 86400 +
+      Number(iso[2] ?? 0) * 3600 +
+      Number(iso[3] ?? 0) * 60 +
+      Number(iso[4] ?? 0)
+    );
+  }
+  const parts = trimmed.split(':').map((p) => Number(p));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return null;
+  if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
+  if (parts.length === 2) return parts[0] * 60 + parts[1];
+  if (parts.length === 1) return parts[0];
+  return null;
 }
 
 export function discoverTopChannelsFromLocalData(params: {
@@ -48,40 +103,77 @@ export function discoverTopChannelsFromLocalData(params: {
   pythonResponse: AndroidPythonScoutResponse | null;
   existingTargets: readonly string[];
   maxTotal?: number;
+  maxBackups?: number;
 }): CoordinatorChannelDiscovery {
   const maxTotal = Math.max(1, Math.min(8, params.maxTotal ?? 3));
+  const maxBackups = Math.max(0, Math.min(8, params.maxBackups ?? 5));
   const seen = new Set<string>();
   const targets: string[] = [];
+  const backupTargets: string[] = [];
 
   const pushTarget = (raw?: string | null) => {
     if (!raw) return;
     const trimmed = raw.trim();
     if (!trimmed) return;
     const key = trimmed.toLowerCase();
-    if (seen.has(key) || targets.length >= maxTotal) return;
-    seen.add(key);
-    targets.push(trimmed);
+    if (seen.has(key)) return;
+    if (targets.length < maxTotal) {
+      seen.add(key);
+      targets.push(trimmed);
+    } else if (backupTargets.length < maxBackups) {
+      seen.add(key);
+      backupTargets.push(trimmed);
+    }
   };
 
   for (const t of params.existingTargets) pushTarget(t);
 
   if (params.radarAnalysis) {
     for (const c of params.radarAnalysis.candidates) {
+      if (
+        isLikelyShortsFarmOrOffTopicCandidate({
+          channelTitle: c.video.channel,
+          videoTitle: c.video.title,
+          durationSec: c.durationSeconds ?? parseDurationLabelToSeconds(c.video.duration),
+        })
+      ) {
+        continue;
+      }
       pushTarget(c.video.channelId);
     }
   }
   if (params.pythonResponse) {
     for (const row of params.pythonResponse.rows) {
+      const chTitle = typeof row.Creator === 'string' ? row.Creator : '';
+      const vTitle = typeof row.Title === 'string' ? row.Title : '';
+      if (
+        isLikelyShortsFarmOrOffTopicCandidate({
+          channelTitle: chTitle,
+          videoTitle: vTitle,
+        })
+      ) {
+        continue;
+      }
       const extracted = extractChannelTargetFromPythonRow(row);
       pushTarget(extracted?.target);
     }
   }
   for (const v of params.ytVideos) {
+    if (
+      isLikelyShortsFarmOrOffTopicCandidate({
+        channelTitle: v.channel,
+        videoTitle: v.title,
+        durationSec: parseDurationLabelToSeconds(v.duration),
+      })
+    ) {
+      continue;
+    }
     pushTarget(v.channelId);
   }
 
   return {
     targets,
+    backupTargets,
     note:
       targets.length > params.existingTargets.length
         ? `${targets.length - params.existingTargets.length} reference channel(s) auto-selected from local engine results.`
@@ -114,6 +206,9 @@ export interface LocalCoordinatorDeps {
     signal?: AbortSignal,
   ) => Promise<ChannelAnalysis>;
   runVideoIntel?: (videoId: string, signal?: AbortSignal) => Promise<VideoIntelligenceRecord>;
+  onQuotaCharge?: (units: number, buckets?: Partial<QuotaBuckets>) => void;
+  beforeApiRequest?: (kind: QuotaReservationKind, units?: number) => boolean;
+  onQuotaRelease?: (kind: QuotaReservationKind, units?: number, day?: string) => void;
 }
 
 export interface RunLocalEnginesResult {
@@ -196,9 +291,18 @@ async function defaultRunYouTubeSearch(
   opts: Options,
   apiKey: string,
   signal?: AbortSignal,
+  deps?: Pick<LocalCoordinatorDeps, 'onQuotaCharge' | 'beforeApiRequest' | 'onQuotaRelease'>,
 ): Promise<Video[]> {
-  const page = await searchVideos(query, opts, apiKey, undefined, signal);
-  return page.items;
+  if (deps?.beforeApiRequest && !deps.beforeApiRequest('search', 1)) {
+    throw new Error('Daily YouTube search quota limit reached.');
+  }
+  try {
+    const page = await searchVideos(query, opts, apiKey, undefined, signal);
+    deps?.onQuotaCharge?.(101, { searchRequests: 1, detailRequests: 1 });
+    return page.items;
+  } finally {
+    deps?.onQuotaRelease?.('search', 1);
+  }
 }
 
 async function defaultRunRadarSearch(
@@ -206,28 +310,56 @@ async function defaultRunRadarSearch(
   opts: Options,
   apiKey: string,
   signal?: AbortSignal,
+  deps?: Pick<LocalCoordinatorDeps, 'onQuotaCharge' | 'beforeApiRequest' | 'onQuotaRelease'>,
 ): Promise<OpportunityAnalysis> {
-  const page = await searchVideos(query, opts, apiKey, undefined, signal);
+  if (deps?.beforeApiRequest && !deps.beforeApiRequest('search', 1)) {
+    throw new Error('Daily YouTube search quota limit reached.');
+  }
+  let items: Video[] = [];
+  try {
+    const page = await searchVideos(query, opts, apiKey, undefined, signal);
+    items = page.items;
+    deps?.onQuotaCharge?.(101, { searchRequests: 1, detailRequests: 1 });
+  } finally {
+    deps?.onQuotaRelease?.('search', 1);
+  }
   const channelIds = Array.from(
-    new Set(page.items.map((v) => v.channelId).filter((id): id is string => Boolean(id))),
+    new Set(items.map((v) => v.channelId).filter((id): id is string => Boolean(id))),
   );
   let subscriberCounts: Record<string, number> = {};
   if (channelIds.length > 0) {
     try {
-      subscriberCounts = await fetchChannelSubscribers(channelIds, apiKey, signal);
+      if (!deps?.beforeApiRequest || deps.beforeApiRequest('details', 1)) {
+        try {
+          subscriberCounts = await fetchChannelSubscribers(channelIds, apiKey, signal);
+          deps?.onQuotaCharge?.(1, { detailRequests: 1 });
+        } finally {
+          deps?.onQuotaRelease?.('details', 1);
+        }
+      }
     } catch {
       subscriberCounts = {};
     }
   }
-  return analyzeOpportunityVideos(page.items, Date.now(), { subscriberCounts });
+  return analyzeOpportunityVideos(items, Date.now(), { subscriberCounts });
 }
 
 async function defaultRunChannelAudit(
   target: string,
   apiKey: string,
   signal?: AbortSignal,
+  deps?: Pick<LocalCoordinatorDeps, 'onQuotaCharge' | 'beforeApiRequest' | 'onQuotaRelease'>,
 ): Promise<ChannelAnalysis> {
-  const fetchJson = createChannelFetchJson(() => undefined);
+  const fetchJson = createChannelFetchJson(
+    (units) => {
+      if (units > 0) deps?.onQuotaCharge?.(units, { detailRequests: units });
+    },
+    15_000,
+    () => (deps?.beforeApiRequest ? deps.beforeApiRequest('details', 1) : true),
+    () => {
+      deps?.onQuotaRelease?.('details', 1);
+    },
+  );
   return loadChannelAnalysis(target, apiKey, fetchJson, undefined, signal);
 }
 
@@ -254,15 +386,34 @@ export async function runFourLocalEnginesFromPlan(params: {
   const hasYtKey = Boolean(youtubeApiKey.trim());
   const shouldRun = (id: EngineId) => !params.onlyEngines || params.onlyEngines.includes(id);
 
-  const ytFn = params.deps?.runYouTubeSearch ?? defaultRunYouTubeSearch;
-  const radarFn = params.deps?.runRadarSearch ?? defaultRunRadarSearch;
+  const ytFn =
+    params.deps?.runYouTubeSearch ??
+    ((q: string, o: Options, k: string, s?: AbortSignal) =>
+      defaultRunYouTubeSearch(q, o, k, s, params.deps));
+  const radarFn =
+    params.deps?.runRadarSearch ??
+    ((q: string, o: Options, k: string, s?: AbortSignal) =>
+      defaultRunRadarSearch(q, o, k, s, params.deps));
   const pyFn =
     params.deps?.runPythonScout ??
     (async (t, o, k, s) => {
       const { runAndroidPythonScout } = await import('./python-scout');
-      return runAndroidPythonScout(t, k, { ...o, signal: s });
+      const res = await runAndroidPythonScout(t, k, { ...o, signal: s });
+      if (res.quota) {
+        const units = res.quota.searchCalls * 100 + res.quota.generalUnits;
+        if (units > 0) {
+          params.deps?.onQuotaCharge?.(units, {
+            searchRequests: res.quota.searchCalls,
+            detailRequests: res.quota.generalUnits,
+          });
+        }
+      }
+      return res;
     });
-  const chFn = params.deps?.runChannelAudit ?? defaultRunChannelAudit;
+  const chFn =
+    params.deps?.runChannelAudit ??
+    ((target: string, k: string, s?: AbortSignal) =>
+      defaultRunChannelAudit(target, k, s, params.deps));
 
   const warnings: string[] = [];
   const executionLog: EngineExecutionLogEntry[] = [];
@@ -329,6 +480,8 @@ export async function runFourLocalEnginesFromPlan(params: {
 
   const tasks: Array<Promise<void>> = [];
 
+  const ytFinalQueriesTried = new Set<string>([ytQueryCheck.query.trim().toLowerCase()]);
+  const radarFinalQueriesTried = new Set<string>([radarQueryCheck.query.trim().toLowerCase()]);
   let ytFinalQuery = ytQueryCheck.query;
   let radarFinalQuery = radarQueryCheck.query;
 
@@ -362,10 +515,12 @@ export async function runFourLocalEnginesFromPlan(params: {
             asyncResults.ytVideos = firstPass.value;
             if (asyncResults.ytVideos.length === 0 && enableRecovery && !signal?.aborted) {
               const recoveryQueries = buildRecoveryQueryVariants(params.topic, [
-                ytQueryCheck.query,
+                ...ytFinalQueriesTried,
+                ...radarFinalQueriesTried,
               ]);
               const altQuery = recoveryQueries[0];
               if (altQuery) {
+                ytFinalQueriesTried.add(altQuery.toLowerCase());
                 const recovered = await runWithTransientRetry({
                   fn: () => ytFn(altQuery, ytOpts, youtubeApiKey, signal),
                   maxRetries: 0,
@@ -437,11 +592,12 @@ export async function runFourLocalEnginesFromPlan(params: {
               !signal?.aborted
             ) {
               const recoveryQueries = buildRecoveryQueryVariants(params.topic, [
-                radarQueryCheck.query,
-                ytFinalQuery,
+                ...radarFinalQueriesTried,
+                ...ytFinalQueriesTried,
               ]);
               const altQuery = recoveryQueries[0];
               if (altQuery) {
+                radarFinalQueriesTried.add(altQuery.toLowerCase());
                 const recovered = await runWithTransientRetry({
                   fn: () => radarFn(altQuery, radarOpts, youtubeApiKey, signal),
                   maxRetries: 0,
@@ -503,11 +659,19 @@ export async function runFourLocalEnginesFromPlan(params: {
             completedCount: 2,
             totalCount: 4,
           });
+          const sanitizedPythonTopic = stripPersianForEnglishQuery(
+            plan.pythonScout.topic || params.topic,
+            params.topic,
+          );
+          const pyTopicCheck = validateAndDisambiguateQuery({
+            query: sanitizedPythonTopic,
+            topic: params.topic,
+          });
           try {
             const pyPass = await runWithTransientRetry({
               fn: () =>
                 pyFn(
-                  plan.pythonScout.topic || params.topic,
+                  pyTopicCheck.query,
                   {
                     maxResults: plan.pythonScout.maxResults,
                     since: plan.pythonScout.since,
@@ -533,7 +697,7 @@ export async function runFourLocalEnginesFromPlan(params: {
             engineId: 'pythonScout',
             runId,
             status: statuses.pythonScout,
-            queryOrTarget: plan.pythonScout.topic || params.topic,
+            queryOrTarget: pyTopicCheck.query,
             durationMs: Date.now() - started,
             recordCount: asyncResults.pythonResponse?.rows.length ?? 0,
             fromCache: false,
@@ -573,8 +737,15 @@ export async function runFourLocalEnginesFromPlan(params: {
         completedCount: 3,
         totalCount: 4,
       });
-      for (const target of channelDiscovery.targets) {
+      const queue = [...channelDiscovery.targets];
+      const backups = [...channelDiscovery.backupTargets];
+      const desiredSuccessCount = channelDiscovery.targets.length;
+      const attemptedTargets: string[] = [];
+      let quotaStopped = false;
+      while (queue.length > 0) {
         if (signal?.aborted) break;
+        const target = queue.shift()!;
+        attemptedTargets.push(target);
         try {
           const chPass = await runWithTransientRetry({
             fn: () => chFn(target, youtubeApiKey, signal),
@@ -587,7 +758,18 @@ export async function runFourLocalEnginesFromPlan(params: {
           const msg = err instanceof Error ? err.message : String(err);
           asyncResults.channelErrors.push(`${target}: ${msg}`);
           warnings.push(`تحلیل کانال ${target} ناموفق بود: ${msg}`);
+          if (/quota|daily limit|403/i.test(msg)) {
+            quotaStopped = true;
+            break;
+          }
+          if (asyncResults.channelAnalyses.length < desiredSuccessCount && backups.length > 0) {
+            const nextBackup = backups.shift()!;
+            queue.push(nextBackup);
+          }
         }
+      }
+      if (quotaStopped && backups.length > 0) {
+        warnings.push('به دلیل محدودیت سهمیه API، جایگزینی خودکار کانال‌ها متوقف شد.');
       }
       if (asyncResults.channelAnalyses.length > 0) {
         statuses.channelAnalyzer = 'complete';
@@ -600,7 +782,7 @@ export async function runFourLocalEnginesFromPlan(params: {
         engineId: 'channelAnalyzer',
         runId,
         status: statuses.channelAnalyzer,
-        queryOrTarget: channelDiscovery.targets.join(', '),
+        queryOrTarget: attemptedTargets.join(', '),
         durationMs: Date.now() - started,
         recordCount: asyncResults.channelAnalyses.length,
         fromCache: false,

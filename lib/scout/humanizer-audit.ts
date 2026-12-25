@@ -65,6 +65,48 @@ export interface AuditScriptOptions {
   useRawInput?: boolean;
   includeCosyVoiceFile?: boolean;
   cosyVoiceCodes?: readonly CosyVoiceInstructionCode[];
+  targetLength?: string;
+  mode?: 'long' | 'short' | 'titles' | 'audit';
+}
+
+const TARGET_WORD_BUDGETS: Readonly<Record<string, { min: number; max: number; label: string }>> = {
+  '8-10m': { min: 1200, max: 1550, label: '8–10 دقیقه' },
+  '12-15m': { min: 1800, max: 2300, label: '12–15 دقیقه' },
+  '18-25m': { min: 2700, max: 3800, label: '18–25 دقیقه' },
+  '30-45s': { min: 75, max: 115, label: '30–45 ثانیه' },
+  '45-60s': { min: 115, max: 155, label: '45–60 ثانیه' },
+};
+
+const COSY_STRUCTURAL_STOP_RE =
+  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|SEO\s+Package\s*:)/i;
+const COSY_SOFT_FOOTER_LABEL_RE =
+  /^(?:Description|Chapters?|Tags?|Hashtags?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?)\s*:/i;
+
+function isCosyStopFooterLine(trimmed: string, prevLineBlank: boolean): boolean {
+  if (!trimmed) return false;
+  if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
+  return prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed);
+}
+
+/**
+ * Structural detector for CosyVoice 3 production script files (file 1),
+ * resilient to missing delimiters or pasted raw text.
+ */
+export function isLikelyCosyVoiceProductionScript(raw: string): boolean {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return false;
+  const hasTimestamp = /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(normalized);
+  const hasInstruction = /^\s*Instruction\s*:/im.test(normalized);
+  const hasTextToSynth = /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(normalized);
+  const hasCosyCode = /\[COSYVOICE\s+[A-Q0-9]+\]/i.test(normalized);
+  const hasStartDelim = normalized
+    .toLowerCase()
+    .includes(OUTPUT_DELIMITERS.cosyTimedScriptStart.toLowerCase());
+  return (
+    hasStartDelim ||
+    (hasTimestamp && (hasInstruction || hasTextToSynth || hasCosyCode)) ||
+    (hasInstruction && hasTextToSynth)
+  );
 }
 
 const EDITING_CUE_RE =
@@ -132,6 +174,7 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
     currentPara = [];
   };
 
+  let prevLineBlank = true;
   for (const line of lines) {
     const trimmed = line.trim();
     const synthMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
@@ -140,15 +183,17 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       inTextBlock = true;
       const firstPart = (synthMatch[1] ?? '').trim();
       if (firstPart) currentPara.push(firstPart);
+      prevLineBlank = false;
       continue;
     }
     if (
       /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) ||
       /^(?:Instruction|Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
-      COSY_STOP_TEXT_LINE_RE.test(trimmed)
+      isCosyStopFooterLine(trimmed, prevLineBlank)
     ) {
       flushPara();
       inTextBlock = false;
+      prevLineBlank = false;
       continue;
     }
     if (inTextBlock) {
@@ -160,6 +205,7 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
         currentPara.push(trimmed);
       }
     }
+    prevLineBlank = !trimmed;
   }
   flushPara();
   return spokenBlocks.join('\n\n').trim();
@@ -1067,6 +1113,39 @@ export function auditEnglishScriptForHumanAndTts(
   rhythmScore = Math.max(0, Math.min(100, Math.round(rhythmScore)));
   structureScore = Math.max(0, Math.min(100, Math.round(structureScore)));
   epistemicScore = Math.max(0, Math.min(100, Math.round(epistemicScore)));
+  // 18. Optional target-length word-count budget check
+  const budgetKey = options.targetLength?.trim();
+  const wordBudget = budgetKey ? TARGET_WORD_BUDGETS[budgetKey] : undefined;
+  if (wordBudget && wordCount > 0 && (wordCount < wordBudget.min || wordCount > wordBudget.max)) {
+    const isShortfall = wordCount < wordBudget.min;
+    const distanceRatio = isShortfall
+      ? (wordBudget.min - wordCount) / wordBudget.min
+      : (wordCount - wordBudget.max) / wordBudget.max;
+    const severity: AuditSeverity = distanceRatio > 0.3 ? 'warning' : 'info';
+    if (severity === 'warning') {
+      structureScore -= 10;
+    } else {
+      structureScore -= 4;
+    }
+    findings.push({
+      id: 'target-word-count-out-of-range',
+      category: 'structure',
+      severity,
+      titleFa: isShortfall
+        ? `تعداد کلمات کمتر از بودجه ${wordBudget.label} است (${wordCount} در برابر ${wordBudget.min}–${wordBudget.max})`
+        : `تعداد کلمات بیشتر از بودجه ${wordBudget.label} است (${wordCount} در برابر ${wordBudget.min}–${wordBudget.max})`,
+      detailFa:
+        'برای رعایت ریتم و زمان هدف ویدیو، متن گفتاری باید در بازه کلمات تعیین‌شده باقی بماند.',
+      examples: [
+        `Words: ${wordCount}`,
+        `Target (${budgetKey}): ${wordBudget.min}–${wordBudget.max}`,
+      ],
+      fixInstructionEn: isShortfall
+        ? `Expand the spoken script naturally from ${wordCount} words into ${wordBudget.min}–${wordBudget.max} words for target length ${budgetKey} without fluff.`
+        : `Tighten the spoken script from ${wordCount} words down to ${wordBudget.min}–${wordBudget.max} words for target length ${budgetKey} by removing repetition.`,
+    });
+  }
+
   ttsScore = Math.max(0, Math.min(100, Math.round(ttsScore)));
 
   const overallScore = Math.round(
@@ -1174,6 +1253,8 @@ export interface TwoFileConsistencyIssue {
     | 'pause-tag-present'
     | 'unbalanced-strong-tag'
     | 'missing-top-or-bottom-layout'
+    | 'seo-tags-cap-exceeded'
+    | 'seo-hashtags-cap-exceeded'
     | 'clean-metadata-leak'
     | 'sentence-count-mismatch'
     | 'missing-in-clean'
@@ -1222,8 +1303,6 @@ interface ParsedCosySection {
 
 const COSY_SECTION_HEADER_RE = /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/;
 const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
-const COSY_STOP_TEXT_LINE_RE =
-  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|(?:SEO Package|Description|Chapters|Tags|Hashtags|Title|Thumbnail)\s*:)/i;
 const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   { label: 'timestamp', regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g },
   { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Z0-9]+\]/gi },
@@ -1288,6 +1367,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
     textLines = [];
   };
 
+  let prevLineBlank = true;
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
 
@@ -1304,6 +1384,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
         instruction: '',
         spokenText: '',
       };
+      prevLineBlank = false;
       continue;
     }
 
@@ -1319,6 +1400,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       }
       mode = 'instruction';
       if (instrMatch[1]?.trim()) instrLines.push(instrMatch[1].trim());
+      prevLineBlank = false;
       continue;
     }
 
@@ -1334,23 +1416,29 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       }
       mode = 'text';
       if (textMatch[1]?.trim()) textLines.push(textMatch[1].trim());
+      prevLineBlank = false;
       continue;
     }
 
-    if (COSY_STOP_TEXT_LINE_RE.test(trimmed)) {
+    if (isCosyStopFooterLine(trimmed, prevLineBlank)) {
       if (current && mode === 'text') {
         flushCurrent();
       } else {
         mode = 'none';
       }
+      prevLineBlank = false;
       continue;
     }
 
-    if (!current) continue;
+    if (!current) {
+      prevLineBlank = !trimmed;
+      continue;
+    }
     const headerMetaMatch = trimmed.match(/^(?:Code|Speaker|Speed)\s*:\s*(.*)$/i);
     if (headerMetaMatch && mode !== 'text') {
       const cMatch = trimmed.match(COSY_INLINE_CODE_RE);
       if (cMatch && !current.code) current.code = cMatch[1].toUpperCase();
+      prevLineBlank = false;
       continue;
     }
 
@@ -1363,6 +1451,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
     } else if (mode === 'text') {
       textLines.push(trimmed);
     }
+    prevLineBlank = !trimmed;
   }
   flushCurrent();
   return sections;
@@ -1750,25 +1839,77 @@ export function validateTwoFileNarrationConsistency(
     });
   }
 
-  const hasTopPackaging = /(?:Winning Title|Title\s*:|Thumbnail(?:\s+Text|\s+Visual)?\s*:)/i.test(
-    unwrappedCosy,
-  );
-  const hasBottomSeo = /(?:Description\s*:|Chapters?\s*:|Tags?\s*:|Hashtags?\s*:|00:00)/i.test(
-    unwrappedCosy,
-  );
+  const hasTopTitle = /^(?:Winning\s+Title|Title)\s*:/im.test(unwrappedCosy);
+  const hasTopThumb = /^Thumbnail(?:\s+Text|\s+Visual)?\s*:/im.test(unwrappedCosy);
+  const hasTopPackaging = hasTopTitle && hasTopThumb;
+  const hasBottomDesc = /^(?:Description|YouTube\s+Description)\s*:/im.test(unwrappedCosy);
+  const hasBottomChapters = /(?:^Chapters?\s*:|^\s*00:00\b)/im.test(unwrappedCosy);
+  const hasBottomSeo = hasBottomDesc && hasBottomChapters;
   if (sections.length > 0 && (!hasTopPackaging || !hasBottomSeo)) {
     const missingParts = [
-      ...(!hasTopPackaging ? ['بخش TOP (Title/Thumbnail/Hook)'] : []),
-      ...(!hasBottomSeo ? ['بخش BOTTOM (Description/Chapters/Tags/Hashtags)'] : []),
+      ...(!hasTopTitle ? ['Title در بخش TOP'] : []),
+      ...(!hasTopThumb ? ['Thumbnail در بخش TOP'] : []),
+      ...(!hasBottomDesc ? ['Description در بخش BOTTOM'] : []),
+      ...(!hasBottomChapters ? ['Chapters با شروع 00:00 در بخش BOTTOM'] : []),
     ];
     issues.push({
       id: 'missing-top-or-bottom-layout',
       severity: 'info',
-      titleFa: `بخش بسته‌بندی/سئو در فایل تولیدی ناقص است: ${missingParts.join(' و ')}`,
+      titleFa: `بخش بسته‌بندی/سئو در فایل تولیدی ناقص است: ${missingParts.join('، ')}`,
       detailFa:
-        'فایل نهایی `cosyvoice_production_script.txt` بهتر است چیدمان ۳بخشی (بالا: پکیجینگ، بدنه: تایم‌استمپ و A–Q، پایین: سئو) را کامل داشته باشد.',
+        'فایل نهایی `cosyvoice_production_script.txt` باید چیدمان ۳بخشی (بالا: Title و Thumbnail، بدنه: تایم‌استمپ و A–Q، پایین: Description و Chapters با 00:00) را کامل داشته باشد.',
       examples: missingParts,
     });
+  }
+
+  // Enforce YouTube Tags (<= 5) and Hashtags (<= 5; >60 invalidates all hashtags) caps in BOTTOM SEO
+  const tagsLineMatch = unwrappedCosy.match(/^\s*Tags?\s*:\s*(.+)$/im);
+  if (tagsLineMatch?.[1]) {
+    const tagItems = tagsLineMatch[1]
+      .split(/[,;|]/)
+      .map((item) => item.trim())
+      .filter(Boolean);
+    if (tagItems.length > 5) {
+      issues.push({
+        id: 'seo-tags-cap-exceeded',
+        severity: 'warning',
+        titleFa: `تعداد تگ‌های SEO بیش از سقف ۵ مورد است (${tagItems.length} تگ)`,
+        detailFa:
+          'طبق استاندارد YouTube SEO 2025/2026 و هویت V2.1، حداکثر ۳ تا ۵ تگ برای ابهام‌زدایی و غلط‌های املایی مجاز است.',
+        examples: [`Tags=${tagItems.length}`, tagItems.slice(0, 6).join(', ')],
+      });
+    }
+  }
+
+  const hashtagsLineMatch = unwrappedCosy.match(/^\s*Hashtags?\s*:\s*(.+)$/im);
+  if (hashtagsLineMatch?.[1]) {
+    const rawHashtagLine = hashtagsLineMatch[1].trim();
+    const hashMatches = rawHashtagLine.match(/#[^\s,;#]+/g);
+    const hashtagItems = hashMatches
+      ? hashMatches
+      : rawHashtagLine
+          .split(/[\s,;|]+/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+    if (hashtagItems.length > 60) {
+      issues.push({
+        id: 'seo-hashtags-cap-exceeded',
+        severity: 'critical',
+        titleFa: `تعداد هشتگ‌ها از ۶۰ مورد عبور کرده و همه را باطل می‌کند (${hashtagItems.length})`,
+        detailFa:
+          'یوتیوب در صورت وجود بیش از ۶۰ هشتگ، تمام هشتگ‌های ویدیو را نادیده می‌گیرد. سقف مجاز کانال ۳ تا ۵ هشتگ است.',
+        examples: [`Hashtags=${hashtagItems.length}`],
+      });
+    } else if (hashtagItems.length > 5) {
+      issues.push({
+        id: 'seo-hashtags-cap-exceeded',
+        severity: 'warning',
+        titleFa: `تعداد هشتگ‌های SEO بیش از سقف ۵ مورد است (${hashtagItems.length} هشتگ)`,
+        detailFa:
+          'فقط ۳ هشتگ اول بالای عنوان نمایش داده می‌شوند و سقف استاندارد کانال ۳ تا ۵ هشتگ است.',
+        examples: [`Hashtags=${hashtagItems.length}`, hashtagItems.slice(0, 6).join(' ')],
+      });
+    }
   }
 
   const ok =

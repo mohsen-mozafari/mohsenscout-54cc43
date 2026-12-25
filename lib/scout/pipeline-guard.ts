@@ -90,6 +90,19 @@ function findLatestValidImport(
   return undefined;
 }
 
+function fingerprintMatches(
+  currentFingerprint: string,
+  storedProjectFp?: string,
+  storedResearchFp?: string,
+): boolean {
+  if (!storedProjectFp && !storedResearchFp) return true;
+  if (currentFingerprint.startsWith('fp_r1_')) {
+    if (storedResearchFp) return storedResearchFp === currentFingerprint;
+    return storedProjectFp === currentFingerprint;
+  }
+  return storedProjectFp === currentFingerprint || storedResearchFp === currentFingerprint;
+}
+
 export function verifyStage1Authorization(params: {
   session?: ExternalResearchSession | null;
   currentFingerprint: string;
@@ -172,10 +185,28 @@ export function verifyStage1Authorization(params: {
   }
 
   if (
-    matchedPkg.projectFingerprint !== currentFingerprint ||
-    session.projectFingerprint !== currentFingerprint ||
-    (latestImport.projectFingerprint && latestImport.projectFingerprint !== currentFingerprint) ||
-    (plan.approvedFingerprint && plan.approvedFingerprint !== currentFingerprint)
+    !fingerprintMatches(
+      currentFingerprint,
+      matchedPkg.projectFingerprint,
+      matchedPkg.researchFingerprint,
+    ) ||
+    !fingerprintMatches(
+      currentFingerprint,
+      session.projectFingerprint,
+      session.researchFingerprint,
+    ) ||
+    (latestImport.projectFingerprint &&
+      !fingerprintMatches(
+        currentFingerprint,
+        latestImport.projectFingerprint,
+        latestImport.researchFingerprint,
+      )) ||
+    (plan.approvedFingerprint &&
+      !fingerprintMatches(
+        currentFingerprint,
+        plan.approvedFingerprint,
+        session.researchFingerprint,
+      ))
   ) {
     return {
       authorized: false,
@@ -239,7 +270,10 @@ export function verifySnapshotLinkage(params: {
     };
   }
 
-  if (snapshot.planFingerprint && snapshot.planFingerprint !== currentFingerprint) {
+  if (
+    snapshot.planFingerprint &&
+    !fingerprintMatches(currentFingerprint, snapshot.planFingerprint, session.researchFingerprint)
+  ) {
     return {
       linked: false,
       stale: true,
@@ -267,7 +301,7 @@ export function verifySnapshotLinkage(params: {
       rec.stage === 'followup' &&
       rec.valid &&
       rec.requestId === snapshot.planRequestId &&
-      (!rec.projectFingerprint || rec.projectFingerprint === currentFingerprint),
+      fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint),
   );
   if (matchedFollowupImport) {
     return { linked: true, stale: false, reasonFa: '' };
@@ -302,7 +336,13 @@ export function verifyFollowupRerunAuthorization(params: {
       reasonFa: 'هیچ پاسخ معتبر پیگیری (Follow-up) برای اجرای هدفمند موتورها Import نشده است.',
     };
   }
-  if (latestFup.projectFingerprint && latestFup.projectFingerprint !== currentFingerprint) {
+  if (
+    !fingerprintMatches(
+      currentFingerprint,
+      latestFup.projectFingerprint,
+      latestFup.researchFingerprint,
+    )
+  ) {
     return {
       authorized: false,
       updatedEngines: [],
@@ -345,7 +385,11 @@ export function derivePipelineStepperState(params: {
     snapshotLink.linked &&
     (session.imports ?? []).some((rec) => {
       if (rec.stage !== 'curation' || !rec.valid) return false;
-      if (rec.projectFingerprint && rec.projectFingerprint !== currentFingerprint) return false;
+      if (
+        !fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)
+      ) {
+        return false;
+      }
       return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
     }),
   );

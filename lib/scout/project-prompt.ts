@@ -330,6 +330,125 @@ function getToneConfig(tone: ProjectPromptTone) {
   return PROMPT_TONES.find((entry) => entry.id === tone) ?? PROMPT_TONES[0];
 }
 
+function readPythonScalar(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return value ? 'true' : 'false';
+  return '';
+}
+
+function cleanPhase1FieldValue(raw: string): string {
+  return raw
+    .replace(/^\*{1,2}|(?:\*{1,2})$/g, '')
+    .replace(/^`+|`+$/g, '')
+    .replace(/^["'“”‘’]+|["'“”‘’]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function extractPhase1Field(block: string, labels: readonly string[]): string {
+  for (const label of labels) {
+    const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const re = new RegExp(
+      `(?:^|\\n)\\s*(?:[-*•]\\s*)?(?:\\*\\*)?${escaped}(?:\\*\\*)?\\s*[:\\-–—]\\s*(?:\\*\\*)?([^\\n]+)`,
+      'i',
+    );
+    const match = block.match(re);
+    if (match?.[1]) {
+      const cleaned = cleanPhase1FieldValue(match[1]);
+      if (cleaned) return cleaned;
+    }
+  }
+  return '';
+}
+
+export interface ParsedPhase1PackagingOption {
+  label: string;
+  title: string;
+  thumbnailText: string;
+  thumbnailVisual: string;
+  openingHook: string;
+  openingCode: string;
+}
+
+/**
+ * Parses Phase 1 AI packaging output (Option A/B/C or 1/2/3) into the 5 locked
+ * Phase 2 handoff fields so the creator can populate Phase 2 in one click.
+ */
+export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1PackagingOption[] {
+  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return [];
+
+  const optionHeaderRe =
+    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick)\s+([A-C1-3])(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
+  const matches: Array<{ label: string; index: number }> = [];
+  let match: RegExpExecArray | null;
+  while ((match = optionHeaderRe.exec(normalized)) !== null) {
+    const key = (match[1] ?? '').toUpperCase();
+    matches.push({ label: `Option ${key}`, index: match.index });
+  }
+
+  const chunks: Array<{ label: string; body: string }> =
+    matches.length > 0
+      ? matches.map((m, idx) => ({
+          label: m.label,
+          body: normalized.slice(m.index, matches[idx + 1]?.index ?? normalized.length),
+        }))
+      : [{ label: 'Option A', body: normalized }];
+
+  const parsed: ParsedPhase1PackagingOption[] = [];
+  for (const chunk of chunks) {
+    const title = extractPhase1Field(chunk.body, [
+      'Winning Title',
+      'Title',
+      'Title / Angle',
+      'Angle',
+    ]);
+    const thumbnailText = extractPhase1Field(chunk.body, [
+      'Thumbnail Text',
+      'Thumb Text',
+      'Overlay Text',
+    ]);
+    const thumbnailVisual = extractPhase1Field(chunk.body, [
+      'Thumbnail Visual',
+      'Thumbnail Concept',
+      'Visual Concept',
+      'Thumbnail',
+    ]);
+    const openingHook = extractPhase1Field(chunk.body, [
+      '0–5s Spoken Hook',
+      '0-5s Spoken Hook',
+      '0–5s Hook',
+      '0-5s Hook',
+      'Spoken Hook',
+      'Opening Hook',
+      'Hook',
+    ]);
+    const rawOpeningCode = extractPhase1Field(chunk.body, [
+      'Recommended CosyVoice Opening Code',
+      'CosyVoice Opening Code',
+      'Opening Code',
+      'CosyVoice Code',
+    ]);
+    const codeLetterMatch = rawOpeningCode.match(/\[?COSYVOICE\s+([A-Q])\]?|\b([A-Q])\b/i);
+    const openingCode = codeLetterMatch
+      ? `[COSYVOICE ${(codeLetterMatch[1] ?? codeLetterMatch[2] ?? '').toUpperCase()}]`
+      : rawOpeningCode;
+
+    if (title || thumbnailText || thumbnailVisual || openingHook || openingCode) {
+      parsed.push({
+        label: chunk.label,
+        title,
+        thumbnailText,
+        thumbnailVisual,
+        openingHook,
+        openingCode,
+      });
+    }
+  }
+  return parsed;
+}
+
 function resolveTargetLengthMeta(
   mode: ProjectPromptMode,
   targetLength?: PromptTargetLength,
@@ -1092,7 +1211,9 @@ function formatEnrichedDataPacket(params: {
       pushAllowUrl(wf.url, `AI-reported Web Finding (unverified by app): ${wf.sourceName}`);
     }
     for (const vid of researchSession.audit.acceptedVideos) {
-      pushAllowUrl(vid.url, `Curated YouTube (${vid.tab}): ${vid.channel || 'YouTube'}`);
+      if (vid.url) {
+        pushAllowUrl(vid.url, `Curated YouTube (${vid.tab}): ${vid.channel || 'YouTube'}`);
+      }
     }
     for (const src of researchSession.externalSources) {
       pushAllowUrl(src.url, `AI-reported External Source (unverified by app): ${src.title}`);
@@ -1451,6 +1572,34 @@ function formatEnrichedDataPacket(params: {
               `  * \`${r.videoId}\` | ${r.title} (v/sub=${r.viewsPerSub ?? 'n/a'}, momentum=${r.momentumScore ?? 'n/a'})`,
           ),
           `- **Python Scout (${snap.pythonScout.status}):** ${snap.pythonScout.records.length} row(s), topic="${snap.pythonScout.topic}"`,
+          ...snap.pythonScout.records.slice(0, 5).map((row) => {
+            const title =
+              readPythonScalar(row['Title']) ||
+              readPythonScalar(row['title']) ||
+              readPythonScalar(row['Video Title']) ||
+              'Untitled';
+            const channel =
+              readPythonScalar(row['Channel']) ||
+              readPythonScalar(row['channel']) ||
+              readPythonScalar(row['Channel Name']) ||
+              'n/a';
+            const views = readPythonScalar(row['Views']) || readPythonScalar(row['views']);
+            const vps =
+              readPythonScalar(row['Views/Sub']) ||
+              readPythonScalar(row['viewsPerSub']) ||
+              readPythonScalar(row['views_per_sub']) ||
+              readPythonScalar(row['Outlier Score']) ||
+              readPythonScalar(row['outlier_score']) ||
+              readPythonScalar(row['Score']);
+            const videoId =
+              readPythonScalar(row['Video ID']) ||
+              readPythonScalar(row['videoId']) ||
+              readPythonScalar(row['video_id']);
+            const metrics = [views ? `views=${views}` : '', vps ? `outlier=${vps}` : ''].filter(
+              Boolean,
+            );
+            return `  * ${videoId ? `\`${videoId}\` | ` : ''}${title} (${channel}${metrics.length > 0 ? `, ${metrics.join(', ')}` : ''})`;
+          }),
           `- **Channel Analyzer (${snap.channelAnalyzer.status}):** ${snap.channelAnalyzer.channels.length} channel(s)`,
           ...snap.channelAnalyzer.channels.slice(0, 5).map(
             (ch) =>
@@ -2240,6 +2389,9 @@ function buildRoleSection(
     openingHook?: string;
     openingCode?: string;
   },
+  episodeBriefFallback?: {
+    unfairAdvantageAngle?: string;
+  },
 ): string {
   const toneCfg = getToneConfig(tone);
   const depthCfg =
@@ -2305,6 +2457,16 @@ function buildRoleSection(
         '',
         '**LOCKED PHASE 1 PACKAGING HANDOFF (BUILD THE ENTIRE SCRIPT AROUND THIS):**',
         ...handoffLines,
+      );
+    }
+    if (!angleClean && !phase2Handoff?.openingHook?.trim()) {
+      const briefAngle = episodeBriefFallback?.unfairAdvantageAngle?.trim();
+      lines.push(
+        '',
+        '**PHASE 2 HANDOFF FALLBACK WARNING:**',
+        briefAngle
+          ? `- Neither a locked Title/Angle nor a 0–5s Opening Hook was entered from Phase 1. Anchor the opening promise and narrative arc around the Stage B \`episodeBrief.unfairAdvantageAngle\`: "${briefAngle}".`
+          : '- Neither a locked Title/Angle nor a 0–5s Opening Hook was entered from Phase 1. Derive ONE sharp curiosity gap directly from Section 6 verified facts and lock Title, Thumbnail Text, and 0–5s Hook with zero content-word overlap.',
       );
     }
   }
@@ -2426,6 +2588,19 @@ function buildHumanEnglishAndViralRules(
       mode === 'short'
         ? '  - **0–3s Hook:** Immediate pattern interrupt & true surprising observation. NO greeting. **Loop Ending:** flow final clause seamlessly back into line 1.'
         : '  - **0–5s Hook:** Immediate cold-open curiosity gap confirming the Title/Thumbnail promise (NO "Hey guys"). **Stakes & Re-Hooks Every 60–90s** + at least 1 genuine midpoint perspective flip + satisfying earned ending.',
+      '- **Positive Viral Engineering & Retention Blueprint:**',
+      ...(mode === 'short'
+        ? [
+            '  - **Short Beat Map (Word Budgets):** `30-45s` = **75–115 words** (0–3s Hook: 12–18w → Escalation: 30–48w → Twist/Proof: 22–32w → Seamless Loop Ending: 10–16w) | `45-60s` = **115–155 words** (0–3s Hook: 14–20w → Setup/Evidence: 45–60w → Re-Hook + Twist: 38–50w → Seamless Loop Ending: 16–24w).',
+            '  - **Value-Proof & Baton Passing:** Deliver the first visual/factual proof inside the opening 3 seconds; every sentence hands tension directly to the next.',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging:** Pair every spoken beat with one clean 2D motion/diagram cue labeled `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`.",
+          ]
+        : [
+            '  - **Act Beat Map (Word Budgets):** `8-10m` = **1,200–1,550 words** (Act 1 Hook/Promise: 120–160w → Act 2 Baseline Evidence: 320–420w → Act 3 Escalation/Conflict: 360–460w → Act 4 Midpoint Flip/Payoff: 260–340w → Act 5 Resolution/Next Mystery: 140–170w) | `12-15m` = **1,800–2,300 words** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800 words** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
+            '  - **0–15s Value-Proof:** Confirm the Title/Thumbnail promise within 5 seconds, then drop ONE concrete verified observation, number, or visual contrast by second 15 so the viewer trusts the episode immediately.',
+            '  - **Baton Passing Between Sections:** Never dead-stop after answering a sub-question — close each act with the single exception, measurement gap, or physical paradox that pulls the viewer directly into the next section.',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging:** Design each section alongside its Cavalry/Natron 2D visual beat and sound transition, explicitly tagging every visual/claim as `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`.",
+          ]),
       includeCosyVoicePlan
         ? '  - **Strict File Separation:** `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]` stay inside the Director Cue Map / Audit Summary; Thumbnail+Title+Hook, timestamped `[COSYVOICE X]` + verbatim `Instruction:` lines, and Description/Chapters/Tags/Hashtags belong in **`cosyvoice_production_script.txt`**; **`clean_tts_script.txt`** contains PURE spoken narration ONLY.'
         : '  - **Strict File Separation:** Keep visual cues, titles, thumbnails, tags, and descriptions OUT of **`clean_tts_script.txt`** (PURE spoken narration ONLY).',
@@ -2903,41 +3078,32 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       }
     : project;
   const hasFourEngineSnapshot = Boolean(researchSession?.researchSnapshot);
-  const suppressAttachedFeedsInFourEngine = !isManualMode && hasFourEngineSnapshot;
-  const effectiveStories =
-    (isManualMode && !includeProjectLinksInManual) || suppressAttachedFeedsInFourEngine
-      ? []
-      : stories;
-  const effectiveVideos =
-    (isManualMode && !includeProjectLinksInManual) || suppressAttachedFeedsInFourEngine
-      ? []
-      : videos;
-  const effectiveOfflineIntel =
-    isManualMode || suppressAttachedFeedsInFourEngine ? null : offlineIntel;
+  const suppressAutoDiscoveryFeeds = !isManualMode && hasFourEngineSnapshot;
+  // Keep explicitly attached project items (stories/videos/articles/transcripts) so
+  // creator-curated evidence is never silently dropped when the 4-engine snapshot exists.
+  const effectiveStories = isManualMode && !includeProjectLinksInManual ? [] : stories;
+  const effectiveVideos = isManualMode && !includeProjectLinksInManual ? [] : videos;
+  const effectiveOfflineIntel = isManualMode || suppressAutoDiscoveryFeeds ? null : offlineIntel;
   const effectiveLiveSummary =
-    isManualMode || suppressAttachedFeedsInFourEngine ? null : liveResearchSummary;
+    isManualMode || suppressAutoDiscoveryFeeds ? null : liveResearchSummary;
   const effectiveSession = isManualMode ? null : researchSession;
   const effectiveCachedArticles =
-    (isManualMode && !includeProjectLinksInManual) || suppressAttachedFeedsInFourEngine
-      ? undefined
-      : cachedArticles;
+    isManualMode && !includeProjectLinksInManual ? undefined : cachedArticles;
   const effectiveVideoTranscripts =
-    (isManualMode && !includeProjectLinksInManual) || suppressAttachedFeedsInFourEngine
-      ? undefined
-      : videoTranscripts;
+    isManualMode && !includeProjectLinksInManual ? undefined : videoTranscripts;
   const effectiveIncludeOfflineNews =
-    isManualMode || suppressAttachedFeedsInFourEngine ? false : includeOfflineNewsIntel;
+    isManualMode || suppressAutoDiscoveryFeeds ? false : includeOfflineNewsIntel;
   const effectiveIncludeRadar =
-    isManualMode || suppressAttachedFeedsInFourEngine ? false : includeRadarIntel;
+    isManualMode || suppressAutoDiscoveryFeeds ? false : includeRadarIntel;
   const effectiveIncludeChannel =
-    isManualMode || suppressAttachedFeedsInFourEngine ? false : includeChannelIntel;
+    isManualMode || suppressAutoDiscoveryFeeds ? false : includeChannelIntel;
   // Mandatory production locks when research-backed full production workflow runs:
   // Channel Identity V2.1, CosyVoice 3 A-Q, and exact 2-file delivery cannot be disabled
-  // in Single or Phase 2 long-form modes. Phase 1 stays packaging-only.
+  // in Single or Phase 2 long-form AND Short modes. Phase 1 stays packaging-only.
   const isFullProductionWorkflow =
     !isManualMode &&
     (workflow === 'single' || workflow === 'phase2') &&
-    mode === 'long' &&
+    (mode === 'long' || mode === 'short') &&
     Boolean(effectiveSession);
   const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
   const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
@@ -3222,6 +3388,17 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         'Flag every unsupported or missing data point explicitly as `[NEEDS VERIFICATION]` and never invent metrics, citations, or URLs.',
       ].join('\n');
     }
+    if (effectiveSession.pendingRecuration) {
+      const pendingLines = [
+        '## PENDING STAGE B RE-CURATION WARNING',
+        'A fresh engine rerun updated the local 4-engine snapshot after the previous Stage B curation import.',
+        ...(effectiveSession.pendingRecurationReasonFa
+          ? [`Reason: ${effectiveSession.pendingRecurationReasonFa}`]
+          : []),
+        'Treat newly added uncurated records cautiously until the creator exports and re-imports an updated Stage B Curation response.',
+      ].join('\n');
+      liveGateBanner = liveGateBanner ? `${liveGateBanner}\n\n${pendingLines}` : pendingLines;
+    }
   }
 
   const hasAiReportedExternal = Boolean(
@@ -3254,6 +3431,11 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         openingHook: selectedOpeningHook,
         openingCode: selectedOpeningCode,
       },
+      effectiveSession?.audit.episodeBrief
+        ? {
+            unfairAdvantageAngle: effectiveSession.audit.episodeBrief.unfairAdvantageAngle,
+          }
+        : undefined,
     ),
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos, isManualMode),

@@ -175,6 +175,41 @@ export function buildRecoveryQueryVariants(
   return out;
 }
 
+const PERSIAN_CHARS_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
+
+export function stripPersianForEnglishQuery(raw: string, fallback: string): string {
+  const stripped = (raw || '').replace(PERSIAN_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
+  if (stripped.length >= 2) return stripped;
+  const fallbackClean = (fallback || '').replace(PERSIAN_CHARS_RE, ' ').replace(/\s+/g, ' ').trim();
+  return fallbackClean || 'astrophysics space science';
+}
+
+const SHORTS_FARM_CHANNEL_RE =
+  /\b(shorts|short clips|daily clips|reels|tiktok|viral clips|memes|edits)\b/i;
+const SHORTS_TITLE_RE = /(?:^|\s)#shorts\b|\bshort\s+clip\b/i;
+const OFF_TOPIC_NOISE_RE =
+  /\b(lyrics|karaoke|music video|soundtrack|fortnite|minecraft|roblox|horoscope|zodiac|tarot|astrology)\b/i;
+
+export function isLikelyShortsFarmOrOffTopicCandidate(params: {
+  channelTitle?: string | null;
+  videoTitle?: string | null;
+  durationSec?: number | null;
+}): boolean {
+  const ch = (params.channelTitle ?? '').trim();
+  const title = (params.videoTitle ?? '').trim();
+  if (OFF_TOPIC_NOISE_RE.test(title) || OFF_TOPIC_NOISE_RE.test(ch)) return true;
+  if (SHORTS_FARM_CHANNEL_RE.test(ch)) return true;
+  if (typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)) {
+    if (params.durationSec > 0 && params.durationSec <= 90 && SHORTS_TITLE_RE.test(title)) {
+      return true;
+    }
+    if (params.durationSec > 0 && params.durationSec <= 65) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface TwoTrackFilterPlan {
   duration: 'any' | 'short' | 'medium' | 'long';
   /** Evergreen track for YouTube Search (0 = all time unless user set explicit days or query demands recent). */
@@ -536,30 +571,53 @@ function mergeVideoIntelRecord(
   };
 }
 
-function mergeSnapshots(
+function pythonRowNumber(row: Record<string, unknown>, key: string): number {
+  const v = row[key];
+  return typeof v === 'number' && Number.isFinite(v) ? v : -1;
+}
+
+export const MERGED_ENGINE_RECORD_CAP = 200;
+
+export function mergeSnapshots(
   prevSnap: FourEngineResearchSnapshot | undefined,
   nextSnap: FourEngineResearchSnapshot | undefined,
 ): FourEngineResearchSnapshot | undefined {
   if (!prevSnap) return nextSnap;
   if (!nextSnap) return prevSnap;
 
-  // YouTube Search records (dedupe by videoId)
+  // YouTube Search records (dedupe by videoId, preserve up to 200 prioritized by views)
   const ytMap = new Map<string, YouTubeSearchEngineRecord>();
   for (const r of prevSnap.youtubeSearch.records) ytMap.set(r.videoId, r);
   for (const r of nextSnap.youtubeSearch.records) {
     const existing = ytMap.get(r.videoId);
     ytMap.set(r.videoId, existing ? mergeYtRecord(existing, r) : r);
   }
-  const mergedYtRecords = [...ytMap.values()].slice(0, 60);
+  const mergedYtRecords = [...ytMap.values()]
+    .sort((a, b) => (b.views ?? -1) - (a.views ?? -1))
+    .slice(0, MERGED_ENGINE_RECORD_CAP);
+  const mergedYtRuns = [
+    ...(prevSnap.youtubeSearch.runs ?? []),
+    ...(nextSnap.youtubeSearch.runs ?? []).filter(
+      (nr) =>
+        !(prevSnap.youtubeSearch.runs ?? []).some(
+          (pr) => pr.retrievedAt === nr.retrievedAt && pr.query === nr.query,
+        ),
+    ),
+  ].map((run, idx) => ({ ...run, runIndex: idx + 1 }));
 
-  // Opportunity Radar records (dedupe by videoId) + preserve separate Radar runs/baselines
+  // Opportunity Radar records (dedupe by videoId, priority by momentum/views) + preserve separate Radar runs/baselines
   const radMap = new Map<string, OpportunityRadarEngineRecord>();
   for (const r of prevSnap.opportunityRadar.records) radMap.set(r.videoId, r);
   for (const r of nextSnap.opportunityRadar.records) {
     const existing = radMap.get(r.videoId);
     radMap.set(r.videoId, existing ? mergeRadarRecord(existing, r) : r);
   }
-  const mergedRadRecords = [...radMap.values()].slice(0, 60);
+  const mergedRadRecords = [...radMap.values()]
+    .sort(
+      (a, b) =>
+        (b.momentumScore ?? -1) - (a.momentumScore ?? -1) || (b.views ?? -1) - (a.views ?? -1),
+    )
+    .slice(0, MERGED_ENGINE_RECORD_CAP);
   const mergedRadRuns = [
     ...(prevSnap.opportunityRadar.runs ?? []),
     ...(nextSnap.opportunityRadar.runs ?? []).filter(
@@ -570,7 +628,7 @@ function mergeSnapshots(
     ),
   ].map((run, idx) => ({ ...run, runIndex: idx + 1 }));
 
-  // Python Scout records (dedupe by Video ID) + preserve separate runs
+  // Python Scout records (dedupe by Video ID, priority by Momentum/Views) + preserve separate runs
   const pyMap = new Map<string, Record<string, unknown>>();
   prevSnap.pythonScout.records.forEach((r, i) => pyMap.set(pythonRowDedupeKey(r, i), r));
   nextSnap.pythonScout.records.forEach((r, i) => {
@@ -578,7 +636,13 @@ function mergeSnapshots(
     const existing = pyMap.get(k);
     pyMap.set(k, existing ? { ...existing, ...r } : r);
   });
-  const mergedPyRecords = [...pyMap.values()].slice(0, 60);
+  const mergedPyRecords = [...pyMap.values()]
+    .sort(
+      (a, b) =>
+        pythonRowNumber(b, 'Momentum Score') - pythonRowNumber(a, 'Momentum Score') ||
+        pythonRowNumber(b, 'Views') - pythonRowNumber(a, 'Views'),
+    )
+    .slice(0, MERGED_ENGINE_RECORD_CAP);
   const mergedPyRuns = [
     ...(prevSnap.pythonScout.runs ?? []),
     ...(nextSnap.pythonScout.runs ?? []).filter(
@@ -619,9 +683,18 @@ function mergeSnapshots(
       totalAvailable: Math.max(
         prevSnap.youtubeSearch.totalAvailable,
         nextSnap.youtubeSearch.totalAvailable,
-        mergedYtRecords.length,
+        ytMap.size,
+      ),
+      omittedCount: Math.max(
+        0,
+        Math.max(
+          prevSnap.youtubeSearch.totalAvailable,
+          nextSnap.youtubeSearch.totalAvailable,
+          ytMap.size,
+        ) - mergedYtRecords.length,
       ),
       records: mergedYtRecords,
+      ...(mergedYtRuns.length > 0 ? { runs: mergedYtRuns } : {}),
     },
     opportunityRadar: {
       ...(mergedRadRecords.length > 0 && nextSnap.opportunityRadar.records.length === 0
@@ -632,7 +705,15 @@ function mergeSnapshots(
       totalAvailable: Math.max(
         prevSnap.opportunityRadar.totalAvailable,
         nextSnap.opportunityRadar.totalAvailable,
-        mergedRadRecords.length,
+        radMap.size,
+      ),
+      omittedCount: Math.max(
+        0,
+        Math.max(
+          prevSnap.opportunityRadar.totalAvailable,
+          nextSnap.opportunityRadar.totalAvailable,
+          radMap.size,
+        ) - mergedRadRecords.length,
       ),
       records: mergedRadRecords,
       ...(mergedRadRuns.length > 0 ? { runs: mergedRadRuns } : {}),
@@ -647,7 +728,15 @@ function mergeSnapshots(
       totalAvailable: Math.max(
         prevSnap.pythonScout.totalAvailable,
         nextSnap.pythonScout.totalAvailable,
-        mergedPyRecords.length,
+        pyMap.size,
+      ),
+      omittedCount: Math.max(
+        0,
+        Math.max(
+          prevSnap.pythonScout.totalAvailable,
+          nextSnap.pythonScout.totalAvailable,
+          pyMap.size,
+        ) - mergedPyRecords.length,
       ),
       records: mergedPyRecords,
       ...(mergedPyRuns.length > 0 ? { runs: mergedPyRuns } : {}),
@@ -664,7 +753,15 @@ function mergeSnapshots(
       totalAvailable: Math.max(
         prevSnap.channelAnalyzer.totalAvailable,
         nextSnap.channelAnalyzer.totalAvailable,
-        mergedChannels.length,
+        chMap.size,
+      ),
+      omittedCount: Math.max(
+        0,
+        Math.max(
+          prevSnap.channelAnalyzer.totalAvailable,
+          nextSnap.channelAnalyzer.totalAvailable,
+          chMap.size,
+        ) - mergedChannels.length,
       ),
       channels: mergedChannels,
     },
@@ -742,17 +839,40 @@ export function mergeProjectResearchSessions(
   }
   const mergedSources = [...sourceMap.values()];
 
+  const rejectedIds = new Set<string>();
+  for (const r of next.audit.rejectedItems) {
+    if (r.idOrHandle?.trim()) rejectedIds.add(r.idOrHandle.trim().toLowerCase());
+    if (r.label?.trim()) rejectedIds.add(r.label.trim().toLowerCase());
+  }
+
   const videoMap = new Map<string, ExternalResearchSession['audit']['acceptedVideos'][number]>();
-  for (const v of prev.audit.acceptedVideos) videoMap.set(v.videoId, v);
+  for (const v of prev.audit.acceptedVideos) {
+    if (rejectedIds.has(v.videoId.toLowerCase())) continue;
+    videoMap.set(v.videoId, v);
+  }
   for (const v of next.audit.acceptedVideos) videoMap.set(v.videoId, v);
 
   const chMap = new Map<string, ExternalResearchSession['audit']['acceptedChannels'][number]>();
-  for (const c of prev.audit.acceptedChannels) chMap.set(c.channelId, c);
+  for (const c of prev.audit.acceptedChannels) {
+    if (rejectedIds.has(c.channelId.toLowerCase())) continue;
+    chMap.set(c.channelId, c);
+  }
   for (const c of next.audit.acceptedChannels) chMap.set(c.channelId, c);
 
   const wfMap = new Map<string, ExternalResearchSession['audit']['webFindings'][number]>();
   for (const w of prev.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
   for (const w of next.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
+
+  const claimMap = new Map<
+    string,
+    NonNullable<ExternalResearchSession['audit']['factClaims']>[number]
+  >();
+  for (const fc of prev.audit.factClaims ?? []) {
+    claimMap.set(fc.claim.trim().toLowerCase(), fc);
+  }
+  for (const fc of next.audit.factClaims ?? []) {
+    claimMap.set(fc.claim.trim().toLowerCase(), fc);
+  }
 
   const mergedAudit = {
     ...prev.audit,
@@ -760,6 +880,7 @@ export function mergeProjectResearchSessions(
     acceptedVideos: [...videoMap.values()],
     acceptedChannels: [...chMap.values()],
     webFindings: [...wfMap.values()],
+    ...(claimMap.size > 0 ? { factClaims: [...claimMap.values()] } : {}),
     episodeBrief: next.audit.episodeBrief ?? prev.audit.episodeBrief,
     completenessNoteFa: next.audit.completenessNoteFa || prev.audit.completenessNoteFa,
   };
@@ -836,8 +957,44 @@ export function mergeProjectResearchSessions(
     externalSourcesAccepted: mergedSources.length,
   };
 
+  const prevRawTotal =
+    (prev.researchSnapshot?.youtubeSearch.includedCount ?? 0) +
+    (prev.researchSnapshot?.opportunityRadar.includedCount ?? 0) +
+    (prev.researchSnapshot?.pythonScout.includedCount ?? 0) +
+    (prev.researchSnapshot?.channelAnalyzer.includedCount ?? 0);
+  const mergedRawTotal =
+    (mergedSnapshot?.youtubeSearch.includedCount ?? 0) +
+    (mergedSnapshot?.opportunityRadar.includedCount ?? 0) +
+    (mergedSnapshot?.pythonScout.includedCount ?? 0) +
+    (mergedSnapshot?.channelAnalyzer.includedCount ?? 0);
+  const hasPriorCuration =
+    prev.workflowState === 'curation_response_validated' ||
+    prev.workflowState === 'ready_for_prompt' ||
+    (prev.audit.engineCoverage?.length ?? 0) > 0;
+  const isCurationRefresh =
+    next.workflowState === 'curation_response_validated' ||
+    next.workflowState === 'ready_for_prompt' ||
+    (next.imports ?? []).some(
+      (imp) =>
+        imp.stage === 'curation' &&
+        imp.valid &&
+        !(prev.imports ?? []).some((p) => p.requestId === imp.requestId),
+    );
+  const pendingRecuration = isCurationRefresh
+    ? false
+    : next.pendingRecuration !== undefined
+      ? next.pendingRecuration
+      : hasPriorCuration && mergedRawTotal > prevRawTotal;
+
   return {
     ...next,
+    ...(pendingRecuration
+      ? {
+          pendingRecuration: true,
+          pendingRecurationReasonFa:
+            'داده‌های جدید از موتورهای پیگیری (Follow-up) اضافه شده است — برای طبقه‌بندی کامل، بسته Stage B را دوباره Export و Import کنید.',
+        }
+      : { pendingRecuration: false, pendingRecurationReasonFa: undefined }),
     externalSources: mergedSources,
     searchQueries: Array.from(new Set([...prev.searchQueries, ...next.searchQueries])),
     researchSnapshot: mergedSnapshot,

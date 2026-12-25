@@ -66,7 +66,8 @@ import type { Story } from '@/lib/scout/feed';
 import { validateAndImportScriptAuditResponse } from '@/lib/scout/external-research-import';
 import {
   buildScriptAuditRequestPackage,
-  computeProjectFingerprintFromPrefs,
+  computeResearchIdentityFingerprintFromPrefs,
+  type CreatorSeedReference,
 } from '@/lib/scout/external-research-package';
 import {
   exportUtf8TextFile,
@@ -77,6 +78,7 @@ import {
 import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
+  isLikelyCosyVoiceProductionScript,
   validateTwoFileNarrationConsistency,
 } from '@/lib/scout/humanizer-audit';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';
@@ -84,11 +86,13 @@ import {
   AUDIENCE_DEPTH_OPTIONS,
   buildProjectPrompt,
   LONG_LENGTH_OPTIONS,
+  parsePhase1PackagingResponse,
   PROMPT_MODES,
   PROMPT_TONES,
   SHORT_LENGTH_OPTIONS,
   type CachedArticleSnippet,
   type LongPromptLength,
+  type ParsedPhase1PackagingOption,
   type PersianOutputStyle,
   type ProjectPromptMode,
   type ProjectPromptTone,
@@ -197,6 +201,10 @@ export function ProjectPromptStudio({
   const [scriptCheckByProject, setScriptCheckByProject] = useState<Record<string, string>>({});
   const [cosyPairByProject, setCosyPairByProject] = useState<Record<string, string>>({});
   const [showCosyPairInput, setShowCosyPairInput] = useState(false);
+  const [phase1ImportOpen, setPhase1ImportOpen] = useState(false);
+  const [phase1RawInput, setPhase1RawInput] = useState('');
+  const [phase1ParsedOptions, setPhase1ParsedOptions] = useState<ParsedPhase1PackagingOption[]>([]);
+  const [phase1ImportNotice, setPhase1ImportNotice] = useState('');
 
   const copiedTarget: CopyTarget =
     copiedState && copiedState.projectId === project.id ? copiedState.target : null;
@@ -241,7 +249,9 @@ export function ProjectPromptStudio({
   const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
   const isManualMode = promptSourceMode === 'manual';
   const isFullProductionWorkflow =
-    !isManualMode && (workflow === 'single' || workflow === 'phase2') && mode === 'long';
+    !isManualMode &&
+    (workflow === 'single' || workflow === 'phase2') &&
+    (mode === 'long' || mode === 'short');
   const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
   const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
@@ -395,19 +405,55 @@ export function ProjectPromptStudio({
     [cachedArticles, storiesToHydrate.length],
   );
 
+  const creatorSeedReferences = useMemo<CreatorSeedReference[]>(() => {
+    const refs: CreatorSeedReference[] = [];
+    for (const story of stories) {
+      const ann = annotations[`story:${story.id}`];
+      const cached = activeCachedArticles[story.id];
+      const excerpt = cached?.paragraphs.slice(0, 2).join(' ').slice(0, 320);
+      refs.push({
+        kind: 'article',
+        id: story.id,
+        title: story.title,
+        sourceOrChannel: story.publisher || 'Project article',
+        url: story.url || undefined,
+        note: ann?.note?.trim() || undefined,
+        excerpt: excerpt || undefined,
+      });
+    }
+    for (const video of videos) {
+      const ann = annotations[`video:${video.id}`];
+      const tNotes = (timestampNotes[video.id] ?? []).slice(0, 6).map((n) => {
+        const mins = Math.floor(Math.max(0, n.seconds) / 60);
+        const secs = Math.floor(Math.max(0, n.seconds) % 60);
+        return `${mins}:${String(secs).padStart(2, '0')} ${n.text}`;
+      });
+      refs.push({
+        kind: 'video',
+        id: video.id,
+        title: video.title,
+        sourceOrChannel: video.channel || 'Project video',
+        url: video.id ? `https://www.youtube.com/watch?v=${video.id}` : undefined,
+        note: ann?.note?.trim() || undefined,
+        timestampNotes: tNotes.length > 0 ? tNotes : undefined,
+      });
+    }
+    return refs;
+  }, [stories, videos, annotations, timestampNotes, activeCachedArticles]);
+
   const activeTargetLength = mode === 'short' ? shortLength : longLength;
 
   const built = useMemo(
     () =>
       buildProjectPrompt({
         project,
-        stories: isManualMode ? stories : [],
-        videos: isManualMode ? videos : [],
+        stories,
+        videos,
         annotations,
         timestampNotes,
         glossary,
-        cachedArticles: isManualMode ? activeCachedArticles : undefined,
-        videoTranscripts: isManualMode ? videoTranscripts : undefined,
+        cachedArticles: activeCachedArticles,
+        videoTranscripts,
         liveResearchSummary: null,
         researchSession: isManualMode ? null : researchSession,
         offlineIntel: null,
@@ -493,6 +539,8 @@ export function ProjectPromptStudio({
             useRawInput: useRawAuditInput,
             includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
             cosyVoiceCodes: built.embeddedCosyVoiceCodes,
+            targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
+            mode,
           })
         : null,
     [
@@ -501,6 +549,8 @@ export function ProjectPromptStudio({
       useRawAuditInput,
       effectiveIncludeCosyVoicePlan,
       built.embeddedCosyVoiceCodes,
+      activeTargetLength,
+      mode,
     ],
   );
 
@@ -517,10 +567,21 @@ export function ProjectPromptStudio({
     const primaryTrim = scriptCheckInput.trim();
     const pairTrim = cosyPairInput.trim();
     if (pairTrim && primaryTrim) {
-      const pairHasSections =
-        /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(pairTrim) ||
-        /Text(?:\s+to\s+synthesize)?\s*:/i.test(pairTrim);
-      return pairHasSections
+      const pairIsCosy = isLikelyCosyVoiceProductionScript(pairTrim);
+      const primaryIsCosy = isLikelyCosyVoiceProductionScript(primaryTrim);
+      if (pairIsCosy && !primaryIsCosy) {
+        return validateTwoFileNarrationConsistency(
+          pairTrim,
+          scriptAudit?.extraction.cleanText || primaryTrim,
+        );
+      }
+      if (primaryIsCosy && !pairIsCosy) {
+        return validateTwoFileNarrationConsistency(
+          cosyTimedExtraction?.text || primaryTrim,
+          pairTrim,
+        );
+      }
+      return pairIsCosy
         ? validateTwoFileNarrationConsistency(
             pairTrim,
             scriptAudit?.extraction.cleanText || primaryTrim,
@@ -698,15 +759,20 @@ export function ProjectPromptStudio({
       useRawInput: useRawAuditInput,
       includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
       cosyVoiceCodes: built.embeddedCosyVoiceCodes,
+      targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
+      mode,
     });
+    const unifiedAuditTopic = (manualTopic.trim() || project.name).trim();
+    const unifiedAuditBrief = (manualBrief.trim() || project.description?.trim() || '').trim();
     const pkg = buildScriptAuditRequestPackage({
       projectId: targetProjectId,
-      topic: manualTopic.trim() || project.name,
-      brief: manualBrief.trim() || project.description?.trim() || undefined,
+      topic: unifiedAuditTopic,
+      brief: unifiedAuditBrief || undefined,
       scriptText: auditPayloadText,
       scriptVariant: pairText ? 'both' : undefined,
       localAudit: localReport,
       prefs: storedPrefs,
+      useResearchIdentityFingerprint: true,
       factClaims:
         !isManualMode && researchSession?.audit.factClaims
           ? researchSession.audit.factClaims.map((fc) => ({
@@ -716,16 +782,24 @@ export function ProjectPromptStudio({
               unresolvedEvidenceRefs: fc.unresolvedEvidenceRefs,
             }))
           : undefined,
+      episodeBrief:
+        !isManualMode && researchSession?.audit.episodeBrief
+          ? {
+              unfairAdvantageAngle: researchSession.audit.episodeBrief.unfairAdvantageAngle,
+              keyPhysicalMechanisms: researchSession.audit.episodeBrief.keyPhysicalMechanisms,
+              commonMisconceptions: researchSession.audit.episodeBrief.commonMisconceptions,
+            }
+          : undefined,
       keyFacts:
         !isManualMode && researchSession
           ? [
-              ...researchSession.audit.webFindings.slice(0, 6).map((w) => w.keyFact),
-              ...(researchSession.audit.episodeBrief?.keyPhysicalMechanisms ?? []).slice(0, 4),
+              ...researchSession.audit.webFindings.map((w) => w.keyFact),
+              ...(researchSession.audit.episodeBrief?.keyPhysicalMechanisms ?? []),
             ].filter(Boolean)
           : undefined,
       referenceUrls:
         !isManualMode && researchSession
-          ? researchSession.externalSources.map((s) => s.url).slice(0, 12)
+          ? Array.from(new Set(researchSession.externalSources.map((s) => s.url).filter(Boolean)))
           : undefined,
     });
     setScriptAuditPackageByProject((prev) => ({
@@ -733,7 +807,7 @@ export function ProjectPromptStudio({
       [targetProjectId]: {
         requestId: pkg.metadata.requestId,
         fileName: pkg.fileName,
-        fingerprint: pkg.metadata.projectFingerprint,
+        fingerprint: pkg.metadata.researchFingerprint ?? pkg.metadata.projectFingerprint,
       },
     }));
     setScriptAuditImportOpen(true);
@@ -782,12 +856,14 @@ export function ProjectPromptStudio({
       return;
     }
     const pkgMeta = scriptAuditPackageByProject[targetProjectId];
+    const unifiedAuditTopic = (manualTopic.trim() || project.name).trim();
+    const unifiedAuditBrief = (manualBrief.trim() || project.description?.trim() || '').trim();
     const expectedFingerprint =
       pkgMeta?.fingerprint ??
-      computeProjectFingerprintFromPrefs({
+      computeResearchIdentityFingerprintFromPrefs({
         projectId: targetProjectId,
-        topic: manualTopic.trim() || project.name,
-        brief: [project.description, customFocus].filter(Boolean).join('\n').trim(),
+        topic: unifiedAuditTopic,
+        brief: unifiedAuditBrief,
         prefs: storedPrefs,
       });
     if (!pkgMeta?.requestId) {
@@ -1226,6 +1302,7 @@ export function ProjectPromptStudio({
           resolvedPillar={built.resolvedPillar.id}
           resolvedNarrativeMode={built.resolvedNarrativeMode.id}
           selectedCosyCodes={built.embeddedCosyVoiceCodes}
+          creatorSeedReferences={creatorSeedReferences}
           session={researchSession}
           onSaveSession={(nextSession) => {
             setProjectResearchSession(project.id, nextSession);
@@ -1289,6 +1366,107 @@ export function ProjectPromptStudio({
           </View>
           {workflow === 'phase2' && (
             <View style={{ gap: 7 }}>
+              <Action
+                title="استخراج خودکار ۵ فیلد از پاسخ مرحله ۱ (۱-کلیک)"
+                onPress={() => {
+                  setPhase1ImportOpen((prev) => !prev);
+                  setPhase1ImportNotice('');
+                }}
+              />
+              {phase1ImportOpen && (
+                <View style={{ gap: 6, paddingVertical: 6 }}>
+                  <TextInput
+                    value={phase1RawInput}
+                    onChangeText={(val) => {
+                      setPhase1RawInput(val);
+                      setPhase1ImportNotice('');
+                    }}
+                    placeholder="کل پاسخ مرحله ۱ (Option A / B / C یا 1 / 2 / 3) را اینجا بچسبان..."
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.focusInput, styles.faRtl, { minHeight: 84 }]}
+                    multiline
+                    textAlignVertical="top"
+                  />
+                  <View style={styles.chipRow}>
+                    <Action
+                      title="تحلیل و پر کردن گزینه‌ها"
+                      primary
+                      onPress={() => {
+                        const parsed = parsePhase1PackagingResponse(phase1RawInput);
+                        setPhase1ParsedOptions(parsed);
+                        if (parsed.length === 0) {
+                          setPhase1ImportNotice(
+                            'گزینه معتبری (Title / Thumbnail / Hook) پیدا نشد؛ ساختار پاسخ مرحله ۱ را بررسی کن.',
+                          );
+                          return;
+                        }
+                        const first = parsed[0];
+                        if (first.title) setSelectedAngle(first.title);
+                        persistPrefs({
+                          selectedAngle: first.title || selectedAngle,
+                          selectedThumbnailText: first.thumbnailText || selectedThumbnailText,
+                          selectedThumbnailVisual: first.thumbnailVisual || selectedThumbnailVisual,
+                          selectedOpeningHook: first.openingHook || selectedOpeningHook,
+                          selectedOpeningCode: first.openingCode || selectedOpeningCode,
+                        });
+                        resetFeedback();
+                        setPhase1ImportNotice(
+                          `${parsed.length} گزینه استخراج شد و «${first.label}» روی ۵ فیلد اعمال گردید.`,
+                        );
+                      }}
+                    />
+                    <Action
+                      title="بستن"
+                      onPress={() => {
+                        setPhase1ImportOpen(false);
+                        setPhase1ImportNotice('');
+                      }}
+                    />
+                  </View>
+                  {!!phase1ImportNotice && (
+                    <Text style={[styles.toneHint, styles.faRtl]}>
+                      {displayFaText(phase1ImportNotice)}
+                    </Text>
+                  )}
+                  {phase1ParsedOptions.length > 1 && (
+                    <View style={styles.chipRow}>
+                      {phase1ParsedOptions.map((opt) => (
+                        <PressableFeedback
+                          key={`${opt.label}-${opt.title}`}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            if (opt.title) setSelectedAngle(opt.title);
+                            persistPrefs({
+                              selectedAngle: opt.title || selectedAngle,
+                              selectedThumbnailText: opt.thumbnailText || selectedThumbnailText,
+                              selectedThumbnailVisual:
+                                opt.thumbnailVisual || selectedThumbnailVisual,
+                              selectedOpeningHook: opt.openingHook || selectedOpeningHook,
+                              selectedOpeningCode: opt.openingCode || selectedOpeningCode,
+                            });
+                            resetFeedback();
+                            setPhase1ImportNotice(`«${opt.label}» روی ۵ فیلد قفل شد.`);
+                          }}
+                          style={[
+                            styles.toneChip,
+                            selectedAngle.trim() === opt.title.trim() && styles.toneChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.toneText,
+                              styles.enLtr,
+                              selectedAngle.trim() === opt.title.trim() && styles.toneTextActive,
+                            ]}
+                          >
+                            {`${opt.label}${opt.title ? `: ${opt.title.slice(0, 32)}` : ''}`}
+                          </Text>
+                        </PressableFeedback>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
               {!isManualMode &&
                 (researchSession?.audit.episodeBrief?.recommendedTitles.length ?? 0) > 0 && (
                   <View style={{ gap: 5 }}>

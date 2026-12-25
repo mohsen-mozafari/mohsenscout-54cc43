@@ -674,6 +674,7 @@ export interface FourEngineResearchSnapshot {
 export interface ResearchPackageMetadata {
   requestId: string;
   projectFingerprint: string;
+  researchFingerprint?: string;
   stage: ExternalPackageStage;
   roundIndex: number;
   schemaVersion: string;
@@ -690,6 +691,7 @@ export interface ResearchImportRecord {
   requestId: string;
   roundIndex: number;
   projectFingerprint?: string;
+  researchFingerprint?: string;
   importedAt: string;
   valid: boolean;
   warnings: string[];
@@ -775,6 +777,9 @@ export interface ExternalResearchSession {
   sufficiencyReason: string;
   completenessOverride?: CompletenessOverrideInfo;
   projectFingerprint: string;
+  researchFingerprint?: string;
+  pendingRecuration?: boolean;
+  pendingRecurationReasonFa?: string;
   activeRequestId?: string;
   plan: EngineExecutionPlan;
   audit: ResearchCurationAudit;

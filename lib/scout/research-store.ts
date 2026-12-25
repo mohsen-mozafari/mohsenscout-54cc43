@@ -265,7 +265,7 @@ const externalResearchSessionSchema = z.custom<ExternalResearchSession>((val) =>
     isRecord(val.audit) &&
     Array.isArray(val.externalSources) &&
     isRecord(val.counts) &&
-    typeof val.completedAt === 'number'
+    (typeof val.completedAt === 'string' || typeof val.completedAt === 'number')
   );
 });
 
@@ -765,6 +765,81 @@ export function hydrateResearchSections(
   return { state: next, corruptSections, corruptPayloads };
 }
 
+function measureSessionsBytes(sessions: Record<string, ExternalResearchSession>): number {
+  const json = JSON.stringify(sessions);
+  return typeof TextEncoder !== 'undefined'
+    ? new TextEncoder().encode(json).length
+    : Buffer.byteLength(json, 'utf8');
+}
+
+function trimSessionChannels(
+  session: ExternalResearchSession,
+  maxAnalyzedVideos: number,
+  maxTranscriptChars: number,
+): ExternalResearchSession {
+  const snap = session.researchSnapshot;
+  if (!snap) return session;
+  return {
+    ...session,
+    researchSnapshot: {
+      ...snap,
+      channelAnalyzer: {
+        ...snap.channelAnalyzer,
+        channels: snap.channelAnalyzer.channels.map((ch) => ({
+          ...ch,
+          analyzedVideos: ch.analyzedVideos
+            ? ch.analyzedVideos.slice(0, maxAnalyzedVideos)
+            : ch.analyzedVideos,
+        })),
+      },
+      ...(snap.videoIntelligence
+        ? {
+            videoIntelligence: {
+              ...snap.videoIntelligence,
+              records: snap.videoIntelligence.records.map((rec) => ({
+                ...rec,
+                transcriptExcerpt:
+                  rec.transcriptExcerpt && rec.transcriptExcerpt.length > maxTranscriptChars
+                    ? rec.transcriptExcerpt.slice(0, maxTranscriptChars)
+                    : rec.transcriptExcerpt,
+              })),
+            },
+          }
+        : {}),
+    },
+  };
+}
+
+/**
+ * Compacts oversized persisted research sessions safely while preserving
+ * `topOutliers`, `factClaims`, `externalSources`, and `acceptedVideos/Channels`.
+ */
+export function compactResearchSessionsForStorage(
+  sessions: Record<string, ExternalResearchSession>,
+  maxBytes = 1_400_000,
+): Record<string, ExternalResearchSession> {
+  if (measureSessionsBytes(sessions) <= maxBytes) return sessions;
+
+  const entries = Object.entries(sessions);
+  const tier1: Record<string, ExternalResearchSession> = {};
+  for (const [key, sess] of entries) {
+    tier1[key] = trimSessionChannels(sess, 60, 800);
+  }
+  if (measureSessionsBytes(tier1) <= maxBytes) return tier1;
+
+  const tier2: Record<string, ExternalResearchSession> = {};
+  for (const [key, sess] of entries) {
+    tier2[key] = trimSessionChannels(sess, 15, 400);
+  }
+  if (measureSessionsBytes(tier2) <= maxBytes) return tier2;
+
+  const tier3: Record<string, ExternalResearchSession> = {};
+  for (const [key, sess] of entries) {
+    tier3[key] = trimSessionChannels(sess, 0, 200);
+  }
+  return tier3;
+}
+
 function serializeSectionFromPersisted(state: Persisted, section: ResearchSectionKey): string {
   switch (section) {
     case 'sources':
@@ -784,7 +859,9 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
         lastPythonScout: state.lastPythonScout,
         lastChannelAnalysis: state.lastChannelAnalysis,
         projectLiveCache: state.projectLiveCache,
-        researchSessionsByProject: state.researchSessionsByProject,
+        researchSessionsByProject: compactResearchSessionsForStorage(
+          state.researchSessionsByProject,
+        ),
         projectStudioPrefsByProject: state.projectStudioPrefsByProject,
       });
     case 'saved_videos':
