@@ -34,6 +34,8 @@ export interface EngineCatalogEntry {
   name: string;
   platformSupport: string;
   purpose: string;
+  viralStrategyTip: string;
+  uniqueValueVsWeb: string;
   parameters: Record<string, string>;
   outputFields: string[];
   limitations: string[];
@@ -44,13 +46,21 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     engineId: 'youtubeSearch',
     name: 'YouTube Search',
     platformSupport: 'Android, Web (requires YouTube Data API v3 key)',
-    purpose: 'Benchmark videos and topical coverage on YouTube via exact Data API v3 search + statistics lookup.',
+    purpose:
+      'Comprehensive benchmark coverage via live YouTube Data API v3 search + statistics lookup. Reveals what major competitors already published, how they titled it, how long it ran, and current engagement.',
+    viralStrategyTip:
+      'Use a clean, disambiguated 3–7 word evergreen query (e.g. "black hole evaporation hawking radiation"). Set `days: 0` (all time) unless the episode is strictly breaking news so proven viral benchmarks are never filtered out. Use `count: 30`–`50` for full market coverage.',
+    uniqueValueVsWeb:
+      'Structured API snapshot with exact `views`, `likes`, `comments`, `viewsPerDay`, `engagementRatePct`, `publishedAt`, `duration`, and `relevanceRank` for direct side-by-side comparison.',
     parameters: {
-      query: 'Non-empty English or Persian search phrase (avoid ambiguous single words)',
+      query:
+        'Non-empty English or Persian search phrase (avoid ambiguous single words like "Sun" or "Mars")',
       order: YOUTUBE_ORDER_ENUM.join(' | '),
-      duration: YOUTUBE_DURATION_ENUM.join(' | '),
-      days: '0 (all time) to 730',
-      count: '5 to 50',
+      duration:
+        YOUTUBE_DURATION_ENUM.join(' | ') +
+        ' (Note: YouTube API maps medium=4-20m, long=>20m; use "any" for 18-25m episodes)',
+      days: '0 (all time, best for evergreen benchmarks) to 730',
+      count: '5 to 50 (recommend 30 for strong coverage)',
       language: YOUTUBE_LANGUAGE_ENUM.map((l) => l || '""').join(' | '),
       region: YOUTUBE_REGION_ENUM.map((r) => r || '""').join(' | '),
       definition: YOUTUBE_DEFINITION_ENUM.join(' | '),
@@ -73,8 +83,8 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
       'url',
     ],
     limitations: [
-      'Search API calls consume YouTube Data API daily quota (100 units/search call).',
-      'Subscriber count is not included unless enriched separately via Opportunity Radar or Channel Analyzer.',
+      'Each search consumes 100 YouTube Data API daily quota units.',
+      'Subscriber count is not returned directly by YouTube Search; pair with Opportunity Radar and Channel Analyzer for subscriber-adjusted breakout ratios.',
     ],
   },
   {
@@ -82,13 +92,18 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     name: 'Opportunity Radar',
     platformSupport: 'Android, Web (requires YouTube Data API v3 key)',
     purpose:
-      'Computes outlier breakout scores from public Data API metrics: velocity (views/day), views/sub (when public), median baseline ratio (relativeToMedian), engagement %, and momentumScore.',
+      'High-value breakout & viral-momentum detector built on OpenOutlier scoring. Computes outlier ratios from live Data API metrics: velocity (`viewsPerDay`), `viewsPerSub` (when public), `relativeToMedian` against an independent run baseline, `engagementRatePct`, `titleFormat`, and `momentumScore`.',
+    viralStrategyTip:
+      'This is one of our highest-leverage engines for chasing viral views. Use a complementary/angle-focused query (different from `youtubeSearch`) with `days: 365` (or `90`–`180` for fast-moving topics), `order: "viewCount"` or `"relevance"`, and `count: 30`–`50`. Look for smaller channels outperforming their subscriber count (`viewsPerSub > 1x`) or beating the run median (`relativeToMedian > 2x`).',
+    uniqueValueVsWeb:
+      'No web-only AI can replicate this engine’s live peer/median baseline, `momentumScore`, `band`, and `scoreReasons` computed directly over fresh API data.',
     parameters: {
-      query: 'Non-empty niche search phrase (different/broader angle than youtubeSearch)',
+      query:
+        'Non-empty niche search phrase (different/sharper angle than youtubeSearch to widen breakout discovery)',
       order: YOUTUBE_ORDER_ENUM.join(' | '),
       duration: YOUTUBE_DURATION_ENUM.join(' | '),
-      days: '1 to 730 (default 365)',
-      count: '5 to 50',
+      days: '1 to 730 (default 365 for recent velocity & breakout signals)',
+      count: '5 to 50 (recommend 30 for reliable median baseline)',
       language: YOUTUBE_LANGUAGE_ENUM.map((l) => l || '""').join(' | '),
       region: YOUTUBE_REGION_ENUM.map((r) => r || '""').join(' | '),
     },
@@ -96,6 +111,7 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
       'videoId',
       'title',
       'channel',
+      'channelId',
       'views',
       'subscribers',
       'viewsPerSub',
@@ -105,62 +121,49 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
       'relativeToMedian',
       'baselineKind',
       'engagementRatePct',
+      'durationSeconds',
       'contentType',
       'titleFormat',
       'scoreReasons',
+      'publishedAt',
       'sampleConfidence',
     ],
     limitations: [
-      'Each Radar run computes an independent median baseline over returned videos.',
-      'momentumScore blends velocity, peer/median ratio, and engagement — it is a sample-relative indicator, not absolute impressions/CTR.',
-      'Hidden subscriber counts appear as null (never 0).',
+      'Each Radar run calculates its OWN independent median baseline over returned videos — NEVER compare or merge raw baselines across different queries.',
+      '`momentumScore` blends velocity, peer/median ratio, and engagement — it is a sample-relative indicator, not private YouTube Studio impressions or CTR.',
+      'Hidden subscriber counts remain strictly `null` (never 0).',
     ],
   },
   {
     engineId: 'pythonScout',
     name: 'Python Scout',
-    platformSupport: 'Android on-device Chaquopy engine (unavailable on Web preview)',
+    platformSupport:
+      'Android on-device Chaquopy engine executing tools/youtube-scout/scripts/scout.py (unavailable on Web preview)',
     purpose:
-      'High-signal breakout discovery executing local scout.py with peer-baseline velocity ratios and Excel/table schema.',
+      'Deep spreadsheet-grade YouTube intelligence engine (`scout.py`) that exports an Excel workbook (`.xlsx`) with 40+ structured columns per video — peer-baseline ratios, channel context, SEO tags, licensing/AI-disclosure metadata, and optional comments/hooks/transcripts.',
+    viralStrategyTip:
+      'On Android, keep `enabled: true` with a crisp, high-signal noun-phrase `topic` (e.g. "hawking radiation black hole"), `sort: "breakout"` or `"momentum"`, `since: "year"` (or `"month"` for breaking news), and `maxResults: 30`–`50` to capture maximum breakout rows with full Excel columns.',
+    uniqueValueVsWeb:
+      'Produces rich multi-column tabular metrics (`Peer Baseline`, `Views/Peer`, `Momentum Score`, `Tags`, `Channel Keywords`, `AI Disclosure`, `License`, `Top Comment`, `Hook`, `Replay Hotspots`, `Chapters`) unavailable in standard web search.',
     parameters: {
-      enabled: 'true | false',
+      enabled: 'true | false (always set true on Android when exploring viral opportunities)',
       topic: 'Specific science niche query',
       since: PYTHON_SINCE_ENUM.join(' | '),
       length: PYTHON_LENGTH_ENUM.join(' | '),
       sort: PYTHON_SORT_ENUM.join(' | '),
-      maxResults: '10 to 100',
+      maxResults: '10 to 100 (recommend 30–50)',
     },
     outputFields: [
-      'Title',
-      'Creator',
-      'Video Link',
-      'Channel URL',
-      'Handle',
-      'Posted',
-      'Duration',
-      'Format',
-      'Live',
-      'Views',
-      'Subscribers',
-      'Views/day',
-      'Views/Sub',
-      'Peer Baseline',
-      'Views/Peer',
-      'Likes',
-      'Comments',
-      'Engagement %',
-      'Momentum Score',
-      'Score Reasons',
-      'Video ID',
-      'Channel ID',
-      'Latest Comment',
-      'Top Comments',
-      '(plus any extra scout.py columns preserved verbatim)',
+      'Core identity & metrics: Platform, Creator, Handle, Video ID, Video Link, Posted, Published, Title, Relevance #, Format, Duration s, Age d, Views, Likes, Comments, Engagement %, Like %, Comment %, Views/day, Views/Sub, Peer Baseline, Views/Peer, Momentum Score, Score Reasons',
+      'Channel context: Channel URL, Subscribers, Channel Videos, Channel Views, Avg Views/Video, Channel Country, Channel Created, Channel Keywords, Channel Topics',
+      'Video & policy metadata: Category, Tags, Tag Count, Language, Captions, HD, Licensed, Embeddable, Made for Kids, Paid Promotion, AI Disclosure, License, Live, Topics, Blocked Regions, Description, Desc Links, Location, Thumbnail',
+      'Optional enrichment columns (when enabled by scout.py): Top Comment, Top Comment Likes, Comments Off, Hook, Vertical, FPS, Most Replayed s, Replay Hotspots, Chapters, Transcript Words, Transcript Source',
+      'Separate Excel workbook sheets (when generated): Videos, Channels, Comments, Transcripts',
     ],
     limitations: [
-      'Requires Android build with YouTube Data API key.',
-      'Marked unavailable on Web; never blocks other 3 engines on Web.',
-      'Creator / Video Link / Posted correspond to channel display name, watch URL, and publish date.',
+      'Runs on Android build with YouTube Data API key; marked unavailable on Web (never blocks the other 3 engines on Web).',
+      'Exact `scout.py` rows expose `Creator` (display name), `Handle` (`@handle`), and `Channel URL` (not a standalone `Channel ID` column — channel IDs are parsed from `Channel URL`).',
+      'Row display name `Creator` is NOT a valid `channelAnalyzerTargets` identifier.',
     ],
   },
   {
@@ -168,10 +171,14 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     name: 'Channel Analyzer',
     platformSupport: 'Android, Web (requires YouTube Data API v3 key)',
     purpose:
-      'Deep audit of competitor/benchmark channels (up to 200 recent uploads per channel: upload cadence, median/mean views, skew, CV, Short vs Long split, best UTC publish times, title DNA, and outlier ratios).',
+      'Deep competitive DNA audit of real benchmark YouTube channels (up to 200 recent uploads per channel): upload cadence, median/mean views, skew, consistency CV, Short vs Long split, best UTC publish times, winning title words/patterns/2-word phrases, top tags, and outlier ratios.',
+    viralStrategyTip:
+      'Search YouTube/web FIRST to identify 2–5 high-performing, thematically relevant space-science channels (avoid mega-broad unrelated channels). Supply real verified `UC...` channel IDs, `@handles`, or full `youtube.com` channel URLs. If you do not have verified IDs yet, return `[]` and the app will auto-select top channels discovered by the other 3 local engines — and we can audit better ones in a Follow-up round.',
+    uniqueValueVsWeb:
+      'Computes statistical upload baselines over up to 200 real uploads per channel — exposing what ACTUALLY beat that channel’s own median (`outlierScore`), winning title vocabulary by format (`Long` vs `Short`), cadence, and publishing schedule.',
     parameters: {
       channelAnalyzerTargets:
-        'Non-empty array of UC... channel IDs, @handles, or full youtube.com channel URLs discovered from YouTube/web research',
+        'Array of verified `UC...` channel IDs, `@handles`, or full `youtube.com` channel URLs (recommend 2–5 strong channels; `[]` enables auto-discovery from local engine results)',
     },
     outputFields: [
       'channelId',
@@ -184,19 +191,20 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
       'consistencyCV',
       'uploadsPerMonth',
       'durationSplit',
-      'bestTimes',
+      'bestTimes (UTC)',
       'sampleConfidence',
+      'winningTitleWords',
       'winningTitleWordsLong',
       'winningTitleWordsShort',
       'titlePatterns',
       'titlePhrases',
       'topTags',
-      'topOutliers',
-      'analyzedVideos (compact full upload sample with outlierRatio)',
+      'topOutliers (up to 30 top breakout videos)',
+      'analyzedVideos (compact full upload sample up to 200 rows with outlierRatio)',
     ],
     limitations: [
-      'Only valid channel identifiers should be supplied.',
-      'Space News and YouTube News tabs are permanently excluded from research packages.',
+      'Only real, verified `UC...` IDs, `@handles`, or `youtube.com` channel URLs are accepted; display names are rejected.',
+      'Internal Space News and YouTube News tabs are permanently excluded — conduct all live news, paper, and trend discovery independently via your own web search.',
     ],
   },
 ];
@@ -204,18 +212,21 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
 export function formatEngineCatalogForPackage(): string {
   const lines: string[] = [
     `## Available Local Research Engines (Catalog ${ENGINE_CATALOG_VERSION})`,
-    'All four engines execute locally on the user device using the user’s YouTube Data API v3 key. Space News and YouTube News tabs are intentionally excluded.',
+    'All four engines execute locally on the user’s device using the user’s YouTube Data API v3 key. Internal app news tabs (Space News / YouTube News) are permanently EXCLUDED — you own all live scientific, news, and web-trend research independently.',
+    'Because standard web search CANNOT access Opportunity Radar baselines, Python Scout multi-column Excel data, or Channel Analyzer 200-upload DNA audits, treat these four engines as your proprietary growth-intelligence toolkit.',
     '',
   ];
   for (const entry of RESEARCH_ENGINE_CATALOG) {
     lines.push(`### ${entry.name} (\`${entry.engineId}\`)`);
     lines.push(`- **Platform**: ${entry.platformSupport}`);
     lines.push(`- **Purpose**: ${entry.purpose}`);
+    lines.push(`- **Viral Strategy Tip**: ${entry.viralStrategyTip}`);
+    lines.push(`- **Unique Edge vs. Web Search**: ${entry.uniqueValueVsWeb}`);
     lines.push('- **Parameters**:');
     for (const [k, v] of Object.entries(entry.parameters)) {
       lines.push(`  - \`${k}\`: ${v}`);
     }
-    lines.push(`- **Outputs**: ${entry.outputFields.join(', ')}`);
+    lines.push(`- **Outputs**: ${entry.outputFields.join(' | ')}`);
     lines.push(`- **Notes**: ${entry.limitations.join(' ')}`);
     lines.push('');
   }

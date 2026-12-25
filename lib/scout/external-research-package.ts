@@ -158,6 +158,15 @@ function buildFullIdentitySection(params: {
   ].join('\n');
 }
 
+const PERSIAN_SCRIPT_RE = /[\u0600-\u06FF]/;
+
+function englishOnlyText(text: string | undefined): string {
+  if (!text) return '';
+  const trimmed = text.trim();
+  if (!trimmed || PERSIAN_SCRIPT_RE.test(trimmed)) return '';
+  return trimmed;
+}
+
 function sanitizeFileSlug(topic: string): string {
   return (
     topic
@@ -271,7 +280,8 @@ export function buildDiscoveryRequestPackage(params: {
     topicInterpretation: 'Explain how the topic maps to Space Science Entertainment.',
     disambiguationNotes: 'Identify homonyms/non-science traps to avoid.',
     opportunityHypothesis: 'Why this topic can earn high retention and strong views/sub.',
-    rationaleFa: 'توضیح کوتاه فارسی درباره منطق انتخاب کوئری‌ها و پژوهش اولیه',
+    rationaleFa:
+      'Concise English explanation of why these queries, filters, and channels maximize viral discovery.',
     youtubeDiscoveryEvidence: [
       {
         title: 'Observed real competitor/benchmark video title',
@@ -342,11 +352,17 @@ export function buildDiscoveryRequestPackage(params: {
   };
 
   const content = [
-    '# MOHSEN SCOUT — Stage A: External Discovery & Query Plan Package',
+    '# MOHSEN SCOUT — Stage A: Viral Discovery & Four-Engine Query Plan',
     '',
-    '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED REQUEST.**',
-    '> Do NOT assume prior chat memory. Space News and YouTube News tabs are permanently excluded.',
-    '> Return ONLY a valid JSON object matching the schema at the bottom (no invented video/channel IDs or fake metrics).',
+    '> **YOUR ROLE: Senior Viral YouTube Space-Science Producer & Growth Strategist (NOT a dry academic librarian).**',
+    '> **WORKFLOW CONTEXT**: We are executing a multi-stage research loop in ONE continuous chat thread (unlimited context).',
+    '>   - **Stage A (NOW)**: You research live YouTube/web FIRST and design optimal queries, filters, and real channel targets for our 4 local device engines.',
+    '>   - **Stage B (NEXT)**: We run all 4 local engines on-device (collecting proprietary Radar baselines, Python Excel metrics, and 200-upload Channel DNA audits unavailable on the web) and send the FULL raw snapshot back to you in this same chat to filter noise, select viral benchmarks, and run independent live scientific web research.',
+    '>   - **Stage C (IF NEEDED)**: If any engine or evidence gap remains, we return targeted Follow-up packages until coverage is complete.',
+    '>   - **Final Stage**: Our app compiles everything + full Channel Identity V2.1 + full CosyVoice 3 A–Q master into the final production prompt.',
+    '> **LANGUAGE RULE**: Write ALL text in this package reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
+    '> **DATA BOUNDARY**: Internal Space News and YouTube News tabs are permanently excluded — you own all live scientific, news, and trend discovery independently. Even if starting fresh without prior chat memory, this file is 100% self-contained.',
+    '> Return ONLY a valid JSON object matching the contract at the bottom (ZERO invented video/channel IDs or fake metrics).',
     '',
     '## Envelope (JSON)',
     '```json',
@@ -356,7 +372,7 @@ export function buildDiscoveryRequestPackage(params: {
     '## Topic & User Brief',
     `- **Topic**: ${params.topic}`,
     params.brief ? `- **Brief**: ${params.brief}` : '- **Brief**: (none provided)',
-    `- **Device**: ${params.isAndroid ? 'Android (Python Scout supported)' : 'Web (Python Scout unavailable)'}`,
+    `- **Device**: ${params.isAndroid ? 'Android (ALL 4 engines available, including Python Scout)' : 'Web (3 API engines available; Python Scout unavailable on Web)'}`,
     `- **YouTube Data API Key Configured**: ${params.hasYouTubeApiKey === false ? 'No' : 'Yes'}`,
     params.hardConstraints
       ? `- **Hard Constraints**: \`${JSON.stringify(params.hardConstraints)}\``
@@ -370,18 +386,19 @@ export function buildDiscoveryRequestPackage(params: {
     '',
     formatEngineCatalogForPackage(),
     '',
-    '## Required Discovery Protocol (Live Research FIRST)',
-    '1. If your environment has live web/YouTube search tools, perform LIVE YouTube and primary web research FIRST before finalizing any query or channel target. Set `liveYouTubeSearchAvailable` and `liveWebSearchAvailable` honestly to `true` or `false` (record exact gaps in `limitations`).',
-    '2. **ZERO metric fabrication**: NEVER invent, guess, or recall view counts, subscriber counts, publish dates, `UC...` IDs, or `watch?v=` URLs from memory. If not observed live, leave target lists empty or omit unverified URLs.',
-    '3. Differentiate the four local engines cleanly:',
-    '   - `youtubeSearch`: evergreen / comprehensive competition & benchmark query.',
-    '   - `opportunityRadar`: niche breakout / high-viewsPerSub anomaly query (avoid narrow viral-only traps that wipe evergreen context).',
-    '   - `pythonScout`: Android Python breakout sweep (`enabled: true` on Android, clean broad noun-phrase `topic`).',
-    '   - `channelAnalyzerTargets`: real `UC...`, `@handle`, or channel URLs verified during your live search (or `[]` so local engines surface top channels automatically).',
-    '4. Leave `videoIntelEnabled: true` (`videoIntelMaxVideos: 3`) when extracting hooks/chapters/top comments helps differentiation.',
-    '5. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim into your JSON reply.',
+    '## Required Discovery Protocol (Viral-First + Live Research FIRST)',
+    '1. **Optimize for Viral Views, CTR & Retention**: Think like a producer whose channel income depends on breakout performance — NOT just summarizing a textbook topic. Hunt for physical paradoxes, high-curiosity tension, surprising measurements, and underserved viewer questions that fit Channel Identity V2.1.',
+    '2. **Search Live YouTube & Primary Web FIRST** (if your environment has web/YouTube search tools): Find real competing videos, emerging angles, and verified `UC...` / `@handle` science channels BEFORE choosing your 4-engine queries. Set `liveYouTubeSearchAvailable` and `liveWebSearchAvailable` honestly to `true` or `false` (record gaps in `limitations`).',
+    '3. **ZERO Metric or ID Fabrication**: NEVER invent, guess, or recall view counts, subscriber counts, publish dates, `UC...` IDs, or `watch?v=` URLs from memory. If not directly observed live, leave target lists empty or omit unverified URLs.',
+    '4. **Differentiate ALL Four Local Engines Intentionally** (do NOT paste the same lazy query into every engine):',
+    '   - `youtubeSearch`: Evergreen / comprehensive competition & benchmark sweep (`days: 0` unless strictly breaking news, `count: 30`–`50`).',
+    '   - `opportunityRadar`: Breakout / high-`viewsPerSub` / anomaly velocity sweep (`days: 365` or `90`–`180` for fast topics, distinct angle query, `count: 30`–`50`).',
+    '   - `pythonScout`: Android Python Excel sweep (`enabled: true` on Android, clean broad noun-phrase `topic`, `sort: "breakout"` or `"momentum"`, `since: "year"`, `maxResults: 30`–`50`).',
+    '   - `channelAnalyzerTargets`: 2–5 real, verified `UC...` IDs, `@handles`, or `youtube.com` channel URLs strong in this pillar (avoid off-topic mega-channels). Use `[]` only if you could not verify IDs live so local engines can auto-discover them.',
+    '5. Leave `videoIntelEnabled: true` (`videoIntelMaxVideos: 3`) when extracting competitor hooks, chapters, and top comments sharpens differentiation.',
+    '6. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim into your JSON reply.',
     '',
-    '## Required Response JSON Contract',
+    '## Required Response JSON Contract (English Only)',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',
@@ -543,15 +560,20 @@ export function buildCurationRequestPackage(params: {
     },
     qualityPassed: false,
     refinementNeeded: false,
-    completenessNoteFa: 'جمع‌بندی کوتاه فارسی درباره کفایت داده‌ها',
+    completenessNoteFa:
+      'Concise English summary of evidence completeness, viral readiness, and any remaining gaps.',
   };
 
+  const priorPlanNote = englishOnlyText(params.plan?.rationaleFa);
+
   const content = [
-    '# MOHSEN SCOUT — Stage B: Curation, Audit & External Web Research Package',
+    '# MOHSEN SCOUT — Stage B: Curation, Viral Audit & Independent Web Research',
     '',
-    '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED REQUEST.**',
-    '> All local engine records are included verbatim below. Do NOT fabricate or modify any internal videoId/channelId.',
-    '> Any external web sources you return will be labeled `ai_reported_unverified` in the app until independently checked.',
+    '> **CONTINUE OUR RESEARCH SESSION (also 100% self-contained if starting fresh).**',
+    '> Our 4 device engines just finished executing the research plan and captured proprietary metrics unavailable anywhere on the public web (Radar baselines, Python Excel columns, Channel Analyzer 200-upload DNA audits, and Video Intelligence).',
+    '> **YOUR MISSION**: (1) Audit and filter EVERY engine record strictly against the topic, settings, Channel Identity V2.1, and viral-growth potential (keep high-signal benchmarks/breakouts, ruthlessly reject homonyms/noise/off-topic channels). (2) Run your OWN independent live web research for primary science papers, institutional releases, breaking news, and trending angles (internal app news tabs are NOT connected).',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
+    '> Do NOT fabricate or modify any internal `videoId`/`channelId`. Any external web sources you return will be labeled `ai_reported_unverified` in the app until independently checked.',
     '',
     '## Envelope (JSON)',
     '```json',
@@ -561,8 +583,8 @@ export function buildCurationRequestPackage(params: {
     '## Topic & Brief',
     `- **Topic**: ${params.topic}`,
     params.brief ? `- **Brief**: ${params.brief}` : '- **Brief**: (none provided)',
-    `- **Total Engine Records Included**: ${recordCount} (YT=${ytCount}, Radar=${radarCount}, Python=${pyCount}, Channels=${chCount} — full snapshot, zero artificial truncation)`,
-    params.plan?.rationaleFa ? `- **Prior Plan Note**: ${params.plan.rationaleFa}` : '',
+    `- **Total Engine Records Included**: ${recordCount} (YT=${ytCount}, Radar=${radarCount}, Python=${pyCount}, Channels=${chCount} — complete verbatim snapshot, zero artificial truncation)`,
+    priorPlanNote ? `- **Prior Plan Note**: ${priorPlanNote}` : '',
     '',
     buildFullIdentitySection({
       prefs: params.prefs,
@@ -574,14 +596,17 @@ export function buildCurationRequestPackage(params: {
     formatFourEngineSnapshotForExternalAi(params.snapshot),
     '',
     '## Curation, Engine Coverage & Web Verification Rules',
-    '1. Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown IDs are rejected automatically. When multiple runs exist in YouTube Search or Opportunity Radar, include optional `runId` (`run_1`, `run_2`, etc.) if selecting a specific run.',
+    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When multiple runs exist in YouTube Search or Opportunity Radar, include optional `runId` (`run_1`, `run_2`, etc.) if selecting a specific run.',
     `2. **Mandatory \`engineCoverage\`**: Populate all four engines with exact \`receivedCount\` matching the snapshot above (\`youtubeSearch=${ytCount}\`, \`opportunityRadar=${radarCount}\`, \`pythonScout=${pyCount}\`, \`channelAnalyzer=${chCount}\`) and \`relevantCount + rejectedCount <= receivedCount\`.`,
-    '3. Conduct real external scientific web verification: prefer primary/institutional/peer-reviewed sources (NASA, ESA, STScI, Nature, Science, ApJ, A&A, MNRAS, arXiv) with real `publishedAt`, `publisher`, and `caveats`. Every `factClaims[].evidenceRefs` entry MUST match a real snapshot ID/URL or a URL included in `externalSources`.',
-    '4. Mark preprints (arXiv, bioRxiv, medRxiv) accurately with `isPreprint: true` and `peerReviewed: false`. Supply ONLY real `http://` or `https://` URLs.',
-    '5. **Originality / Non-Copying**: Use competitor videos ONLY as structural/title/gap signals. Build an original unfair-advantage narrative arc; NEVER copy or paraphrase competitor scripts.',
-    '6. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim.',
+    '3. **Ruthless Noise Filtering**: Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, commercial products, and weak/off-topic channels — log them explicitly in `rejectedRecords` with concise reasons so our final prompt stays pure high-signal.',
+    '4. **Exploit Proprietary Signals**: Use Opportunity Radar (`viewsPerSub`, `relativeToMedian`, `momentumScore`, `band`), Python Scout (`Peer Baseline`, `Views/Peer`, `Tags`, `Hook`, `Top Comment`, `AI Disclosure`), and Channel Analyzer (`winningTitleWordsLong`/`Short`, `titlePatterns`, `topOutliers`, `bestTimes`) to identify the strongest unfair-advantage angle and packaging.',
+    '5. **Independent Live Web Research**: Search primary institutional releases (NASA, ESA, JPL, STScI, ESO, CERN) and peer-reviewed journals (Nature, Science, ApJ, A&A, MNRAS) plus recent breaking news/trends with real `publishedAt`, `publisher`, and `caveats`. Every `factClaims[].evidenceRefs` entry MUST match a real snapshot ID/URL or a URL included in `externalSources`.',
+    '6. Mark preprints (arXiv, bioRxiv, medRxiv) accurately with `isPreprint: true` and `peerReviewed: false`. Supply ONLY real `http://` or `https://` URLs.',
+    '7. **Originality / Non-Copying**: Use competitor videos ONLY as structural, curiosity-gap, title, and market-opportunity signals. Build an original unfair-advantage narrative arc; NEVER copy or paraphrase competitor scripts.',
+    '8. **Honest Sufficiency Assessment**: If any engine returned thin/off-topic results, a bad channel slipped in, or primary scientific sources are missing, set `refinementNeeded: true`, `qualityPassed: false`, and populate `missingRequirements` / `followupPlan` with concrete fixes for Stage C.',
+    '9. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim.',
     '',
-    '## Required Response JSON Contract',
+    '## Required Response JSON Contract (English Only)',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',
@@ -652,35 +677,47 @@ export function buildFollowupRequestPackage(params: {
           gapId: `gap_${idx + 1}`,
           severity: 'warning',
           category: 'evidence',
-          text: g,
+          text:
+            englishOnlyText(g) ||
+            'Provide stronger primary sources, verified competitor channels, or sharper complementary queries to close remaining research gaps.',
         }
       : {
           gapId: g.gapId,
           severity: g.severity,
           category: g.category,
           targetEngine: g.targetEngine,
-          text: `${g.detail}${g.detailFa ? ` (${g.detailFa})` : ''}`,
+          text:
+            englishOnlyText(g.detail) ||
+            `Resolve ${g.category} gap for ${g.targetEngine ?? 'research session'}.`,
         },
   );
 
   const snap = params.session.researchSnapshot;
+  const formatSkippedReasonEn = (raw?: string): string => {
+    const clean = englishOnlyText(raw);
+    return clean
+      ? `, skippedReason="${clean}"`
+      : raw
+        ? ', skippedReason="engine skipped in local session"'
+        : '';
+  };
   const priorEngineState = snap
     ? [
-        `- **YouTube Search**: status=${snap.youtubeSearch.status}, records=${snap.youtubeSearch.records.length}, lastQuery="${snap.youtubeSearch.query}"${snap.youtubeSearch.error ? `, error="${snap.youtubeSearch.error}"` : ''}`,
-        `- **Opportunity Radar**: status=${snap.opportunityRadar.status}, records=${snap.opportunityRadar.records.length}, lastQuery="${snap.opportunityRadar.query}"${snap.opportunityRadar.error ? `, error="${snap.opportunityRadar.error}"` : ''}`,
-        `- **Python Scout**: status=${snap.pythonScout.status}, records=${snap.pythonScout.records.length}, topic="${snap.pythonScout.topic}"${snap.pythonScout.error ? `, error="${snap.pythonScout.error}"` : ''}${snap.pythonScout.skippedReason ? `, skippedReason="${snap.pythonScout.skippedReason}"` : ''}`,
+        `- **YouTube Search**: status=${snap.youtubeSearch.status}, records=${snap.youtubeSearch.records.length}, lastQuery="${snap.youtubeSearch.query}"${snap.youtubeSearch.error ? `, error="${englishOnlyText(snap.youtubeSearch.error) || 'engine error'}"` : ''}`,
+        `- **Opportunity Radar**: status=${snap.opportunityRadar.status}, records=${snap.opportunityRadar.records.length}, lastQuery="${snap.opportunityRadar.query}"${snap.opportunityRadar.error ? `, error="${englishOnlyText(snap.opportunityRadar.error) || 'engine error'}"` : ''}`,
+        `- **Python Scout**: status=${snap.pythonScout.status}, records=${snap.pythonScout.records.length}, topic="${snap.pythonScout.topic}"${snap.pythonScout.error ? `, error="${englishOnlyText(snap.pythonScout.error) || 'engine error'}"` : ''}${formatSkippedReasonEn(snap.pythonScout.skippedReason)}`,
         `- **Channel Analyzer**: status=${snap.channelAnalyzer.status}, channels=${snap.channelAnalyzer.channels.length}, targets=${snap.channelAnalyzer.targetIds.join(', ') || 'none'}${snap.channelAnalyzer.errors.length > 0 ? `, errors="${snap.channelAnalyzer.errors.join(' | ')}"` : ''}`,
       ]
     : ['- **Local Snapshot**: not executed yet.'];
 
-  const queriesTried = params.session.searchQueries.slice(-16);
+  const queriesTried = params.session.searchQueries;
   const acceptedSummary = [
-    ...params.session.audit.acceptedVideos.slice(0, 12).map((v) => `${v.tab}:${v.videoId} "${v.title}"`),
-    ...params.session.audit.acceptedChannels.slice(0, 6).map((c) => `ch:${c.channelId} "${c.title}"`),
+    ...params.session.audit.acceptedVideos.map((v) => `${v.tab}:${v.videoId} "${v.title}"`),
+    ...params.session.audit.acceptedChannels.map((c) => `ch:${c.channelId} "${c.title}"`),
   ];
-  const rejectedSummary = params.session.audit.rejectedItems
-    .slice(0, 12)
-    .map((r) => `${r.tab}:${r.idOrHandle} — ${r.reason}`);
+  const rejectedSummary = params.session.audit.rejectedItems.map(
+    (r) => `${r.tab}:${r.idOrHandle} — ${r.reason}`,
+  );
   const priorExternalSummary = params.session.externalSources.map((s) => ({
     title: s.title,
     url: s.url,
@@ -705,12 +742,12 @@ export function buildFollowupRequestPackage(params: {
     projectFingerprint,
     stage: 'followup',
     roundIndex,
-    rationaleFa: 'پیشنهاد تکمیلی برای پر کردن شکاف‌های مشخص‌شده',
+    rationaleFa: 'Concise English explanation of how this targeted follow-up closes each gap.',
     gapProgress: normalizedGaps.map((g) => ({
       gapId: g.gapId,
       status: 'resolved',
       summary: 'Concrete change / source / query applied for this gap',
-      summaryFa: 'توضیح کوتاه فارسی درباره رفع شکاف',
+      summaryFa: 'Short English status summary for this gap.',
     })),
     youtubeSearch: {
       query: '',
@@ -741,13 +778,17 @@ export function buildFollowupRequestPackage(params: {
     channelAnalyzerTargets: [],
     externalSources: [],
     warnings: [],
-    completenessNoteFa: '',
+    completenessNoteFa:
+      'Concise English note on whether research is now ready for prompt compilation.',
   };
 
   const content = [
-    '# MOHSEN SCOUT — Targeted Follow-up Research Package',
+    `# MOHSEN SCOUT — Stage C (Round ${roundIndex}): Targeted Follow-up & Gap-Closure Package`,
     '',
-    '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED REQUEST.** Prior evidence is preserved in the app; focus specifically on closing the gaps listed below without repeating already-collected records or queries. Empty no-op responses are rejected.',
+    '> **CONTINUE OUR RESEARCH SESSION (also 100% self-contained if starting fresh).**',
+    '> You already know our channel identity, viral goals, and earlier rounds — all prior validated evidence is safely preserved in the app.',
+    '> Focus ONLY on closing the exact gaps listed below with genuinely NEW complementary queries, verified competitor channels, or authoritative primary web sources. Do NOT repeat already-collected records or queries. Empty no-op responses are rejected.',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
     '',
     '## Envelope (JSON)',
     '```json',
@@ -762,9 +803,13 @@ export function buildFollowupRequestPackage(params: {
     '',
     '## Prior Engine Statuses, Errors & Queries Already Tried',
     ...priorEngineState,
-    `- **Prior Search Queries Tried**: ${queriesTried.length > 0 ? queriesTried.join(' | ') : '(none)'}`,
-    acceptedSummary.length > 0 ? `- **Already Accepted**: ${acceptedSummary.join(' ; ')}` : '',
-    rejectedSummary.length > 0 ? `- **Already Rejected**: ${rejectedSummary.join(' ; ')}` : '',
+    `- **Prior Search Queries Tried (${queriesTried.length})**: ${queriesTried.length > 0 ? queriesTried.join(' | ') : '(none)'}`,
+    acceptedSummary.length > 0
+      ? `- **Already Accepted (${acceptedSummary.length})**: ${acceptedSummary.join(' ; ')}`
+      : '',
+    rejectedSummary.length > 0
+      ? `- **Already Rejected (${rejectedSummary.length})**: ${rejectedSummary.join(' ; ')}`
+      : '',
     params.session.audit.candidateAngles && params.session.audit.candidateAngles.length > 0
       ? `- **Existing Candidate Angles**: ${params.session.audit.candidateAngles.map((a) => a.title).join(' ; ')}`
       : '',
@@ -786,7 +831,7 @@ export function buildFollowupRequestPackage(params: {
     JSON.stringify(existingIds, null, 2),
     '```',
     '',
-    '## Required Response JSON Contract',
+    '## Required Response JSON Contract (English Only)',
     '> Supply at least one concrete resolution: `gapProgress`, new non-empty engine queries/targets (leave an engine `query: ""` / `enabled: false` if it does not need re-running), or new real dated `externalSources`.',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
@@ -855,7 +900,11 @@ export function buildScriptAuditRequestPackage(params: {
       ? 'cosyvoice_timed'
       : 'clean_tts');
   const combinedRefUrls = Array.from(
-    new Set([...(params.referenceUrls ?? []), ...(params.verifiedUrls ?? [])].map((u) => u.trim()).filter(Boolean)),
+    new Set(
+      [...(params.referenceUrls ?? []), ...(params.verifiedUrls ?? [])]
+        .map((u) => u.trim())
+        .filter(Boolean),
+    ),
   );
 
   const responseTemplate = {
@@ -869,14 +918,15 @@ export function buildScriptAuditRequestPackage(params: {
     rhythmScore: 0,
     epistemicScore: 0,
     ttsScore: 0,
-    verdictLabelFa: 'ارزیابی کوتاه فارسی',
-    summaryFa: 'جمع‌بندی ایرادهای واقعی متن',
+    verdictLabelFa: 'Short English verdict label',
+    summaryFa: 'Concise English summary of real issues found in the script.',
     issues: [
       {
         severity: 'warning',
         category: 'rhythm',
-        titleFa: 'عنوان کوتاه ایراد',
-        detailFa: 'توضیح دقیق فارسی',
+        titleFa: 'Short English issue title',
+        detailFa:
+          'Clear English explanation of the issue and why it hurts retention, accuracy, or TTS quality.',
         lineOrSegment: '',
         excerpt: '',
         suggestedFix: '',
@@ -898,6 +948,7 @@ export function buildScriptAuditRequestPackage(params: {
     '',
     '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED AUDIT REQUEST.**',
     '> Evaluate human voice, Channel Identity V2.1 alignment, pacing/rhythm, epistemic honesty, and CosyVoice 3 TTS readiness. Return ONLY valid JSON matching the contract below.',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only** (even inside optional fields suffixed `Fa`). Do NOT include Persian text.',
     '',
     '## Envelope (JSON)',
     '```json',
@@ -950,4 +1001,3 @@ export function buildScriptAuditRequestPackage(params: {
     },
   };
 }
-

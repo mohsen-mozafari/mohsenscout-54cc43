@@ -2,11 +2,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { buildChannelAnalysis, type ChannelAnalysis } from '../lib/scout/channel-analysis';
 import {
-  buildChannelAnalysis,
-  type ChannelAnalysis,
-} from '../lib/scout/channel-analysis';
-import { getCosyVoiceInstruction } from '../lib/scout/channel-blueprint';
+  buildOptimizedChannelIdentityMasterText,
+  buildOptimizedCosyVoiceMasterText,
+  getCosyVoiceInstruction,
+} from '../lib/scout/channel-blueprint';
 import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
@@ -19,7 +20,10 @@ import {
   validateAndImportFollowupResponse,
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
-import { buildFourEngineSnapshot } from '../lib/scout/four-engine-research';
+import {
+  buildFourEngineSnapshot,
+  formatFourEngineSnapshotForPrompt,
+} from '../lib/scout/four-engine-research';
 import {
   auditEnglishScriptForHumanAndTts,
   validateTwoFileNarrationConsistency,
@@ -30,7 +34,11 @@ import {
   runLegacyAiProviderCleanupOnce,
 } from '../lib/scout/legacy-ai-migration';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
-import { RESEARCH_PACKAGE_SCHEMA_VERSION } from '../lib/scout/research-engine-catalog';
+import {
+  formatEngineCatalogForPackage,
+  RESEARCH_PACKAGE_SCHEMA_VERSION,
+} from '../lib/scout/research-engine-catalog';
+import { buildProjectPrompt } from '../lib/scout/project-prompt';
 import {
   evaluateLocalCompletenessGate,
   isTransientEngineError,
@@ -44,19 +52,14 @@ import {
   validateAndDisambiguateQuery,
 } from '../lib/scout/research-quality-helpers';
 import type { EngineExecutionPlan, ExternalResearchSession } from '../lib/scout/research-types';
-import {
-  computeChannelSummary,
-  computeVideoRows,
-} from '../lib/scout/vendor/tubescope/lib/metrics';
+import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
 import type { Video } from '../lib/scout/youtube';
 
 function makeVideo(idx: number, overrides: Partial<Video> = {}): Video {
   const id = `rq_${String(idx).padStart(8, '0')}`;
   const views = 40_000 + idx * 5_000;
-  const stats: Array<{ label: string; count: string }> = [
-    { label: 'Views', count: String(views) },
-  ];
+  const stats: Array<{ label: string; count: string }> = [{ label: 'Views', count: String(views) }];
   if (idx !== 1) {
     stats.push({ label: 'Likes', count: String(1_200 + idx * 50) });
   }
@@ -419,10 +422,34 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
     audit: {
       ...baseSession.audit,
       engineCoverage: [
-        { engineId: 'youtubeSearch', receivedCount: 12, relevantCount: 8, rejectedCount: 4, note: 'ok' },
-        { engineId: 'opportunityRadar', receivedCount: 6, relevantCount: 4, rejectedCount: 2, note: 'ok' },
-        { engineId: 'pythonScout', receivedCount: 1, relevantCount: 1, rejectedCount: 0, note: 'ok' },
-        { engineId: 'channelAnalyzer', receivedCount: 1, relevantCount: 1, rejectedCount: 0, note: 'ok' },
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 12,
+          relevantCount: 8,
+          rejectedCount: 4,
+          note: 'ok',
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: 6,
+          relevantCount: 4,
+          rejectedCount: 2,
+          note: 'ok',
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: 1,
+          relevantCount: 1,
+          rejectedCount: 0,
+          note: 'ok',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          receivedCount: 1,
+          relevantCount: 1,
+          rejectedCount: 0,
+          note: 'ok',
+        },
       ],
       unresolvedClaimRefsCount: 0,
     },
@@ -446,10 +473,34 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
       audit: {
         ...completeSession.audit,
         engineCoverage: [
-          { engineId: 'youtubeSearch', receivedCount: 99, relevantCount: 8, rejectedCount: 4, note: 'mismatch' },
-          { engineId: 'opportunityRadar', receivedCount: 6, relevantCount: 4, rejectedCount: 2, note: 'ok' },
-          { engineId: 'pythonScout', receivedCount: 1, relevantCount: 1, rejectedCount: 0, note: 'ok' },
-          { engineId: 'channelAnalyzer', receivedCount: 1, relevantCount: 1, rejectedCount: 0, note: 'ok' },
+          {
+            engineId: 'youtubeSearch',
+            receivedCount: 99,
+            relevantCount: 8,
+            rejectedCount: 4,
+            note: 'mismatch',
+          },
+          {
+            engineId: 'opportunityRadar',
+            receivedCount: 6,
+            relevantCount: 4,
+            rejectedCount: 2,
+            note: 'ok',
+          },
+          {
+            engineId: 'pythonScout',
+            receivedCount: 1,
+            relevantCount: 1,
+            rejectedCount: 0,
+            note: 'ok',
+          },
+          {
+            engineId: 'channelAnalyzer',
+            receivedCount: 1,
+            relevantCount: 1,
+            rejectedCount: 0,
+            note: 'ok',
+          },
         ],
         unresolvedClaimRefsCount: 2,
       },
@@ -464,15 +515,31 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
 
 void test('assessExternalWebSourceQuality distinguishes news blogs from primary institutional & peer-reviewed domains', () => {
   const newsOnly = assessExternalWebSourceQuality([
-    { title: 'Space News Blog', url: 'https://www.space.com/example-article', verificationStatus: 'ai_reported_unverified' },
-    { title: 'LiveScience Article', url: 'https://www.livescience.com/example-article', verificationStatus: 'ai_reported_unverified' },
+    {
+      title: 'Space News Blog',
+      url: 'https://www.space.com/example-article',
+      verificationStatus: 'ai_reported_unverified',
+    },
+    {
+      title: 'LiveScience Article',
+      url: 'https://www.livescience.com/example-article',
+      verificationStatus: 'ai_reported_unverified',
+    },
   ]);
   assert.equal(newsOnly.uniqueDomains, 2);
   assert.equal(newsOnly.hasPrimaryOrPeerEvidence, false);
 
   const mixedPrimary = assessExternalWebSourceQuality([
-    { title: 'Space News Blog', url: 'https://www.space.com/example-article', verificationStatus: 'ai_reported_unverified' },
-    { title: 'ESA Science Release', url: 'https://www.esa.int/Science_Exploration/Space_Science/Example', verificationStatus: 'ai_reported_unverified' },
+    {
+      title: 'Space News Blog',
+      url: 'https://www.space.com/example-article',
+      verificationStatus: 'ai_reported_unverified',
+    },
+    {
+      title: 'ESA Science Release',
+      url: 'https://www.esa.int/Science_Exploration/Space_Science/Example',
+      verificationStatus: 'ai_reported_unverified',
+    },
   ]);
   assert.equal(mixedPrimary.authoritativeCount, 1);
   assert.equal(mixedPrimary.hasPrimaryOrPeerEvidence, true);
@@ -919,10 +986,34 @@ void test('13. Stage A auto-pillar resolution, Stage B multi-run runId + unresol
       stage: 'curation',
       roundIndex: 1,
       engineCoverage: [
-        { engineId: 'youtubeSearch', receivedCount: 2, relevantCount: 1, rejectedCount: 1, coverageStatus: 'complete' },
-        { engineId: 'opportunityRadar', receivedCount: 1, relevantCount: 1, rejectedCount: 0, coverageStatus: 'complete' },
-        { engineId: 'pythonScout', receivedCount: 0, relevantCount: 0, rejectedCount: 0, coverageStatus: 'skipped' },
-        { engineId: 'channelAnalyzer', receivedCount: 0, relevantCount: 0, rejectedCount: 0, coverageStatus: 'skipped' },
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 2,
+          relevantCount: 1,
+          rejectedCount: 1,
+          coverageStatus: 'complete',
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: 1,
+          relevantCount: 1,
+          rejectedCount: 0,
+          coverageStatus: 'complete',
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          coverageStatus: 'skipped',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          coverageStatus: 'skipped',
+        },
       ],
       selectedRecords: [
         {
@@ -976,9 +1067,32 @@ void test('13. Stage A auto-pillar resolution, Stage B multi-run runId + unresol
     plan: {
       source: 'user_override',
       rationaleFa: '',
-      youtubeSearch: { query: 'extremophiles', order: 'relevance', duration: 'any', days: 0, count: 30, language: 'en', region: '' },
-      opportunityRadar: { query: 'extremophiles', order: 'viewCount', duration: 'any', days: 365, count: 30, language: 'en', region: '' },
-      pythonScout: { enabled: false, topic: '', since: 'year', length: 'any', sort: 'breakout', maxResults: 30 },
+      youtubeSearch: {
+        query: 'extremophiles',
+        order: 'relevance',
+        duration: 'any',
+        days: 0,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'extremophiles',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: false,
+        topic: '',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 30,
+      },
       channelAnalyzerTargets: [],
     },
     audit: importedCur.audit,
@@ -986,9 +1100,20 @@ void test('13. Stage A auto-pillar resolution, Stage B multi-run runId + unresol
     externalSources: importedCur.externalSources,
     searchQueries: ['deep sea extremophiles'],
     counts: {
-      youtubeRaw: 2, youtubeAccepted: 0, radarRaw: 1, radarAccepted: 1, pythonRaw: 0, pythonAccepted: 0,
-      channelsRaw: 0, channelsAccepted: 0, webSources: 1, externalSourcesAccepted: 1,
-      invalidRefsRejected: 0, localRuns: 2, cachedRuns: 0, failedRuns: 0,
+      youtubeRaw: 2,
+      youtubeAccepted: 0,
+      radarRaw: 1,
+      radarAccepted: 1,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 1,
+      externalSourcesAccepted: 1,
+      invalidRefsRejected: 0,
+      localRuns: 2,
+      cachedRuns: 0,
+      failedRuns: 0,
     },
     completedAt: '2026-12-25T10:15:00Z',
   };
@@ -1042,7 +1167,10 @@ void test('13. Stage A auto-pillar resolution, Stage B multi-run runId + unresol
 // ---------------------------------------------------------------------------
 void test('14. Android file IO prevents >16KB Share truncation via SAF and Studio/ManualPipeline expose SAF pickers', () => {
   const ioSrc = fs.readFileSync(path.join(process.cwd(), 'lib/scout/text-file-io.ts'), 'utf8');
-  const studioSrc = fs.readFileSync(path.join(process.cwd(), 'components/scout/ProjectPromptStudio.tsx'), 'utf8');
+  const studioSrc = fs.readFileSync(
+    path.join(process.cwd(), 'components/scout/ProjectPromptStudio.tsx'),
+    'utf8',
+  );
 
   assert.ok(ioSrc.includes('ANDROID_SHARE_TEXT_LIMIT = 16_000'));
   assert.ok(ioSrc.includes('StorageAccessFramework'));
@@ -1051,4 +1179,369 @@ void test('14. Android file IO prevents >16KB Share truncation via SAF and Studi
   assert.ok(studioSrc.includes('exportUtf8TextFile(filename, content'));
   assert.ok(studioSrc.includes('readAndroidSafTextFile'));
   assert.ok(studioSrc.includes("Platform.OS === 'web' || Platform.OS === 'android'"));
+});
+
+void test('15. English-only packages & final prompt, exact scout.py catalog, zero follow-up truncation, full masters, and 2-retry/5-channel coordinator', async () => {
+  const FA_RE = /[\u0600-\u06FF]/;
+  const topic = 'Why Magnetars Tear Atoms Apart';
+  const idMaster = buildOptimizedChannelIdentityMasterText({
+    pillar: 'defies_expectations',
+    narrativeMode: 'mechanism_scale',
+    productionLevel: 'standard',
+  });
+  const cvMaster = buildOptimizedCosyVoiceMasterText();
+
+  // Exact scout.py columns + viral strategy framing in catalog
+  const catalog = formatEngineCatalogForPackage();
+  assert.ok(!FA_RE.test(catalog));
+  for (const col of [
+    'Duration s',
+    'Top Comment',
+    'Peer Baseline',
+    'Views/Peer',
+    'AI Disclosure',
+    'Hook',
+    'Replay Hotspots',
+    'Videos, Channels, Comments, Transcripts',
+  ]) {
+    assert.ok(catalog.includes(col), `Expected scout.py column/sheet "${col}" in catalog`);
+  }
+
+  // Stage A Discovery: pure English, full Identity V2.1, viral-first + single-chat context
+  const disc = buildDiscoveryRequestPackage({
+    projectId: 'p15',
+    topic,
+    brief: 'Focus on extreme magnetic field physics and QED vacuum effects.',
+    isAndroid: true,
+    hasYouTubeApiKey: true,
+  });
+  assert.ok(!FA_RE.test(disc.content), 'Stage A package must contain zero Persian characters');
+  assert.ok(disc.content.includes(idMaster), 'Stage A must include full Channel Identity V2.1');
+  assert.ok(/ONE continuous chat thread/i.test(disc.content));
+  assert.ok(/Viral Views, CTR & Retention/i.test(disc.content));
+
+  // Snapshot with legacy Persian skippedReason + unavailable-caption video intel
+  const snap = buildFourEngineSnapshot({
+    youtubeQuery: 'magnetar atoms physics',
+    youtubeVideos: [],
+    radarQuery: 'magnetar quantum',
+    radarAnalysis: null,
+    pythonTopic: 'magnetar',
+    pythonResponse: null,
+    pythonSkippedReason: 'Python Scout فقط روی نسخه اندروید فعال است.',
+    channelTargets: [],
+    channelAnalyses: [],
+    channelErrors: [],
+    videoIntelligence: [
+      {
+        videoId: 'vidNoCap123',
+        title: 'Magnetar Explained',
+        url: 'https://www.youtube.com/watch?v=vidNoCap123',
+        channel: 'Space Lab',
+        description: 'Fallback description snippet for magnetar physics.',
+        transcriptSource: 'unavailable',
+        openingHook: null,
+        transcriptExcerpt: null,
+        wordCount: 0,
+        chapters: [],
+        topComments: [],
+        retrievedAt: new Date().toISOString(),
+        fromCache: false,
+      },
+    ],
+  });
+
+  // Unavailable captions should still render description fallback in prompt formatter
+  const snapPromptText = formatFourEngineSnapshotForPrompt(snap).join('\n');
+  assert.ok(!FA_RE.test(snapPromptText), 'Formatted snapshot must contain zero Persian characters');
+  assert.ok(snapPromptText.includes('Fallback description snippet for magnetar physics.'));
+
+  // Stage B Curation: pure English even when legacy plan.rationaleFa is Persian
+  const cur = buildCurationRequestPackage({
+    projectId: 'p15',
+    topic,
+    brief: 'Focus on QED effects.',
+    plan: {
+      source: 'external_ai_validated',
+      rationaleFa: 'توضیح فارسی قدیمی که نباید وارد بسته انگلیسی شود',
+      youtubeSearch: {
+        query: 'magnetar physics',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'magnetar breakout',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 30,
+        language: 'en',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'magnetar',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+      channelAnalyzerTargets: [],
+    },
+    snapshot: snap,
+  });
+  assert.ok(!FA_RE.test(cur.content), 'Stage B package must contain zero Persian characters');
+  assert.ok(cur.content.includes(idMaster), 'Stage B must include full Channel Identity V2.1');
+
+  // Stage C Follow-up: pure English even with Persian detailFa + zero truncation (>12 items preserved)
+  const manyVideos = Array.from({ length: 16 }, (_, i) => ({
+    videoId: `vid_${i + 1}`,
+    title: `Magnetar Benchmark Video ${i + 1}`,
+    channel: 'Astro',
+    tab: 'youtubeSearch' as const,
+    reason: 'Strong benchmark',
+    url: `https://www.youtube.com/watch?v=vid_${i + 1}`,
+  }));
+  const manyRejected = Array.from({ length: 15 }, (_, i) => ({
+    tab: 'youtubeSearch' as const,
+    label: `Noise ${i + 1}`,
+    idOrHandle: `noise_${i + 1}`,
+    reason: 'Unrelated gaming clip',
+  }));
+  const fupSession: ExternalResearchSession = {
+    topic,
+    workflowState: 'curation_response_validated',
+    resolvedPillar: 'defies_expectations',
+    resolvedNarrativeMode: 'mechanism_scale',
+    selectedCosyCodes: ['A', 'B'],
+    roundsCompleted: 1,
+    sufficiencyMet: false,
+    sufficiencyStatus: 'incomplete',
+    sufficiencyReason: 'ناقص',
+    projectFingerprint: 'fp_test',
+    plan: {
+      source: 'external_ai_validated',
+      rationaleFa: 'توضیح فارسی قدیمی',
+      youtubeSearch: {
+        query: 'magnetar physics',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'magnetar breakout',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 30,
+        language: 'en',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'magnetar',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+      channelAnalyzerTargets: [],
+    },
+    audit: {
+      acceptedVideos: manyVideos,
+      acceptedChannels: [],
+      rejectedItems: manyRejected,
+      webFindings: [],
+      qualityPassed: false,
+      refinementNeeded: true,
+      completenessNoteFa: 'نیاز به داده بیشتر',
+    },
+    researchSnapshot: snap,
+    externalSources: [],
+    searchQueries: Array.from({ length: 20 }, (_, i) => `query_${i + 1}`),
+    channelExtractionNote: '۳ کانال مرجع به‌صورت خودکار انتخاب شد.',
+    counts: {
+      youtubeRaw: 16,
+      youtubeAccepted: 16,
+      radarRaw: 0,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 0,
+      externalSourcesAccepted: 0,
+      invalidRefsRejected: 0,
+      localRuns: 1,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    completedAt: new Date().toISOString(),
+  };
+
+  const fup = buildFollowupRequestPackage({
+    projectId: 'p15',
+    topic,
+    session: fupSession,
+    gaps: [
+      {
+        gapId: 'gap_yt',
+        severity: 'blocker',
+        category: 'engine',
+        targetEngine: 'youtubeSearch',
+        detail: 'Need more YouTube benchmarks.',
+        detailFa: 'توضیح فارسی شکاف',
+      },
+    ],
+  });
+  assert.ok(!FA_RE.test(fup.content), 'Stage C follow-up must contain zero Persian characters');
+  assert.ok(fup.content.includes(idMaster), 'Stage C must include full Channel Identity V2.1');
+  assert.ok(fup.content.includes('vid_16'), 'Stage C must not truncate accepted videos at 12');
+  assert.ok(fup.content.includes('noise_15'), 'Stage C must not truncate rejected items at 12');
+  assert.ok(fup.content.includes('query_1'), 'Stage C must not truncate prior search queries');
+
+  // Script Audit package: pure English + full masters
+  const aud = buildScriptAuditRequestPackage({
+    projectId: 'p15',
+    topic,
+    scriptText: 'A magnetar field can stretch an atom into a needle.',
+    localAudit: auditEnglishScriptForHumanAndTts(
+      'A magnetar field can stretch an atom into a needle.',
+    ),
+  });
+  assert.ok(!FA_RE.test(aud.content), 'Script Audit package must contain zero Persian characters');
+  assert.ok(aud.content.includes(idMaster));
+  assert.ok(aud.content.includes(cvMaster));
+
+  // Final English prompt: pure English even with legacy Persian session fields; Persian audit stays Persian
+  const compiled = buildProjectPrompt({
+    project: {
+      id: 'p15',
+      name: topic,
+      description: 'Magnetar field physics documentary',
+      createdAt: 0,
+      updatedAt: 0,
+      storyIds: [],
+      videoIds: [],
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    cachedArticles: {},
+    videoTranscripts: {},
+    glossary: [],
+    researchSession: fupSession,
+    workflow: 'single',
+    mode: 'long',
+    tone: 'scientific',
+    targetLength: '12-15m',
+    audienceDepth: 'broad',
+    pillar: 'defies_expectations',
+    narrativeMode: 'mechanism_scale',
+    productionLevel: 'standard',
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+    requireWebVerification: true,
+  });
+  assert.ok(
+    !FA_RE.test(compiled.prompt),
+    'Final English prompt must contain zero Persian characters',
+  );
+  assert.ok(
+    compiled.prompt.includes(idMaster),
+    'Final prompt must include full Channel Identity V2.1',
+  );
+  assert.ok(
+    compiled.prompt.includes(cvMaster),
+    'Final prompt must include full CosyVoice 3 A–Q master',
+  );
+  assert.ok(FA_RE.test(compiled.persianAuditPrompt), 'Persian audit prompt must remain in Persian');
+
+  // Coordinator default maxTransientRetries=2 + honors 5 explicit channel targets
+  let ytAttempts = 0;
+  const auditedChannels: string[] = [];
+  const fiveTargets = [
+    'UC1111111111111111111111',
+    'UC2222222222222222222222',
+    'UC3333333333333333333333',
+    'UC4444444444444444444444',
+    'UC5555555555555555555555',
+  ];
+  const coordRes = await runFourLocalEnginesFromPlan({
+    topic,
+    plan: {
+      ...fupSession.plan,
+      channelAnalyzerTargets: fiveTargets,
+    },
+    youtubeApiKey: 'test-key',
+    isAndroid: false,
+    retryDelayMs: 0,
+    deps: {
+      runYouTubeSearch: async () => {
+        ytAttempts += 1;
+        if (ytAttempts <= 2) throw new Error('Network timeout');
+        return [
+          {
+            id: 'yt_ok_1',
+            title: 'Magnetar Science',
+            channel: 'Space Lab',
+            channelId: fiveTargets[0],
+            date: '2026-01-01',
+            stats: [{ label: 'Views', count: '10000' }],
+            duration: '12:00',
+            url: 'https://www.youtube.com/watch?v=yt_ok_1',
+            thumbnail: '',
+            description: '',
+          },
+        ];
+      },
+      runRadarSearch: async () => analyzeOpportunityVideos([], Date.now()),
+      runChannelAudit: async (target) => {
+        auditedChannels.push(target);
+        return buildChannelAnalysis(
+          {
+            channel: {
+              id: target,
+              title: `Ch ${target.slice(-4)}`,
+              description: '',
+              publishedAt: '2022-01-01T00:00:00Z',
+              subscriberCount: 50000,
+              totalViewCount: 500000,
+              subscriberCountAvailable: true,
+              videoCount: 40,
+              uploadsPlaylistId: `UU${target.slice(2)}`,
+              thumbnail: '',
+            },
+            summary: {
+              videoCount: 0,
+              medianViews: 0,
+              meanViews: 0,
+              totalViews: 0,
+              avgUploadGapDays: null,
+              bestDayOfWeek: null,
+              bestHourUTC: null,
+              topPerformers: [],
+              bottomPerformers: [],
+            },
+            videos: [],
+            generatedAt: new Date().toISOString(),
+          },
+          target,
+        );
+      },
+    },
+  });
+  assert.equal(ytAttempts, 3, 'Coordinator must retry transient failure twice by default');
+  assert.equal(coordRes.statuses.youtubeSearch, 'complete');
+  assert.equal(
+    auditedChannels.length,
+    5,
+    'Coordinator must honor up to 5 explicit channel targets',
+  );
 });

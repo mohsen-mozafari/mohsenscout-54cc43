@@ -15,7 +15,15 @@ import {
   X,
 } from 'lucide-react-native';
 import { useEffect, useRef, useState } from 'react';
-import { ActivityIndicator, I18nManager, Platform, StyleSheet, Text, TextInput, View } from 'react-native';
+import {
+  ActivityIndicator,
+  I18nManager,
+  Platform,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
 import { Action, displayFaText, ErrorBanner } from '@/components/scout/DeskUI';
 import {
   type CosyVoiceInstructionCode,
@@ -74,7 +82,11 @@ export interface ManualResearchPipelineCardProps {
   onClearNotice?: () => void;
 }
 
-function buildDefaultPlan(topic: string, prefs: ProjectStudioPrefs, isAndroid: boolean): EngineExecutionPlan {
+function buildDefaultPlan(
+  topic: string,
+  prefs: ProjectStudioPrefs,
+  isAndroid: boolean,
+): EngineExecutionPlan {
   const duration = resolveTargetYouTubeDuration(prefs.mode ?? 'long', prefs.longLength);
   return {
     source: 'user_override',
@@ -253,7 +265,9 @@ export function ManualResearchPipelineCard({
   const [errorMsg, setErrorMsg] = useState('');
   const [noticeMsg, setNoticeMsg] = useState('');
   const [importDraft, setImportDraft] = useState('');
-  const [activeImportStage, setActiveImportStage] = useState<'discovery' | 'curation' | 'followup' | null>(null);
+  const [activeImportStage, setActiveImportStage] = useState<
+    'discovery' | 'curation' | 'followup' | null
+  >(null);
   const [safCandidates, setSafCandidates] = useState<{
     stage: 'discovery' | 'curation' | 'followup';
     items: PickTextFileCandidate[];
@@ -494,7 +508,7 @@ export function ManualResearchPipelineCard({
         ? gate.structuredGaps
         : gate.gaps.length > 0
           ? gate.gaps
-          : ['یافتن منابع علمی جدیدتر و زوایای متمایز'];
+          : ['Find newer primary scientific sources and stronger differentiated viral angles.'];
     const pkg = buildFollowupRequestPackage({
       projectId,
       topic,
@@ -512,14 +526,18 @@ export function ManualResearchPipelineCard({
     await deliverPackage(pkg.fileName, pkg.content, copyOnly);
   };
 
-  const applyImportedText = async (stage: 'discovery' | 'curation' | 'followup', rawText: string) => {
+  const applyImportedText = async (
+    stage: 'discovery' | 'curation' | 'followup',
+    rawText: string,
+  ) => {
     const trimmed = rawText.trim();
     if (!trimmed) {
       setErrorMsg('متن پاسخ AI خالی است.');
       return;
     }
     if (stage === 'discovery') {
-      const expectedId = findLatestPackage(session, 'discovery')?.requestId ?? session?.activeRequestId;
+      const expectedId =
+        findLatestPackage(session, 'discovery')?.requestId ?? session?.activeRequestId;
       if (!expectedId) {
         setErrorMsg('ابتدا بسته مرحله ۱ را بسازید تا requestId ثبت شود.');
         return;
@@ -555,12 +573,15 @@ export function ManualResearchPipelineCard({
       setActiveImportStage(null);
       setManualStep(null);
       setPlanOpen(false);
-      flashNotice('پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. اکنون «اجرای ۴ موتور» را بزنید.');
+      flashNotice(
+        'پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. اکنون «اجرای ۴ موتور» را بزنید.',
+      );
       return;
     }
 
     if (stage === 'curation') {
-      const expectedId = findLatestPackage(session, 'curation')?.requestId ?? session?.activeRequestId;
+      const expectedId =
+        findLatestPackage(session, 'curation')?.requestId ?? session?.activeRequestId;
       if (!expectedId || !session?.researchSnapshot) {
         setErrorMsg('ابتدا بسته مرحله ۲ را بر پایه Snapshot واقعی بسازید.');
         return;
@@ -634,7 +655,8 @@ export function ManualResearchPipelineCard({
     }
 
     // followup stage
-    const expectedId = findLatestPackage(session, 'followup')?.requestId ?? session?.activeRequestId;
+    const expectedId =
+      findLatestPackage(session, 'followup')?.requestId ?? session?.activeRequestId;
     if (!expectedId || !session) {
       setErrorMsg('ابتدا بسته پیگیری را بسازید.');
       return;
@@ -681,10 +703,7 @@ export function ManualResearchPipelineCard({
     const nextAudit = {
       ...session.audit,
       factClaims: [...(session.audit.factClaims ?? [])],
-      gapProgress: [
-        ...(session.audit.gapProgress ?? []),
-        ...(res.data.gapProgress ?? []),
-      ],
+      gapProgress: [...(session.audit.gapProgress ?? []), ...(res.data.gapProgress ?? [])],
       completenessNoteFa: res.data.completenessNoteFa || session.audit.completenessNoteFa,
       webFindings: [
         ...session.audit.webFindings,
@@ -820,7 +839,9 @@ export function ManualResearchPipelineCard({
     const ytKey = await getKey();
     setHasYtKey(Boolean(ytKey));
     if (!ytKey) {
-      setErrorMsg('کلید YouTube Data API تنظیم نشده است. از بخش Library → Data Connections کلید را ذخیره کنید.');
+      setErrorMsg(
+        'کلید YouTube Data API تنظیم نشده است. از بخش Library → Data Connections کلید را ذخیره کنید.',
+      );
       return;
     }
     const plan = buildEditedPlanFromInputs();
@@ -920,7 +941,9 @@ export function ManualResearchPipelineCard({
       if (err instanceof Error && err.name === 'AbortError') {
         onSaveSession(
           ensureBaseSession({
-            workflowState: session?.researchSnapshot ? 'local_research_partial' : 'discovery_response_validated',
+            workflowState: session?.researchSnapshot
+              ? 'local_research_partial'
+              : 'discovery_response_validated',
           }),
         );
         flashNotice('اجرای موتورها لغو شد.');
@@ -939,13 +962,13 @@ export function ManualResearchPipelineCard({
 
   const snap = session?.researchSnapshot;
   const failedOrEmptyEngines: EngineId[] = snap
-    ? (['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer'] as EngineId[]).filter(
-        (id) => {
-          const st = snap[id].status;
-          if (id === 'pythonScout' && !isAndroid) return false;
-          return st === 'failed' || st === 'empty';
-        },
-      )
+    ? (
+        ['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer'] as EngineId[]
+      ).filter((id) => {
+        const st = snap[id].status;
+        if (id === 'pythonScout' && !isAndroid) return false;
+        return st === 'failed' || st === 'empty';
+      })
     : [];
 
   const gate = session
@@ -1033,21 +1056,21 @@ export function ManualResearchPipelineCard({
 
   const hasStep1Done = Boolean(
     session &&
-      (wf === 'discovery_response_validated' ||
-        wf === 'local_research_running' ||
-        wf === 'local_research_partial' ||
-        wf === 'local_research_complete' ||
-        wf === 'curation_package_ready' ||
-        wf === 'curation_response_validated' ||
-        wf === 'followup_package_ready' ||
-        wf === 'ready_for_prompt'),
+    (wf === 'discovery_response_validated' ||
+      wf === 'local_research_running' ||
+      wf === 'local_research_partial' ||
+      wf === 'local_research_complete' ||
+      wf === 'curation_package_ready' ||
+      wf === 'curation_response_validated' ||
+      wf === 'followup_package_ready' ||
+      wf === 'ready_for_prompt'),
   );
   const hasStep2Done = Boolean(snap);
   const hasStep3Done = Boolean(
     session &&
-      (wf === 'curation_response_validated' ||
-        wf === 'followup_package_ready' ||
-        wf === 'ready_for_prompt'),
+    (wf === 'curation_response_validated' ||
+      wf === 'followup_package_ready' ||
+      wf === 'ready_for_prompt'),
   );
   const hasStep4Done = Boolean(gate?.sufficiencyMet);
 
@@ -1254,7 +1277,8 @@ export function ManualResearchPipelineCard({
             </Text>
           </View>
           <Text style={[styles.stepDesc, styles.faRtl]}>
-            بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ را Import کنید.
+            بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ را
+            Import کنید.
           </Text>
           <View style={styles.btnRow}>
             <Action
@@ -1333,7 +1357,9 @@ export function ManualResearchPipelineCard({
               {isAndroid && (
                 <>
                   <View style={styles.headerRow}>
-                    <Text style={[styles.inputLabel, styles.faRtl]}>موضوع Python Scout (Android)</Text>
+                    <Text style={[styles.inputLabel, styles.faRtl]}>
+                      موضوع Python Scout (Android)
+                    </Text>
                     <PressableFeedback
                       onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
                       style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
@@ -1399,7 +1425,8 @@ export function ManualResearchPipelineCard({
             <View style={styles.progressBox}>
               <ActivityIndicator size="small" color={palette.accent} />
               <Text style={[styles.progressText, styles.faRtl]}>
-                {displayFaText(progress.messageFa)} ({progress.completedCount}/{progress.totalCount})
+                {displayFaText(progress.messageFa)} ({progress.completedCount}/{progress.totalCount}
+                )
               </Text>
             </View>
           )}
@@ -1454,9 +1481,7 @@ export function ManualResearchPipelineCard({
       {/* Stage 4: Completeness Gate, Follow-up & Audit Report */}
       {(showAllSteps || activeStep === 4) && (
         <View style={styles.stepSection}>
-          <Text style={[styles.stepTitle, styles.faRtl]}>
-            مرحله ۴ — دروازه تکمیل و گزارش ممیزی
-          </Text>
+          <Text style={[styles.stepTitle, styles.faRtl]}>مرحله ۴ — دروازه تکمیل و گزارش ممیزی</Text>
           {session && gate ? (
             <View style={styles.gateContainer}>
               <View style={styles.headerRow}>
@@ -1470,10 +1495,7 @@ export function ManualResearchPipelineCard({
                     {displayFaText(gate.summaryFa)}
                   </Text>
                 </View>
-                <PressableFeedback
-                  onPress={() => setAuditOpen((v) => !v)}
-                  style={styles.miniChip}
-                >
+                <PressableFeedback onPress={() => setAuditOpen((v) => !v)} style={styles.miniChip}>
                   <Text style={[styles.miniChipText, styles.faRtl]}>
                     {auditOpen ? 'بستن گزارش' : 'گزارش ممیزی'}
                   </Text>
@@ -1489,7 +1511,9 @@ export function ManualResearchPipelineCard({
                     icon={
                       <Download
                         size={13}
-                        color={!session.completenessOverride?.enabled ? palette.black : palette.amber}
+                        color={
+                          !session.completenessOverride?.enabled ? palette.black : palette.amber
+                        }
                         strokeWidth={2}
                       />
                     }
@@ -1519,7 +1543,10 @@ export function ManualResearchPipelineCard({
                   <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
                     {displayFaText(`تایید استثنایی فعال: ${session.completenessOverride.reason}`)}
                   </Text>
-                  <PressableFeedback onPress={handleClearCompletenessOverride} style={styles.miniChip}>
+                  <PressableFeedback
+                    onPress={handleClearCompletenessOverride}
+                    style={styles.miniChip}
+                  >
                     <Text style={[styles.miniChipText, styles.faRtl]}>لغو تایید</Text>
                   </PressableFeedback>
                 </View>
@@ -1528,7 +1555,8 @@ export function ManualResearchPipelineCard({
               {overrideOpen && !gate.sufficiencyMet && (
                 <View style={styles.planInputs}>
                   <Text style={[styles.inputLabel, styles.faRtl]}>
-                    دلیل علمی یا اجرایی برای ساخت پرامپت بدون رفع کامل شکاف‌ها (داخل پرامپت درج می‌شود):
+                    دلیل علمی یا اجرایی برای ساخت پرامپت بدون رفع کامل شکاف‌ها (داخل پرامپت درج
+                    می‌شود):
                   </Text>
                   <TextInput
                     value={overrideReasonDraft}
@@ -1560,7 +1588,13 @@ export function ManualResearchPipelineCard({
                   ))}
                   {session.externalSources.slice(0, 6).map((src) => (
                     <Text key={src.url} style={[styles.auditUrlLine, styles.enLtr]}>
-                      • [{src.isPreprint ? 'PREPRINT' : src.peerReviewed ? 'Peer-reviewed' : 'AI-reported / unverified'}] {src.title} — {src.url}
+                      • [
+                      {src.isPreprint
+                        ? 'PREPRINT'
+                        : src.peerReviewed
+                          ? 'Peer-reviewed'
+                          : 'AI-reported / unverified'}
+                      ] {src.title} — {src.url}
                     </Text>
                   ))}
                   {(session.warnings ?? []).slice(0, 6).map((w) => (

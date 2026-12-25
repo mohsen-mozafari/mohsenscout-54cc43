@@ -621,7 +621,9 @@ function buildDataAudit(params: {
   const sessionAcceptedChannels = researchSession?.audit.acceptedChannels ?? [];
   const sessionOfficialCount =
     sessionWebFindings.filter((w) => isOfficialSpaceFindingUrl(w.url, w.sourceName)).length +
-    sessionExternalSources.filter((s) => isOfficialSpaceFindingUrl(s.url, s.publisher ?? s.domain ?? '')).length;
+    sessionExternalSources.filter((s) =>
+      isOfficialSpaceFindingUrl(s.url, s.publisher ?? s.domain ?? ''),
+    ).length;
   const sessionSourceTotal = sessionWebFindings.length + sessionExternalSources.length;
   const sessionMechanismsCount =
     researchSession?.audit.episodeBrief?.keyPhysicalMechanisms.length ?? 0;
@@ -651,7 +653,8 @@ function buildDataAudit(params: {
       id: 'no-stories',
       severity: 'critical',
       resolved: false,
-      labelFa: 'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (می‌توانی بسته تحقیق را برای AI خارجی بسازی).',
+      labelFa:
+        'هیچ خبر یا مقاله پژوهشی به پروژه متصل نشده است (می‌توانی بسته تحقیق را برای AI خارجی بسازی).',
       promptNoteEn:
         'NO research articles/news stories are attached (0 stories). Primary-source verification is mandatory before recording.',
     });
@@ -821,7 +824,10 @@ function buildDataAudit(params: {
       promptNoteEn: `0 directly linked reference videos, BUT ${autoMatchedBenchmarkVideoCount} auto-matched benchmark video(s)${autoTranscriptCount > 0 ? ` (${autoTranscriptCount} with spoken transcripts)` : ''} from Radar/Python/Channel/Search are included in Section 6.`,
     });
   } else if (sessionAcceptedVideos.length > 0 || sessionAcceptedChannels.length > 0) {
-    score += Math.min(24, 10 + sessionAcceptedVideos.length * 3 + sessionAcceptedChannels.length * 4);
+    score += Math.min(
+      24,
+      10 + sessionAcceptedVideos.length * 3 + sessionAcceptedChannels.length * 4,
+    );
     gaps.push({
       id: 'no-videos',
       severity: 'info',
@@ -834,10 +840,9 @@ function buildDataAudit(params: {
       id: 'no-videos',
       severity: 'info',
       resolved: false,
-      labelFa:
-        (researchSession?.warnings ?? []).some((w) => w.includes('YouTube Data API'))
-          ? 'کلید YouTube Data API تنظیم نشده — بنچمارک ویدئو اجرا نشد.'
-          : 'هیچ ویدئوی مرجع یوتیوبی متصل نیست (بنچمارک رقبا ساخته نشد).',
+      labelFa: (researchSession?.warnings ?? []).some((w) => w.includes('YouTube Data API'))
+        ? 'کلید YouTube Data API تنظیم نشده — بنچمارک ویدئو اجرا نشد.'
+        : 'هیچ ویدئوی مرجع یوتیوبی متصل نیست (بنچمارک رقبا ساخته نشد).',
       promptNoteEn: 'No reference YouTube videos are attached for competitor/angle benchmarking.',
     });
   }
@@ -1341,21 +1346,29 @@ function formatEnrichedDataPacket(params: {
       lines.push(
         '',
         '### External-AI Research Plan Summary & Workflow Status',
-        `- **Workflow State:** \`${researchSession.workflowState}\` | **Plan Source:** \`${plan.executionSource}\` | **Rounds Completed:** ${researchSession.roundsCompleted} | **Sufficiency:** \`${researchSession.sufficiencyStatus}\`${researchSession.sufficiencyReason ? ` (${researchSession.sufficiencyReason})` : ''}`,
+        `- **Workflow State:** \`${researchSession.workflowState}\` | **Plan Source:** \`${plan.executionSource ?? 'unspecified'}\` | **Rounds Completed:** ${researchSession.roundsCompleted} | **Sufficiency:** \`${researchSession.sufficiencyStatus}\`${researchSession.sufficiencyReason && !/[\u0600-\u06FF]/.test(researchSession.sufficiencyReason) ? ` (${researchSession.sufficiencyReason})` : ''}`,
         ...(researchSession.completenessOverride?.enabled
           ? [
-              `- **User Completeness Override ACTIVE:** Overridden at ${researchSession.completenessOverride.overriddenAt} — Reason: "${researchSession.completenessOverride.reason}"${researchSession.completenessOverride.overriddenGaps.length > 0 ? ` | Unresolved gaps: ${researchSession.completenessOverride.overriddenGaps.join('; ')}` : ''}. Flag any unresolved evidence explicitly as \`[NEEDS VERIFICATION]\`.`,
+              `- **User Completeness Override ACTIVE:** Overridden at ${researchSession.completenessOverride.overriddenAt}${!/[\u0600-\u06FF]/.test(researchSession.completenessOverride.reason) ? ` — Reason: "${researchSession.completenessOverride.reason}"` : ''}${researchSession.completenessOverride.overriddenGaps.filter((g) => !/[\u0600-\u06FF]/.test(g)).length > 0 ? ` | Unresolved gaps: ${researchSession.completenessOverride.overriddenGaps.filter((g) => !/[\u0600-\u06FF]/.test(g)).join('; ')}` : ''}. Flag any unresolved evidence explicitly as \`[NEEDS VERIFICATION]\`.`,
             ]
           : []),
-        ...(plan.liveYouTubeSearchAvailable !== undefined || plan.liveWebSearchAvailable !== undefined
+        ...(plan.liveYouTubeSearchAvailable !== undefined ||
+        plan.liveWebSearchAvailable !== undefined
           ? [
               `- **Stage A Live Search Capability:** YouTube=${String(plan.liveYouTubeSearchAvailable ?? 'unspecified')} | Web=${String(plan.liveWebSearchAvailable ?? 'unspecified')}`,
             ]
           : []),
-        ...(plan.topicInterpretation ? [`- **Topic Interpretation:** ${plan.topicInterpretation}`] : []),
-        ...(plan.disambiguationNotes ? [`- **Disambiguation Notes:** ${plan.disambiguationNotes}`] : []),
-        ...(plan.opportunityHypothesis ? [`- **Opportunity Hypothesis:** ${plan.opportunityHypothesis}`] : []),
-        ...(researchSession.channelExtractionNote
+        ...(plan.topicInterpretation
+          ? [`- **Topic Interpretation:** ${plan.topicInterpretation}`]
+          : []),
+        ...(plan.disambiguationNotes
+          ? [`- **Disambiguation Notes:** ${plan.disambiguationNotes}`]
+          : []),
+        ...(plan.opportunityHypothesis
+          ? [`- **Opportunity Hypothesis:** ${plan.opportunityHypothesis}`]
+          : []),
+        ...(researchSession.channelExtractionNote &&
+        !/[\u0600-\u06FF]/.test(researchSession.channelExtractionNote)
           ? [`- **Channel Extraction Note:** ${researchSession.channelExtractionNote}`]
           : []),
       );
@@ -1391,7 +1404,11 @@ function formatEnrichedDataPacket(params: {
             ? ' | Peer-reviewed'
             : '';
       const dateParts = [
-        wf.publishedAt ? `published=${wf.publishedAt}` : wf.publishedOrYear ? `date=${wf.publishedOrYear}` : '',
+        wf.publishedAt
+          ? `published=${wf.publishedAt}`
+          : wf.publishedOrYear
+            ? `date=${wf.publishedOrYear}`
+            : '',
         wf.eventDate ? `eventDate=${wf.eventDate}` : '',
         wf.doi ? `DOI=${wf.doi}` : '',
         wf.arxivId ? `arXiv=${wf.arxivId}` : '',
@@ -1401,13 +1418,16 @@ function formatEnrichedDataPacket(params: {
       );
     }
     if (researchSession.externalSources.length > 0) {
-      lines.push('', '- **External Source Registry (AI-reported, not independently verified by app):**');
+      lines.push(
+        '',
+        '- **External Source Registry (AI-reported, not independently verified by app):**',
+      );
       for (const src of researchSession.externalSources) {
         const statusTag = src.isPreprint
           ? 'PREPRINT'
           : src.peerReviewed
             ? 'Peer-reviewed'
-            : src.sourceType ?? 'web';
+            : (src.sourceType ?? 'web');
         const metaParts = [
           statusTag,
           src.verificationStatus,
@@ -1421,7 +1441,10 @@ function formatEnrichedDataPacket(params: {
         );
       }
     }
-    if (researchSession.audit.webFindings.length === 0 && researchSession.externalSources.length === 0) {
+    if (
+      researchSession.audit.webFindings.length === 0 &&
+      researchSession.externalSources.length === 0
+    ) {
       lines.push(
         `- No external web findings imported yet. Independently verify primary scientific sources (NASA, ESA, JPL, STScI, NSO, EHT, CERN, peer-reviewed journals, and clearly labeled arXiv preprints) for "${project.name}".`,
       );
@@ -1429,7 +1452,10 @@ function formatEnrichedDataPacket(params: {
 
     // F. Curated Insights, Fact Claims, Candidate Angles & Episode Brief
     lines.push('', '#### F. Curated Insights, Fact Claims & Candidate Episode Angles');
-    if (researchSession.audit.crossEngineInsights && researchSession.audit.crossEngineInsights.length > 0) {
+    if (
+      researchSession.audit.crossEngineInsights &&
+      researchSession.audit.crossEngineInsights.length > 0
+    ) {
       lines.push('- **Cross-Engine Insights:**');
       for (const insight of researchSession.audit.crossEngineInsights) {
         lines.push(`  * ${insight}`);
@@ -1466,8 +1492,13 @@ function formatEnrichedDataPacket(params: {
         );
       }
     }
-    if (researchSession.audit.titleAndHookSignals && researchSession.audit.titleAndHookSignals.length > 0) {
-      lines.push(`- **Title & Hook Signals:** ${researchSession.audit.titleAndHookSignals.join(' · ')}`);
+    if (
+      researchSession.audit.titleAndHookSignals &&
+      researchSession.audit.titleAndHookSignals.length > 0
+    ) {
+      lines.push(
+        `- **Title & Hook Signals:** ${researchSession.audit.titleAndHookSignals.join(' · ')}`,
+      );
     }
     const brief = researchSession.audit.episodeBrief;
     if (brief) {
@@ -1490,7 +1521,9 @@ function formatEnrichedDataPacket(params: {
         );
       }
       if (brief.recommendedTitles.length > 0) {
-        lines.push(`- **Seed Title Directions (<60 chars):** ${brief.recommendedTitles.join(' | ')}`);
+        lines.push(
+          `- **Seed Title Directions (<60 chars):** ${brief.recommendedTitles.join(' | ')}`,
+        );
       }
       if (brief.recommendedHooks.length > 0) {
         lines.push(`- **Seed 0–5s Hooks:** ${brief.recommendedHooks.join(' | ')}`);
@@ -1513,8 +1546,10 @@ function formatEnrichedDataPacket(params: {
     if (researchSession.audit.acceptedChannels.length > 0) {
       lines.push('', '- **Curated Authority Channels:**');
       for (const c of researchSession.audit.acceptedChannels) {
-        const subsLabel = c.subscribers != null ? `${c.subscribers.toLocaleString()} subs` : 'subs n/a';
-        const medLabel = c.medianViews != null ? `median ${c.medianViews.toLocaleString()} views` : 'median n/a';
+        const subsLabel =
+          c.subscribers != null ? `${c.subscribers.toLocaleString()} subs` : 'subs n/a';
+        const medLabel =
+          c.medianViews != null ? `median ${c.medianViews.toLocaleString()} views` : 'median n/a';
         lines.push(
           `  * **${c.title}** (${subsLabel} · ${medLabel}) — Winning words: ${c.winningTitleWords.slice(0, 6).join(', ') || 'n/a'} — ${c.reason}`,
         );
@@ -1535,7 +1570,8 @@ function formatEnrichedDataPacket(params: {
       }
     }
     for (const s of researchSession.externalSources) {
-      if (/^https?:\/\//i.test(s.url)) allowSet.add(`${s.url} (AI-reported / verify independently)`);
+      if (/^https?:\/\//i.test(s.url))
+        allowSet.add(`${s.url} (AI-reported / verify independently)`);
     }
     lines.push('', '#### G. Reference URL Registry');
     if (allowSet.size > 0) {
@@ -1568,7 +1604,9 @@ function formatEnrichedDataPacket(params: {
     }
     const extQueries = researchSession.plan.externalWebResearchQueries ?? [];
     if (extQueries.length > 0) {
-      lines.push(`- **External Verification Queries:** ${extQueries.map((q) => `\`${q}\``).join(' | ')}`);
+      lines.push(
+        `- **External Verification Queries:** ${extQueries.map((q) => `\`${q}\``).join(' | ')}`,
+      );
     }
   }
 
@@ -2550,7 +2588,9 @@ export function buildPersianAuditFollowUpPrompt(params: {
               ? `تیترهای پیشنهادی اولیه:\n${brief.recommendedTitles.map((t) => `- ${t}`).join('\n')}`
               : '',
             acceptedVideosPreview ? `مرجع‌های ویدئویی منتخب:\n${acceptedVideosPreview}` : '',
-            findingsPreview ? `یافته‌های علمی (گزارش‌شده توسط AI خارجی — نیازمند بررسی مستقل):\n${findingsPreview}` : '',
+            findingsPreview
+              ? `یافته‌های علمی (گزارش‌شده توسط AI خارجی — نیازمند بررسی مستقل):\n${findingsPreview}`
+              : '',
             rejectedPreview ? `نمونه موارد حذف‌شده:\n${rejectedPreview}` : '',
           ]
             .filter(Boolean)

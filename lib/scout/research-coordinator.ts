@@ -84,7 +84,7 @@ export function discoverTopChannelsFromLocalData(params: {
     targets,
     note:
       targets.length > params.existingTargets.length
-        ? `${targets.length - params.existingTargets.length} کانال مرجع به‌صورت خودکار از نتایج محلی انتخاب شد.`
+        ? `${targets.length - params.existingTargets.length} reference channel(s) auto-selected from local engine results.`
         : undefined,
   };
 }
@@ -108,7 +108,11 @@ export interface LocalCoordinatorDeps {
     apiKey: string,
     signal?: AbortSignal,
   ) => Promise<AndroidPythonScoutResponse>;
-  runChannelAudit?: (target: string, apiKey: string, signal?: AbortSignal) => Promise<ChannelAnalysis>;
+  runChannelAudit?: (
+    target: string,
+    apiKey: string,
+    signal?: AbortSignal,
+  ) => Promise<ChannelAnalysis>;
   runVideoIntel?: (videoId: string, signal?: AbortSignal) => Promise<VideoIntelligenceRecord>;
 }
 
@@ -242,7 +246,7 @@ export async function runFourLocalEnginesFromPlan(params: {
   onProgress?: (progress: ResearchEngineProgress) => void;
 }): Promise<RunLocalEnginesResult> {
   const { plan, youtubeApiKey, isAndroid, signal, onProgress } = params;
-  const maxRetries = Math.max(0, Math.min(2, params.maxTransientRetries ?? 1));
+  const maxRetries = Math.max(0, Math.min(4, params.maxTransientRetries ?? 2));
   const retryDelayMs = Math.max(0, Math.min(1500, params.retryDelayMs ?? 150));
   const enableRecovery = params.enableEmptyQueryRecovery !== false;
   const hasYtKey = Boolean(youtubeApiKey.trim());
@@ -329,10 +333,10 @@ export async function runFourLocalEnginesFromPlan(params: {
   // 1. YouTube Search (bounded transient retry + automatic recovery query on empty result)
   if (shouldRun('youtubeSearch')) {
     if (!hasYtKey) {
-      asyncResults.ytSkippedReason = 'کلید YouTube Data API تنظیم نشده است.';
+      asyncResults.ytSkippedReason = 'YouTube Data API key is not configured.';
       statuses.youtubeSearch = 'skipped';
     } else if (!ytQueryCheck.query.trim()) {
-      asyncResults.ytSkippedReason = 'کوئری جستجوی یوتیوب خالی است.';
+      asyncResults.ytSkippedReason = 'YouTube Search query is empty.';
       statuses.youtubeSearch = 'skipped';
     } else {
       tasks.push(
@@ -355,7 +359,9 @@ export async function runFourLocalEnginesFromPlan(params: {
             });
             asyncResults.ytVideos = firstPass.value;
             if (asyncResults.ytVideos.length === 0 && enableRecovery && !signal?.aborted) {
-              const recoveryQueries = buildRecoveryQueryVariants(params.topic, [ytQueryCheck.query]);
+              const recoveryQueries = buildRecoveryQueryVariants(params.topic, [
+                ytQueryCheck.query,
+              ]);
               const altQuery = recoveryQueries[0];
               if (altQuery) {
                 const recovered = await runWithTransientRetry({
@@ -398,10 +404,10 @@ export async function runFourLocalEnginesFromPlan(params: {
   // 2. Opportunity Radar (bounded transient retry + automatic recovery query on empty result)
   if (shouldRun('opportunityRadar')) {
     if (!hasYtKey) {
-      asyncResults.radarSkippedReason = 'کلید YouTube Data API تنظیم نشده است.';
+      asyncResults.radarSkippedReason = 'YouTube Data API key is not configured.';
       statuses.opportunityRadar = 'skipped';
     } else if (!radarQueryCheck.query.trim()) {
-      asyncResults.radarSkippedReason = 'کوئری رادار فرصت خالی است.';
+      asyncResults.radarSkippedReason = 'Opportunity Radar query is empty.';
       statuses.opportunityRadar = 'skipped';
     } else {
       tasks.push(
@@ -475,13 +481,13 @@ export async function runFourLocalEnginesFromPlan(params: {
   // 3. Python Scout (Android only)
   if (shouldRun('pythonScout')) {
     if (!isAndroid) {
-      asyncResults.pythonSkippedReason = 'Python Scout فقط روی نسخه اندروید فعال است.';
+      asyncResults.pythonSkippedReason = 'Python Scout is only available on the Android build.';
       statuses.pythonScout = 'unavailable';
     } else if (!plan.pythonScout.enabled) {
-      asyncResults.pythonSkippedReason = 'در برنامه اجرا غیرفعال شده است.';
+      asyncResults.pythonSkippedReason = 'Python Scout is disabled in the execution plan.';
       statuses.pythonScout = 'skipped';
     } else if (!hasYtKey) {
-      asyncResults.pythonSkippedReason = 'کلید YouTube Data API تنظیم نشده است.';
+      asyncResults.pythonSkippedReason = 'YouTube Data API key is not configured.';
       statuses.pythonScout = 'skipped';
     } else {
       tasks.push(
@@ -514,7 +520,8 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.pythonResponse = pyPass.value;
-            statuses.pythonScout = asyncResults.pythonResponse.rows.length > 0 ? 'complete' : 'empty';
+            statuses.pythonScout =
+              asyncResults.pythonResponse.rows.length > 0 ? 'complete' : 'empty';
           } catch (err: unknown) {
             asyncResults.pythonError = err instanceof Error ? err.message : String(err);
             statuses.pythonScout = 'failed';
@@ -544,15 +551,15 @@ export async function runFourLocalEnginesFromPlan(params: {
     radarAnalysis: asyncResults.radarAnalysis,
     pythonResponse: asyncResults.pythonResponse,
     existingTargets: plan.channelAnalyzerTargets,
-    maxTotal: 3,
+    maxTotal: Math.max(3, Math.min(5, plan.channelAnalyzerTargets.length)),
   });
 
   if (shouldRun('channelAnalyzer')) {
     if (!hasYtKey) {
-      asyncResults.channelSkippedReason = 'کلید YouTube Data API تنظیم نشده است.';
+      asyncResults.channelSkippedReason = 'YouTube Data API key is not configured.';
       statuses.channelAnalyzer = 'skipped';
     } else if (channelDiscovery.targets.length === 0) {
-      asyncResults.channelSkippedReason = 'هیچ کانال معتبری برای تحلیل پیدا نشد.';
+      asyncResults.channelSkippedReason = 'No valid benchmark channels discovered for analysis.';
       statuses.channelAnalyzer = 'empty';
     } else {
       const started = Date.now();
@@ -595,7 +602,10 @@ export async function runFourLocalEnginesFromPlan(params: {
         durationMs: Date.now() - started,
         recordCount: asyncResults.channelAnalyses.length,
         fromCache: false,
-        error: asyncResults.channelErrors.length > 0 ? asyncResults.channelErrors.join(' | ') : undefined,
+        error:
+          asyncResults.channelErrors.length > 0
+            ? asyncResults.channelErrors.join(' | ')
+            : undefined,
         executedAt: new Date().toISOString(),
       });
     }
@@ -626,10 +636,17 @@ export async function runFourLocalEnginesFromPlan(params: {
         const matchedVideo =
           asyncResults.ytVideos.find((v) => v.id === vid) ??
           asyncResults.radarAnalysis?.candidates.find((c) => c.video.id === vid)?.video;
-        const bundle = await fetchYouTubeTranscriptAndChapters(
-          { id: vid, description: matchedVideo?.description ?? '' },
-          { signal, apiKey: youtubeApiKey },
-        );
+        const bundleRes = await runWithTransientRetry({
+          fn: () =>
+            fetchYouTubeTranscriptAndChapters(
+              { id: vid, description: matchedVideo?.description ?? '' },
+              { signal, apiKey: youtubeApiKey },
+            ),
+          maxRetries,
+          baseDelayMs: retryDelayMs,
+          signal,
+        });
+        const bundle = bundleRes.value;
         const hasCaptions = Boolean(bundle.excerpt?.trim() || bundle.openingHook?.trim());
         videoIntelRecords.push({
           videoId: vid,
@@ -737,7 +754,9 @@ export function evaluateLocalCompletenessGate(params: {
 
   const isAndroid =
     params.isAndroid ??
-    (snap?.pythonScout.skippedReason?.includes('فقط روی نسخه اندروید')
+    (snap?.pythonScout.skippedReason &&
+    (snap.pythonScout.skippedReason.includes('فقط روی نسخه اندروید') ||
+      /only available on.*android/i.test(snap.pythonScout.skippedReason))
       ? false
       : session?.plan.pythonScout.enabled === true ||
         snap?.pythonScout.status === 'ok' ||
@@ -762,11 +781,11 @@ export function evaluateLocalCompletenessGate(params: {
   // Stage B coverage audit validation (when curation audit or coverage data is present)
   const curationAttempted = Boolean(
     session &&
-      (session.workflowState === 'curation_response_validated' ||
-        session.audit.acceptedVideos.length > 0 ||
-        session.audit.rejectedItems.length > 0 ||
-        (session.audit.engineCoverage && session.audit.engineCoverage.length > 0) ||
-        session.audit.webFindings.length > 0),
+    (session.workflowState === 'curation_response_validated' ||
+      session.audit.acceptedVideos.length > 0 ||
+      session.audit.rejectedItems.length > 0 ||
+      (session.audit.engineCoverage && session.audit.engineCoverage.length > 0) ||
+      session.audit.webFindings.length > 0),
   );
   const coverageList = session?.audit.engineCoverage ?? [];
   const expectedCountsByEngine: Record<EngineId, number> = {
@@ -814,9 +833,7 @@ export function evaluateLocalCompletenessGate(params: {
 
   const pythonRequired = isAndroid && hasApiKey && !quotaLimited;
   const pythonDisabledIntentionally = isAndroid && session?.plan.pythonScout.enabled === false;
-  const pythonPassed = isAndroid
-    ? pyCount >= 1
-    : snap?.pythonScout.status !== 'failed';
+  const pythonPassed = isAndroid ? pyCount >= 1 : snap?.pythonScout.status !== 'failed';
   const pythonSeverity: LocalCompletenessCheckItem['severity'] = pythonRequired
     ? pyCount === 0
       ? 'blocker'
@@ -954,8 +971,7 @@ export function evaluateLocalCompletenessGate(params: {
         uniqueDomains < 2
           ? 'Need at least 2 distinct external web domains with at least 1 primary institutional (NASA/ESA/JPL/STScI) or peer-reviewed source.'
           : 'External sources lack at least 1 primary institutional or peer-reviewed science reference (only news/preprints present).',
-      detailFa:
-        'به حداقل ۲ دامنه وب یکتا شامل دست‌کم ۱ منبع رسمی یا مقاله داوری‌شده نیاز است.',
+      detailFa: 'به حداقل ۲ دامنه وب یکتا شامل دست‌کم ۱ منبع رسمی یا مقاله داوری‌شده نیاز است.',
     });
   }
   if (curationAttempted && !coverageValid) {
