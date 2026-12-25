@@ -4,10 +4,12 @@ import test from 'node:test';
 import { getCosyVoiceInstruction } from '../lib/scout/channel-blueprint';
 import {
   extractJsonPayloadFromImportText,
+  validateAndImportCurationResponse,
   validateAndImportDiscoveryResponse,
   validateAndImportFollowupResponse,
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
+import { buildFourEngineSnapshot } from '../lib/scout/four-engine-research';
 import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
@@ -1006,5 +1008,191 @@ void test('15. Android export uses direct MediaStore Downloads and FileProvider 
   assert.ok(studioSrc.includes('title="دریافت"'));
   assert.ok(studioSrc.includes('title="چسباندن"'));
   assert.ok(studioSrc.includes('title="آپلود"'));
+  assert.ok(studioSrc.includes('Boolean(storedResearchSession)'));
+  assert.ok(studioSrc.includes('phase1SafCandidates'));
+  assert.ok(studioSrc.includes('scriptCheckSafCandidates'));
+  assert.ok(studioSrc.includes('کپی مرجع هویت V2.1'));
+  assert.ok(studioSrc.includes('کپی راهنمای صدای v4'));
   assert.equal(studioSrc.includes('Share.share'), false);
+});
+
+void test('16. mergeSnapshots preserves linkage metadata, buildFourEngineSnapshot handles sparse inputs, and Stage B accepts normalized label synonyms', () => {
+  const fp = 'fp_r1_merge_test';
+  const prevSnap: FourEngineResearchSnapshot = {
+    ...makeSnapshot('prev', 1),
+    planRequestId: 'disc_r1_keep_me',
+    planFingerprint: fp,
+    planSource: 'external_ai_validated',
+  };
+  const nextSnap: FourEngineResearchSnapshot = {
+    ...makeSnapshot('next', 1),
+    planRequestId: 'fup_r2_keep_me',
+    planFingerprint: fp,
+    planSource: 'external_ai_validated',
+  };
+  const merged = mergeSnapshots(prevSnap, nextSnap);
+  assert.equal(merged?.planRequestId, 'fup_r2_keep_me');
+  assert.equal(merged?.planFingerprint, fp);
+  assert.equal(merged?.planSource, 'external_ai_validated');
+
+  const sparse = buildFourEngineSnapshot({
+    youtubeVideos: [],
+    radarAnalysis: null,
+    pythonTopic: 'Europa',
+    pythonResponse: null,
+    channelTargets: [],
+    channelAnalyses: [],
+    channelErrors: [],
+    planRequestId: 'disc_r1_sparse',
+    planFingerprint: fp,
+    planSource: 'external_ai_validated',
+  });
+  assert.equal(sparse.planRequestId, 'disc_r1_sparse');
+
+  const escapedWithDashAndParens =
+    '\\{\\"packageType\\":\\"mohsen-scout-external-ai-response\\",\\"note\\":\\"2025\\-05 \\(JWST\\)\\"\\}';
+  const recovered = extractJsonPayloadFromImportText(
+    escapedWithDashAndParens.replaceAll('\\"', '"'),
+  );
+  assert.equal(recovered.ok, true);
+  if (recovered.ok) {
+    assert.equal(recovered.data.note, '2025-05 (JWST)');
+  }
+
+  const curPkg = buildCurationRequestPackage({
+    projectId: 'proj_syn',
+    topic: 'Europa Ocean',
+    snapshot: nextSnap,
+    useResearchIdentityFingerprint: true,
+    requestId: 'cur_r1_syn',
+  });
+  const curFp = curPkg.metadata.researchFingerprint ?? curPkg.metadata.projectFingerprint;
+  const firstYtId = nextSnap.youtubeSearch.records[0].videoId;
+  const firstChId = nextSnap.channelAnalyzer.channels[0].channelId;
+
+  const curationRes = validateAndImportCurationResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: 'cur_r1_syn',
+      projectFingerprint: curFp,
+      stage: 'curation',
+      roundIndex: 1,
+      qualityPassed: true,
+      engineCoverage: [
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: nextSnap.youtubeSearch.records.length,
+          relevantCount: 1,
+          rejectedCount: Math.max(0, nextSnap.youtubeSearch.records.length - 1),
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: nextSnap.opportunityRadar.records.length,
+          relevantCount: 0,
+          rejectedCount: nextSnap.opportunityRadar.records.length,
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: nextSnap.pythonScout.records.length,
+          relevantCount: 0,
+          rejectedCount: nextSnap.pythonScout.records.length,
+        },
+        {
+          engineId: 'channelAnalyzer',
+          receivedCount: nextSnap.channelAnalyzer.channels.length,
+          relevantCount: 1,
+          rejectedCount: Math.max(0, nextSnap.channelAnalyzer.channels.length - 1),
+        },
+      ],
+      selectedRecords: [
+        {
+          engineId: 'youtubeSearch',
+          recordId: firstYtId,
+          role: 'competitor',
+          reason: 'Direct benchmark',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          recordId: firstChId,
+          role: 'authority_channel',
+          reason: 'Channel reference',
+        },
+      ],
+      externalSources: [
+        {
+          title: 'NASA Europa Release',
+          url: 'https://science.nasa.gov/mission/europa-clipper/',
+          publisher: 'NASA',
+          sourceType: 'official_release',
+          epistemicStatus: 'official_release',
+        },
+        {
+          title: 'Preprint Model Study',
+          url: 'https://arxiv.org/abs/2501.00001',
+          publisher: 'arXiv',
+          sourceType: 'arxiv_preprint',
+          epistemicStatus: 'preliminary',
+        },
+      ],
+      factClaims: [
+        {
+          claim: 'Europa tidal heating maintains a subsurface liquid water ocean.',
+          epistemicStatus: 'official_release',
+          evidenceRefs: ['https://science.nasa.gov/mission/europa-clipper/'],
+        },
+      ],
+    }),
+    expectedRequestId: 'cur_r1_syn',
+    expectedProjectFingerprint: curFp,
+    expectedRoundIndex: 1,
+    snapshot: nextSnap,
+  });
+  assert.equal(curationRes.ok, true);
+  assert.equal(curationRes.externalSources[0]?.sourceType, 'institutional');
+  assert.equal(curationRes.externalSources[0]?.epistemicStatus, 'measured');
+  assert.equal(curationRes.externalSources[1]?.sourceType, 'preprint');
+  assert.equal(curationRes.externalSources[1]?.peerReviewed, false);
+});
+
+void test('17. Phase 1 parser extracts Opening CosyVoice code variants and two-file consistency stops clean footer labels without blank line', () => {
+  const phase1Text = [
+    '### Option A',
+    '1. **Winning Title:** Why Europa Has Twice Earth Ocean Water',
+    '- **Thumbnail Text:** BURIED OCEAN',
+    '- **Thumbnail Visual:** Ice shell cracking over glowing blue plume',
+    '- **0-5s Spoken Hook:** Two miles beneath frozen ice sits a global sea.',
+    '- **Opening CosyVoice code:** C',
+  ].join('\n');
+  const parsed = parsePhase1PackagingResponse(phase1Text);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0]?.title, 'Why Europa Has Twice Earth Ocean Water');
+  assert.equal(parsed[0]?.openingCode, '[COSYVOICE C]');
+
+  const cosyNoBlankBeforeFooter = [
+    'Title: Why Europa Hides an Ocean',
+    'Thumbnail Text: BURIED OCEAN',
+    '[00:00-00:15] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+    'Instruction: Speak with calm scientific intrigue.',
+    'Text to synthesize: Jupiter squeezes Europa every orbit. That tidal friction melts ice below.',
+    '[00:15-00:35] | Section: Mechanism | Code: [COSYVOICE D] | Speaker: Mohsen | Speed: 1.00x',
+    'Instruction: Speak with steady documentary focus.',
+    'Text to synthesize: Scientists spotted faint water plumes. New flybys will sample them.',
+    'Description: Full breakdown.',
+    '00:00 Hook',
+    'Tags: Europa, NASA, ocean',
+    'Hashtags: #Europa #Space',
+  ].join('\n');
+  const cleanMatching = [
+    'Jupiter squeezes Europa every orbit. That tidal friction melts ice below.',
+    'Scientists spotted faint water plumes. New flybys will sample them.',
+  ].join('\n\n');
+
+  const consistency = validateTwoFileNarrationConsistency(cosyNoBlankBeforeFooter, cleanMatching, {
+    allowBriefInstructions: true,
+  });
+  assert.equal(consistency.ok, true);
+  assert.equal(consistency.exactOrderedMatch, true);
+  assert.equal(consistency.matchedSentenceCount, 4);
+  assert.equal(consistency.cosySentenceCount, 4);
 });

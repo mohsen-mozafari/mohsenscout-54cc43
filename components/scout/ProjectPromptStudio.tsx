@@ -23,6 +23,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Upload,
   Volume2,
 } from 'lucide-react-native';
 import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
@@ -200,6 +201,13 @@ export function ProjectPromptStudio({
   const [phase1RawInput, setPhase1RawInput] = useState('');
   const [phase1ParsedOptions, setPhase1ParsedOptions] = useState<ParsedPhase1PackagingOption[]>([]);
   const [phase1ImportNotice, setPhase1ImportNotice] = useState('');
+  const [phase1SafCandidates, setPhase1SafCandidates] = useState<PickTextFileCandidate[] | null>(
+    null,
+  );
+  const [scriptCheckSafCandidates, setScriptCheckSafCandidates] = useState<{
+    target: 'primary' | 'pair';
+    candidates: PickTextFileCandidate[];
+  } | null>(null);
 
   const copiedTarget: CopyTarget =
     copiedState && copiedState.projectId === project.id ? copiedState.target : null;
@@ -245,6 +253,7 @@ export function ProjectPromptStudio({
   const isManualMode = promptSourceMode === 'manual';
   const isFullProductionWorkflow =
     !isManualMode &&
+    Boolean(storedResearchSession) &&
     (workflow === 'single' || workflow === 'phase2') &&
     (mode === 'long' || mode === 'short');
   const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
@@ -714,12 +723,55 @@ export function ProjectPromptStudio({
         setCopyError('کلیپ‌بورد خالی است — اول خروجی انگلیسی AI را کپی کن.');
         return;
       }
+      setScriptCheckSafCandidates(null);
       setScriptCheckInput(clip);
     } catch {
       if (mountedRef.current) {
         setCopyError('خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر زیر Paste کن.');
       }
     }
+  };
+
+  const handlePastePairFromClipboard = async () => {
+    setCopyError('');
+    try {
+      const clip = await Clipboard.getStringAsync();
+      if (!mountedRef.current) return;
+      if (!clip.trim()) {
+        setCopyError('کلیپ‌بورد خالی است.');
+        return;
+      }
+      setScriptCheckSafCandidates(null);
+      setCosyPairInput(clip);
+      setShowCosyPairInput(true);
+    } catch {
+      if (mountedRef.current) {
+        setCopyError('خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر فایل جفت Paste کن.');
+      }
+    }
+  };
+
+  const handleUploadScriptToTarget = async (target: 'primary' | 'pair') => {
+    setCopyError('');
+    const picked = await pickUtf8TextFile();
+    if (!mountedRef.current || picked.cancelled) return;
+    if (picked.candidates && picked.candidates.length > 0) {
+      setScriptCheckSafCandidates({ target, candidates: picked.candidates });
+      return;
+    }
+    if (picked.ok && picked.content) {
+      setScriptCheckSafCandidates(null);
+      if (target === 'pair') {
+        setCosyPairInput(picked.content);
+        setShowCosyPairInput(true);
+      } else {
+        setScriptCheckInput(picked.content);
+      }
+      resetFeedback();
+      return;
+    }
+    setScriptCheckSafCandidates(null);
+    setCopyError(picked.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.');
   };
 
   const handleExportScriptAuditPackage = async (copyOnly = false) => {
@@ -1413,17 +1465,56 @@ export function ProjectPromptStudio({
                       title="آپلود"
                       onPress={() => {
                         void pickUtf8TextFile().then((picked) => {
-                          if (picked.cancelled) return;
+                          if (!mountedRef.current || picked.cancelled) return;
+                          if (picked.candidates && picked.candidates.length > 0) {
+                            setPhase1SafCandidates(picked.candidates);
+                            setPhase1ImportNotice('');
+                            return;
+                          }
                           if (picked.ok && picked.content) {
+                            setPhase1SafCandidates(null);
                             setPhase1RawInput(picked.content);
                             setPhase1ImportNotice('');
                             return;
                           }
+                          setPhase1SafCandidates(null);
                           setPhase1ImportNotice(picked.error ?? 'خواندن فایل انجام نشد.');
                         });
                       }}
                     />
                   </View>
+                  {phase1SafCandidates && phase1SafCandidates.length > 0 && (
+                    <View style={{ gap: 6 }}>
+                      <Text style={[styles.toneHint, styles.faRtl]}>
+                        چند فایل در پوشه پیدا شد — فایل پاسخ مرحله ۱ را انتخاب کنید:
+                      </Text>
+                      <View style={styles.chipRow}>
+                        {phase1SafCandidates.slice(0, 8).map((cand) => (
+                          <PressableFeedback
+                            key={cand.uri}
+                            accessibilityRole="button"
+                            onPress={() => {
+                              void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                                if (!mountedRef.current) return;
+                                if (loaded.ok && loaded.content) {
+                                  setPhase1SafCandidates(null);
+                                  setPhase1RawInput(loaded.content);
+                                  setPhase1ImportNotice('');
+                                  return;
+                                }
+                                setPhase1ImportNotice(
+                                  loaded.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.',
+                                );
+                              });
+                            }}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                          </PressableFeedback>
+                        ))}
+                      </View>
+                    </View>
+                  )}
                   <TextInput
                     value={phase1RawInput}
                     onChangeText={(val) => {
@@ -2326,17 +2417,63 @@ export function ProjectPromptStudio({
               <View style={styles.chipRow}>
                 <PressableFeedback
                   accessibilityRole="button"
+                  onPress={() =>
+                    void handleCopyCosySnippet(
+                      'identity-v21',
+                      buildChannelIdentityExportText({
+                        pillar: built.resolvedPillar.id,
+                        narrativeMode: built.resolvedNarrativeMode.id,
+                        productionLevel: built.resolvedProductionLevel.id,
+                      }),
+                    )
+                  }
+                  style={[styles.lenChip, copiedCosyId === 'identity-v21' && styles.lenChipActive]}
+                >
+                  <Text
+                    style={[
+                      styles.lenText,
+                      styles.faRtl,
+                      copiedCosyId === 'identity-v21' && styles.lenTextActive,
+                    ]}
+                  >
+                    {copiedCosyId === 'identity-v21' ? 'مرجع هویت کپی شد ✓' : 'کپی مرجع هویت V2.1'}
+                  </Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
                   onPress={() => void handleDownloadTxt('identity')}
                   style={styles.lenChip}
                 >
-                  <Text style={[styles.lenText, styles.faRtl]}>دانلود مرجع هویت V2.1</Text>
+                  <Text style={[styles.lenText, styles.faRtl]}>دریافت مرجع هویت V2.1</Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() =>
+                    void handleCopyCosySnippet(
+                      'cosyvoice-v4',
+                      buildCosyVoiceExportText(built.embeddedCosyVoiceCodes),
+                    )
+                  }
+                  style={[styles.lenChip, copiedCosyId === 'cosyvoice-v4' && styles.lenChipActive]}
+                >
+                  <Text
+                    style={[
+                      styles.lenText,
+                      styles.faRtl,
+                      copiedCosyId === 'cosyvoice-v4' && styles.lenTextActive,
+                    ]}
+                  >
+                    {copiedCosyId === 'cosyvoice-v4'
+                      ? 'راهنمای صدا کپی شد ✓'
+                      : 'کپی راهنمای صدای v4'}
+                  </Text>
                 </PressableFeedback>
                 <PressableFeedback
                   accessibilityRole="button"
                   onPress={() => void handleDownloadTxt('cosyvoice')}
                   style={styles.lenChip}
                 >
-                  <Text style={[styles.lenText, styles.faRtl]}>دانلود راهنمای صدای v4</Text>
+                  <Text style={[styles.lenText, styles.faRtl]}>دریافت راهنمای صدای v4</Text>
                 </PressableFeedback>
               </View>
               {(showAllCosy
@@ -2571,7 +2708,13 @@ export function ProjectPromptStudio({
                       onPress={() => void handleDownloadTxt('fix')}
                       icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
                     />
-                  ) : null}
+                  ) : (
+                    <Action
+                      title="آپلود"
+                      onPress={() => void handleUploadScriptToTarget('primary')}
+                      icon={<Upload size={14} color={palette.secondary} strokeWidth={1.9} />}
+                    />
+                  )}
                 </View>
               )}
             </View>
@@ -2591,110 +2734,153 @@ export function ProjectPromptStudio({
                   : 'فایل قابل دانلود اسکریپت خالص را بدون پرکردن چت می‌خواهد'}
                 :
               </Text>
-              {scriptCheckInput.trim().length > 0 && (
-                <View style={styles.checkerActionsRow}>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    onPress={() => {
-                      setScriptCheckInput('');
-                      setUseRawAuditInput(false);
-                      resetFeedback();
-                    }}
-                    style={styles.lenChip}
-                  >
-                    <Text style={[styles.lenText, styles.faRtl]}>پاک کردن متن</Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    onPress={() => void handlePasteScriptFromClipboard()}
-                    style={styles.lenChip}
-                  >
-                    <Text style={[styles.lenText, styles.faRtl]}>جایگزینی از کلیپ‌بورد</Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    onPress={() => void handleExportScriptAuditPackage(true)}
-                    style={styles.lenChip}
-                  >
-                    <Text style={[styles.lenText, styles.faRtl]}>کپی بسته ممیزی</Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    onPress={() => void handleExportScriptAuditPackage(false)}
-                    style={[styles.lenChip, styles.lenChipActive]}
-                  >
-                    <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                      دریافت بسته ممیزی
+              <View style={styles.checkerActionsRow}>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => void handlePasteScriptFromClipboard()}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>
+                    {scriptCheckInput.trim().length > 0 ? 'چسباندن (جایگزینی)' : 'چسباندن'}
+                  </Text>
+                </PressableFeedback>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => void handleUploadScriptToTarget('primary')}
+                  style={styles.lenChip}
+                >
+                  <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
+                </PressableFeedback>
+                {scriptCheckInput.trim().length > 0 && (
+                  <>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => {
+                        setScriptCheckInput('');
+                        setUseRawAuditInput(false);
+                        setScriptCheckSafCandidates(null);
+                        resetFeedback();
+                      }}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>پاک کردن متن</Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handleExportScriptAuditPackage(true)}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>کپی بسته ممیزی</Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => void handleExportScriptAuditPackage(false)}
+                      style={[styles.lenChip, styles.lenChipActive]}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
+                        دریافت بسته ممیزی
+                      </Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => setScriptAuditImportOpen((v) => !v)}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
+                    </PressableFeedback>
+                    {scriptAudit?.extraction.extracted && (
+                      <>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void handleCopyText('clean')}
+                          style={[styles.lenChip, copiedTarget === 'clean' && styles.lenChipActive]}
+                        >
+                          <Text
+                            style={[
+                              styles.lenText,
+                              styles.faRtl,
+                              copiedTarget === 'clean' && styles.lenTextActive,
+                            ]}
+                          >
+                            {copiedTarget === 'clean' ? 'متن خالص کپی شد' : 'کپی متن خالص TTS'}
+                          </Text>
+                        </PressableFeedback>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void handleDownloadTxt('clean')}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>
+                            {cosyTimedExtraction?.extracted ? 'دریافت Clean .txt' : 'دریافت .txt'}
+                          </Text>
+                        </PressableFeedback>
+                      </>
+                    )}
+                    {cosyTimedExtraction?.extracted && (
+                      <>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void handleCopyText('cosyTimed')}
+                          style={[
+                            styles.lenChip,
+                            copiedTarget === 'cosyTimed' && styles.lenChipActive,
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.lenText,
+                              styles.faRtl,
+                              copiedTarget === 'cosyTimed' && styles.lenTextActive,
+                            ]}
+                          >
+                            {copiedTarget === 'cosyTimed'
+                              ? 'فایل CosyVoice کپی شد'
+                              : 'کپی فایل CosyVoice'}
+                          </Text>
+                        </PressableFeedback>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void handleDownloadTxt('cosyTimed')}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>دریافت CosyVoice .txt</Text>
+                        </PressableFeedback>
+                      </>
+                    )}
+                  </>
+                )}
+              </View>
+              {scriptCheckSafCandidates?.target === 'primary' &&
+                scriptCheckSafCandidates.candidates.length > 0 && (
+                  <View style={{ gap: 6 }}>
+                    <Text style={[styles.toneHint, styles.faRtl]}>
+                      چند فایل در پوشه پیدا شد — فایل اسکریپت را انتخاب کنید:
                     </Text>
-                  </PressableFeedback>
-                  <PressableFeedback
-                    accessibilityRole="button"
-                    onPress={() => setScriptAuditImportOpen((v) => !v)}
-                    style={styles.lenChip}
-                  >
-                    <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
-                  </PressableFeedback>
-                  {scriptAudit?.extraction.extracted && (
-                    <>
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={() => void handleCopyText('clean')}
-                        style={[styles.lenChip, copiedTarget === 'clean' && styles.lenChipActive]}
-                      >
-                        <Text
-                          style={[
-                            styles.lenText,
-                            styles.faRtl,
-                            copiedTarget === 'clean' && styles.lenTextActive,
-                          ]}
+                    <View style={styles.checkerActionsRow}>
+                      {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
+                        <PressableFeedback
+                          key={cand.uri}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                              if (!mountedRef.current) return;
+                              if (loaded.ok && loaded.content) {
+                                setScriptCheckSafCandidates(null);
+                                setScriptCheckInput(loaded.content);
+                                resetFeedback();
+                                return;
+                              }
+                              setCopyError(loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.');
+                            });
+                          }}
+                          style={styles.lenChip}
                         >
-                          {copiedTarget === 'clean' ? 'متن خالص کپی شد' : 'کپی متن خالص TTS'}
-                        </Text>
-                      </PressableFeedback>
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={() => void handleDownloadTxt('clean')}
-                        style={styles.lenChip}
-                      >
-                        <Text style={[styles.lenText, styles.faRtl]}>
-                          {cosyTimedExtraction?.extracted ? 'دانلود Clean .txt' : 'دانلود .txt'}
-                        </Text>
-                      </PressableFeedback>
-                    </>
-                  )}
-                  {cosyTimedExtraction?.extracted && (
-                    <>
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={() => void handleCopyText('cosyTimed')}
-                        style={[
-                          styles.lenChip,
-                          copiedTarget === 'cosyTimed' && styles.lenChipActive,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.lenText,
-                            styles.faRtl,
-                            copiedTarget === 'cosyTimed' && styles.lenTextActive,
-                          ]}
-                        >
-                          {copiedTarget === 'cosyTimed'
-                            ? 'فایل CosyVoice کپی شد'
-                            : 'کپی فایل CosyVoice'}
-                        </Text>
-                      </PressableFeedback>
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={() => void handleDownloadTxt('cosyTimed')}
-                        style={styles.lenChip}
-                      >
-                        <Text style={[styles.lenText, styles.faRtl]}>دانلود CosyVoice .txt</Text>
-                      </PressableFeedback>
-                    </>
-                  )}
-                </View>
-              )}
+                          <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                        </PressableFeedback>
+                      ))}
+                    </View>
+                  </View>
+                )}
               <TextInput
                 value={scriptCheckInput}
                 onChangeText={(val) => {
@@ -2737,6 +2923,24 @@ export function ProjectPromptStudio({
                           : 'چک هم‌ترازی دو فایل (جفت CosyVoice + Clean TTS)'}
                       </Text>
                     </PressableFeedback>
+                    {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
+                      <>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void handlePastePairFromClipboard()}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
+                        </PressableFeedback>
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => void handleUploadScriptToTarget('pair')}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
+                        </PressableFeedback>
+                      </>
+                    )}
                     {cosyPairInput.trim().length > 0 && (
                       <PressableFeedback
                         accessibilityRole="button"
@@ -2747,6 +2951,38 @@ export function ProjectPromptStudio({
                       </PressableFeedback>
                     )}
                   </View>
+                  {scriptCheckSafCandidates?.target === 'pair' &&
+                    scriptCheckSafCandidates.candidates.length > 0 && (
+                      <View style={{ gap: 6 }}>
+                        <Text style={[styles.toneHint, styles.faRtl]}>
+                          چند فایل در پوشه پیدا شد — فایل جفت را انتخاب کنید:
+                        </Text>
+                        <View style={styles.checkerActionsRow}>
+                          {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
+                            <PressableFeedback
+                              key={cand.uri}
+                              accessibilityRole="button"
+                              onPress={() => {
+                                void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                                  if (!mountedRef.current) return;
+                                  if (loaded.ok && loaded.content) {
+                                    setScriptCheckSafCandidates(null);
+                                    setCosyPairInput(loaded.content);
+                                    setShowCosyPairInput(true);
+                                    resetFeedback();
+                                    return;
+                                  }
+                                  setCopyError(loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.');
+                                });
+                              }}
+                              style={styles.lenChip}
+                            >
+                              <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                            </PressableFeedback>
+                          ))}
+                        </View>
+                      </View>
+                    )}
                   {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
                     <TextInput
                       value={cosyPairInput}
@@ -3562,6 +3798,11 @@ export function ProjectPromptStudio({
               }
             />
             <Action
+              title="دریافت"
+              onPress={() => void handleDownloadTxt('prompt')}
+              icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+            />
+            <Action
               title="مشاهده خروجی و تست"
               onPress={() => switchStudioStep('workspace')}
               icon={<FileText size={14} color={palette.accent} strokeWidth={2} />}
@@ -3584,7 +3825,13 @@ export function ProjectPromptStudio({
                 onPress={() => void handleDownloadTxt('fix')}
                 icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
               />
-            ) : null}
+            ) : (
+              <Action
+                title="آپلود"
+                onPress={() => void handleUploadScriptToTarget('primary')}
+                icon={<Upload size={14} color={palette.secondary} strokeWidth={1.9} />}
+              />
+            )}
           </>
         )}
       </View>

@@ -78,13 +78,16 @@ const TARGET_WORD_BUDGETS: Readonly<Record<string, { min: number; max: number; l
 };
 
 const COSY_STRUCTURAL_STOP_RE =
-  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|SEO\s+Package\s*:)/i;
+  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|SEO\s+Package\s*:)/i;
 const COSY_SOFT_FOOTER_LABEL_RE =
-  /^(?:Description|Chapters?|Tags?|Hashtags?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?)\s*:/i;
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?)\s*:/i;
+const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package)\s*:/i;
 
 function isCosyStopFooterLine(trimmed: string, prevLineBlank: boolean): boolean {
   if (!trimmed) return false;
   if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
+  if (COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(trimmed)) return true;
   return prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed);
 }
 
@@ -153,10 +156,18 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
   // Priority 2: Raw downloaded cosyvoice_production_script.txt pasted without delimiters
   const timestampMatches =
     normalized.match(/\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g) ?? [];
+  const sectionLineMatches = normalized.match(/^\s*Section\s*:/gim) ?? [];
   const hasInstructionLine = /^\s*Instruction\s*:/im.test(normalized);
-  const hasTextToSynthLine = /^\s*Text to synthesize\s*:/im.test(normalized);
-  if (timestampMatches.length > 0 && (hasInstructionLine || hasTextToSynthLine)) {
-    return { text: normalized, extracted: true, sectionCount: timestampMatches.length };
+  const hasTextToSynthLine = /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(normalized);
+  if (
+    (timestampMatches.length > 0 && (hasInstructionLine || hasTextToSynthLine)) ||
+    (hasInstructionLine && hasTextToSynthLine)
+  ) {
+    return {
+      text: normalized,
+      extracted: true,
+      sectionCount: Math.max(timestampMatches.length, sectionLineMatches.length, 1),
+    };
   }
 
   return { text: '', extracted: false, sectionCount: 0 };
@@ -281,8 +292,9 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
 
   // Handle raw downloaded cosyvoice_production_script.txt pasted standalone without delimiters
   if (
-    /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(working) &&
-    /^\s*Text to synthesize\s*:/im.test(working)
+    (/\b(?:Instruction|Section)\s*:/im.test(working) ||
+      /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(working)) &&
+    /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(working)
   ) {
     const recovered = extractSpokenLinesFromRawCosyFile(working);
     if (recovered) {

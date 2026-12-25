@@ -671,7 +671,14 @@ export function mergeSnapshots(
   }
   const mergedVi = [...viMap.values()].slice(0, 12);
 
+  const resolvedPlanRequestId = nextSnap.planRequestId ?? prevSnap.planRequestId;
+  const resolvedPlanFingerprint = nextSnap.planFingerprint ?? prevSnap.planFingerprint;
+  const resolvedPlanSource = nextSnap.planSource ?? prevSnap.planSource;
+
   return {
+    ...(resolvedPlanRequestId ? { planRequestId: resolvedPlanRequestId } : {}),
+    ...(resolvedPlanFingerprint ? { planFingerprint: resolvedPlanFingerprint } : {}),
+    ...(resolvedPlanSource ? { planSource: resolvedPlanSource } : {}),
     collectedAt: nextSnap.collectedAt || prevSnap.collectedAt,
     freshness: prevSnap.freshness === 'live' && nextSnap.freshness === 'live' ? 'live' : 'mixed',
     youtubeSearch: {

@@ -116,11 +116,11 @@ function asPlainObject(value: unknown): Record<string, unknown> | null {
 const INVISIBLE_CTRL_RE = /[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2069]/g;
 
 /**
- * Safely unescapes Markdown-escaped structural punctuation (e.g. `\[`, `\]`, `\{`, `\}`, `\_`, `\*`, `` \` ``, `\~`)
- * produced by some chat AI UIs when rendering JSON in prose, without touching valid escaped backslashes (`\\[` stays `\\[`).
+ * Safely unescapes Markdown-escaped structural punctuation (e.g. `\[`, `\]`, `\{`, `\}`, `\_`, `\*`, `\-`, `\(`, `\)`, `\.`, `` \` ``, `\~`)
+ * produced by some chat AI UIs when rendering JSON in prose, without touching valid JSON escapes (`\"`, `\\`, `\/`, `\n`, etc.).
  */
 function unescapeMarkdownJsonPunctuation(text: string): string {
-  return text.replace(/(\\+)([[\]{}_*`~])/g, (_full, slashes: string, ch: string) => {
+  return text.replace(/(\\+)([[\]{}_*`~().:!+\-#&<>])/g, (_full, slashes: string, ch: string) => {
     // Odd number of backslashes means the punctuation char itself was markdown-escaped.
     if (slashes.length % 2 === 1) {
       return `${slashes.slice(0, -1)}${ch}`;
@@ -234,7 +234,7 @@ export function extractJsonPayloadFromImportText(rawText: string):
         'ساختار JSON ناقص یا بریده‌شده است (آکولاد پایانی «}» پیدا نشد). از فایل .json قابل دانلود یا کپی کامل پاسخ استفاده کنید.',
     };
   }
-  if (/\\[[\]{}_*`~]/.test(cleaned)) {
+  if (/\\[[\]{}_*`~().:!+\-#&<>]/.test(cleaned)) {
     return {
       ok: false,
       error:
@@ -339,13 +339,142 @@ const discoveryResponseSchema = z.object({
   limitations: z.array(z.string()).optional(),
 });
 
+const SOURCE_TYPE_VALUES = [
+  'primary',
+  'peer_reviewed',
+  'preprint',
+  'institutional',
+  'news',
+  'other',
+] as const;
+
+const SOURCE_EPISTEMIC_VALUES = ['measured', 'hypothesis', 'open_question', 'news'] as const;
+
+const SELECTED_ROLE_VALUES = [
+  'benchmark',
+  'breakout',
+  'channel_reference',
+  'outlier',
+  'mechanism_lead',
+  'supporting',
+] as const;
+
+const FACT_CLAIM_EPISTEMIC_VALUES = [
+  'measured',
+  'hypothesis',
+  'open_question',
+  'news',
+  'interpretation',
+  'model_prediction',
+  'speculation',
+] as const;
+
+function normalizeEnumKey(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const key = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  return key || undefined;
+}
+
+function coerceSourceType(value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
+  const key = normalizeEnumKey(value);
+  if (!key) return value;
+  if ((SOURCE_TYPE_VALUES as readonly string[]).includes(key)) return key;
+  if (
+    [
+      'official_release',
+      'official',
+      'agency',
+      'space_agency',
+      'government',
+      'nasa',
+      'esa',
+      'stsci',
+      'observatory',
+      'university',
+    ].includes(key)
+  ) {
+    return 'institutional';
+  }
+  if (['arxiv', 'arxiv_preprint', 'biorxiv', 'medrxiv'].includes(key)) return 'preprint';
+  if (['journal', 'paper', 'study', 'academic', 'science', 'refereed'].includes(key)) {
+    return 'peer_reviewed';
+  }
+  if (['press', 'article', 'media', 'report', 'blog'].includes(key)) return 'news';
+  if (['dataset', 'data', 'observation', 'direct'].includes(key)) return 'primary';
+  return 'other';
+}
+
+function coerceSourceEpistemicStatus(value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
+  const key = normalizeEnumKey(value);
+  if (!key) return value;
+  if ((SOURCE_EPISTEMIC_VALUES as readonly string[]).includes(key)) return key;
+  if (
+    [
+      'official_release',
+      'verified',
+      'confirmed',
+      'observed',
+      'empirical',
+      'fact',
+      'measured_data',
+    ].includes(key)
+  ) {
+    return 'measured';
+  }
+  if (['open', 'unconfirmed', 'uncertain', 'unknown', 'unresolved'].includes(key)) {
+    return 'open_question';
+  }
+  if (['press', 'announcement'].includes(key)) return 'news';
+  return 'hypothesis';
+}
+
+function coerceSelectedRecordRole(value: unknown): unknown {
+  if (value === undefined || value === null) return undefined;
+  const key = normalizeEnumKey(value);
+  if (!key) return value;
+  if ((SELECTED_ROLE_VALUES as readonly string[]).includes(key)) return key;
+  if (['competitor', 'competitor_benchmark', 'direct_benchmark', 'peer'].includes(key)) {
+    return 'benchmark';
+  }
+  if (['authority_channel', 'channel', 'reference_channel', 'creator_reference'].includes(key)) {
+    return 'channel_reference';
+  }
+  if (['primary_evidence', 'evidence', 'core', 'key_video', 'mechanism', 'lead'].includes(key)) {
+    return 'mechanism_lead';
+  }
+  if (['viral', 'audience_question'].includes(key)) return 'outlier';
+  if (['rising', 'emerging'].includes(key)) return 'breakout';
+  return 'supporting';
+}
+
+function coerceFactClaimEpistemicStatus(value: unknown): unknown {
+  if (value === undefined || value === null) return value;
+  const key = normalizeEnumKey(value);
+  if (!key) return value;
+  if ((FACT_CLAIM_EPISTEMIC_VALUES as readonly string[]).includes(key)) return key;
+  if (['official_release', 'verified', 'confirmed', 'observed', 'empirical'].includes(key)) {
+    return 'measured';
+  }
+  if (['preliminary', 'theoretical', 'proposed', 'candidate'].includes(key)) return 'hypothesis';
+  if (['open', 'unconfirmed', 'uncertain', 'unknown', 'unresolved'].includes(key)) {
+    return 'open_question';
+  }
+  if (['model', 'simulation', 'prediction'].includes(key)) return 'model_prediction';
+  if (['inferred', 'analysis'].includes(key)) return 'interpretation';
+  if (['press', 'announcement'].includes(key)) return 'news';
+  return 'speculation';
+}
+
 const externalSourceSchema = z.object({
   title: z.string().min(1),
   url: z.string().min(8),
   publisher: z.string().optional(),
-  sourceType: z
-    .enum(['primary', 'peer_reviewed', 'preprint', 'institutional', 'news', 'other'])
-    .optional(),
+  sourceType: z.preprocess(coerceSourceType, z.enum(SOURCE_TYPE_VALUES).optional()),
   publishedAt: z.string().optional(),
   eventDate: z.string().optional(),
   retrievedAt: z.string().optional(),
@@ -355,7 +484,10 @@ const externalSourceSchema = z.object({
   snippet: z.string().optional(),
   supportsClaim: z.string().optional(),
   caveats: z.string().optional(),
-  epistemicStatus: z.enum(['measured', 'hypothesis', 'open_question', 'news']).optional(),
+  epistemicStatus: z.preprocess(
+    coerceSourceEpistemicStatus,
+    z.enum(SOURCE_EPISTEMIC_VALUES).optional(),
+  ),
   isPreprint: z.boolean().optional(),
   peerReviewed: z.boolean().optional(),
 });
@@ -384,16 +516,7 @@ const curationResponseSchema = z.object({
         engineId: z.enum(['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer']),
         recordId: z.string().min(2),
         runId: z.string().optional(),
-        role: z
-          .enum([
-            'benchmark',
-            'breakout',
-            'channel_reference',
-            'outlier',
-            'mechanism_lead',
-            'supporting',
-          ])
-          .optional(),
+        role: z.preprocess(coerceSelectedRecordRole, z.enum(SELECTED_ROLE_VALUES).optional()),
         reason: z.string().default(''),
       }),
     )
@@ -421,15 +544,10 @@ const curationResponseSchema = z.object({
     .array(
       z.object({
         claim: z.string().min(1),
-        epistemicStatus: z.enum([
-          'measured',
-          'hypothesis',
-          'open_question',
-          'news',
-          'interpretation',
-          'model_prediction',
-          'speculation',
-        ]),
+        epistemicStatus: z.preprocess(
+          coerceFactClaimEpistemicStatus,
+          z.enum(FACT_CLAIM_EPISTEMIC_VALUES),
+        ),
         evidenceRefs: z.array(z.string()).default([]),
         caveats: z.string().optional(),
         confidenceRationale: z.string().optional(),

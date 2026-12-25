@@ -350,7 +350,7 @@ function extractPhase1Field(block: string, labels: readonly string[]): string {
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(
-      `(?:^|\\n)\\s*(?:[-*•]\\s*)?(?:\\*\\*)?${escaped}(?:\\*\\*)?\\s*[:\\-–—]\\s*(?:\\*\\*)?([^\\n]+)`,
+      `(?:^|\\n)\\s*(?:\\d+[.)]\\s*|[-*•]\\s*)?(?:\\*{1,2})?${escaped}(?:\\*{1,2})?\\s*[:\\-–—](?:\\*{1,2})?\\s*(?:\\*{1,2})?([^\\n]+)`,
       'i',
     );
     const match = block.match(re);
@@ -426,9 +426,13 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
     ]);
     const rawOpeningCode = extractPhase1Field(chunk.body, [
       'Recommended CosyVoice Opening Code',
+      'Recommended Opening CosyVoice Code',
       'CosyVoice Opening Code',
+      'Opening CosyVoice Code',
+      'Recommended Opening Code',
       'Opening Code',
       'CosyVoice Code',
+      'Voice Code',
     ]);
     const codeLetterMatch = rawOpeningCode.match(/\[?COSYVOICE\s+([A-Q])\]?|\b([A-Q])\b/i);
     const openingCode = codeLetterMatch

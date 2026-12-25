@@ -158,14 +158,14 @@ export interface ChannelRunInput {
 
 export interface BuildFourEngineSnapshotInput {
   collectedAt?: string;
-  youtubeQuery: string;
+  youtubeQuery?: string;
   youtubeOptions?: Options;
   youtubeVideos: readonly Video[];
   youtubeFromCache?: boolean;
   youtubeError?: string;
   youtubeSkippedReason?: string;
   youtubeRuns?: readonly YouTubeRunInput[];
-  radarQuery: string;
+  radarQuery?: string;
   radarOptions?: Options;
   radarAnalysis: OpportunityAnalysis | null;
   radarFromCache?: boolean;
@@ -189,6 +189,9 @@ export interface BuildFourEngineSnapshotInput {
   videoIntelligenceErrors?: readonly string[];
   /** Optional override to retain full collected records in manual export snapshots. */
   maxRecordsOverride?: number;
+  planRequestId?: string;
+  planFingerprint?: string;
+  planSource?: PlanSource;
 }
 
 function mapYouTubeVideos(
@@ -315,7 +318,7 @@ function mapChannelAnalyses(
 ): ChannelAnalyzerEngineRecord[] {
   return analyses.slice(0, limit).map((audit) => {
     const ch = audit.dataset.channel;
-    const sortedCandidates = [...audit.candidates].sort(
+    const sortedCandidates = [...(audit.candidates ?? [])].sort(
       (a, b) =>
         (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
         (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
@@ -412,7 +415,7 @@ export function buildFourEngineSnapshot(
       ? input.youtubeRuns
       : [
           {
-            query: input.youtubeQuery,
+            query: input.youtubeQuery ?? '',
             options: input.youtubeOptions,
             videos: input.youtubeVideos,
             fromCache: input.youtubeFromCache,
@@ -428,8 +431,10 @@ export function buildFourEngineSnapshot(
 
   const ytRuns: YouTubeSearchRunRecord[] = ytRunInputs.map((run, index) => {
     const runAt = run.retrievedAt ?? collectedAt;
-    const totalAvailable = run.videos.length;
-    const records = mapYouTubeVideos(run.videos, run.query, runAt, ytLimit);
+    const runVideos = run.videos ?? [];
+    const runQuery = run.query ?? '';
+    const totalAvailable = runVideos.length;
+    const records = mapYouTubeVideos(runVideos, runQuery, runAt, ytLimit);
     const omittedCount = Math.max(0, totalAvailable - records.length);
     const status: EngineRunStatus = run.skippedReason
       ? 'skipped'
@@ -441,7 +446,7 @@ export function buildFourEngineSnapshot(
     return {
       runIndex: index + 1,
       status,
-      query: run.query,
+      query: runQuery,
       options: safeOptionsRecord(run.options),
       ...(run.requestedOptions ? { requestedOptions: run.requestedOptions } : {}),
       ...(run.executionSource ? { executionSource: run.executionSource } : {}),
@@ -459,22 +464,23 @@ export function buildFourEngineSnapshot(
   const seenYtById = new Map<string, YouTubeSearchEngineRecord>();
   for (const run of ytRuns) {
     for (const r of run.records) {
+      const safeRunQuery = run.query ?? '';
       const existing = seenYtById.get(r.videoId);
       if (existing) {
         if (!existing.seenInRunIndexes) existing.seenInRunIndexes = [1];
         if (!existing.seenInRunIndexes.includes(run.runIndex)) {
           existing.seenInRunIndexes.push(run.runIndex);
         }
-        if (!existing.seenInQueries) existing.seenInQueries = [existing.query];
-        if (!existing.seenInQueries.includes(run.query)) {
-          existing.seenInQueries.push(run.query);
+        if (!existing.seenInQueries) existing.seenInQueries = [existing.query ?? ''];
+        if (!existing.seenInQueries.includes(safeRunQuery)) {
+          existing.seenInQueries.push(safeRunQuery);
         }
         continue;
       }
       const enriched: YouTubeSearchEngineRecord = {
         ...r,
         seenInRunIndexes: [run.runIndex],
-        seenInQueries: [run.query],
+        seenInQueries: [safeRunQuery],
       };
       seenYtById.set(r.videoId, enriched);
       allYtRecords.push(enriched);
@@ -498,7 +504,7 @@ export function buildFourEngineSnapshot(
       ? input.radarRuns
       : [
           {
-            query: input.radarQuery,
+            query: input.radarQuery ?? '',
             options: input.radarOptions,
             analysis: input.radarAnalysis,
             fromCache: input.radarFromCache,
@@ -510,7 +516,8 @@ export function buildFourEngineSnapshot(
 
   const radarRuns: OpportunityRadarRunRecord[] = radarRunInputs.map((run, index) => {
     const runAt = run.retrievedAt ?? collectedAt;
-    const mapped = mapRadarCandidates(run.analysis, run.query, runAt, radarLimit);
+    const runQuery = run.query ?? '';
+    const mapped = mapRadarCandidates(run.analysis, runQuery, runAt, radarLimit);
     const status: EngineRunStatus = run.skippedReason
       ? 'skipped'
       : run.error && mapped.totalAvailable === 0
@@ -522,7 +529,7 @@ export function buildFourEngineSnapshot(
       runIndex: index + 1,
       runId: `radar_r${index + 1}_${runAt}`,
       status,
-      query: run.query,
+      query: runQuery,
       options: safeOptionsRecord(run.options),
       ...(run.requestedOptions ? { requestedOptions: run.requestedOptions } : {}),
       ...(run.executionSource ? { executionSource: run.executionSource } : {}),
@@ -549,7 +556,7 @@ export function buildFourEngineSnapshot(
   const seenRadarPairs = new Set<string>();
   for (const run of radarRuns) {
     for (const r of run.records) {
-      const pairKey = `${r.videoId}::${r.runIndex ?? run.runIndex}::${r.query.toLowerCase()}`;
+      const pairKey = `${r.videoId}::${r.runIndex ?? run.runIndex}::${(r.query ?? '').toLowerCase()}`;
       if (seenRadarPairs.has(pairKey)) continue;
       seenRadarPairs.add(pairKey);
       allRadarRecords.push(r);
@@ -668,24 +675,26 @@ export function buildFourEngineSnapshot(
     const totalAvailable = run.analyses.length;
     const channels = mapChannelAnalyses(run.analyses, runAt, MAX_CHANNELS_IN_SNAPSHOT);
     const omittedCount = Math.max(0, totalAvailable - channels.length);
+    const runErrors = [...(run.errors ?? [])];
+    const runTargets = [...(run.targets ?? [])];
     const status: EngineRunStatus = run.skippedReason
       ? 'skipped'
       : totalAvailable > 0
         ? 'ok'
-        : run.errors.length > 0
+        : runErrors.length > 0
           ? 'failed'
           : 'empty';
     return {
       runIndex: index + 1,
       status,
-      targetIds: [...run.targets],
+      targetIds: runTargets,
       ...(run.executionSource ? { executionSource: run.executionSource } : {}),
       retrievedAt: runAt,
       fromCache: Boolean(run.fromCache),
       totalAvailable,
       includedCount: channels.length,
       omittedCount,
-      errors: [...run.errors],
+      errors: runErrors,
       channels,
     };
   });
@@ -734,11 +743,14 @@ export function buildFourEngineSnapshot(
           : 'live';
 
   return {
+    ...(input.planRequestId ? { planRequestId: input.planRequestId } : {}),
+    ...(input.planFingerprint ? { planFingerprint: input.planFingerprint } : {}),
+    ...(input.planSource ? { planSource: input.planSource } : {}),
     collectedAt,
     freshness,
     youtubeSearch: {
       status: ytStatus,
-      query: latestYtRun?.query ?? input.youtubeQuery,
+      query: latestYtRun?.query ?? input.youtubeQuery ?? '',
       options: latestYtRun?.options ?? safeOptionsRecord(input.youtubeOptions),
       retrievedAt: latestYtRun?.retrievedAt ?? collectedAt,
       fromCache: ytRuns.length > 0 && ytRuns.every((r) => r.fromCache),
@@ -759,7 +771,7 @@ export function buildFourEngineSnapshot(
     },
     opportunityRadar: {
       status: radarStatus,
-      query: primaryRadarRun?.query ?? input.radarQuery,
+      query: primaryRadarRun?.query ?? input.radarQuery ?? '',
       options: primaryRadarRun?.options ?? safeOptionsRecord(input.radarOptions),
       methodology: RADAR_METHODOLOGY,
       sampleConfidence: primaryRadarRun?.sampleConfidence,
