@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -16,6 +17,7 @@ import {
   FolderKanban,
   Globe,
   Languages,
+  Lock,
   Mic,
   Newspaper,
   PenLine,
@@ -95,6 +97,9 @@ import {
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
 import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
+import { verifyPromptGenerationAuthorization } from '@/lib/scout/pipeline-guard';
+import { assessWorkspaceBrainState } from '@/lib/scout/research-brain';
+import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
 import { useResearch } from '@/lib/scout/research-store';
 import type { ExternalScriptAuditResult, ProjectStudioPrefs } from '@/lib/scout/research-types';
 import type {
@@ -222,6 +227,10 @@ export function ProjectPromptStudio({
   const storedPrefs = useResearch((s) => s.projectStudioPrefsByProject[project.id]);
   const setProjectResearchSession = useResearch((s) => s.setProjectResearchSession);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
+  const lastSearch = useResearch((s) => s.lastSearch);
+  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
+  const lastPythonScout = useResearch((s) => s.lastPythonScout);
+  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
 
   const persistPrefs = (patch: Partial<ProjectStudioPrefs>, targetProjectId = project.id) => {
     setProjectStudioPrefs(targetProjectId, patch);
@@ -251,6 +260,52 @@ export function ProjectPromptStudio({
   const manualTopic = storedPrefs?.manualTopic ?? project.name;
   const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
   const isManualMode = promptSourceMode === 'manual';
+  const effectivePrefs: ProjectStudioPrefs = useMemo(
+    () =>
+      storedPrefs ?? {
+        promptSourceMode,
+        workflow,
+        mode,
+        tone,
+        audienceDepth,
+        longLength,
+        shortLength,
+        requireWebVerification,
+        includeChannelIdentity,
+        includeCosyVoicePlan,
+        pillar,
+        narrativeMode,
+        productionLevel,
+        persianStyle,
+        includeProjectLinksInManual,
+        customFocus,
+        selectedAngle,
+        manualTopic,
+        manualBrief,
+      },
+    [
+      storedPrefs,
+      promptSourceMode,
+      workflow,
+      mode,
+      tone,
+      audienceDepth,
+      longLength,
+      shortLength,
+      requireWebVerification,
+      includeChannelIdentity,
+      includeCosyVoicePlan,
+      pillar,
+      narrativeMode,
+      productionLevel,
+      persianStyle,
+      includeProjectLinksInManual,
+      customFocus,
+      selectedAngle,
+      manualTopic,
+      manualBrief,
+    ],
+  );
   const isFullProductionWorkflow =
     !isManualMode &&
     Boolean(storedResearchSession) &&
@@ -317,6 +372,76 @@ export function ProjectPromptStudio({
   }, []);
 
   const researchSession = storedResearchSession;
+  const researchFingerprint = useMemo(
+    () =>
+      computeResearchIdentityFingerprintFromPrefs({
+        projectId: project.id,
+        topic: (effectivePrefs.manualTopic?.trim() || project.name).trim(),
+        brief: (project.description ?? '').trim(),
+        prefs: effectivePrefs,
+      }),
+    [project.id, project.name, project.description, effectivePrefs],
+  );
+  const gateForStudio = useMemo(() => {
+    if (!researchSession) return null;
+    const snapData = researchSession.researchSnapshot;
+    const snapQuotaLimited = snapData
+      ? /quota|resource exhausted|limit exceeded|403/i.test(
+          [
+            snapData.youtubeSearch.error,
+            snapData.opportunityRadar.error,
+            snapData.pythonScout.error,
+            ...snapData.channelAnalyzer.errors,
+          ]
+            .filter(Boolean)
+            .join(' '),
+        )
+      : false;
+    return evaluateLocalCompletenessGate({
+      snapshot: snapData,
+      session: researchSession,
+      isAndroid: Platform.OS === 'android',
+      quotaLimited: snapQuotaLimited,
+      userOverride: researchSession.completenessOverride,
+      currentFingerprint: researchFingerprint,
+    });
+  }, [researchSession, researchFingerprint]);
+  const promptAuth = useMemo(
+    () =>
+      verifyPromptGenerationAuthorization({
+        promptSourceMode,
+        session: researchSession,
+        currentFingerprint: researchFingerprint,
+        gateSufficiencyMet: Boolean(gateForStudio?.sufficiencyMet),
+      }),
+    [promptSourceMode, researchSession, researchFingerprint, gateForStudio],
+  );
+  const brainState = useMemo(
+    () =>
+      assessWorkspaceBrainState({
+        project,
+        prefs: effectivePrefs,
+        session: researchSession,
+        currentFingerprint: researchFingerprint,
+        isAndroid: Platform.OS === 'android',
+        tabCaches: {
+          lastSearch,
+          lastRadar: lastRadarSearch,
+          lastPython: lastPythonScout,
+          lastChannel: lastChannelAnalysis,
+        },
+      }),
+    [
+      project,
+      effectivePrefs,
+      researchSession,
+      researchFingerprint,
+      lastSearch,
+      lastRadarSearch,
+      lastPythonScout,
+      lastChannelAnalysis,
+    ],
+  );
   const currentExternalAuditState = externalScriptAuditByProject[project.id];
   const activeExternalScriptAudit = currentExternalAuditState?.result ?? null;
   const externalScriptAuditError = currentExternalAuditState?.error ?? '';
@@ -617,6 +742,10 @@ export function ProjectPromptStudio({
   const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed') => {
     const targetProjectId = project.id;
     setCopyError('', targetProjectId);
+    if ((target === 'main' || target === 'persian') && !promptAuth.authorized) {
+      setCopyError(promptAuth.reasonFa, targetProjectId);
+      return;
+    }
     const text =
       target === 'main'
         ? resolvedMainPrompt
@@ -662,6 +791,10 @@ export function ProjectPromptStudio({
     kind: 'prompt' | 'persian' | 'clean' | 'cosyTimed' | 'identity' | 'cosyvoice' | 'fix',
   ) => {
     setCopyError('');
+    if ((kind === 'prompt' || kind === 'persian') && !promptAuth.authorized) {
+      setCopyError(promptAuth.reasonFa);
+      return;
+    }
     const content =
       kind === 'identity'
         ? buildChannelIdentityExportText({
@@ -1109,11 +1242,14 @@ export function ProjectPromptStudio({
       return (
         <Action
           title={copiedTarget === 'persian' ? 'چک فارسی کپی شد' : 'کپی پیام چک فارسی'}
-          primary={copiedTarget !== 'persian'}
+          primary={promptAuth.authorized && copiedTarget !== 'persian'}
           tone={copiedTarget === 'persian' ? 'live' : 'default'}
+          disabled={!promptAuth.authorized}
           onPress={() => void handleCopyText('persian')}
           icon={
-            copiedTarget === 'persian' ? (
+            !promptAuth.authorized ? (
+              <Lock size={14} color={palette.quiet} strokeWidth={2} />
+            ) : copiedTarget === 'persian' ? (
               <Check size={14} color={palette.live} strokeWidth={2.2} />
             ) : (
               <Languages size={14} color={palette.black} strokeWidth={2} />
@@ -1158,11 +1294,14 @@ export function ProjectPromptStudio({
     return (
       <Action
         title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
-        primary={copiedTarget !== 'main'}
+        primary={promptAuth.authorized && copiedTarget !== 'main'}
         tone={copiedTarget === 'main' ? 'live' : 'default'}
+        disabled={!promptAuth.authorized}
         onPress={() => void handleCopyText('main')}
         icon={
-          copiedTarget === 'main' ? (
+          !promptAuth.authorized ? (
+            <Lock size={14} color={palette.quiet} strokeWidth={2} />
+          ) : copiedTarget === 'main' ? (
             <Check size={14} color={palette.live} strokeWidth={2.2} />
           ) : (
             <Copy size={14} color={palette.black} strokeWidth={2} />
@@ -1342,50 +1481,130 @@ export function ProjectPromptStudio({
           )}
         </View>
       ) : (
-        <ManualResearchPipelineCard
-          projectId={project.id}
-          projectName={project.name}
-          projectDescription={project.description ?? ''}
-          prefs={
-            storedPrefs ?? {
-              promptSourceMode,
-              workflow,
-              mode,
-              tone,
-              audienceDepth,
-              longLength,
-              shortLength,
-              requireWebVerification,
-              includeChannelIdentity,
-              includeCosyVoicePlan,
-              pillar,
-              narrativeMode,
-              productionLevel,
-              persianStyle,
-              includeProjectLinksInManual,
-              customFocus,
-              selectedAngle,
-              manualTopic,
-              manualBrief,
-            }
-          }
-          resolvedPillar={built.resolvedPillar.id}
-          resolvedNarrativeMode={built.resolvedNarrativeMode.id}
-          selectedCosyCodes={built.embeddedCosyVoiceCodes}
-          creatorSeedReferences={creatorSeedReferences}
-          session={researchSession}
-          onSaveSession={(nextSession) => {
-            setProjectResearchSession(project.id, nextSession);
-            setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
-          }}
-          onClearNotice={resetFeedback}
-        />
+        <View style={{ gap: 10 }}>
+          <View
+            style={[
+              styles.brainBannerCard,
+              brainState.topicDriftDetected
+                ? { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft }
+                : promptAuth.authorized
+                  ? { borderColor: palette.liveBorder, backgroundColor: palette.liveSoft }
+                  : { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft },
+            ]}
+          >
+            <View style={styles.brainBannerHead}>
+              <View style={styles.brainBannerTitleRow}>
+                <Brain
+                  size={15}
+                  color={
+                    brainState.topicDriftDetected
+                      ? palette.amber
+                      : promptAuth.authorized
+                        ? palette.live
+                        : palette.accent
+                  }
+                  strokeWidth={2}
+                />
+                <Text style={[styles.brainBannerTitle, styles.faRtl]}>
+                  {displayFaText(
+                    `مشاور هوشمند استودیو · آمادگی ${brainState.readinessScore}٪ (${brainState.readinessLabelFa})`,
+                  )}
+                </Text>
+              </View>
+              {brainState.matchedCacheCount > 0 && (
+                <Text style={[styles.brainBannerBadge, styles.faRtl]}>
+                  {displayFaText(`${brainState.matchedCacheCount} تب هم‌موضوع`)}
+                </Text>
+              )}
+            </View>
+            <Text style={[styles.brainBannerNextText, styles.faRtl]}>
+              {displayFaText(`گام بعدی: ${brainState.nextAction.labelFa}`)}
+            </Text>
+            {brainState.topicDriftDetected && brainState.topicDriftDetailFa && (
+              <Text style={[styles.brainBannerWarnText, styles.faRtl]}>
+                {displayFaText(brainState.topicDriftDetailFa)}
+              </Text>
+            )}
+            {brainState.synthesis &&
+              (brainState.synthesis.titleArchetypes.length > 0 ||
+                brainState.synthesis.audienceQuestions.length > 0) && (
+                <Text style={[styles.brainBannerSubText, styles.faRtl]}>
+                  {displayFaText(
+                    [
+                      brainState.synthesis.titleArchetypes[0]
+                        ? `الگوی تیتر غالب: ${brainState.synthesis.titleArchetypes[0].pattern}`
+                        : '',
+                      brainState.synthesis.audienceQuestions[0]
+                        ? `سوال مخاطب: «${brainState.synthesis.audienceQuestions[0].slice(0, 72)}»`
+                        : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' · '),
+                  )}
+                </Text>
+              )}
+          </View>
+
+          <ManualResearchPipelineCard
+            projectId={project.id}
+            projectName={project.name}
+            projectDescription={project.description ?? ''}
+            prefs={effectivePrefs}
+            resolvedPillar={built.resolvedPillar.id}
+            resolvedNarrativeMode={built.resolvedNarrativeMode.id}
+            selectedCosyCodes={built.embeddedCosyVoiceCodes}
+            creatorSeedReferences={creatorSeedReferences}
+            session={researchSession}
+            onSaveSession={(nextSession) => {
+              setProjectResearchSession(project.id, nextSession);
+              setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
+            }}
+            onClearNotice={resetFeedback}
+          />
+        </View>
       )}
     </View>
   );
 
   const renderSettingsStep = () => (
     <View style={styles.controlsStack}>
+      {!promptAuth.authorized && (
+        <View
+          style={[
+            styles.brainBannerCard,
+            { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft },
+          ]}
+        >
+          <View style={styles.brainBannerTitleRow}>
+            <Lock size={15} color={palette.amber} strokeWidth={2} />
+            <Text style={[styles.brainBannerTitle, styles.faRtl, { color: palette.amber }]}>
+              {displayFaText(
+                `خروجی پرامپت نهایی قفل است (مرحله ${promptAuth.missingStage ?? 1} کامل نشده)`,
+              )}
+            </Text>
+          </View>
+          <Text style={[styles.brainBannerSubText, styles.faRtl]}>
+            {displayFaText(promptAuth.reasonFa)}
+          </Text>
+          <View style={styles.chipRow}>
+            <Action
+              title="رفتن به مرحله تحقیق"
+              primary
+              onPress={() => switchStudioStep('research')}
+              icon={<Search size={13} color={palette.black} strokeWidth={2} />}
+            />
+            <Action
+              title="سوییچ به موضوع دستی"
+              onPress={() => {
+                setPromptSourceMode('manual');
+                persistPrefs({ promptSourceMode: 'manual' });
+                resetFeedback();
+              }}
+              icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
+            />
+          </View>
+        </View>
+      )}
       {/* Core Script & Format Essentials */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
@@ -2552,27 +2771,32 @@ export function ProjectPromptStudio({
 
     // Single crisp contextual status notice at most (zero stacked notification banners)
     const statusNotice =
-      !isManualMode && researchSession && curatedRefCount > 0
+      !isManualMode && !promptAuth.authorized
         ? {
-            tone: 'live' as const,
-            text: `پرامپت متصل به پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب) — تغییرات تنظیمات آنی اعمال می‌شوند.`,
+            tone: 'amber' as const,
+            text: promptAuth.reasonFa,
           }
-        : !isManualMode
+        : !isManualMode && researchSession && curatedRefCount > 0
           ? {
-              tone: 'info' as const,
-              text: 'برای تزریق داده‌های ۴ موتور و منابع وب علمی، از مرحله «تحقیق و موضوع» بسته را به AI بدهید و پاسخ را Import کنید.',
+              tone: 'live' as const,
+              text: `پرامپت متصل به پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب) — تغییرات تنظیمات آنی اعمال می‌شوند.`,
             }
-          : built.isEmpty
+          : !isManualMode
             ? {
-                tone: 'amber' as const,
-                text: 'هنوز توضیح دستی وارد نشده؛ پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.',
+                tone: 'info' as const,
+                text: 'برای تزریق داده‌های ۴ موتور و منابع وب علمی، از مرحله «تحقیق و موضوع» بسته را به AI بدهید و پاسخ را Import کنید.',
               }
-            : built.isLarge
+            : built.isEmpty
               ? {
                   tone: 'amber' as const,
-                  text: `این پرامپت پرحجم است (${built.charCount.toLocaleString()} کاراکتر). از مدل با پنجره متن بلند استفاده کنید.`,
+                  text: 'هنوز توضیح دستی وارد نشده؛ پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.',
                 }
-              : null;
+              : built.isLarge
+                ? {
+                    tone: 'amber' as const,
+                    text: `این پرامپت پرحجم است (${built.charCount.toLocaleString()} کاراکتر). از مدل با پنجره متن بلند استفاده کنید.`,
+                  }
+                : null;
 
     return (
       <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
@@ -2697,10 +2921,17 @@ export function ProjectPromptStudio({
                   {previewTab !== 'check' ? (
                     <Action
                       title="دریافت"
+                      disabled={!promptAuth.authorized}
                       onPress={() =>
                         void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
                       }
-                      icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                      icon={
+                        <Download
+                          size={14}
+                          color={promptAuth.authorized ? palette.secondary : palette.quiet}
+                          strokeWidth={1.9}
+                        />
+                      }
                     />
                   ) : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt ? (
                     <Action
@@ -3421,6 +3652,45 @@ export function ProjectPromptStudio({
                 </View>
               )}
             </ScrollView>
+          ) : !promptAuth.authorized ? (
+            <ScrollView
+              style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
+              contentContainerStyle={styles.previewContent}
+            >
+              <View style={styles.lockedPromptCard}>
+                <View style={styles.brainBannerTitleRow}>
+                  <Lock size={18} color={palette.amber} strokeWidth={2} />
+                  <Text style={[styles.lockedPromptTitle, styles.faRtl]}>
+                    {displayFaText(
+                      `پرامپت نهایی در حالت «تحقیق کامل» قفل است (مرحله ${promptAuth.missingStage ?? 1} انجام نشده)`,
+                    )}
+                  </Text>
+                </View>
+                <Text style={[styles.brainBannerSubText, styles.faRtl]}>
+                  {displayFaText(promptAuth.reasonFa)}
+                </Text>
+                <Text style={[styles.brainBannerNextText, styles.faRtl]}>
+                  {displayFaText(`پیشنهاد مغز داخلی: ${brainState.nextAction.labelFa}`)}
+                </Text>
+                <View style={styles.chipRow}>
+                  <Action
+                    title="رفتن به مرحله تحقیق"
+                    primary
+                    onPress={() => switchStudioStep('research')}
+                    icon={<Search size={13} color={palette.black} strokeWidth={2} />}
+                  />
+                  <Action
+                    title="سوییچ به موضوع دستی"
+                    onPress={() => {
+                      setPromptSourceMode('manual');
+                      persistPrefs({ promptSourceMode: 'manual' });
+                      resetFeedback();
+                    }}
+                    icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
+                  />
+                </View>
+              </View>
+            </ScrollView>
           ) : (
             <ScrollView
               style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
@@ -3786,11 +4056,14 @@ export function ProjectPromptStudio({
           <>
             <Action
               title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
-              primary={copiedTarget !== 'main'}
+              primary={promptAuth.authorized && copiedTarget !== 'main'}
               tone={copiedTarget === 'main' ? 'live' : 'default'}
+              disabled={!promptAuth.authorized}
               onPress={() => void handleCopyText('main')}
               icon={
-                copiedTarget === 'main' ? (
+                !promptAuth.authorized ? (
+                  <Lock size={14} color={palette.quiet} strokeWidth={2} />
+                ) : copiedTarget === 'main' ? (
                   <Check size={14} color={palette.live} strokeWidth={2.2} />
                 ) : (
                   <Copy size={14} color={palette.black} strokeWidth={2} />
@@ -3799,8 +4072,15 @@ export function ProjectPromptStudio({
             />
             <Action
               title="دریافت"
+              disabled={!promptAuth.authorized}
               onPress={() => void handleDownloadTxt('prompt')}
-              icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+              icon={
+                <Download
+                  size={14}
+                  color={promptAuth.authorized ? palette.secondary : palette.quiet}
+                  strokeWidth={1.9}
+                />
+              }
             />
             <Action
               title="مشاهده خروجی و تست"
@@ -3814,10 +4094,17 @@ export function ProjectPromptStudio({
             {previewTab !== 'check' ? (
               <Action
                 title="دریافت"
+                disabled={!promptAuth.authorized}
                 onPress={() =>
                   void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
                 }
-                icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                icon={
+                  <Download
+                    size={14}
+                    color={promptAuth.authorized ? palette.secondary : palette.quiet}
+                    strokeWidth={1.9}
+                  />
+                }
               />
             ) : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt ? (
               <Action
@@ -4826,6 +5113,66 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       textAlign: 'right',
       fontFamily: faFont.regular,
       letterSpacing: 0,
+    },
+    brainBannerCard: {
+      borderRadius: 15,
+      borderWidth: 1,
+      paddingHorizontal: 13,
+      paddingVertical: 10,
+      gap: 6,
+    },
+    brainBannerHead: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    brainBannerTitleRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+      flexShrink: 1,
+    },
+    brainBannerTitle: {
+      color: palette.text,
+      fontSize: 12.5,
+      fontWeight: '700',
+      flexShrink: 1,
+    },
+    brainBannerBadge: {
+      color: palette.live,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    brainBannerNextText: {
+      color: palette.accent,
+      fontSize: 12,
+      fontWeight: '600',
+      lineHeight: 18,
+    },
+    brainBannerWarnText: {
+      color: palette.amber,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
+    brainBannerSubText: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      lineHeight: 18,
+    },
+    lockedPromptCard: {
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: palette.amberBorder,
+      backgroundColor: palette.amberSoft,
+      padding: 16,
+      gap: 10,
+    },
+    lockedPromptTitle: {
+      color: palette.amber,
+      fontSize: 13.5,
+      fontWeight: '700',
+      flex: 1,
     },
   });
 });

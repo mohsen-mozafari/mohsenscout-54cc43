@@ -54,6 +54,21 @@ export interface FollowupRerunAuthorizationResult {
   importRecord?: ResearchImportRecord;
 }
 
+export interface Stage4AuthorizationResult {
+  authorized: boolean;
+  stale: boolean;
+  blockedByStage: 1 | 2 | 3 | null;
+  reasonFa: string;
+}
+
+export interface PromptGenerationAuthorizationResult {
+  authorized: boolean;
+  mode: 'research' | 'manual';
+  missingStage: 1 | 2 | 3 | 4 | null;
+  stale: boolean;
+  reasonFa: string;
+}
+
 export interface DerivedPipelineStepperState {
   hasStep1Done: boolean;
   hasStep2Done: boolean;
@@ -62,6 +77,7 @@ export interface DerivedPipelineStepperState {
   stage1Stale: boolean;
   stage1Auth: Stage1AuthorizationResult;
   snapshotLink: SnapshotLinkageResult;
+  stage4Auth: Stage4AuthorizationResult;
 }
 
 export const STAGE1_MISSING_REASON_FA =
@@ -367,6 +383,74 @@ export function verifyFollowupRerunAuthorization(params: {
   };
 }
 
+export function verifyStage4Authorization(params: {
+  session?: ExternalResearchSession | null;
+  currentFingerprint: string;
+  stage1Auth?: Stage1AuthorizationResult;
+  snapshotLink?: SnapshotLinkageResult;
+  hasStep3Done?: boolean;
+}): Stage4AuthorizationResult {
+  const { session, currentFingerprint } = params;
+  const stage1 = params.stage1Auth ?? verifyStage1Authorization({ session, currentFingerprint });
+  if (!stage1.authorized || !session) {
+    return {
+      authorized: false,
+      stale: stage1.stale,
+      blockedByStage: 1,
+      reasonFa:
+        stage1.reasonFa || 'مرحله ۴ قفل است: ابتدا پاسخ معتبر مرحله ۱ را دریافت و Import کنید.',
+    };
+  }
+
+  const snapLink =
+    params.snapshotLink ??
+    verifySnapshotLinkage({
+      session,
+      snapshot: session.researchSnapshot,
+      currentFingerprint,
+      stage1Auth: stage1,
+    });
+  if (!snapLink.linked) {
+    return {
+      authorized: false,
+      stale: snapLink.stale,
+      blockedByStage: 2,
+      reasonFa:
+        snapLink.reasonFa ||
+        'مرحله ۴ قفل است: ابتدا مرحله ۲ (اجرای ۴ موتور و ساخت Snapshot واقعی) را کامل کنید.',
+    };
+  }
+
+  const hasValidCuration =
+    params.hasStep3Done ??
+    (session.imports ?? []).some((rec) => {
+      if (rec.stage !== 'curation' || !rec.valid) return false;
+      if (
+        !fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)
+      ) {
+        return false;
+      }
+      return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
+    });
+
+  if (!hasValidCuration) {
+    return {
+      authorized: false,
+      stale: false,
+      blockedByStage: 3,
+      reasonFa:
+        'مرحله ۴ قفل است: ابتدا در مرحله ۳ بسته ممیزی (Stage B) را دریافت و پاسخ معتبر آن را Import کنید.',
+    };
+  }
+
+  return {
+    authorized: true,
+    stale: false,
+    blockedByStage: null,
+    reasonFa: '',
+  };
+}
+
 export function derivePipelineStepperState(params: {
   session?: ExternalResearchSession | null;
   currentFingerprint: string;
@@ -393,6 +477,13 @@ export function derivePipelineStepperState(params: {
       return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
     }),
   );
+  const stage4Auth = verifyStage4Authorization({
+    session,
+    currentFingerprint,
+    stage1Auth,
+    snapshotLink,
+    hasStep3Done: hasValidCurationImport,
+  });
 
   return {
     hasStep1Done: stage1Auth.authorized,
@@ -403,5 +494,79 @@ export function derivePipelineStepperState(params: {
     stage1Stale: stage1Auth.stale,
     stage1Auth,
     snapshotLink,
+    stage4Auth,
+  };
+}
+
+export function verifyPromptGenerationAuthorization(params: {
+  promptSourceMode: 'research' | 'manual';
+  session?: ExternalResearchSession | null;
+  currentFingerprint: string;
+  gateSufficiencyMet: boolean;
+}): PromptGenerationAuthorizationResult {
+  if (params.promptSourceMode === 'manual') {
+    return {
+      authorized: true,
+      mode: 'manual',
+      missingStage: null,
+      stale: false,
+      reasonFa: '',
+    };
+  }
+
+  const stepper = derivePipelineStepperState({
+    session: params.session,
+    currentFingerprint: params.currentFingerprint,
+    gateSufficiencyMet: params.gateSufficiencyMet,
+  });
+
+  if (!stepper.hasStep1Done) {
+    return {
+      authorized: false,
+      mode: 'research',
+      missingStage: 1,
+      stale: stepper.stage1Stale,
+      reasonFa:
+        stepper.stage1Auth.reasonFa ||
+        'در حالت «تحقیق کامل برنامه»، ابتدا باید مرحله ۱ (پلان معتبر هوش مصنوعی) را انجام دهید.',
+    };
+  }
+  if (!stepper.hasStep2Done) {
+    return {
+      authorized: false,
+      mode: 'research',
+      missingStage: 2,
+      stale: stepper.snapshotLink.stale,
+      reasonFa:
+        stepper.snapshotLink.reasonFa ||
+        'ابتدا مرحله ۲ (اجرای ۴ موتور داخلی و ثبت Snapshot واقعی) را کامل کنید.',
+    };
+  }
+  if (!stepper.hasStep3Done) {
+    return {
+      authorized: false,
+      mode: 'research',
+      missingStage: 3,
+      stale: false,
+      reasonFa: 'ابتدا مرحله ۳ (دریافت بسته ممیزی Stage B و Import پاسخ معتبر) را کامل کنید.',
+    };
+  }
+  if (!stepper.hasStep4Done) {
+    return {
+      authorized: false,
+      mode: 'research',
+      missingStage: 4,
+      stale: false,
+      reasonFa:
+        'دروازه تکمیل مرحله ۴ هنوز تایید نشده است؛ بسته پیگیری (Follow-up) را کامل کنید یا در مرحله ۴ تایید دستی (Override) ثبت کنید.',
+    };
+  }
+
+  return {
+    authorized: true,
+    mode: 'research',
+    missingStage: null,
+    stale: false,
+    reasonFa: '',
   };
 }

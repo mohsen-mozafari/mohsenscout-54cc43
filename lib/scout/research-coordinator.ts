@@ -7,10 +7,16 @@ import { buildFourEngineSnapshot } from './four-engine-research';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from './opportunity';
 import type { AndroidPythonScoutResponse } from './python-scout';
 import {
+  buildSmartEnglishFallbackQueries,
+  buildTopicSemanticProfile,
+  scoreCandidateCoherence,
+} from './research-brain';
+import {
   assessExternalWebSourceQuality,
   buildRecoveryQueryVariants,
   countUniqueWebDomains,
   extractChannelTargetFromPythonRow,
+  extractVideoIdFromPythonRow,
   isLikelyShortsFarmOrOffTopicCandidate,
   stripPersianForEnglishQuery,
   validateAndDisambiguateQuery,
@@ -102,6 +108,8 @@ export function discoverTopChannelsFromLocalData(params: {
   radarAnalysis: OpportunityAnalysis | null;
   pythonResponse: AndroidPythonScoutResponse | null;
   existingTargets: readonly string[];
+  topic?: string;
+  brief?: string;
   maxTotal?: number;
   maxBackups?: number;
 }): CoordinatorChannelDiscovery {
@@ -110,6 +118,7 @@ export function discoverTopChannelsFromLocalData(params: {
   const seen = new Set<string>();
   const targets: string[] = [];
   const backupTargets: string[] = [];
+  const profile = params.topic ? buildTopicSemanticProfile(params.topic, params.brief ?? '') : null;
 
   const pushTarget = (raw?: string | null) => {
     if (!raw) return;
@@ -128,47 +137,119 @@ export function discoverTopChannelsFromLocalData(params: {
 
   for (const t of params.existingTargets) pushTarget(t);
 
+  // Score and aggregate candidates across all 3 discovery engines (corroboration + topic coherence)
+  const pool = new Map<
+    string,
+    { target: string; bestScore: number; engines: Set<EngineId>; occurrences: number }
+  >();
+  const registerCandidate = (
+    targetRaw: string | null | undefined,
+    engineId: EngineId,
+    candidate: {
+      channelTitle?: string | null;
+      videoTitle?: string | null;
+      durationSec?: number | null;
+      views?: number | null;
+      viewsPerSub?: number | null;
+      momentumScore?: number | null;
+    },
+    sourcePriorityBonus: number,
+  ) => {
+    const target = (targetRaw ?? '').trim();
+    if (!target) return;
+    if (
+      isLikelyShortsFarmOrOffTopicCandidate({
+        channelTitle: candidate.channelTitle,
+        videoTitle: candidate.videoTitle,
+        durationSec: candidate.durationSec,
+      })
+    ) {
+      return;
+    }
+    const key = target.toLowerCase();
+    if (seen.has(key)) return;
+    const coherence = profile
+      ? scoreCandidateCoherence(profile, {
+          title: candidate.videoTitle,
+          channel: candidate.channelTitle,
+          durationSec: candidate.durationSec,
+          views: candidate.views,
+          viewsPerSub: candidate.viewsPerSub,
+          momentumScore: candidate.momentumScore,
+        })
+      : null;
+    if (coherence && coherence.isNoise) return;
+    const baseScore = (coherence?.score ?? 40) + sourcePriorityBonus;
+    const cur = pool.get(key) ?? {
+      target,
+      bestScore: baseScore,
+      engines: new Set<EngineId>(),
+      occurrences: 0,
+    };
+    cur.engines.add(engineId);
+    cur.occurrences += 1;
+    cur.bestScore = Math.max(cur.bestScore, baseScore);
+    pool.set(key, cur);
+  };
+
   if (params.radarAnalysis) {
     for (const c of params.radarAnalysis.candidates) {
-      if (
-        isLikelyShortsFarmOrOffTopicCandidate({
+      registerCandidate(
+        c.video.channelId,
+        'opportunityRadar',
+        {
           channelTitle: c.video.channel,
           videoTitle: c.video.title,
           durationSec: c.durationSeconds ?? parseDurationLabelToSeconds(c.video.duration),
-        })
-      ) {
-        continue;
-      }
-      pushTarget(c.video.channelId);
+          views: c.views,
+          viewsPerSub: c.viewsPerSub,
+          momentumScore: c.momentumScore,
+        },
+        14,
+      );
     }
   }
   if (params.pythonResponse) {
     for (const row of params.pythonResponse.rows) {
       const chTitle = typeof row.Creator === 'string' ? row.Creator : '';
       const vTitle = typeof row.Title === 'string' ? row.Title : '';
-      if (
-        isLikelyShortsFarmOrOffTopicCandidate({
+      const extracted = extractChannelTargetFromPythonRow(row);
+      registerCandidate(
+        extracted?.target,
+        'pythonScout',
+        {
           channelTitle: chTitle,
           videoTitle: vTitle,
-        })
-      ) {
-        continue;
-      }
-      const extracted = extractChannelTargetFromPythonRow(row);
-      pushTarget(extracted?.target);
+          durationSec: typeof row['Duration s'] === 'number' ? row['Duration s'] : null,
+          views: typeof row.Views === 'number' ? row.Views : null,
+          viewsPerSub: typeof row['Views/Sub'] === 'number' ? row['Views/Sub'] : null,
+          momentumScore: typeof row['Momentum Score'] === 'number' ? row['Momentum Score'] : null,
+        },
+        16,
+      );
     }
   }
   for (const v of params.ytVideos) {
-    if (
-      isLikelyShortsFarmOrOffTopicCandidate({
+    registerCandidate(
+      v.channelId,
+      'youtubeSearch',
+      {
         channelTitle: v.channel,
         videoTitle: v.title,
         durationSec: parseDurationLabelToSeconds(v.duration),
-      })
-    ) {
-      continue;
-    }
-    pushTarget(v.channelId);
+      },
+      10,
+    );
+  }
+
+  const sortedCandidates = [...pool.values()].sort((a, b) => {
+    const scoreA = a.bestScore + a.engines.size * 22 + Math.min(15, a.occurrences * 4);
+    const scoreB = b.bestScore + b.engines.size * 22 + Math.min(15, b.occurrences * 4);
+    return scoreB - scoreA;
+  });
+
+  for (const item of sortedCandidates) {
+    pushTarget(item.target);
   }
 
   return {
@@ -176,7 +257,7 @@ export function discoverTopChannelsFromLocalData(params: {
     backupTargets,
     note:
       targets.length > params.existingTargets.length
-        ? `${targets.length - params.existingTargets.length} reference channel(s) auto-selected from local engine results.`
+        ? `${targets.length - params.existingTargets.length} reference channel(s) ranked by topic coherence & cross-engine signal.`
         : undefined,
   };
 }
@@ -480,12 +561,30 @@ export async function runFourLocalEnginesFromPlan(params: {
 
   const tasks: Array<Promise<void>> = [];
 
+  const topicProfile = buildTopicSemanticProfile(params.topic);
   const ytFinalQueriesTried = new Set<string>([ytQueryCheck.query.trim().toLowerCase()]);
   const radarFinalQueriesTried = new Set<string>([radarQueryCheck.query.trim().toLowerCase()]);
   let ytFinalQuery = ytQueryCheck.query;
   let radarFinalQuery = radarQueryCheck.query;
+  let pyFinalTopic = plan.pythonScout.topic || params.topic;
 
-  // 1. YouTube Search (bounded transient retry + automatic recovery query on empty result)
+  const isAllOffTopicNoise = (
+    items: ReadonlyArray<{ title: string; channel: string; durationSec?: number | null }>,
+  ) => {
+    if (items.length < 3 || topicProfile.coreTerms.length === 0) return false;
+    let relevant = 0;
+    let noise = 0;
+    let sum = 0;
+    for (const item of items) {
+      const sc = scoreCandidateCoherence(topicProfile, item);
+      sum += sc.score;
+      if (sc.isRelevant) relevant += 1;
+      if (sc.isNoise) noise += 1;
+    }
+    return relevant === 0 && noise === items.length && sum / items.length < 22;
+  };
+
+  // 1. YouTube Search (bounded transient retry + automatic recovery on empty or 100% off-topic homonym noise)
   if (shouldRun('youtubeSearch')) {
     if (!hasYtKey) {
       asyncResults.ytSkippedReason = 'YouTube Data API key is not configured.';
@@ -513,11 +612,23 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.ytVideos = firstPass.value;
-            if (asyncResults.ytVideos.length === 0 && enableRecovery && !signal?.aborted) {
-              const recoveryQueries = buildRecoveryQueryVariants(params.topic, [
-                ...ytFinalQueriesTried,
-                ...radarFinalQueriesTried,
-              ]);
+            const ytNoiseOnly = isAllOffTopicNoise(
+              asyncResults.ytVideos.map((v) => ({
+                title: v.title,
+                channel: v.channel,
+                durationSec: parseDurationLabelToSeconds(v.duration),
+              })),
+            );
+            if (
+              (asyncResults.ytVideos.length === 0 || ytNoiseOnly) &&
+              enableRecovery &&
+              !signal?.aborted
+            ) {
+              const tried = [...ytFinalQueriesTried, ...radarFinalQueriesTried];
+              const recoveryQueries = [
+                ...buildSmartEnglishFallbackQueries(params.topic, '', tried),
+                ...buildRecoveryQueryVariants(params.topic, tried),
+              ];
               const altQuery = recoveryQueries[0];
               if (altQuery) {
                 ytFinalQueriesTried.add(altQuery.toLowerCase());
@@ -528,10 +639,20 @@ export async function runFourLocalEnginesFromPlan(params: {
                   signal,
                 });
                 if (recovered.value.length > 0) {
-                  asyncResults.ytVideos = recovered.value;
+                  if (asyncResults.ytVideos.length === 0) {
+                    asyncResults.ytVideos = recovered.value;
+                  } else {
+                    const seenIds = new Set(recovered.value.map((v) => v.id));
+                    asyncResults.ytVideos = [
+                      ...recovered.value,
+                      ...asyncResults.ytVideos.filter((v) => !seenIds.has(v.id)),
+                    ];
+                  }
                   ytFinalQuery = altQuery;
                   warnings.push(
-                    `YouTube Search با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
+                    ytNoiseOnly
+                      ? `نتایج اولیه YouTube Search هم‌موضوع نبود؛ با کوئری علمی جایگزین («${altQuery}») تقویت شد.`
+                      : `YouTube Search با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
                   );
                 }
               }
@@ -558,7 +679,7 @@ export async function runFourLocalEnginesFromPlan(params: {
     }
   }
 
-  // 2. Opportunity Radar (bounded transient retry + automatic recovery query on empty result)
+  // 2. Opportunity Radar (bounded transient retry + automatic recovery on empty or 100% off-topic homonym noise)
   if (shouldRun('opportunityRadar')) {
     if (!hasYtKey) {
       asyncResults.radarSkippedReason = 'YouTube Data API key is not configured.';
@@ -586,15 +707,23 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.radarAnalysis = firstPass.value;
+            const radarNoiseOnly = isAllOffTopicNoise(
+              asyncResults.radarAnalysis.candidates.map((c) => ({
+                title: c.video.title,
+                channel: c.video.channel,
+                durationSec: c.durationSeconds ?? parseDurationLabelToSeconds(c.video.duration),
+              })),
+            );
             if (
-              asyncResults.radarAnalysis.candidates.length === 0 &&
+              (asyncResults.radarAnalysis.candidates.length === 0 || radarNoiseOnly) &&
               enableRecovery &&
               !signal?.aborted
             ) {
-              const recoveryQueries = buildRecoveryQueryVariants(params.topic, [
-                ...radarFinalQueriesTried,
-                ...ytFinalQueriesTried,
-              ]);
+              const tried = [...radarFinalQueriesTried, ...ytFinalQueriesTried];
+              const recoveryQueries = [
+                ...buildSmartEnglishFallbackQueries(params.topic, '', tried),
+                ...buildRecoveryQueryVariants(params.topic, tried),
+              ];
               const altQuery = recoveryQueries[0];
               if (altQuery) {
                 radarFinalQueriesTried.add(altQuery.toLowerCase());
@@ -608,7 +737,9 @@ export async function runFourLocalEnginesFromPlan(params: {
                   asyncResults.radarAnalysis = recovered.value;
                   radarFinalQuery = altQuery;
                   warnings.push(
-                    `Opportunity Radar با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
+                    radarNoiseOnly
+                      ? `نتایج اولیه Opportunity Radar نویز موضوعی داشت؛ با کوئری علمی («${altQuery}») جایگزین شد.`
+                      : `Opportunity Radar با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
                   );
                 }
               }
@@ -636,7 +767,7 @@ export async function runFourLocalEnginesFromPlan(params: {
     }
   }
 
-  // 3. Python Scout (Android only)
+  // 3. Python Scout (Android only — with automatic query recovery on empty results)
   if (shouldRun('pythonScout')) {
     if (!isAndroid) {
       asyncResults.pythonSkippedReason = 'Python Scout is only available on the Android build.';
@@ -661,12 +792,13 @@ export async function runFourLocalEnginesFromPlan(params: {
           });
           const sanitizedPythonTopic = stripPersianForEnglishQuery(
             plan.pythonScout.topic || params.topic,
-            params.topic,
+            topicProfile.englishTopicSeed || params.topic,
           );
           const pyTopicCheck = validateAndDisambiguateQuery({
             query: sanitizedPythonTopic,
-            topic: params.topic,
+            topic: topicProfile.englishTopicSeed || params.topic,
           });
+          pyFinalTopic = pyTopicCheck.query;
           try {
             const pyPass = await runWithTransientRetry({
               fn: () =>
@@ -686,6 +818,41 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.pythonResponse = pyPass.value;
+            if (
+              asyncResults.pythonResponse.rows.length === 0 &&
+              enableRecovery &&
+              !signal?.aborted
+            ) {
+              const pyRecovery = buildSmartEnglishFallbackQueries(params.topic, '', [
+                pyTopicCheck.query,
+              ])[0];
+              if (pyRecovery) {
+                const recoveredPy = await runWithTransientRetry({
+                  fn: () =>
+                    pyFn(
+                      pyRecovery,
+                      {
+                        maxResults: plan.pythonScout.maxResults,
+                        since: plan.pythonScout.since,
+                        length: 'any',
+                        sort: plan.pythonScout.sort,
+                      },
+                      youtubeApiKey,
+                      signal,
+                    ),
+                  maxRetries: 0,
+                  baseDelayMs: 0,
+                  signal,
+                });
+                if (recoveredPy.value.rows.length > 0) {
+                  asyncResults.pythonResponse = recoveredPy.value;
+                  pyFinalTopic = pyRecovery;
+                  warnings.push(
+                    `Python Scout با موضوع جایگزین خودکار («${pyRecovery}») بازیابی شد.`,
+                  );
+                }
+              }
+            }
             statuses.pythonScout =
               asyncResults.pythonResponse.rows.length > 0 ? 'complete' : 'empty';
           } catch (err: unknown) {
@@ -697,7 +864,7 @@ export async function runFourLocalEnginesFromPlan(params: {
             engineId: 'pythonScout',
             runId,
             status: statuses.pythonScout,
-            queryOrTarget: pyTopicCheck.query,
+            queryOrTarget: pyFinalTopic,
             durationMs: Date.now() - started,
             recordCount: asyncResults.pythonResponse?.rows.length ?? 0,
             fromCache: false,
@@ -711,12 +878,13 @@ export async function runFourLocalEnginesFromPlan(params: {
 
   await Promise.all(tasks);
 
-  // 4. Channel Analyzer (runs after first 3 so auto-discovery can enrich targets)
+  // 4. Channel Analyzer (runs after first 3 so Brain-ranked auto-discovery enriches targets)
   const channelDiscovery = discoverTopChannelsFromLocalData({
     ytVideos: asyncResults.ytVideos,
     radarAnalysis: asyncResults.radarAnalysis,
     pythonResponse: asyncResults.pythonResponse,
     existingTargets: plan.channelAnalyzerTargets,
+    topic: params.topic,
     maxTotal: Math.max(3, Math.min(5, plan.channelAnalyzerTargets.length)),
   });
 
@@ -795,18 +963,92 @@ export async function runFourLocalEnginesFromPlan(params: {
     }
   }
 
-  // Optional Video Intelligence enrichment
+  // Optional Video Intelligence enrichment (Brain-prioritized across YT, Radar & Python candidates)
   const videoIntelRecords: VideoIntelligenceRecord[] = [];
   const videoIntelErrors: string[] = [];
   if (plan.videoIntelEnabled && hasYtKey) {
-    const candidateVideoIds = Array.from(
-      new Set([
-        ...asyncResults.ytVideos.map((v) => v.id),
-        ...(asyncResults.radarAnalysis?.candidates.map((c) => c.video.id) ?? []),
-      ]),
-    ).slice(0, plan.videoIntelMaxVideos ?? 3);
+    const scoredVideoCandidates = new Map<
+      string,
+      { videoId: string; title: string; channel: string; description: string; priority: number }
+    >();
+    const upsertVideoCandidate = (
+      videoId: string | null | undefined,
+      meta: {
+        title?: string;
+        channel?: string;
+        description?: string;
+        durationSec?: number | null;
+        viewsPerSub?: number | null;
+        momentumScore?: number | null;
+        engineBonus: number;
+      },
+    ) => {
+      if (!videoId) return;
+      const sc = scoreCandidateCoherence(topicProfile, {
+        title: meta.title,
+        channel: meta.channel,
+        description: meta.description,
+        durationSec: meta.durationSec,
+        viewsPerSub: meta.viewsPerSub,
+        momentumScore: meta.momentumScore,
+      });
+      const priority =
+        sc.score +
+        meta.engineBonus +
+        (typeof meta.momentumScore === 'number' ? Math.min(25, meta.momentumScore * 0.25) : 0);
+      const prev = scoredVideoCandidates.get(videoId);
+      if (prev) {
+        prev.priority = Math.max(prev.priority, priority) + 25; // Cross-engine corroborated boost
+        if (!prev.description && meta.description) prev.description = meta.description;
+      } else {
+        scoredVideoCandidates.set(videoId, {
+          videoId,
+          title: meta.title ?? videoId,
+          channel: meta.channel ?? '',
+          description: meta.description ?? '',
+          priority,
+        });
+      }
+    };
 
-    for (const vid of candidateVideoIds) {
+    for (const c of asyncResults.radarAnalysis?.candidates ?? []) {
+      upsertVideoCandidate(c.video.id, {
+        title: c.video.title,
+        channel: c.video.channel,
+        description: c.video.description,
+        durationSec: c.durationSeconds ?? parseDurationLabelToSeconds(c.video.duration),
+        viewsPerSub: c.viewsPerSub,
+        momentumScore: c.momentumScore,
+        engineBonus: 14,
+      });
+    }
+    for (const row of asyncResults.pythonResponse?.rows ?? []) {
+      const vid = extractVideoIdFromPythonRow(row);
+      upsertVideoCandidate(vid, {
+        title: typeof row.Title === 'string' ? row.Title : '',
+        channel: typeof row.Creator === 'string' ? row.Creator : '',
+        durationSec: typeof row['Duration s'] === 'number' ? row['Duration s'] : null,
+        viewsPerSub: typeof row['Views/Sub'] === 'number' ? row['Views/Sub'] : null,
+        momentumScore: typeof row['Momentum Score'] === 'number' ? row['Momentum Score'] : null,
+        engineBonus: 16,
+      });
+    }
+    for (const v of asyncResults.ytVideos) {
+      upsertVideoCandidate(v.id, {
+        title: v.title,
+        channel: v.channel,
+        description: v.description,
+        durationSec: parseDurationLabelToSeconds(v.duration),
+        engineBonus: 10,
+      });
+    }
+
+    const prioritizedCandidates = [...scoredVideoCandidates.values()]
+      .sort((a, b) => b.priority - a.priority)
+      .slice(0, plan.videoIntelMaxVideos ?? 3);
+
+    for (const cand of prioritizedCandidates) {
+      const vid = cand.videoId;
       if (signal?.aborted) break;
       if (params.deps?.runVideoIntel) {
         try {
@@ -817,13 +1059,10 @@ export async function runFourLocalEnginesFromPlan(params: {
         continue;
       }
       try {
-        const matchedVideo =
-          asyncResults.ytVideos.find((v) => v.id === vid) ??
-          asyncResults.radarAnalysis?.candidates.find((c) => c.video.id === vid)?.video;
         const bundleRes = await runWithTransientRetry({
           fn: () =>
             fetchYouTubeTranscriptAndChapters(
-              { id: vid, description: matchedVideo?.description ?? '' },
+              { id: vid, description: cand.description },
               { signal, apiKey: youtubeApiKey },
             ),
           maxRetries,
@@ -834,10 +1073,10 @@ export async function runFourLocalEnginesFromPlan(params: {
         const hasCaptions = Boolean(bundle.excerpt?.trim() || bundle.openingHook?.trim());
         videoIntelRecords.push({
           videoId: vid,
-          title: matchedVideo?.title ?? vid,
+          title: cand.title || vid,
           url: `https://www.youtube.com/watch?v=${vid}`,
-          channel: matchedVideo?.channel ?? '',
-          description: matchedVideo?.description ?? '',
+          channel: cand.channel || '',
+          description: cand.description || '',
           transcriptSource: hasCaptions ? 'captions' : 'unavailable',
           openingHook: hasCaptions ? bundle.openingHook.slice(0, 320) : null,
           transcriptExcerpt: hasCaptions ? bundle.excerpt.slice(0, 1200) : null,
@@ -871,7 +1110,7 @@ export async function runFourLocalEnginesFromPlan(params: {
     radarAnalysis: asyncResults.radarAnalysis,
     radarError: asyncResults.radarError,
     radarSkippedReason: asyncResults.radarSkippedReason,
-    pythonTopic: plan.pythonScout.topic || params.topic,
+    pythonTopic: pyFinalTopic,
     pythonOptions: {
       since: plan.pythonScout.since,
       length: plan.pythonScout.length,

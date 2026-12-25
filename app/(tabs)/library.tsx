@@ -70,6 +70,8 @@ import { pruneCachedArticles } from '@/lib/scout/db';
 import { type Story } from '@/lib/scout/feed';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { getKey, useConnection, webSession } from '@/lib/scout/connection';
+import { computeResearchIdentityFingerprintFromPrefs } from '@/lib/scout/external-research-package';
+import { assessWorkspaceBrainState } from '@/lib/scout/research-brain';
 import {
   formatProjectMarkdown,
   formatVideoBrief,
@@ -749,6 +751,75 @@ export default function Library() {
   const channelCount = lastChannelAnalysis?.dataset.videos.length ?? 0;
   const searchCount = lastSearchSession?.items.length ?? 0;
 
+  const projectBrains = useMemo(() => {
+    const map: Record<string, ReturnType<typeof assessWorkspaceBrainState>> = {};
+    for (const p of projects) {
+      const savedPrefs = projectStudioPrefsByProject[p.id];
+      const savedSession = researchSessionsByProject[p.id];
+      const topicForFp = (savedPrefs?.manualTopic?.trim() || p.name).trim();
+      const briefForFp = (p.description ?? '').trim();
+      const fp = computeResearchIdentityFingerprintFromPrefs({
+        projectId: p.id,
+        topic: topicForFp,
+        brief: briefForFp,
+        prefs: savedPrefs ?? {
+          promptSourceMode: 'research',
+          workflow: 'single',
+          mode: 'long',
+          tone: 'scientific',
+          audienceDepth: 'broad',
+          longLength: '12-15m',
+          shortLength: '45-60s',
+          requireWebVerification: true,
+          includeChannelIdentity: true,
+          includeCosyVoicePlan: true,
+          pillar: 'auto',
+          narrativeMode: 'auto',
+          productionLevel: 'standard',
+          persianStyle: 'natural',
+          includeProjectLinksInManual: false,
+          customFocus: '',
+          selectedAngle: '',
+          manualTopic: p.name,
+          manualBrief: p.description ?? '',
+        },
+      });
+      map[p.id] = assessWorkspaceBrainState({
+        project: p,
+        prefs: savedPrefs,
+        session: savedSession,
+        currentFingerprint: fp,
+        isAndroid: Platform.OS === 'android',
+        hasYtKey: configured,
+        tabCaches: {
+          lastSearch: lastSearchSession,
+          lastRadar: lastRadarSearch,
+          lastPython: lastPythonScout,
+          lastChannel: lastChannelAnalysis,
+        },
+      });
+    }
+    return map;
+  }, [
+    projects,
+    projectStudioPrefsByProject,
+    researchSessionsByProject,
+    configured,
+    lastSearchSession,
+    lastRadarSearch,
+    lastPythonScout,
+    lastChannelAnalysis,
+  ]);
+
+  const featuredStripProject = useMemo(
+    () =>
+      projects.find((p) => projectStudioPrefsByProject[p.id]?.promptSourceMode !== 'manual') ??
+      projects[0] ??
+      null,
+    [projects, projectStudioPrefsByProject],
+  );
+  const featuredStripBrain = featuredStripProject ? projectBrains[featuredStripProject.id] : null;
+
   const switchSection = (next: SectionView) => {
     if (next === section) return;
     setSection(next);
@@ -1273,6 +1344,7 @@ export default function Library() {
                         const savedSession = researchSessionsByProject[project.id];
                         const isManualProject =
                           projectStudioPrefsByProject[project.id]?.promptSourceMode === 'manual';
+                        const brain = projectBrains[project.id];
                         const sessionSourceTotal = savedSession
                           ? savedSession.counts.youtubeAccepted +
                             savedSession.counts.radarAccepted +
@@ -1288,16 +1360,18 @@ export default function Library() {
 
                         const statusLabel = isManualProject
                           ? 'حالت دستی'
-                          : hasCuratedSession
-                            ? `پژوهش · ${sessionSourceTotal} منبع`
-                            : savedSession
-                              ? 'در جریان پژوهش'
-                              : 'آماده تحقیق';
+                          : brain?.nextAction.priority === 'ready'
+                            ? `آماده پرامپت (${brain.readinessScore}٪)`
+                            : hasCuratedSession
+                              ? `پژوهش · ${brain?.readinessScore ?? 0}٪`
+                              : savedSession
+                                ? `در جریان · ${brain?.readinessScore ?? 0}٪`
+                                : `آماده تحقیق · ${brain?.readinessScore ?? 5}٪`;
                         const statusColor = isManualProject
                           ? palette.amber
-                          : hasCuratedSession
+                          : brain?.nextAction.priority === 'ready'
                             ? palette.live
-                            : savedSession
+                            : savedSession || (brain?.matchedCacheCount ?? 0) > 0
                               ? palette.amber
                               : palette.quiet;
 
@@ -1434,6 +1508,16 @@ export default function Library() {
                                   {briefFa
                                     ? displayFaText(project.description.trim())
                                     : project.description.trim()}
+                                </Text>
+                              )}
+                              {brain && !isManualProject && (
+                                <Text
+                                  numberOfLines={1}
+                                  style={[styles.projectBrainHint, styles.glossaryTargetFa]}
+                                >
+                                  {displayFaText(
+                                    `${brain.nextAction.labelFa}${brain.matchedCacheCount > 0 ? ` · ${brain.matchedCacheCount} موتور همسو` : ''}`,
+                                  )}
                                 </Text>
                               )}
                             </PressableFeedback>
@@ -1580,24 +1664,28 @@ export default function Library() {
                           [
                             {
                               key: 'search',
+                              engineId: 'youtubeSearch',
                               label: 'Search',
                               count: searchCount,
                               href: '/youtube-search',
                             },
                             {
                               key: 'radar',
+                              engineId: 'opportunityRadar',
                               label: 'Radar',
                               count: radarCount,
                               href: '/opportunity-radar',
                             },
                             {
                               key: 'python',
+                              engineId: 'pythonScout',
                               label: 'Python',
                               count: pythonCount,
                               href: '/opportunity-radar',
                             },
                             {
                               key: 'channel',
+                              engineId: 'channelAnalyzer',
                               label: 'Channel',
                               count: channelCount,
                               href: '/opportunity-radar',
@@ -1605,17 +1693,38 @@ export default function Library() {
                           ] as const
                         ).map((eng) => {
                           const loaded = eng.count > 0;
+                          const cacheMatch = featuredStripBrain?.engineTabMatches.find(
+                            (m) => m.engineId === eng.engineId,
+                          );
+                          const matchedActive =
+                            cacheMatch?.status === 'matched_fresh' ||
+                            cacheMatch?.status === 'matched_stale';
                           return (
                             <PressableFeedback
                               key={eng.key}
                               accessibilityRole="button"
                               accessibilityLabel={`Open ${eng.label} (${eng.count} items)`}
                               onPress={() => router.navigate(eng.href)}
-                              style={styles.engineRowItem}
+                              style={[
+                                styles.engineRowItem,
+                                matchedActive && { borderColor: palette.accentBorder },
+                              ]}
                             >
-                              <View style={[styles.engineDot, loaded && styles.engineDotActive]} />
-                              <Text numberOfLines={1} style={styles.engineCellLabel}>
-                                {eng.label}
+                              <View
+                                style={[
+                                  styles.engineDot,
+                                  loaded && styles.engineDotActive,
+                                  matchedActive && { backgroundColor: palette.accent },
+                                ]}
+                              />
+                              <Text
+                                numberOfLines={1}
+                                style={[
+                                  styles.engineCellLabel,
+                                  matchedActive && { color: palette.accent },
+                                ]}
+                              >
+                                {matchedActive ? `${eng.label} · همسو` : eng.label}
                               </Text>
                               <Text
                                 numberOfLines={1}
@@ -2374,6 +2483,12 @@ const getStyles = createThemedStyles((p) => ({
     color: p.secondary,
     fontSize: 13,
     lineHeight: 19,
+  },
+  projectBrainHint: {
+    color: p.accent,
+    fontSize: 11.5,
+    fontWeight: '600',
+    lineHeight: 17,
   },
   projectMeta: {
     color: p.quiet,

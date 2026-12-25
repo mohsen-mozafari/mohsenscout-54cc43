@@ -3,11 +3,13 @@ import { PressableFeedback } from 'heroui-native';
 import {
   AlertCircle,
   AlertTriangle,
+  Brain,
   CheckCircle2,
   ClipboardPaste,
   Copy,
   Download,
   FileUp,
+  Lock,
   Play,
   RefreshCw,
   ShieldCheck,
@@ -49,11 +51,14 @@ import {
   verifyFollowupRerunAuthorization,
   verifySnapshotLinkage,
   verifyStage1Authorization,
+  verifyStage4Authorization,
 } from '@/lib/scout/pipeline-guard';
+import { assessWorkspaceBrainState, buildTopicSemanticProfile } from '@/lib/scout/research-brain';
 import {
   evaluateLocalCompletenessGate,
   runFourLocalEnginesFromPlan,
 } from '@/lib/scout/research-coordinator';
+import { useResearch } from '@/lib/scout/research-store';
 import type {
   EngineExecutionPlan,
   EngineExecutionStatus,
@@ -97,12 +102,14 @@ function buildDefaultPlan(
   isAndroid: boolean,
 ): EngineExecutionPlan {
   const duration = resolveTargetYouTubeDuration(prefs.mode ?? 'long', prefs.longLength);
+  const semantic = buildTopicSemanticProfile(topic);
+  const enBase = semantic.englishTopicSeed || topic.trim() || 'deep space astrophysics';
   return {
     source: 'local_default',
     rationaleFa: 'پیش‌نمایش محلی و غیرمجاز برای اجرا — ابتدا پاسخ مرحله ۱ را Import کنید.',
     executionSource: 'local_default',
     youtubeSearch: {
-      query: topic.trim(),
+      query: enBase,
       order: 'relevance',
       duration,
       days: 0,
@@ -111,7 +118,7 @@ function buildDefaultPlan(
       region: '',
     },
     opportunityRadar: {
-      query: `${topic.trim()} astronomy explained`.trim(),
+      query: `${enBase} astronomy explained`.trim(),
       order: 'viewCount',
       duration,
       days: 365,
@@ -121,7 +128,7 @@ function buildDefaultPlan(
     },
     pythonScout: {
       enabled: isAndroid,
-      topic: `${topic.trim()} space science`.trim(),
+      topic: `${enBase} space science`.trim(),
       since: 'year',
       length: duration,
       sort: 'breakout',
@@ -130,7 +137,7 @@ function buildDefaultPlan(
     channelAnalyzerTargets: [],
     videoIntelEnabled: true,
     videoIntelMaxVideos: 3,
-    externalWebResearchQueries: [`${topic.trim()} NASA ESA peer reviewed`],
+    externalWebResearchQueries: [`${enBase} NASA ESA peer reviewed`],
   };
 }
 
@@ -343,6 +350,11 @@ export function ManualResearchPipelineCard({
     };
   }, []);
 
+  const lastSearch = useResearch((s) => s.lastSearch);
+  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
+  const lastPythonScout = useResearch((s) => s.lastPythonScout);
+  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
+
   const stage1Auth = verifyStage1Authorization({ session, currentFingerprint: fingerprint });
   const snapshotLink = verifySnapshotLinkage({
     session,
@@ -353,6 +365,59 @@ export function ManualResearchPipelineCard({
   const followupAuth = verifyFollowupRerunAuthorization({
     session,
     currentFingerprint: fingerprint,
+  });
+  const gate = session
+    ? evaluateLocalCompletenessGate({
+        snapshot: session.researchSnapshot,
+        session,
+        isAndroid,
+        hasYouTubeApiKey: hasYtKey,
+        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+        userOverride: session.completenessOverride,
+        currentFingerprint: fingerprint,
+      })
+    : null;
+  const stepper = derivePipelineStepperState({
+    session,
+    currentFingerprint: fingerprint,
+    gateSufficiencyMet: Boolean(gate?.sufficiencyMet),
+  });
+  const stage4Auth =
+    stepper.stage4Auth ??
+    verifyStage4Authorization({
+      session,
+      currentFingerprint: fingerprint,
+      stage1Auth,
+      snapshotLink,
+      hasStep3Done: stepper.hasStep3Done,
+    });
+  const hasStep1Done = stepper.hasStep1Done;
+  const hasStep2Done = stepper.hasStep2Done;
+  const hasStep3Done = stepper.hasStep3Done;
+  const hasStep4Done = stepper.hasStep4Done;
+
+  const autoStep: 1 | 2 | 3 | 4 = !hasStep1Done ? 1 : !hasStep2Done ? 2 : !hasStep3Done ? 3 : 4;
+  const activeStep: 1 | 2 | 3 | 4 = manualStep ?? autoStep;
+
+  const brainAssessment = assessWorkspaceBrainState({
+    project: {
+      id: projectId,
+      name: projectName,
+      description: projectDescription,
+      storyIds: [],
+      videoIds: [],
+    },
+    prefs,
+    session,
+    currentFingerprint: fingerprint,
+    isAndroid,
+    hasYtKey,
+    tabCaches: {
+      lastSearch,
+      lastRadar: lastRadarSearch,
+      lastPython: lastPythonScout,
+      lastChannel: lastChannelAnalysis,
+    },
   });
 
   const activePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
@@ -594,11 +659,11 @@ export function ManualResearchPipelineCard({
   };
 
   const handleExportFollowup = async (copyOnly = false) => {
-    if (!session) {
-      setErrorMsg('هنوز نشست پژوهشی فعالی وجود ندارد.');
+    if (!session || !stage4Auth.authorized) {
+      setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ پژوهش را کامل کنید.');
       return;
     }
-    const gate = evaluateLocalCompletenessGate({
+    const localGate = evaluateLocalCompletenessGate({
       snapshot: session.researchSnapshot,
       session,
       isAndroid,
@@ -608,10 +673,10 @@ export function ManualResearchPipelineCard({
       currentFingerprint: fingerprint,
     });
     const gaps =
-      gate.structuredGaps && gate.structuredGaps.length > 0
-        ? gate.structuredGaps
-        : gate.gaps.length > 0
-          ? gate.gaps
+      localGate.structuredGaps && localGate.structuredGaps.length > 0
+        ? localGate.structuredGaps
+        : localGate.gaps.length > 0
+          ? localGate.gaps
           : ['Find newer primary scientific sources and stronger differentiated viral angles.'];
     const roundIndex = computeNextFollowupRoundIndex(session.roundsCompleted);
     const reuseId = resolveReusableRequestId(session, 'followup', roundIndex, fingerprint);
@@ -711,10 +776,17 @@ export function ManualResearchPipelineCard({
     }
 
     if (stage === 'curation') {
+      if (!snapshotLink.linked) {
+        setErrorMsg(
+          snapshotLink.reasonFa ||
+            'ابتدا مرحله ۱ و مرحله ۲ را کامل کنید تا Snapshot واقعی ساخته شود.',
+        );
+        return;
+      }
       const expectedId =
         findLatestPackage(session, 'curation')?.requestId ?? session?.activeRequestId;
       if (!expectedId || !session?.researchSnapshot) {
-        setErrorMsg('ابتدا بسته مرحله ۲ را بر پایه Snapshot واقعی بسازید.');
+        setErrorMsg('ابتدا بسته مرحله ۳ (Stage B) را بر پایه Snapshot واقعی بسازید.');
         return;
       }
       const curationRound = Math.max(1, session.roundsCompleted || 1);
@@ -738,7 +810,7 @@ export function ManualResearchPipelineCard({
       }
       const boundId = res.matchedRequestId ?? expectedId;
       const mergedExternal = [...res.externalSources];
-      const gate = evaluateLocalCompletenessGate({
+      const curationGate = evaluateLocalCompletenessGate({
         snapshot: session.researchSnapshot,
         session: {
           ...session,
@@ -773,15 +845,17 @@ export function ManualResearchPipelineCard({
       };
       const selectedCount = res.audit.acceptedVideos.length + res.audit.acceptedChannels.length;
       const next = ensureBaseSession({
-        workflowState: gate.sufficiencyMet ? 'ready_for_prompt' : 'curation_response_validated',
+        workflowState: curationGate.sufficiencyMet
+          ? 'ready_for_prompt'
+          : 'curation_response_validated',
         roundsCompleted: Math.max(1, (session.roundsCompleted ?? 0) + 1),
         audit: res.audit,
         externalSources: mergedExternal,
         counts,
-        sufficiencyMet: gate.sufficiencyMet,
-        sufficiencyStatus: gate.status,
-        sufficiencyReason: gate.summaryFa,
-        completenessGate: gate,
+        sufficiencyMet: curationGate.sufficiencyMet,
+        sufficiencyStatus: curationGate.status,
+        sufficiencyReason: curationGate.summaryFa,
+        completenessGate: curationGate,
         pendingRecuration: false,
         pendingRecurationReasonFa: undefined,
         warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
@@ -798,10 +872,14 @@ export function ManualResearchPipelineCard({
       return;
     }
 
-    // followup stage
+    // followup stage (strictly guarded by Stage 4 authorization)
+    if (!session || !stage4Auth.authorized) {
+      setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ پژوهش را کامل کنید.');
+      return;
+    }
     const expectedId =
       findLatestPackage(session, 'followup')?.requestId ?? session?.activeRequestId;
-    if (!expectedId || !session) {
+    if (!expectedId) {
       setErrorMsg('ابتدا بسته پیگیری را بسازید.');
       return;
     }
@@ -897,7 +975,7 @@ export function ManualResearchPipelineCard({
       invalidRefsRejected: session.counts.invalidRefsRejected,
       executionLog: session.executionLog,
     });
-    const gate = evaluateLocalCompletenessGate({
+    const followupGate = evaluateLocalCompletenessGate({
       snapshot: session.researchSnapshot,
       session: {
         ...session,
@@ -926,7 +1004,7 @@ export function ManualResearchPipelineCard({
     const next = ensureBaseSession({
       workflowState: hasEngineUpdates
         ? 'discovery_response_validated'
-        : gate.sufficiencyMet
+        : followupGate.sufficiencyMet
           ? 'ready_for_prompt'
           : 'curation_response_validated',
       roundsCompleted: nextRound,
@@ -934,10 +1012,10 @@ export function ManualResearchPipelineCard({
       audit: nextAudit,
       externalSources: mergedExternal,
       counts,
-      sufficiencyMet: gate.sufficiencyMet,
-      sufficiencyStatus: gate.status,
-      sufficiencyReason: gate.summaryFa,
-      completenessGate: gate,
+      sufficiencyMet: followupGate.sufficiencyMet,
+      sufficiencyStatus: followupGate.status,
+      sufficiencyReason: followupGate.summaryFa,
+      completenessGate: followupGate,
       warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
       imports: [...(session.imports ?? []), importRec],
     });
@@ -955,6 +1033,14 @@ export function ManualResearchPipelineCard({
   };
 
   const handlePickFileForStage = async (stage: 'discovery' | 'curation' | 'followup') => {
+    if (stage === 'curation' && !snapshotLink.linked) {
+      setErrorMsg(snapshotLink.reasonFa || 'مرحله ۳ قفل است: ابتدا مراحل ۱ و ۲ را تکمیل کنید.');
+      return;
+    }
+    if (stage === 'followup' && !stage4Auth.authorized) {
+      setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ را تکمیل کنید.');
+      return;
+    }
     const picked = await pickUtf8TextFile();
     if (picked.cancelled) return;
     if (picked.candidates && picked.candidates.length > 0) {
@@ -1159,22 +1245,10 @@ export function ManualResearchPipelineCard({
       })
     : [];
 
-  const gate = session
-    ? evaluateLocalCompletenessGate({
-        snapshot: session.researchSnapshot,
-        session,
-        isAndroid,
-        hasYouTubeApiKey: hasYtKey,
-        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
-        userOverride: session.completenessOverride,
-        currentFingerprint: fingerprint,
-      })
-    : null;
-
   const handleApplyCompletenessOverride = () => {
     if (!session || !gate) return;
-    if (!stage1Auth.authorized) {
-      setErrorMsg(stage1Auth.reasonFa);
+    if (!stage4Auth.authorized) {
+      setErrorMsg(stage4Auth.reasonFa);
       return;
     }
     const reason = overrideReasonDraft.trim();
@@ -1239,19 +1313,6 @@ export function ManualResearchPipelineCard({
     );
     flashNotice('تایید استثنایی حذف شد؛ دروازه تکمیل دوباره سخت‌گیرانه اعمال می‌شود.');
   };
-
-  const stepper = derivePipelineStepperState({
-    session,
-    currentFingerprint: fingerprint,
-    gateSufficiencyMet: Boolean(gate?.sufficiencyMet),
-  });
-  const hasStep1Done = stepper.hasStep1Done;
-  const hasStep2Done = stepper.hasStep2Done;
-  const hasStep3Done = stepper.hasStep3Done;
-  const hasStep4Done = stepper.hasStep4Done;
-
-  const autoStep: 1 | 2 | 3 | 4 = !hasStep1Done ? 1 : !hasStep2Done ? 2 : !hasStep3Done ? 3 : 4;
-  const activeStep: 1 | 2 | 3 | 4 = manualStep ?? autoStep;
 
   const renderInlineImportDrawer = (stage: 'discovery' | 'curation' | 'followup') => {
     if (activeImportStage !== stage) return null;
@@ -1401,15 +1462,75 @@ export function ManualResearchPipelineCard({
         })}
       </View>
 
+      {/* Local Brain Advisor Summary Strip */}
+      <View
+        style={[
+          styles.brainBox,
+          brainAssessment.topicDriftDetected && {
+            borderColor: palette.amber,
+            backgroundColor: palette.amberSoft,
+          },
+        ]}
+      >
+        <View style={styles.headerRow}>
+          <View style={styles.titleGroup}>
+            <Brain
+              size={14}
+              color={brainAssessment.topicDriftDetected ? palette.amber : palette.accent}
+              strokeWidth={2}
+            />
+            <Text style={[styles.brainTitle, styles.faRtl]}>
+              مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ (
+              {brainAssessment.readinessLabelFa})
+            </Text>
+          </View>
+          {brainAssessment.synthesis && (
+            <Text style={[styles.brainScoreBadge, styles.faRtl]}>
+              انطباق {brainAssessment.synthesis.overallCoherence}٪
+            </Text>
+          )}
+        </View>
+        <Text style={[styles.brainActionLine, styles.faRtl]}>
+          {displayFaText(
+            `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
+          )}
+        </Text>
+        {brainAssessment.diagnosticsFa.slice(0, 2).map((diag) => (
+          <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
+            {displayFaText(`• ${diag}`)}
+          </Text>
+        ))}
+        {brainAssessment.insightsFa.slice(0, 2).map((ins) => (
+          <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
+            {displayFaText(`• ${ins}`)}
+          </Text>
+        ))}
+      </View>
+
       {/* 4-Step Visual Stepper Rail */}
       {!showAllSteps && (
         <View style={styles.stepperRail}>
           {(
             [
-              { step: 1 as const, label: '۱. پلان AI', done: hasStep1Done },
-              { step: 2 as const, label: '۲. اجرای موتورها', done: hasStep2Done },
-              { step: 3 as const, label: '۳. ممیزی', done: hasStep3Done },
-              { step: 4 as const, label: '۴. تکمیل', done: hasStep4Done },
+              { step: 1 as const, label: '۱. پلان AI', done: hasStep1Done, locked: false },
+              {
+                step: 2 as const,
+                label: '۲. اجرای موتورها',
+                done: hasStep2Done,
+                locked: !hasStep1Done,
+              },
+              {
+                step: 3 as const,
+                label: '۳. ممیزی',
+                done: hasStep3Done,
+                locked: !hasStep2Done,
+              },
+              {
+                step: 4 as const,
+                label: '۴. تکمیل',
+                done: hasStep4Done,
+                locked: !stage4Auth.authorized,
+              },
             ] as const
           ).map((item) => {
             const selected = activeStep === item.step;
@@ -1426,6 +1547,7 @@ export function ManualResearchPipelineCard({
                   styles.stepperNode,
                   selected && styles.stepperNodeActive,
                   !selected && item.done && styles.stepperNodeDone,
+                  !selected && item.locked && styles.stepperNodeLocked,
                 ]}
               >
                 <Text
@@ -1437,7 +1559,11 @@ export function ManualResearchPipelineCard({
                     !selected && item.done && styles.stepperLabelDone,
                   ]}
                 >
-                  {item.done && !selected ? `✓ ${item.label}` : item.label}
+                  {item.done && !selected
+                    ? `✓ ${item.label}`
+                    : item.locked
+                      ? `🔒 ${item.label}`
+                      : item.label}
                 </Text>
               </PressableFeedback>
             );
@@ -1714,11 +1840,55 @@ export function ManualResearchPipelineCard({
         </View>
       )}
 
-      {/* Stage 4: Completeness Gate, Follow-up & Audit Report */}
+      {/* Stage 4: Completeness Gate, Follow-up & Audit Report (Strictly Locked until Steps 1–3 Complete) */}
       {(showAllSteps || activeStep === 4) && (
         <View style={styles.stepSection}>
           <Text style={[styles.stepTitle, styles.faRtl]}>مرحله ۴ — دروازه تکمیل و گزارش ممیزی</Text>
-          {session && gate ? (
+          {!stage4Auth.authorized ? (
+            <View style={styles.lockedStageBox}>
+              <View style={styles.gapRow}>
+                <Lock size={15} color={palette.amber} strokeWidth={2} />
+                <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                  {displayFaText(stage4Auth.reasonFa)}
+                </Text>
+              </View>
+              <View style={styles.btnRow}>
+                <Action
+                  title="کپی"
+                  disabled
+                  onPress={() => undefined}
+                  icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
+                />
+                <Action
+                  title="دریافت"
+                  disabled
+                  onPress={() => undefined}
+                  icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
+                />
+                <Action
+                  title="چسباندن"
+                  disabled
+                  onPress={() => undefined}
+                  icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
+                />
+                <Action
+                  title="آپلود"
+                  disabled
+                  onPress={() => undefined}
+                  icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
+                />
+              </View>
+              {!showAllSteps && stage4Auth.blockedByStage && (
+                <Action
+                  title={`بازگشت به مرحله ${stage4Auth.blockedByStage}`}
+                  onPress={() => {
+                    setManualStep(stage4Auth.blockedByStage);
+                    setErrorMsg('');
+                  }}
+                />
+              )}
+            </View>
+          ) : session && gate ? (
             <View style={styles.gateContainer}>
               <View style={styles.headerRow}>
                 <View style={styles.gateStatusRow}>
@@ -1994,6 +2164,47 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     },
     stepperNodeDone: {
       backgroundColor: palette.liveSoft,
+    },
+    stepperNodeLocked: {
+      opacity: 0.65,
+    },
+    brainBox: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      paddingHorizontal: 11,
+      paddingVertical: 9,
+      gap: 5,
+    },
+    brainTitle: {
+      color: palette.text,
+      fontSize: 12,
+      fontWeight: '700',
+    },
+    brainScoreBadge: {
+      color: palette.accent,
+      fontSize: 11,
+      fontWeight: '700',
+    },
+    brainActionLine: {
+      color: palette.faText,
+      fontSize: 11.5,
+      lineHeight: 17,
+      fontWeight: '600',
+    },
+    brainInsightLine: {
+      color: palette.live,
+      fontSize: 11,
+      lineHeight: 16,
+    },
+    lockedStageBox: {
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.amber,
+      backgroundColor: palette.amberSoft,
+      padding: 11,
+      gap: 9,
     },
     stepperLabel: {
       color: palette.quiet,

@@ -9,7 +9,10 @@ import {
   validateAndImportFollowupResponse,
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
-import { buildFourEngineSnapshot } from '../lib/scout/four-engine-research';
+import {
+  buildFourEngineSnapshot,
+  formatFourEngineSnapshotForExternalAi,
+} from '../lib/scout/four-engine-research';
 import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
@@ -28,11 +31,21 @@ import {
 import {
   derivePipelineStepperState,
   verifyFollowupRerunAuthorization,
+  verifyPromptGenerationAuthorization,
   verifySnapshotLinkage,
   verifyStage1Authorization,
+  verifyStage4Authorization,
 } from '../lib/scout/pipeline-guard';
 import { buildProjectPrompt, parsePhase1PackagingResponse } from '../lib/scout/project-prompt';
 import {
+  assessWorkspaceBrainState,
+  buildSmartEnglishFallbackQueries,
+  buildTopicSemanticProfile,
+  scoreCandidateCoherence,
+  synthesizeFourEngineBrain,
+} from '../lib/scout/research-brain';
+import {
+  discoverTopChannelsFromLocalData,
   estimateCoordinatorQuotaUnits,
   parseDurationLabelToSeconds,
 } from '../lib/scout/research-coordinator';
@@ -1196,3 +1209,417 @@ void test('17. Phase 1 parser extracts Opening CosyVoice code variants and two-f
   assert.equal(consistency.matchedSentenceCount, 4);
   assert.equal(consistency.cosySentenceCount, 4);
 });
+
+void test('18. Stage 4 and Studio prompt gate fail closed across Stages 1->2->3->4 until all prerequisites pass', () => {
+  const fp = 'fp_r1_stage4_lock';
+  // Empty / Stage 1 package exported ONLY -> blocked at Stage 1
+  const onlyPkgSession: ExternalResearchSession = {
+    ...makeSession(fp),
+    packages: [
+      {
+        requestId: 'req_disc_only',
+        stage: 'discovery',
+        roundIndex: 1,
+        projectFingerprint: fp,
+        researchFingerprint: fp,
+        createdAt: '2026-02-01T00:00:00Z',
+        schemaVersion: '2.0',
+        packageVersion: '2.0',
+        byteSize: 512,
+      },
+    ],
+    imports: [],
+    plan: makePlan({
+      source: 'local_default',
+      approvedRequestId: undefined,
+      approvedFingerprint: fp,
+    }),
+    researchSnapshot: undefined,
+  };
+  const s4Blocked1 = verifyStage4Authorization({
+    session: onlyPkgSession,
+    currentFingerprint: fp,
+  });
+  assert.equal(s4Blocked1.authorized, false);
+  assert.equal(s4Blocked1.blockedByStage, 1);
+
+  const stepperBlocked1 = derivePipelineStepperState({
+    session: onlyPkgSession,
+    currentFingerprint: fp,
+    gateSufficiencyMet: false,
+  });
+  assert.equal(stepperBlocked1.stage4Auth.authorized, false);
+  assert.equal(stepperBlocked1.stage4Auth.blockedByStage, 1);
+
+  // Stage 1 valid import, NO linked snapshot -> blocked at Stage 2
+  const stage1DoneSession: ExternalResearchSession = {
+    ...onlyPkgSession,
+    imports: [
+      {
+        id: 'disc_req_disc_only',
+        requestId: 'req_disc_only',
+        stage: 'discovery',
+        roundIndex: 1,
+        projectFingerprint: fp,
+        researchFingerprint: fp,
+        importedAt: '2026-02-01T00:02:00Z',
+        valid: true,
+        errors: [],
+        warnings: [],
+      },
+    ],
+    plan: makePlan({
+      source: 'external_ai_validated',
+      approvedRequestId: 'req_disc_only',
+      approvedRoundIndex: 1,
+      approvedFingerprint: fp,
+    }),
+  };
+  const s4Blocked2 = verifyStage4Authorization({
+    session: stage1DoneSession,
+    currentFingerprint: fp,
+  });
+  assert.equal(s4Blocked2.authorized, false);
+  assert.equal(s4Blocked2.blockedByStage, 2);
+
+  // Snapshot linked, NO Stage 3 curation -> blocked at Stage 3
+  const stage2DoneSession: ExternalResearchSession = {
+    ...stage1DoneSession,
+    researchSnapshot: makeSnapshot('s2', 5, { requestId: 'req_disc_only', fingerprint: fp }),
+  };
+  const s4Blocked3 = verifyStage4Authorization({
+    session: stage2DoneSession,
+    currentFingerprint: fp,
+  });
+  assert.equal(s4Blocked3.authorized, false);
+  assert.equal(s4Blocked3.blockedByStage, 3);
+
+  const promptBlocked3 = verifyPromptGenerationAuthorization({
+    promptSourceMode: 'research',
+    session: stage2DoneSession,
+    currentFingerprint: fp,
+    gateSufficiencyMet: true,
+  });
+  assert.equal(promptBlocked3.authorized, false);
+  assert.equal(promptBlocked3.missingStage, 3);
+
+  // Stage 3 curation valid, gateSufficiencyMet=false -> Stage 4 UI unlocked, Studio blocked at Stage 4
+  const stage3DoneSession: ExternalResearchSession = {
+    ...stage2DoneSession,
+    packages: [
+      ...(stage2DoneSession.packages ?? []),
+      {
+        requestId: 'req_cur_1',
+        stage: 'curation',
+        roundIndex: 1,
+        projectFingerprint: fp,
+        researchFingerprint: fp,
+        createdAt: '2026-02-01T00:05:00Z',
+        schemaVersion: '2.0',
+        packageVersion: '2.0',
+        byteSize: 1024,
+      },
+    ],
+    imports: [
+      ...(stage2DoneSession.imports ?? []),
+      {
+        id: 'cur_req_cur_1',
+        requestId: 'req_cur_1',
+        stage: 'curation',
+        roundIndex: 1,
+        projectFingerprint: fp,
+        researchFingerprint: fp,
+        importedAt: '2026-02-01T00:07:00Z',
+        valid: true,
+        errors: [],
+        warnings: [],
+      },
+    ],
+  };
+  const s4Unlocked = verifyStage4Authorization({
+    session: stage3DoneSession,
+    currentFingerprint: fp,
+  });
+  assert.equal(s4Unlocked.authorized, true);
+  assert.equal(s4Unlocked.blockedByStage, null);
+
+  const promptBlocked4 = verifyPromptGenerationAuthorization({
+    promptSourceMode: 'research',
+    session: stage3DoneSession,
+    currentFingerprint: fp,
+    gateSufficiencyMet: false,
+  });
+  assert.equal(promptBlocked4.authorized, false);
+  assert.equal(promptBlocked4.missingStage, 4);
+
+  // All 4 stages + gate pass -> Studio unlocked; Manual mode ALWAYS unlocked
+  const promptUnlocked = verifyPromptGenerationAuthorization({
+    promptSourceMode: 'research',
+    session: stage3DoneSession,
+    currentFingerprint: fp,
+    gateSufficiencyMet: true,
+  });
+  assert.equal(promptUnlocked.authorized, true);
+  assert.equal(promptUnlocked.missingStage, null);
+
+  const manualAlwaysOk = verifyPromptGenerationAuthorization({
+    promptSourceMode: 'manual',
+    session: null,
+    currentFingerprint: fp,
+    gateSufficiencyMet: false,
+  });
+  assert.equal(manualAlwaysOk.authorized, true);
+  assert.equal(manualAlwaysOk.mode, 'manual');
+});
+
+void test('19. Deterministic Internal Brain performs Persian concept expansion, coherence scoring, and cross-engine synthesis', () => {
+  const profile = buildTopicSemanticProfile(
+    'آیا زیر یخ قمر اروپا اقیانوس وجود دارد؟',
+    'ماموریت Europa Clipper ناسا و شکاف‌های یخی',
+  );
+  assert.equal(profile.hasPersianInput, true);
+  assert.ok(profile.mappedConcepts.some((c) => /europa/i.test(c)));
+  assert.ok(profile.englishTopicSeed.toLowerCase().includes('europa'));
+
+  const fallbacks = buildSmartEnglishFallbackQueries('ماده تاریک در کیهان', '', [
+    'dark matter documentary',
+  ]);
+  assert.ok(fallbacks.length >= 2);
+  assert.ok(fallbacks.every((q) => !hasPersianScriptInString(q)));
+  assert.ok(!fallbacks.some((q) => q.toLowerCase() === 'dark matter documentary'));
+
+  const relevantScore = scoreCandidateCoherence(profile, {
+    title: 'NASA Europa Clipper Reveals Subsurface Ocean Evidence Under Ice',
+    channel: 'Astrum',
+    durationSec: 840,
+    views: 320_000,
+    viewsPerSub: 1.8,
+  });
+  const offTopicScore = scoreCandidateCoherence(profile, {
+    title: 'Europa League Final Highlights 2026 | Real Madrid vs Arsenal',
+    channel: 'SportsTV',
+    durationSec: 320,
+    views: 900_000,
+  });
+  assert.equal(relevantScore.isRelevant, true);
+  assert.equal(relevantScore.isNoise, false);
+  assert.ok(relevantScore.score > offTopicScore.score + 30);
+  assert.equal(offTopicScore.isNoise, true);
+
+  // Cross-engine synthesis finds corroborated video, top documentary channel, and audience questions
+  const baseSnap = makeSnapshot('brain', 1);
+  const synSnap: FourEngineResearchSnapshot = {
+    ...baseSnap,
+    youtubeSearch: {
+      ...baseSnap.youtubeSearch,
+      query: 'europa moon subsurface ocean nasa',
+      records: [
+        {
+          ...baseSnap.youtubeSearch.records[0],
+          videoId: 'vid_eur_1',
+          title: 'Why Europa Hides an Ocean Twice Earth Size',
+          channel: 'Astrum',
+          channelId: 'UC_astrum_test',
+          views: 420_000,
+        },
+        {
+          ...baseSnap.youtubeSearch.records[0],
+          videoId: 'vid_noise_1',
+          title: 'Europa League Match Highlights Football',
+          channel: 'MatchHub',
+          channelId: 'UC_noise_test',
+          views: 800_000,
+        },
+      ],
+    },
+    opportunityRadar: {
+      ...baseSnap.opportunityRadar,
+      query: 'europa clipper ocean plume',
+      records: [
+        {
+          videoId: 'vid_eur_1',
+          url: 'https://www.youtube.com/watch?v=vid_eur_1',
+          title: 'Why Europa Hides an Ocean Twice Earth Size',
+          channel: 'Astrum',
+          channelId: 'UC_astrum_test',
+          publishedAt: '2026-01-10T00:00:00Z',
+          views: 420_000,
+          viewsPerDay: 6000,
+          subscribers: 200_000,
+          viewsPerSub: 2.1,
+          durationSeconds: 860,
+          engagementRatePct: 4.5,
+          momentumScore: 88,
+          band: 'breakout',
+          relativeToMedian: 3.2,
+          baselineKind: 'topic_median',
+          sampleConfidence: 'high',
+          query: 'europa clipper ocean plume',
+          retrievedAt: '2026-02-01T00:00:00Z',
+        },
+      ],
+    },
+    videoIntelligence: {
+      status: 'ok',
+      errors: [],
+      records: [
+        {
+          videoId: 'vid_eur_1',
+          title: 'Why Europa Hides an Ocean Twice Earth Size',
+          url: 'https://www.youtube.com/watch?v=vid_eur_1',
+          channel: 'Astrum',
+          description: 'Subsurface liquid ocean evidence under Europa ice.',
+          topComments: [
+            'How thick is the ice shell above the liquid ocean on Europa?',
+            'Nice video!',
+          ],
+          chapters: [{ timestamp: '00:00', title: 'Ice Shell Puzzle' }],
+          openingHook: 'Tidal heating keeps water liquid beneath kilometers of ice.',
+          transcriptExcerpt: 'Tidal heating keeps water liquid beneath kilometers of ice.',
+          wordCount: 9,
+          transcriptSource: 'captions',
+          retrievedAt: '2026-02-01T00:00:00Z',
+          fromCache: false,
+        },
+      ],
+    },
+  };
+
+  const report = synthesizeFourEngineBrain({
+    snapshot: synSnap,
+    topic: 'قمر اروپا و اقیانوس پنهان',
+  });
+  assert.equal(report.corroboratedVideos.length, 1);
+  assert.equal(report.corroboratedVideos[0]?.videoId, 'vid_eur_1');
+  assert.equal(report.rankedChannels[0]?.title, 'Astrum');
+  assert.equal(report.audienceQuestions.length, 1);
+  assert.ok(report.audienceQuestions[0]?.includes('ice shell'));
+  assert.equal(report.engineMetrics.youtubeSearch.noiseCount, 1);
+
+  const formattedForAi = formatFourEngineSnapshotForExternalAi(synSnap);
+  const parsedFormatted: unknown = JSON.parse(formattedForAi);
+  assert.ok(
+    typeof parsedFormatted === 'object' &&
+      parsedFormatted !== null &&
+      'localBrainPreAnalysis' in parsedFormatted,
+  );
+});
+
+void test('20. WorkspaceBrain assesses cross-tab cache hits, topic drift, next action, and coordinator ranks corroborated channels first', () => {
+  const proj: ResearchProject = {
+    id: 'p_brain',
+    name: 'Europa Ocean',
+    description: 'NASA Europa Clipper subsurface ocean science',
+    storyIds: [],
+    videoIds: [],
+    createdAt: 1700000000000,
+    updatedAt: 1700000000000,
+  };
+  const nowMs = 1_750_000_000_000;
+  const assessment = assessWorkspaceBrainState({
+    project: proj,
+    session: null,
+    currentFingerprint: 'fp_r1_proj_brain',
+    hasYtKey: true,
+    nowMs,
+    tabCaches: {
+      lastSearch: {
+        query: 'NASA Europa subsurface ocean',
+        options: {
+          order: 'relevance',
+          duration: 'medium',
+          days: 365,
+          count: 25,
+        },
+        items: [
+          {
+            id: 'v1',
+            title: 'Europa Ocean Discovery',
+            description: 'Subsurface liquid ocean evidence on Europa.',
+            channel: 'Astrum',
+            channelId: 'UC1',
+            date: '2026-01-01T00:00:00Z',
+            duration: '12:00',
+            stats: [{ label: 'Views', count: '100K' }],
+          },
+        ],
+        savedAt: nowMs - 3600_000,
+      },
+      lastRadar: {
+        query: 'Cooking pasta italian recipe',
+        order: 'viewCount',
+        duration: 'medium',
+        days: 365,
+        items: [
+          {
+            id: 'v2',
+            title: 'Best Pasta Sauce Recipe',
+            description: 'Homemade Italian pasta sauce.',
+            channel: 'ChefLab',
+            channelId: 'UC2',
+            date: '2026-01-01T00:00:00Z',
+            duration: '08:00',
+            stats: [{ label: 'Views', count: '900K' }],
+          },
+        ],
+        savedAt: nowMs - 3600_000,
+      },
+    },
+  });
+  assert.equal(assessment.matchedCacheCount, 1);
+  assert.equal(assessment.engineTabMatches[0]?.status, 'matched_fresh');
+  assert.equal(assessment.engineTabMatches[1]?.status, 'different_topic');
+  assert.equal(assessment.nextAction.target, 'stage1_export');
+
+  // Coordinator ranks relevant corroborated channels ahead of off-topic channels
+  const ytList: Video[] = [
+    {
+      id: 'off1',
+      title: 'Best Gaming PC Build 2026',
+      description: 'RTX gaming pc build guide.',
+      channel: 'TechNoise',
+      channelId: 'UC_NOISE_1',
+      date: '2026-01-02T00:00:00Z',
+      duration: '10:00',
+      stats: [{ label: 'Views', count: '500K' }],
+    },
+    {
+      id: 'rel1',
+      title: 'Europa Clipper Ice Shell Ocean Mechanism',
+      description: 'NASA Europa Clipper tidal heating and ocean chemistry.',
+      channel: 'DeepSpaceChannel',
+      channelId: 'UC_SPACE_1',
+      date: '2026-01-05T00:00:00Z',
+      duration: '14:00',
+      stats: [{ label: 'Views', count: '150K' }],
+    },
+  ];
+  const discovered = discoverTopChannelsFromLocalData({
+    ytVideos: ytList,
+    radarAnalysis: null,
+    pythonResponse: null,
+    existingTargets: [],
+    topic: 'Europa Ocean NASA',
+  });
+  assert.equal(discovered.targets[0], 'UC_SPACE_1');
+});
+
+void test('21. UI wiring enforces Stage 4 gate, Studio prompt lock, and cross-tab brain visibility', () => {
+  const pipelineSrc = fs.readFileSync('components/scout/ManualResearchPipelineCard.tsx', 'utf8');
+  assert.ok(pipelineSrc.includes('verifyStage4Authorization'));
+  assert.ok(pipelineSrc.includes('assessWorkspaceBrainState'));
+  assert.ok(pipelineSrc.includes('buildTopicSemanticProfile'));
+
+  const studioSrc = fs.readFileSync('components/scout/ProjectPromptStudio.tsx', 'utf8');
+  assert.ok(studioSrc.includes('verifyPromptGenerationAuthorization'));
+  assert.ok(studioSrc.includes('assessWorkspaceBrainState'));
+  assert.ok(studioSrc.includes('!promptAuth.authorized'));
+
+  const librarySrc = fs.readFileSync('app/(tabs)/library.tsx', 'utf8');
+  assert.ok(librarySrc.includes('assessWorkspaceBrainState'));
+  assert.ok(librarySrc.includes('projectBrains'));
+});
+
+function hasPersianScriptInString(input: string): boolean {
+  return /[\u0600-\u06FF]/.test(input);
+}

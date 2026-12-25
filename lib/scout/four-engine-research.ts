@@ -14,6 +14,7 @@ import type {
 } from './research-types';
 import type { OpportunityAnalysis } from './opportunity';
 import type { AndroidPythonScoutResponse } from './python-scout';
+import { buildCompactSnapshotBrainSummaryForAi } from './research-brain';
 import type { Options, Video } from './youtube';
 
 /**
@@ -1071,6 +1072,11 @@ export function formatFourEngineSnapshotForExternalAi(
     ...(snapshot.videoIntelligence
       ? {
           videoIntelligence: snapshot.videoIntelligence,
+        }
+      : {}),
+    ...(buildCompactSnapshotBrainSummaryForAi({ snapshot })
+      ? {
+          localBrainPreAnalysis: buildCompactSnapshotBrainSummaryForAi({ snapshot }),
         }
       : {}),
   };
