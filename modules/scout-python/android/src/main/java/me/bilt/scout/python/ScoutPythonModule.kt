@@ -2,7 +2,10 @@ package me.bilt.scout.python
 
 import android.content.ActivityNotFoundException
 import android.content.ClipData
+import android.content.ContentValues
 import android.content.Intent
+import android.os.Build
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -10,6 +13,7 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import java.io.File
+import java.nio.charset.StandardCharsets
 import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentHashMap
@@ -267,6 +271,89 @@ class ScoutPythonModule : Module() {
         promise.reject(
           "PYTHON_SCOUT_SHARE_FAILED",
           error.localizedMessage ?: "Could not share the Excel workbook.",
+          error,
+        )
+      }
+    }
+
+    AsyncFunction("saveTextToDownloads") { fileName: String, content: String, mimeType: String, promise: Promise ->
+      try {
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-').take(120).ifEmpty { "mohsen-scout-export.txt" }
+        val cleanMime = mimeType.substringBefore(';').trim().ifEmpty { "text/plain" }
+        val bytes = content.toByteArray(StandardCharsets.UTF_8)
+        val context = applicationContext()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          val resolver = context.contentResolver
+          val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, safeName)
+            put(MediaStore.Downloads.MIME_TYPE, cleanMime)
+            put(MediaStore.Downloads.IS_PENDING, 1)
+          }
+          val itemUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Could not create file in Android Downloads.")
+          try {
+            resolver.openOutputStream(itemUri)?.use { stream ->
+              stream.write(bytes)
+              stream.flush()
+            } ?: throw IllegalStateException("Could not open Downloads output stream.")
+            values.clear()
+            values.put(MediaStore.Downloads.IS_PENDING, 0)
+            resolver.update(itemUri, values, null, null)
+            promise.resolve(mapOf("ok" to true, "uri" to itemUri.toString(), "bytesWritten" to bytes.size))
+          } catch (writeErr: Exception) {
+            resolver.delete(itemUri, null, null)
+            throw writeErr
+          }
+        } else {
+          // Pre-Android 10 devices do not have scoped MediaStore.Downloads; signal caller to use FileProvider share.
+          promise.resolve(mapOf("ok" to false, "unsupported" to true))
+        }
+      } catch (error: Exception) {
+        promise.reject(
+          "SCOUT_DOWNLOAD_FAILED",
+          error.localizedMessage ?: "Could not save file to Downloads.",
+          error,
+        )
+      }
+    }
+
+    AsyncFunction("shareTextFile") { fileName: String, content: String, mimeType: String, promise: Promise ->
+      try {
+        val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-').take(120).ifEmpty { "mohsen-scout-export.txt" }
+        val cleanMime = mimeType.substringBefore(';').trim().ifEmpty { "text/plain" }
+        val context = applicationContext()
+        val exportDir = File(context.filesDir, "scout-exports").canonicalFile
+        if (!exportDir.exists() && !exportDir.mkdirs()) {
+          throw IllegalStateException("Could not create export cache directory.")
+        }
+        val exportFile = File(exportDir, safeName).canonicalFile
+        if (exportFile.parentFile != exportDir) {
+          throw IllegalArgumentException("Invalid export file name.")
+        }
+        exportFile.writeText(content, StandardCharsets.UTF_8)
+        val uri = FileProvider.getUriForFile(
+          context,
+          context.packageName + ".scout-python.files",
+          exportFile,
+        )
+        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+          type = cleanMime
+          putExtra(Intent.EXTRA_STREAM, uri)
+          putExtra(Intent.EXTRA_TITLE, safeName)
+          clipData = ClipData.newUri(context.contentResolver, safeName, uri)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(sendIntent, safeName).apply {
+          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
+        promise.resolve(mapOf("ok" to true, "uri" to uri.toString(), "bytesWritten" to exportFile.length().toInt()))
+      } catch (error: Exception) {
+        promise.reject(
+          "SCOUT_SHARE_FILE_FAILED",
+          error.localizedMessage ?: "Could not share UTF-8 file.",
           error,
         )
       }

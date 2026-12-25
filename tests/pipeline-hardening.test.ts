@@ -1,8 +1,17 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { getCosyVoiceInstruction } from '../lib/scout/channel-blueprint';
 import {
+  extractJsonPayloadFromImportText,
+  validateAndImportDiscoveryResponse,
+  validateAndImportFollowupResponse,
+  validateAndImportScriptAuditResponse,
+} from '../lib/scout/external-research-import';
+import {
+  buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
+  buildFollowupRequestPackage,
   buildScriptAuditRequestPackage,
   computeNextFollowupRoundIndex,
   computeProjectFingerprintFromPrefs,
@@ -25,6 +34,7 @@ import {
   estimateCoordinatorQuotaUnits,
   parseDurationLabelToSeconds,
 } from '../lib/scout/research-coordinator';
+import { RESEARCH_PACKAGE_SCHEMA_VERSION } from '../lib/scout/research-engine-catalog';
 import {
   isLikelyShortsFarmOrOffTopicCandidate,
   MERGED_ENGINE_RECORD_CAP,
@@ -800,4 +810,201 @@ void test('11. Humanizer & two-file checker detect CosyVoice structure, preserve
     mode: 'long',
   });
   assert.ok(budgetCheck.findings.some((f) => f.id === 'target-word-count-out-of-range'));
+});
+
+void test('12. extractJsonPayloadFromImportText recovers Markdown-escaped JSON and bidi/BOM marks while blocking prototype pollution and truncation', () => {
+  const escapedAiReply =
+    '\uFEFF\u200EHere is the result:\n' +
+    '\\`\\`\\`json\n' +
+    '\\{\n' +
+    '  "packageType": "mohsen-scout-external-ai-response",\n' +
+    '  "requestId": "disc\\_r1\\_test\\_abc123",\n' +
+    '  "warnings": \\[\n' +
+    '    "No live volume metric available."\n' +
+    '  \\]\n' +
+    '\\}\n' +
+    '\\`\\`\\`';
+  const parsed = extractJsonPayloadFromImportText(escapedAiReply);
+  assert.equal(parsed.ok, true);
+  if (parsed.ok) {
+    assert.equal(parsed.data.requestId, 'disc_r1_test_abc123');
+    assert.deepEqual(parsed.data.warnings, ['No live volume metric available.']);
+  }
+
+  // Prototype-pollution keys MUST still be blocked even after markdown unescape
+  const poisoned = '\\{ "__proto__": \\{ "admin": true \\} \\}';
+  const blocked = extractJsonPayloadFromImportText(poisoned);
+  assert.equal(blocked.ok, false);
+  if (!blocked.ok) {
+    assert.match(blocked.error, /__proto__/);
+  }
+
+  // Truncated JSON reports an explicit truncation error
+  const truncated = '{"packageType":"mohsen-scout-external-ai-response","limitations":["cut off';
+  const truncRes = extractJsonPayloadFromImportText(truncated);
+  assert.equal(truncRes.ok, false);
+  if (!truncRes.ok) {
+    assert.match(truncRes.error, /ناقص|بریده‌شده/);
+  }
+});
+
+void test('13. requestId reuse override and acceptedRequestIds work cleanly while rejecting foreign IDs', () => {
+  const discPkg1 = buildDiscoveryRequestPackage({
+    projectId: 'proj_req',
+    topic: 'Europa Ocean',
+    useResearchIdentityFingerprint: true,
+    requestId: 'disc_r1_fixed_id_01',
+  });
+  const discPkg2 = buildDiscoveryRequestPackage({
+    projectId: 'proj_req',
+    topic: 'Europa Ocean',
+    useResearchIdentityFingerprint: true,
+    requestId: 'disc_r1_fixed_id_02',
+  });
+  assert.equal(discPkg1.metadata.requestId, 'disc_r1_fixed_id_01');
+  assert.equal(discPkg2.metadata.requestId, 'disc_r1_fixed_id_02');
+
+  const fp = discPkg1.metadata.researchFingerprint ?? discPkg1.metadata.projectFingerprint;
+  const responseBody = JSON.stringify({
+    packageType: 'mohsen-scout-external-ai-response',
+    schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+    requestId: 'disc_r1_fixed_id_01',
+    projectFingerprint: fp,
+    stage: 'discovery',
+    roundIndex: 1,
+    youtubeSearch: { query: 'Europa ocean JWST' },
+    opportunityRadar: { query: 'Europa plume breakout' },
+  });
+
+  // Accepted via acceptedRequestIds even when latest package ID changed
+  const accepted = validateAndImportDiscoveryResponse({
+    rawText: responseBody,
+    topic: 'Europa Ocean',
+    expectedRequestId: 'disc_r1_fixed_id_02',
+    acceptedRequestIds: ['disc_r1_fixed_id_01', 'disc_r1_fixed_id_02'],
+    expectedProjectFingerprint: fp,
+    expectedRoundIndex: 1,
+  });
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.matchedRequestId, 'disc_r1_fixed_id_01');
+
+  // Foreign ID MUST still be rejected
+  const foreign = validateAndImportDiscoveryResponse({
+    rawText: responseBody,
+    topic: 'Europa Ocean',
+    expectedRequestId: 'disc_r1_other_99',
+    acceptedRequestIds: ['disc_r1_other_99'],
+    expectedProjectFingerprint: fp,
+    expectedRoundIndex: 1,
+  });
+  assert.equal(foreign.ok, false);
+
+  // Follow-up & Stage D also accept acceptedRequestIds and return matchedRequestId
+  const fupRes = validateAndImportFollowupResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: 'fup_r2_old',
+      projectFingerprint: fp,
+      stage: 'followup',
+      roundIndex: 2,
+      gapProgress: [{ gapId: 'gap_1', status: 'resolved', summary: 'Added NASA release.' }],
+    }),
+    expectedRequestId: 'fup_r2_new',
+    acceptedRequestIds: ['fup_r2_old', 'fup_r2_new'],
+    expectedProjectFingerprint: fp,
+    expectedRoundIndex: 2,
+  });
+  assert.equal(fupRes.ok, true);
+  assert.equal(fupRes.matchedRequestId, 'fup_r2_old');
+
+  const audRes = validateAndImportScriptAuditResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: 'aud_r1_old',
+      projectFingerprint: fp,
+      stage: 'script_audit',
+      overallScore: 86,
+      humanScore: 84,
+      rhythmScore: 88,
+      epistemicScore: 90,
+      ttsScore: 85,
+      issues: [],
+      fixPromptEn: '',
+    }),
+    expectedRequestId: 'aud_r1_new',
+    acceptedRequestIds: ['aud_r1_old', 'aud_r1_new'],
+    expectedProjectFingerprint: fp,
+  });
+  assert.equal(audRes.ok, true);
+  assert.equal(audRes.matchedRequestId, 'aud_r1_old');
+});
+
+void test('14. Stage A, Stage B, Follow-up, and Stage D packages all require ONE downloadable .json file with no markdown escapes', () => {
+  const fp = 'fp_r1_download_contract';
+  const session = makeSession(fp);
+  const disc = buildDiscoveryRequestPackage({
+    projectId: 'proj_dl',
+    topic: 'Magnetar Flares',
+    useResearchIdentityFingerprint: true,
+  });
+  assert.ok(disc.content.includes('stage_a_discovery_response.json'));
+  assert.ok(disc.content.includes('EXACTLY ONE downloadable UTF-8 JSON file'));
+  assert.ok(disc.content.includes('ZERO Markdown backslash escapes'));
+
+  const cur = buildCurationRequestPackage({
+    projectId: 'proj_dl',
+    topic: 'Magnetar Flares',
+    snapshot: makeSnapshot('dl', 2),
+    useResearchIdentityFingerprint: true,
+  });
+  assert.ok(cur.content.includes('stage_b_curation_response.json'));
+  assert.ok(cur.content.includes('EXACTLY ONE downloadable UTF-8 JSON file'));
+
+  const fup = buildFollowupRequestPackage({
+    projectId: 'proj_dl',
+    topic: 'Magnetar Flares',
+    session,
+    gaps: ['Need newer primary ApJ reference.'],
+    useResearchIdentityFingerprint: true,
+  });
+  assert.ok(fup.content.includes('followup_r2_response.json'));
+  assert.ok(fup.content.includes('EXACTLY ONE downloadable UTF-8 JSON file'));
+
+  const audit = auditEnglishScriptForHumanAndTts('Short test script sentence.', {
+    mode: 'short',
+    targetLength: '45-60s',
+  });
+  const audPkg = buildScriptAuditRequestPackage({
+    projectId: 'proj_dl',
+    topic: 'Magnetar Flares',
+    scriptText: 'Short test script sentence.',
+    localAudit: audit,
+    useResearchIdentityFingerprint: true,
+  });
+  assert.ok(audPkg.content.includes('stage_d_script_audit_response.json'));
+  assert.ok(audPkg.content.includes('EXACTLY ONE downloadable UTF-8 JSON file'));
+});
+
+void test('15. Android export uses direct MediaStore Downloads and FileProvider share before SAF, and UI exposes clean Copy/Download and Paste/Upload pairs', () => {
+  const ioSrc = fs.readFileSync('lib/scout/text-file-io.ts', 'utf8');
+  const dlIdx = ioSrc.indexOf('saveAndroidTextToDownloads');
+  const streamIdx = ioSrc.indexOf('shareAndroidTextFile');
+  const safIdx = ioSrc.indexOf('requestDirectoryPermissionsAsync');
+  assert.ok(dlIdx > 0 && streamIdx > dlIdx && safIdx > streamIdx);
+
+  const pipelineSrc = fs.readFileSync('components/scout/ManualResearchPipelineCard.tsx', 'utf8');
+  assert.ok(pipelineSrc.includes('title="کپی"'));
+  assert.ok(pipelineSrc.includes('title="دریافت"'));
+  assert.ok(pipelineSrc.includes('title="چسباندن"'));
+  assert.ok(pipelineSrc.includes('title="آپلود"'));
+  assert.ok(pipelineSrc.includes('resolveReusableRequestId'));
+  assert.ok(pipelineSrc.includes('collectAcceptedRequestIds'));
+
+  const studioSrc = fs.readFileSync('components/scout/ProjectPromptStudio.tsx', 'utf8');
+  assert.ok(studioSrc.includes('title="دریافت"'));
+  assert.ok(studioSrc.includes('title="چسباندن"'));
+  assert.ok(studioSrc.includes('title="آپلود"'));
+  assert.equal(studioSrc.includes('Share.share'), false);
 });

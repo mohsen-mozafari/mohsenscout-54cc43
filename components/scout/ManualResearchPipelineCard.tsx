@@ -183,6 +183,50 @@ function findLatestPackage(
   return undefined;
 }
 
+function resolveReusableRequestId(
+  session: ExternalResearchSession | null | undefined,
+  stage: ResearchPackageMetadata['stage'],
+  roundIndex: number,
+  fingerprint: string,
+): string | undefined {
+  const list = session?.packages ?? [];
+  const imports = session?.imports ?? [];
+  for (let i = list.length - 1; i >= 0; i -= 1) {
+    const pkg = list[i];
+    if (pkg.stage !== stage || pkg.roundIndex !== roundIndex) continue;
+    const pkgFp = pkg.researchFingerprint ?? pkg.projectFingerprint;
+    if (pkgFp !== fingerprint) continue;
+    const alreadyImported = imports.some((imp) => imp.valid && imp.requestId === pkg.requestId);
+    if (!alreadyImported) return pkg.requestId;
+  }
+  return undefined;
+}
+
+function collectAcceptedRequestIds(
+  session: ExternalResearchSession | null | undefined,
+  stage: ResearchPackageMetadata['stage'],
+  roundIndex: number,
+  fingerprint: string,
+): string[] {
+  const ids: string[] = [];
+  for (const pkg of session?.packages ?? []) {
+    if (pkg.stage !== stage || pkg.roundIndex !== roundIndex) continue;
+    const pkgFp = pkg.researchFingerprint ?? pkg.projectFingerprint;
+    if (pkgFp !== fingerprint) continue;
+    if (!ids.includes(pkg.requestId)) ids.push(pkg.requestId);
+  }
+  return ids;
+}
+
+function appendPackageIfNew(
+  existing: ResearchPackageMetadata[] | undefined,
+  meta: ResearchPackageMetadata,
+): ResearchPackageMetadata[] {
+  const list = existing ?? [];
+  if (list.some((p) => p.requestId === meta.requestId)) return list;
+  return [...list, meta];
+}
+
 function statusBadgeLabel(status: EngineExecutionStatus | EngineRunStatus | undefined): string {
   switch (status) {
     case 'ok':
@@ -475,9 +519,11 @@ export function ManualResearchPipelineCard({
       flashNotice(
         res.method === 'web-download'
           ? `فایل «${fileName}» دانلود شد؛ آن را به هوش مصنوعی دلخواه خود بدهید.`
-          : res.method === 'android-saf'
-            ? `فایل کامل «${fileName}» در پوشه انتخابی اندروید ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
-            : `فایل «${fileName}» برای اشتراک‌گذاری آماده شد.`,
+          : res.method === 'android-downloads'
+            ? `فایل کامل «${fileName}» مستقیم در پوشه Downloads ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
+            : res.method === 'android-saf'
+              ? `فایل کامل «${fileName}» در پوشه انتخابی اندروید ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
+              : `فایل کامل «${fileName}» برای ارسال/ذخیره آماده شد.`,
       );
     } else {
       await Clipboard.setStringAsync(content).catch(() => undefined);
@@ -491,21 +537,24 @@ export function ManualResearchPipelineCard({
       return;
     }
     const ytKey = await getKey();
+    const roundIndex = (session?.roundsCompleted ?? 0) + 1;
+    const reuseId = resolveReusableRequestId(session, 'discovery', roundIndex, fingerprint);
     const pkg = buildDiscoveryRequestPackage({
       projectId,
       topic,
       brief,
       prefs,
-      roundIndex: (session?.roundsCompleted ?? 0) + 1,
+      roundIndex,
       isAndroid,
       hasYouTubeApiKey: Boolean(ytKey),
       creatorSeedReferences,
       useResearchIdentityFingerprint: true,
+      requestId: reuseId,
     });
     const next = ensureBaseSession({
       workflowState: 'discovery_package_ready',
       activeRequestId: pkg.metadata.requestId,
-      packages: [...(session?.packages ?? []), pkg.metadata],
+      packages: appendPackageIfNew(session?.packages, pkg.metadata),
     });
     onSaveSession(next);
     setActiveImportStage('discovery');
@@ -520,6 +569,8 @@ export function ManualResearchPipelineCard({
       );
       return;
     }
+    const roundIndex = Math.max(1, session.roundsCompleted || 1);
+    const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
     const pkg = buildCurationRequestPackage({
       projectId,
       topic,
@@ -527,14 +578,15 @@ export function ManualResearchPipelineCard({
       prefs,
       plan: session.plan,
       snapshot: session.researchSnapshot,
-      roundIndex: Math.max(1, session.roundsCompleted || 1),
+      roundIndex,
       parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
       useResearchIdentityFingerprint: true,
+      requestId: reuseId,
     });
     const next = ensureBaseSession({
       workflowState: 'curation_package_ready',
       activeRequestId: pkg.metadata.requestId,
-      packages: [...(session.packages ?? []), pkg.metadata],
+      packages: appendPackageIfNew(session?.packages, pkg.metadata),
     });
     onSaveSession(next);
     setActiveImportStage('curation');
@@ -561,6 +613,8 @@ export function ManualResearchPipelineCard({
         : gate.gaps.length > 0
           ? gate.gaps
           : ['Find newer primary scientific sources and stronger differentiated viral angles.'];
+    const roundIndex = computeNextFollowupRoundIndex(session.roundsCompleted);
+    const reuseId = resolveReusableRequestId(session, 'followup', roundIndex, fingerprint);
     const pkg = buildFollowupRequestPackage({
       projectId,
       topic,
@@ -569,11 +623,12 @@ export function ManualResearchPipelineCard({
       session,
       gaps,
       useResearchIdentityFingerprint: true,
+      requestId: reuseId,
     });
     const next = ensureBaseSession({
       workflowState: 'followup_package_ready',
       activeRequestId: pkg.metadata.requestId,
-      packages: [...(session.packages ?? []), pkg.metadata],
+      packages: appendPackageIfNew(session?.packages, pkg.metadata),
     });
     onSaveSession(next);
     setActiveImportStage('followup');
@@ -590,18 +645,24 @@ export function ManualResearchPipelineCard({
       return;
     }
     if (stage === 'discovery') {
-      const expectedId =
-        findLatestPackage(session, 'discovery')?.requestId ?? session?.activeRequestId;
+      const discPkg = findLatestPackage(session, 'discovery');
+      const expectedId = discPkg?.requestId ?? session?.activeRequestId;
       if (!expectedId) {
         setErrorMsg('ابتدا بسته مرحله ۱ را بسازید تا requestId ثبت شود.');
         return;
       }
-      const discPkg = findLatestPackage(session, 'discovery');
       const expectedRound = discPkg?.roundIndex ?? Math.max(1, (session?.roundsCompleted ?? 0) + 1);
+      const acceptedRequestIds = collectAcceptedRequestIds(
+        session,
+        'discovery',
+        expectedRound,
+        fingerprint,
+      );
       const res = validateAndImportDiscoveryResponse({
         rawText: trimmed,
         topic,
         expectedRequestId: expectedId,
+        acceptedRequestIds,
         expectedProjectFingerprint: fingerprint,
         expectedRoundIndex: expectedRound,
       });
@@ -609,19 +670,20 @@ export function ManualResearchPipelineCard({
         setErrorMsg(`پاسخ مرحله ۱ رد شد: ${res.errors.join(' | ')}`);
         return;
       }
+      const boundId = res.matchedRequestId ?? expectedId;
       const boundPlan: EngineExecutionPlan = {
         ...res.plan,
         source: 'external_ai_validated',
         executionSource: 'external_ai_validated',
-        approvedRequestId: expectedId,
+        approvedRequestId: boundId,
         approvedRoundIndex: expectedRound,
         approvedFingerprint: fingerprint,
         userAdjustedFields: [],
         followupUpdatedEngines: undefined,
       };
       const importRec: ResearchImportRecord = {
-        id: `disc_${expectedId}`,
-        requestId: expectedId,
+        id: `disc_${boundId}`,
+        requestId: boundId,
         stage: 'discovery',
         roundIndex: expectedRound,
         projectFingerprint: fingerprint,
@@ -656,9 +718,16 @@ export function ManualResearchPipelineCard({
         return;
       }
       const curationRound = Math.max(1, session.roundsCompleted || 1);
+      const acceptedRequestIds = collectAcceptedRequestIds(
+        session,
+        'curation',
+        curationRound,
+        fingerprint,
+      );
       const res = validateAndImportCurationResponse({
         rawText: trimmed,
         expectedRequestId: expectedId,
+        acceptedRequestIds,
         expectedProjectFingerprint: fingerprint,
         expectedRoundIndex: curationRound,
         snapshot: session.researchSnapshot,
@@ -667,6 +736,7 @@ export function ManualResearchPipelineCard({
         setErrorMsg(`پاسخ مرحله ۲ رد شد: ${res.errors.join(' | ')}`);
         return;
       }
+      const boundId = res.matchedRequestId ?? expectedId;
       const mergedExternal = [...res.externalSources];
       const gate = evaluateLocalCompletenessGate({
         snapshot: session.researchSnapshot,
@@ -689,8 +759,8 @@ export function ManualResearchPipelineCard({
         executionLog: session.executionLog,
       });
       const importRec: ResearchImportRecord = {
-        id: `cur_${expectedId}`,
-        requestId: expectedId,
+        id: `cur_${boundId}`,
+        requestId: boundId,
         stage: 'curation',
         roundIndex: curationRound,
         projectFingerprint: fingerprint,
@@ -736,9 +806,16 @@ export function ManualResearchPipelineCard({
       return;
     }
     const nextRound = computeNextFollowupRoundIndex(session.roundsCompleted);
+    const acceptedRequestIds = collectAcceptedRequestIds(
+      session,
+      'followup',
+      nextRound,
+      fingerprint,
+    );
     const res = validateAndImportFollowupResponse({
       rawText: trimmed,
       expectedRequestId: expectedId,
+      acceptedRequestIds,
       expectedProjectFingerprint: fingerprint,
       expectedRoundIndex: nextRound,
     });
@@ -746,6 +823,7 @@ export function ManualResearchPipelineCard({
       setErrorMsg(`پاسخ پیگیری رد شد: ${res.errors.join(' | ')}`);
       return;
     }
+    const boundId = res.matchedRequestId ?? expectedId;
     const existingUrls = new Set(session.externalSources.map((s) => s.url.toLowerCase()));
     const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
     const mergedExternal = [...session.externalSources, ...addedExternal];
@@ -834,8 +912,8 @@ export function ManualResearchPipelineCard({
       currentFingerprint: fingerprint,
     });
     const importRec: ResearchImportRecord = {
-      id: `fup_${expectedId}`,
-      requestId: expectedId,
+      id: `fup_${boundId}`,
+      requestId: boundId,
       stage: 'followup',
       roundIndex: nextRound,
       projectFingerprint: fingerprint,
@@ -1197,17 +1275,15 @@ export function ManualResearchPipelineCard({
           </PressableFeedback>
         </View>
         <View style={styles.btnRow}>
-          {(Platform.OS === 'web' || Platform.OS === 'android') && (
-            <Action
-              title="انتخاب فایل (.json/.md)"
-              onPress={() => void handlePickFileForStage(stage)}
-              icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
-            />
-          )}
           <Action
-            title="چسباندن از کلیپ‌بورد"
+            title="چسباندن"
             onPress={() => void handlePasteFromClipboard()}
             icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={2} />}
+          />
+          <Action
+            title="آپلود"
+            onPress={() => void handlePickFileForStage(stage)}
+            icon={<FileUp size={13} color={palette.text} strokeWidth={2} />}
           />
         </View>
         {safCandidates && safCandidates.stage === stage && safCandidates.items.length > 0 && (
@@ -1406,7 +1482,12 @@ export function ManualResearchPipelineCard({
           </Text>
           <View style={styles.btnRow}>
             <Action
-              title="ساخت بسته مرحله ۱"
+              title="کپی"
+              onPress={() => void handleExportDiscovery(true)}
+              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+            />
+            <Action
+              title="دریافت"
               primary={autoStep === 1}
               onPress={() => void handleExportDiscovery(false)}
               icon={
@@ -1417,17 +1498,20 @@ export function ManualResearchPipelineCard({
                 />
               }
             />
+          </View>
+          <View style={styles.btnRow}>
             <Action
-              title="کپی بسته ۱"
-              onPress={() => void handleExportDiscovery(true)}
-              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+              title="چسباندن"
+              onPress={() => {
+                setActiveImportStage('discovery');
+                setErrorMsg('');
+                void handlePasteFromClipboard();
+              }}
+              icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
             />
             <Action
-              title="Import پاسخ ۱"
-              onPress={() => {
-                setActiveImportStage(activeImportStage === 'discovery' ? null : 'discovery');
-                setErrorMsg('');
-              }}
+              title="آپلود"
+              onPress={() => void handlePickFileForStage('discovery')}
               icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
             />
           </View>
@@ -1589,7 +1673,13 @@ export function ManualResearchPipelineCard({
           </Text>
           <View style={styles.btnRow}>
             <Action
-              title="ساخت بسته مرحله ۲"
+              title="کپی"
+              disabled={!snapshotLink.linked}
+              onPress={() => void handleExportCuration(true)}
+              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+            />
+            <Action
+              title="دریافت"
               primary={autoStep === 3 && snapshotLink.linked}
               disabled={!snapshotLink.linked}
               onPress={() => void handleExportCuration(false)}
@@ -1601,19 +1691,22 @@ export function ManualResearchPipelineCard({
                 />
               }
             />
+          </View>
+          <View style={styles.btnRow}>
             <Action
-              title="کپی بسته ۲"
-              disabled={!snapshotLink.linked}
-              onPress={() => void handleExportCuration(true)}
-              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-            />
-            <Action
-              title="Import پاسخ ۲"
+              title="چسباندن"
               disabled={!snapshotLink.linked}
               onPress={() => {
-                setActiveImportStage(activeImportStage === 'curation' ? null : 'curation');
+                setActiveImportStage('curation');
                 setErrorMsg('');
+                void handlePasteFromClipboard();
               }}
+              icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
+            />
+            <Action
+              title="آپلود"
+              disabled={!snapshotLink.linked}
+              onPress={() => void handlePickFileForStage('curation')}
               icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
             />
           </View>
@@ -1646,37 +1739,55 @@ export function ManualResearchPipelineCard({
               </View>
 
               {!gate.sufficiencyMet && (
-                <View style={styles.btnRow}>
-                  <Action
-                    title="ساخت بسته پیگیری (Follow-up)"
-                    primary={!session.completenessOverride?.enabled}
-                    onPress={() => void handleExportFollowup(false)}
-                    icon={
-                      <Download
-                        size={13}
-                        color={
-                          !session.completenessOverride?.enabled ? palette.black : palette.amber
-                        }
-                        strokeWidth={2}
-                      />
-                    }
-                  />
-                  <Action
-                    title="Import پاسخ پیگیری"
-                    onPress={() =>
-                      setActiveImportStage(activeImportStage === 'followup' ? null : 'followup')
-                    }
-                    icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
-                  />
-                  <PressableFeedback
-                    onPress={() => setOverrideOpen((v) => !v)}
-                    style={styles.miniChip}
-                  >
-                    <Text style={[styles.miniChipText, styles.faRtl]}>
-                      {overrideOpen ? 'بستن عبور استثنایی' : 'تایید دستی (Override)'}
-                    </Text>
-                  </PressableFeedback>
-                </View>
+                <>
+                  <View style={styles.btnRow}>
+                    <Action
+                      title="کپی"
+                      onPress={() => void handleExportFollowup(true)}
+                      icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+                    />
+                    <Action
+                      title="دریافت"
+                      primary={!session.completenessOverride?.enabled}
+                      onPress={() => void handleExportFollowup(false)}
+                      icon={
+                        <Download
+                          size={13}
+                          color={
+                            !session.completenessOverride?.enabled ? palette.black : palette.amber
+                          }
+                          strokeWidth={2}
+                        />
+                      }
+                    />
+                  </View>
+                  <View style={styles.btnRow}>
+                    <Action
+                      title="چسباندن"
+                      onPress={() => {
+                        setActiveImportStage('followup');
+                        setErrorMsg('');
+                        void handlePasteFromClipboard();
+                      }}
+                      icon={
+                        <ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />
+                      }
+                    />
+                    <Action
+                      title="آپلود"
+                      onPress={() => void handlePickFileForStage('followup')}
+                      icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                    />
+                    <PressableFeedback
+                      onPress={() => setOverrideOpen((v) => !v)}
+                      style={styles.miniChip}
+                    >
+                      <Text style={[styles.miniChipText, styles.faRtl]}>
+                        {overrideOpen ? 'بستن عبور استثنایی' : 'تایید دستی (Override)'}
+                      </Text>
+                    </PressableFeedback>
+                  </View>
+                </>
               )}
 
               {renderInlineImportDrawer('followup')}

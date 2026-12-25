@@ -45,6 +45,16 @@ type NativeScoutPythonModule = {
   pruneWorkbooks?: () => Promise<number>;
   getWorkbookStats?: () => Promise<{ count: number; bytes: number }>;
   clearWorkbooks?: (retainLatest: number) => Promise<{ removed: number; freedBytes: number }>;
+  saveTextToDownloads?: (
+    fileName: string,
+    content: string,
+    mimeType: string,
+  ) => Promise<{ ok: boolean; uri?: string; bytesWritten?: number; unsupported?: boolean }>;
+  shareTextFile?: (
+    fileName: string,
+    content: string,
+    mimeType: string,
+  ) => Promise<{ ok: boolean; uri?: string; bytesWritten?: number }>;
 };
 
 let pythonScanCounter = 0;
@@ -198,5 +208,52 @@ export async function clearAndroidPythonWorkbooks(
     return { removed, freedBytes };
   } catch {
     return { removed: 0, freedBytes: 0 };
+  }
+}
+
+export async function saveAndroidTextToDownloads(
+  fileName: string,
+  content: string,
+  mimeType: string,
+): Promise<{ ok: boolean; uri?: string; bytesWritten?: number; unsupported?: boolean }> {
+  if (Platform.OS !== 'android') return { ok: false, unsupported: true };
+  try {
+    const mod = nativeModule();
+    if (typeof mod.saveTextToDownloads !== 'function') return { ok: false, unsupported: true };
+    const result = await mod.saveTextToDownloads(fileName, content, mimeType);
+    return {
+      ok: result.ok,
+      uri: typeof result.uri === 'string' ? result.uri : undefined,
+      bytesWritten:
+        typeof result.bytesWritten === 'number' && Number.isFinite(result.bytesWritten)
+          ? result.bytesWritten
+          : undefined,
+      unsupported: result.unsupported === true,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+export async function shareAndroidTextFile(
+  fileName: string,
+  content: string,
+  mimeType: string,
+): Promise<{ ok: boolean; uri?: string; bytesWritten?: number }> {
+  if (Platform.OS !== 'android') return { ok: false };
+  try {
+    const mod = nativeModule();
+    if (typeof mod.shareTextFile !== 'function') return { ok: false };
+    const result = await mod.shareTextFile(fileName, content, mimeType);
+    return {
+      ok: result.ok,
+      uri: typeof result.uri === 'string' ? result.uri : undefined,
+      bytesWritten:
+        typeof result.bytesWritten === 'number' && Number.isFinite(result.bytesWritten)
+          ? result.bytesWritten
+          : undefined,
+    };
+  } catch {
+    return { ok: false };
   }
 }

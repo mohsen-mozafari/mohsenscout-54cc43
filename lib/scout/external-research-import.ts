@@ -113,6 +113,50 @@ function asPlainObject(value: unknown): Record<string, unknown> | null {
   return parsed.success ? parsed.data : null;
 }
 
+const INVISIBLE_CTRL_RE = /[\uFEFF\u200B-\u200F\u202A-\u202E\u2060-\u2069]/g;
+
+/**
+ * Safely unescapes Markdown-escaped structural punctuation (e.g. `\[`, `\]`, `\{`, `\}`, `\_`, `\*`, `` \` ``, `\~`)
+ * produced by some chat AI UIs when rendering JSON in prose, without touching valid escaped backslashes (`\\[` stays `\\[`).
+ */
+function unescapeMarkdownJsonPunctuation(text: string): string {
+  return text.replace(/(\\+)([[\]{}_*`~])/g, (_full, slashes: string, ch: string) => {
+    // Odd number of backslashes means the punctuation char itself was markdown-escaped.
+    if (slashes.length % 2 === 1) {
+      return `${slashes.slice(0, -1)}${ch}`;
+    }
+    return `${slashes}${ch}`;
+  });
+}
+
+function tryParseJsonCandidate(
+  candidate: string,
+):
+  | { status: 'ok'; data: Record<string, unknown> }
+  | { status: 'forbidden'; error: string }
+  | { status: 'invalid' } {
+  try {
+    const parsed: unknown = JSON.parse(candidate);
+    const obj = asPlainObject(parsed);
+    if (!obj) return { status: 'invalid' };
+    // Check raw JSON text too because JSON.parse handles `__proto__` specially as an own property
+    const rawKeyMatch = /"(?:__proto__|constructor|prototype)"\s*:/i.exec(candidate);
+    if (rawKeyMatch) {
+      return {
+        status: 'forbidden',
+        error: `کلید ناامن (${rawKeyMatch[0].replace(/["\s:]/g, '')}) در پاسخ JSON شناسایی و مسدود شد.`,
+      };
+    }
+    const badKey = containsForbiddenKey(obj);
+    if (badKey) {
+      return { status: 'forbidden', error: `کلید ناامن (${badKey}) در پاسخ JSON مسدود شد.` };
+    }
+    return { status: 'ok', data: obj };
+  } catch {
+    return { status: 'invalid' };
+  }
+}
+
 export function extractJsonPayloadFromImportText(rawText: string):
   | {
       ok: true;
@@ -122,50 +166,80 @@ export function extractJsonPayloadFromImportText(rawText: string):
       ok: false;
       error: string;
     } {
-  const trimmed = rawText.trim();
-  if (!trimmed) {
+  const cleaned = rawText.replace(INVISIBLE_CTRL_RE, '').trim();
+  if (!cleaned) {
     return { ok: false, error: 'متن ورودی خالی است.' };
   }
-  if (utf8ByteSize(trimmed) > 4_000_000) {
+  if (utf8ByteSize(cleaned) > 4_000_000) {
     return { ok: false, error: 'حجم پاسخ بیش از حد مجاز (۴ مگابایت UTF-8) است.' };
   }
 
-  const candidates: string[] = [trimmed];
-  const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
-  let match: RegExpExecArray | null = fencedRegex.exec(trimmed);
-  while (match !== null) {
-    const inner = match[1]?.trim();
-    if (inner) candidates.push(inner);
-    match = fencedRegex.exec(trimmed);
-  }
-
-  const firstBrace = trimmed.indexOf('{');
-  const lastBrace = trimmed.lastIndexOf('}');
-  if (firstBrace >= 0 && lastBrace > firstBrace) {
-    candidates.push(trimmed.slice(firstBrace, lastBrace + 1));
-  }
-
-  for (const candidate of candidates) {
-    try {
-      const parsed: unknown = JSON.parse(candidate);
-      const obj = asPlainObject(parsed);
-      if (!obj) continue;
-      // Check raw JSON text too because JSON.parse handles `__proto__` specially as an own property
-      const rawKeyMatch = /"(?:__proto__|constructor|prototype)"\s*:/i.exec(candidate);
-      if (rawKeyMatch) {
-        return {
-          ok: false,
-          error: `کلید ناامن (${rawKeyMatch[0].replace(/["\s:]/g, '')}) در پاسخ JSON شناسایی و مسدود شد.`,
-        };
-      }
-      const badKey = containsForbiddenKey(obj);
-      if (badKey) {
-        return { ok: false, error: `کلید ناامن (${badKey}) در پاسخ JSON مسدود شد.` };
-      }
-      return { ok: true, data: obj };
-    } catch {
-      // try next candidate
+  const baseCandidates: string[] = [cleaned];
+  const pushFenced = (src: string) => {
+    const fencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+    let match: RegExpExecArray | null = fencedRegex.exec(src);
+    while (match !== null) {
+      const inner = match[1]?.trim();
+      if (inner) baseCandidates.push(inner);
+      match = fencedRegex.exec(src);
     }
+  };
+  pushFenced(cleaned);
+
+  const firstBrace = cleaned.indexOf('{');
+  const lastBrace = cleaned.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    baseCandidates.push(cleaned.slice(firstBrace, lastBrace + 1));
+  }
+
+  // Pass 1: strict raw JSON parsing
+  for (const candidate of baseCandidates) {
+    const res = tryParseJsonCandidate(candidate);
+    if (res.status === 'ok') return { ok: true, data: res.data };
+    if (res.status === 'forbidden') return { ok: false, error: res.error };
+  }
+
+  // Pass 2: safe Markdown-unescape recovery (handles `\] }`, `\[`, `\_`, `\{`, `\}`, `` \`\`\` `` from chat AIs)
+  const unescapedWhole = unescapeMarkdownJsonPunctuation(cleaned);
+  const recoveryCandidates: string[] = [];
+  for (const candidate of baseCandidates) {
+    const unescaped = unescapeMarkdownJsonPunctuation(candidate);
+    if (unescaped !== candidate) recoveryCandidates.push(unescaped);
+  }
+  if (unescapedWhole !== cleaned) {
+    const recFencedRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+    let recMatch: RegExpExecArray | null = recFencedRegex.exec(unescapedWhole);
+    while (recMatch !== null) {
+      const inner = recMatch[1]?.trim();
+      if (inner) recoveryCandidates.push(inner);
+      recMatch = recFencedRegex.exec(unescapedWhole);
+    }
+    const rFirst = unescapedWhole.indexOf('{');
+    const rLast = unescapedWhole.lastIndexOf('}');
+    if (rFirst >= 0 && rLast > rFirst) {
+      recoveryCandidates.push(unescapedWhole.slice(rFirst, rLast + 1));
+    }
+  }
+
+  for (const candidate of recoveryCandidates) {
+    const res = tryParseJsonCandidate(candidate);
+    if (res.status === 'ok') return { ok: true, data: res.data };
+    if (res.status === 'forbidden') return { ok: false, error: res.error };
+  }
+
+  if (firstBrace >= 0 && lastBrace < firstBrace) {
+    return {
+      ok: false,
+      error:
+        'ساختار JSON ناقص یا بریده‌شده است (آکولاد پایانی «}» پیدا نشد). از فایل .json قابل دانلود یا کپی کامل پاسخ استفاده کنید.',
+    };
+  }
+  if (/\\[[\]{}_*`~]/.test(cleaned)) {
+    return {
+      ok: false,
+      error:
+        'ساختار JSON حتی پس از اصلاح کاراکترهای Escape مارک‌داون نامعتبر بود؛ از AI بخواهید فایل خام .json قابل دانلود تحویل دهد.',
+    };
   }
 
   return { ok: false, error: 'ساختار JSON معتبر در متن ورودی پیدا نشد.' };
@@ -498,10 +572,11 @@ const scriptAuditResponseSchema = z.object({
 function validateEnvelopeMatch(params: {
   data: Record<string, unknown>;
   expectedRequestId: string;
+  acceptedRequestIds?: readonly string[];
   expectedStage: ExternalPackageStage;
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
-}): { errors: string[]; warnings: string[] } {
+}): { errors: string[]; warnings: string[]; matchedRequestId?: string } {
   const errors: string[] = [];
   const warnings: string[] = [];
   const gotPackageType =
@@ -513,12 +588,21 @@ function validateEnvelopeMatch(params: {
   const gotSchema =
     typeof params.data.schemaVersion === 'string' ? params.data.schemaVersion.trim() : '';
 
+  const allowedIds = Array.from(
+    new Set(
+      [params.expectedRequestId, ...(params.acceptedRequestIds ?? [])]
+        .map((id) => id.trim())
+        .filter(Boolean),
+    ),
+  );
+  const reqMatched = Boolean(gotReq) && allowedIds.includes(gotReq);
+
   if (gotPackageType !== PACKAGE_TYPE_RESPONSE) {
     errors.push(
       `فیلد packageType باید "${PACKAGE_TYPE_RESPONSE}" باشد (دریافت‌شده: ${gotPackageType || 'خالی'}).`,
     );
   }
-  if (gotReq !== params.expectedRequestId) {
+  if (!reqMatched) {
     errors.push(
       `شناسه requestId نامنطبق است (انتظار: ${params.expectedRequestId} | دریافت‌شده: ${gotReq || 'خالی'}).`,
     );
@@ -552,7 +636,11 @@ function validateEnvelopeMatch(params: {
       );
     }
   }
-  return { errors, warnings };
+  return {
+    errors,
+    warnings,
+    matchedRequestId: reqMatched ? gotReq : undefined,
+  };
 }
 
 function normalizeChannelTargets(
@@ -643,6 +731,7 @@ function normalizeWebSources(
 export interface DiscoveryImportValidationResult {
   ok: boolean;
   plan?: EngineExecutionPlan;
+  matchedRequestId?: string;
   errors: string[];
   warnings: string[];
 }
@@ -651,6 +740,7 @@ export function validateAndImportDiscoveryResponse(params: {
   rawText: string;
   topic: string;
   expectedRequestId: string;
+  acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
   hardConstraints?: {
@@ -666,6 +756,7 @@ export function validateAndImportDiscoveryResponse(params: {
   const envCheck = validateEnvelopeMatch({
     data: extracted.data,
     expectedRequestId: params.expectedRequestId,
+    acceptedRequestIds: params.acceptedRequestIds,
     expectedStage: 'discovery',
     expectedProjectFingerprint: params.expectedProjectFingerprint,
     expectedRoundIndex: params.expectedRoundIndex,
@@ -809,6 +900,7 @@ export function validateAndImportDiscoveryResponse(params: {
 
   return {
     ok: true,
+    matchedRequestId: envCheck.matchedRequestId,
     plan: {
       source: 'external_ai_validated',
       executionSource: 'external_ai_validated',
@@ -841,6 +933,7 @@ export function validateAndImportDiscoveryResponse(params: {
 export interface CurationImportValidationResult {
   ok: boolean;
   audit?: ResearchCurationAudit;
+  matchedRequestId?: string;
   externalSources: ExternalWebSource[];
   invalidRefsRejected: number;
   errors: string[];
@@ -850,6 +943,7 @@ export interface CurationImportValidationResult {
 export function validateAndImportCurationResponse(params: {
   rawText: string;
   expectedRequestId: string;
+  acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
   snapshot: FourEngineResearchSnapshot;
@@ -868,6 +962,7 @@ export function validateAndImportCurationResponse(params: {
   const envCheck = validateEnvelopeMatch({
     data: extracted.data,
     expectedRequestId: params.expectedRequestId,
+    acceptedRequestIds: params.acceptedRequestIds,
     expectedStage: 'curation',
     expectedProjectFingerprint: params.expectedProjectFingerprint,
     expectedRoundIndex: params.expectedRoundIndex,
@@ -1278,6 +1373,7 @@ export function validateAndImportCurationResponse(params: {
   return {
     ok: true,
     audit,
+    matchedRequestId: envCheck.matchedRequestId,
     externalSources,
     invalidRefsRejected,
     errors: [],
@@ -1288,11 +1384,13 @@ export function validateAndImportCurationResponse(params: {
 export function validateAndImportFollowupResponse(params: {
   rawText: string;
   expectedRequestId: string;
+  acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
 }): {
   ok: boolean;
   data?: z.infer<typeof followupResponseSchema>;
+  matchedRequestId?: string;
   externalSources: ExternalWebSource[];
   errors: string[];
   warnings: string[];
@@ -1304,6 +1402,7 @@ export function validateAndImportFollowupResponse(params: {
   const envCheck = validateEnvelopeMatch({
     data: extracted.data,
     expectedRequestId: params.expectedRequestId,
+    acceptedRequestIds: params.acceptedRequestIds,
     expectedStage: 'followup',
     expectedProjectFingerprint: params.expectedProjectFingerprint,
     expectedRoundIndex: params.expectedRoundIndex,
@@ -1348,16 +1447,25 @@ export function validateAndImportFollowupResponse(params: {
     };
   }
 
-  return { ok: true, data: parsed.data, externalSources, errors: [], warnings };
+  return {
+    ok: true,
+    data: parsed.data,
+    matchedRequestId: envCheck.matchedRequestId,
+    externalSources,
+    errors: [],
+    warnings,
+  };
 }
 
 export function validateAndImportScriptAuditResponse(params: {
   rawText: string;
   expectedRequestId: string;
+  acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
 }): {
   ok: boolean;
   result?: ExternalScriptAuditResult;
+  matchedRequestId?: string;
   errors: string[];
   warnings: string[];
 } {
@@ -1366,6 +1474,7 @@ export function validateAndImportScriptAuditResponse(params: {
   const envCheck = validateEnvelopeMatch({
     data: extracted.data,
     expectedRequestId: params.expectedRequestId,
+    acceptedRequestIds: params.acceptedRequestIds,
     expectedStage: 'script_audit',
     expectedProjectFingerprint: params.expectedProjectFingerprint,
   });
@@ -1395,6 +1504,7 @@ export function validateAndImportScriptAuditResponse(params: {
 
   return {
     ok: true,
+    matchedRequestId: envCheck.matchedRequestId,
     result: {
       requestId: parsed.data.requestId,
       projectFingerprint: parsed.data.projectFingerprint,

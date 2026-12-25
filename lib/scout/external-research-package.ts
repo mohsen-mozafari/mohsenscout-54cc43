@@ -386,6 +386,16 @@ function buildHeaderEnvelope(params: {
   };
 }
 
+function buildJsonDeliverableInstructions(jsonFileName: string): string {
+  return [
+    '## Required Deliverable Format (ONE Downloadable `.json` File)',
+    `- **Primary deliverable**: Generate and attach **EXACTLY ONE downloadable UTF-8 JSON file** named \`${jsonFileName}\` containing the complete, valid JSON response object matching the contract below.`,
+    '- **Chat reply rule**: Do NOT dump the entire JSON body as prose in chat when file download is supported. Write ONLY 2–3 concise English status lines confirming the file is ready (plus any key gap or limitation).',
+    '- **Fallback ONLY if your platform cannot attach downloadable files**: Output a SINGLE raw ```` ```json ```` code block with valid JSON — **ZERO prose inside the block** and **ZERO Markdown backslash escapes** (never write `\\[`, `\\]`, `\\{`, `\\}`, or `\\_`).',
+    '- Validate JSON syntax mentally before delivery (matching braces/brackets, double quotes around keys/strings, no trailing commas, no truncation).',
+  ].join('\n');
+}
+
 /**
  * Stage A — Discovery & Query Planning Package.
  */
@@ -400,11 +410,12 @@ export function buildDiscoveryRequestPackage(params: {
   isAndroid?: boolean;
   hasYouTubeApiKey?: boolean;
   useResearchIdentityFingerprint?: boolean;
+  requestId?: string;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const roundIndex = params.roundIndex ?? 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
-  const requestId = generateRequestId('discovery', roundIndex);
+  const requestId = params.requestId?.trim() || generateRequestId('discovery', roundIndex);
   const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
@@ -501,7 +512,9 @@ export function buildDiscoveryRequestPackage(params: {
     '>   - **Final Stage**: Our app compiles everything + full Channel Identity V2.1 + full CosyVoice 3 A–Q master into the final production prompt.',
     '> **LANGUAGE RULE**: Write ALL text in this package reply in **English only**. Do NOT include Persian text.',
     '> **DATA BOUNDARY**: Internal Space News and YouTube News tabs are permanently excluded — you own all live scientific, news, and trend discovery independently. Even if starting fresh without prior chat memory, this file is 100% self-contained.',
-    '> Return ONLY a valid JSON object matching the contract at the bottom (ZERO invented video/channel IDs or fake metrics).',
+    '> Return your complete response as **ONE downloadable UTF-8 file** named `stage_a_discovery_response.json` matching the contract at the bottom (ZERO invented video/channel IDs, fake metrics, or Markdown-escaped brackets like `\\[` / `\\]`).',
+    '',
+    buildJsonDeliverableInstructions('stage_a_discovery_response.json'),
     '',
     '## Envelope (JSON)',
     '```json',
@@ -597,11 +610,12 @@ export function buildCurationRequestPackage(params: {
   roundIndex?: number;
   parentRequestId?: string;
   useResearchIdentityFingerprint?: boolean;
+  requestId?: string;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const roundIndex = params.roundIndex ?? 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
-  const requestId = generateRequestId('curation', roundIndex);
+  const requestId = params.requestId?.trim() || generateRequestId('curation', roundIndex);
   const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
@@ -709,6 +723,9 @@ export function buildCurationRequestPackage(params: {
     '> **YOUR MISSION**: (1) Audit and filter EVERY engine record strictly against the topic, settings, Channel Identity V2.1, and viral-growth potential (keep high-signal benchmarks/breakouts, ruthlessly reject homonyms/noise/off-topic channels). (2) Run your OWN independent live web research for primary science papers, institutional releases, breaking news, and trending angles (internal app news tabs are NOT connected).',
     '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '> Do NOT fabricate or modify any internal `videoId`/`channelId`. Any external web sources you return will be labeled `ai_reported_unverified` in the app until independently checked.',
+    '> Deliver your complete response as **ONE downloadable UTF-8 file** named `stage_b_curation_response.json` (ZERO Markdown-escaped brackets like `\\[` / `\\]`).',
+    '',
+    buildJsonDeliverableInstructions('stage_b_curation_response.json'),
     '',
     '## Envelope (JSON)',
     '```json',
@@ -781,11 +798,12 @@ export function buildFollowupRequestPackage(params: {
   session: ExternalResearchSession;
   gaps: readonly (string | StructuredResearchGap)[];
   useResearchIdentityFingerprint?: boolean;
+  requestId?: string;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const roundIndex = computeNextFollowupRoundIndex(params.session.roundsCompleted);
   const createdAt = params.createdAt ?? new Date().toISOString();
-  const requestId = generateRequestId('followup', roundIndex);
+  const requestId = params.requestId?.trim() || generateRequestId('followup', roundIndex);
   const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
@@ -957,6 +975,9 @@ export function buildFollowupRequestPackage(params: {
     '> Focus ONLY on closing the exact gaps listed below with genuinely NEW complementary queries, verified competitor channels, or authoritative primary web sources. Do NOT repeat already-collected records or queries. Empty no-op responses are rejected.',
     '> For every `gapProgress[].status`, explicitly choose `"resolved"`, `"partial"`, or `"blocked"` honestly (empty template strings are rejected by the validator).',
     '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
+    `> Deliver your complete response as **ONE downloadable UTF-8 file** named \`followup_r${roundIndex}_response.json\` (ZERO Markdown-escaped brackets like \`\\[\` / \`\\]\`).`,
+    '',
+    buildJsonDeliverableInstructions(`followup_r${roundIndex}_response.json`),
     '',
     '## Envelope (JSON)',
     '```json',
@@ -1068,10 +1089,11 @@ export function buildScriptAuditRequestPackage(params: {
   verifiedUrls?: readonly string[];
   scriptVariant?: 'clean_tts' | 'cosyvoice_timed' | 'both';
   useResearchIdentityFingerprint?: boolean;
+  requestId?: string;
   createdAt?: string;
 }): GeneratedExternalPackage {
   const createdAt = params.createdAt ?? new Date().toISOString();
-  const requestId = generateRequestId('script_audit', 1);
+  const requestId = params.requestId?.trim() || generateRequestId('script_audit', 1);
   const researchFingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
@@ -1167,6 +1189,9 @@ export function buildScriptAuditRequestPackage(params: {
     '> **READ THIS FILE AS A COMPLETE, SELF-CONTAINED AUDIT REQUEST.**',
     '> Evaluate human voice, Channel Identity V2.1 alignment, pacing/rhythm, epistemic honesty, and CosyVoice 3 TTS readiness. Return ONLY valid JSON matching the contract below.',
     '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
+    '> Deliver your complete audit response as **ONE downloadable UTF-8 file** named `stage_d_script_audit_response.json` (ZERO Markdown-escaped brackets like `\\[` / `\\]`).',
+    '',
+    buildJsonDeliverableInstructions('stage_d_script_audit_response.json'),
     '',
     '## Envelope (JSON)',
     '```json',

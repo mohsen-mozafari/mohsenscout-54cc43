@@ -20,7 +20,6 @@ import {
   Newspaper,
   PenLine,
   Search,
-  Share2,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
@@ -32,7 +31,6 @@ import {
   I18nManager,
   Platform,
   ScrollView,
-  Share,
   StyleSheet,
   Text,
   TextInput,
@@ -40,13 +38,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import {
-  Action,
-  displayFaText,
-  ErrorBanner,
-  hasPersianScript,
-  IconAction,
-} from '@/components/scout/DeskUI';
+import { Action, displayFaText, ErrorBanner, hasPersianScript } from '@/components/scout/DeskUI';
 import { ManualResearchPipelineCard } from '@/components/scout/ManualResearchPipelineCard';
 import {
   buildChannelIdentityExportText,
@@ -181,7 +173,10 @@ export function ProjectPromptStudio({
     {},
   );
   const [scriptAuditPackageByProject, setScriptAuditPackageByProject] = useState<
-    Record<string, { requestId: string; fileName: string; fingerprint: string }>
+    Record<
+      string,
+      { requestId: string; acceptedRequestIds: string[]; fileName: string; fingerprint: string }
+    >
   >({});
   const [externalScriptAuditByProject, setExternalScriptAuditByProject] = useState<
     Record<string, { result: ExternalScriptAuditResult | null; error: string; notice: string }>
@@ -655,7 +650,7 @@ export function ProjectPromptStudio({
   };
 
   const handleDownloadTxt = async (
-    kind: 'prompt' | 'persian' | 'clean' | 'cosyTimed' | 'identity' | 'cosyvoice',
+    kind: 'prompt' | 'persian' | 'clean' | 'cosyTimed' | 'identity' | 'cosyvoice' | 'fix',
   ) => {
     setCopyError('');
     const content =
@@ -673,7 +668,9 @@ export function ProjectPromptStudio({
               ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
               : kind === 'persian'
                 ? resolvedPersianPrompt
-                : resolvedMainPrompt;
+                : kind === 'fix'
+                  ? activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt || ''
+                  : resolvedMainPrompt;
     if (!content) return;
     const slug =
       project.name
@@ -692,15 +689,18 @@ export function ProjectPromptStudio({
               ? `${slug}-clean-tts-script.txt`
               : kind === 'persian'
                 ? `${slug}-persian-audit.txt`
-                : `${slug}-prompt.txt`;
+                : kind === 'fix'
+                  ? `${slug}-fix-prompt.txt`
+                  : `${slug}-prompt.txt`;
     const saved = await exportUtf8TextFile(filename, content, 'text/plain;charset=utf-8');
     if (!mountedRef.current) return;
     if (!saved.ok) {
+      await Clipboard.setStringAsync(content).catch(() => undefined);
       setCopyError(
         saved.error ??
           (Platform.OS === 'web'
             ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
-            : 'ذخیره یا اشتراک‌گذاری فایل متنی انجام نشد.'),
+            : 'ذخیره فایل انجام نشد؛ متن کامل در کلیپ‌بورد کپی شد.'),
       );
     }
   };
@@ -722,24 +722,7 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleShare = async () => {
-    setCopyError('');
-    try {
-      await Share.share({
-        message: activePreviewText,
-        title:
-          previewTab === 'main'
-            ? `${project.name} — Viral YouTube Prompt`
-            : `${project.name} — Persian Audit Prompt`,
-      });
-    } catch {
-      if (mountedRef.current) {
-        setCopyError('اشتراک‌گذاری پرامپت انجام نشد.');
-      }
-    }
-  };
-
-  const handleExportScriptAuditPackage = async () => {
+  const handleExportScriptAuditPackage = async (copyOnly = false) => {
     const targetProjectId = project.id;
     const text = scriptCheckInput.trim();
     if (!text) {
@@ -764,6 +747,15 @@ export function ProjectPromptStudio({
     });
     const unifiedAuditTopic = (manualTopic.trim() || project.name).trim();
     const unifiedAuditBrief = (manualBrief.trim() || project.description?.trim() || '').trim();
+    const nextFingerprint = computeResearchIdentityFingerprintFromPrefs({
+      projectId: targetProjectId,
+      topic: unifiedAuditTopic,
+      brief: unifiedAuditBrief,
+      prefs: storedPrefs,
+    });
+    const prevMeta = scriptAuditPackageByProject[targetProjectId];
+    const reuseId =
+      prevMeta && prevMeta.fingerprint === nextFingerprint ? prevMeta.requestId : undefined;
     const pkg = buildScriptAuditRequestPackage({
       projectId: targetProjectId,
       topic: unifiedAuditTopic,
@@ -773,6 +765,7 @@ export function ProjectPromptStudio({
       localAudit: localReport,
       prefs: storedPrefs,
       useResearchIdentityFingerprint: true,
+      requestId: reuseId,
       factClaims:
         !isManualMode && researchSession?.audit.factClaims
           ? researchSession.audit.factClaims.map((fc) => ({
@@ -802,15 +795,37 @@ export function ProjectPromptStudio({
           ? Array.from(new Set(researchSession.externalSources.map((s) => s.url).filter(Boolean)))
           : undefined,
     });
-    setScriptAuditPackageByProject((prev) => ({
-      ...prev,
-      [targetProjectId]: {
-        requestId: pkg.metadata.requestId,
-        fileName: pkg.fileName,
-        fingerprint: pkg.metadata.researchFingerprint ?? pkg.metadata.projectFingerprint,
-      },
-    }));
+    const pkgFp = pkg.metadata.researchFingerprint ?? pkg.metadata.projectFingerprint;
+    setScriptAuditPackageByProject((prev) => {
+      const existing = prev[targetProjectId];
+      const priorIds =
+        existing && existing.fingerprint === pkgFp ? existing.acceptedRequestIds : [];
+      const acceptedRequestIds = priorIds.includes(pkg.metadata.requestId)
+        ? priorIds
+        : [...priorIds, pkg.metadata.requestId];
+      return {
+        ...prev,
+        [targetProjectId]: {
+          requestId: pkg.metadata.requestId,
+          acceptedRequestIds,
+          fileName: pkg.fileName,
+          fingerprint: pkgFp,
+        },
+      };
+    });
     setScriptAuditImportOpen(true);
+    if (copyOnly) {
+      await Clipboard.setStringAsync(pkg.content);
+      setExternalScriptAuditByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          result: prev[targetProjectId]?.result ?? null,
+          error: '',
+          notice: `بسته ممیزی «${pkg.fileName}» کپی شد؛ به AI دلخواه بدهید و پاسخ JSON را آپلود یا چسباندن کنید.`,
+        },
+      }));
+      return;
+    }
     const saved = await exportUtf8TextFile(
       pkg.fileName,
       pkg.content,
@@ -823,9 +838,11 @@ export function ProjectPromptStudio({
           result: prev[targetProjectId]?.result ?? null,
           error: '',
           notice:
-            saved.method === 'android-saf'
-              ? `بسته کامل ممیزی «${pkg.fileName}» در پوشه اندروید ذخیره شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`
-              : `بسته ممیزی «${pkg.fileName}» آماده شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`,
+            saved.method === 'android-downloads'
+              ? `بسته کامل ممیزی «${pkg.fileName}» در پوشه Downloads ذخیره شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`
+              : saved.method === 'android-saf'
+                ? `بسته کامل ممیزی «${pkg.fileName}» در پوشه اندروید ذخیره شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`
+                : `بسته ممیزی «${pkg.fileName}» آماده شد؛ به AI دلخواه بدهید و پاسخ JSON را Import کنید.`,
         },
       }));
     } else {
@@ -880,6 +897,7 @@ export function ProjectPromptStudio({
     const res = validateAndImportScriptAuditResponse({
       rawText,
       expectedRequestId: pkgMeta.requestId,
+      acceptedRequestIds: pkgMeta.acceptedRequestIds,
       expectedProjectFingerprint: expectedFingerprint,
     });
     if (!res.ok || !res.result) {
@@ -1375,6 +1393,37 @@ export function ProjectPromptStudio({
               />
               {phase1ImportOpen && (
                 <View style={{ gap: 6, paddingVertical: 6 }}>
+                  <View style={styles.chipRow}>
+                    <Action
+                      title="چسباندن"
+                      onPress={() => {
+                        void Clipboard.getStringAsync()
+                          .then((clip) => {
+                            if (!clip.trim()) {
+                              setPhase1ImportNotice('کلیپ‌بورد خالی است.');
+                              return;
+                            }
+                            setPhase1RawInput(clip);
+                            setPhase1ImportNotice('');
+                          })
+                          .catch(() => setPhase1ImportNotice('خواندن کلیپ‌بورد مجاز نیست.'));
+                      }}
+                    />
+                    <Action
+                      title="آپلود"
+                      onPress={() => {
+                        void pickUtf8TextFile().then((picked) => {
+                          if (picked.cancelled) return;
+                          if (picked.ok && picked.content) {
+                            setPhase1RawInput(picked.content);
+                            setPhase1ImportNotice('');
+                            return;
+                          }
+                          setPhase1ImportNotice(picked.error ?? 'خواندن فایل انجام نشد.');
+                        });
+                      }}
+                    />
+                  </View>
                   <TextInput
                     value={phase1RawInput}
                     onChangeText={(val) => {
@@ -2508,22 +2557,21 @@ export function ProjectPromptStudio({
               {isWideDesktop && (
                 <View style={styles.desktopActionRow}>
                   {renderPrimaryOutputButton()}
-                  {previewTab !== 'check' && (
-                    <IconAction
-                      label="دانلود فایل .txt"
+                  {previewTab !== 'check' ? (
+                    <Action
+                      title="دریافت"
                       onPress={() =>
                         void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
                       }
-                      icon={<Download size={15} color={palette.secondary} strokeWidth={1.9} />}
+                      icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
                     />
-                  )}
-                  {Platform.OS !== 'web' && previewTab !== 'check' && (
-                    <IconAction
-                      label="اشتراک‌گذاری پرامپت"
-                      onPress={() => void handleShare()}
-                      icon={<Share2 size={15} color={palette.secondary} strokeWidth={1.9} />}
+                  ) : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt ? (
+                    <Action
+                      title="دریافت"
+                      onPress={() => void handleDownloadTxt('fix')}
+                      icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
                     />
-                  )}
+                  ) : null}
                 </View>
               )}
             </View>
@@ -2565,11 +2613,18 @@ export function ProjectPromptStudio({
                   </PressableFeedback>
                   <PressableFeedback
                     accessibilityRole="button"
-                    onPress={() => void handleExportScriptAuditPackage()}
+                    onPress={() => void handleExportScriptAuditPackage(true)}
+                    style={styles.lenChip}
+                  >
+                    <Text style={[styles.lenText, styles.faRtl]}>کپی بسته ممیزی</Text>
+                  </PressableFeedback>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    onPress={() => void handleExportScriptAuditPackage(false)}
                     style={[styles.lenChip, styles.lenChipActive]}
                   >
                     <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                      ساخت بسته ممیزی AI
+                      دریافت بسته ممیزی
                     </Text>
                   </PressableFeedback>
                   <PressableFeedback
@@ -2714,37 +2769,76 @@ export function ProjectPromptStudio({
                     Import پاسخ JSON ممیزی اسکریپت (بدون API)
                   </Text>
                   <View style={styles.checkerActionsRow}>
-                    {(Platform.OS === 'web' || Platform.OS === 'android') && (
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={() => {
-                          void pickUtf8TextFile().then((picked) => {
-                            if (picked.cancelled) return;
-                            if (picked.candidates && picked.candidates.length > 0) {
-                              setScriptAuditSafCandidates(picked.candidates);
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void Clipboard.getStringAsync()
+                          .then((clip) => {
+                            if (!clip.trim()) {
+                              setExternalScriptAuditByProject((prev) => ({
+                                ...prev,
+                                [project.id]: {
+                                  result: prev[project.id]?.result ?? null,
+                                  error: 'کلیپ‌بورد خالی است.',
+                                  notice: '',
+                                },
+                              }));
                               return;
                             }
-                            if (picked.ok && picked.content) {
-                              setScriptAuditSafCandidates(null);
-                              void handleImportScriptAuditResponse(picked.content);
-                              return;
-                            }
-                            setScriptAuditSafCandidates(null);
+                            setScriptAuditImportDraft(clip);
                             setExternalScriptAuditByProject((prev) => ({
                               ...prev,
                               [project.id]: {
                                 result: prev[project.id]?.result ?? null,
-                                error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
+                                error: '',
+                                notice: '',
+                              },
+                            }));
+                          })
+                          .catch(() => {
+                            setExternalScriptAuditByProject((prev) => ({
+                              ...prev,
+                              [project.id]: {
+                                result: prev[project.id]?.result ?? null,
+                                error: 'خواندن کلیپ‌بورد مجاز نیست؛ داخل کادر بچسبانید.',
                                 notice: '',
                               },
                             }));
                           });
-                        }}
-                        style={styles.lenChip}
-                      >
-                        <Text style={[styles.lenText, styles.faRtl]}>انتخاب فایل JSON/MD</Text>
-                      </PressableFeedback>
-                    )}
+                      }}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
+                    </PressableFeedback>
+                    <PressableFeedback
+                      accessibilityRole="button"
+                      onPress={() => {
+                        void pickUtf8TextFile().then((picked) => {
+                          if (picked.cancelled) return;
+                          if (picked.candidates && picked.candidates.length > 0) {
+                            setScriptAuditSafCandidates(picked.candidates);
+                            return;
+                          }
+                          if (picked.ok && picked.content) {
+                            setScriptAuditSafCandidates(null);
+                            void handleImportScriptAuditResponse(picked.content);
+                            return;
+                          }
+                          setScriptAuditSafCandidates(null);
+                          setExternalScriptAuditByProject((prev) => ({
+                            ...prev,
+                            [project.id]: {
+                              result: prev[project.id]?.result ?? null,
+                              error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
+                              notice: '',
+                            },
+                          }));
+                        });
+                      }}
+                      style={styles.lenChip}
+                    >
+                      <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
+                    </PressableFeedback>
                     <PressableFeedback
                       accessibilityRole="button"
                       onPress={() => void handleImportScriptAuditResponse()}
@@ -2960,13 +3054,18 @@ export function ProjectPromptStudio({
                     </View>
                   ))}
                   {!!activeExternalScriptAudit.fixPromptEn && (
-                    <Action
-                      title={
-                        copiedTarget === 'fix' ? 'پرامپت اصلاح کپی شد' : 'کپی پرامپت اصلاح جراحی'
-                      }
-                      tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
-                      onPress={() => void handleCopyText('fix')}
-                    />
+                    <View style={styles.checkerActionsRow}>
+                      <Action
+                        title={copiedTarget === 'fix' ? 'کپی شد' : 'کپی'}
+                        tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
+                        onPress={() => void handleCopyText('fix')}
+                      />
+                      <Action
+                        title="دریافت"
+                        onPress={() => void handleDownloadTxt('fix')}
+                        icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                      />
+                    </View>
                   )}
                 </View>
               )}
@@ -3471,22 +3570,21 @@ export function ProjectPromptStudio({
         ) : (
           <>
             {renderPrimaryOutputButton()}
-            {previewTab !== 'check' && (
-              <IconAction
-                label="دانلود فایل .txt"
+            {previewTab !== 'check' ? (
+              <Action
+                title="دریافت"
                 onPress={() =>
                   void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
                 }
-                icon={<Download size={15} color={palette.secondary} strokeWidth={1.9} />}
+                icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
               />
-            )}
-            {Platform.OS !== 'web' && previewTab !== 'check' && (
-              <IconAction
-                label="اشتراک‌گذاری پرامپت"
-                onPress={() => void handleShare()}
-                icon={<Share2 size={15} color={palette.secondary} strokeWidth={1.9} />}
+            ) : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt ? (
+              <Action
+                title="دریافت"
+                onPress={() => void handleDownloadTxt('fix')}
+                icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
               />
-            )}
+            ) : null}
           </>
         )}
       </View>

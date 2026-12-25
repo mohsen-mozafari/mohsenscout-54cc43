@@ -1260,7 +1260,7 @@ void test('14. Android file IO prevents >16KB Share truncation via SAF and Studi
   assert.ok(ioSrc.includes("method: 'android-saf'"));
   assert.ok(studioSrc.includes('exportUtf8TextFile(filename, content'));
   assert.ok(studioSrc.includes('readAndroidSafTextFile'));
-  assert.ok(studioSrc.includes("Platform.OS === 'web' || Platform.OS === 'android'"));
+  assert.ok(studioSrc.includes('pickUtf8TextFile()'));
 });
 
 void test('15. English-only packages & final prompt, exact scout.py catalog, zero follow-up truncation, full masters, and 2-retry/5-channel coordinator', async () => {

@@ -1,12 +1,14 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import { Platform, Share } from 'react-native';
 
+import { saveAndroidTextToDownloads, shareAndroidTextFile } from './python-scout';
+
 export interface SaveTextFileResult {
   ok: boolean;
   cancelled?: boolean;
   uri?: string;
   bytesWritten?: number;
-  method: 'web-download' | 'android-saf' | 'native-share' | 'failed';
+  method: 'web-download' | 'android-downloads' | 'android-saf' | 'native-share' | 'failed';
   error?: string;
 }
 
@@ -71,8 +73,9 @@ function normalizeSafMimeType(fileName: string, mimeType: string): string {
 /**
  * Exports full UTF-8 content without truncation:
  * - Web: Blob + `<a download>`
- * - Android: StorageAccessFramework (SAF) real UTF-8 file save (no >16KB Share truncation);
- *   only falls back to Share sheet for <=16KB payloads when SAF isn't granted.
+ * - Android: (1) Permission-free MediaStore.Downloads direct save (API 29+, no folder picker),
+ *   (2) Native FileProvider `EXTRA_STREAM` share sheet (no 16KB limit, no folder picker),
+ *   (3) SAF fallback only on older APK builds without the updated native module.
  * - iOS: writes UTF-8 file to document/cache directory + `Share.share({ url })`
  */
 export async function exportUtf8TextFile(
@@ -117,13 +120,36 @@ export async function exportUtf8TextFile(
   }
 
   if (Platform.OS === 'android') {
+    const cleanMime = normalizeSafMimeType(safeName, mimeType);
+    // 1. Direct MediaStore.Downloads save (Android 10+, zero permission, zero folder picker)
+    const directRes = await saveAndroidTextToDownloads(safeName, content, cleanMime);
+    if (directRes.ok) {
+      return {
+        ok: true,
+        method: 'android-downloads',
+        uri: directRes.uri,
+        bytesWritten: directRes.bytesWritten ?? bytesWritten,
+      };
+    }
+
+    // 2. Native FileProvider EXTRA_STREAM share sheet (zero 16KB limit, zero folder picker)
+    const streamRes = await shareAndroidTextFile(safeName, content, cleanMime);
+    if (streamRes.ok) {
+      return {
+        ok: true,
+        method: 'native-share',
+        uri: streamRes.uri,
+        bytesWritten: streamRes.bytesWritten ?? bytesWritten,
+      };
+    }
+
+    // 3. Legacy SAF fallback (only reached on older APK binaries before native rebuild)
     const saf = FileSystem.StorageAccessFramework;
     if (saf?.requestDirectoryPermissionsAsync && saf?.createFileAsync) {
       try {
         const perm = await saf.requestDirectoryPermissionsAsync();
         if (perm.granted && perm.directoryUri) {
-          const safMime = normalizeSafMimeType(safeName, mimeType);
-          const targetUri = await saf.createFileAsync(perm.directoryUri, safeName, safMime);
+          const targetUri = await saf.createFileAsync(perm.directoryUri, safeName, cleanMime);
           await saf.writeAsStringAsync(targetUri, content, {
             encoding: FileSystem.EncodingType.UTF8,
           });
@@ -134,14 +160,13 @@ export async function exportUtf8TextFile(
             bytesWritten,
           };
         }
-        // User cancelled folder grant. Never fake full Share when payload > 16KB on Android.
         if (bytesWritten > ANDROID_SHARE_TEXT_LIMIT) {
           return {
             ok: false,
             cancelled: true,
             method: 'failed',
             error:
-              'ذخیره در پوشه اندروید لغو شد. به‌دلیل حجم بالای ۱۶ کیلوبایت، اشتراک‌گذاری متنی اندروید فایل را ناقص می‌کند؛ لطفاً دسترسی پوشه را تایید کنید یا از «کپی متن کامل» استفاده کنید.',
+              'ذخیره مستقیم در این بیلد اندروید در دسترس نبود و انتخاب پوشه لغو شد. متن کامل در کلیپ‌بورد کپی شد (برای دانلود تک‌کلیک، اپ را با بیلد جدید آپدیت کنید).',
           };
         }
       } catch (err: unknown) {
@@ -151,7 +176,7 @@ export async function exportUtf8TextFile(
             method: 'failed',
             error:
               err instanceof Error
-                ? `خطا در ذخیره فایل اندروید (SAF): ${err.message}`
+                ? `خطا در ذخیره فایل اندروید: ${err.message}`
                 : 'خطا در ذخیره فایل کامل روی اندروید.',
           };
         }
@@ -161,7 +186,7 @@ export async function exportUtf8TextFile(
         ok: false,
         method: 'failed',
         error:
-          'قابلیت ذخیره مستقیم پوشه در این نسخه در دسترس نیست و حجم بسته بیش از ۱۶ کیلوبایت است؛ لطفاً از «کپی متن کامل» استفاده کنید.',
+          'قابلیت ذخیره مستقیم در این نسخه در دسترس نیست و حجم فایل بیش از ۱۶ کیلوبایت است؛ متن کامل در کلیپ‌بورد کپی شد.',
       };
     }
   }
