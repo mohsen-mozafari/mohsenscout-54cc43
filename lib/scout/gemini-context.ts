@@ -43,10 +43,11 @@ export function buildGeminiTabsCatalog(
   return [
     '# AVAILABLE RESEARCH DIRECTOR TOOLS (FOUR INTERNAL ENGINES + VIDEO INTELLIGENCE + LIVE WEB SEARCH)',
     `RUNTIME ENVIRONMENT: platform=${isAndroid ? 'android' : 'web_or_ios'} | ${ytKeyNote}`,
+    'PRIMARY MISSION: Hunt for VIRAL, high-velocity, breakout-proven space-science videos, channels, and trending scientific discoveries — NOT generic textbook summaries.',
     'STRICT SOURCE RULE: App Space News & YouTube News tabs are PERMANENTLY EXCLUDED (`acceptedNews: []`, `acceptedYouTubeUpdates: []`).',
     '',
     '## ENGINE 1: YouTube Search (`search_youtube_videos`)',
-    '- Purpose: Query-driven supply, framing, duration, view/subscriber metrics, and title competition across space-science explainers.',
+    '- Purpose: Query-driven supply, framing, duration, view/subscriber metrics, and title competition across space-science explainers (use this instead of searching YouTube manually via web search).',
     '- Parameters:',
     '  - `query`: disambiguated English search string (MUST include space/astronomy terms so homonyms like "Sun", "Nova", "Horizon", "Titan", "Mars" stay in astrophysics).',
     '  - `order`: "relevance" | "date" | "viewCount" | "rating"',
@@ -57,30 +58,30 @@ export function buildGeminiTabsCatalog(
     '  - `region`: "US" | "GB" | "DE" | "JP" | "IR" (optional; omit for global)',
     '  - `definition`: "any" | "high" | `caption`: "any" | "closedCaption" | `eventType`: "any" | "live" | "upcoming"',
     compact
-      ? ''
+      ? '- Returned fields: `videoId`, `title`, `url`, `channel`, `channelId`, `views`, `likes`, `comments`, `subscribers`, `viewsPerDay`, `engagementRatePct`, `publishedAt`, `duration`, `relevanceRank`.'
       : '- Returned fields: `videoId`, `title`, `url`, `channel`, `channelId`, `views`, `likes`, `comments`, `subscribers`, `viewsPerDay`, `engagementRatePct`, `publishedAt`, `duration`, `relevanceRank`, `query`, `retrievedAt`.',
     '',
-    '## ENGINE 2: Opportunity Radar (`run_opportunity_radar`) — OpenOutlier Engine',
-    '- Purpose: Score topic-level breakout/outlier videos against their OWN run sample baseline.',
+    '## ENGINE 2: Opportunity Radar (`run_opportunity_radar`) — HIGHEST-VALUE OpenOutlier Breakout Engine',
+    '- Purpose: Crown-jewel outlier engine that uncovers high-momentum, fast-growing breakout videos relative to EACH run\'s own sample baseline (data unavailable via ordinary web search).',
     '- Parameters: `query`, `order` ("relevance"|"date"|"viewCount"), `duration`, `days` (0..730), `count` (1..50, default 30), `language` ("en"|"fa"), `region` ("US"|"GB"|"DE"|"JP"|"IR").',
-    '- OpenOutlier metrics preserved verbatim per run: `views`, `subscribers`, `viewsPerSub`, `viewsPerDay`, `momentumScore` (unbounded OpenOutlier score), `band` (`fire` | `hot` | `warm`), `relativeToMedian` (x baseline), `baselineKind`, `engagementRatePct`, `durationSeconds`, `contentType`, `titleFormat`, `scoreReasons`, `sampleConfidence`, plus run baseline (`medianViews`, `medianViewsPerDay`, `avgEngagementPct`, `marketSignal`).',
+    '- OpenOutlier metrics preserved verbatim per run: `views`, `subscribers`, `viewsPerSub`, `viewsPerDay`, `momentumScore` (unbounded OpenOutlier score), `band` (`fire` | `hot` | `warm`), `relativeToMedian` (x baseline), `baselineKind`, `engagementRatePct`, `durationSeconds`, `contentType`, `titleFormat`, `scoreReasons`, `sampleConfidence`, plus independent run baseline (`medianViews`, `medianViewsPerDay`, `avgEngagementPct`, `marketSignal`).',
     '- CRITICAL: Never fabricate or recalculate `momentumScore` or `band` for external videos outside Opportunity Radar.',
     '',
     `## ENGINE 3: Python Scout (\`run_python_scout\`) — ${isAndroid ? 'AVAILABLE on this Android device (Chaquopy native Python)' : 'UNAVAILABLE on Web/iOS (returns status="skipped" cleanly; do not retry)'}`,
-    '- Purpose: Local Android Python multi-metric YouTube breakout scraper leaderboard (exact tabular columns from `scout.py` plus custom computed columns).',
+    '- Purpose: Local Android Python multi-metric YouTube breakout scraper (categorized Excel workbook leaderboard with peer-relative metrics & custom computed columns).',
     '- Parameters: `topic`, `since` ("any"|"hour"|"today"|"week"|"month"|"year"), `length` ("any"|"short"|"medium"|"long"), `sort` ("breakout"|"momentum"|"views"|"engagement"|"likes"|"recent"), `maxResults` (1..50, default 30).',
     compact
-      ? ''
+      ? '- Preserves `scout.py` columns: `Video ID`, `Title`, `Creator`, `Views`, `Subscribers`, `Views / Day`, `Views / Subscriber`, `Views / Peer Median`, `Engagement %`, `Momentum Score`, `Score Reasons`, `Top Comment` + custom columns.'
       : '- Preserves ALL `scout.py` columns verbatim (`Video ID`, `Title`, `Creator`, `Views`, `Subscribers`, `Views / Day`, `Views / Subscriber`, `Views / Peer Median`, `Engagement %`, `Momentum Score`, `Score Reasons`, `Top Comment`, plus custom columns), `warnings`, `quota`, `workbookFileName`.',
     '',
     '## ENGINE 4: Channel Analyzer (`analyze_youtube_channel`)',
-    '- Strategy: Use `strategy: "discover_from_engines"` by default (Pass-1 immediately extracts top `UC...` creators discovered in Search/Radar/Python, including emerging <5k breakout science channels) or `strategy: "explicit"` with 1–3 exact `UC...` / `@handle` targets.',
+    '- Strategy: Use `strategy: "discover_from_engines"` by default (Pass-1 immediately extracts real `UC...` creators discovered by Search/Radar/Python — including emerging <5k breakout science channels — preventing hallucinated channel IDs) or `strategy: "explicit"` with 1–3 verified `UC...` / `@handle` targets.',
     compact
-      ? ''
-      : '- Returned full metrics: `subscriberCount`, `medianViews`, `meanViews`, `uploadsPerMonth`, `sampleSize`, `sampleConfidence`, `viewsSkew`, `consistencyCV`, `durationSplit`, `bestTimes`, `winningTitleWords`, `titlePatterns`, `titlePhrases`, `topTags`, and `topOutliers[]`.',
+      ? '- Returned metrics: `subscriberCount`, `medianViews`, `uploadsPerMonth`, `durationSplit`, `bestTimes`, `winningTitleWords`, `titlePatterns`, `titlePhrases`, `topTags`, `topOutliers[]` (with `viewsPerDay`, `outlierScore`, `peerOutlierScore`, `momentumScore`, `band`).'
+      : '- Returned full metrics: `subscriberCount`, `medianViews`, `meanViews`, `uploadsPerMonth`, `sampleSize`, `sampleConfidence`, `viewsSkew`, `consistencyCV`, `durationSplit`, `bestTimes`, `winningTitleWords`, `titlePatterns`, `titlePhrases`, `topTags`, and `topOutliers[]` (`views`, `likes`, `comments`, `viewsPerDay`, `outlierScore`, `peerOutlierScore`, `momentumScore`, `band`, `contentType`, `duration`, `titleFormat`).',
     '',
     '## HELPER TOOL: Strategic Video Intelligence (`fetch_video_intelligence`)',
-    '- Purpose: Inspect up to 3 benchmark video IDs for chapters, top audience comments, description, and spoken captions (`transcriptSource: "captions"` vs `"none"` — NEVER treat descriptions as transcripts).',
+    '- Purpose: Inspect up to 3 benchmark video IDs for opening hook, chapters, top audience comments, spoken transcript excerpt, and description (`transcriptSource: "captions"` vs `"none"` — NEVER treat descriptions as transcripts).',
     '',
     '## EXTERNAL VIDEO DISCOVERY & SCIENTIFIC WEB RESEARCH RULES',
     '- External YouTube URLs found in live web research go ONLY in `externalVideoCandidates` (never with fabricated `momentumScore`/`band`).',

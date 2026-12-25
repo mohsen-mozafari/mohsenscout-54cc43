@@ -965,8 +965,12 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         continue;
       }
       for (const r of run.records) {
+        const velBits = [
+          r.viewsPerDay !== null && r.viewsPerDay !== undefined ? `Views/Day: ${fmtDec(r.viewsPerDay, 1)}` : '',
+          r.engagementRatePct !== null && r.engagementRatePct !== undefined ? `Eng: ${fmtDec(r.engagementRatePct, 2)}%` : '',
+        ].filter(Boolean);
         lines.push(
-          `  * #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+          `  * #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''}${velBits.length > 0 ? ` | ${velBits.join(' | ')}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
         );
       }
     }
@@ -975,8 +979,12 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       `- Query: "${snapshot.youtubeSearch.query}"${formatOptionsInline(snapshot.youtubeSearch.options)}`,
     );
     for (const r of snapshot.youtubeSearch.records) {
+      const velBits = [
+        r.viewsPerDay !== null && r.viewsPerDay !== undefined ? `Views/Day: ${fmtDec(r.viewsPerDay, 1)}` : '',
+        r.engagementRatePct !== null && r.engagementRatePct !== undefined ? `Eng: ${fmtDec(r.engagementRatePct, 2)}%` : '',
+      ].filter(Boolean);
       lines.push(
-        `- #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+        `- #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''}${velBits.length > 0 ? ` | ${velBits.join(' | ')}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
       );
     }
   } else {
@@ -1115,6 +1123,9 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         ...(ch.titlePhrases && ch.titlePhrases.length > 0
           ? [`  * Winning 2-Word Phrases: ${ch.titlePhrases.join(', ')}`]
           : []),
+        ...(ch.topTags && ch.topTags.length > 0
+          ? [`  * Top Tags: ${ch.topTags.slice(0, 12).join(', ')}`]
+          : []),
         ...(ch.bestTimes && ch.bestTimes.length > 0
           ? [
               `  * Best Upload Times (UTC): ${ch.bestTimes.map((t) => `${t.day} ${String(t.hourUtc).padStart(2, '0')}:00 (${fmtNum(t.medianViews)} med)`).join(' · ')}`,
@@ -1159,6 +1170,9 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
             .map((c) => `"${c}"`)
             .join(' | ')}`,
         );
+      }
+      if (vi.transcriptSource === 'captions' && vi.transcriptExcerpt) {
+        lines.push(`  * Spoken Transcript Excerpt: "${vi.transcriptExcerpt.slice(0, 420)}"`);
       }
       if (vi.transcriptSource === 'none' && vi.description) {
         lines.push(`  * Video Description Snippet: ${vi.description.slice(0, 260)}`);

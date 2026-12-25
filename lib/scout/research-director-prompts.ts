@@ -72,7 +72,8 @@ export function buildCommonResearchDirectorContext(
   return [
     `# MOHSEN SCOUT — STATELESS AI RESEARCH DIRECTOR (${RESEARCH_DIRECTOR_PROMPT_TEMPLATE_VERSION})`,
     'RESPONSIBILITY BOUNDARY:',
-    '- You are the AI Research Director. Four local app engines collect internal YouTube & outlier data; the local coordinator handles execution, retries, 60s pacing, sufficiency, and final local prompt assembly.',
+    '- You are the AI Research Director. Four local app engines collect internal YouTube & outlier data that NO web search can retrieve; the local coordinator handles execution, retries, 60s pacing, sufficiency, and final local prompt assembly.',
+    '- VIRAL PERFORMANCE OBJECTIVE: Optimize every query, filter, curation choice, and competitor gap for HIGH-VIEW, high-momentum, breakout-proven YouTube science content — NOT a dry academic survey. Prioritize outliers (high views/sub, high views/day, high relativeToMedian), proven title/hook tension, and fresh trending scientific discoveries.',
     '- NEVER write the final production prompt or either script file (`cosyvoice_production_script.txt` / `clean_tts_script.txt`). NEVER mention or invent CosyVoice 3 A–Q delivery tags.',
     '- App Space News and YouTube News tabs are PERMANENTLY EXCLUDED (`acceptedNews: []`, `acceptedYouTubeUpdates: []`).',
     '',
@@ -116,17 +117,17 @@ export function buildStage2InitialPlanningPrompt(
   const defaultDays = params.searchDays && params.searchDays > 0 ? params.searchDays : 365;
   const userPrompt = [
     '# STAGE 2: STATELESS INITIAL RESEARCH PLANNING REQUEST',
-    `Design an evidence-led, disambiguated multi-engine execution plan for topic: "${params.topic.trim()}".`,
+    `Design a viral-oriented, evidence-led, disambiguated multi-engine execution plan for topic: "${params.topic.trim()}".`,
     '',
     'REQUIREMENTS:',
-    '1. Disambiguate polysemous or generic terms (e.g. "Horizon", "Nova", "Sun", "Titan", "Mars", "Void", "Dark") into strict astrophysics / planetary science / space-exploration queries so YouTube Search and Opportunity Radar avoid gaming, music, skincare, or pop culture.',
-    '2. Provide clean parameters for ALL active internal engines:',
-    `   - youtubeSearch: { query, order ("relevance"|"date"|"viewCount"|"rating"), duration ("${preferredDuration}"), days (${defaultDays}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}"), definition ("any"|"high"), caption ("any"|"closedCaption"), eventType ("any"|"live"|"upcoming") }`,
-    `   - opportunityRadar: { query, order ("viewCount"|"relevance"|"date"), duration ("${preferredDuration}"), days (${Math.min(defaultDays, 365)}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}") }`,
-    `   - pythonScout: { enabled (${params.isAndroid}), topic, since ("year"|"month"|"week"|"today"|"any"), length ("${preferredDuration}"), sort ("breakout"|"momentum"|"views"|"engagement"|"likes"|"recent"), maxResults (30) }`,
-    '   - channelAnalyzer: ALWAYS set strategy="discover_from_engines" by default unless explicit UC... IDs or @handles were provided in Creator Brief; Pass-1 discovery will immediately audit emerging (<5k) AND breakout science creators returned by the 3 video engines.',
-    '   - videoIntelligence: { enabled: true, maxVideos: 2 }',
-    '   - webResearchQueries: 2 to 4 concrete scientific verification queries (NASA, ESA, JPL, STScI, EHT, CERN, peer-reviewed ApJ/Nature/Science/arXiv astro-ph).',
+    '1. Think like a breakout YouTube strategist FIRST: disambiguate polysemous or generic terms (e.g. "Horizon", "Nova", "Sun", "Titan", "Mars", "Void", "Dark") into strict astrophysics / planetary science / space-exploration queries designed to uncover HIGH-DEMAND, high-momentum viral videos (never gaming, music, skincare, or pop culture).',
+    '2. Provide clean, complementary parameters for ALL active internal engines (do not send identical lazy queries to every engine):',
+    `   - youtubeSearch (supply & top framing): { query, order ("relevance"|"date"|"viewCount"|"rating"), duration ("${preferredDuration}"), days (${defaultDays}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}"), definition ("any"|"high"), caption ("any"|"closedCaption"), eventType ("any"|"live"|"upcoming") }`,
+    `   - opportunityRadar (highest-value breakout/velocity engine): { query, order ("viewCount"|"relevance"|"date"), duration ("${preferredDuration}"), days (${Math.min(defaultDays, 365)}), count (30), language ("${params.searchLanguage || 'en'}"), region ("${params.searchRegion || ''}") }`,
+    `   - pythonScout (Android multi-metric Excel leaderboard): { enabled (${params.isAndroid}), topic, since ("year"|"month"|"week"|"today"|"any"), length ("${preferredDuration}"), sort ("breakout"|"momentum"|"views"|"engagement"|"likes"|"recent"), maxResults (30) }`,
+    '   - channelAnalyzer: ALWAYS set strategy="discover_from_engines" by default unless explicit verified UC... IDs or @handles were provided in Creator Brief; Pass-1 discovery will immediately audit real breakout & emerging (<5k) science creators returned by the 3 video engines (returning outliers, tags, winning title words, duration split, and best upload times).',
+    '   - videoIntelligence: { enabled: true, maxVideos: 3 }',
+    '   - webResearchQueries: 2 to 4 concrete scientific + trending-discovery queries (NASA, ESA, JPL, STScI, EHT, CERN, peer-reviewed ApJ/Nature/Science/arXiv astro-ph, plus 2024–2026 breakthroughs).',
     '3. Return ONLY valid JSON matching the Research Plan schema.',
   ].join('\n');
 
@@ -167,7 +168,7 @@ export function buildStage5WebSearchPrompt(params: {
     '- Exact source title, institution/journal, year, and verified URL',
     '- Concrete measured parameters / numbers / instrument names / error bars',
     '- Epistemic label: peer-reviewed journal paper vs institutional release vs preprint vs open unknown',
-    '- Check if any recent 2024–2026 observations refute or update older textbook assumptions.',
+    '- Highlight any recent 2024–2026 breakthroughs, trending discoveries, surprising anomalies, or findings that overturn textbook assumptions — ideal hooks for a high-retention YouTube science episode.',
   ]
     .filter(Boolean)
     .join('\n');
@@ -181,7 +182,8 @@ function clipSnapshotForTokenBudget(
 ): Record<string, unknown> {
   const maxVideoRows = compact ? 18 : 30;
   const maxChannelRows = compact ? 6 : 12;
-  const maxOutliersPerCh = compact ? 5 : 10;
+  const maxOutliersPerCh = compact ? 6 : 15;
+  const maxTagCount = compact ? 8 : 12;
 
   return {
     collectedAt: snapshot.collectedAt,
@@ -195,14 +197,18 @@ function clipSnapshotForTokenBudget(
       records: snapshot.youtubeSearch.records.slice(0, maxVideoRows).map((r) => ({
         videoId: r.videoId,
         title: r.title,
+        url: r.url,
         channel: r.channel,
         channelId: r.channelId,
         views: r.views,
+        likes: r.likes ?? null,
+        comments: r.comments ?? null,
         subscribers: r.subscribers,
         viewsPerDay: r.viewsPerDay,
         engagementRatePct: r.engagementRatePct,
         duration: r.duration,
         publishedAt: r.publishedAt,
+        relevanceRank: r.relevanceRank,
       })),
     },
     opportunityRadar: {
@@ -211,9 +217,25 @@ function clipSnapshotForTokenBudget(
       medianViews: snapshot.opportunityRadar.medianViews,
       medianViewsPerDay: snapshot.opportunityRadar.medianViewsPerDay,
       avgEngagementPct: snapshot.opportunityRadar.avgEngagementPct,
+      sampleConfidence: snapshot.opportunityRadar.sampleConfidence ?? null,
       marketSignal: snapshot.opportunityRadar.marketSignal,
       totalAvailable: snapshot.opportunityRadar.totalAvailable,
       error: snapshot.opportunityRadar.error,
+      ...(snapshot.opportunityRadar.runs && snapshot.opportunityRadar.runs.length > 1
+        ? {
+            independentRunBaselines: snapshot.opportunityRadar.runs.map((run) => ({
+              runIndex: run.runIndex,
+              query: run.query,
+              status: run.status,
+              medianViews: run.medianViews,
+              medianViewsPerDay: run.medianViewsPerDay,
+              avgEngagementPct: run.avgEngagementPct ?? null,
+              sampleConfidence: run.sampleConfidence ?? null,
+              marketSignal: run.marketSignal ?? null,
+              includedCount: run.includedCount,
+            })),
+          }
+        : {}),
       records: snapshot.opportunityRadar.records.slice(0, maxVideoRows).map((r) => ({
         videoId: r.videoId,
         title: r.title,
@@ -222,10 +244,19 @@ function clipSnapshotForTokenBudget(
         views: r.views,
         subscribers: r.subscribers,
         viewsPerSub: r.viewsPerSub,
+        viewsPerDay: r.viewsPerDay,
         momentumScore: r.momentumScore,
         band: r.band,
         relativeToMedian: r.relativeToMedian,
         baselineKind: r.baselineKind,
+        engagementRatePct: r.engagementRatePct,
+        durationSeconds: r.durationSeconds,
+        contentType: r.contentType,
+        titleFormat: r.titleFormat,
+        ...(r.scoreReasons && r.scoreReasons.length > 0
+          ? { scoreReasons: r.scoreReasons.slice(0, compact ? 3 : 5) }
+          : {}),
+        sampleConfidence: r.sampleConfidence ?? null,
         publishedAt: r.publishedAt,
       })),
     },
@@ -248,19 +279,37 @@ function clipSnapshotForTokenBudget(
         title: c.title,
         subscriberCount: c.subscriberCount,
         medianViews: c.medianViews,
+        meanViews: c.meanViews ?? null,
         uploadsPerMonth: c.uploadsPerMonth,
         sampleSize: c.sampleSize,
         sampleConfidence: c.sampleConfidence,
-        winningTitleWords: c.winningTitleWords.slice(0, 8),
+        viewsSkew: c.viewsSkew ?? null,
+        consistencyCV: c.consistencyCV ?? null,
+        ...(c.durationSplit ? { durationSplit: c.durationSplit } : {}),
+        ...(c.bestTimes && c.bestTimes.length > 0 ? { bestTimes: c.bestTimes.slice(0, 4) } : {}),
+        winningTitleWords: c.winningTitleWords.slice(0, compact ? 8 : 12),
         titlePatterns: c.titlePatterns.slice(0, 6),
+        ...(c.titlePhrases && c.titlePhrases.length > 0
+          ? { titlePhrases: c.titlePhrases.slice(0, 6) }
+          : {}),
+        ...(c.topTags && c.topTags.length > 0
+          ? { topTags: c.topTags.slice(0, maxTagCount) }
+          : {}),
         topOutliers: c.topOutliers.slice(0, maxOutliersPerCh).map((o) => ({
           videoId: o.videoId,
           title: o.title,
           views: o.views,
+          likes: o.likes ?? null,
+          comments: o.comments ?? null,
+          viewsPerDay: o.viewsPerDay ?? null,
           outlierScore: o.outlierScore,
           peerOutlierScore: o.peerOutlierScore,
           momentumScore: o.momentumScore,
           band: o.band,
+          contentType: o.contentType ?? null,
+          duration: o.duration ?? null,
+          titleFormat: o.titleFormat ?? null,
+          publishedAt: o.publishedAt ?? null,
         })),
       })),
     },
@@ -270,8 +319,13 @@ function clipSnapshotForTokenBudget(
       channel: v.channel,
       transcriptSource: v.transcriptSource,
       openingHook: v.openingHook,
+      ...(v.transcriptSource === 'captions' && v.transcriptExcerpt
+        ? { transcriptExcerpt: v.transcriptExcerpt.slice(0, compact ? 300 : 650) }
+        : v.description
+          ? { descriptionSnippet: v.description.slice(0, compact ? 180 : 320) }
+          : {}),
       chapters: v.chapters.slice(0, 8),
-      topComments: v.topComments.slice(0, 4),
+      topComments: v.topComments.slice(0, compact ? 3 : 5),
     })),
   };
 }
@@ -325,8 +379,9 @@ export function buildStage5CurationSynthesisPrompt(params: {
 
   let userPrompt = makePromptBody(compactDefault);
   let compacted = compactDefault;
-  // Auto-compact if full payload is unusually large for Groq TPM (~14k tokens soft ceiling)
-  if (!compacted && estimateTokenCount(systemInstruction + userPrompt) > 14_000) {
+  // Auto-compact only above provider-appropriate ceilings (Groq TPM ~14k; Gemini supports rich 30-row snapshots)
+  const compactionThreshold = params.common.provider === 'groq' ? 14_000 : 48_000;
+  if (!compacted && estimateTokenCount(systemInstruction + userPrompt) > compactionThreshold) {
     userPrompt = makePromptBody(true);
     compacted = true;
   }
