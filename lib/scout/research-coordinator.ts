@@ -444,6 +444,18 @@ async function defaultRunChannelAudit(
   return loadChannelAnalysis(target, apiKey, fetchJson, undefined, signal);
 }
 
+function recordQueryFanOutHit(
+  map: Map<string, { queries: Set<string>; angles: Set<string> }>,
+  videoId: string,
+  query: string,
+  angle: string,
+) {
+  const cur = map.get(videoId) ?? { queries: new Set<string>(), angles: new Set<string>() };
+  if (query.trim()) cur.queries.add(query.trim());
+  if (angle.trim()) cur.angles.add(angle.trim());
+  map.set(videoId, cur);
+}
+
 export async function runFourLocalEnginesFromPlan(params: {
   topic: string;
   plan: EngineExecutionPlan;
@@ -583,6 +595,8 @@ export async function runFourLocalEnginesFromPlan(params: {
   const topicProfile = buildTopicSemanticProfile(params.topic);
   const ytFinalQueriesTried = new Set<string>([ytQueryCheck.query.trim().toLowerCase()]);
   const radarFinalQueriesTried = new Set<string>([radarQueryCheck.query.trim().toLowerCase()]);
+  const ytCorroboration = new Map<string, { queries: Set<string>; angles: Set<string> }>();
+  const radarCorroboration = new Map<string, { queries: Set<string>; angles: Set<string> }>();
   let ytFinalQuery = ytQueryCheck.query;
   let radarFinalQuery = radarQueryCheck.query;
   let pyFinalTopic = preserveAiQueries
@@ -633,6 +647,48 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.ytVideos = firstPass.value;
+            for (const v of firstPass.value) {
+              recordQueryFanOutHit(ytCorroboration, v.id, ytQueryCheck.query, 'primary');
+            }
+            // Optional AI-authored Query Fan-Out (verbatim only — ZERO offline query rewriting/generation)
+            const ytFanOutItems = (plan.queryFanOut?.youtubeSearch ?? [])
+              .map((item) => ({
+                angle: item.angle,
+                query: item.query
+                  .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+                  .replace(/\s+/g, ' ')
+                  .trim(),
+              }))
+              .filter(
+                (item) =>
+                  item.query.length > 0 && !ytFinalQueriesTried.has(item.query.toLowerCase()),
+              )
+              .slice(0, 2);
+            if (ytFanOutItems.length > 0 && !signal?.aborted) {
+              const mergedById = new Map<string, Video>();
+              for (const v of asyncResults.ytVideos) mergedById.set(v.id, v);
+              for (const fanItem of ytFanOutItems) {
+                if (signal?.aborted) break;
+                ytFinalQueriesTried.add(fanItem.query.toLowerCase());
+                try {
+                  const extraPass = await runWithTransientRetry({
+                    fn: () => ytFn(fanItem.query, ytOpts, youtubeApiKey, signal),
+                    maxRetries: 0,
+                    baseDelayMs: 0,
+                    signal,
+                  });
+                  for (const v of extraPass.value) {
+                    recordQueryFanOutHit(ytCorroboration, v.id, fanItem.query, fanItem.angle);
+                    if (!mergedById.has(v.id)) mergedById.set(v.id, v);
+                  }
+                } catch (fanErr: unknown) {
+                  warnings.push(
+                    `YouTube Search fan-out (${fanItem.angle}) ناموفق بود: ${fanErr instanceof Error ? fanErr.message : String(fanErr)}`,
+                  );
+                }
+              }
+              asyncResults.ytVideos = [...mergedById.values()];
+            }
             const ytNoiseOnly = isAllOffTopicNoise(
               asyncResults.ytVideos.map((v) => ({
                 title: v.title,
@@ -728,6 +784,55 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.radarAnalysis = firstPass.value;
+            for (const c of firstPass.value.candidates) {
+              recordQueryFanOutHit(radarCorroboration, c.video.id, radarQueryCheck.query, 'primary');
+            }
+            // Optional AI-authored Query Fan-Out (verbatim only — ZERO offline query rewriting/generation)
+            const radarFanOutItems = (plan.queryFanOut?.opportunityRadar ?? [])
+              .map((item) => ({
+                angle: item.angle,
+                query: item.query
+                  .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+                  .replace(/\s+/g, ' ')
+                  .trim(),
+              }))
+              .filter(
+                (item) =>
+                  item.query.length > 0 && !radarFinalQueriesTried.has(item.query.toLowerCase()),
+              )
+              .slice(0, 2);
+            if (radarFanOutItems.length > 0 && !signal?.aborted) {
+              const candMap = new Map(
+                asyncResults.radarAnalysis.candidates.map((c) => [c.video.id, c]),
+              );
+              for (const fanItem of radarFanOutItems) {
+                if (signal?.aborted) break;
+                radarFinalQueriesTried.add(fanItem.query.toLowerCase());
+                try {
+                  const extraPass = await runWithTransientRetry({
+                    fn: () => radarFn(fanItem.query, radarOpts, youtubeApiKey, signal),
+                    maxRetries: 0,
+                    baseDelayMs: 0,
+                    signal,
+                  });
+                  for (const c of extraPass.value.candidates) {
+                    recordQueryFanOutHit(radarCorroboration, c.video.id, fanItem.query, fanItem.angle);
+                    const prevCand = candMap.get(c.video.id);
+                    if (!prevCand || (c.momentumScore ?? -1) > (prevCand.momentumScore ?? -1)) {
+                      candMap.set(c.video.id, c);
+                    }
+                  }
+                } catch (fanErr: unknown) {
+                  warnings.push(
+                    `Opportunity Radar fan-out (${fanItem.angle}) ناموفق بود: ${fanErr instanceof Error ? fanErr.message : String(fanErr)}`,
+                  );
+                }
+              }
+              asyncResults.radarAnalysis = {
+                ...asyncResults.radarAnalysis,
+                candidates: [...candMap.values()],
+              };
+            }
             const radarNoiseOnly = isAllOffTopicNoise(
               asyncResults.radarAnalysis.candidates.map((c) => ({
                 title: c.video.title,
@@ -1163,6 +1268,24 @@ export async function runFourLocalEnginesFromPlan(params: {
     videoIntelligenceErrors: videoIntelErrors,
     maxRecordsOverride: 200,
   });
+
+  // Annotate records with multi-angle AI query fan-out corroboration when present
+  if (ytCorroboration.size > 0) {
+    for (const rec of freshSnapshot.youtubeSearch.records) {
+      const hit = ytCorroboration.get(rec.videoId);
+      if (!hit) continue;
+      if (hit.queries.size > 0) rec.seenInQueries = [...hit.queries];
+      if (hit.angles.size > 0) rec.matchedQueryAngles = [...hit.angles];
+    }
+  }
+  if (radarCorroboration.size > 0) {
+    for (const rec of freshSnapshot.opportunityRadar.records) {
+      const hit = radarCorroboration.get(rec.videoId);
+      if (!hit) continue;
+      if (hit.queries.size > 0) rec.seenInQueries = [...hit.queries];
+      if (hit.angles.size > 0) rec.matchedQueryAngles = [...hit.angles];
+    }
+  }
 
   // Preserve previous engines when executing a subset retry, while recording provenance linkage
   const prev = params.existingSnapshot;

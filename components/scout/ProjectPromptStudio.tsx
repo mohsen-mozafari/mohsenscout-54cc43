@@ -223,7 +223,17 @@ export function ProjectPromptStudio({
   const setCopyError = (message: string, targetProjectId = project.id) =>
     setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
 
-  const storedResearchSession = useResearch((s) => s.researchSessionsByProject[project.id] ?? null);
+  const allResearchSessions = useResearch((s) => s.researchSessionsByProject);
+  const storedResearchSession = allResearchSessions[project.id] ?? null;
+  const previousEpisodeTitles = useMemo(
+    () =>
+      Object.entries(allResearchSessions)
+        .filter(([pid, sess]) => pid !== project.id && Boolean(sess?.topic?.trim()))
+        .map(([, sess]) => sess?.topic?.trim() ?? '')
+        .filter(Boolean)
+        .slice(0, 5),
+    [allResearchSessions, project.id],
+  );
   const storedPrefs = useResearch((s) => s.projectStudioPrefsByProject[project.id]);
   const setProjectResearchSession = useResearch((s) => s.setProjectResearchSession);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
@@ -612,6 +622,7 @@ export function ProjectPromptStudio({
         manualTopic,
         manualBrief,
         includeProjectLinksInManual,
+        previousEpisodeTitles,
       }),
     [
       activeCachedArticles,
@@ -631,6 +642,7 @@ export function ProjectPromptStudio({
       narrativeMode,
       persianStyle,
       pillar,
+      previousEpisodeTitles,
       productionLevel,
       project,
       promptSourceMode,

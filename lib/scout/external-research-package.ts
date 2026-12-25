@@ -24,11 +24,21 @@ import {
   RESEARCH_PACKAGE_SCHEMA_VERSION,
   RESEARCH_PACKAGE_VERSION,
 } from './research-engine-catalog';
+import {
+  formatClaimEvidenceMatrixForPackage,
+  formatCrossEpisodeMemoryForPackage,
+  formatHookCommentClustersForPackage,
+  formatNegativeConstraintsForPackage,
+  type ClaimEvidenceMatrixReport,
+  type CrossEpisodeMemoryReport,
+  type HookAndCommentClusterReport,
+} from './research-intelligence';
 import type {
   EngineExecutionPlan,
   ExternalPackageStage,
   ExternalResearchSession,
   FourEngineResearchSnapshot,
+  NegativeConstraintEntry,
   ProjectStudioPrefs,
   ResearchPackageMetadata,
   StructuredResearchGap,
@@ -412,6 +422,7 @@ export function buildDiscoveryRequestPackage(params: {
   roundIndex?: number;
   isAndroid?: boolean;
   hasYouTubeApiKey?: boolean;
+  previousEpisodes?: CrossEpisodeMemoryReport | null;
   useResearchIdentityFingerprint?: boolean;
   requestId?: string;
   createdAt?: string;
@@ -496,6 +507,11 @@ export function buildDiscoveryRequestPackage(params: {
       sort: 'breakout',
       maxResults: 30,
     },
+    queryFanOut: {
+      youtubeSearch: [],
+      opportunityRadar: [],
+      pythonScout: [],
+    },
     channelAnalyzerTargets: [],
     videoIntelEnabled: true,
     videoIntelMaxVideos: 3,
@@ -579,13 +595,15 @@ export function buildDiscoveryRequestPackage(params: {
     '- `trendSignals[]` (**ARRAY OF PLAIN STRINGS — NOT objects!**): `["concise trend signal + brief evidence note", ...]`',
     '- `webDiscoverySignals[]` (object): `{ "title": string (required), "url": "https://..." (optional, required if liveWebSearchAvailable=true), "publisher": string (optional, required if liveWebSearchAvailable=true), "publishedAt": "YYYY-MM-DD or YYYY" (optional), "summary": string, "caveats": string (optional) }`',
     '- `channelAnalyzerTargets[]` (string OR object): `["@handle", "UC..."]` OR `[{ "target": "@handle or UC...", "reason": string }]`',
+    '- `queryFanOut` (optional object — up to 3 complementary AI-authored queries per engine, executed verbatim with ZERO offline fallback): `{ "youtubeSearch": [{ "angle": "science" | "debate" | "viral" | "mechanism" | "custom", "query": string }], "opportunityRadar": [...], "pythonScout": [...] }`.',
     '- `externalWebResearchQueries[]`, `warnings[]`, `limitations[]`: **arrays of plain strings (`string[]`)**.',
     '',
     '## Required Response JSON Contract (English Only)',
-    '> Neutral template defaults are intentionally empty (`false` / `""` / `[]`). Populate ONLY real observed findings and intentionally differentiated engine queries.',
+    '> Neutral template defaults are intentionally empty (`false` / `""` / `[]`). Populate ONLY real observed findings and intentionally differentiated engine queries. Internal app Space News / YouTube News tabs are permanently excluded — you own all primary science & news discovery.',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',
+    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
   ]
     .filter((line) => line !== '')
     .join('\n');
@@ -621,6 +639,9 @@ export function buildCurationRequestPackage(params: {
   snapshot: FourEngineResearchSnapshot;
   roundIndex?: number;
   parentRequestId?: string;
+  previousEpisodes?: CrossEpisodeMemoryReport | null;
+  claimMatrix?: ClaimEvidenceMatrixReport | null;
+  hookCommentClusters?: HookAndCommentClusterReport | null;
   useResearchIdentityFingerprint?: boolean;
   requestId?: string;
   createdAt?: string;
@@ -759,12 +780,18 @@ export function buildCurationRequestPackage(params: {
     '## Complete Local Four-Engine Research Snapshot',
     formatFourEngineSnapshotForExternalAi(params.snapshot),
     '',
+    params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : '',
+    params.hookCommentClusters
+      ? formatHookCommentClustersForPackage(params.hookCommentClusters)
+      : '',
+    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
+    '',
     '## Curation, Engine Coverage & Web Verification Rules',
     '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When an engine sets `recordStorage: "per_run_only"`, its rows are stored exclusively inside `runs[].records` / `runs[].channels` (zero duplication) — include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Channel Analyzer stores baseline uploads compactly via `analyzedVideosColumns` + `analyzedVideosCompact` tuples. Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
     `2. **Mandatory Exact \`engineCoverage\`**: Populate ALL FOUR engines exactly once with \`receivedCount\` matching the snapshot (\`youtubeSearch=${ytCount}\`, \`opportunityRadar=${radarCount}\`, \`pythonScout=${pyCount}\`, \`channelAnalyzer=${chCount}\`). When \`qualityPassed: true\`, EVERY record must be classified so \`relevantCount + rejectedCount === receivedCount\` (zero unclassified records).`,
-    '3. **Ruthless Noise Filtering & Cross-Engine Deduplication**: Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, commercial products, and weak/off-topic channels — log exact snapshot IDs in `rejectedRecords` with concise reasons. Note duplicates surfaced across multiple engines/runs.',
+    '3. **Ruthless Noise Filtering & Cross-Engine Deduplication**: Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, commercial products, and weak/off-topic channels — log exact snapshot IDs in `rejectedRecords` with concise reasons. Note duplicates surfaced across multiple engines/runs (`seenInQueries` / `matchedQueryAngles`).',
     '4. **Exploit Proprietary Signals**: Use Opportunity Radar (`viewsPerSub`, `relativeToMedian`, `momentumScore`, `band`; never mix baselines across separate runs), Python Scout (`Creator`, `Video Link`, `Video ID`, `Views`, `Subscribers`, `Views/Sub`, `Peer Baseline`, `Views/Peer`, `Momentum Score`, `Posted`; never treat `Creator` as a channel ID), and Channel Analyzer (`sampleSize`, `durationSplit`, `viewsSkew`, `winningTitleWordsLong`/`Short`, `titlePatterns`, `topOutliers`, `bestTimes`).',
-    '5. **Independent Live Web Research & Claim–Evidence Ledger**: Search primary institutional releases (NASA, ESA, JPL, STScI, ESO, CERN) and peer-reviewed journals (Nature, Science, ApJ, A&A, MNRAS) with real `publishedAt`, separate `eventDate` if different, `publisher`, `supportsClaim`, and `caveats`. Every `factClaims[].evidenceRefs` entry MUST resolve to a real snapshot ID/URL or a URL included in `externalSources`.',
+    '5. **Independent Live Web Research & Primary-Science Contract**: Internal app news tabs are NEVER connected — you own ALL breaking news and primary papers. Prioritize primary institutional releases (NASA, ESA, JPL, STScI, ESO, CERN) and peer-reviewed journals (Nature, Science, ApJ, A&A, MNRAS) with real `doi` / `arxivId` (when applicable), exact `publishedAt`, separate `eventDate` if different, `publisher`, `supportsClaim`, and explicit `caveats`. Every `factClaims[].evidenceRefs` entry MUST resolve to a real snapshot ID/URL or a URL included in `externalSources`.',
     '6. Mark preprints (arXiv, bioRxiv, medRxiv) accurately with `isPreprint: true` and `peerReviewed: false`. Supply ONLY real `http://` or `https://` URLs.',
     '7. **Originality / Non-Copying**: Use competitor videos ONLY as structural, curiosity-gap, title, and market-opportunity signals. Build an original unfair-advantage narrative arc; NEVER copy or paraphrase competitor scripts.',
     '8. **Honest Sufficiency Defaults**: Keep `qualityPassed: false` and `refinementNeeded: true` unless EVERY engine record is classified, useful non-empty records were selected, primary scientific sources are included, and zero unresolved references remain. Populate `missingRequirements` / `followupPlan` when gaps exist.',
@@ -819,6 +846,10 @@ export function buildFollowupRequestPackage(params: {
   prefs?: ProjectStudioPrefs;
   session: ExternalResearchSession;
   gaps: readonly (string | StructuredResearchGap)[];
+  negativeConstraints?: readonly NegativeConstraintEntry[];
+  previousEpisodes?: CrossEpisodeMemoryReport | null;
+  claimMatrix?: ClaimEvidenceMatrixReport | null;
+  hookCommentClusters?: HookAndCommentClusterReport | null;
   useResearchIdentityFingerprint?: boolean;
   requestId?: string;
   createdAt?: string;
@@ -983,6 +1014,11 @@ export function buildFollowupRequestPackage(params: {
       sort: 'breakout',
       maxResults: 30,
     },
+    queryFanOut: {
+      youtubeSearch: [],
+      opportunityRadar: [],
+      pythonScout: [],
+    },
     channelAnalyzerTargets: [],
     externalSources: [],
     warnings: [],
@@ -1040,6 +1076,14 @@ export function buildFollowupRequestPackage(params: {
     priorExternalSummary.length > 0
       ? `## Prior External Web Sources (Keep & Build Upon — Do NOT Duplicate)\n\`\`\`json\n${JSON.stringify(priorExternalSummary, null, 2)}\n\`\`\`\n`
       : '',
+    formatNegativeConstraintsForPackage(
+      params.negativeConstraints ?? params.session.negativeConstraints,
+    ),
+    params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : '',
+    params.hookCommentClusters
+      ? formatHookCommentClustersForPackage(params.hookCommentClusters)
+      : '',
+    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
     buildFullIdentitySection({
       prefs: params.prefs,
       topic: params.topic,
@@ -1058,11 +1102,12 @@ export function buildFollowupRequestPackage(params: {
     '## Exact Array Item Schemas (STRICT — Follow Exact Field Names & Types)',
     '- `gapProgress[]`: `{ "gapId": string (match gap ID above), "status": "resolved" | "partial" | "blocked", "summary": string }`.',
     '- `channelAnalyzerTargets[]`: `["@handle", "UC..."]` OR `[{ "target": "@handle or UC...", "reason": string }]`.',
-    '- `externalSources[]`: `{ "title": string, "url": "https://...", "publisher": string, "sourceType": "primary" | "peer_reviewed" | "preprint" | "institutional" | "news" | "other", "publishedAt": "YYYY-MM-DD", "snippet": string, "supportsClaim": string, "caveats": string, "epistemicStatus": "measured" | "hypothesis" | "open_question" | "news", "isPreprint": boolean, "peerReviewed": boolean }`.',
+    '- `queryFanOut` (optional, up to 3 complementary AI-authored queries per engine, executed verbatim): `{ "youtubeSearch": [{ "angle": "science" | "debate" | "viral" | "mechanism" | "custom", "query": string }], "opportunityRadar": [...], "pythonScout": [...] }`.',
+    '- `externalSources[]`: `{ "title": string, "url": "https://...", "publisher": string, "sourceType": "primary" | "peer_reviewed" | "preprint" | "institutional" | "news" | "other", "publishedAt": "YYYY-MM-DD", "eventDate": string (optional), "doi": string (optional), "arxivId": string (optional), "snippet": string, "supportsClaim": string, "caveats": string, "epistemicStatus": "measured" | "hypothesis" | "open_question" | "news", "isPreprint": boolean, "peerReviewed": boolean }`.',
     '- `warnings[]`: **array of plain strings (`string[]`)**.',
     '',
     '## Required Response JSON Contract (English Only)',
-    '> Supply at least one concrete resolution: `gapProgress`, new non-empty engine queries/targets (leave an engine `query: ""` / `enabled: false` if it does not need re-running), or new real dated `externalSources`.',
+    '> Supply at least one concrete resolution: `gapProgress`, new non-empty engine queries/targets (leave an engine `query: ""` / `enabled: false` if it does not need re-running), or new real dated `externalSources`. Internal app news tabs are NEVER connected — you own all primary scientific & news discovery.',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',

@@ -427,6 +427,56 @@ const channelTargetSchema = z.preprocess(
   ]),
 );
 
+const QUERY_FANOUT_ANGLE_VALUES = [
+  'science',
+  'debate',
+  'viral',
+  'mechanism',
+  'custom',
+] as const;
+
+function coerceQueryFanOutAngle(value: unknown): (typeof QUERY_FANOUT_ANGLE_VALUES)[number] {
+  if (typeof value !== 'string') return 'custom';
+  const key = value
+    .trim()
+    .toLowerCase()
+    .replace(/[\s-]+/g, '_');
+  const exact = QUERY_FANOUT_ANGLE_VALUES.find((v) => v === key);
+  if (exact) return exact;
+  if (/scien|paper|data|observ|mission|news/.test(key)) return 'science';
+  if (/debat|controvers|skeptic|object|myth|tension/.test(key)) return 'debate';
+  if (/viral|breakout|trend|hook|outlier|curios/.test(key)) return 'viral';
+  if (/mechan|physic|how|explain|process/.test(key)) return 'mechanism';
+  return 'custom';
+}
+
+const queryFanOutItemSchema = z.preprocess(
+  (raw) => {
+    if (typeof raw === 'string') {
+      return { angle: 'custom', query: raw.trim() };
+    }
+    if (isPlainRecord(raw)) {
+      return {
+        angle: coerceQueryFanOutAngle(raw.angle ?? raw.type ?? raw.focus),
+        query: pickFirstString(raw, ['query', 'q', 'topic', 'text']) ?? '',
+      };
+    }
+    return raw;
+  },
+  z.object({
+    angle: z.enum(QUERY_FANOUT_ANGLE_VALUES).default('custom'),
+    query: z.string().min(1),
+  }),
+);
+
+const queryFanOutSchema = z
+  .object({
+    youtubeSearch: z.array(queryFanOutItemSchema).max(3).optional(),
+    opportunityRadar: z.array(queryFanOutItemSchema).max(3).optional(),
+    pythonScout: z.array(queryFanOutItemSchema).max(3).optional(),
+  })
+  .optional();
+
 const discoveryResponseSchema = z.object({
   packageType: z.literal(PACKAGE_TYPE_RESPONSE),
   schemaVersion: z.string().min(1),
@@ -514,6 +564,7 @@ const discoveryResponseSchema = z.object({
       maxResults: z.number().int().min(10).max(100).default(50),
     })
     .optional(),
+  queryFanOut: queryFanOutSchema,
   channelAnalyzerTargets: z.array(channelTargetSchema).default([]),
   videoIntelEnabled: z.boolean().optional(),
   videoIntelMaxVideos: z.number().int().min(0).max(6).optional(),
@@ -915,6 +966,7 @@ const followupResponseSchema = z.object({
     })
     .optional(),
   pythonScout: discoveryResponseSchema.shape.pythonScout.optional(),
+  queryFanOut: queryFanOutSchema,
   channelAnalyzerTargets: z.array(channelTargetSchema).optional(),
   externalSources: z.array(externalSourceSchema).optional(),
   warnings: z.array(resilientStringSchema).optional(),
@@ -1349,6 +1401,7 @@ export function validateAndImportDiscoveryResponse(params: {
       youtubeSearch: ytPlan,
       opportunityRadar: radarPlan,
       pythonScout: pythonPlan,
+      ...(parsed.data.queryFanOut ? { queryFanOut: parsed.data.queryFanOut } : {}),
       channelAnalyzerTargets: channels.ids,
       channelAnalyzerTargetDetails: channels.details,
       videoIntelEnabled: parsed.data.videoIntelEnabled ?? true,

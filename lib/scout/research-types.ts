@@ -133,6 +133,51 @@ export interface DiscoveryWebSignal {
   caveats?: string;
 }
 
+export type QueryFanOutAngle = 'science' | 'debate' | 'viral' | 'mechanism' | 'custom';
+
+export interface QueryFanOutItem {
+  angle: QueryFanOutAngle;
+  query: string;
+}
+
+export interface PlanQueryFanOut {
+  youtubeSearch?: QueryFanOutItem[];
+  opportunityRadar?: QueryFanOutItem[];
+  pythonScout?: QueryFanOutItem[];
+}
+
+export interface NegativeConstraintEntry {
+  engineId:
+    | 'youtubeSearch'
+    | 'opportunityRadar'
+    | 'pythonScout'
+    | 'channelAnalyzer'
+    | 'externalWebDiscovery';
+  recordId: string;
+  label?: string;
+  reason?: string;
+}
+
+export interface ResearchImportDiffReport {
+  stage: ExternalPackageStage;
+  importedAt: string;
+  newRecordsTotal: number;
+  newYoutubeRecords: number;
+  newRadarRecords: number;
+  newPythonRecords: number;
+  newChannelRecords: number;
+  newExternalSources: number;
+  peerReviewedSourcesCount: number;
+  preprintSourcesCount: number;
+  invalidRefsRejected: number;
+  gapsClosed: number;
+  gapsRemaining: number;
+  enginesWithData: EngineId[];
+  enginesWithoutData: EngineId[];
+  negativeConstraintsAdded: number;
+  summaryFa: string;
+}
+
 export interface EngineExecutionPlan {
   source: PlanSource;
   rationaleFa: string;
@@ -148,6 +193,8 @@ export interface EngineExecutionPlan {
   youtubeSearch: YouTubeSearchPlan;
   opportunityRadar: RadarSearchPlan;
   pythonScout: PythonScoutPlan;
+  queryFanOut?: PlanQueryFanOut;
+  negativeConstraints?: NegativeConstraintEntry[];
   channelAnalyzerTargets: string[];
   channelAnalyzerTargetDetails?: ChannelAnalyzerTarget[];
   videoIntelEnabled?: boolean;
@@ -383,6 +430,7 @@ export interface YouTubeSearchEngineRecord {
   retrievedAt: string;
   seenInRunIndexes?: number[];
   seenInQueries?: string[];
+  matchedQueryAngles?: string[];
 }
 
 export interface YouTubeSearchRunRecord {
@@ -426,6 +474,8 @@ export interface OpportunityRadarEngineRecord {
   query: string;
   retrievedAt: string;
   runIndex?: number;
+  seenInQueries?: string[];
+  matchedQueryAngles?: string[];
 }
 
 export interface OpportunityRadarBaseline {
@@ -795,6 +845,8 @@ export interface ExternalResearchSession {
   completenessGate?: LocalCompletenessGateResult;
   channelExtractionNote?: string;
   accumulationMeta?: ResearchAccumulationMeta;
+  negativeConstraints?: NegativeConstraintEntry[];
+  lastImportDiff?: ResearchImportDiffReport;
   completedAt: string;
 }
 

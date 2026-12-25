@@ -17,7 +17,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react-native';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -59,6 +59,13 @@ import {
   buildExternalAiRepairPrompt,
   evaluateEpistemicHealth,
 } from '@/lib/scout/research-brain-agent';
+import {
+  buildClaimEvidenceMatrix,
+  buildCrossEpisodeMemory,
+  buildNegativeConstraintsFromAudit,
+  clusterHookAndCommentGaps,
+  computeResearchImportDiff,
+} from '@/lib/scout/research-intelligence';
 import {
   evaluateLocalCompletenessGate,
   runFourLocalEnginesFromPlan,
@@ -334,6 +341,18 @@ export function ManualResearchPipelineCard({
     prefs,
   });
 
+  const allSessions = useResearch((s) => s.researchSessionsByProject);
+  const crossEpisodeMemory = buildCrossEpisodeMemory({
+    currentProjectId: projectId,
+    currentTopic: topic,
+    allSessions,
+  });
+  const claimMatrix = useMemo(() => buildClaimEvidenceMatrix(session), [session]);
+  const hookCommentClusters = useMemo(
+    () => clusterHookAndCommentGaps(session?.researchSnapshot),
+    [session?.researchSnapshot],
+  );
+
   const [hasYtKey, setHasYtKey] = useState(true);
   const runtime = usePipelineRuntime((s) => s.byProject[projectId] ?? EMPTY_PIPELINE_RUNTIME);
   const {
@@ -353,6 +372,7 @@ export function ManualResearchPipelineCard({
     showAllSteps,
     draftPlanEdit,
     lastValidationErrors,
+    lastImportDiff,
   } = runtime;
 
   const patchRuntime = (
@@ -650,6 +670,7 @@ export function ManualResearchPipelineCard({
       isAndroid,
       hasYouTubeApiKey: Boolean(ytKey),
       creatorSeedReferences,
+      previousEpisodes: crossEpisodeMemory,
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
     });
@@ -682,6 +703,9 @@ export function ManualResearchPipelineCard({
       snapshot: session.researchSnapshot,
       roundIndex,
       parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
+      previousEpisodes: crossEpisodeMemory,
+      claimMatrix,
+      hookCommentClusters,
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
     });
@@ -724,6 +748,10 @@ export function ManualResearchPipelineCard({
       prefs,
       session,
       gaps,
+      negativeConstraints: session.negativeConstraints,
+      previousEpisodes: crossEpisodeMemory,
+      claimMatrix,
+      hookCommentClusters,
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
     });
@@ -798,13 +826,21 @@ export function ManualResearchPipelineCard({
         errors: [],
         warnings: res.warnings,
       };
-      const next = ensureBaseSession({
+      const nextDraft = ensureBaseSession({
         workflowState: 'discovery_response_validated',
         plan: boundPlan,
         warnings: [...(session?.warnings ?? []), ...res.warnings],
         imports: [...(session?.imports ?? []), importRec],
       });
+      const discDiff = computeResearchImportDiff({
+        stage: 'discovery',
+        prevSession: session,
+        nextSession: nextDraft,
+        invalidRefsRejected: 0,
+      });
+      const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: discDiff };
       onSaveSession(next);
+      patchRuntime({ lastImportDiff: discDiff });
       setImportDraftForStage('discovery', '');
       setLastPickedFileForStage('discovery', null);
       setActiveImportStage(null);
@@ -888,13 +924,20 @@ export function ManualResearchPipelineCard({
         invalidRefsRejected: res.invalidRefsRejected,
       };
       const selectedCount = res.audit.acceptedVideos.length + res.audit.acceptedChannels.length;
-      const next = ensureBaseSession({
+      const prevNegCount = session.negativeConstraints?.length ?? 0;
+      const nextNegativeConstraints = buildNegativeConstraintsFromAudit(
+        res.audit,
+        session.negativeConstraints ?? [],
+      );
+      const addedNegCount = Math.max(0, nextNegativeConstraints.length - prevNegCount);
+      const nextDraft = ensureBaseSession({
         workflowState: curationGate.sufficiencyMet
           ? 'ready_for_prompt'
           : 'curation_response_validated',
         roundsCompleted: Math.max(1, (session.roundsCompleted ?? 0) + 1),
         audit: res.audit,
         externalSources: mergedExternal,
+        negativeConstraints: nextNegativeConstraints,
         counts,
         sufficiencyMet: curationGate.sufficiencyMet,
         sufficiencyStatus: curationGate.status,
@@ -905,7 +948,16 @@ export function ManualResearchPipelineCard({
         warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
         imports: [...(session.imports ?? []), importRec],
       });
+      const curationDiff = computeResearchImportDiff({
+        stage: 'curation',
+        prevSession: session,
+        nextSession: nextDraft,
+        invalidRefsRejected: res.invalidRefsRejected,
+        negativeConstraintsAdded: addedNegCount,
+      });
+      const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: curationDiff };
       onSaveSession(next);
+      patchRuntime({ lastImportDiff: curationDiff });
       setImportDraftForStage('curation', '');
       setLastPickedFileForStage('curation', null);
       setActiveImportStage(null);
@@ -1049,7 +1101,7 @@ export function ManualResearchPipelineCard({
       errors: [],
       warnings: res.warnings,
     };
-    const next = ensureBaseSession({
+    const nextDraft = ensureBaseSession({
       workflowState: hasEngineUpdates
         ? 'discovery_response_validated'
         : followupGate.sufficiencyMet
@@ -1067,7 +1119,15 @@ export function ManualResearchPipelineCard({
       warnings: Array.from(new Set([...(session.warnings ?? []), ...res.warnings])),
       imports: [...(session.imports ?? []), importRec],
     });
+    const followupDiff = computeResearchImportDiff({
+      stage: 'followup',
+      prevSession: session,
+      nextSession: nextDraft,
+      invalidRefsRejected: 0,
+    });
+    const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: followupDiff };
     onSaveSession(next);
+    patchRuntime({ lastImportDiff: followupDiff });
     setImportDraftForStage('followup', '');
     setLastPickedFileForStage('followup', null);
     setActiveImportStage(null);
@@ -1634,6 +1694,35 @@ export function ManualResearchPipelineCard({
                 {displayFaText(`• ${iss}`)}
               </Text>
             ))}
+            {claimMatrix.totalClaims > 0 && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(`• ${claimMatrix.summaryFa}`)}
+              </Text>
+            )}
+            {hookCommentClusters.analyzedVideosCount > 0 && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(`• ${hookCommentClusters.summaryFa}`)}
+              </Text>
+            )}
+            {(session?.negativeConstraints?.length ?? 0) > 0 && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(
+                  `• محدودیت‌های منفی ثبت‌شده برای دور بعد: ${session?.negativeConstraints?.length ?? 0} مورد`,
+                )}
+              </Text>
+            )}
+            {crossEpisodeMemory.overlapWarningsFa.slice(0, 2).map((warn) => (
+              <Text key={warn} style={[styles.warnLine, styles.faRtl]}>
+                {displayFaText(`• ${warn}`)}
+              </Text>
+            ))}
+            {(lastImportDiff ?? session?.lastImportDiff) && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(
+                  `• آخرین Import: ${(lastImportDiff ?? session?.lastImportDiff)?.summaryFa ?? ''}`,
+                )}
+              </Text>
+            )}
           </View>
         );
       })()}

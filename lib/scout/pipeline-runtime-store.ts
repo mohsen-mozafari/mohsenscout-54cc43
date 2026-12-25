@@ -4,6 +4,7 @@ import type {
   EngineId,
   ExternalResearchSession,
   ResearchEngineProgress,
+  ResearchImportDiffReport,
 } from './research-types';
 import type { PickTextFileCandidate } from './text-file-io';
 
@@ -45,6 +46,7 @@ export interface PipelineProjectRuntime {
   showAllSteps: boolean;
   draftPlanEdit: DraftPlanEditState | null;
   lastValidationErrors: Partial<Record<ImportStage, string>>;
+  lastImportDiff: ResearchImportDiffReport | null;
 }
 
 export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
@@ -70,6 +72,7 @@ export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
   showAllSteps: false,
   draftPlanEdit: null,
   lastValidationErrors: {},
+  lastImportDiff: null,
 };
 
 function cloneDefaultRuntime(): PipelineProjectRuntime {
@@ -78,6 +81,7 @@ function cloneDefaultRuntime(): PipelineProjectRuntime {
     importDrafts: { discovery: '', curation: '', followup: '' },
     lastPickedFiles: {},
     lastValidationErrors: {},
+    lastImportDiff: null,
   };
 }
 

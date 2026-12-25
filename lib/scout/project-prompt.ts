@@ -273,6 +273,7 @@ export interface BuildProjectPromptInput {
   manualTopic?: string;
   manualBrief?: string;
   includeProjectLinksInManual?: boolean;
+  previousEpisodeTitles?: readonly string[];
   capturedAt?: number;
 }
 
@@ -3067,6 +3068,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     manualTopic = '',
     manualBrief = '',
     includeProjectLinksInManual = false,
+    previousEpisodeTitles,
     capturedAt,
   } = input;
 
@@ -3443,6 +3445,22 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         : undefined,
     ),
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
+    ...(() => {
+      const cleanPrior = (previousEpisodeTitles ?? [])
+        .map((t) =>
+          t
+            .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, 60),
+        )
+        .filter(Boolean)
+        .slice(0, 5);
+      if (cleanPrior.length === 0) return [];
+      return [
+        `## Prior Channel Episodes (Do NOT Repeat Angle/Hook)\nDifferentiate sharply from: ${cleanPrior.map((t) => `"${t}"`).join(' | ')}.`,
+      ];
+    })(),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos, isManualMode),
     buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
     buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow),
