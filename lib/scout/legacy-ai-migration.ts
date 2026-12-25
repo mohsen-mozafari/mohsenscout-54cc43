@@ -1,8 +1,11 @@
+import { z } from 'zod';
 import { recordDiagnostic } from './crash-log';
+import type { CosyVoiceInstructionCode } from './channel-blueprint';
 import type {
   CuratedVideoEntry,
   CuratedWebFinding,
   EngineExecutionPlan,
+  EpisodeResearchBrief,
   EpistemicStatus,
   ExternalResearchSession,
   ExternalWebSource,
@@ -116,8 +119,104 @@ export async function runLegacyAiProviderCleanupOnce(options?: {
   return report;
 }
 
+const plainRecordSchema = z.record(z.string(), z.unknown());
+
+const COSY_CODES: ReadonlySet<string> = new Set<CosyVoiceInstructionCode>([
+  'A',
+  'B',
+  'C',
+  'D',
+  'E',
+  'F',
+  'G',
+  'H',
+  'I',
+  'J',
+  'K',
+  'L',
+  'M',
+  'N',
+  'O',
+  'P',
+  'Q',
+]);
+
+function isCosyVoiceCode(v: unknown): v is CosyVoiceInstructionCode {
+  return typeof v === 'string' && COSY_CODES.has(v);
+}
+
+const legacyEpisodeBriefSchema = z.object({
+  unfairAdvantageAngle: z.string().default(''),
+  keyPhysicalMechanisms: z.array(z.string()).default([]),
+  commonMisconceptions: z.array(z.string()).default([]),
+  openQuestions: z.array(z.string()).default([]),
+  recommendedTitles: z.array(z.string()).default([]),
+  recommendedHooks: z.array(z.string()).default([]),
+  seoPrimaryKeywords: z.array(z.string()).default([]),
+  disambiguatedSearchQueries: z.array(z.string()).default([]),
+  persianSummaryFa: z.string().default(''),
+});
+
+const legacySnapshotCheckSchema = z.object({
+  collectedAt: z.string(),
+  freshness: z.enum(['live', 'cached', 'mixed', 'unavailable']),
+  youtubeSearch: z.object({
+    status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+    query: z.string(),
+    retrievedAt: z.string(),
+    fromCache: z.boolean(),
+    totalAvailable: z.number(),
+    includedCount: z.number(),
+    omittedCount: z.number(),
+    records: z.array(z.unknown()),
+  }),
+  opportunityRadar: z.object({
+    status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+    query: z.string(),
+    methodology: z.string(),
+    medianViews: z.number().nullable(),
+    medianViewsPerDay: z.number().nullable(),
+    retrievedAt: z.string(),
+    fromCache: z.boolean(),
+    totalAvailable: z.number(),
+    includedCount: z.number(),
+    omittedCount: z.number(),
+    records: z.array(z.unknown()),
+  }),
+  pythonScout: z.object({
+    status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+    topic: z.string(),
+    ok: z.boolean(),
+    retrievedAt: z.string(),
+    fromCache: z.boolean(),
+    totalAvailable: z.number(),
+    includedCount: z.number(),
+    omittedCount: z.number(),
+    warnings: z.array(z.string()),
+    records: z.array(z.unknown()),
+  }),
+  channelAnalyzer: z.object({
+    status: z.enum(['ok', 'skipped', 'failed', 'empty']),
+    targetIds: z.array(z.string()),
+    retrievedAt: z.string(),
+    fromCache: z.boolean(),
+    totalAvailable: z.number(),
+    includedCount: z.number(),
+    omittedCount: z.number(),
+    errors: z.array(z.string()),
+    channels: z.array(z.unknown()),
+  }),
+});
+
+function parseLegacyEpisodeBrief(v: unknown): EpisodeResearchBrief | undefined {
+  const parsed = legacyEpisodeBriefSchema.safeParse(v);
+  return parsed.success ? parsed.data : undefined;
+}
+
 function asObj(v: unknown): Record<string, unknown> | null {
-  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+  const parsed = plainRecordSchema.safeParse(v);
+  return parsed.success ? parsed.data : null;
 }
 
 function asStr(v: unknown, fallback = ''): string {
@@ -125,8 +224,123 @@ function asStr(v: unknown, fallback = ''): string {
 }
 
 function mapLegacyPlanSource(v: unknown): PlanSource {
-  if (v === 'external_ai_validated' || v === 'user_override' || v === 'local_default') return v;
-  return 'auto';
+  // Legacy sessions must never auto-promote to external_ai_validated execution authorization
+  if (v === 'local_default' || v === 'user_override') return 'local_default';
+  return 'local_default';
+}
+
+function parseValidatedSnapshotOrUndefined(v: unknown): FourEngineResearchSnapshot | undefined {
+  const obj = asObj(v);
+  if (!obj) return undefined;
+  const check = legacySnapshotCheckSchema.safeParse(obj);
+  if (!check.success) return undefined;
+  const ytRecords = obj.youtubeSearch;
+  const radRecords = obj.opportunityRadar;
+  const pyRecords = obj.pythonScout;
+  const chRecords = obj.channelAnalyzer;
+  if (!asObj(ytRecords) || !asObj(radRecords) || !asObj(pyRecords) || !asObj(chRecords)) {
+    return undefined;
+  }
+  const ytObj = asObj(ytRecords);
+  const radObj = asObj(radRecords);
+  const pyObj = asObj(pyRecords);
+  const chObj = asObj(chRecords);
+  if (!ytObj || !radObj || !pyObj || !chObj) return undefined;
+  // Reconstruct safe readable snapshot without casting raw untrusted values
+  const safeYtRecs = Array.isArray(ytObj.records)
+    ? ytObj.records
+        .map((r) => asObj(r))
+        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r.videoId === 'string'))
+        .map((r, idx): FourEngineResearchSnapshot['youtubeSearch']['records'][number] => ({
+          videoId: asStr(r.videoId),
+          title: asStr(r.title),
+          url: asStr(r.url),
+          channel: asStr(r.channel),
+          channelId: typeof r.channelId === 'string' ? r.channelId : null,
+          views: typeof r.views === 'number' ? r.views : null,
+          likes: typeof r.likes === 'number' ? r.likes : null,
+          comments: typeof r.comments === 'number' ? r.comments : null,
+          subscribers: typeof r.subscribers === 'number' ? r.subscribers : null,
+          publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+          duration: typeof r.duration === 'string' ? r.duration : null,
+          relevanceRank: typeof r.relevanceRank === 'number' ? r.relevanceRank : idx + 1,
+          query: asStr(r.query),
+          retrievedAt: asStr(r.retrievedAt, check.data.collectedAt),
+        }))
+    : [];
+  const safeRadRecs = Array.isArray(radObj.records)
+    ? radObj.records
+        .map((r) => asObj(r))
+        .filter((r): r is Record<string, unknown> => Boolean(r && typeof r.videoId === 'string'))
+        .map((r): FourEngineResearchSnapshot['opportunityRadar']['records'][number] => ({
+          videoId: asStr(r.videoId),
+          title: asStr(r.title),
+          url: asStr(r.url),
+          channel: asStr(r.channel),
+          channelId: typeof r.channelId === 'string' ? r.channelId : null,
+          views: typeof r.views === 'number' ? r.views : null,
+          subscribers: typeof r.subscribers === 'number' ? r.subscribers : null,
+          viewsPerSub: typeof r.viewsPerSub === 'number' ? r.viewsPerSub : null,
+          viewsPerDay: typeof r.viewsPerDay === 'number' ? r.viewsPerDay : null,
+          momentumScore: typeof r.momentumScore === 'number' ? r.momentumScore : null,
+          band: typeof r.band === 'string' ? r.band : null,
+          relativeToMedian: typeof r.relativeToMedian === 'number' ? r.relativeToMedian : null,
+          baselineKind: typeof r.baselineKind === 'string' ? r.baselineKind : null,
+          publishedAt: typeof r.publishedAt === 'string' ? r.publishedAt : null,
+          sampleConfidence: typeof r.sampleConfidence === 'string' ? r.sampleConfidence : null,
+          query: asStr(r.query),
+          retrievedAt: asStr(r.retrievedAt, check.data.collectedAt),
+        }))
+    : [];
+  const safePyRecs = Array.isArray(pyObj.records)
+    ? pyObj.records.map((r) => asObj(r)).filter((r): r is Record<string, unknown> => Boolean(r))
+    : [];
+  const safeChannels = Array.isArray(chObj.channels)
+    ? chObj.channels
+        .map((c) => asObj(c))
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c.channelId === 'string'))
+        .map((c): FourEngineResearchSnapshot['channelAnalyzer']['channels'][number] => ({
+          channelId: asStr(c.channelId),
+          title: asStr(c.title),
+          subscriberCount: typeof c.subscriberCount === 'number' ? c.subscriberCount : null,
+          medianViews: typeof c.medianViews === 'number' ? c.medianViews : null,
+          meanViews: typeof c.meanViews === 'number' ? c.meanViews : null,
+          uploadsPerMonth: typeof c.uploadsPerMonth === 'number' ? c.uploadsPerMonth : null,
+          sampleSize: typeof c.sampleSize === 'number' ? c.sampleSize : 0,
+          sampleConfidence: asStr(c.sampleConfidence, 'low'),
+          winningTitleWords: Array.isArray(c.winningTitleWords)
+            ? c.winningTitleWords.filter((w): w is string => typeof w === 'string')
+            : [],
+          titlePatterns: Array.isArray(c.titlePatterns)
+            ? c.titlePatterns.filter((w): w is string => typeof w === 'string')
+            : [],
+          topOutliers: [],
+          retrievedAt: asStr(c.retrievedAt, check.data.collectedAt),
+        }))
+    : [];
+
+  return {
+    collectedAt: check.data.collectedAt,
+    freshness: check.data.freshness,
+    ...(typeof obj.planRequestId === 'string' ? { planRequestId: obj.planRequestId } : {}),
+    ...(typeof obj.planFingerprint === 'string' ? { planFingerprint: obj.planFingerprint } : {}),
+    youtubeSearch: {
+      ...check.data.youtubeSearch,
+      records: safeYtRecs,
+    },
+    opportunityRadar: {
+      ...check.data.opportunityRadar,
+      records: safeRadRecs,
+    },
+    pythonScout: {
+      ...check.data.pythonScout,
+      records: safePyRecs,
+    },
+    channelAnalyzer: {
+      ...check.data.channelAnalyzer,
+      channels: safeChannels,
+    },
+  };
 }
 
 export function migrateLegacyResearchEntry(raw: unknown): ExternalResearchSession | null {
@@ -135,18 +349,48 @@ export function migrateLegacyResearchEntry(raw: unknown): ExternalResearchSessio
   const topic = asStr(obj.topic).trim();
   if (!topic) return null;
 
-  // Already migrated format
-  if (typeof obj.workflowState === 'string' && asObj(obj.plan) && Array.isArray(obj.externalSources)) {
-    return obj as unknown as ExternalResearchSession;
-  }
-
   const oldPlan = asObj(obj.lastPlan) ?? asObj(obj.plan);
   const oldYt = asObj(oldPlan?.youtubeSearch);
   const oldRad = asObj(oldPlan?.opportunityRadar);
   const oldPy = asObj(oldPlan?.pythonScout);
+  const isModernShape =
+    typeof obj.workflowState === 'string' &&
+    Boolean(asObj(obj.plan)) &&
+    Array.isArray(obj.externalSources);
+
+  // Only keep external_ai_validated if the saved session genuinely carries matching discovery package + import provenance
+  const rawPackages = Array.isArray(obj.packages)
+    ? obj.packages.map((p) => asObj(p)).filter((p): p is Record<string, unknown> => Boolean(p))
+    : [];
+  const rawImports = Array.isArray(obj.imports)
+    ? obj.imports.map((i) => asObj(i)).filter((i): i is Record<string, unknown> => Boolean(i))
+    : [];
+  const hasRealStage1Proof =
+    isModernShape &&
+    oldPlan?.source === 'external_ai_validated' &&
+    typeof oldPlan?.approvedRequestId === 'string' &&
+    rawPackages.some((p) => p.stage === 'discovery' && p.requestId === oldPlan.approvedRequestId) &&
+    rawImports.some(
+      (i) =>
+        i.stage === 'discovery' && i.valid === true && i.requestId === oldPlan.approvedRequestId,
+    );
 
   const plan: EngineExecutionPlan = {
-    source: mapLegacyPlanSource(oldPlan?.executionSource),
+    source: hasRealStage1Proof
+      ? 'external_ai_validated'
+      : mapLegacyPlanSource(oldPlan?.executionSource),
+    executionSource: hasRealStage1Proof
+      ? 'external_ai_validated'
+      : mapLegacyPlanSource(oldPlan?.executionSource),
+    ...(hasRealStage1Proof && typeof oldPlan?.approvedRequestId === 'string'
+      ? { approvedRequestId: oldPlan.approvedRequestId }
+      : {}),
+    ...(hasRealStage1Proof && typeof oldPlan?.approvedRoundIndex === 'number'
+      ? { approvedRoundIndex: oldPlan.approvedRoundIndex }
+      : {}),
+    ...(hasRealStage1Proof && typeof oldPlan?.approvedFingerprint === 'string'
+      ? { approvedFingerprint: oldPlan.approvedFingerprint }
+      : {}),
     rationaleFa: asStr(oldPlan?.rationaleFa),
     youtubeSearch: {
       query: asStr(oldYt?.query, topic),
@@ -306,22 +550,28 @@ export function migrateLegacyResearchEntry(raw: unknown): ExternalResearchSessio
       reason: asStr(c.reason),
     }));
 
-  const snapshot = asObj(obj.researchSnapshot) as FourEngineResearchSnapshot | null;
+  const snapshot = parseValidatedSnapshotOrUndefined(obj.researchSnapshot);
+  const parsedCosyCodes: CosyVoiceInstructionCode[] = Array.isArray(obj.selectedCosyCodes)
+    ? obj.selectedCosyCodes.filter(isCosyVoiceCode)
+    : [];
 
   return {
     topic,
-    workflowState: snapshot ? 'curation_response_validated' : 'idle',
+    workflowState: hasRealStage1Proof
+      ? snapshot
+        ? 'local_research_complete'
+        : 'discovery_response_validated'
+      : 'idle',
     resolvedPillar:
       obj.resolvedPillar === 'defies_expectations' || obj.resolvedPillar === 'worlds_beyond_earth'
         ? obj.resolvedPillar
         : 'cosmic_mysteries',
     resolvedNarrativeMode:
       obj.resolvedNarrativeMode === 'mechanism_scale' ? 'mechanism_scale' : 'investigation',
-    selectedCosyCodes: Array.isArray(obj.selectedCosyCodes)
-      ? (obj.selectedCosyCodes as ExternalResearchSession['selectedCosyCodes'])
-      : [],
+    selectedCosyCodes: parsedCosyCodes,
     roundsCompleted: typeof obj.roundsCompleted === 'number' ? obj.roundsCompleted : 1,
-    sufficiencyMet: Boolean(obj.sufficiencyMet),
+    // Legacy entries cannot claim ready/sufficient without passing the current strict gate + Stage-1 proof
+    sufficiencyMet: false,
     sufficiencyStatus:
       obj.sufficiencyStatus === 'complete' ||
       obj.sufficiencyStatus === 'sufficient' ||
@@ -331,22 +581,30 @@ export function migrateLegacyResearchEntry(raw: unknown): ExternalResearchSessio
       obj.sufficiencyStatus === 'quota_limited' ||
       obj.sufficiencyStatus === 'unavailable' ||
       obj.sufficiencyStatus === 'failed'
-        ? obj.sufficiencyStatus
+        ? obj.sufficiencyStatus === 'complete' || obj.sufficiencyStatus === 'sufficient'
+          ? 'partially_sufficient'
+          : obj.sufficiencyStatus
         : 'partially_sufficient',
-    sufficiencyReason: asStr(obj.sufficiencyReason, 'منتقل‌شده از نسخه قبلی برنامه.'),
-    projectFingerprint: `legacy_${topic.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 24)}`,
+    sufficiencyReason: asStr(
+      obj.sufficiencyReason,
+      'منتقل‌شده از نسخه قبلی برنامه — برای اجرای جدید نیاز به پاسخ معتبر مرحله ۱ است.',
+    ),
+    projectFingerprint: `legacy_${topic
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '_')
+      .slice(0, 24)}`,
     plan,
     audit: {
       acceptedVideos,
       acceptedChannels,
       rejectedItems: [],
       webFindings,
-      episodeBrief: asObj(oldAudit?.episodeBrief) as unknown as ExternalResearchSession['audit']['episodeBrief'],
+      episodeBrief: parseLegacyEpisodeBrief(oldAudit?.episodeBrief),
       qualityPassed: Boolean(oldAudit?.qualityPassed),
       completenessNoteFa: asStr(oldAudit?.completenessNoteFa),
       refinementNeeded: Boolean(oldAudit?.refinementNeeded),
     },
-    researchSnapshot: snapshot ?? undefined,
+    researchSnapshot: snapshot,
     externalSources,
     searchQueries: Array.isArray(obj.searchQueries)
       ? obj.searchQueries.filter((x): x is string => typeof x === 'string')

@@ -123,6 +123,7 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Nature — Astronomy',
       site: 'https://www.nature.com/natastron/',
       feed: 'https://www.nature.com/natastron.rss',
+      fallbackFeeds: ['http://feeds.nature.com/natastron/rss/current'],
       official: false,
     },
     {

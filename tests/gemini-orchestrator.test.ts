@@ -2,15 +2,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import {
-  buildChannelAnalysis,
-  type ChannelAnalysis,
-} from '../lib/scout/channel-analysis';
+import { buildChannelAnalysis, type ChannelAnalysis } from '../lib/scout/channel-analysis';
 import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
   buildFollowupRequestPackage,
   computeProjectFingerprint,
+  computeProjectFingerprintFromPrefs,
   PACKAGE_TYPE_REQUEST,
   PACKAGE_TYPE_RESPONSE,
 } from '../lib/scout/external-research-package';
@@ -44,10 +42,7 @@ import type {
   ProjectStudioPrefs,
 } from '../lib/scout/research-types';
 import type { ResearchProject } from '../lib/scout/research-utils';
-import {
-  computeChannelSummary,
-  computeVideoRows,
-} from '../lib/scout/vendor/tubescope/lib/metrics';
+import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/types';
 import type { Video } from '../lib/scout/youtube';
 
@@ -270,11 +265,11 @@ void test('1. Stage A discovery package includes full Identity V2.1, 4-engine ca
   assert.ok(pkg.metadata.requestId.length > 6);
   assert.equal(
     pkg.metadata.projectFingerprint,
-    computeProjectFingerprint({
+    computeProjectFingerprintFromPrefs({
       projectId: 'proj-a',
       topic: 'JWST Dark Matter Filaments',
-      mode: SAMPLE_PREFS.mode,
-      workflow: SAMPLE_PREFS.workflow,
+      brief: 'Investigate lensing evidence and alternative gravity.',
+      prefs: SAMPLE_PREFS,
     }),
   );
   assert.ok(pkg.content.includes(PACKAGE_TYPE_REQUEST));
@@ -499,9 +494,13 @@ void test('3. Four-engine coordinator isolates failures, supports subset retry, 
 void test('5 & 6. Stage B curation package preserves full records & import rejects fabricated IDs, unsafe URLs, and tags unverified status', () => {
   const ytVideos = Array.from({ length: 42 }, (_, i) => makeVideo(i + 1));
   const ch0 = ytVideos[0]?.channelId ?? 'UC0000000000000000000001';
-  const radarAnalysis = analyzeOpportunityVideos(ytVideos.slice(0, 10), Date.parse('2026-12-25T10:00:00Z'), {
-    subscriberCounts: { [ch0]: 8_000 },
-  });
+  const radarAnalysis = analyzeOpportunityVideos(
+    ytVideos.slice(0, 10),
+    Date.parse('2026-12-25T10:00:00Z'),
+    {
+      subscriberCounts: { [ch0]: 8_000 },
+    },
+  );
   const pyResp = makePythonResponse(35);
   const channel = makeChannelAnalysis();
 
@@ -548,10 +547,55 @@ void test('5 & 6. Stage B curation package preserves full records & import rejec
     projectFingerprint: pkg.metadata.projectFingerprint,
     stage: 'curation',
     roundIndex: 1,
+    engineCoverage: [
+      {
+        engineId: 'youtubeSearch',
+        receivedCount: snapshot.youtubeSearch.records.length,
+        relevantCount: 1,
+        rejectedCount: snapshot.youtubeSearch.records.length - 1,
+        note: 'Filtered to top benchmark.',
+      },
+      {
+        engineId: 'opportunityRadar',
+        receivedCount: snapshot.opportunityRadar.records.length,
+        relevantCount: 0,
+        rejectedCount: snapshot.opportunityRadar.records.length,
+        note: 'Baseline checked.',
+      },
+      {
+        engineId: 'pythonScout',
+        receivedCount: snapshot.pythonScout.records.length,
+        relevantCount: 0,
+        rejectedCount: snapshot.pythonScout.records.length,
+        note: 'Breakout checked.',
+      },
+      {
+        engineId: 'channelAnalyzer',
+        receivedCount: snapshot.channelAnalyzer.channels.length,
+        relevantCount: 1,
+        rejectedCount: 0,
+        note: 'Selected channel.',
+      },
+    ],
     selectedRecords: [
-      { engineId: 'youtubeSearch', recordId: realYtId, role: 'benchmark', reason: 'Strong benchmark' },
-      { engineId: 'youtubeSearch', recordId: 'FAKE_FABRICATED_ID_999', role: 'benchmark', reason: 'Hallucinated' },
-      { engineId: 'channelAnalyzer', recordId: realChId, role: 'channel_reference', reason: 'Top cluster video' },
+      {
+        engineId: 'youtubeSearch',
+        recordId: realYtId,
+        role: 'benchmark',
+        reason: 'Strong benchmark',
+      },
+      {
+        engineId: 'youtubeSearch',
+        recordId: 'FAKE_FABRICATED_ID_999',
+        role: 'benchmark',
+        reason: 'Hallucinated',
+      },
+      {
+        engineId: 'channelAnalyzer',
+        recordId: realChId,
+        role: 'channel_reference',
+        reason: 'Top cluster video',
+      },
     ],
     externalSources: [
       {
@@ -605,7 +649,16 @@ void test('5 & 6. Stage B curation package preserves full records & import rejec
   assert.equal(imported.externalSources[0]?.verificationStatus, 'ai_reported_unverified');
   assert.equal(imported.externalSources[0]?.isPreprint, true);
   assert.equal(imported.externalSources[0]?.peerReviewed, false);
-  assert.ok(imported.warnings.some((w) => w.includes('preprint') || w.includes('پری‌پرینت') || w.includes('جعلی') || w.includes('URL') || w.includes('ناامن')));
+  assert.ok(
+    imported.warnings.some(
+      (w) =>
+        w.includes('preprint') ||
+        w.includes('پری‌پرینت') ||
+        w.includes('جعلی') ||
+        w.includes('URL') ||
+        w.includes('ناامن'),
+    ),
+  );
 });
 
 // ---------------------------------------------------------------------------

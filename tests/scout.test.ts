@@ -911,7 +911,7 @@ void test('Nature Astronomy uses its current journal page and live RDF feed endp
   assert.ok(nature, 'Nature Astronomy remains an active space-science source');
   assert.equal(nature.site, 'https://www.nature.com/natastron/');
   assert.equal(nature.feed, 'https://www.nature.com/natastron.rss');
-  assert.equal(nature.fallbackFeeds, undefined);
+  assert.deepEqual(nature.fallbackFeeds, ['http://feeds.nature.com/natastron/rss/current']);
 });
 
 void test('parseFeed parses official YouTube blog RSS with unescaped img tags and YouTube Atom yt:videoId', () => {
@@ -1330,7 +1330,7 @@ void test('clusterStoriesAsync matches synchronous clusterStories output', async
   );
 });
 
-void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.8 (versionCode 9)', async () => {
+void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config is bumped to 1.0.10 (versionCode 11)', async () => {
   const newsDeskSrc = await readFile(
     new URL('../components/scout/NewsDesk.tsx', import.meta.url),
     'utf8',
@@ -1339,15 +1339,15 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
   assert.ok(!newsDeskSrc.includes('refreshControl='), 'NewsDesk must not wire pull-to-refresh');
 
   const appConfigSrc = await readFile(new URL('../app.config.ts', import.meta.url), 'utf8');
-  assert.ok(appConfigSrc.includes("'1.0.8'"), 'app.config.ts version must be 1.0.8');
-  assert.ok(appConfigSrc.includes('versionCode: 9'), 'app.config.ts versionCode must be 9');
+  assert.ok(appConfigSrc.includes("'1.0.10'"), 'app.config.ts version must be 1.0.10');
+  assert.ok(appConfigSrc.includes('versionCode: 11'), 'app.config.ts versionCode must be 11');
   assert.ok(
     appConfigSrc.includes('me.bilt.mohsenscout.standalone'),
     'Android package ID must remain unchanged',
   );
 
   const pkgSrc = await readFile(new URL('../package.json', import.meta.url), 'utf8');
-  assert.ok(pkgSrc.includes('"version": "1.0.8"'), 'package.json version must be 1.0.8');
+  assert.ok(pkgSrc.includes('"version": "1.0.10"'), 'package.json version must be 1.0.10');
   assert.ok(
     pkgSrc.includes(
       'tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts tests/audit-1.0.7.test.ts tests/audit-1.0.8.test.ts',
@@ -1358,14 +1358,18 @@ void test('NewsDesk removes Pull-to-Refresh / RefreshControl and release config 
     pkgSrc.includes('tests/opportunity-radar.test.ts'),
     'package.json must run Opportunity Radar regression tests',
   );
+  assert.ok(
+    pkgSrc.includes('tests/research-quality-upgrade.test.ts'),
+    'package.json must run research quality upgrade regression tests',
+  );
 
   const releaseWorkflow = await readFile(
     new URL('../.github/workflows/checks.yml', import.meta.url),
     'utf8',
   );
   for (const wf of [releaseWorkflow]) {
-    assert.ok(wf.includes("versionCode='9'"), 'Workflow must assert versionCode 9');
-    assert.ok(wf.includes("versionName='1.0.8'"), 'Workflow must assert versionName 1.0.8');
+    assert.ok(wf.includes("versionCode='11'"), 'Workflow must assert versionCode 11');
+    assert.ok(wf.includes("versionName='1.0.10'"), 'Workflow must assert versionName 1.0.10');
     assert.ok(
       wf.includes("name='me.bilt.mohsenscout.standalone'"),
       'Workflow must assert original package ID',

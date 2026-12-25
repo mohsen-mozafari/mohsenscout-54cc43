@@ -13,13 +13,21 @@ import {
   buildDiscoveryRequestPackage,
   buildFollowupRequestPackage,
   buildScriptAuditRequestPackage,
+  computeProjectFingerprintFromPrefs,
   PACKAGE_TYPE_RESPONSE,
 } from '../lib/scout/external-research-package';
 import {
   validateAndImportCurationResponse,
+  validateAndImportDiscoveryResponse,
   validateAndImportFollowupResponse,
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
+import {
+  derivePipelineStepperState,
+  verifyFollowupRerunAuthorization,
+  verifySnapshotLinkage,
+  verifyStage1Authorization,
+} from '../lib/scout/pipeline-guard';
 import {
   buildFourEngineSnapshot,
   formatFourEngineSnapshotForPrompt,
@@ -363,10 +371,35 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
   assert.ok(twoEngineAndroid.gaps.some((g) => g.includes('Python Scout')));
   assert.ok(twoEngineAndroid.gaps.some((g) => g.includes('Channel Analyzer')));
 
-  // Reasoned userOverride preserves underlying incomplete status while explicitly unlocking sufficiencyMet
-  const overriddenGate = evaluateLocalCompletenessGate({
+  // Empty-selection curation MUST NOT be bypassable even with userOverride
+  const blockedEmptyOverride = evaluateLocalCompletenessGate({
     snapshot: twoEngineSnap,
     session: baseSession,
+    isAndroid: true,
+    hasYouTubeApiKey: true,
+    userOverride: {
+      enabled: true,
+      reason: 'Trying to override empty curation selection should stay blocked',
+      overriddenGaps: twoEngineAndroid.gaps,
+      overriddenAt: '2026-12-25T10:12:00Z',
+    },
+  });
+  assert.equal(blockedEmptyOverride.status, 'incomplete');
+  assert.equal(blockedEmptyOverride.sufficiencyMet, false);
+
+  // Reasoned userOverride unlocks a 2-engine pre-curation run while preserving underlying incomplete status
+  const preCurationSession: ExternalResearchSession = {
+    ...baseSession,
+    workflowState: 'local_research_partial',
+    audit: {
+      ...baseSession.audit,
+      qualityPassed: false,
+      refinementNeeded: false,
+    },
+  };
+  const overriddenGate = evaluateLocalCompletenessGate({
+    snapshot: twoEngineSnap,
+    session: preCurationSession,
     isAndroid: true,
     hasYouTubeApiKey: true,
     userOverride: {
@@ -421,6 +454,16 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
     ...baseSession,
     audit: {
       ...baseSession.audit,
+      acceptedVideos: [
+        {
+          tab: 'youtubeSearch',
+          videoId: 'rq_00000001',
+          title: 'Magnetar Video 1',
+          channel: 'Space Lab',
+          url: 'https://www.youtube.com/watch?v=rq_00000001',
+          reason: 'Top benchmark',
+        },
+      ],
       engineCoverage: [
         {
           engineId: 'youtubeSearch',
@@ -463,7 +506,11 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
   });
   assert.equal(fullGate.status, 'complete');
   assert.equal(fullGate.sufficiencyMet, true);
-  assert.equal(fullGate.structuredGaps?.length ?? 0, 0);
+  assert.equal(
+    (fullGate.structuredGaps ?? []).filter((g) => g.severity === 'blocker').length,
+    0,
+    'Complete 4-engine gate must have zero blocker gaps',
+  );
 
   // Mismatched engineCoverage or unresolved claim refs downgrade from 'complete' to 'sufficient' with gaps flagged
   const badCoverageGate = evaluateLocalCompletenessGate({
@@ -508,7 +555,9 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
     isAndroid: true,
     hasYouTubeApiKey: true,
   });
-  assert.equal(badCoverageGate.status, 'sufficient');
+  // Mismatched engineCoverage or unresolved claim refs MUST fail closed (incomplete, sufficiencyMet: false)
+  assert.equal(badCoverageGate.status, 'incomplete');
+  assert.equal(badCoverageGate.sufficiencyMet, false);
   assert.ok(badCoverageGate.gaps.some((g) => g.includes('engineCoverage')));
   assert.ok(badCoverageGate.gaps.some((g) => g.includes('factClaim reference')));
 });
@@ -822,6 +871,36 @@ void test('11. Python Scout snapshot & Curation map real scout.py columns and ne
       projectFingerprint: pkg.metadata.projectFingerprint,
       stage: 'curation',
       roundIndex: 1,
+      engineCoverage: [
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          note: 'Empty.',
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          note: 'Empty.',
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: 1,
+          relevantCount: 1,
+          rejectedCount: 0,
+          note: 'Kept breakout row.',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          note: 'Empty.',
+        },
+      ],
       selectedRecords: [
         {
           engineId: 'pythonScout',
@@ -830,6 +909,8 @@ void test('11. Python Scout snapshot & Curation map real scout.py columns and ne
           reason: '20x Views/Sub breakout',
         },
       ],
+      qualityPassed: true,
+      refinementNeeded: false,
     }),
     expectedRequestId: pkg.metadata.requestId,
     expectedProjectFingerprint: pkg.metadata.projectFingerprint,
@@ -1544,4 +1625,902 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     5,
     'Coordinator must honor up to 5 explicit channel targets',
   );
+});
+
+// ---------------------------------------------------------------------------
+// 16. P0 Stage-2 Authorization Guards, Fingerprint v2, Neutral Templates & Legacy Safety
+// ---------------------------------------------------------------------------
+void test('16. P0 pipeline-guard blocks bypasses, fingerprint v2 tracks research-critical fields, templates stay neutral, and legacy migration never fakes auth', () => {
+  const basePrefs = {
+    mode: 'long' as const,
+    workflow: 'single' as const,
+    tone: 'scientific' as const,
+    audienceDepth: 'broad' as const,
+    longLength: '12-15m' as const,
+    shortLength: '45-60s' as const,
+    pillar: 'auto' as const,
+    narrativeMode: 'auto' as const,
+    productionLevel: 'standard' as const,
+    customFocus: 'Focus on lensing mass maps',
+    selectedAngle: '',
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+    persianStyle: 'natural' as const,
+    updatedAt: 1,
+  };
+  const fpBase = computeProjectFingerprintFromPrefs({
+    projectId: 'p16',
+    topic: 'Dark Matter Filaments',
+    brief: 'Investigate weak lensing',
+    prefs: basePrefs,
+  });
+  assert.ok(fpBase.startsWith('fp_v2_'), 'Fingerprint must carry canonical v2 prefix');
+  assert.equal(
+    fpBase,
+    computeProjectFingerprintFromPrefs({
+      projectId: 'p16',
+      topic: 'Dark Matter Filaments',
+      brief: 'Investigate weak lensing',
+      prefs: { ...basePrefs, persianStyle: 'faithful', includeChannelIdentity: false },
+    }),
+    'UI-only preferences must not invalidate research fingerprint',
+  );
+  assert.notEqual(
+    fpBase,
+    computeProjectFingerprintFromPrefs({
+      projectId: 'p16',
+      topic: 'Dark Matter Filaments',
+      brief: 'Investigate weak lensing',
+      prefs: { ...basePrefs, audienceDepth: 'deep' },
+    }),
+    'Research-critical setting changes must produce a new fingerprint',
+  );
+  assert.notEqual(
+    fpBase,
+    computeProjectFingerprintFromPrefs({
+      projectId: 'p16',
+      topic: 'Dark Matter Filaments',
+      brief: 'Investigate weak lensing',
+      prefs: { ...basePrefs, customFocus: 'Focus on X-ray gas shockwaves' },
+    }),
+  );
+
+  // Neutral templates check (no fabricated IDs, URLs, or dates; false-by-default flags)
+  const discPkg = buildDiscoveryRequestPackage({
+    projectId: 'p16',
+    topic: 'Dark Matter Filaments',
+    brief: 'Investigate weak lensing',
+    prefs: basePrefs,
+    roundIndex: 1,
+    isAndroid: true,
+    hasYouTubeApiKey: true,
+  });
+  assert.ok(discPkg.content.includes('"liveYouTubeSearchAvailable": false'));
+  assert.ok(discPkg.content.includes('"liveWebSearchAvailable": false'));
+  assert.ok(!discPkg.content.includes('https://www.youtube.com/watch?v='));
+
+  // Missing session / exported-only / wrong requestId / stale fingerprint all fail closed
+  assert.equal(
+    verifyStage1Authorization({ session: null, currentFingerprint: fpBase }).authorized,
+    false,
+  );
+  const exportedOnly: ExternalResearchSession = {
+    topic: 'Dark Matter Filaments',
+    workflowState: 'discovery_package_ready',
+    resolvedPillar: 'cosmic_mysteries',
+    resolvedNarrativeMode: 'investigation',
+    selectedCosyCodes: [],
+    roundsCompleted: 0,
+    sufficiencyMet: false,
+    sufficiencyStatus: 'incomplete',
+    sufficiencyReason: 'pending',
+    projectFingerprint: fpBase,
+    packages: [discPkg.metadata],
+    imports: [],
+    plan: {
+      source: 'local_default',
+      executionSource: 'local_default',
+      rationaleFa: 'preview',
+      youtubeSearch: {
+        query: 'dark matter',
+        order: 'relevance',
+        duration: 'long',
+        days: 0,
+        count: 20,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'dark matter',
+        order: 'viewCount',
+        duration: 'long',
+        days: 365,
+        count: 20,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'dark matter',
+        since: 'year',
+        length: 'long',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+      channelAnalyzerTargets: [],
+    },
+    audit: {
+      acceptedVideos: [],
+      acceptedChannels: [],
+      rejectedItems: [],
+      webFindings: [],
+      qualityPassed: false,
+      refinementNeeded: false,
+      completenessNoteFa: '',
+    },
+    externalSources: [],
+    searchQueries: [],
+    counts: {
+      youtubeRaw: 0,
+      youtubeAccepted: 0,
+      radarRaw: 0,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 0,
+      externalSourcesAccepted: 0,
+      invalidRefsRejected: 0,
+      localRuns: 0,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    completedAt: '2026-12-25T10:00:00Z',
+  };
+  assert.equal(
+    verifyStage1Authorization({ session: exportedOnly, currentFingerprint: fpBase }).authorized,
+    false,
+  );
+
+  const authorizedSession: ExternalResearchSession = {
+    ...exportedOnly,
+    workflowState: 'discovery_response_validated',
+    plan: {
+      ...exportedOnly.plan,
+      source: 'external_ai_validated',
+      executionSource: 'external_ai_validated',
+      approvedRequestId: discPkg.metadata.requestId,
+      approvedRoundIndex: 1,
+      approvedFingerprint: fpBase,
+    },
+    imports: [
+      {
+        id: `disc_${discPkg.metadata.requestId}`,
+        requestId: discPkg.metadata.requestId,
+        stage: 'discovery',
+        roundIndex: 1,
+        projectFingerprint: fpBase,
+        importedAt: '2026-12-25T10:01:00Z',
+        valid: true,
+        errors: [],
+        warnings: [],
+      },
+    ],
+  };
+  assert.equal(
+    verifyStage1Authorization({ session: authorizedSession, currentFingerprint: fpBase })
+      .authorized,
+    true,
+  );
+  const changedFp = computeProjectFingerprintFromPrefs({
+    projectId: 'p16',
+    topic: 'Dark Matter Filaments',
+    brief: 'Changed brief',
+    prefs: basePrefs,
+  });
+  const staleAuth = verifyStage1Authorization({
+    session: authorizedSession,
+    currentFingerprint: changedFp,
+  });
+  assert.equal(staleAuth.authorized, false);
+  assert.equal(staleAuth.stale, true);
+
+  // Follow-up web-only MUST NOT authorize rerunning local engines; Radar-only authorizes only Radar
+  const webOnlyFollowup = {
+    ...authorizedSession,
+    imports: [
+      ...(authorizedSession.imports ?? []),
+      {
+        id: 'fup_web_1',
+        requestId: 'fup_r2_web_1',
+        stage: 'followup' as const,
+        roundIndex: 2,
+        projectFingerprint: fpBase,
+        importedAt: '2026-12-25T10:05:00Z',
+        valid: true,
+        errors: [],
+        warnings: [],
+      },
+    ],
+  };
+  assert.equal(
+    verifyFollowupRerunAuthorization({ session: webOnlyFollowup, currentFingerprint: fpBase })
+      .authorized,
+    false,
+  );
+  const radarFollowup = {
+    ...webOnlyFollowup,
+    plan: { ...webOnlyFollowup.plan, followupUpdatedEngines: ['opportunityRadar' as const] },
+  };
+  const radarAuth = verifyFollowupRerunAuthorization({
+    session: radarFollowup,
+    currentFingerprint: fpBase,
+  });
+  assert.equal(radarAuth.authorized, true);
+  assert.deepEqual(radarAuth.updatedEngines, ['opportunityRadar']);
+
+  // Stepper strictly derived from provenance, never workflowState label alone
+  const fakeReadyLabel = {
+    ...exportedOnly,
+    workflowState: 'ready_for_prompt' as const,
+    sufficiencyMet: true,
+  };
+  const derivedFake = derivePipelineStepperState({
+    session: fakeReadyLabel,
+    currentFingerprint: fpBase,
+    gateSufficiencyMet: true,
+  });
+  assert.equal(derivedFake.hasStep1Done, false);
+  assert.equal(derivedFake.hasStep2Done, false);
+  assert.equal(derivedFake.hasStep3Done, false);
+  assert.equal(derivedFake.hasStep4Done, false);
+
+  // Legacy migration NEVER authorizes external_ai_validated or sufficiencyMet: true without package + import proof
+  const migrated = migrateLegacyResearchEntry({
+    topic: 'Legacy Topic',
+    workflowState: 'ready_for_prompt',
+    sufficiencyMet: true,
+    sufficiencyStatus: 'complete',
+    plan: { source: 'external_ai_validated', executionSource: 'external_ai_validated' },
+    packages: [],
+    imports: [],
+    externalSources: [],
+  });
+  assert.notEqual(migrated?.plan.source, 'external_ai_validated');
+  assert.equal(migrated?.sufficiencyMet, false);
+  assert.equal(
+    verifySnapshotLinkage({ session: migrated, snapshot: undefined, currentFingerprint: fpBase })
+      .linked,
+    false,
+  );
+});
+
+// ---------------------------------------------------------------------------
+// 17. P0/P1 Strict Import Validation Negative Matrix
+// ---------------------------------------------------------------------------
+void test('17. Strict import rejects missing roundIndex, unsupported live-search claims, duplicate/partial coverage, ID conflicts, and credentialed URLs', () => {
+  const discPkg = buildDiscoveryRequestPackage({
+    projectId: 'p17',
+    topic: 'Europa Plumes',
+    roundIndex: 1,
+    isAndroid: true,
+    hasYouTubeApiKey: true,
+  });
+  // Missing roundIndex must be rejected
+  const noRound = validateAndImportDiscoveryResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: discPkg.metadata.requestId,
+      projectFingerprint: discPkg.metadata.projectFingerprint,
+      stage: 'discovery',
+      liveYouTubeSearchAvailable: false,
+      liveWebSearchAvailable: false,
+      youtubeSearch: {
+        query: 'Europa plumes',
+        order: 'relevance',
+        duration: 'long',
+        days: 0,
+        count: 20,
+        language: 'en',
+      },
+      opportunityRadar: {
+        query: 'Europa plumes explained',
+        order: 'viewCount',
+        duration: 'long',
+        days: 365,
+        count: 20,
+        language: 'en',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'Europa plumes',
+        since: 'year',
+        length: 'long',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+    }),
+    topic: 'Europa Plumes',
+    expectedRequestId: discPkg.metadata.requestId,
+    expectedProjectFingerprint: discPkg.metadata.projectFingerprint,
+    expectedRoundIndex: 1,
+  });
+  assert.equal(noRound.ok, false);
+
+  // Claiming liveYouTubeSearchAvailable: true with zero evidence must be rejected
+  const lyingLiveSearch = validateAndImportDiscoveryResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: discPkg.metadata.requestId,
+      projectFingerprint: discPkg.metadata.projectFingerprint,
+      stage: 'discovery',
+      roundIndex: 1,
+      liveYouTubeSearchAvailable: true,
+      liveWebSearchAvailable: false,
+      youtubeDiscoveryEvidence: [],
+      youtubeSearch: {
+        query: 'Europa plumes',
+        order: 'relevance',
+        duration: 'long',
+        days: 0,
+        count: 20,
+        language: 'en',
+      },
+      opportunityRadar: {
+        query: 'Europa plumes explained',
+        order: 'viewCount',
+        duration: 'long',
+        days: 365,
+        count: 20,
+        language: 'en',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'Europa plumes',
+        since: 'year',
+        length: 'long',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+    }),
+    topic: 'Europa Plumes',
+    expectedRequestId: discPkg.metadata.requestId,
+    expectedProjectFingerprint: discPkg.metadata.projectFingerprint,
+    expectedRoundIndex: 1,
+  });
+  assert.equal(lyingLiveSearch.ok, false);
+
+  // Stage B negative tests: duplicate engineCoverage, unclassified records with qualityPassed=true, selected+rejected conflict, credentialed URL
+  const snap = buildFourEngineSnapshot({
+    collectedAt: '2026-12-25T10:00:00Z',
+    youtubeQuery: 'Europa plumes',
+    youtubeVideos: [makeVideo(1), makeVideo(2)],
+    radarQuery: 'Europa',
+    radarAnalysis: analyzeOpportunityVideos([makeVideo(1)], Date.parse('2026-12-25T10:00:00Z')),
+    pythonTopic: 'Europa',
+    pythonResponse: null,
+    channelTargets: [],
+    channelAnalyses: [],
+    channelErrors: [],
+  });
+  const curPkg = buildCurationRequestPackage({
+    projectId: 'p17',
+    topic: 'Europa Plumes',
+    snapshot: snap,
+    roundIndex: 1,
+  });
+  assert.ok(curPkg.content.includes('"qualityPassed": false'));
+  assert.ok(curPkg.content.includes('"refinementNeeded": true'));
+
+  const conflictAndCreds = validateAndImportCurationResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: curPkg.metadata.requestId,
+      projectFingerprint: curPkg.metadata.projectFingerprint,
+      stage: 'curation',
+      roundIndex: 1,
+      engineCoverage: [
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 2,
+          relevantCount: 1,
+          rejectedCount: 0,
+          note: 'unclassified!',
+        },
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 2,
+          relevantCount: 1,
+          rejectedCount: 1,
+          note: 'dup!',
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: 1,
+          relevantCount: 0,
+          rejectedCount: 1,
+          note: 'ok',
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          note: 'ok',
+        },
+      ],
+      selectedRecords: [
+        { engineId: 'youtubeSearch', recordId: 'rq_00000001', role: 'benchmark', reason: 'good' },
+      ],
+      rejectedRecords: [
+        { engineId: 'youtubeSearch', recordId: 'rq_00000001', reason: 'conflict!' },
+      ],
+      externalSources: [
+        {
+          title: 'Credentialed URL',
+          url: 'https://user:pass@science.nasa.gov/europa',
+          publisher: 'NASA',
+          snippet: 'Must be rejected.',
+        },
+      ],
+      qualityPassed: true,
+      refinementNeeded: false,
+    }),
+    expectedRequestId: curPkg.metadata.requestId,
+    expectedProjectFingerprint: curPkg.metadata.projectFingerprint,
+    expectedRoundIndex: 1,
+    snapshot: snap,
+  });
+  assert.equal(conflictAndCreds.ok, false);
+  assert.equal(conflictAndCreds.externalSources.length, 0);
+});
+
+// ---------------------------------------------------------------------------
+// 18. Golden E2E Three-Mode Test (Single, Phase 1, Phase 2) + Data Manifest + Live Gate Banner
+// ---------------------------------------------------------------------------
+void test('18. Golden E2E pipeline preserves Stage-A/B signals, Data Manifest, Voice Card, full masters, and all three prompt modes', () => {
+  const prefs = {
+    mode: 'long' as const,
+    workflow: 'single' as const,
+    tone: 'scientific' as const,
+    audienceDepth: 'broad' as const,
+    longLength: '12-15m' as const,
+    shortLength: '45-60s' as const,
+    pillar: 'auto' as const,
+    narrativeMode: 'auto' as const,
+    productionLevel: 'standard' as const,
+    customFocus: 'Separate confirmed detections from models',
+    selectedAngle: 'How Europa Plumes Actually Work',
+    includeChannelIdentity: false, // Even if toggled off, Single & Phase 2 research-backed long-form MUST lock ON!
+    includeCosyVoicePlan: false,
+    persianStyle: 'natural' as const,
+    updatedAt: 1,
+  };
+  const discPkg = buildDiscoveryRequestPackage({
+    projectId: 'p18',
+    topic: 'Europa Plume Detection',
+    brief: 'Analyze Hubble and JWST plume constraints.',
+    prefs,
+    roundIndex: 1,
+    isAndroid: true,
+    hasYouTubeApiKey: true,
+  });
+  const discImp = validateAndImportDiscoveryResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: discPkg.metadata.requestId,
+      projectFingerprint: discPkg.metadata.projectFingerprint,
+      stage: 'discovery',
+      roundIndex: 1,
+      liveYouTubeSearchAvailable: false,
+      liveWebSearchAvailable: true,
+      trendSignals: ['Europa Clipper flyby anticipation rising'],
+      channelCandidates: [
+        {
+          target: '@astrumspace',
+          title: 'Astrum',
+          rationale: 'Deep ocean moons specialist',
+          confidence: 'high',
+        },
+      ],
+      webDiscoverySignals: [
+        {
+          title: 'NASA Europa Clipper Science Overview',
+          url: 'https://science.nasa.gov/mission/europa-clipper/',
+          publisher: 'NASA',
+          publishedAt: '2026-08-15',
+          summary: 'Mission targets ice shell thickness and plume chemistry.',
+        },
+      ],
+      youtubeSearch: {
+        query: 'Europa plume JWST Hubble',
+        order: 'relevance',
+        duration: 'long',
+        days: 0,
+        count: 20,
+        language: 'en',
+      },
+      opportunityRadar: {
+        query: 'Europa ocean explained',
+        order: 'viewCount',
+        duration: 'long',
+        days: 365,
+        count: 20,
+        language: 'en',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'Europa plumes',
+        since: 'year',
+        length: 'long',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+      channelAnalyzerTargets: ['UC1234567890123456789012'],
+    }),
+    topic: 'Europa Plume Detection',
+    expectedRequestId: discPkg.metadata.requestId,
+    expectedProjectFingerprint: discPkg.metadata.projectFingerprint,
+    expectedRoundIndex: 1,
+  });
+  assert.equal(discImp.ok, true);
+  assert.ok(discImp.plan);
+
+  const ytVids = Array.from({ length: 6 }, (_, i) => makeVideo(i + 1));
+  const snap = buildFourEngineSnapshot({
+    collectedAt: '2026-12-25T10:10:00Z',
+    youtubeQuery: 'Europa plume JWST Hubble',
+    youtubeVideos: ytVids,
+    radarQuery: 'Europa ocean explained',
+    radarAnalysis: analyzeOpportunityVideos(ytVids.slice(0, 4), Date.parse('2026-12-25T10:10:00Z')),
+    pythonTopic: 'Europa plumes',
+    pythonResponse: {
+      ok: true,
+      topic: 'Europa plumes',
+      rows: [
+        {
+          Title: 'Europa Plume Breakout',
+          Creator: 'IceMoon Lab',
+          'Video Link': 'https://www.youtube.com/watch?v=pyeur000001',
+          'Video ID': 'pyeur000001',
+          Views: 240_000,
+          Subscribers: 15_000,
+          'Views/Sub': 16,
+          Posted: '2026-09-12',
+        },
+      ],
+      workbookFileName: 'europa.xlsx',
+      quota: { searchCalls: 1, generalUnits: 100 },
+      warnings: [],
+      error: null,
+    },
+    channelTargets: ['UC1234567890123456789012'],
+    channelAnalyses: [makeSampleChannel()],
+    channelErrors: [],
+    videoIntelligence: [
+      {
+        videoId: 'rq_00000001',
+        title: 'Europa Video 1',
+        url: 'https://www.youtube.com/watch?v=rq_00000001',
+        channel: 'Space Lab',
+        description: 'Europa plume evidence breakdown',
+        transcriptSource: 'captions',
+        openingHook: 'What if Europa is venting its ocean right now?',
+        transcriptExcerpt: 'Hubble ultraviolet observations hinted at transient water vapor.',
+        wordCount: 1800,
+        chapters: [{ timestamp: '0:00', title: 'Hook' }],
+        topComments: ['Great explanation of tidal heating!'],
+        retrievedAt: '2026-12-25T10:10:00Z',
+        fromCache: false,
+      },
+    ],
+  });
+
+  const curPkg = buildCurationRequestPackage({
+    projectId: 'p18',
+    topic: 'Europa Plume Detection',
+    snapshot: snap,
+    plan: discImp.plan,
+    parentRequestId: discPkg.metadata.requestId,
+    roundIndex: 1,
+  });
+  const curImp = validateAndImportCurationResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: curPkg.metadata.requestId,
+      projectFingerprint: curPkg.metadata.projectFingerprint,
+      stage: 'curation',
+      roundIndex: 1,
+      engineCoverage: [
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 6,
+          relevantCount: 1,
+          rejectedCount: 5,
+          note: 'ok',
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: 4,
+          relevantCount: 0,
+          rejectedCount: 4,
+          note: 'ok',
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: 1,
+          relevantCount: 1,
+          rejectedCount: 0,
+          note: 'ok',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          receivedCount: 1,
+          relevantCount: 1,
+          rejectedCount: 0,
+          note: 'ok',
+        },
+      ],
+      selectedRecords: [
+        {
+          engineId: 'youtubeSearch',
+          recordId: 'rq_00000001',
+          role: 'benchmark',
+          reason: 'Strong opening hook',
+        },
+        {
+          engineId: 'pythonScout',
+          recordId: 'pyeur000001',
+          role: 'breakout',
+          reason: '16x Views/Sub',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          recordId: 'UC1234567890123456789012',
+          role: 'channel_reference',
+          reason: 'DNA baseline',
+        },
+      ],
+      externalSources: [
+        {
+          title: 'NASA Europa Mission Facts',
+          url: 'https://science.nasa.gov/europa-facts',
+          publisher: 'NASA',
+          sourceType: 'institutional',
+          epistemicStatus: 'measured',
+          supportsClaim: 'Europa subsurface ocean is strongly supported by magnetic induction.',
+        },
+        {
+          title: 'Nature Astronomy Plume Paper',
+          url: 'https://www.nature.com/articles/s41550-026-00002-x',
+          publisher: 'Nature Astronomy',
+          sourceType: 'peer_reviewed',
+          peerReviewed: true,
+          epistemicStatus: 'hypothesis',
+          supportsClaim: 'Plumes may be intermittent rather than continuous.',
+        },
+      ],
+      factClaims: [
+        {
+          claim: 'Europa plume activity appears intermittent across observing epochs.',
+          epistemicStatus: 'interpretation',
+          evidenceRefs: ['https://www.nature.com/articles/s41550-026-00002-x'],
+          caveats: 'Direct in-situ sampling awaits Clipper flybys.',
+        },
+      ],
+      channelInsights: ['High-performing ocean-world titles lead with concrete evidence tension.'],
+      missingRequirements: ['Confirm exact Clipper flyby altitude table before recording.'],
+      qualityPassed: true,
+      refinementNeeded: false,
+      completenessNoteFa: 'داده کافی است.',
+    }),
+    expectedRequestId: curPkg.metadata.requestId,
+    expectedProjectFingerprint: curPkg.metadata.projectFingerprint,
+    expectedRoundIndex: 1,
+    snapshot: snap,
+  });
+  assert.equal(curImp.ok, true);
+  assert.ok(curImp.audit);
+
+  const session: ExternalResearchSession = {
+    topic: 'Europa Plume Detection',
+    workflowState: 'ready_for_prompt',
+    resolvedPillar: 'cosmic_mysteries',
+    resolvedNarrativeMode: 'investigation',
+    selectedCosyCodes: [],
+    roundsCompleted: 1,
+    sufficiencyMet: true,
+    sufficiencyStatus: 'complete',
+    sufficiencyReason: 'Complete',
+    projectFingerprint: discPkg.metadata.projectFingerprint,
+    packages: [discPkg.metadata, curPkg.metadata],
+    imports: [
+      {
+        id: 'disc_1',
+        requestId: discPkg.metadata.requestId,
+        stage: 'discovery',
+        roundIndex: 1,
+        projectFingerprint: discPkg.metadata.projectFingerprint,
+        importedAt: '2026-12-25T10:02:00Z',
+        valid: true,
+        errors: [],
+        warnings: [],
+      },
+      {
+        id: 'cur_1',
+        requestId: curPkg.metadata.requestId,
+        stage: 'curation',
+        roundIndex: 1,
+        projectFingerprint: curPkg.metadata.projectFingerprint,
+        importedAt: '2026-12-25T10:15:00Z',
+        valid: true,
+        errors: [],
+        warnings: [],
+      },
+    ],
+    plan: {
+      ...discImp.plan,
+      approvedRequestId: discPkg.metadata.requestId,
+      approvedRoundIndex: 1,
+      approvedFingerprint: discPkg.metadata.projectFingerprint,
+    },
+    researchSnapshot: {
+      ...snap,
+      planRequestId: discPkg.metadata.requestId,
+      planFingerprint: discPkg.metadata.projectFingerprint,
+      planSource: 'external_ai_validated',
+    },
+    audit: {
+      ...curImp.audit,
+      gapProgress: [
+        { gapId: 'gap_clipper', status: 'resolved', summary: 'NASA mission overview added.' },
+      ],
+    },
+    externalSources: curImp.externalSources,
+    searchQueries: ['Europa plume JWST Hubble'],
+    counts: {
+      youtubeRaw: 6,
+      youtubeAccepted: 1,
+      radarRaw: 4,
+      radarAccepted: 0,
+      pythonRaw: 1,
+      pythonAccepted: 1,
+      channelsRaw: 1,
+      channelsAccepted: 1,
+      webSources: curImp.audit.webFindings.length,
+      externalSourcesAccepted: curImp.externalSources.length,
+      invalidRefsRejected: 0,
+      localRuns: 4,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    completedAt: '2026-12-25T10:15:00Z',
+  };
+
+  const baseInput = {
+    project: {
+      id: 'p18',
+      name: 'Europa Plume Detection',
+      description: 'Analyze Hubble and JWST plume constraints.',
+      createdAt: 1,
+      updatedAt: 1,
+      storyIds: [],
+      videoIds: [],
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary: [],
+    researchSession: session,
+    mode: 'long' as const,
+    tone: 'scientific' as const,
+    audienceDepth: 'broad' as const,
+    targetLength: '12-15m' as const,
+    includeChannelIdentity: false,
+    includeCosyVoicePlan: false,
+    selectedAngle: prefs.selectedAngle,
+    voiceCard: {
+      sampleHook: 'You are looking at an ocean hidden under twenty kilometers of ice.',
+      sampleVoice:
+        'Here is what the instruments actually caught—and what they could not prove yet.',
+      avoidPhrases: 'mind-blowing',
+      signatureOutro: 'Stay curious, and look closer.',
+      updatedAt: 1,
+    },
+  };
+
+  for (const wf of ['single', 'phase1', 'phase2'] as const) {
+    const out = buildProjectPrompt({ ...baseInput, workflow: wf });
+    assert.ok(out.prompt.includes('### Data Manifest'), `${wf} must include Data Manifest`);
+    assert.ok(
+      out.prompt.includes('Europa Clipper flyby anticipation rising'),
+      `${wf} must forward Stage-A trendSignals`,
+    );
+    assert.ok(out.prompt.includes('@astrumspace'), `${wf} must forward Stage-A channelCandidates`);
+    assert.ok(
+      out.prompt.includes('NASA Europa Clipper Science Overview'),
+      `${wf} must forward Stage-A webDiscoverySignals`,
+    );
+    assert.ok(
+      out.prompt.includes(
+        'High-performing ocean-world titles lead with concrete evidence tension.',
+      ),
+      `${wf} must forward Stage-B channelInsights`,
+    );
+    assert.ok(
+      out.prompt.includes('Confirm exact Clipper flyby altitude table before recording.'),
+      `${wf} must forward missingRequirements`,
+    );
+    assert.ok(out.prompt.includes('gap_clipper'), `${wf} must forward gapProgress`);
+    assert.ok(
+      out.prompt.includes('You are looking at an ocean hidden under twenty kilometers of ice.'),
+      `${wf} must include Creator Voice Card`,
+    );
+    assert.ok(
+      out.prompt.includes('What if Europa is venting its ocean right now?'),
+      `${wf} must include Video Intelligence opening hook`,
+    );
+    assert.ok(
+      !out.prompt.includes('LIVE COMPLETENESS GATE WARNING'),
+      `${wf} complete session must not emit live gate warning`,
+    );
+
+    if (wf === 'single' || wf === 'phase2') {
+      assert.ok(
+        out.prompt.includes('cosyvoice_production_script.txt'),
+        `${wf} must require cosyvoice_production_script.txt`,
+      );
+      assert.ok(
+        out.prompt.includes('clean_tts_script.txt'),
+        `${wf} must require clean_tts_script.txt`,
+      );
+      assert.ok(
+        out.prompt.includes(
+          buildOptimizedChannelIdentityMasterText({
+            pillar: 'cosmic_mysteries',
+            narrativeMode: 'investigation',
+            productionLevel: 'standard',
+          }).slice(0, 120),
+        ),
+        `${wf} must lock full Identity V2.1`,
+      );
+      assert.ok(
+        out.prompt.includes(buildOptimizedCosyVoiceMasterText().slice(0, 120)),
+        `${wf} must lock full CosyVoice 3 A–Q`,
+      );
+    }
+    if (wf === 'phase1') {
+      assert.ok(
+        out.prompt.includes('PACKAGING PICKER ONLY'),
+        'phase1 must preserve packaging-only contract',
+      );
+    }
+    if (wf === 'phase2') {
+      assert.ok(
+        out.prompt.includes('How Europa Plumes Actually Work'),
+        'phase2 must lock selected title/angle',
+      );
+    }
+  }
+
+  // Live completeness gate warning MUST trigger when stored sufficiencyMet=true contradicts failing session
+  const lyingSession: ExternalResearchSession = {
+    ...session,
+    sufficiencyMet: true,
+    audit: { ...session.audit, qualityPassed: false, refinementNeeded: true },
+  };
+  const warnedOut = buildProjectPrompt({
+    ...baseInput,
+    workflow: 'single',
+    researchSession: lyingSession,
+  });
+  assert.ok(warnedOut.prompt.includes('LIVE COMPLETENESS GATE WARNING'));
+  assert.ok(warnedOut.prompt.includes('[NEEDS VERIFICATION]'));
 });

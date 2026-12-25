@@ -71,9 +71,9 @@ function containsForbiddenKey(value: unknown): string | null {
     }
     return null;
   }
-  for (const key of Object.keys(value)) {
+  for (const [key, entryVal] of Object.entries(value)) {
     if (FORBIDDEN_KEYS.has(key)) return key;
-    const hit = containsForbiddenKey((value as Record<string, unknown>)[key]);
+    const hit = containsForbiddenKey(entryVal);
     if (hit) return hit;
   }
   return null;
@@ -85,7 +85,10 @@ function isSafeHttpUrl(raw: string): boolean {
   if (/[\s<>"]/.test(trimmed)) return false;
   try {
     const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    if (parsed.username || parsed.password) return false;
+    if (!parsed.hostname || !parsed.hostname.includes('.')) return false;
+    return true;
   } catch {
     return false;
   }
@@ -102,18 +105,23 @@ function formatMetricCell(value: unknown): string | undefined {
   return undefined;
 }
 
+const plainRecordSchema = z.record(z.string(), z.unknown());
+
 function asPlainObject(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
+  const parsed = plainRecordSchema.safeParse(value);
+  return parsed.success ? parsed.data : null;
 }
 
-export function extractJsonPayloadFromImportText(rawText: string): {
-  ok: true;
-  data: Record<string, unknown>;
-} | {
-  ok: false;
-  error: string;
-} {
+export function extractJsonPayloadFromImportText(rawText: string):
+  | {
+      ok: true;
+      data: Record<string, unknown>;
+    }
+  | {
+      ok: false;
+      error: string;
+    } {
   const trimmed = rawText.trim();
   if (!trimmed) {
     return { ok: false, error: 'متن ورودی خالی است.' };
@@ -177,7 +185,7 @@ const discoveryResponseSchema = z.object({
   requestId: z.string().min(3),
   projectFingerprint: z.string().min(3),
   stage: z.literal('discovery'),
-  roundIndex: z.number().int().positive().optional(),
+  roundIndex: z.number().int().positive(),
   topicInterpretation: z.string().optional(),
   disambiguationNotes: z.string().optional(),
   opportunityHypothesis: z.string().optional(),
@@ -283,7 +291,7 @@ const curationResponseSchema = z.object({
   requestId: z.string().min(3),
   projectFingerprint: z.string().min(3),
   stage: z.literal('curation'),
-  roundIndex: z.number().int().positive().optional(),
+  roundIndex: z.number().int().positive(),
   engineCoverage: z
     .array(
       z.object({
@@ -402,7 +410,7 @@ const followupResponseSchema = z.object({
   requestId: z.string().min(3),
   projectFingerprint: z.string().min(3),
   stage: z.literal('followup'),
-  roundIndex: z.number().int().positive().optional(),
+  roundIndex: z.number().int().positive(),
   rationaleFa: z.string().optional(),
   gapProgress: z
     .array(
@@ -491,9 +499,7 @@ function validateEnvelopeMatch(params: {
   const gotReq = typeof params.data.requestId === 'string' ? params.data.requestId.trim() : '';
   const gotStage = typeof params.data.stage === 'string' ? params.data.stage.trim() : '';
   const gotFp =
-    typeof params.data.projectFingerprint === 'string'
-      ? params.data.projectFingerprint.trim()
-      : '';
+    typeof params.data.projectFingerprint === 'string' ? params.data.projectFingerprint.trim() : '';
   const gotSchema =
     typeof params.data.schemaVersion === 'string' ? params.data.schemaVersion.trim() : '';
 
@@ -526,7 +532,11 @@ function validateEnvelopeMatch(params: {
   }
   if (params.expectedRoundIndex !== undefined) {
     const gotRound = params.data.roundIndex;
-    if (typeof gotRound === 'number' && gotRound !== params.expectedRoundIndex) {
+    if (typeof gotRound !== 'number' || !Number.isInteger(gotRound) || gotRound < 1) {
+      errors.push(
+        `فیلد الزامی roundIndex در پاسخ وجود ندارد یا نامعتبر است (انتظار: ${params.expectedRoundIndex}).`,
+      );
+    } else if (gotRound !== params.expectedRoundIndex) {
       errors.push(
         `شماره راند roundIndex نامنطبق است (انتظار: ${params.expectedRoundIndex} | دریافت‌شده: ${gotRound}).`,
       );
@@ -665,10 +675,14 @@ export function validateAndImportDiscoveryResponse(params: {
 
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
   if (parsed.data.liveYouTubeSearchAvailable === false) {
-    warnings.push('هوش مصنوعی خارجی دسترسی زنده به جستجوی یوتیوب نداشته است؛ نتایج محلی مبنای اصلی خواهند بود.');
+    warnings.push(
+      'هوش مصنوعی خارجی دسترسی زنده به جستجوی یوتیوب نداشته است؛ نتایج محلی مبنای اصلی خواهند بود.',
+    );
   }
   if (parsed.data.liveWebSearchAvailable === false) {
-    warnings.push('هوش مصنوعی خارجی دسترسی زنده به وب نداشته است؛ در Stage B منابع علمی معتبر اضافه شود.');
+    warnings.push(
+      'هوش مصنوعی خارجی دسترسی زنده به وب نداشته است؛ در Stage B منابع علمی معتبر اضافه شود.',
+    );
   }
 
   const ytQueryCheck = validateAndDisambiguateQuery({
@@ -704,14 +718,14 @@ export function validateAndImportDiscoveryResponse(params: {
       verificationStatus: 'ai_reported_unverified',
     };
   });
-  const channelCandidates: DiscoveryChannelCandidate[] = (
-    parsed.data.channelCandidates ?? []
-  ).map((c) => ({
-    target: c.target.trim(),
-    title: c.title?.trim() || undefined,
-    rationale: c.rationale.trim(),
-    confidence: c.confidence,
-  }));
+  const channelCandidates: DiscoveryChannelCandidate[] = (parsed.data.channelCandidates ?? []).map(
+    (c) => ({
+      target: c.target.trim(),
+      title: c.title?.trim() || undefined,
+      rationale: c.rationale.trim(),
+      confidence: c.confidence,
+    }),
+  );
   const webDiscoverySignals: DiscoveryWebSignal[] = (parsed.data.webDiscoverySignals ?? []).map(
     (s) => {
       const cleanUrl = s.url && isSafeHttpUrl(s.url) ? s.url.trim() : undefined;
@@ -728,6 +742,33 @@ export function validateAndImportDiscoveryResponse(params: {
       };
     },
   );
+
+  // Enforce honesty: claiming live search requires at least one concrete observed evidence item
+  const honestyErrors: string[] = [];
+  if (parsed.data.liveYouTubeSearchAvailable === true) {
+    const hasObservedYt = ytDiscoveryEvidence.some(
+      (ev) =>
+        Boolean(ev.url && /(?:youtube\.com|youtu\.be)\//i.test(ev.url)) && ev.title.length >= 2,
+    );
+    if (!hasObservedYt) {
+      honestyErrors.push(
+        'مقدار liveYouTubeSearchAvailable=true اعلام شده اما هیچ شاهد واقعی YouTube با لینک معتبر در youtubeDiscoveryEvidence وجود ندارد.',
+      );
+    }
+  }
+  if (parsed.data.liveWebSearchAvailable === true) {
+    const hasObservedWeb = webDiscoverySignals.some(
+      (s) => Boolean(s.url && isSafeHttpUrl(s.url)) && Boolean(s.publisher),
+    );
+    if (!hasObservedWeb) {
+      honestyErrors.push(
+        'مقدار liveWebSearchAvailable=true اعلام شده اما هیچ شاهد واقعی وب با ناشر و لینک معتبر در webDiscoverySignals وجود ندارد.',
+      );
+    }
+  }
+  if (honestyErrors.length > 0) {
+    return { ok: false, errors: honestyErrors, warnings };
+  }
 
   const ytPlan = {
     ...parsed.data.youtubeSearch,
@@ -855,12 +896,29 @@ export function validateAndImportCurationResponse(params: {
     snapshotCounts.pythonScout +
     snapshotCounts.channelAnalyzer;
 
+  const expectedEngineIds: EngineId[] = [
+    'youtubeSearch',
+    'opportunityRadar',
+    'pythonScout',
+    'channelAnalyzer',
+  ];
   if (parsed.data.engineCoverage && parsed.data.engineCoverage.length > 0) {
     const covErrors: string[] = [];
+    const seenEngineIds = new Set<EngineId>();
     for (const cov of parsed.data.engineCoverage) {
+      if (seenEngineIds.has(cov.engineId)) {
+        covErrors.push(`ورودی تکراری در engineCoverage برای ${cov.engineId}.`);
+        continue;
+      }
+      seenEngineIds.add(cov.engineId);
       if (cov.relevantCount + cov.rejectedCount > cov.receivedCount) {
         covErrors.push(
           `تعارض در engineCoverage برای ${cov.engineId}: مجموع relevantCount + rejectedCount (${cov.relevantCount + cov.rejectedCount}) از receivedCount (${cov.receivedCount}) بیشتر است.`,
+        );
+      }
+      if (parsed.data.qualityPassed && cov.relevantCount + cov.rejectedCount < cov.receivedCount) {
+        covErrors.push(
+          `در ممیزی تأییدشده (qualityPassed=true)، همه رکوردهای ${cov.engineId} باید طبقه‌بندی شوند (${cov.relevantCount}+${cov.rejectedCount} < ${cov.receivedCount}).`,
         );
       }
       const actualCount = snapshotCounts[cov.engineId];
@@ -868,6 +926,11 @@ export function validateAndImportCurationResponse(params: {
         covErrors.push(
           `تعداد رکورد اعلام‌شده برای ${cov.engineId} (${cov.receivedCount}) با اسنپ‌شات محلی (${actualCount}) مطابقت ندارد.`,
         );
+      }
+    }
+    for (const eid of expectedEngineIds) {
+      if (!seenEngineIds.has(eid)) {
+        covErrors.push(`پوشش موتور ${eid} در engineCoverage وجود ندارد.`);
       }
     }
     if (covErrors.length > 0) {
@@ -879,14 +942,14 @@ export function validateAndImportCurationResponse(params: {
         warnings,
       };
     }
-    const coveredIds = new Set(parsed.data.engineCoverage.map((c) => c.engineId));
-    for (const eid of ['youtubeSearch', 'opportunityRadar', 'pythonScout', 'channelAnalyzer'] as EngineId[]) {
-      if (snapshotCounts[eid] > 0 && !coveredIds.has(eid)) {
-        warnings.push(`موتور ${eid} در engineCoverage پوشش داده نشده است.`);
-      }
-    }
   } else if (totalSnapshotRecords > 0) {
-    warnings.push('پاسخ Stage B بخش engineCoverage را نیاورده است؛ پوشش ۴ موتور به‌طور صریح ثبت نشد.');
+    return {
+      ok: false,
+      externalSources: [],
+      invalidRefsRejected: 0,
+      errors: ['بخش الزامی engineCoverage برای هر ۴ موتور در پاسخ Stage B وجود ندارد.'],
+      warnings,
+    };
   }
 
   const ytMap = new Map(params.snapshot.youtubeSearch.records.map((r) => [r.videoId, r]));
@@ -935,7 +998,8 @@ export function validateAndImportCurationResponse(params: {
       pyMap.set(vid, row);
       knownEvidenceIds.add(vid);
     }
-    const rawLink = formatMetricCell(row['Video Link']) ?? formatMetricCell(row.URL) ?? formatMetricCell(row.url);
+    const rawLink =
+      formatMetricCell(row['Video Link']) ?? formatMetricCell(row.URL) ?? formatMetricCell(row.url);
     if (rawLink && isSafeHttpUrl(rawLink)) {
       knownEvidenceIds.add(canonicalizeWebUrl(rawLink));
     }
@@ -943,15 +1007,60 @@ export function validateAndImportCurationResponse(params: {
 
   const acceptedVideos: CuratedVideoEntry[] = [];
   const acceptedChannels: CuratedChannelEntry[] = [];
-  const rejectedItems: RejectedResearchItem[] = (parsed.data.rejectedRecords ?? []).map((r) => ({
-    tab: r.engineId,
-    label: r.label ?? r.recordId,
-    idOrHandle: r.recordId,
-    reason: r.reason,
-  }));
+  const rejectedItems: RejectedResearchItem[] = [];
+  const selectedKeySet = new Set<string>();
+  const rejectedKeySet = new Set<string>();
   let invalidRefsRejected = 0;
 
+  for (const r of parsed.data.rejectedRecords ?? []) {
+    if (r.engineId === 'externalWebDiscovery') {
+      const rKey = `${r.engineId}:${r.recordId}`;
+      if (rejectedKeySet.has(rKey)) continue;
+      rejectedKeySet.add(rKey);
+      rejectedItems.push({
+        tab: r.engineId,
+        label: r.label ?? r.recordId,
+        idOrHandle: r.recordId,
+        reason: r.reason,
+      });
+      continue;
+    }
+    const validInEngine =
+      r.engineId === 'youtubeSearch'
+        ? ytMap.has(r.recordId)
+        : r.engineId === 'opportunityRadar'
+          ? radarMap.has(r.recordId)
+          : r.engineId === 'pythonScout'
+            ? pyMap.has(r.recordId)
+            : channelMap.has(r.recordId);
+    if (!validInEngine) {
+      invalidRefsRejected += 1;
+      warnings.push(`شناسه ناموجود در rejectedRecords (${r.engineId}) رد شد: ${r.recordId}`);
+      continue;
+    }
+    const rKey = `${r.engineId}:${r.recordId}`;
+    if (rejectedKeySet.has(rKey)) continue;
+    rejectedKeySet.add(rKey);
+    rejectedItems.push({
+      tab: r.engineId,
+      label: r.label ?? r.recordId,
+      idOrHandle: r.recordId,
+      reason: r.reason,
+    });
+  }
+
   for (const sel of parsed.data.selectedRecords) {
+    const selKey = `${sel.engineId}:${sel.recordId}`;
+    if (selectedKeySet.has(selKey)) {
+      warnings.push(`رکورد تکراری در selectedRecords نادیده گرفته شد: ${selKey}`);
+      continue;
+    }
+    if (rejectedKeySet.has(selKey)) {
+      invalidRefsRejected += 1;
+      warnings.push(`تعارض انتخاب/رد هم‌زمان برای ${selKey} شناسایی و از selectedRecords رد شد.`);
+      continue;
+    }
+    selectedKeySet.add(selKey);
     if (sel.engineId === 'youtubeSearch') {
       const runMap = sel.runId ? ytRunMaps.get(sel.runId) : undefined;
       const hit = runMap ? runMap.get(sel.recordId) : ytMap.get(sel.recordId);
@@ -1270,4 +1379,3 @@ export function validateAndImportScriptAuditResponse(params: {
     warnings: [...envCheck.warnings, ...(parsed.data.warnings ?? [])],
   };
 }
-

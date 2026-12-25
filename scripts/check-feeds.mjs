@@ -139,6 +139,7 @@ async function checkSource(desk, source) {
   }
 
   const urls = [source.feed, ...(source.fallbackFeeds ?? [])];
+  const attempts = [];
   let passedUrl = null;
   let passedMs = 0;
   let lastStatus = 'no response';
@@ -146,6 +147,7 @@ async function checkSource(desk, source) {
   for (const url of urls) {
     const result = await checkUrl(url);
     lastStatus = String(result.status);
+    attempts.push({ url, ok: result.ok, status: lastStatus, ms: result.ms });
     if (result.ok) {
       passedUrl = url;
       passedMs = result.ms;
@@ -154,12 +156,38 @@ async function checkSource(desk, source) {
   }
 
   if (passedUrl) {
-    console.log(`[OK]   [${desk}] ${source.name} (${passedMs}ms) -> ${passedUrl}`);
-    return { kind: 'ok', desk, name: source.name, official: source.official };
+    const usedFallback = passedUrl !== source.feed;
+    const failedPrefix = attempts
+      .filter((a) => !a.ok)
+      .map((a) => `${a.url} (${a.status})`)
+      .join(', ');
+    console.log(
+      usedFallback
+        ? `[OK]   [${desk}] ${source.name} (${passedMs}ms) -> ${passedUrl} [fallback after: ${failedPrefix}]`
+        : `[OK]   [${desk}] ${source.name} (${passedMs}ms) -> ${passedUrl}`,
+    );
+    return {
+      kind: 'ok',
+      desk,
+      name: source.name,
+      official: source.official,
+      usedFallback,
+      attempts,
+    };
   }
 
-  console.error(`[FAIL] [${desk}] ${source.name} (last status: ${lastStatus})`);
-  return { kind: 'fail', desk, name: source.name, official: source.official, status: lastStatus };
+  const attemptSummary = attempts.map((a) => `${a.url} => ${a.status}`).join(' | ');
+  console.error(
+    `[FAIL] [${desk}] ${source.name} (last status: ${lastStatus}) | attempts: ${attemptSummary}`,
+  );
+  return {
+    kind: 'fail',
+    desk,
+    name: source.name,
+    official: source.official,
+    status: lastStatus,
+    attempts,
+  };
 }
 
 async function main() {

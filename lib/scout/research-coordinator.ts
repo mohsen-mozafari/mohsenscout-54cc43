@@ -238,6 +238,8 @@ export async function runFourLocalEnginesFromPlan(params: {
   isAndroid: boolean;
   existingSnapshot?: FourEngineResearchSnapshot;
   onlyEngines?: EngineId[];
+  planRequestId?: string;
+  planFingerprint?: string;
   deps?: LocalCoordinatorDeps;
   signal?: AbortSignal;
   maxTransientRetries?: number;
@@ -706,13 +708,21 @@ export async function runFourLocalEnginesFromPlan(params: {
     maxRecordsOverride: 200,
   });
 
-  // Preserve previous engines when executing a subset retry
+  // Preserve previous engines when executing a subset retry, while recording provenance linkage
   const prev = params.existingSnapshot;
+  const effectivePlanRequestId =
+    params.planRequestId ?? plan.approvedRequestId ?? prev?.planRequestId;
+  const effectivePlanFingerprint =
+    params.planFingerprint ?? plan.approvedFingerprint ?? prev?.planFingerprint;
+  const effectivePlanSource = plan.source;
   const mergedSnapshot: FourEngineResearchSnapshot =
     prev && params.onlyEngines
       ? {
           collectedAt: freshSnapshot.collectedAt,
           freshness: freshSnapshot.freshness,
+          ...(effectivePlanRequestId ? { planRequestId: effectivePlanRequestId } : {}),
+          ...(effectivePlanFingerprint ? { planFingerprint: effectivePlanFingerprint } : {}),
+          planSource: effectivePlanSource,
           youtubeSearch: shouldRun('youtubeSearch')
             ? freshSnapshot.youtubeSearch
             : prev.youtubeSearch,
@@ -726,7 +736,12 @@ export async function runFourLocalEnginesFromPlan(params: {
           videoIntelligence:
             videoIntelRecords.length > 0 ? freshSnapshot.videoIntelligence : prev.videoIntelligence,
         }
-      : freshSnapshot;
+      : {
+          ...freshSnapshot,
+          ...(effectivePlanRequestId ? { planRequestId: effectivePlanRequestId } : {}),
+          ...(effectivePlanFingerprint ? { planFingerprint: effectivePlanFingerprint } : {}),
+          planSource: effectivePlanSource,
+        };
 
   return {
     snapshot: mergedSnapshot,
@@ -740,6 +755,7 @@ export async function runFourLocalEnginesFromPlan(params: {
 export function evaluateLocalCompletenessGate(params: {
   snapshot?: FourEngineResearchSnapshot;
   session?: ExternalResearchSession;
+  currentFingerprint?: string;
   isAndroid?: boolean;
   hasYouTubeApiKey?: boolean;
   quotaLimited?: boolean;
@@ -782,10 +798,13 @@ export function evaluateLocalCompletenessGate(params: {
   const curationAttempted = Boolean(
     session &&
     (session.workflowState === 'curation_response_validated' ||
+      session.workflowState === 'ready_for_prompt' ||
       session.audit.acceptedVideos.length > 0 ||
+      session.audit.acceptedChannels.length > 0 ||
       session.audit.rejectedItems.length > 0 ||
       (session.audit.engineCoverage && session.audit.engineCoverage.length > 0) ||
-      session.audit.webFindings.length > 0),
+      session.audit.webFindings.length > 0 ||
+      (session.imports ?? []).some((rec) => rec.stage === 'curation' && rec.valid)),
   );
   const coverageList = session?.audit.engineCoverage ?? [];
   const expectedCountsByEngine: Record<EngineId, number> = {
@@ -794,42 +813,77 @@ export function evaluateLocalCompletenessGate(params: {
     pythonScout: pyCount,
     channelAnalyzer: chCount,
   };
+  const allEngineIds: EngineId[] = [
+    'youtubeSearch',
+    'opportunityRadar',
+    'pythonScout',
+    'channelAnalyzer',
+  ];
   let coverageValid = !curationAttempted;
   let coverageDetailFa = 'هنوز Stage B وارد نشده است.';
   if (curationAttempted) {
-    if (coverageList.length < 4) {
+    if (coverageList.length !== 4) {
       coverageValid = false;
-      coverageDetailFa = 'پوشش کامل ۴ موتور (engineCoverage) در پاسخ Stage B وجود ندارد.';
+      coverageDetailFa =
+        coverageList.length < 4
+          ? 'پوشش کامل ۴ موتور (engineCoverage) در پاسخ Stage B وجود ندارد.'
+          : 'تعداد ردیف‌های engineCoverage بیش از ۴ موتور مجاز (تکراری) است.';
     } else {
       const mismatches: string[] = [];
-      for (const engineId of [
-        'youtubeSearch',
-        'opportunityRadar',
-        'pythonScout',
-        'channelAnalyzer',
-      ] as const) {
-        const entry = coverageList.find((c) => c.engineId === engineId);
-        if (!entry) {
-          mismatches.push(`${engineId}: missing`);
+      const seen = new Set<EngineId>();
+      for (const entry of coverageList) {
+        if (seen.has(entry.engineId)) {
+          mismatches.push(`${entry.engineId}: duplicate`);
           continue;
         }
-        const expected = expectedCountsByEngine[engineId];
+        seen.add(entry.engineId);
+        const expected = expectedCountsByEngine[entry.engineId];
         if (entry.receivedCount !== expected) {
-          mismatches.push(`${engineId}: expected ${expected}, got ${entry.receivedCount}`);
+          mismatches.push(`${entry.engineId}: expected ${expected}, got ${entry.receivedCount}`);
         }
         if (entry.relevantCount + entry.rejectedCount > entry.receivedCount) {
           mismatches.push(
-            `${engineId}: relevant(${entry.relevantCount})+rejected(${entry.rejectedCount}) > received(${entry.receivedCount})`,
+            `${entry.engineId}: relevant(${entry.relevantCount})+rejected(${entry.rejectedCount}) > received(${entry.receivedCount})`,
+          );
+        } else if (
+          session?.audit.qualityPassed &&
+          entry.relevantCount + entry.rejectedCount < entry.receivedCount
+        ) {
+          mismatches.push(
+            `${entry.engineId}: unclassified=${entry.receivedCount - entry.relevantCount - entry.rejectedCount}`,
           );
         }
+      }
+      for (const eid of allEngineIds) {
+        if (!seen.has(eid)) mismatches.push(`${eid}: missing`);
       }
       coverageValid = mismatches.length === 0;
       coverageDetailFa = coverageValid
         ? 'تطابق کامل شمارش ۴ موتور با اسنپ‌شات تایید شد.'
-        : `ناسازگاری پوشش Stage B: ${mismatches.slice(0, 2).join(' | ')}`;
+        : `ناسازگاری پوشش Stage B: ${mismatches.slice(0, 3).join(' | ')}`;
     }
   }
   const unresolvedClaims = session?.audit.unresolvedClaimRefsCount ?? 0;
+  const curatedSelectedCount =
+    (session?.audit.acceptedVideos.length ?? 0) + (session?.audit.acceptedChannels.length ?? 0);
+  const qualityPassedFlag = Boolean(session?.audit.qualityPassed);
+  const refinementNeededFlag = Boolean(session?.audit.refinementNeeded);
+  const fingerprintMismatch = Boolean(
+    params.currentFingerprint &&
+    session?.projectFingerprint &&
+    session.projectFingerprint !== params.currentFingerprint,
+  );
+  const stage1Unapproved = Boolean(
+    session &&
+    params.currentFingerprint &&
+    (session.plan.source !== 'external_ai_validated' ||
+      (session.plan.approvedFingerprint &&
+        session.plan.approvedFingerprint !== params.currentFingerprint)),
+  );
+  const maxChannelSample = Math.max(
+    0,
+    ...(snap?.channelAnalyzer.channels.map((c) => c.sampleSize) ?? [0]),
+  );
 
   const pythonRequired = isAndroid && hasApiKey && !quotaLimited;
   const pythonDisabledIntentionally = isAndroid && session?.plan.pythonScout.enabled === false;
@@ -837,12 +891,27 @@ export function evaluateLocalCompletenessGate(params: {
   const pythonSeverity: LocalCompletenessCheckItem['severity'] = pythonRequired
     ? pyCount === 0
       ? 'blocker'
-      : 'info'
+      : pyCount < 3
+        ? 'warning'
+        : 'info'
     : isAndroid
       ? 'warning'
       : 'info';
 
   const checks: LocalCompletenessCheckItem[] = [
+    ...(stage1Unapproved || fingerprintMismatch
+      ? [
+          {
+            id: 'stage1_auth',
+            labelFa: 'اعتبارسنجی مرحله ۱ (پلان AI)',
+            passed: false,
+            severity: 'blocker' as const,
+            detailFa: fingerprintMismatch
+              ? 'اثرانگشت پروژه تغییر کرده است؛ پاسخ مرحله ۱ و نتایج قبلی قدیمی هستند.'
+              : 'پلان تأییدشده هوش مصنوعی خارجی (Stage 1) برای این نشست ثبت نشده است.',
+          },
+        ]
+      : []),
     {
       id: 'local_youtube',
       labelFa: 'YouTube Search',
@@ -863,23 +932,25 @@ export function evaluateLocalCompletenessGate(params: {
       passed: pythonPassed,
       severity: pythonSeverity,
       detailFa: !isAndroid
-        ? 'اختیاری (روی وب در دسترس نیست).'
-        : pyCount > 0
+        ? 'ناموجود روی پلتفرم وب (فقط روی اندروید فعال است).'
+        : pyCount >= 3
           ? `${pyCount} ردیف از موتور اندروید ثبت شد.`
-          : pythonDisabledIntentionally
-            ? 'در اندروید غیرفعال شده است (اجرای Python Scout توصیه می‌شود).'
-            : snap?.pythonScout.error
-              ? `اجرا ناموفق بود: ${snap.pythonScout.error}`
-              : 'هیچ ردیفی از موتور اندروید ثبت نشده است.',
+          : pyCount > 0
+            ? `${pyCount} ردیف از موتور اندروید ثبت شد (حداقل ۳ ردیف توصیه می‌شود).`
+            : pythonDisabledIntentionally
+              ? 'در اندروید غیرفعال شده است (اجرای Python Scout توصیه می‌شود).'
+              : snap?.pythonScout.error
+                ? `اجرا ناموفق بود: ${snap.pythonScout.error}`
+                : 'هیچ ردیفی از موتور اندروید ثبت نشده است.',
     },
     {
       id: 'local_channels',
       labelFa: 'Channel Analyzer',
       passed: chCount >= 1,
-      severity: chCount === 0 ? 'warning' : 'info',
+      severity: chCount === 0 ? 'blocker' : maxChannelSample < 10 ? 'warning' : 'info',
       detailFa:
         chCount > 0
-          ? `${chCount} کانال با نمونه‌برداری آپلودها تحلیل شد.`
+          ? `${chCount} کانال تحلیل شد (بیشترین نمونه آپلود: ${maxChannelSample}${maxChannelSample < 10 ? ' — نمونه ضعیف، <۱۰ آپلود' : ''}).`
           : 'هیچ کانالی تحلیل نشده است (اجرای Channel Analyzer الزامی است).',
     },
     {
@@ -895,17 +966,42 @@ export function evaluateLocalCompletenessGate(params: {
             id: 'stage_b_coverage',
             labelFa: 'تطابق ممیزی Stage B',
             passed: coverageValid && unresolvedClaims === 0,
-            severity: 'warning' as const,
+            severity: 'blocker' as const,
             detailFa:
               unresolvedClaims > 0
                 ? `${coverageDetailFa} | ${unresolvedClaims} ارجاع تاییدنشده در ادعاها.`
                 : coverageDetailFa,
+          },
+          {
+            id: 'stage_b_useful_selection',
+            labelFa: 'گزینش واقعی و تأیید کیفیت Stage B',
+            passed: curatedSelectedCount > 0 && qualityPassedFlag && !refinementNeededFlag,
+            severity: 'blocker' as const,
+            detailFa:
+              curatedSelectedCount === 0
+                ? 'هیچ ویدئو یا کانال مفیدی در Stage B انتخاب نشده است.'
+                : !qualityPassedFlag || refinementNeededFlag
+                  ? `ممیزی Stage B هنوز نهایی نیست (qualityPassed=${String(qualityPassedFlag)}, refinementNeeded=${String(refinementNeededFlag)}).`
+                  : `${curatedSelectedCount} رکورد معتبر انتخاب و کیفیت ممیزی تأیید شد.`,
           },
         ]
       : []),
   ];
 
   const structuredGaps: StructuredResearchGap[] = [];
+  if (stage1Unapproved || fingerprintMismatch) {
+    structuredGaps.push({
+      gapId: 'gap_stage1_authorization',
+      severity: 'blocker',
+      category: 'curation',
+      detail: fingerprintMismatch
+        ? 'Project fingerprint changed after Stage 1; export and import a fresh Stage-A discovery response.'
+        : 'Missing validated external AI Stage-A discovery plan authorization.',
+      detailFa: fingerprintMismatch
+        ? 'تنظیمات یا موضوع پروژه پس از مرحله ۱ تغییر کرده است.'
+        : 'پاسخ معتبر مرحله ۱ هنوز Import نشده است.',
+    });
+  }
   if (ytCount < 5) {
     structuredGaps.push({
       gapId: 'gap_youtube_search',
@@ -950,15 +1046,34 @@ export function evaluateLocalCompletenessGate(params: {
         'روی اندروید موتور Python Scout صفر ردیف دارد؛ تکمیل هر ۴ موتور برای تایید الزامی است.',
     });
   }
+  if (isAndroid && pyCount > 0 && pyCount < 3) {
+    structuredGaps.push({
+      gapId: 'gap_python_thin_sample',
+      severity: 'warning',
+      category: 'python',
+      targetEngine: 'pythonScout',
+      detail: `Python Scout returned only ${pyCount} row(s) on Android (recommend >= 3).`,
+      detailFa: `Python Scout فقط ${pyCount} ردیف برگرداند (حداقل ۳ ردیف توصیه می‌شود).`,
+    });
+  }
   if (chCount === 0) {
     structuredGaps.push({
       gapId: 'gap_channel_analyzer',
-      severity: 'warning',
+      severity: 'blocker',
       category: 'channels',
       targetEngine: 'channelAnalyzer',
       detail:
         'No benchmark channels analyzed by Channel Analyzer yet (need >= 1 real channel audit).',
       detailFa: 'هنوز هیچ کانالی با Channel Analyzer تحلیل نشده است.',
+    });
+  } else if (maxChannelSample < 10) {
+    structuredGaps.push({
+      gapId: 'gap_channel_small_sample',
+      severity: 'warning',
+      category: 'channels',
+      targetEngine: 'channelAnalyzer',
+      detail: `Channel Analyzer max analyzed sample is ${maxChannelSample} uploads (< 10 is too weak for strong DNA baseline).`,
+      detailFa: `نمونه تحلیل کانال فقط ${maxChannelSample} آپلود است (کمتر از ۱۰ آپلود برای پایه قوی کافی نیست).`,
     });
   }
   if (uniqueDomains < 2 || !webQuality.hasPrimaryOrPeerEvidence) {
@@ -977,16 +1092,35 @@ export function evaluateLocalCompletenessGate(params: {
   if (curationAttempted && !coverageValid) {
     structuredGaps.push({
       gapId: 'gap_curation_coverage',
-      severity: 'warning',
+      severity: 'blocker',
       category: 'curation',
-      detail: 'Stage B engineCoverage missing or does not reconcile with snapshot engine counts.',
-      detailFa: 'گزارش پوشش ۴ موتور در Stage B ناقص یا با تعداد رکوردها ناسازگار است.',
+      detail:
+        'Stage B engineCoverage missing, duplicated, or does not reconcile with snapshot engine counts.',
+      detailFa: 'گزارش پوشش ۴ موتور در Stage B ناقص، تکراری یا با تعداد رکوردها ناسازگار است.',
+    });
+  }
+  if (curationAttempted && curatedSelectedCount === 0) {
+    structuredGaps.push({
+      gapId: 'gap_curation_empty_selection',
+      severity: 'blocker',
+      category: 'curation',
+      detail: 'Stage B selected zero useful video or channel records from the snapshot.',
+      detailFa: 'هیچ ویدئو یا کانال مفیدی در Stage B انتخاب نشده است.',
+    });
+  }
+  if (curationAttempted && (!qualityPassedFlag || refinementNeededFlag)) {
+    structuredGaps.push({
+      gapId: 'gap_curation_not_passed',
+      severity: 'blocker',
+      category: 'curation',
+      detail: `Stage B audit did not pass (qualityPassed=${String(qualityPassedFlag)}, refinementNeeded=${String(refinementNeededFlag)}).`,
+      detailFa: 'ممیزی Stage B هنوز تأیید نهایی نشده یا نیازمند تکمیل (Follow-up) است.',
     });
   }
   if (unresolvedClaims > 0) {
     structuredGaps.push({
       gapId: 'gap_unresolved_claim_refs',
-      severity: 'warning',
+      severity: 'blocker',
       category: 'evidence',
       detail: `${unresolvedClaims} factClaim reference(s) do not resolve to snapshot IDs or imported web URLs.`,
       detailFa: `${unresolvedClaims} ارجاع در جدول ادعاها با شناسه/لینک واقعی تطابق ندارد.`,
@@ -1003,9 +1137,17 @@ export function evaluateLocalCompletenessGate(params: {
     (pyCount > 0 ? 1 : 0) +
     (chCount > 0 ? 1 : 0);
 
+  // Override is strictly limited to quota/platform exceptions — NEVER bypasses auth, invalid coverage, empty curation, or unresolved refs
+  const nonOverridableBlocker =
+    stage1Unapproved ||
+    fingerprintMismatch ||
+    (curationAttempted && (!coverageValid || unresolvedClaims > 0 || curatedSelectedCount === 0));
+
   const effectiveOverride = params.userOverride ?? session?.completenessOverride;
   const hasValidOverride = Boolean(
-    effectiveOverride?.enabled && effectiveOverride.reason.trim().length >= 3,
+    !nonOverridableBlocker &&
+    effectiveOverride?.enabled &&
+    effectiveOverride.reason.trim().length >= 8,
   );
 
   let status: LocalCompletenessGateResult['status'];
@@ -1013,11 +1155,31 @@ export function evaluateLocalCompletenessGate(params: {
   if (!hasApiKey) {
     status = 'incomplete';
     summaryFa = 'کلید YouTube Data API تنظیم نشده است؛ اجرای موتورهای محلی ممکن نیست.';
+  } else if (stage1Unapproved || fingerprintMismatch) {
+    status = 'incomplete';
+    summaryFa = fingerprintMismatch
+      ? 'تنظیمات پروژه تغییر کرده است؛ برای ادامه، یک بسته مرحله ۱ جدید بسازید و پاسخ را Import کنید.'
+      : 'ابتدا پاسخ معتبر مرحله ۱ را از هوش مصنوعی دریافت و Import کنید.';
   } else if (ytCount === 0 && radarCount === 0 && chCount === 0 && pyCount === 0) {
     status = quotaLimited ? 'quota_limited' : 'incomplete';
     summaryFa = quotaLimited
       ? 'سهمیه YouTube Data API به پایان رسیده است؛ برای عبور، دلیل Override را ثبت کنید یا بعداً ادامه دهید.'
       : 'داده‌های محلی هنوز کافی نیست؛ ابتدا موتورهای محلی را اجرا کنید.';
+  } else if (
+    curationAttempted &&
+    (!coverageValid || unresolvedClaims > 0 || curatedSelectedCount === 0)
+  ) {
+    status = 'incomplete';
+    summaryFa =
+      unresolvedClaims > 0
+        ? `ممیزی Stage B دارای ${unresolvedClaims} ارجاع نامعتبر/حل‌نشده است؛ تا رفع این خطا پرامپت نهایی آماده نمی‌شود.`
+        : !coverageValid
+          ? 'پوشش ۴ موتور در Stage B ناقص، تکراری یا ناسازگار با اسنپ‌شات است؛ پرامپت نهایی مسدود شد.'
+          : 'هیچ رکورد مفیدی در Stage B انتخاب نشده است؛ یک ممیزی دقیق‌تر یا Follow-up انجام دهید.';
+  } else if (curationAttempted && (!qualityPassedFlag || refinementNeededFlag)) {
+    status = 'incomplete';
+    summaryFa =
+      'ممیزی Stage B هنوز qualityPassed=true ندارد یا نیازمند تکمیل (refinementNeeded=true) است.';
   } else if (
     !hasBlocker &&
     warningsFailed === 0 &&
@@ -1027,23 +1189,13 @@ export function evaluateLocalCompletenessGate(params: {
     (!isAndroid || pyCount >= 1) &&
     uniqueDomains >= 2 &&
     webQuality.hasPrimaryOrPeerEvidence &&
-    coverageValid
+    coverageValid &&
+    unresolvedClaims === 0
   ) {
     status = 'complete';
     summaryFa = isAndroid
       ? 'هر ۴ موتور محلی و منابع علمی وب با ممیزی کامل آماده تولید پرامپت نهایی هستند.'
       : 'هر ۳ موتور قابل‌دسترس وب و منابع علمی وب با ممیزی کامل آماده تولید پرامپت نهایی هستند.';
-  } else if (
-    !hasBlocker &&
-    ytCount >= 5 &&
-    radarCount >= 3 &&
-    chCount >= 1 &&
-    (!isAndroid || pyCount >= 1) &&
-    uniqueDomains >= 1
-  ) {
-    status = 'sufficient';
-    summaryFa =
-      'موتورهای اصلی تکمیل شده‌اند؛ برای کیفیت حداکثری، تکمیل منابع مرجع دوم یا ممیزی توصیه می‌شود.';
   } else if (quotaLimited && activeEnginesWithData >= 2) {
     status = 'quota_limited';
     summaryFa =
@@ -1055,10 +1207,10 @@ export function evaluateLocalCompletenessGate(params: {
         ? 'نتیجه ۲ یا ۳ موتوره روی اندروید کامل محسوب نمی‌شود؛ Python Scout و Channel Analyzer را اجرا یا دلیل Override ثبت کنید.'
         : chCount === 0
           ? 'تحلیل کانال مرجع (Channel Analyzer) و منابع وب هنوز ناقص است؛ پکیج تکمیلی یا Retry موتور ناقص را اجرا کنید.'
-          : 'بخشی از داده‌ها آماده است؛ اجرای پکیج تکمیلی یا Retry موتورهای ناقص توصیه می‌شود.';
+          : 'بخشی از داده‌ها آماده است؛ اجرای پکیج تکمیلی (Follow-up) یا Retry موتورهای ناقص توصیه می‌شود.';
   }
 
-  const naturalSufficiencyMet = status === 'complete' || status === 'sufficient';
+  const naturalSufficiencyMet = status === 'complete';
   const sufficiencyMet = naturalSufficiencyMet || hasValidOverride;
   if (!naturalSufficiencyMet && hasValidOverride && effectiveOverride) {
     summaryFa = `${summaryFa} [عبور دستی کاربر با دلیل: ${effectiveOverride.reason.trim()}]`;

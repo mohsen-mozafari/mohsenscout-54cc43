@@ -1,4 +1,5 @@
 import { collectSnapshotUrls, formatFourEngineSnapshotForPrompt } from './four-engine-research';
+import { evaluateLocalCompletenessGate } from './research-coordinator';
 import type { ExternalResearchSession } from './research-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
@@ -1381,6 +1382,51 @@ function formatEnrichedDataPacket(params: {
           );
         }
       }
+      if (plan.trendSignals && plan.trendSignals.length > 0) {
+        lines.push('- **Stage A Trend Signals (ai_reported_unverified):**');
+        for (const sig of plan.trendSignals) {
+          lines.push(`  * ${sig} [ai_reported_unverified]`);
+        }
+      }
+      if (plan.channelCandidates && plan.channelCandidates.length > 0) {
+        lines.push('- **Stage A Channel Candidates (ai_reported_unverified):**');
+        for (const ch of plan.channelCandidates) {
+          lines.push(
+            `  * ${ch.target}${ch.title ? ` ("${ch.title}")` : ''}${ch.confidence ? ` [confidence=${ch.confidence}]` : ''} — ${ch.rationale} [ai_reported_unverified]`,
+          );
+        }
+      }
+      if (plan.webDiscoverySignals && plan.webDiscoverySignals.length > 0) {
+        lines.push('- **Stage A External Web Discovery Signals (ai_reported_unverified):**');
+        for (const ws of plan.webDiscoverySignals) {
+          lines.push(
+            `  * **${ws.title}**${ws.publisher ? ` (${ws.publisher}${ws.publishedAt ? `, ${ws.publishedAt}` : ''})` : ws.publishedAt ? ` (${ws.publishedAt})` : ''}: ${ws.summary}${ws.caveats ? ` (Caveat: ${ws.caveats})` : ''}${ws.url ? ` | ${ws.url}` : ''} [ai_reported_unverified]`,
+          );
+        }
+      }
+
+      // Compact Data Manifest documenting origin, counts, retrieval time, omissions, and provenance
+      const omittedTotal =
+        (snap.youtubeSearch.omittedCount ?? 0) +
+        (snap.opportunityRadar.omittedCount ?? 0) +
+        (snap.pythonScout.omittedCount ?? 0) +
+        (snap.channelAnalyzer.omittedCount ?? 0);
+      lines.push(
+        '',
+        '### Data Manifest (Origin, Counts, Retrieval Time, Omissions & Provenance)',
+        `- \`youtubeSearch\`: included=${snap.youtubeSearch.records.length}, omitted=${snap.youtubeSearch.omittedCount ?? 0}, status=${snap.youtubeSearch.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        `- \`opportunityRadar\`: included=${snap.opportunityRadar.records.length}, omitted=${snap.opportunityRadar.omittedCount ?? 0}, status=${snap.opportunityRadar.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        `- \`pythonScout\`: included=${snap.pythonScout.records.length}, omitted=${snap.pythonScout.omittedCount ?? 0}, status=${snap.pythonScout.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        `- \`channelAnalyzer\`: included=${snap.channelAnalyzer.channels.length}, omitted=${snap.channelAnalyzer.omittedCount ?? 0}, status=${snap.channelAnalyzer.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        ...(snap.videoIntelligence && snap.videoIntelligence.records.length > 0
+          ? [
+              `- \`videoIntelligence\` (optional enrichment): included=${snap.videoIntelligence.records.length}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+            ]
+          : []),
+        `- \`stageA_externalDiscovery\`: youtubeSignals=${plan.youtubeDiscoveryEvidence?.length ?? 0}, trendSignals=${plan.trendSignals?.length ?? 0}, channelCandidates=${plan.channelCandidates?.length ?? 0}, webSignals=${plan.webDiscoverySignals?.length ?? 0}, provenance=\`ai_reported_unverified\``,
+        `- \`stageB_externalSources\`: count=${researchSession.externalSources.length}, webFindings=${researchSession.audit.webFindings.length}, provenance=\`ai_reported_unverified\``,
+        `- \`snapshotOmissionsTotal\`: ${omittedTotal}`,
+      );
 
       lines.push(
         '',
@@ -1461,6 +1507,12 @@ function formatEnrichedDataPacket(params: {
         lines.push(`  * ${insight}`);
       }
     }
+    if (researchSession.audit.channelInsights && researchSession.audit.channelInsights.length > 0) {
+      lines.push('- **Channel Insights:**');
+      for (const insight of researchSession.audit.channelInsights) {
+        lines.push(`  * ${insight}`);
+      }
+    }
     if (researchSession.audit.engineCoverage && researchSession.audit.engineCoverage.length > 0) {
       lines.push(
         `- **Stage B Engine Audit Coverage:** ${researchSession.audit.engineCoverage
@@ -1473,14 +1525,17 @@ function formatEnrichedDataPacket(params: {
     }
     if ((researchSession.audit.unresolvedClaimRefsCount ?? 0) > 0) {
       lines.push(
-        `- **Claim Evidence Reference Integrity Warning:** ${researchSession.audit.unresolvedClaimRefsCount} evidenceRef(s) did not match attached snapshot IDs or imported external source URLs — verify independently before asserting.`,
+        `- **Claim Evidence Reference Integrity Warning [NEEDS VERIFICATION]:** ${researchSession.audit.unresolvedClaimRefsCount} evidenceRef(s) did not match attached snapshot IDs or imported external source URLs — verify independently before asserting.`,
       );
     }
     if (researchSession.audit.factClaims && researchSession.audit.factClaims.length > 0) {
       lines.push('- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**');
       for (const fc of researchSession.audit.factClaims) {
+        const hasUnresolved = Boolean(
+          fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0,
+        );
         lines.push(
-          `  * [${fc.epistemicStatus}] ${fc.claim}${fc.caveats ? ` — Caveat: ${fc.caveats}` : ''}${fc.evidenceRefs.length ? ` (Refs: ${fc.evidenceRefs.join(', ')})` : ''}${fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0 ? ` [UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}]` : ''}`,
+          `  * [${fc.epistemicStatus}] ${fc.claim}${fc.caveats ? ` — Caveat: ${fc.caveats}` : ''}${fc.evidenceRefs.length ? ` (Refs: ${fc.evidenceRefs.join(', ')})` : ''}${hasUnresolved ? ` [NEEDS VERIFICATION — UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs?.join(', ')}]` : ''}`,
         );
       }
     }
@@ -1592,12 +1647,20 @@ function formatEnrichedDataPacket(params: {
     for (const n of researchSession.audit.productionResearchNeeds ?? []) {
       lines.push(`- Production Research Need: ${n}`);
     }
+    for (const mr of researchSession.audit.missingRequirements ?? []) {
+      lines.push(`- Missing Requirement [NEEDS VERIFICATION]: ${mr}`);
+    }
+    for (const gp of researchSession.audit.gapProgress ?? []) {
+      lines.push(`- Follow-up Gap Progress [${gp.status}]: ${gp.gapId} — ${gp.summary}`);
+    }
     const sessionWarnings = researchSession.warnings ?? [];
     for (const w of sessionWarnings) lines.push(`- Warning: ${w}`);
     if (
       lims.length === 0 &&
       (researchSession.audit.scienceGaps?.length ?? 0) === 0 &&
       (researchSession.audit.productionResearchNeeds?.length ?? 0) === 0 &&
+      (researchSession.audit.missingRequirements?.length ?? 0) === 0 &&
+      (researchSession.audit.gapProgress?.length ?? 0) === 0 &&
       sessionWarnings.length === 0
     ) {
       lines.push('- No additional engine skips or missing-metric limitations flagged.');
@@ -2734,9 +2797,13 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const effectiveIncludeChannel =
     isManualMode || suppressAttachedFeedsInFourEngine ? false : includeChannelIntel;
   // Mandatory production locks when research-backed full production workflow runs:
-  // Channel Identity V2.1, CosyVoice 3 A-Q, and exact 2-file delivery cannot be disabled.
+  // Channel Identity V2.1, CosyVoice 3 A-Q, and exact 2-file delivery cannot be disabled
+  // in Single or Phase 2 long-form modes. Phase 1 stays packaging-only.
   const isFullProductionWorkflow =
-    !isManualMode && workflow === 'single' && mode === 'long' && Boolean(effectiveSession);
+    !isManualMode &&
+    (workflow === 'single' || workflow === 'phase2') &&
+    mode === 'long' &&
+    Boolean(effectiveSession);
   const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
   const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
 
@@ -2990,9 +3057,40 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     offlineIntelSummary.channelVideoCount > 0 ||
     offlineIntelSummary.searchVideoCount > 0;
 
+  let liveGateBanner = '';
+  if (effectiveSession && !isManualMode) {
+    const snapForGate = effectiveSession.researchSnapshot;
+    const inferredAndroid = Boolean(
+      snapForGate && !/android build/i.test(snapForGate.pythonScout.skippedReason ?? ''),
+    );
+    const inferredHasYtKey = Boolean(
+      snapForGate &&
+      (snapForGate.youtubeSearch.records.length > 0 ||
+        snapForGate.opportunityRadar.records.length > 0 ||
+        snapForGate.channelAnalyzer.channels.length > 0 ||
+        snapForGate.youtubeSearch.status !== 'skipped'),
+    );
+    const liveGate = evaluateLocalCompletenessGate({
+      snapshot: snapForGate,
+      session: effectiveSession,
+      isAndroid: inferredAndroid,
+      hasYouTubeApiKey: inferredHasYtKey,
+      userOverride: effectiveSession.completenessOverride,
+    });
+    if (!liveGate.sufficiencyMet) {
+      const gapLines = liveGate.gaps.slice(0, 6).map((g) => `- [NEEDS VERIFICATION] ${g}`);
+      liveGateBanner = [
+        '## LIVE COMPLETENESS GATE WARNING (UNVERIFIED OR INCOMPLETE RESEARCH SESSION)',
+        `Status: \`${liveGate.status}\` | Stored sufficiency flag ignored in favor of live re-evaluation.`,
+        ...gapLines,
+        'Flag every unsupported or missing data point explicitly as `[NEEDS VERIFICATION]` and never invent metrics, citations, or URLs.',
+      ].join('\n');
+    }
+  }
+
   const section6Header = isManualMode
     ? `# 6. CREATOR-SUPPLIED TOPIC BRIEF (MANUAL MODE — SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`
-    : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})\n${dataPacket}`;
+    : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${dataPacket}`;
 
   const sections = [
     buildRoleSection(

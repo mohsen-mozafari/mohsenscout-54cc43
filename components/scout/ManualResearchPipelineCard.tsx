@@ -40,8 +40,14 @@ import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
   buildFollowupRequestPackage,
-  computeProjectFingerprint,
+  computeProjectFingerprintFromPrefs,
 } from '@/lib/scout/external-research-package';
+import {
+  derivePipelineStepperState,
+  verifyFollowupRerunAuthorization,
+  verifySnapshotLinkage,
+  verifyStage1Authorization,
+} from '@/lib/scout/pipeline-guard';
 import {
   evaluateLocalCompletenessGate,
   runFourLocalEnginesFromPlan,
@@ -89,9 +95,9 @@ function buildDefaultPlan(
 ): EngineExecutionPlan {
   const duration = resolveTargetYouTubeDuration(prefs.mode ?? 'long', prefs.longLength);
   return {
-    source: 'user_override',
-    rationaleFa: 'برنامه پیش‌فرض محلی برای اجرای چهار موتور (قابل ویرایش قبل از اجرا).',
-    executionSource: 'user_override',
+    source: 'local_default',
+    rationaleFa: 'پیش‌نمایش محلی و غیرمجاز برای اجرا — ابتدا پاسخ مرحله ۱ را Import کنید.',
+    executionSource: 'local_default',
     youtubeSearch: {
       query: topic.trim(),
       order: 'relevance',
@@ -252,11 +258,11 @@ export function ManualResearchPipelineCard({
 
   const topic = (prefs.manualTopic?.trim() || projectName).trim();
   const brief = [projectDescription, prefs.customFocus].filter(Boolean).join('\n').trim();
-  const fingerprint = computeProjectFingerprint({
+  const fingerprint = computeProjectFingerprintFromPrefs({
     projectId,
     topic,
-    mode: prefs.mode,
-    workflow: prefs.workflow,
+    brief,
+    prefs,
   });
 
   const [busy, setBusy] = useState(false);
@@ -289,8 +295,20 @@ export function ManualResearchPipelineCard({
     };
   }, []);
 
+  const stage1Auth = verifyStage1Authorization({ session, currentFingerprint: fingerprint });
+  const snapshotLink = verifySnapshotLinkage({
+    session,
+    snapshot: session?.researchSnapshot,
+    currentFingerprint: fingerprint,
+    stage1Auth,
+  });
+  const followupAuth = verifyFollowupRerunAuthorization({
+    session,
+    currentFingerprint: fingerprint,
+  });
+
   const activePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
-  const planSyncKey = `${projectId}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
+  const planSyncKey = `${projectId}|${fingerprint}|${activePlan.approvedRequestId ?? 'none'}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
   const [draftPlanEdit, setDraftPlanEdit] = useState<{
     syncKey: string;
     ytQuery?: string;
@@ -394,22 +412,43 @@ export function ManualResearchPipelineCard({
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
+    const nextYtQuery = draftYtQuery.trim() || topic;
+    const nextRadarQuery = draftRadarQuery.trim() || nextYtQuery;
+    const nextPythonEnabled = isAndroid && draftPythonEnabled;
+    const nextPythonTopic = draftPythonTopic.trim() || nextYtQuery;
+    const changedFields: string[] = [];
+    if (nextYtQuery !== base.youtubeSearch.query) changedFields.push('youtubeSearch.query');
+    if (nextRadarQuery !== base.opportunityRadar.query) {
+      changedFields.push('opportunityRadar.query');
+    }
+    if (nextPythonEnabled !== base.pythonScout.enabled) changedFields.push('pythonScout.enabled');
+    if (nextPythonTopic !== base.pythonScout.topic) changedFields.push('pythonScout.topic');
+    if (parsedTargets.join('|') !== base.channelAnalyzerTargets.join('|')) {
+      changedFields.push('channelAnalyzerTargets');
+    }
     return {
       ...base,
       youtubeSearch: {
         ...base.youtubeSearch,
-        query: draftYtQuery.trim() || topic,
+        query: nextYtQuery,
       },
       opportunityRadar: {
         ...base.opportunityRadar,
-        query: draftRadarQuery.trim() || draftYtQuery.trim() || topic,
+        query: nextRadarQuery,
       },
       pythonScout: {
         ...base.pythonScout,
-        enabled: isAndroid && draftPythonEnabled,
-        topic: draftPythonTopic.trim() || draftYtQuery.trim() || topic,
+        enabled: nextPythonEnabled,
+        topic: nextPythonTopic,
       },
       channelAnalyzerTargets: parsedTargets,
+      ...(changedFields.length > 0
+        ? {
+            userAdjustedFields: Array.from(
+              new Set([...(base.userAdjustedFields ?? []), ...changedFields]),
+            ),
+          }
+        : {}),
     };
   };
 
@@ -466,8 +505,11 @@ export function ManualResearchPipelineCard({
   };
 
   const handleExportCuration = async (copyOnly = false) => {
-    if (!session?.researchSnapshot) {
-      setErrorMsg('ابتدا چهار موتور داخلی را اجرا کنید تا Snapshot واقعی ساخته شود.');
+    if (!session?.researchSnapshot || !snapshotLink.linked) {
+      setErrorMsg(
+        snapshotLink.reasonFa ||
+          'ابتدا مرحله ۱ را تأیید و چهار موتور داخلی را اجرا کنید تا Snapshot معتبر ساخته شود.',
+      );
       return;
     }
     const pkg = buildCurationRequestPackage({
@@ -502,6 +544,7 @@ export function ManualResearchPipelineCard({
       hasYouTubeApiKey: hasYtKey,
       quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
       userOverride: session.completenessOverride,
+      currentFingerprint: fingerprint,
     });
     const gaps =
       gate.structuredGaps && gate.structuredGaps.length > 0
@@ -512,6 +555,7 @@ export function ManualResearchPipelineCard({
     const pkg = buildFollowupRequestPackage({
       projectId,
       topic,
+      brief,
       prefs,
       session,
       gaps,
@@ -542,21 +586,35 @@ export function ManualResearchPipelineCard({
         setErrorMsg('ابتدا بسته مرحله ۱ را بسازید تا requestId ثبت شود.');
         return;
       }
+      const discPkg = findLatestPackage(session, 'discovery');
+      const expectedRound = discPkg?.roundIndex ?? Math.max(1, (session?.roundsCompleted ?? 0) + 1);
       const res = validateAndImportDiscoveryResponse({
         rawText: trimmed,
         topic,
         expectedRequestId: expectedId,
         expectedProjectFingerprint: fingerprint,
+        expectedRoundIndex: expectedRound,
       });
       if (!res.ok || !res.plan) {
         setErrorMsg(`پاسخ مرحله ۱ رد شد: ${res.errors.join(' | ')}`);
         return;
       }
+      const boundPlan: EngineExecutionPlan = {
+        ...res.plan,
+        source: 'external_ai_validated',
+        executionSource: 'external_ai_validated',
+        approvedRequestId: expectedId,
+        approvedRoundIndex: expectedRound,
+        approvedFingerprint: fingerprint,
+        userAdjustedFields: [],
+        followupUpdatedEngines: undefined,
+      };
       const importRec: ResearchImportRecord = {
         id: `disc_${expectedId}`,
         requestId: expectedId,
         stage: 'discovery',
-        roundIndex: Math.max(1, (session?.roundsCompleted ?? 0) + 1),
+        roundIndex: expectedRound,
+        projectFingerprint: fingerprint,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
@@ -564,7 +622,7 @@ export function ManualResearchPipelineCard({
       };
       const next = ensureBaseSession({
         workflowState: 'discovery_response_validated',
-        plan: res.plan,
+        plan: boundPlan,
         warnings: [...(session?.warnings ?? []), ...res.warnings],
         imports: [...(session?.imports ?? []), importRec],
       });
@@ -610,6 +668,7 @@ export function ManualResearchPipelineCard({
         hasYouTubeApiKey: hasYtKey,
         quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
         userOverride: session.completenessOverride,
+        currentFingerprint: fingerprint,
       });
       const counts = computeCounts({
         snapshot: session.researchSnapshot,
@@ -623,6 +682,7 @@ export function ManualResearchPipelineCard({
         requestId: expectedId,
         stage: 'curation',
         roundIndex: curationRound,
+        projectFingerprint: fingerprint,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
@@ -675,20 +735,29 @@ export function ManualResearchPipelineCard({
     const existingUrls = new Set(session.externalSources.map((s) => s.url.toLowerCase()));
     const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
     const mergedExternal = [...session.externalSources, ...addedExternal];
-    const hasEngineUpdates =
-      Boolean(res.data.youtubeSearch?.query.trim()) ||
-      Boolean(res.data.opportunityRadar?.query.trim()) ||
-      Boolean(res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) ||
-      (res.data.channelAnalyzerTargets?.length ?? 0) > 0;
+    const followupUpdatedEngines: EngineId[] = [];
+    if (res.data.youtubeSearch?.query.trim()) followupUpdatedEngines.push('youtubeSearch');
+    if (res.data.opportunityRadar?.query.trim()) followupUpdatedEngines.push('opportunityRadar');
+    if (res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) {
+      followupUpdatedEngines.push('pythonScout');
+    }
+    if ((res.data.channelAnalyzerTargets?.length ?? 0) > 0) {
+      followupUpdatedEngines.push('channelAnalyzer');
+    }
+    const hasEngineUpdates = followupUpdatedEngines.length > 0;
     const mergedPlan: EngineExecutionPlan = {
       ...session.plan,
-      youtubeSearch: res.data.youtubeSearch?.query
+      approvedRequestId: session.plan.approvedRequestId,
+      approvedRoundIndex: session.plan.approvedRoundIndex,
+      approvedFingerprint: session.plan.approvedFingerprint,
+      followupUpdatedEngines: hasEngineUpdates ? followupUpdatedEngines : undefined,
+      youtubeSearch: res.data.youtubeSearch?.query.trim()
         ? { ...session.plan.youtubeSearch, ...res.data.youtubeSearch }
         : session.plan.youtubeSearch,
-      opportunityRadar: res.data.opportunityRadar?.query
+      opportunityRadar: res.data.opportunityRadar?.query.trim()
         ? { ...session.plan.opportunityRadar, ...res.data.opportunityRadar }
         : session.plan.opportunityRadar,
-      pythonScout: res.data.pythonScout?.topic
+      pythonScout: res.data.pythonScout?.topic.trim()
         ? { ...session.plan.pythonScout, ...res.data.pythonScout }
         : session.plan.pythonScout,
       channelAnalyzerTargets: Array.from(
@@ -748,12 +817,14 @@ export function ManualResearchPipelineCard({
       hasYouTubeApiKey: hasYtKey,
       quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
       userOverride: session.completenessOverride,
+      currentFingerprint: fingerprint,
     });
     const importRec: ResearchImportRecord = {
       id: `fup_${expectedId}`,
       requestId: expectedId,
       stage: 'followup',
       roundIndex: nextRound,
+      projectFingerprint: fingerprint,
       importedAt: new Date().toISOString(),
       valid: true,
       errors: [],
@@ -834,8 +905,17 @@ export function ManualResearchPipelineCard({
     }
   };
 
-  const handleRunEngines = async (onlyEngines?: EngineId[]) => {
+  const handleRunEngines = async (onlyEngines?: EngineId[], fromFollowup = false) => {
     if (busy) return;
+    if (!stage1Auth.authorized) {
+      setErrorMsg(stage1Auth.reasonFa);
+      return;
+    }
+    if (fromFollowup && (!followupAuth.authorized || followupAuth.updatedEngines.length === 0)) {
+      setErrorMsg(followupAuth.reasonFa);
+      return;
+    }
+    const targetEngines = fromFollowup ? followupAuth.updatedEngines : onlyEngines;
     const ytKey = await getKey();
     setHasYtKey(Boolean(ytKey));
     if (!ytKey) {
@@ -849,6 +929,9 @@ export function ManualResearchPipelineCard({
       setErrorMsg('کوئری YouTube Search نمی‌تواند خالی باشد.');
       return;
     }
+    const boundRequestId = fromFollowup
+      ? followupAuth.importRecord?.requestId
+      : plan.approvedRequestId;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
@@ -865,7 +948,7 @@ export function ManualResearchPipelineCard({
       status: 'running',
       messageFa: 'شروع اجرای چهار موتور محلی…',
       completedCount: 0,
-      totalCount: onlyEngines?.length ?? (isAndroid ? 4 : 3),
+      totalCount: targetEngines?.length ?? (isAndroid ? 4 : 3),
     });
     try {
       const res = await runFourLocalEnginesFromPlan({
@@ -873,8 +956,10 @@ export function ManualResearchPipelineCard({
         plan,
         youtubeApiKey: ytKey,
         isAndroid,
-        existingSnapshot: onlyEngines ? session?.researchSnapshot : undefined,
-        onlyEngines,
+        existingSnapshot: targetEngines ? session?.researchSnapshot : undefined,
+        onlyEngines: targetEngines,
+        planRequestId: boundRequestId,
+        planFingerprint: fingerprint,
         signal: controller.signal,
         onProgress: (p) => {
           if (mountedRef.current && !controller.signal.aborted) {
@@ -917,6 +1002,7 @@ export function ManualResearchPipelineCard({
         hasYouTubeApiKey: true,
         quotaLimited: isSnapshotQuotaLimited(res.snapshot),
         userOverride: session?.completenessOverride,
+        currentFingerprint: fingerprint,
       });
       const next = ensureBaseSession({
         workflowState:
@@ -979,11 +1065,16 @@ export function ManualResearchPipelineCard({
         hasYouTubeApiKey: hasYtKey,
         quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
         userOverride: session.completenessOverride,
+        currentFingerprint: fingerprint,
       })
     : null;
 
   const handleApplyCompletenessOverride = () => {
     if (!session || !gate) return;
+    if (!stage1Auth.authorized) {
+      setErrorMsg(stage1Auth.reasonFa);
+      return;
+    }
     const reason = overrideReasonDraft.trim();
     if (reason.length < 8) {
       setErrorMsg('برای عبور استثنایی از دروازه تکمیل، دلیل شفاف (حداقل ۸ کاراکتر) بنویسید.');
@@ -1002,7 +1093,14 @@ export function ManualResearchPipelineCard({
       hasYouTubeApiKey: hasYtKey,
       quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
       userOverride: overrideInfo,
+      currentFingerprint: fingerprint,
     });
+    if (!nextGate.sufficiencyMet) {
+      setErrorMsg(
+        'عبور دستی (Override) نمی‌تواند نبود پاسخ مرحله ۱، ناسازگاری پوشش Stage B، انتخاب خالی یا ارجاع‌های حل‌نشده را دور بزند.',
+      );
+      return;
+    }
     onSaveSession(
       ensureBaseSession({
         completenessOverride: overrideInfo,
@@ -1025,6 +1123,7 @@ export function ManualResearchPipelineCard({
       isAndroid,
       hasYouTubeApiKey: hasYtKey,
       quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+      currentFingerprint: fingerprint,
     });
     onSaveSession(
       ensureBaseSession({
@@ -1039,40 +1138,18 @@ export function ManualResearchPipelineCard({
     flashNotice('تایید استثنایی حذف شد؛ دروازه تکمیل دوباره سخت‌گیرانه اعمال می‌شود.');
   };
 
-  const wf = session?.workflowState ?? 'idle';
-  const autoStep: 1 | 2 | 3 | 4 =
-    wf === 'discovery_response_validated' ||
-    wf === 'local_research_running' ||
-    wf === 'local_research_partial'
-      ? 2
-      : wf === 'local_research_complete' || wf === 'curation_package_ready'
-        ? 3
-        : wf === 'curation_response_validated' ||
-            wf === 'followup_package_ready' ||
-            wf === 'ready_for_prompt'
-          ? 4
-          : 1;
-  const activeStep: 1 | 2 | 3 | 4 = manualStep ?? autoStep;
+  const stepper = derivePipelineStepperState({
+    session,
+    currentFingerprint: fingerprint,
+    gateSufficiencyMet: Boolean(gate?.sufficiencyMet),
+  });
+  const hasStep1Done = stepper.hasStep1Done;
+  const hasStep2Done = stepper.hasStep2Done;
+  const hasStep3Done = stepper.hasStep3Done;
+  const hasStep4Done = stepper.hasStep4Done;
 
-  const hasStep1Done = Boolean(
-    session &&
-    (wf === 'discovery_response_validated' ||
-      wf === 'local_research_running' ||
-      wf === 'local_research_partial' ||
-      wf === 'local_research_complete' ||
-      wf === 'curation_package_ready' ||
-      wf === 'curation_response_validated' ||
-      wf === 'followup_package_ready' ||
-      wf === 'ready_for_prompt'),
-  );
-  const hasStep2Done = Boolean(snap);
-  const hasStep3Done = Boolean(
-    session &&
-    (wf === 'curation_response_validated' ||
-      wf === 'followup_package_ready' ||
-      wf === 'ready_for_prompt'),
-  );
-  const hasStep4Done = Boolean(gate?.sufficiencyMet);
+  const autoStep: 1 | 2 | 3 | 4 = !hasStep1Done ? 1 : !hasStep2Done ? 2 : !hasStep3Done ? 3 : 4;
+  const activeStep: 1 | 2 | 3 | 4 = manualStep ?? autoStep;
 
   const renderInlineImportDrawer = (stage: 'discovery' | 'curation' | 'followup') => {
     if (activeImportStage !== stage) return null;
@@ -1314,20 +1391,30 @@ export function ManualResearchPipelineCard({
       {/* Stage 2: Editable Plan + Run 4 Engines */}
       {(showAllSteps || activeStep === 2) && (
         <View style={styles.stepSection}>
-          <View style={styles.headerRow}>
-            <Text style={[styles.stepTitle, styles.faRtl]}>
+          <View style={styles.stage2HeaderRow}>
+            <Text style={[styles.stepTitle, styles.stepTitleFlex, styles.faRtl]}>
               مرحله ۲ — اجرای چهار موتور داخلی روی دستگاه
             </Text>
             <PressableFeedback
               accessibilityRole="button"
+              isDisabled={!stage1Auth.authorized}
               onPress={() => setPlanOpen((v) => !v)}
-              style={styles.miniChip}
+              style={[styles.miniChip, !stage1Auth.authorized && styles.miniChipDisabled]}
             >
               <Text style={[styles.miniChipText, styles.faRtl]}>
                 {planOpen ? 'بستن ویرایش کوئری' : 'ویرایش کوئری‌ها'}
               </Text>
             </PressableFeedback>
           </View>
+
+          {!stage1Auth.authorized && (
+            <View style={styles.gapRow}>
+              <AlertCircle size={14} color={palette.amber} strokeWidth={2} />
+              <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                {displayFaText(stage1Auth.reasonFa)}
+              </Text>
+            </View>
+          )}
 
           {!planOpen && (
             <Text numberOfLines={2} style={[styles.stepDesc, styles.enLtr]}>
@@ -1401,18 +1488,26 @@ export function ManualResearchPipelineCard({
             ) : (
               <Action
                 title="اجرای ۴ موتور"
-                primary={autoStep === 2}
+                primary={autoStep === 2 && stage1Auth.authorized}
+                disabled={!stage1Auth.authorized}
                 onPress={() => void handleRunEngines()}
                 icon={
                   <Play
                     size={14}
-                    color={autoStep === 2 ? palette.black : palette.text}
+                    color={autoStep === 2 && stage1Auth.authorized ? palette.black : palette.text}
                     strokeWidth={2}
                   />
                 }
               />
             )}
-            {!busy && failedOrEmptyEngines.length > 0 && (
+            {!busy && followupAuth.authorized && (
+              <Action
+                title={`اجرای هدفمند پیگیری (${followupAuth.updatedEngines.length})`}
+                onPress={() => void handleRunEngines(followupAuth.updatedEngines, true)}
+                icon={<RefreshCw size={13} color={palette.accent} strokeWidth={2} />}
+              />
+            )}
+            {!busy && failedOrEmptyEngines.length > 0 && stage1Auth.authorized && (
               <Action
                 title={`تلاش مجدد (${failedOrEmptyEngines.length})`}
                 onPress={() => void handleRunEngines(failedOrEmptyEngines)}
@@ -1440,33 +1535,34 @@ export function ManualResearchPipelineCard({
             مرحله ۳ — ممیزی داده‌ها و تحقیق وب علمی
           </Text>
           <Text style={[styles.stepDesc, styles.faRtl]}>
-            {snap
+            {snapshotLink.linked
               ? 'Snapshot واقعی آماده است؛ بسته مرحله ۲ را به AI بدهید تا نویزها حذف و منابع علمی اضافه شوند.'
-              : 'ابتدا مرحله ۲ (اجرای ۴ موتور) را اجرا کنید تا داده‌های واقعی گردآوری شوند.'}
+              : snapshotLink.reasonFa ||
+                'ابتدا مرحله ۱ و مرحله ۲ (اجرای ۴ موتور) را کامل کنید تا داده‌های واقعی گردآوری شوند.'}
           </Text>
           <View style={styles.btnRow}>
             <Action
               title="ساخت بسته مرحله ۲"
-              primary={autoStep === 3 && Boolean(snap)}
-              disabled={!snap}
+              primary={autoStep === 3 && snapshotLink.linked}
+              disabled={!snapshotLink.linked}
               onPress={() => void handleExportCuration(false)}
               icon={
                 <Download
                   size={14}
-                  color={autoStep === 3 && snap ? palette.black : palette.text}
+                  color={autoStep === 3 && snapshotLink.linked ? palette.black : palette.text}
                   strokeWidth={2}
                 />
               }
             />
             <Action
               title="کپی بسته ۲"
-              disabled={!snap}
+              disabled={!snapshotLink.linked}
               onPress={() => void handleExportCuration(true)}
               icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
             />
             <Action
               title="Import پاسخ ۲"
-              disabled={!snap}
+              disabled={!snapshotLink.linked}
               onPress={() => {
                 setActiveImportStage(activeImportStage === 'curation' ? null : 'curation');
                 setErrorMsg('');
@@ -1765,6 +1861,18 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 13,
       fontWeight: '700',
     },
+    stepTitleFlex: {
+      flex: 1,
+      flexShrink: 1,
+      minWidth: 0,
+    },
+    stage2HeaderRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
     stepDesc: {
       color: palette.secondary,
       fontSize: 12,
@@ -1780,8 +1888,14 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       borderRadius: 8,
       borderWidth: 1,
       borderColor: palette.lineStrong,
-      paddingHorizontal: 9,
-      paddingVertical: 4,
+      paddingHorizontal: 10,
+      paddingVertical: 6,
+      minHeight: 36,
+      justifyContent: 'center',
+      flexShrink: 0,
+    },
+    miniChipDisabled: {
+      opacity: 0.45,
     },
     miniChipActive: {
       borderColor: palette.liveBorder,

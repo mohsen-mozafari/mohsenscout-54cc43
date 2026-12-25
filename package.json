@@ -1,6 +1,6 @@
 {
   "name": "bilt-starter",
-  "version": "1.0.8",
+  "version": "1.0.10",
   "main": "expo-router/entry",
   "scripts": {
     "dev": "expo start --web --port 3000",
@@ -17,7 +17,7 @@
     "format:check": "oxfmt --check .",
     "postinstall": "patch-package --error-on-fail && npm run icons",
     "icons": "node scripts/scout-icons.mjs",
-    "test": "tsx --test tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts tests/audit-1.0.7.test.ts tests/audit-1.0.8.test.ts tests/opportunity-radar.test.ts tests/upstream-engine-integration.test.ts tests/audit-final.test.ts tests/charts-and-theme.test.ts tests/engine-upgrades.test.ts tests/channel-blueprint-and-audit.test.ts tests/gemini-orchestrator.test.ts"
+    "test": "tsx --test tests/scout.test.ts tests/residual-1.0.4.test.ts tests/audit-1.0.6.test.ts tests/audit-1.0.7.test.ts tests/audit-1.0.8.test.ts tests/opportunity-radar.test.ts tests/upstream-engine-integration.test.ts tests/audit-final.test.ts tests/charts-and-theme.test.ts tests/engine-upgrades.test.ts tests/channel-blueprint-and-audit.test.ts tests/gemini-orchestrator.test.ts tests/research-quality-upgrade.test.ts"
   },
   "dependencies": {
     "@biltme/notifications-expo": "^0.3.5",

@@ -39,7 +39,7 @@ import type {
 
 export const PACKAGE_TYPE_REQUEST = 'mohsen-scout-external-ai-request';
 export const PACKAGE_TYPE_RESPONSE = 'mohsen-scout-external-ai-response';
-export const APP_VERSION_LABEL = '1.0.8';
+export const APP_VERSION_LABEL = '1.0.10';
 
 export interface GeneratedExternalPackage {
   fileName: string;
@@ -62,19 +62,81 @@ export function generateRequestId(stage: ExternalPackageStage, roundIndex = 1): 
   return `${prefix}_r${roundIndex}_${ts}_${rand}`;
 }
 
+export const PROJECT_FINGERPRINT_VERSION = 'v2';
+
 export function computeProjectFingerprint(params: {
   projectId: string;
   topic: string;
+  brief?: string;
   mode?: string;
   workflow?: string;
+  targetLength?: string;
+  audienceDepth?: string;
+  tone?: string;
+  pillar?: string;
+  narrativeMode?: string;
+  productionLevel?: string;
+  customFocus?: string;
+  selectedAngle?: string;
+  language?: string;
+  region?: string;
 }): string {
-  const raw = `${params.projectId.trim()}|${params.topic.trim().toLowerCase()}|${params.mode ?? 'long'}|${params.workflow ?? 'single'}`;
+  const canonicalEntries: Array<[string, string]> = [
+    ['audienceDepth', (params.audienceDepth ?? 'broad').trim().toLowerCase()],
+    ['brief', (params.brief ?? '').trim().toLowerCase().replace(/\s+/g, ' ')],
+    ['customFocus', (params.customFocus ?? '').trim().toLowerCase().replace(/\s+/g, ' ')],
+    ['language', (params.language ?? 'en').trim().toLowerCase()],
+    ['mode', (params.mode ?? 'long').trim().toLowerCase()],
+    ['narrativeMode', (params.narrativeMode ?? 'auto').trim().toLowerCase()],
+    ['pillar', (params.pillar ?? 'auto').trim().toLowerCase()],
+    ['productionLevel', (params.productionLevel ?? 'standard').trim().toLowerCase()],
+    ['projectId', params.projectId.trim()],
+    ['region', (params.region ?? '').trim().toUpperCase()],
+    ['selectedAngle', (params.selectedAngle ?? '').trim().toLowerCase().replace(/\s+/g, ' ')],
+    ['targetLength', (params.targetLength ?? '').trim().toLowerCase()],
+    ['tone', (params.tone ?? 'scientific').trim().toLowerCase()],
+    ['topic', params.topic.trim().toLowerCase().replace(/\s+/g, ' ')],
+    ['workflow', (params.workflow ?? 'single').trim().toLowerCase()],
+  ];
+  const raw = `${PROJECT_FINGERPRINT_VERSION}|${JSON.stringify(canonicalEntries)}`;
   let hash = 2166136261;
   for (let i = 0; i < raw.length; i += 1) {
     hash ^= raw.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return `fp_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+  return `fp_${PROJECT_FINGERPRINT_VERSION}_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export function computeProjectFingerprintFromPrefs(params: {
+  projectId: string;
+  topic: string;
+  brief?: string;
+  prefs?: ProjectStudioPrefs;
+  language?: string;
+  region?: string;
+}): string {
+  const mode = params.prefs?.mode ?? 'long';
+  const targetLength =
+    mode === 'short'
+      ? (params.prefs?.shortLength ?? '45-60s')
+      : (params.prefs?.longLength ?? '12-15m');
+  return computeProjectFingerprint({
+    projectId: params.projectId,
+    topic: params.topic,
+    brief: params.brief,
+    mode,
+    workflow: params.prefs?.workflow ?? 'single',
+    targetLength,
+    audienceDepth: params.prefs?.audienceDepth ?? 'broad',
+    tone: params.prefs?.tone ?? 'scientific',
+    pillar: params.prefs?.pillar ?? 'auto',
+    narrativeMode: params.prefs?.narrativeMode ?? 'auto',
+    productionLevel: params.prefs?.productionLevel ?? 'standard',
+    customFocus: params.prefs?.customFocus ?? '',
+    selectedAngle: params.prefs?.selectedAngle ?? '',
+    language: params.language ?? 'en',
+    region: params.region ?? '',
+  });
 }
 
 function buildSafeSettingsObject(prefs: ProjectStudioPrefs | undefined, fallbackTopic: string) {
@@ -251,11 +313,11 @@ export function buildDiscoveryRequestPackage(params: {
   const roundIndex = params.roundIndex ?? 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('discovery', roundIndex);
-  const projectFingerprint = computeProjectFingerprint({
+  const projectFingerprint = computeProjectFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
-    mode: params.prefs?.mode,
-    workflow: params.prefs?.workflow,
+    brief: params.brief,
+    prefs: params.prefs,
   });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
@@ -275,42 +337,18 @@ export function buildDiscoveryRequestPackage(params: {
     projectFingerprint,
     stage: 'discovery',
     roundIndex,
-    liveYouTubeSearchAvailable: true,
-    liveWebSearchAvailable: true,
-    topicInterpretation: 'Explain how the topic maps to Space Science Entertainment.',
-    disambiguationNotes: 'Identify homonyms/non-science traps to avoid.',
-    opportunityHypothesis: 'Why this topic can earn high retention and strong views/sub.',
-    rationaleFa:
-      'Concise English explanation of why these queries, filters, and channels maximize viral discovery.',
-    youtubeDiscoveryEvidence: [
-      {
-        title: 'Observed real competitor/benchmark video title',
-        url: 'https://www.youtube.com/watch?v=REAL_ID_OR_OMIT_IF_UNSEEN',
-        channel: 'Channel Name',
-        notes: 'Angle observed during your live search (never invent views or subscribers).',
-      },
-    ],
-    channelCandidates: [
-      {
-        target: '@ChannelHandleOrUCId',
-        title: 'Channel Title',
-        rationale: 'Why Channel Analyzer should benchmark this channel',
-        confidence: 'high',
-      },
-    ],
-    trendSignals: ['Observed audience question or emerging sub-angle'],
-    webDiscoverySignals: [
-      {
-        title: 'Primary NASA/ESA/Peer-reviewed page',
-        url: 'https://science.nasa.gov/...',
-        publisher: 'NASA',
-        publishedAt: '2026-01-01',
-        summary: 'Core physical mechanism or observation found during web discovery',
-        caveats: 'Any instrument limit or uncertainty',
-      },
-    ],
+    liveYouTubeSearchAvailable: false,
+    liveWebSearchAvailable: false,
+    topicInterpretation: '',
+    disambiguationNotes: '',
+    opportunityHypothesis: '',
+    rationaleFa: '',
+    youtubeDiscoveryEvidence: [],
+    channelCandidates: [],
+    trendSignals: [],
+    webDiscoverySignals: [],
     youtubeSearch: {
-      query: 'evergreen benchmark science query',
+      query: '',
       order: 'relevance',
       duration:
         params.prefs?.mode === 'short'
@@ -327,7 +365,7 @@ export function buildDiscoveryRequestPackage(params: {
       eventType: 'any',
     },
     opportunityRadar: {
-      query: 'niche breakout discovery query',
+      query: '',
       order: 'viewCount',
       duration: 'any',
       days: 365,
@@ -337,7 +375,7 @@ export function buildDiscoveryRequestPackage(params: {
     },
     pythonScout: {
       enabled: Boolean(params.isAndroid),
-      topic: params.topic,
+      topic: '',
       since: 'year',
       length: 'any',
       sort: 'breakout',
@@ -388,17 +426,18 @@ export function buildDiscoveryRequestPackage(params: {
     '',
     '## Required Discovery Protocol (Viral-First + Live Research FIRST)',
     '1. **Optimize for Viral Views, CTR & Retention**: Think like a producer whose channel income depends on breakout performance — NOT just summarizing a textbook topic. Hunt for physical paradoxes, high-curiosity tension, surprising measurements, and underserved viewer questions that fit Channel Identity V2.1.',
-    '2. **Search Live YouTube & Primary Web FIRST** (if your environment has web/YouTube search tools): Find real competing videos, emerging angles, and verified `UC...` / `@handle` science channels BEFORE choosing your 4-engine queries. Set `liveYouTubeSearchAvailable` and `liveWebSearchAvailable` honestly to `true` or `false` (record gaps in `limitations`).',
-    '3. **ZERO Metric or ID Fabrication**: NEVER invent, guess, or recall view counts, subscriber counts, publish dates, `UC...` IDs, or `watch?v=` URLs from memory. If not directly observed live, leave target lists empty or omit unverified URLs.',
+    '2. **Search Live YouTube & Primary Web FIRST** (if your environment has web/YouTube search tools): Find real competing videos, emerging angles, and verified `UC...` / `@handle` science channels BEFORE choosing your 4-engine queries. Set `liveYouTubeSearchAvailable: true` ONLY if you actually ran live YouTube search AND return at least one real observed entry in `youtubeDiscoveryEvidence` with a valid YouTube URL. Set `liveWebSearchAvailable: true` ONLY if you actually ran live web search AND return at least one real entry in `webDiscoverySignals` with `publisher` and a valid URL. Otherwise keep them `false` and record gaps in `limitations`.',
+    '3. **ZERO Metric or ID Fabrication**: NEVER invent, guess, or recall view counts, subscriber counts, publish dates, `UC...` IDs, or `watch?v=` URLs from memory. The template uses empty arrays intentionally — do NOT copy boilerplate.',
     '4. **Differentiate ALL Four Local Engines Intentionally** (do NOT paste the same lazy query into every engine):',
     '   - `youtubeSearch`: Evergreen / comprehensive competition & benchmark sweep (`days: 0` unless strictly breaking news, `count: 30`–`50`).',
     '   - `opportunityRadar`: Breakout / high-`viewsPerSub` / anomaly velocity sweep (`days: 365` or `90`–`180` for fast topics, distinct angle query, `count: 30`–`50`).',
     '   - `pythonScout`: Android Python Excel sweep (`enabled: true` on Android, clean broad noun-phrase `topic`, `sort: "breakout"` or `"momentum"`, `since: "year"`, `maxResults: 30`–`50`).',
-    '   - `channelAnalyzerTargets`: 2–5 real, verified `UC...` IDs, `@handles`, or `youtube.com` channel URLs strong in this pillar (avoid off-topic mega-channels). Use `[]` only if you could not verify IDs live so local engines can auto-discover them.',
-    '5. Leave `videoIntelEnabled: true` (`videoIntelMaxVideos: 3`) when extracting competitor hooks, chapters, and top comments sharpens differentiation.',
+    '   - `channelAnalyzerTargets`: 2–5 real, verified `UC...` IDs, `@handles`, or `youtube.com` channel URLs strong in this pillar (never rank by subscriber count alone; explain topical fit). Use `[]` only if you could not verify IDs live so local engines can auto-discover them.',
+    '5. Leave `videoIntelEnabled: true` (`videoIntelMaxVideos: 3`) when extracting competitor hooks, chapters, and top comments sharpens differentiation (Video Intelligence is optional enrichment, NOT a fifth engine).',
     '6. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim into your JSON reply.',
     '',
     '## Required Response JSON Contract (English Only)',
+    '> Neutral template defaults are intentionally empty (`false` / `""` / `[]`). Populate ONLY real observed findings and intentionally differentiated engine queries.',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',
@@ -441,11 +480,11 @@ export function buildCurationRequestPackage(params: {
   const roundIndex = params.roundIndex ?? 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('curation', roundIndex);
-  const projectFingerprint = computeProjectFingerprint({
+  const projectFingerprint = computeProjectFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
-    mode: params.prefs?.mode,
-    workflow: params.prefs?.workflow,
+    brief: params.brief,
+    prefs: params.prefs,
   });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
@@ -502,46 +541,12 @@ export function buildCurationRequestPackage(params: {
         note: 'Inspect all Channel Analyzer channels/uploads above',
       },
     ],
-    selectedRecords: [
-      {
-        engineId: 'youtubeSearch',
-        recordId: 'COPY_EXACT_VIDEO_ID_FROM_SNAPSHOT',
-        runId: 'run_1',
-        role: 'benchmark',
-        reason: 'Why this record matters',
-      },
-    ],
+    selectedRecords: [],
     rejectedRecords: [],
     crossEngineInsights: [],
     channelInsights: [],
-    externalSources: [
-      {
-        title: 'Primary source title',
-        url: 'https://science.nasa.gov/...',
-        publisher: 'NASA',
-        sourceType: 'institutional',
-        publishedAt: '2026-01-01',
-        eventDate: '2026-01-01',
-        doi: '',
-        arxivId: '',
-        missionId: '',
-        snippet: 'Exact verified fact',
-        supportsClaim: 'Which mechanism/claim this source anchors',
-        caveats: 'Sample size, model dependence, or measurement uncertainty',
-        epistemicStatus: 'measured',
-        isPreprint: false,
-        peerReviewed: false,
-      },
-    ],
-    factClaims: [
-      {
-        claim: 'Specific factual claim',
-        epistemicStatus: 'measured',
-        evidenceRefs: ['https://science.nasa.gov/...'],
-        caveats: '',
-        confidenceRationale: '',
-      },
-    ],
+    externalSources: [],
+    factClaims: [],
     candidateAngles: [],
     titleAndHookSignals: [],
     scienceGaps: [],
@@ -559,9 +564,8 @@ export function buildCurationRequestPackage(params: {
       persianSummaryFa: '',
     },
     qualityPassed: false,
-    refinementNeeded: false,
-    completenessNoteFa:
-      'Concise English summary of evidence completeness, viral readiness, and any remaining gaps.',
+    refinementNeeded: true,
+    completenessNoteFa: '',
   };
 
   const priorPlanNote = englishOnlyText(params.plan?.rationaleFa);
@@ -596,17 +600,18 @@ export function buildCurationRequestPackage(params: {
     formatFourEngineSnapshotForExternalAi(params.snapshot),
     '',
     '## Curation, Engine Coverage & Web Verification Rules',
-    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When multiple runs exist in YouTube Search or Opportunity Radar, include optional `runId` (`run_1`, `run_2`, etc.) if selecting a specific run.',
-    `2. **Mandatory \`engineCoverage\`**: Populate all four engines with exact \`receivedCount\` matching the snapshot above (\`youtubeSearch=${ytCount}\`, \`opportunityRadar=${radarCount}\`, \`pythonScout=${pyCount}\`, \`channelAnalyzer=${chCount}\`) and \`relevantCount + rejectedCount <= receivedCount\`.`,
-    '3. **Ruthless Noise Filtering**: Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, commercial products, and weak/off-topic channels — log them explicitly in `rejectedRecords` with concise reasons so our final prompt stays pure high-signal.',
-    '4. **Exploit Proprietary Signals**: Use Opportunity Radar (`viewsPerSub`, `relativeToMedian`, `momentumScore`, `band`), Python Scout (`Peer Baseline`, `Views/Peer`, `Tags`, `Hook`, `Top Comment`, `AI Disclosure`), and Channel Analyzer (`winningTitleWordsLong`/`Short`, `titlePatterns`, `topOutliers`, `bestTimes`) to identify the strongest unfair-advantage angle and packaging.',
-    '5. **Independent Live Web Research**: Search primary institutional releases (NASA, ESA, JPL, STScI, ESO, CERN) and peer-reviewed journals (Nature, Science, ApJ, A&A, MNRAS) plus recent breaking news/trends with real `publishedAt`, `publisher`, and `caveats`. Every `factClaims[].evidenceRefs` entry MUST match a real snapshot ID/URL or a URL included in `externalSources`.',
+    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When multiple runs exist in YouTube Search or Opportunity Radar, include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
+    `2. **Mandatory Exact \`engineCoverage\`**: Populate ALL FOUR engines exactly once with \`receivedCount\` matching the snapshot (\`youtubeSearch=${ytCount}\`, \`opportunityRadar=${radarCount}\`, \`pythonScout=${pyCount}\`, \`channelAnalyzer=${chCount}\`). When \`qualityPassed: true\`, EVERY record must be classified so \`relevantCount + rejectedCount === receivedCount\` (zero unclassified records).`,
+    '3. **Ruthless Noise Filtering & Cross-Engine Deduplication**: Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, commercial products, and weak/off-topic channels — log exact snapshot IDs in `rejectedRecords` with concise reasons. Note duplicates surfaced across multiple engines/runs.',
+    '4. **Exploit Proprietary Signals**: Use Opportunity Radar (`viewsPerSub`, `relativeToMedian`, `momentumScore`, `band`; never mix baselines across separate runs), Python Scout (`Creator`, `Video Link`, `Video ID`, `Views`, `Subscribers`, `Views/Sub`, `Peer Baseline`, `Views/Peer`, `Momentum Score`, `Posted`; never treat `Creator` as a channel ID), and Channel Analyzer (`sampleSize`, `durationSplit`, `viewsSkew`, `winningTitleWordsLong`/`Short`, `titlePatterns`, `topOutliers`, `bestTimes`).',
+    '5. **Independent Live Web Research & Claim–Evidence Ledger**: Search primary institutional releases (NASA, ESA, JPL, STScI, ESO, CERN) and peer-reviewed journals (Nature, Science, ApJ, A&A, MNRAS) with real `publishedAt`, separate `eventDate` if different, `publisher`, `supportsClaim`, and `caveats`. Every `factClaims[].evidenceRefs` entry MUST resolve to a real snapshot ID/URL or a URL included in `externalSources`.',
     '6. Mark preprints (arXiv, bioRxiv, medRxiv) accurately with `isPreprint: true` and `peerReviewed: false`. Supply ONLY real `http://` or `https://` URLs.',
     '7. **Originality / Non-Copying**: Use competitor videos ONLY as structural, curiosity-gap, title, and market-opportunity signals. Build an original unfair-advantage narrative arc; NEVER copy or paraphrase competitor scripts.',
-    '8. **Honest Sufficiency Assessment**: If any engine returned thin/off-topic results, a bad channel slipped in, or primary scientific sources are missing, set `refinementNeeded: true`, `qualityPassed: false`, and populate `missingRequirements` / `followupPlan` with concrete fixes for Stage C.',
+    '8. **Honest Sufficiency Defaults**: Keep `qualityPassed: false` and `refinementNeeded: true` unless EVERY engine record is classified, useful non-empty records were selected, primary scientific sources are included, and zero unresolved references remain. Populate `missingRequirements` / `followupPlan` when gaps exist.',
     '9. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim.',
     '',
     '## Required Response JSON Contract (English Only)',
+    '> Neutral template defaults are intentionally empty (`[]`, `qualityPassed: false`, `refinementNeeded: true`). Populate real `selectedRecords`, `rejectedRecords`, `externalSources`, and `factClaims` — do NOT return empty boilerplate.',
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',
@@ -639,6 +644,7 @@ export function buildCurationRequestPackage(params: {
 export function buildFollowupRequestPackage(params: {
   projectId: string;
   topic: string;
+  brief?: string;
   prefs?: ProjectStudioPrefs;
   session: ExternalResearchSession;
   gaps: readonly (string | StructuredResearchGap)[];
@@ -647,11 +653,11 @@ export function buildFollowupRequestPackage(params: {
   const roundIndex = (params.session.roundsCompleted || 1) + 1;
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('followup', roundIndex);
-  const projectFingerprint = computeProjectFingerprint({
+  const projectFingerprint = computeProjectFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
-    mode: params.prefs?.mode,
-    workflow: params.prefs?.workflow,
+    brief: params.brief,
+    prefs: params.prefs,
   });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({
@@ -813,6 +819,14 @@ export function buildFollowupRequestPackage(params: {
     params.session.audit.candidateAngles && params.session.audit.candidateAngles.length > 0
       ? `- **Existing Candidate Angles**: ${params.session.audit.candidateAngles.map((a) => a.title).join(' ; ')}`
       : '',
+    (params.session.audit.factClaims ?? []).some(
+      (fc) => (fc.unresolvedEvidenceRefs?.length ?? 0) > 0,
+    )
+      ? `- **Unresolved Claim References**: ${(params.session.audit.factClaims ?? [])
+          .filter((fc) => (fc.unresolvedEvidenceRefs?.length ?? 0) > 0)
+          .map((fc) => `"${fc.claim}" (missing: ${(fc.unresolvedEvidenceRefs ?? []).join(', ')})`)
+          .join(' | ')}`
+      : '',
     '',
     priorExternalSummary.length > 0
       ? `## Prior External Web Sources (Keep & Build Upon — Do NOT Duplicate)\n\`\`\`json\n${JSON.stringify(priorExternalSummary, null, 2)}\n\`\`\`\n`
@@ -877,11 +891,10 @@ export function buildScriptAuditRequestPackage(params: {
 }): GeneratedExternalPackage {
   const createdAt = params.createdAt ?? new Date().toISOString();
   const requestId = generateRequestId('script_audit', 1);
-  const projectFingerprint = computeProjectFingerprint({
+  const projectFingerprint = computeProjectFingerprintFromPrefs({
     projectId: params.projectId,
     topic: params.topic,
-    mode: params.prefs?.mode,
-    workflow: params.prefs?.workflow,
+    prefs: params.prefs,
   });
   const settings = buildSafeSettingsObject(params.prefs, params.topic);
   const envelope = buildHeaderEnvelope({

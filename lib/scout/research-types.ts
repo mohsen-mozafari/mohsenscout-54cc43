@@ -12,11 +12,7 @@ import type {
  * Zero LLM provider, model, API key, rate-limit, token-budget, or scheduler types.
  */
 
-export type EngineId =
-  | 'youtubeSearch'
-  | 'opportunityRadar'
-  | 'pythonScout'
-  | 'channelAnalyzer';
+export type EngineId = 'youtubeSearch' | 'opportunityRadar' | 'pythonScout' | 'channelAnalyzer';
 
 export type ExternalPackageStage = 'discovery' | 'curation' | 'followup' | 'script_audit';
 
@@ -74,10 +70,7 @@ export type EpistemicStatus =
   | 'model_prediction'
   | 'speculation';
 
-export type EvidenceVerificationStatus =
-  | 'local_verified'
-  | 'ai_reported_unverified'
-  | 'rejected';
+export type EvidenceVerificationStatus = 'local_verified' | 'ai_reported_unverified' | 'rejected';
 
 export interface YouTubeSearchPlan {
   query: string;
@@ -163,6 +156,11 @@ export interface EngineExecutionPlan {
   warnings?: string[];
   limitations?: string[];
   executionSource?: PlanSource;
+  approvedRequestId?: string;
+  approvedRoundIndex?: number;
+  approvedFingerprint?: string;
+  userAdjustedFields?: string[];
+  followupUpdatedEngines?: EngineId[];
   executedYoutubeRuns?: Array<YouTubeSearchPlan & { executionSource?: PlanSource }>;
   executedRadarRuns?: Array<RadarSearchPlan & { executionSource?: PlanSource }>;
   executedPythonRuns?: Array<PythonScoutPlan & { executionSource?: PlanSource }>;
@@ -196,7 +194,13 @@ export interface CuratedVideoEntry {
   channel: string;
   tab: 'youtubeSearch' | 'opportunityRadar' | 'pythonScout' | 'externalWebDiscovery';
   runId?: string;
-  role?: 'benchmark' | 'breakout' | 'channel_reference' | 'outlier' | 'mechanism_lead' | 'supporting';
+  role?:
+    | 'benchmark'
+    | 'breakout'
+    | 'channel_reference'
+    | 'outlier'
+    | 'mechanism_lead'
+    | 'supporting';
   views?: string;
   subscribers?: string;
   viewsPerSub?: string;
@@ -590,6 +594,9 @@ export interface VideoIntelligenceRecord {
 export interface FourEngineResearchSnapshot {
   collectedAt: string;
   freshness: 'live' | 'cached' | 'mixed' | 'unavailable';
+  planRequestId?: string;
+  planFingerprint?: string;
+  planSource?: PlanSource;
   youtubeSearch: {
     status: EngineRunStatus;
     query: string;
@@ -682,6 +689,7 @@ export interface ResearchImportRecord {
   stage: ExternalPackageStage;
   requestId: string;
   roundIndex: number;
+  projectFingerprint?: string;
   importedAt: string;
   valid: boolean;
   warnings: string[];

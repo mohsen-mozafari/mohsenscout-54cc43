@@ -1283,7 +1283,8 @@ export default function Library() {
                               savedSession.audit.webFindings.length,
                             )
                           : 0;
-                        const hasCuratedSession = savedSession !== undefined && sessionSourceTotal > 0;
+                        const hasCuratedSession =
+                          savedSession !== undefined && sessionSourceTotal > 0;
 
                         const statusLabel = isManualProject
                           ? 'حالت دستی'
@@ -1361,7 +1362,11 @@ export default function Library() {
                                     onPress={() => void handleExportProject(project.id, true)}
                                     style={styles.quietIconBtn}
                                   >
-                                    <Share2 size={14} color={palette.secondary} strokeWidth={1.85} />
+                                    <Share2
+                                      size={14}
+                                      color={palette.secondary}
+                                      strokeWidth={1.85}
+                                    />
                                   </PressableFeedback>
                                 )}
                                 {confirmDeleteProjectId === project.id ? (
@@ -1417,10 +1422,7 @@ export default function Library() {
                             >
                               <Text
                                 numberOfLines={2}
-                                style={[
-                                  styles.projectTitle,
-                                  nameFa && styles.glossaryTargetFa,
-                                ]}
+                                style={[styles.projectTitle, nameFa && styles.glossaryTargetFa]}
                               >
                                 {nameFa ? displayFaText(project.name) : project.name}
                               </Text>
@@ -1473,7 +1475,9 @@ export default function Library() {
                                       isManualProject ? 'manual' : 'research',
                                     )
                                   }
-                                  icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+                                  icon={
+                                    <Sparkles size={13} color={palette.black} strokeWidth={2} />
+                                  }
                                 />
                               </View>
                             </View>
@@ -1525,7 +1529,12 @@ export default function Library() {
                       <View style={styles.engineRowList}>
                         {(
                           [
-                            { key: 'space', label: 'Space News', count: spaceItems.length, href: '/' },
+                            {
+                              key: 'space',
+                              label: 'Space News',
+                              count: spaceItems.length,
+                              href: '/',
+                            },
                             {
                               key: 'yt-news',
                               label: 'YouTube News',
@@ -1543,15 +1552,16 @@ export default function Library() {
                               onPress={() => router.navigate(eng.href)}
                               style={styles.engineRowItem}
                             >
-                              <View
-                                style={[styles.engineDot, loaded && styles.engineDotActive]}
-                              />
+                              <View style={[styles.engineDot, loaded && styles.engineDotActive]} />
                               <Text numberOfLines={1} style={styles.engineCellLabel}>
                                 {eng.label}
                               </Text>
                               <Text
                                 numberOfLines={1}
-                                style={[styles.engineRowCount, loaded && styles.engineCellCountActive]}
+                                style={[
+                                  styles.engineRowCount,
+                                  loaded && styles.engineCellCountActive,
+                                ]}
                               >
                                 {eng.count}
                               </Text>
@@ -1560,7 +1570,9 @@ export default function Library() {
                         })}
                       </View>
                     </View>
-                    <View style={isWide ? styles.engineGroupDividerV : styles.engineGroupDividerH} />
+                    <View
+                      style={isWide ? styles.engineGroupDividerV : styles.engineGroupDividerH}
+                    />
                     <View style={[styles.engineGroupCol, isWide && { flex: 1.5 }]}>
                       <Text style={styles.engineGroupLabel}>4 Research Engines</Text>
                       <View style={styles.engineRowList}>
@@ -1601,15 +1613,16 @@ export default function Library() {
                               onPress={() => router.navigate(eng.href)}
                               style={styles.engineRowItem}
                             >
-                              <View
-                                style={[styles.engineDot, loaded && styles.engineDotActive]}
-                              />
+                              <View style={[styles.engineDot, loaded && styles.engineDotActive]} />
                               <Text numberOfLines={1} style={styles.engineCellLabel}>
                                 {eng.label}
                               </Text>
                               <Text
                                 numberOfLines={1}
-                                style={[styles.engineRowCount, loaded && styles.engineCellCountActive]}
+                                style={[
+                                  styles.engineRowCount,
+                                  loaded && styles.engineCellCountActive,
+                                ]}
                               >
                                 {eng.count}
                               </Text>
@@ -1921,7 +1934,7 @@ export default function Library() {
                   onToggle={() => toggleSetting('storage')}
                 >
                   <Text style={[ui.text, deskUi.text]}>
-                    Version {Constants.expoConfig?.version ?? '1.0.8'}
+                    Version {Constants.expoConfig?.version ?? '1.0.10'}
                   </Text>
                   <Choices<ThemeMode>
                     label="Backdrop theme"
