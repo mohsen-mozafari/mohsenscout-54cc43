@@ -979,6 +979,8 @@ void test('12. Coordinator retries transient errors with bound, never retries qu
     isAndroid: false,
     retryDelayMs: 1,
     maxTransientRetries: 1,
+    enableEmptyQueryRecovery: true,
+    preserveExternalAiQueries: false,
     deps: {
       runYouTubeSearch: async (q) => {
         ytCalls += 1;

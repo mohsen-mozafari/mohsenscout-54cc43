@@ -6,13 +6,12 @@ import { assessWorkspaceBrainState, buildTopicSemanticProfile } from '../lib/sco
 import {
   buildExternalAiCrossExamPrompt,
   buildExternalAiRepairPrompt,
-  buildSmartLocalPlanProposal,
-  classifyBrainIntent,
   evaluateEpistemicHealth,
-  extractBrainEntities,
   proposeViralAnglesFromSnapshot,
-  runOfflineBrainTurn,
+  summarizeLocalJsonDraft,
 } from '../lib/scout/research-brain-agent';
+import { runFourLocalEnginesFromPlan } from '../lib/scout/research-coordinator';
+import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import { usePipelineRuntime } from '../lib/scout/pipeline-runtime-store';
 import type {
   ExternalResearchSession,
@@ -264,17 +263,7 @@ void test('Expanded bilingual concept map handles deep astrophysics Persian phra
   assert.ok(profile.mappedConcepts.some((c) => /Hubble tension/i.test(c)));
 });
 
-void test('Internal brain agent parses intents, entities, and produces real tool-backed answers', () => {
-  assert.equal(classifyBrainIntent('لطفاً پلان و کوئری بساز'), 'build_plan');
-  assert.equal(classifyBrainIntent('موتورهای رادار و یوتیوب را اجرا کن'), 'run_engines');
-  assert.equal(classifyBrainIntent('چه زاویه وایرال پیشنهادی داریم؟'), 'viral_angles');
-  assert.equal(classifyBrainIntent('از هوش مصنوعی خارجی چی بپرسیم؟'), 'ask_external_ai');
-  assert.equal(classifyBrainIntent('خطای JSON را بررسی کن'), 'audit_external_payload');
-
-  const entities = extractBrainEntities('روی @pbsspacetime و @astrumspace با رادار سرچ کن');
-  assert.deepEqual(entities.channelTargets, ['@pbsspacetime', '@astrumspace']);
-  assert.deepEqual(entities.engineFilters, ['opportunityRadar']);
-
+void test('Internal brain keeps deterministic AI-file diagnostics with zero chat or offline query planning', () => {
   const snapshot = makeSnapshot();
   const session = makeSession(snapshot);
   const assessment = assessWorkspaceBrainState({
@@ -290,57 +279,8 @@ void test('Internal brain agent parses intents, entities, and produces real tool
     isAndroid: true,
     hasYtKey: true,
   });
+  assert.ok(assessment.readinessScore >= 0);
 
-  const planTurn = runOfflineBrainTurn('پلان و کوئری جدید با @pbsspacetime بساز', {
-    projectId: 'p_brain',
-    topic: session.topic,
-    brief: 'Investigating DMS detection limits.',
-    session,
-    fingerprint: 'fp_brain_1',
-    assessment,
-    isAndroid: true,
-    hasYtKey: true,
-  });
-  assert.ok(planTurn.brainEntry.toolCalls?.some((t) => t.toolId === 'build_smart_plan'));
-  const applyAction = planTurn.brainEntry.actions?.find((a) => a.kind === 'apply_smart_plan');
-  assert.ok(applyAction?.planPatch);
-  assert.ok(applyAction.planPatch.channels.includes('@pbsspacetime'));
-
-  const angleTurn = runOfflineBrainTurn('زاویه وایرال پیشنهاد بده', {
-    projectId: 'p_brain',
-    topic: session.topic,
-    brief: 'Investigating DMS detection limits.',
-    session,
-    fingerprint: 'fp_brain_1',
-    assessment,
-    isAndroid: true,
-    hasYtKey: true,
-  });
-  assert.ok(angleTurn.brainEntry.toolCalls?.some((t) => t.toolId === 'detect_viral_angles'));
-  assert.match(angleTurn.brainEntry.textFa, /\/100/);
-
-  const repairTurn = runOfflineBrainTurn('خطای پاسخ JSON را بررسی کن', {
-    projectId: 'p_brain',
-    topic: session.topic,
-    brief: 'Investigating DMS detection limits.',
-    session,
-    fingerprint: 'fp_brain_1',
-    assessment,
-    isAndroid: true,
-    hasYtKey: true,
-    lastErrors: {
-      discovery: 'channelCandidates.0.target: required | trendSignals.0: expected string',
-    },
-  });
-  const repairCopy = repairTurn.brainEntry.actions?.find((a) => a.kind === 'copy_text');
-  assert.ok(repairCopy?.copyText);
-  assert.match(repairCopy.copyText, /EXACT ENVELOPE/);
-  assert.match(repairCopy.copyText, /trendSignals/);
-});
-
-void test('Epistemic health, cross-exam prompt, smart plan, and repair prompt work deterministically', () => {
-  const snapshot = makeSnapshot();
-  const session = makeSession(snapshot);
   const epistemic = evaluateEpistemicHealth(session);
   assert.equal(epistemic.totalSources, 1);
   assert.equal(epistemic.preprintCount, 1);
@@ -366,14 +306,6 @@ void test('Epistemic health, cross-exam prompt, smart plan, and repair prompt wo
   assert.match(crossExam.promptEn, /peer-reviewed/i);
   assert.match(crossExam.promptEn, /preprint/i);
 
-  const smartPlan = buildSmartLocalPlanProposal({
-    topic: 'تنش هابل و انرژی تاریک',
-    brief: 'DESI results',
-    extraChannels: ['@pbsspacetime'],
-  });
-  assert.match(smartPlan.ytQuery, /Hubble tension|dark energy/i);
-  assert.ok(smartPlan.channels.includes('@pbsspacetime'));
-
   const repair = buildExternalAiRepairPrompt({
     stage: 'curation',
     rawError: 'engineCoverage missing',
@@ -383,26 +315,136 @@ void test('Epistemic health, cross-exam prompt, smart plan, and repair prompt wo
   });
   assert.match(repair, /engineCoverage/);
   assert.match(repair, /req_1/);
+
+  const draftCheck = summarizeLocalJsonDraft(
+    JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      projectFingerprint: 'fp_1',
+      stage: 'discovery',
+      requestId: 'req_1',
+    }),
+  );
+  assert.equal(draftCheck.parsedOk, true);
+  assert.ok(draftCheck.issuesFa.some((i) => i.includes('youtubeSearch')));
 });
 
-void test('Runtime store persists brain messages per project and duplicate drawer buttons are removed', () => {
-  const pid = 'proj_brain_chat';
+void test('Chat mode and autonomous offline query generation are completely removed across brain, store, and UI', () => {
+  const agentSrc = fs.readFileSync('lib/scout/research-brain-agent.ts', 'utf8');
+  assert.doesNotMatch(agentSrc, /runOfflineBrainTurn/);
+  assert.doesNotMatch(agentSrc, /buildSmartLocalPlanProposal/);
+  assert.doesNotMatch(agentSrc, /BrainChatMessage/);
+  assert.doesNotMatch(agentSrc, /classifyBrainIntent/);
+
+  const storeSrc = fs.readFileSync('lib/scout/pipeline-runtime-store.ts', 'utf8');
+  assert.doesNotMatch(storeSrc, /brainMessages/);
+  assert.doesNotMatch(storeSrc, /appendBrainMessages/);
+  assert.doesNotMatch(storeSrc, /clearBrainMessages/);
+  assert.doesNotMatch(storeSrc, /brainOpen/);
+
+  const pid = 'proj_no_chat';
   usePipelineRuntime.getState().resetProjectRuntime(pid);
-  usePipelineRuntime.getState().appendBrainMessages(pid, [
-    { id: 'u1', role: 'user', textFa: 'سلام', createdAt: 1 },
-    { id: 'b1', role: 'brain', textFa: 'آماده‌ام', createdAt: 2 },
-  ]);
-  assert.equal(usePipelineRuntime.getState().byProject[pid]?.brainMessages.length, 2);
-  usePipelineRuntime.getState().clearBrainMessages(pid);
-  assert.equal(usePipelineRuntime.getState().byProject[pid]?.brainMessages.length, 0);
+  usePipelineRuntime.getState().setLastValidationError(pid, 'discovery', 'schema error');
+  assert.equal(
+    usePipelineRuntime.getState().byProject[pid]?.lastValidationErrors.discovery,
+    'schema error',
+  );
 
   const cardSrc = fs.readFileSync('components/scout/ManualResearchPipelineCard.tsx', 'utf8');
+  assert.doesNotMatch(cardSrc, /گفتگو و ابزارها/);
+  assert.doesNotMatch(cardSrc, /brainInput/);
+  assert.doesNotMatch(cardSrc, /brainSendBtn/);
+  assert.doesNotMatch(cardSrc, /apply_smart_plan/);
+  assert.doesNotMatch(cardSrc, /runOfflineBrainTurn/);
+  assert.match(cardSrc, /enableEmptyQueryRecovery:\s*false/);
+  assert.match(cardSrc, /preserveExternalAiQueries:\s*true/);
+  assert.match(cardSrc, /بدون کوئری آفلاین/);
+
   const drawerStart = cardSrc.indexOf('const renderInlineImportDrawer');
-  const drawerEnd = cardSrc.indexOf('{/* Offline Multi-Tool Internal Brain Console */}');
+  const drawerEnd = cardSrc.indexOf(
+    '{/* Silent Diagnostic & AI-File Orchestrator Brain (NO Chat / NO Autonomous Queries) */}',
+  );
   assert.ok(drawerStart > -1 && drawerEnd > drawerStart);
   const drawerBody = cardSrc.slice(drawerStart, drawerEnd);
   assert.doesNotMatch(drawerBody, /title="چسباندن"/);
   assert.doesNotMatch(drawerBody, /title="آپلود"/);
   assert.match(drawerBody, /title="اعتبارسنجی و Import"/);
   assert.match(drawerBody, /کپی پرامپت اصلاح برای AI خارجی/);
+});
+
+void test('Coordinator executes exact external AI queries with zero offline fallback recovery or rewriting by default', async () => {
+  const ytSeen: string[] = [];
+  const radarSeen: string[] = [];
+  let pyCalls = 0;
+
+  const res = await runFourLocalEnginesFromPlan({
+    topic: 'Sun',
+    plan: {
+      source: 'external_ai_validated',
+      rationaleFa: 'AI-validated plan fixture',
+      youtubeSearch: {
+        query: 'Sun',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 10,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'Parker Solar Probe',
+        order: 'viewCount',
+        duration: 'medium',
+        days: 365,
+        count: 10,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: '',
+        since: 'year',
+        length: 'medium',
+        sort: 'breakout',
+        maxResults: 10,
+      },
+      channelAnalyzerTargets: [],
+      videoIntelEnabled: false,
+      videoIntelMaxVideos: 0,
+    },
+    youtubeApiKey: 'dummy-key',
+    isAndroid: true,
+    maxTransientRetries: 0,
+    retryDelayMs: 0,
+    deps: {
+      runYouTubeSearch: async (q) => {
+        ytSeen.push(q);
+        return [];
+      },
+      runRadarSearch: async (q) => {
+        radarSeen.push(q);
+        return analyzeOpportunityVideos([], Date.now());
+      },
+      runPythonScout: async () => {
+        pyCalls += 1;
+        return {
+          ok: true,
+          topic: '',
+          rows: [],
+          workbookFileName: null,
+          quota: { searchCalls: 0, generalUnits: 0 },
+          warnings: [],
+          error: null,
+        };
+      },
+    },
+  });
+
+  // Exact verbatim AI query (NO offline "NASA astronomy astrophysics explained" rewriting, NO fallback retry!)
+  assert.deepEqual(ytSeen, ['Sun']);
+  assert.deepEqual(radarSeen, ['Parker Solar Probe']);
+  // Empty AI Python topic skipped safely instead of substituting params.topic
+  assert.equal(pyCalls, 0);
+  assert.equal(res.statuses.youtubeSearch, 'empty');
+  assert.equal(res.statuses.opportunityRadar, 'empty');
+  assert.equal(res.statuses.pythonScout, 'skipped');
 });

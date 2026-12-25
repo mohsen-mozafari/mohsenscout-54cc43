@@ -458,12 +458,16 @@ export async function runFourLocalEnginesFromPlan(params: {
   maxTransientRetries?: number;
   retryDelayMs?: number;
   enableEmptyQueryRecovery?: boolean;
+  /** When true (default for external_ai_validated plans), run exact AI-provided queries without offline rewriting or topic substitution. */
+  preserveExternalAiQueries?: boolean;
   onProgress?: (progress: ResearchEngineProgress) => void;
 }): Promise<RunLocalEnginesResult> {
   const { plan, youtubeApiKey, isAndroid, signal, onProgress } = params;
   const maxRetries = Math.max(0, Math.min(4, params.maxTransientRetries ?? 2));
   const retryDelayMs = Math.max(0, Math.min(1500, params.retryDelayMs ?? 150));
-  const enableRecovery = params.enableEmptyQueryRecovery !== false;
+  const enableRecovery = params.enableEmptyQueryRecovery === true;
+  const preserveAiQueries =
+    params.preserveExternalAiQueries ?? plan.source === 'external_ai_validated';
   const hasYtKey = Boolean(youtubeApiKey.trim());
   const shouldRun = (id: EngineId) => !params.onlyEngines || params.onlyEngines.includes(id);
 
@@ -528,11 +532,19 @@ export async function runFourLocalEnginesFromPlan(params: {
     channelErrors: [],
   };
 
-  const ytQueryCheck = validateAndDisambiguateQuery({
-    query: plan.youtubeSearch.query,
-    topic: params.topic,
-    days: plan.youtubeSearch.days,
-  });
+  const rawYtQuery = plan.youtubeSearch.query.trim();
+  const ytQueryCheck = preserveAiQueries
+    ? {
+        query: rawYtQuery.replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ').replace(/\s+/g, ' ').trim(),
+        adjusted: false,
+        reasons: [] as string[],
+        suggestedDays: undefined as number | undefined,
+      }
+    : validateAndDisambiguateQuery({
+        query: rawYtQuery,
+        topic: params.topic,
+        days: plan.youtubeSearch.days,
+      });
   const ytOpts: Options = {
     order: plan.youtubeSearch.order,
     duration: plan.youtubeSearch.duration,
@@ -545,11 +557,18 @@ export async function runFourLocalEnginesFromPlan(params: {
     eventType: plan.youtubeSearch.eventType,
   };
 
-  const radarQueryCheck = validateAndDisambiguateQuery({
-    query: plan.opportunityRadar.query,
-    topic: params.topic,
-    days: plan.opportunityRadar.days,
-  });
+  const rawRadarQuery = plan.opportunityRadar.query.trim();
+  const radarQueryCheck = preserveAiQueries
+    ? {
+        query: rawRadarQuery.replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ').replace(/\s+/g, ' ').trim(),
+        adjusted: false,
+        reasons: [] as string[],
+      }
+    : validateAndDisambiguateQuery({
+        query: rawRadarQuery,
+        topic: params.topic,
+        days: plan.opportunityRadar.days,
+      });
   const radarOpts: Options = {
     order: plan.opportunityRadar.order,
     duration: plan.opportunityRadar.duration,
@@ -566,7 +585,9 @@ export async function runFourLocalEnginesFromPlan(params: {
   const radarFinalQueriesTried = new Set<string>([radarQueryCheck.query.trim().toLowerCase()]);
   let ytFinalQuery = ytQueryCheck.query;
   let radarFinalQuery = radarQueryCheck.query;
-  let pyFinalTopic = plan.pythonScout.topic || params.topic;
+  let pyFinalTopic = preserveAiQueries
+    ? plan.pythonScout.topic.trim()
+    : plan.pythonScout.topic || params.topic;
 
   const isAllOffTopicNoise = (
     items: ReadonlyArray<{ title: string; channel: string; durationSec?: number | null }>,
@@ -778,6 +799,9 @@ export async function runFourLocalEnginesFromPlan(params: {
     } else if (!hasYtKey) {
       asyncResults.pythonSkippedReason = 'YouTube Data API key is not configured.';
       statuses.pythonScout = 'skipped';
+    } else if (preserveAiQueries && !plan.pythonScout.topic.trim()) {
+      asyncResults.pythonSkippedReason = 'Python Scout topic from AI plan is empty.';
+      statuses.pythonScout = 'skipped';
     } else {
       tasks.push(
         (async () => {
@@ -790,15 +814,26 @@ export async function runFourLocalEnginesFromPlan(params: {
             completedCount: 2,
             totalCount: 4,
           });
-          const sanitizedPythonTopic = stripPersianForEnglishQuery(
-            plan.pythonScout.topic || params.topic,
-            topicProfile.englishTopicSeed || params.topic,
-          );
-          const pyTopicCheck = validateAndDisambiguateQuery({
-            query: sanitizedPythonTopic,
-            topic: topicProfile.englishTopicSeed || params.topic,
-          });
+          const rawPyTopic = plan.pythonScout.topic.trim();
+          const pyQuery = preserveAiQueries
+            ? rawPyTopic
+                .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+                .replace(/\s+/g, ' ')
+                .trim()
+            : validateAndDisambiguateQuery({
+                query: stripPersianForEnglishQuery(
+                  rawPyTopic || params.topic,
+                  topicProfile.englishTopicSeed || params.topic,
+                ),
+                topic: topicProfile.englishTopicSeed || params.topic,
+              }).query;
+          const pyTopicCheck = { query: pyQuery };
           pyFinalTopic = pyTopicCheck.query;
+          if (!pyFinalTopic) {
+            asyncResults.pythonSkippedReason = 'Python Scout topic is empty after sanitization.';
+            statuses.pythonScout = 'skipped';
+            return;
+          }
           try {
             const pyPass = await runWithTransientRetry({
               fn: () =>

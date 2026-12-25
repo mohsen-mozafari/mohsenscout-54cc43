@@ -12,7 +12,6 @@ import {
   Lock,
   Play,
   RefreshCw,
-  Send,
   ShieldCheck,
   Sparkles,
   Wrench,
@@ -23,7 +22,6 @@ import {
   ActivityIndicator,
   I18nManager,
   Platform,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -59,8 +57,7 @@ import {
 import { assessWorkspaceBrainState, buildTopicSemanticProfile } from '@/lib/scout/research-brain';
 import {
   buildExternalAiRepairPrompt,
-  runOfflineBrainTurn,
-  type BrainActionChip,
+  evaluateEpistemicHealth,
 } from '@/lib/scout/research-brain-agent';
 import {
   evaluateLocalCompletenessGate,
@@ -113,17 +110,20 @@ export interface ManualResearchPipelineCardProps {
 function buildDefaultPlan(
   topic: string,
   prefs: ProjectStudioPrefs,
-  isAndroid: boolean,
+  _isAndroid: boolean,
 ): EngineExecutionPlan {
   const duration = resolveTargetYouTubeDuration(prefs.mode ?? 'long', prefs.longLength);
+  // Keep semantic profile strictly for read-only coherence display — NEVER invent offline search queries!
   const semantic = buildTopicSemanticProfile(topic);
-  const enBase = semantic.englishTopicSeed || topic.trim() || 'deep space astrophysics';
   return {
     source: 'local_default',
-    rationaleFa: 'پیش‌نمایش محلی و غیرمجاز برای اجرا — ابتدا پاسخ مرحله ۱ را Import کنید.',
+    rationaleFa:
+      semantic.mappedConcepts.length > 0
+        ? `بدون کوئری آفلاین — موتورها فقط با پاسخ معتبر مرحله ۱ (AI خارجی) اجرا می‌شوند. (برچسب معنایی پروژه: ${semantic.mappedConcepts.slice(0, 3).join('، ')})`
+        : 'بدون کوئری آفلاین — موتورها فقط پس از Import پاسخ معتبر مرحله ۱ (AI خارجی) اجرا می‌شوند.',
     executionSource: 'local_default',
     youtubeSearch: {
-      query: enBase,
+      query: '',
       order: 'relevance',
       duration,
       days: 0,
@@ -132,7 +132,7 @@ function buildDefaultPlan(
       region: '',
     },
     opportunityRadar: {
-      query: `${enBase} astronomy explained`.trim(),
+      query: '',
       order: 'viewCount',
       duration,
       days: 365,
@@ -141,8 +141,8 @@ function buildDefaultPlan(
       region: '',
     },
     pythonScout: {
-      enabled: isAndroid,
-      topic: `${enBase} space science`.trim(),
+      enabled: false,
+      topic: '',
       since: 'year',
       length: duration,
       sort: 'breakout',
@@ -151,7 +151,7 @@ function buildDefaultPlan(
     channelAnalyzerTargets: [],
     videoIntelEnabled: true,
     videoIntelMaxVideos: 3,
-    externalWebResearchQueries: [`${enBase} NASA ESA peer reviewed`],
+    externalWebResearchQueries: [],
   };
 }
 
@@ -352,12 +352,8 @@ export function ManualResearchPipelineCard({
     manualStep,
     showAllSteps,
     draftPlanEdit,
-    brainOpen,
-    brainMessages,
     lastValidationErrors,
   } = runtime;
-  const [brainInput, setBrainInput] = useState('');
-  const [expandedTraceIds, setExpandedTraceIds] = useState<Record<string, boolean>>({});
 
   const patchRuntime = (
     patch:
@@ -391,10 +387,6 @@ export function ManualResearchPipelineCard({
   const setShowAllSteps = (val: boolean | ((prev: boolean) => boolean)) =>
     patchRuntime((prev) => ({
       showAllSteps: typeof val === 'function' ? val(prev.showAllSteps) : val,
-    }));
-  const setBrainOpen = (val: boolean | ((prev: boolean) => boolean)) =>
-    patchRuntime((prev) => ({
-      brainOpen: typeof val === 'function' ? val(prev.brainOpen) : val,
     }));
 
   useEffect(() => {
@@ -1234,6 +1226,8 @@ export function ManualResearchPipelineCard({
           onlyEngines: targetEngines,
           planRequestId: boundRequestId,
           planFingerprint: fingerprint,
+          enableEmptyQueryRecovery: false,
+          preserveExternalAiQueries: true,
           signal,
           onProgress,
         });
@@ -1577,280 +1571,72 @@ export function ManualResearchPipelineCard({
         })}
       </View>
 
-      {/* Offline Multi-Tool Internal Brain Console */}
-      <View
-        style={[
-          styles.brainBox,
-          brainAssessment.topicDriftDetected && {
-            borderColor: palette.amber,
-            backgroundColor: palette.amberSoft,
-          },
-        ]}
-      >
-        <View style={styles.headerRow}>
-          <View style={styles.titleGroup}>
-            <Brain
-              size={14}
-              color={brainAssessment.topicDriftDetected ? palette.amber : palette.accent}
-              strokeWidth={2}
-            />
-            <Text style={[styles.brainTitle, styles.faRtl]}>
-              مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ (
-              {brainAssessment.readinessLabelFa})
-            </Text>
-          </View>
-          <View style={styles.brainHeaderActions}>
-            {brainAssessment.synthesis && (
-              <Text style={[styles.brainScoreBadge, styles.faRtl]}>
-                انطباق {brainAssessment.synthesis.overallCoherence}٪
-              </Text>
-            )}
-            <PressableFeedback
-              accessibilityRole="button"
-              onPress={() => setBrainOpen((v) => !v)}
-              style={[styles.miniChip, brainOpen && styles.miniChipActive]}
-            >
-              <Text style={[styles.miniChipText, styles.faRtl]}>
-                {brainOpen ? 'بستن گفتگو' : 'گفتگو و ابزارها'}
-              </Text>
-            </PressableFeedback>
-          </View>
-        </View>
-        <Text style={[styles.brainActionLine, styles.faRtl]}>
-          {displayFaText(
-            `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
-          )}
-        </Text>
-        {!brainOpen &&
-          brainAssessment.diagnosticsFa.slice(0, 2).map((diag) => (
-            <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
-              {displayFaText(`• ${diag}`)}
-            </Text>
-          ))}
-        {!brainOpen &&
-          brainAssessment.insightsFa.slice(0, 2).map((ins) => (
-            <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
-              {displayFaText(`• ${ins}`)}
-            </Text>
-          ))}
-
-        {brainOpen && (
-          <View style={styles.brainConsole}>
-            <View style={styles.btnRow}>
-              {(
-                [
-                  'تشخیص کامل وضعیت',
-                  'پلان بساز',
-                  'آنالیز داده‌ها',
-                  'زاویه وایرال',
-                  'سوال برای هوش مصنوعی خارجی',
-                  'بررسی علمی منابع',
-                  'بررسی خطای JSON',
-                ] as const
-              ).map((promptChip) => (
-                <PressableFeedback
-                  key={promptChip}
-                  accessibilityRole="button"
-                  onPress={() => {
-                    const turn = runOfflineBrainTurn(promptChip, {
-                      projectId,
-                      topic,
-                      brief,
-                      prefs,
-                      session,
-                      fingerprint,
-                      assessment: brainAssessment,
-                      isAndroid,
-                      hasYtKey,
-                      draftInputs: importDrafts,
-                      lastErrors: lastValidationErrors,
-                    });
-                    usePipelineRuntime
-                      .getState()
-                      .appendBrainMessages(projectId, [turn.userEntry, turn.brainEntry]);
-                  }}
-                  style={styles.miniChip}
-                >
-                  <Text style={[styles.miniChipText, styles.faRtl]}>{promptChip}</Text>
-                </PressableFeedback>
-              ))}
-              {brainMessages.length > 0 && (
-                <PressableFeedback
-                  accessibilityRole="button"
-                  onPress={() => usePipelineRuntime.getState().clearBrainMessages(projectId)}
-                  style={styles.miniChip}
-                >
-                  <Text style={[styles.miniChipText, styles.faRtl]}>پاک کردن گفتگو</Text>
-                </PressableFeedback>
+      {/* Silent Diagnostic & AI-File Orchestrator Brain (NO Chat / NO Autonomous Queries) */}
+      {(() => {
+        const epistemic = evaluateEpistemicHealth(session);
+        return (
+          <View
+            style={[
+              styles.brainBox,
+              brainAssessment.topicDriftDetected && {
+                borderColor: palette.amber,
+                backgroundColor: palette.amberSoft,
+              },
+            ]}
+          >
+            <View style={styles.headerRow}>
+              <View style={styles.titleGroup}>
+                <Brain
+                  size={14}
+                  color={brainAssessment.topicDriftDetected ? palette.amber : palette.accent}
+                  strokeWidth={2}
+                />
+                <Text style={[styles.brainTitle, styles.faRtl]}>
+                  مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ (
+                  {brainAssessment.readinessLabelFa})
+                </Text>
+              </View>
+              <View style={styles.brainHeaderActions}>
+                {brainAssessment.synthesis && (
+                  <Text style={[styles.brainScoreBadge, styles.faRtl]}>
+                    انطباق {brainAssessment.synthesis.overallCoherence}٪
+                  </Text>
+                )}
+                {epistemic.totalSources > 0 && (
+                  <Text style={[styles.brainScoreBadge, styles.faRtl]}>
+                    شواهد {epistemic.healthScore}٪
+                  </Text>
+                )}
+              </View>
+            </View>
+            <Text style={[styles.brainActionLine, styles.faRtl]}>
+              {displayFaText(
+                `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
               )}
-            </View>
-
-            {brainMessages.length > 0 && (
-              <ScrollView
-                style={styles.brainHistoryScroll}
-                contentContainerStyle={styles.brainHistoryContent}
-                nestedScrollEnabled
-              >
-                {brainMessages.map((msg) => {
-                  const isUser = msg.role === 'user';
-                  const traceOpen = expandedTraceIds[msg.id] ?? false;
-                  return (
-                    <View
-                      key={msg.id}
-                      style={[styles.brainBubble, isUser ? styles.brainBubbleUser : styles.brainBubbleBot]}
-                    >
-                      <Text style={[styles.brainBubbleText, styles.faRtl]}>
-                        {displayFaText(msg.textFa)}
-                      </Text>
-
-                      {!isUser && (msg.toolCalls?.length ?? 0) > 0 && (
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() =>
-                            setExpandedTraceIds((prev) => ({ ...prev, [msg.id]: !traceOpen }))
-                          }
-                          style={styles.brainTraceToggle}
-                        >
-                          <Wrench size={11} color={palette.secondary} strokeWidth={2} />
-                          <Text style={[styles.brainTraceLabel, styles.faRtl]}>
-                            {displayFaText(
-                              `${traceOpen ? 'مخفی کردن' : 'نمایش'} استدلال و ابزارها (${msg.toolCalls?.length ?? 0})`,
-                            )}
-                          </Text>
-                        </PressableFeedback>
-                      )}
-
-                      {!isUser && traceOpen && (
-                        <View style={styles.brainTraceBox}>
-                          {(msg.reasoningStepsFa ?? []).map((stepLine) => (
-                            <Text key={stepLine} style={[styles.brainTraceText, styles.faRtl]}>
-                              {displayFaText(`→ ${stepLine}`)}
-                            </Text>
-                          ))}
-                          {(msg.toolCalls ?? []).map((tc) => (
-                            <Text key={`${msg.id}_${tc.toolId}`} style={[styles.brainTraceText, styles.faRtl]}>
-                              {displayFaText(`• [${tc.status}] ${tc.labelFa}: ${tc.summaryFa}`)}
-                            </Text>
-                          ))}
-                        </View>
-                      )}
-
-                      {!isUser && msg.followUpQuestionFa && (
-                        <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                          {displayFaText(`سوال: ${msg.followUpQuestionFa}`)}
-                        </Text>
-                      )}
-
-                      {!isUser && (msg.actions?.length ?? 0) > 0 && (
-                        <View style={styles.btnRow}>
-                          {(msg.actions ?? []).map((act: BrainActionChip) => (
-                            <Action
-                              key={`${msg.id}_${act.id}`}
-                              title={act.labelFa}
-                              primary={act.primary}
-                              onPress={() => {
-                                if (act.kind === 'run_engines') {
-                                  void handleRunEngines(act.onlyEngines, false);
-                                } else if (act.kind === 'run_followup_engines') {
-                                  void handleRunEngines(followupAuth.updatedEngines, true);
-                                } else if (act.kind === 'apply_smart_plan' && act.planPatch) {
-                                  updateDraftPlan({
-                                    ytQuery: act.planPatch.ytQuery,
-                                    radarQuery: act.planPatch.radarQuery,
-                                    pythonTopic: act.planPatch.pythonTopic,
-                                    channels: act.planPatch.channels.join(', '),
-                                  });
-                                  setPlanOpen(true);
-                                  setManualStep(2);
-                                  flashNotice('کوئری‌های پیشنهادی مغز داخلی در ویرایشگر مرحله ۲ قرار گرفت.');
-                                } else if (act.kind === 'export_stage1') {
-                                  void handleExportDiscovery(false);
-                                } else if (act.kind === 'export_stage3') {
-                                  void handleExportCuration(false);
-                                } else if (act.kind === 'export_stage4') {
-                                  void handleExportFollowup(false);
-                                } else if (act.kind === 'open_import' && act.stage) {
-                                  setActiveImportStage(act.stage);
-                                  if (act.step) setManualStep(act.step);
-                                } else if (act.kind === 'go_to_step' && act.step) {
-                                  setManualStep(act.step);
-                                } else if (act.kind === 'copy_text' && act.copyText) {
-                                  void Clipboard.setStringAsync(act.copyText).then(() => {
-                                    flashNotice(act.copyNoticeFa ?? 'متن کپی شد.');
-                                  });
-                                }
-                              }}
-                            />
-                          ))}
-                        </View>
-                      )}
-                    </View>
-                  );
-                })}
-              </ScrollView>
-            )}
-
-            <View style={styles.brainInputRow}>
-              <TextInput
-                value={brainInput}
-                onChangeText={setBrainInput}
-                placeholder="هر سوال یا دستوری به فارسی/انگلیسی بنویس (مثلاً: روی @pbsspacetime تحلیل کن)"
-                placeholderTextColor={palette.quiet}
-                style={[styles.input, styles.faRtl, { flex: 1 }]}
-                onSubmitEditing={() => {
-                  const text = brainInput.trim();
-                  if (!text) return;
-                  const turn = runOfflineBrainTurn(text, {
-                    projectId,
-                    topic,
-                    brief,
-                    prefs,
-                    session,
-                    fingerprint,
-                    assessment: brainAssessment,
-                    isAndroid,
-                    hasYtKey,
-                    draftInputs: importDrafts,
-                    lastErrors: lastValidationErrors,
-                  });
-                  usePipelineRuntime
-                    .getState()
-                    .appendBrainMessages(projectId, [turn.userEntry, turn.brainEntry]);
-                  setBrainInput('');
-                }}
-              />
-              <PressableFeedback
-                accessibilityRole="button"
-                accessibilityLabel="ارسال به مغز داخلی"
-                onPress={() => {
-                  const text = brainInput.trim();
-                  if (!text) return;
-                  const turn = runOfflineBrainTurn(text, {
-                    projectId,
-                    topic,
-                    brief,
-                    prefs,
-                    session,
-                    fingerprint,
-                    assessment: brainAssessment,
-                    isAndroid,
-                    hasYtKey,
-                    draftInputs: importDrafts,
-                    lastErrors: lastValidationErrors,
-                  });
-                  usePipelineRuntime
-                    .getState()
-                    .appendBrainMessages(projectId, [turn.userEntry, turn.brainEntry]);
-                  setBrainInput('');
-                }}
-                style={styles.brainSendBtn}
-              >
-                <Send size={15} color={palette.black} strokeWidth={2.2} />
-              </PressableFeedback>
-            </View>
+            </Text>
+            <Text style={[styles.brainInsightLine, styles.faRtl]}>
+              {displayFaText(
+                'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
+              )}
+            </Text>
+            {brainAssessment.diagnosticsFa.slice(0, 3).map((diag) => (
+              <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
+                {displayFaText(`• ${diag}`)}
+              </Text>
+            ))}
+            {brainAssessment.insightsFa.slice(0, 3).map((ins) => (
+              <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(`• ${ins}`)}
+              </Text>
+            ))}
+            {epistemic.issuesFa.slice(0, 2).map((iss) => (
+              <Text key={iss} style={[styles.warnLine, styles.faRtl]}>
+                {displayFaText(`• ${iss}`)}
+              </Text>
+            ))}
           </View>
-        )}
-      </View>
+        );
+      })()}
 
       {/* 4-Step Visual Stepper Rail */}
       {!showAllSteps && (
@@ -2735,78 +2521,6 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
       gap: 6,
-    },
-    brainConsole: {
-      gap: 8,
-      paddingTop: 8,
-      borderTopWidth: 1,
-      borderTopColor: palette.line,
-    },
-    brainHistoryScroll: {
-      maxHeight: 290,
-    },
-    brainHistoryContent: {
-      gap: 8,
-      paddingVertical: 2,
-    },
-    brainBubble: {
-      gap: 6,
-      borderRadius: 12,
-      borderWidth: 1,
-      padding: 10,
-    },
-    brainBubbleUser: {
-      borderColor: palette.accentBorder,
-      backgroundColor: palette.accentSoft,
-      alignSelf: 'flex-end',
-      maxWidth: '92%',
-    },
-    brainBubbleBot: {
-      borderColor: palette.line,
-      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(12, 20, 36, 0.85)',
-      alignSelf: 'stretch',
-    },
-    brainBubbleText: {
-      color: palette.faText,
-      fontSize: 12,
-      lineHeight: 18,
-    },
-    brainTraceToggle: {
-      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
-      alignItems: 'center',
-      gap: 5,
-      alignSelf: 'flex-start',
-    },
-    brainTraceLabel: {
-      color: palette.secondary,
-      fontSize: 10.5,
-      fontWeight: '700',
-    },
-    brainTraceBox: {
-      gap: 3,
-      padding: 8,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: palette.line,
-      backgroundColor: palette.isObsidian ? palette.panel : 'rgba(6, 12, 24, 0.72)',
-    },
-    brainTraceText: {
-      color: palette.quiet,
-      fontSize: 10.5,
-      lineHeight: 15,
-    },
-    brainInputRow: {
-      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
-      alignItems: 'center',
-      gap: 8,
-    },
-    brainSendBtn: {
-      width: 40,
-      height: 40,
-      borderRadius: 11,
-      backgroundColor: palette.accent,
-      alignItems: 'center',
-      justifyContent: 'center',
     },
   }),
 );
