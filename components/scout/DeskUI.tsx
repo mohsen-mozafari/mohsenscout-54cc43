@@ -371,21 +371,30 @@ export function ApiKeyStatusPill({
 export function GeminiApiStatusPill({
   configured,
   status,
+  groqConfigured = false,
+  groqStatus = 'Not configured',
+  aiProviderMode = 'auto',
   onPress,
   compact = false,
-  accessibilityLabel = 'Configure Gemini API key in Settings',
+  accessibilityLabel = 'Configure AI Research API keys in Settings',
 }: {
   configured: boolean;
   status: string;
+  groqConfigured?: boolean;
+  groqStatus?: string;
+  aiProviderMode?: 'auto' | 'gemini' | 'groq';
   onPress: () => void;
   compact?: boolean;
   accessibilityLabel?: string;
 }) {
   const palette = useScoutPalette();
   const deskUi = useDeskUi();
-  const isInvalid = configured && status === 'Invalid';
-  const isQuota = configured && status === 'Quota';
-  const isReady = configured && !isInvalid && !isQuota;
+  const useGroqPrimary = aiProviderMode === 'groq' || (aiProviderMode === 'auto' && !configured && groqConfigured);
+  const activeConfigured = useGroqPrimary ? groqConfigured : configured;
+  const activeStatus = useGroqPrimary ? groqStatus : status;
+  const isInvalid = activeConfigured && activeStatus === 'Invalid';
+  const isQuota = activeConfigured && activeStatus === 'Quota';
+  const isReady = activeConfigured && !isInvalid && !isQuota;
   const color = isReady
     ? palette.nebula
     : isInvalid
@@ -394,21 +403,41 @@ export function GeminiApiStatusPill({
         ? palette.amber
         : palette.quiet;
   const Icon = isReady ? Sparkles : isInvalid ? AlertTriangle : isQuota ? AlertCircle : Sparkles;
-  const label = isReady
-    ? compact
-      ? 'AI'
-      : 'Gemini Ready'
-    : isInvalid
+  const label = useGroqPrimary
+    ? isReady
       ? compact
-        ? 'AI!'
-        : 'Gemini Invalid'
-      : isQuota
+        ? 'Groq'
+        : 'Groq Ready'
+      : isInvalid
         ? compact
-          ? 'Quota'
-          : 'Gemini Quota'
-        : compact
-          ? 'Set AI'
-          : 'Set Gemini';
+          ? 'Groq!'
+          : 'Groq Invalid'
+        : isQuota
+          ? compact
+            ? 'Quota'
+            : 'Groq Quota'
+          : compact
+            ? 'Set Groq'
+            : 'Set Groq'
+    : isReady
+      ? compact
+        ? groqConfigured
+          ? 'AI+'
+          : 'AI'
+        : groqConfigured
+          ? 'Gemini + Groq'
+          : 'Gemini Ready'
+      : isInvalid
+        ? compact
+          ? 'AI!'
+          : 'Gemini Invalid'
+        : isQuota
+          ? compact
+            ? 'Quota'
+            : 'Gemini Quota'
+          : compact
+            ? 'Set AI'
+            : 'Set Gemini';
   return (
     <PressableFeedback
       accessibilityRole="button"

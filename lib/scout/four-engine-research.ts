@@ -113,7 +113,7 @@ export interface YouTubeRunInput {
   query: string;
   options?: Options;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
   videos: readonly Video[];
   fromCache?: boolean;
   error?: string;
@@ -125,7 +125,7 @@ export interface RadarRunInput {
   query: string;
   options?: Options;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
   analysis: OpportunityAnalysis | null;
   fromCache?: boolean;
   error?: string;
@@ -137,7 +137,7 @@ export interface PythonRunInput {
   topic: string;
   options?: Record<string, unknown>;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
   response: AndroidPythonScoutResponse | null;
   fromCache?: boolean;
   error?: string;
@@ -147,7 +147,7 @@ export interface PythonRunInput {
 
 export interface ChannelRunInput {
   targets: readonly string[];
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
   analyses: readonly ChannelAnalysis[];
   fromCache?: boolean;
   errors: readonly string[];

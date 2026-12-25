@@ -67,9 +67,11 @@ import type { Story } from '@/lib/scout/feed';
 import { getKey } from '@/lib/scout/connection';
 import {
   getGeminiKey,
+  getGroqKey,
   persistGeminiQuotaLedger,
   useGeminiConnection,
 } from '@/lib/scout/gemini-connection';
+import { GROQ_DEFAULT_MODEL } from '@/lib/scout/groq-client';
 import {
   runGeminiOrchestratedResearch,
   runGeminiScriptAudit,
@@ -102,7 +104,11 @@ import {
 } from '@/lib/scout/project-prompt';
 import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
 import { useResearch } from '@/lib/scout/research-store';
-import type { GeminiScriptAuditContext, ProjectStudioPrefs } from '@/lib/scout/gemini-types';
+import type {
+  AiProviderMode,
+  GeminiScriptAuditContext,
+  ProjectStudioPrefs,
+} from '@/lib/scout/gemini-types';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -283,9 +289,16 @@ export function ProjectPromptStudio({
   const geminiStatus = useGeminiConnection((s) => s.status);
   const geminiSelectedModel = useGeminiConnection((s) => s.selectedModel);
   const geminiDiscoveredModels = useGeminiConnection((s) => s.discoveredModels);
+  const groqConfigured = useGeminiConnection((s) => s.groqConfigured);
+  const groqStatus = useGeminiConnection((s) => s.groqStatus);
+  const groqModel = useGeminiConnection((s) => s.groqModel);
+  const aiProviderMode = useGeminiConnection((s) => s.aiProviderMode);
   const markGemini = useGeminiConnection((s) => s.mark);
+  const markGroq = useGeminiConnection((s) => s.markGroq);
+  const setAiProviderMode = useGeminiConnection((s) => s.setAiProviderMode);
   const setGeminiDiscoveredModels = useGeminiConnection((s) => s.setDiscoveredModels);
   const recordGeminiTelemetry = useGeminiConnection((s) => s.recordRunTelemetry);
+  const recordGroqTelemetry = useGeminiConnection((s) => s.recordGroqTelemetry);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -709,14 +722,34 @@ export function ProjectPromptStudio({
       }));
       return;
     }
-    const geminiApiKey = await getGeminiKey();
+    const [geminiApiKey, groqApiKey] = await Promise.all([getGeminiKey(), getGroqKey()]);
     if (!mountedRef.current) return;
-    if (!geminiApiKey) {
+    if (aiProviderMode === 'groq' && !groqApiKey) {
+      setGeminiByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          result: prev[targetProjectId]?.result ?? null,
+          error: 'برای حالت Groq، ابتدا کلید Groq API را در بخش تنظیمات ذخیره کنید.',
+        },
+      }));
+      return;
+    }
+    if (aiProviderMode === 'gemini' && !geminiApiKey) {
       setGeminiByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
           error: 'ابتدا کلید Gemini API را در بخش تنظیمات ذخیره کنید.',
+        },
+      }));
+      return;
+    }
+    if (aiProviderMode === 'auto' && !geminiApiKey && !groqApiKey) {
+      setGeminiByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          result: prev[targetProjectId]?.result ?? null,
+          error: 'ابتدا کلید Gemini یا Groq API را در بخش تنظیمات ذخیره کنید.',
         },
       }));
       return;
@@ -734,13 +767,18 @@ export function ProjectPromptStudio({
         error: '',
       },
     }));
+    const startWithGroq = aiProviderMode === 'groq' || (aiProviderMode === 'auto' && !geminiApiKey && Boolean(groqApiKey));
     setGeminiRunningProjectId(targetProjectId);
     setGeminiProgress({
-      stage: 'plan',
+      stage: 'prepare_context',
       round: 1,
-      maxRounds: 3,
-      messageFa: 'مرحله ۱/۴: طراحی کوئری‌های علمی و ابزارها با Gemini…',
-      progressPct: 10,
+      maxRounds: 6,
+      messageFa: startWithGroq
+        ? `آماده‌سازی مدیر پژوهش Groq (${groqModel || GROQ_DEFAULT_MODEL})…`
+        : 'آماده‌سازی مدیر پژوهش و کوئری‌های موتورهای داخلی…',
+      progressPct: 8,
+      activeProvider: startWithGroq ? 'groq' : 'gemini',
+      activeModel: startWithGroq ? groqModel || GROQ_DEFAULT_MODEL : undefined,
     });
 
     const voiceSummary = hasVoiceCardContent(voiceCard)
@@ -767,7 +805,10 @@ export function ProjectPromptStudio({
         {
           topic: topicText,
           manualBrief: combinedBrief,
-          geminiApiKey,
+          geminiApiKey: geminiApiKey || '',
+          groqApiKey: groqApiKey || undefined,
+          groqModel: groqModel || GROQ_DEFAULT_MODEL,
+          aiProviderMode,
           youtubeApiKey: youtubeApiKey || undefined,
           selectedModel: geminiSelectedModel,
           discoveredModels: geminiDiscoveredModels,
@@ -813,8 +854,16 @@ export function ProjectPromptStudio({
         void setGeminiDiscoveredModels(res.discoveredModelsUsed);
       }
       void persistGeminiQuotaLedger();
-      markGemini('Connected');
-      recordGeminiTelemetry(res.modelUsed, fallbackNote);
+      if (res.providerUsed === 'groq') {
+        markGroq('Connected');
+        recordGroqTelemetry(
+          res.modelUsed,
+          res.failoverEvent ? `Failover from Gemini (${res.failoverEvent.stage})` : '',
+        );
+      } else {
+        markGemini('Connected');
+        recordGeminiTelemetry(res.modelUsed, fallbackNote);
+      }
       setProjectGeminiResearch(targetProjectId, res);
       setGeminiByProject((prev) => ({
         ...prev,
@@ -831,10 +880,16 @@ export function ProjectPromptStudio({
         return;
       }
       void persistGeminiQuotaLedger();
-      const msg = err instanceof Error ? err.message : 'تحقیق هوشمند Gemini کامل نشد.';
-      if (msg.includes('نامعتبر') || msg.includes('invalid')) markGemini('Invalid');
-      else if (msg.includes('سهمیه روزانه')) markGemini('Quota');
-      else if (geminiStatus === 'Quota') markGemini('Not tested');
+      const msg = err instanceof Error ? err.message : 'تحقیق هوشمند AI کامل نشد.';
+      if (msg.includes('نامعتبر') || msg.includes('invalid')) {
+        if (startWithGroq) markGroq('Invalid');
+        else markGemini('Invalid');
+      } else if (msg.includes('سهمیه روزانه')) {
+        if (startWithGroq) markGroq('Quota');
+        else markGemini('Quota');
+      } else if (!startWithGroq && geminiStatus === 'Quota') {
+        markGemini('Not tested');
+      }
       if (mountedRef.current) {
         setGeminiByProject((prev) => ({
           ...prev,
@@ -858,14 +913,36 @@ export function ProjectPromptStudio({
     const targetProjectId = project.id;
     const text = scriptCheckInput.trim();
     if (!text) return;
-    const geminiApiKey = await getGeminiKey();
+    const [geminiApiKey, groqApiKey] = await Promise.all([getGeminiKey(), getGroqKey()]);
     if (!mountedRef.current) return;
-    if (!geminiApiKey) {
+    if (aiProviderMode === 'groq' && !groqApiKey) {
+      setGeminiScriptAuditByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          result: prev[targetProjectId]?.result ?? null,
+          error: 'برای تحلیل با Groq، ابتدا کلید Groq API را در تنظیمات ذخیره کنید.',
+          busy: false,
+        },
+      }));
+      return;
+    }
+    if (aiProviderMode === 'gemini' && !geminiApiKey) {
       setGeminiScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
           result: prev[targetProjectId]?.result ?? null,
           error: 'برای تحلیل عمیق، ابتدا کلید Gemini API را در تنظیمات ذخیره کنید.',
+          busy: false,
+        },
+      }));
+      return;
+    }
+    if (aiProviderMode === 'auto' && !geminiApiKey && !groqApiKey) {
+      setGeminiScriptAuditByProject((prev) => ({
+        ...prev,
+        [targetProjectId]: {
+          result: prev[targetProjectId]?.result ?? null,
+          error: 'برای تحلیل عمیق، ابتدا کلید Gemini یا Groq API را در تنظیمات ذخیره کنید.',
           busy: false,
         },
       }));
@@ -912,7 +989,10 @@ export function ProjectPromptStudio({
         {
           scriptText: text,
           topic: project.name,
-          geminiApiKey,
+          geminiApiKey: geminiApiKey || '',
+          groqApiKey: groqApiKey || undefined,
+          groqModel: groqModel || GROQ_DEFAULT_MODEL,
+          aiProviderMode,
           selectedModel: geminiSelectedModel,
           discoveredModels: geminiDiscoveredModels,
           pillar: built.resolvedPillar.id,
@@ -936,8 +1016,13 @@ export function ProjectPromptStudio({
           ? `Fallback: ${res.fallbackHistory.map((e) => `${e.fromModel}→${e.toModel} (${e.reason})`).join(', ')}`
           : '';
       void persistGeminiQuotaLedger();
-      markGemini('Connected');
-      recordGeminiTelemetry(res.modelUsed, fallbackNote);
+      if (res.providerUsed === 'groq') {
+        markGroq('Connected');
+        recordGroqTelemetry(res.modelUsed, '');
+      } else {
+        markGemini('Connected');
+        recordGeminiTelemetry(res.modelUsed, fallbackNote);
+      }
       setGeminiScriptAuditByProject((prev) => ({
         ...prev,
         [targetProjectId]: {
@@ -1037,7 +1122,7 @@ export function ProjectPromptStudio({
       ]
     : geminiResult
       ? [
-          `مدل Gemini: ${geminiResult.modelUsed}`,
+          `${geminiResult.providerUsed === 'groq' ? 'Groq' : 'Gemini'}: ${geminiResult.modelUsed}`,
           `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.youtubeSearch.includedCount : geminiResult.counts.youtubeAccepted} یوتیوب`,
           `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.opportunityRadar.includedCount + geminiResult.researchSnapshot.pythonScout.includedCount : geminiResult.counts.radarAccepted + geminiResult.counts.pythonAccepted} رادار/پایتون`,
           `${geminiResult.researchSnapshot ? geminiResult.researchSnapshot.channelAnalyzer.includedCount : geminiResult.counts.channelsAccepted} کانال`,
@@ -1373,14 +1458,54 @@ export function ProjectPromptStudio({
             زنده وب علمی انجام می‌دهد و سپس کامپایلر محلی پرامپت کامل را می‌سازد.
           </Text>
 
-          {!geminiConfigured && (
+          <View style={styles.segmentTrack}>
+            {(
+              [
+                { id: 'auto' as const, label: 'Auto (Gemini→Groq)' },
+                { id: 'gemini' as const, label: 'Gemini' },
+                { id: 'groq' as const, label: 'Groq (gpt-oss-120b)' },
+              ] satisfies readonly { id: AiProviderMode; label: string }[]
+            ).map((opt) => {
+              const selected = aiProviderMode === opt.id;
+              return (
+                <PressableFeedback
+                  key={opt.id}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => {
+                    void setAiProviderMode(opt.id);
+                  }}
+                  style={[styles.segmentOption, selected && styles.segmentOptionActive]}
+                >
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.segmentOptionText,
+                      styles.enLtr,
+                      selected && styles.segmentOptionTextActive,
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </PressableFeedback>
+              );
+            })}
+          </View>
+
+          {((aiProviderMode === 'gemini' && !geminiConfigured) ||
+            (aiProviderMode === 'groq' && !groqConfigured) ||
+            (aiProviderMode === 'auto' && !geminiConfigured && !groqConfigured)) && (
             <View style={styles.extractionBanner}>
               <View style={styles.extractionBannerTextCol}>
                 <Text style={[styles.extractionTitle, styles.faRtl]}>
-                  کلید Gemini API تنظیم نشده است
+                  {aiProviderMode === 'groq'
+                    ? 'کلید Groq API تنظیم نشده است'
+                    : aiProviderMode === 'gemini'
+                      ? 'کلید Gemini API تنظیم نشده است'
+                      : 'کلید Gemini یا Groq API تنظیم نشده است'}
                 </Text>
                 <Text style={[styles.extractionSub, styles.faRtl]}>
-                  برای تحقیق هوشمند و تحلیل عمیق «تست AI»، کلید رایگان خود را در تنظیمات ثبت کنید.
+                  برای تحقیق هوشمند و تحلیل عمیق «تست AI»، کلید API خود را در تنظیمات ثبت کنید.
                 </Text>
               </View>
               <Action
@@ -1443,13 +1568,19 @@ export function ProjectPromptStudio({
                 <ActivityIndicator size="small" color={palette.nebula} />
                 <Text style={[styles.liveProgressText, styles.faRtl]}>
                   {displayFaText(geminiProgress.messageFa)}
-                  {geminiProgress.activeModel ? ` (${geminiProgress.activeModel})` : ''}
+                  {geminiProgress.activeModel
+                    ? ` (${geminiProgress.activeProvider === 'groq' ? 'Groq · ' : ''}${geminiProgress.activeModel})`
+                    : ''}
                 </Text>
                 <Text style={styles.liveProgressPct}>{geminiProgress.progressPct}%</Text>
               </View>
               <Text style={[styles.liveQueryText, styles.enLtr]}>
                 Stage: {geminiProgress.stage} · Cycle {geminiProgress.round}/
                 {geminiProgress.maxRounds}
+                {typeof geminiProgress.schedulerWaitRemainingSec === 'number' &&
+                geminiProgress.schedulerWaitRemainingSec > 0
+                  ? ` · AI cooldown wait: ${geminiProgress.schedulerWaitRemainingSec}s`
+                  : ''}
               </Text>
               <View style={styles.liveTrack}>
                 <View
@@ -1468,6 +1599,7 @@ export function ProjectPromptStudio({
                 <CheckCircle2 size={14} color={palette.live} strokeWidth={2} />
                 <View style={{ flex: 1, gap: 2 }}>
                   <Text style={[styles.liveQueryText, styles.enLtr]}>
+                    {geminiResult.providerUsed === 'groq' ? 'GROQ · ' : ''}
                     {geminiResult.modelUsed} · R{geminiResult.roundsCompleted}
                     {typeof geminiResult.refinementCyclesCompleted === 'number'
                       ? ` (refine ${geminiResult.refinementCyclesCompleted})`
@@ -1556,6 +1688,13 @@ export function ProjectPromptStudio({
                   </View>
                 )}
 
+              {geminiResult.failoverEvent && (
+                <Text style={[styles.liveWarnText, styles.enLtr]}>
+                  • Auto Failover: {geminiResult.failoverEvent.fromProvider.toUpperCase()} →{' '}
+                  {geminiResult.failoverEvent.toProvider.toUpperCase()} at stage{' '}
+                  {geminiResult.failoverEvent.stage} ({geminiResult.failoverEvent.errorKind})
+                </Text>
+              )}
               {geminiResult.groundingWarning && (
                 <Text style={[styles.liveWarnText, styles.faRtl]}>
                   {displayFaText(`• ${geminiResult.groundingWarning}`)}
@@ -1569,6 +1708,18 @@ export function ProjectPromptStudio({
 
               {geminiProofExpanded && (
                 <View style={styles.auditList}>
+                  {geminiResult.schedulerStats && (
+                    <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
+                      Scheduler → {geminiResult.schedulerStats.totalScheduledCalls} AI calls ·{' '}
+                      {Math.round(geminiResult.schedulerStats.minIntervalMs / 1000)}s spacing ·{' '}
+                      {geminiResult.schedulerStats.waitsCount ??
+                        geminiResult.schedulerStats.waitEvents.length}{' '}
+                      waits ({Math.round(geminiResult.schedulerStats.totalWaitMs / 1000)}s)
+                      {geminiResult.tokenBudgetReport
+                        ? ` · Est. tokens: ${(geminiResult.tokenBudgetReport.totalEstimatedPromptTokens ?? 0).toLocaleString('en-US')} (compactions=${geminiResult.tokenBudgetReport.compactionsApplied ?? geminiResult.tokenBudgetReport.calls.filter((c) => c.compacted).length})`
+                        : ''}
+                    </Text>
+                  )}
                   {geminiResult.initialPlan && (
                     <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
                       Initial Plan → {geminiResult.initialPlan.topicInterpretation}
@@ -2631,7 +2782,7 @@ export function ProjectPromptStudio({
           <CheckCircle2 size={15} color={palette.live} strokeWidth={2} />
           <Text style={[styles.noticeText, styles.faRtl, { color: palette.live }]}>
             {displayFaText(
-              `پرامپت متصل به تحقیق تأییدشده Gemini (${geminiResult.modelUsed}) — تغییر تنظیمات پایین پرامپت را آنی به‌روز می‌کند.`,
+              `پرامپت متصل به تحقیق تأییدشده ${geminiResult.providerUsed === 'groq' ? 'Groq' : 'Gemini'} (${geminiResult.modelUsed}) — تغییر تنظیمات پایین پرامپت را آنی به‌روز می‌کند.`,
             )}
           </Text>
         </View>
@@ -3215,7 +3366,10 @@ export function ProjectPromptStudio({
             compact
             configured={geminiConfigured}
             status={geminiStatus}
-            accessibilityLabel="Configure Gemini API key in Settings"
+            groqConfigured={groqConfigured}
+            groqStatus={groqStatus}
+            aiProviderMode={aiProviderMode}
+            accessibilityLabel="Configure AI Research API keys in Settings"
             onPress={() => router.navigate({ pathname: '/library', params: { setupGemini: '1' } })}
           />
           {/* Single unified interactive Readiness pill — toggles checklist drawer */}

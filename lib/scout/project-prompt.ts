@@ -1371,20 +1371,54 @@ function formatEnrichedDataPacket(params: {
 
       const directorPlan = geminiResearch.initialPlan;
       const budget = geminiResearch.budgetSummary;
-      if (directorPlan || budget || geminiResearch.stopReason || geminiResearch.orchestrationMode) {
+      if (
+        directorPlan ||
+        budget ||
+        geminiResearch.stopReason ||
+        geminiResearch.orchestrationMode ||
+        geminiResearch.providerUsed ||
+        geminiResearch.failoverEvent ||
+        geminiResearch.schedulerStats ||
+        geminiResearch.tokenBudgetReport
+      ) {
         lines.push('', '### Research Director Orchestration & Execution Telemetry');
         const modeLabel = geminiResearch.orchestrationMode ?? 'function_calling';
         const stopLabel = geminiResearch.stopReason ?? 'completed';
         const cycles = geminiResearch.refinementCyclesCompleted ?? 0;
         const rounds = geminiResearch.roundsCompleted;
         const suffLabel = geminiResearch.sufficiencyStatus ?? (geminiResearch.sufficiencyMet ? 'sufficient' : 'incomplete');
-        const execSource = geminiResearch.lastPlan.executionSource ?? (geminiResearch.fallbackUsed ? 'fallback' : 'gemini');
+        const execSource =
+          geminiResearch.lastPlan.executionSource ??
+          (geminiResearch.fallbackUsed ? 'fallback' : (geminiResearch.providerUsed ?? 'gemini'));
+        const providerLabel = (geminiResearch.providerUsed ?? 'gemini').toUpperCase();
+        const modelLabel =
+          geminiResearch.modelUsed || (providerLabel === 'GROQ' ? 'openai/gpt-oss-120b' : 'unknown');
+        lines.push(
+          `- **AI Provider & Model:** ${providerLabel} (\`${modelLabel}\`)${geminiResearch.aiProviderMode ? ` | **Provider Mode:** \`${geminiResearch.aiProviderMode}\`` : ''}${geminiResearch.failoverEvent ? ` | **Failover:** ${geminiResearch.failoverEvent.fromProvider.toUpperCase()}→${geminiResearch.failoverEvent.toProvider.toUpperCase()} at \`${geminiResearch.failoverEvent.stage}\` (${geminiResearch.failoverEvent.errorKind})` : ''}`,
+        );
         lines.push(
           `- **Mode:** \`${modeLabel}\` | **Execution Source:** \`${execSource}\`${geminiResearch.fallbackUsed ? ` (FALLBACK: ${geminiResearch.fallbackReason ?? 'deterministic engine fallback'})` : ''} | **Stop Reason:** \`${stopLabel}\` | **Sufficiency:** \`${suffLabel}\`${geminiResearch.sufficiencyReason ? ` (${geminiResearch.sufficiencyReason})` : ''} | **Refinement Cycles:** ${cycles} | **Rounds:** ${rounds} | **Live Web Grounding:** \`${liveStatus}\``,
         );
+        if (geminiResearch.schedulerStats) {
+          const st = geminiResearch.schedulerStats;
+          const waitsCount = st.waitsCount ?? st.waitEvents.length;
+          lines.push(
+            `- **Scheduler:** ${st.totalScheduledCalls} calls (min interval ${Math.round(st.minIntervalMs / 1000)}s, waits ${waitsCount}, total waited ${Math.round(st.totalWaitMs / 1000)}s)`,
+          );
+        }
+        if (geminiResearch.tokenBudgetReport) {
+          const tb = geminiResearch.tokenBudgetReport;
+          const peak =
+            tb.peakCallTokens ?? Math.max(0, ...tb.calls.map((c) => c.estimatedPromptTokens));
+          const compactions = tb.compactionsApplied ?? tb.calls.filter((c) => c.compacted).length;
+          lines.push(
+            `- **Est. AI prompt tokens:** ${tb.totalEstimatedPromptTokens.toLocaleString('en-US')} total across ${tb.calls.length} calls (peak ${peak.toLocaleString('en-US')}, compactions ${compactions})`,
+          );
+        }
         if (budget) {
           const attemptsUsed = budget.httpAttemptsUsed ?? budget.httpAttempts ?? 0;
           const geminiCalls = budget.geminiApiCalls ?? attemptsUsed;
+          const groqCalls = budget.groqApiCalls ?? 0;
           const turns = budget.logicalGeminiTurns ?? rounds;
           const fcCount = budget.functionCallInvocations ?? 0;
           const totalCalls = budget.localToolExecutions ?? budget.totalToolCalls ?? budget.toolCallsTotal ?? 0;
@@ -1399,8 +1433,9 @@ function formatEnrichedDataPacket(params: {
           const extUsed = budget.externalHydrationsUsed ?? budget.externalHydratedCount ?? 0;
           const extMax = budget.maxExternalHydrations ?? 3;
           const extCalls = budget.externalHydrationCalls ?? extUsed;
+          const groqStatPart = groqCalls > 0 || providerLabel === 'GROQ' ? ` | Groq API calls: ${groqCalls}` : '';
           lines.push(
-            `- **Execution Budget:** HTTP transport attempts ${attemptsUsed}/${budget.maxHttpAttempts} | Gemini API calls: ${geminiCalls} (turns: ${turns}, fn invocations: ${fcCount}) | Local tool executions: ${totalCalls} (YT=${ytCalls}, Radar=${radCalls}, Python=${pyCalls}, Channel=${chCalls}, VideoIntel=${viCalls}) | YouTube search calls: ${ytQuotaUsed}/${ytQuotaMax} | External hydrations: ${extUsed}/${extMax} (${extCalls} transport calls)`,
+            `- **Execution Budget:** HTTP transport attempts ${attemptsUsed}/${budget.maxHttpAttempts} | Gemini API calls: ${geminiCalls}${groqStatPart} (turns: ${turns}, fn invocations: ${fcCount}) | Local tool executions: ${totalCalls} (YT=${ytCalls}, Radar=${radCalls}, Python=${pyCalls}, Channel=${chCalls}, VideoIntel=${viCalls}) | YouTube search calls: ${ytQuotaUsed}/${ytQuotaMax} | External hydrations: ${extUsed}/${extMax} (${extCalls} transport calls)`,
           );
         }
         if (directorPlan) {
@@ -2754,14 +2789,18 @@ export function buildPersianAuditFollowUpPrompt(params: {
           const countsSummaryLine = gemini.researchSnapshot
             ? `وضعیت ۴ موتور داخلی: یوتیوب ${gemini.researchSnapshot.youtubeSearch.includedCount} (${gemini.researchSnapshot.youtubeSearch.status}) · رادار ${gemini.researchSnapshot.opportunityRadar.includedCount} (${gemini.researchSnapshot.opportunityRadar.status}) · پایتون ${gemini.researchSnapshot.pythonScout.includedCount} (${gemini.researchSnapshot.pythonScout.status}) · کانال ${gemini.researchSnapshot.channelAnalyzer.includedCount} (${gemini.researchSnapshot.channelAnalyzer.status}) · وضعیت وب زنده: ${gemini.liveResearchStatus ?? 'ungrounded'} · یافته‌های وب ${gemini.counts.webFindingsCount} · نویز حذف‌شده ${gemini.counts.rejectedTotal}`
             : `وضعیت منابع: یوتیوب ${gemini.counts.youtubeAccepted} · رادار ${gemini.counts.radarAccepted} · پایتون ${gemini.counts.pythonAccepted} · کانال ${gemini.counts.channelsAccepted} · اخبار علمی ${gemini.counts.spaceNewsAccepted ?? 0} · اخبار یوتیوب ${gemini.counts.youtubeNewsAccepted ?? 0} · یافته‌های وب ${gemini.counts.webFindingsCount} · نویز حذف‌شده ${gemini.counts.rejectedTotal}`;
+          const providerTag = gemini.providerUsed === 'groq' ? 'Groq' : 'Gemini';
           return [
-            `\n## خلاصه تحقیق ممیزی‌شده با Gemini (مدل: ${gemini.modelUsed})`,
+            `\n## خلاصه تحقیق ممیزی‌شده با ${providerTag} (مدل: ${gemini.modelUsed})`,
             countsSummaryLine,
+            gemini.failoverEvent
+              ? `فیل‌اور خودکار: ${gemini.failoverEvent.fromProvider.toUpperCase()} → ${gemini.failoverEvent.toProvider.toUpperCase()} در مرحله ${gemini.failoverEvent.stage} (${gemini.failoverEvent.errorKind})`
+              : '',
             gemini.audit.completenessNoteFa
               ? `ارزیابی داده: ${gemini.audit.completenessNoteFa}`
               : '',
             gemini.groundingWarning ? `هشدار جستجوی وب: ${gemini.groundingWarning}` : '',
-            brief?.persianSummaryFa ? `جمع‌بندی تحلیلی Gemini: ${brief.persianSummaryFa}` : '',
+            brief?.persianSummaryFa ? `جمع‌بندی تحلیلی ${providerTag}: ${brief.persianSummaryFa}` : '',
             brief?.unfairAdvantageAngle
               ? `زاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}`
               : '',

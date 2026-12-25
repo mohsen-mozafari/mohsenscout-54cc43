@@ -256,12 +256,15 @@ const projectLiveResearchCacheEntrySchema = z.object({
 
 const geminiYouTubeSearchPlanSchema = z.object({
   query: z.string(),
-  order: z.enum(['relevance', 'date', 'viewCount']),
+  order: z.enum(['relevance', 'date', 'viewCount', 'rating']),
   duration: z.enum(['any', 'short', 'medium', 'long']),
   days: z.number(),
   count: z.number(),
-  language: z.enum(['en', '']),
-  region: z.enum(['', 'US', 'GB']),
+  language: z.enum(['en', 'fa', '']),
+  region: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']),
+  definition: z.enum(['any', 'high']).optional(),
+  caption: z.enum(['any', 'closedCaption']).optional(),
+  eventType: z.enum(['any', 'live', 'upcoming']).optional(),
 });
 
 const geminiRadarPlanSchema = z.object({
@@ -270,7 +273,8 @@ const geminiRadarPlanSchema = z.object({
   duration: z.enum(['any', 'short', 'medium', 'long']),
   days: z.number(),
   count: z.number(),
-  language: z.enum(['en', '']),
+  language: z.enum(['en', 'fa', '']),
+  region: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
 });
 
 const geminiPythonScoutPlanSchema = z.object({
@@ -307,6 +311,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     ])
     .optional(),
   sufficiencyReason: z.string().optional(),
+  missingCategories: z.array(z.string()).optional(),
   stopReason: z
     .enum([
       'sufficiency_met',
@@ -336,6 +341,97 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
       rationaleFa: z.string().optional(),
     })
     .optional(),
+  providerUsed: z.enum(['gemini', 'groq']).optional(),
+  aiProviderMode: z.enum(['auto', 'gemini', 'groq']).optional(),
+  failoverEvent: z
+    .object({
+      fromProvider: z.enum(['gemini', 'groq']),
+      toProvider: z.enum(['gemini', 'groq']),
+      stage: z.enum([
+        'prepare_context',
+        'plan',
+        'planning_request',
+        'execute_engines',
+        'retry_engines',
+        'inspect_results',
+        'channel_analysis',
+        'scheduler_wait',
+        'web_research',
+        'curation_synthesis',
+        'refine_loop',
+        'live_grounding',
+        'synthesize',
+        'sufficiency_gate',
+        'follow_up_engines',
+        'compile_prompt',
+        'done',
+      ]),
+      reason: z.string(),
+      errorKind: z.string(),
+      at: z.number(),
+    })
+    .optional(),
+  schedulerStats: z
+    .object({
+      minIntervalMs: z.number(),
+      totalScheduledCalls: z.number(),
+      totalWaitMs: z.number(),
+      waitEvents: z.array(
+        z.object({
+          callIndex: z.number(),
+          provider: z.enum(['gemini', 'groq']),
+          stage: z.string(),
+          waitedMs: z.number(),
+          elapsedSincePrevStartMs: z.number(),
+        }),
+      ),
+    })
+    .optional(),
+  tokenBudgetReport: z
+    .object({
+      totalPromptChars: z.number(),
+      totalEstimatedPromptTokens: z.number(),
+      calls: z.array(
+        z.object({
+          stage: z.string(),
+          provider: z.enum(['gemini', 'groq']),
+          model: z.string(),
+          promptChars: z.number(),
+          estimatedPromptTokens: z.number(),
+          compacted: z.boolean(),
+        }),
+      ),
+    })
+    .optional(),
+  stageHistory: z
+    .array(
+      z.object({
+        stage: z.enum([
+          'prepare_context',
+          'plan',
+          'planning_request',
+          'execute_engines',
+          'retry_engines',
+          'inspect_results',
+          'channel_analysis',
+          'scheduler_wait',
+          'web_research',
+          'curation_synthesis',
+          'refine_loop',
+          'live_grounding',
+          'synthesize',
+          'sufficiency_gate',
+          'follow_up_engines',
+          'compile_prompt',
+          'done',
+        ]),
+        provider: z.enum(['gemini', 'groq']).optional(),
+        model: z.string().optional(),
+        at: z.number(),
+        note: z.string().optional(),
+      }),
+    )
+    .optional(),
   modelUsed: z.string(),
   grounded: z.boolean(),
   groundingWarning: z.string().optional(),
@@ -350,7 +446,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
   fallbackReason: z.string().optional(),
   lastPlan: z.object({
     rationaleFa: z.string(),
-    executionSource: z.enum(['gemini', 'fallback', 'mixed']).optional(),
+    executionSource: z.enum(['gemini', 'groq', 'fallback', 'mixed']).optional(),
     youtubeSearch: geminiYouTubeSearchPlanSchema,
     opportunityRadar: geminiRadarPlanSchema,
     channelAnalyzerTargets: z.array(z.string()),
@@ -358,7 +454,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
       .array(
         z.object({
           target: z.string(),
-          executionSource: z.enum(['gemini', 'fallback', 'auto']),
+          executionSource: z.enum(['gemini', 'groq', 'fallback', 'auto']),
         }),
       )
       .optional(),
@@ -373,21 +469,21 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
     executedYoutubeRuns: z
       .array(
         geminiYouTubeSearchPlanSchema.extend({
-          executionSource: z.enum(['gemini', 'fallback', 'auto']).optional(),
+          executionSource: z.enum(['gemini', 'groq', 'fallback', 'auto']).optional(),
         }),
       )
       .optional(),
     executedRadarRuns: z
       .array(
         geminiRadarPlanSchema.extend({
-          executionSource: z.enum(['gemini', 'fallback', 'auto']).optional(),
+          executionSource: z.enum(['gemini', 'groq', 'fallback', 'auto']).optional(),
         }),
       )
       .optional(),
     executedPythonRuns: z
       .array(
         geminiPythonScoutPlanSchema.extend({
-          executionSource: z.enum(['gemini', 'fallback', 'auto']).optional(),
+          executionSource: z.enum(['gemini', 'groq', 'fallback', 'auto']).optional(),
         }),
       )
       .optional(),
@@ -563,11 +659,12 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
         count: z.number().optional(),
         durationMs: z.number().optional(),
         argsSummary: z.string().optional(),
-        executionSource: z.enum(['gemini', 'fallback', 'auto']).optional(),
+        executionSource: z.enum(['gemini', 'groq', 'fallback', 'auto']).optional(),
         requestedArgs: z.record(z.string(), z.unknown()).optional(),
         actualArgs: z.record(z.string(), z.unknown()).optional(),
         fromCache: z.boolean().optional(),
         retrievedAt: z.string().optional(),
+        retryAttempts: z.number().optional(),
       }),
     )
     .optional(),
@@ -578,6 +675,7 @@ const geminiResearchResultSchema: z.ZodType<GeminiResearchResult> = z.object({
       httpAttempts: z.number().optional(),
       maxHttpAttempts: z.number(),
       geminiApiCalls: z.number().optional(),
+      groqApiCalls: z.number().optional(),
       logicalGeminiTurns: z.number().optional(),
       functionCallInvocations: z.number().optional(),
       localToolExecutions: z.number().optional(),

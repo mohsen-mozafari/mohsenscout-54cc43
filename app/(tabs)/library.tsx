@@ -76,6 +76,7 @@ import {
   buildGeminiFallbackChain,
   geminiWebSession,
   getGeminiKey,
+  getGroqKey,
   isSupportedGeminiTextModelId,
   normalizeGeminiModelId,
   persistGeminiQuotaLedger,
@@ -83,6 +84,7 @@ import {
   useGeminiConnection,
 } from '@/lib/scout/gemini-connection';
 import { getGlobalGeminiQuotaLedger } from '@/lib/scout/gemini-quota-manager';
+import { GROQ_DEFAULT_MODEL, testGroqKey } from '@/lib/scout/groq-client';
 import {
   formatProjectMarkdown,
   formatVideoBrief,
@@ -273,6 +275,12 @@ export default function Library() {
   const geminiDiscoveredModels = useGeminiConnection((s) => s.discoveredModels);
   const geminiLastUsedModel = useGeminiConnection((s) => s.lastUsedModel);
   const geminiLastFallbackNote = useGeminiConnection((s) => s.lastFallbackNote);
+  const groqConfigured = useGeminiConnection((s) => s.groqConfigured);
+  const groqStatus = useGeminiConnection((s) => s.groqStatus);
+  const groqModel = useGeminiConnection((s) => s.groqModel);
+  const groqLastUsedModel = useGeminiConnection((s) => s.groqLastUsedModel);
+  const groqRateLimitNote = useGeminiConnection((s) => s.groqRateLimitNote);
+  const aiProviderMode = useGeminiConnection((s) => s.aiProviderMode);
   const initGemini = useGeminiConnection((s) => s.initialize);
   const replaceGeminiKey = useGeminiConnection((s) => s.replaceKey);
   const removeGeminiKey = useGeminiConnection((s) => s.removeKey);
@@ -280,6 +288,11 @@ export default function Library() {
   const setGeminiSelectedModel = useGeminiConnection((s) => s.setSelectedModel);
   const setGeminiDiscoveredModels = useGeminiConnection((s) => s.setDiscoveredModels);
   const recordGeminiTelemetry = useGeminiConnection((s) => s.recordRunTelemetry);
+  const replaceGroqKey = useGeminiConnection((s) => s.replaceGroqKey);
+  const removeGroqKey = useGeminiConnection((s) => s.removeGroqKey);
+  const markGroq = useGeminiConnection((s) => s.markGroq);
+  const setAiProviderMode = useGeminiConnection((s) => s.setAiProviderMode);
+  const recordGroqTelemetry = useGeminiConnection((s) => s.recordGroqTelemetry);
   const spaceAt = useNews((s) => s.space.updated);
   const youtubeAt = useNews((s) => s.youtube.updated);
   const clearFeed = useNews((s) => s.clear);
@@ -353,6 +366,10 @@ export default function Library() {
   const [geminiKeyError, setGeminiKeyError] = useState('');
   const [geminiKeyNotice, setGeminiKeyNotice] = useState('');
   const [geminiCustomModel, setGeminiCustomModel] = useState('');
+  const [groqKeyInput, setGroqKeyInput] = useState('');
+  const [groqKeyBusy, setGroqKeyBusy] = useState('');
+  const [groqKeyError, setGroqKeyError] = useState('');
+  const [groqKeyNotice, setGroqKeyNotice] = useState('');
   const [cacheState, setCacheState] = useState('');
   const [cacheBusy, setCacheBusy] = useState(false);
   const [clearingWorkbooks, setClearingWorkbooks] = useState(false);
@@ -797,6 +814,61 @@ export default function Library() {
       setGeminiKeyError(msg);
     } finally {
       if (mountedRef.current) setGeminiKeyBusy('');
+    }
+  };
+
+  const groqKeyAction = async (action: 'save' | 'test' | 'remove') => {
+    if (groqKeyBusy) return;
+    setGroqKeyError('');
+    setGroqKeyNotice('');
+    setGroqKeyBusy(action);
+    try {
+      if (action === 'save') {
+        const trimmed = groqKeyInput.trim();
+        if (!trimmed) {
+          setGroqKeyError('ابتدا کلید Groq API را وارد کنید.');
+          return;
+        }
+        await replaceGroqKey(trimmed);
+        if (!mountedRef.current) return;
+        setGroqKeyInput('');
+        setGroqKeyNotice('کلید Groq با موفقیت ذخیره شد. برای اطمینان دکمه Test Groq را بزنید.');
+      } else if (action === 'remove') {
+        await removeGroqKey();
+        if (!mountedRef.current) return;
+        setGroqKeyInput('');
+        setGroqKeyNotice('کلید Groq حذف شد.');
+      } else {
+        const current = await getGroqKey();
+        if (!mountedRef.current) return;
+        if (!current) {
+          setGroqKeyError('ابتدا کلید Groq API را ذخیره کنید.');
+          return;
+        }
+        const res = await testGroqKey(current, { model: groqModel || GROQ_DEFAULT_MODEL });
+        if (!mountedRef.current) return;
+        const limitParts: string[] = [];
+        if (typeof res.rateLimit?.remainingRequests === 'number') {
+          limitParts.push(`req=${res.rateLimit.remainingRequests}`);
+        }
+        if (typeof res.rateLimit?.remainingTokens === 'number') {
+          limitParts.push(`tok=${res.rateLimit.remainingTokens}`);
+        }
+        const limitNote = limitParts.join(', ');
+        markGroq('Connected');
+        recordGroqTelemetry(res.model, limitNote);
+        setGroqKeyNotice(
+          `اتصال به Groq برقرار شد (${res.model})${limitNote ? ` · سهمیه باقی‌مانده: ${limitNote}` : ''}.`,
+        );
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const msg = err instanceof Error ? err.message : 'بررسی کلید Groq ناموفق بود.';
+      if (msg.includes('نامعتبر') || msg.toLowerCase().includes('invalid')) markGroq('Invalid');
+      else if (msg.includes('سهمیه') || msg.toLowerCase().includes('rate limit')) markGroq('Quota');
+      setGroqKeyError(msg);
+    } finally {
+      if (mountedRef.current) setGroqKeyBusy('');
     }
   };
 
@@ -2072,6 +2144,145 @@ export default function Library() {
                     <Text style={[ui.small, deskUi.small]}>
                       Last used: {geminiLastUsedModel}
                       {geminiLastFallbackNote ? ` · ${geminiLastFallbackNote}` : ''}
+                    </Text>
+                  )}
+
+                  <View
+                    style={{
+                      height: 1,
+                      backgroundColor: palette.line,
+                      marginVertical: 8,
+                    }}
+                  />
+
+                  <Choices<'auto' | 'gemini' | 'groq'>
+                    label="AI Research Director Provider Mode"
+                    choices={[
+                      { value: 'auto', label: 'Auto (Gemini→Groq)' },
+                      { value: 'gemini', label: 'Gemini only' },
+                      { value: 'groq', label: 'Groq only' },
+                    ]}
+                    value={aiProviderMode}
+                    onChange={(next) => {
+                      void setAiProviderMode(next);
+                    }}
+                  />
+
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 8,
+                    }}
+                  >
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 7 }}>
+                      <Sparkles color={palette.nebula} size={16} strokeWidth={2} />
+                      <Text style={[ui.label, deskUi.label]}>
+                        Groq API ({groqModel || GROQ_DEFAULT_MODEL})
+                      </Text>
+                    </View>
+                    <Text
+                      style={[
+                        ui.small,
+                        {
+                          color:
+                            groqStatus === 'Connected'
+                              ? palette.live
+                              : groqStatus === 'Invalid'
+                                ? palette.danger
+                                : groqStatus === 'Quota'
+                                  ? palette.amber
+                                  : palette.quiet,
+                          fontWeight: '700',
+                        },
+                      ]}
+                    >
+                      {groqStatus}
+                    </Text>
+                  </View>
+
+                  <Text
+                    style={[
+                      ui.small,
+                      deskUi.small,
+                      {
+                        fontFamily: faFont.regular,
+                        writingDirection: 'rtl',
+                        textAlign: 'right',
+                      },
+                    ]}
+                  >
+                    ارائه‌دهنده جایگزین یا مستقل برای مدیر پژوهش ۶ مرحله‌ای با مدل{' '}
+                    {groqModel || GROQ_DEFAULT_MODEL} و جستجوی زنده وب (در حالت Auto، در صورت خطای
+                    سهمیه یا محدودیت Gemini به‌صورت خودکار به Groq منتقل می‌شود).
+                  </Text>
+
+                  <TextField>
+                    <Label>
+                      <Text style={[ui.label, deskUi.label]}>Groq API Key</Text>
+                    </Label>
+                    <Input
+                      style={styles.keyInput}
+                      value={groqKeyInput}
+                      placeholder={
+                        groqConfigured ? 'Enter a replacement Groq key' : 'gsk_... (BYOK)'
+                      }
+                      placeholderTextColor={palette.quiet}
+                      onChangeText={setGroqKeyInput}
+                      secureTextEntry
+                      autoCorrect={false}
+                      autoCapitalize="none"
+                    />
+                  </TextField>
+                  {geminiWebSession && (
+                    <Text style={[ui.small, deskUi.small]}>
+                      Web mode keeps your Groq key in memory for this tab only until reload.
+                    </Text>
+                  )}
+                  {!!groqKeyError && <ErrorBanner>{groqKeyError}</ErrorBanner>}
+                  {!!groqKeyNotice && (
+                    <Text
+                      style={[
+                        ui.small,
+                        {
+                          color: palette.live,
+                          fontFamily: faFont.regular,
+                          writingDirection: 'rtl',
+                          textAlign: 'right',
+                        },
+                      ]}
+                    >
+                      {displayFaText(groqKeyNotice)}
+                    </Text>
+                  )}
+                  <View style={ui.wrap}>
+                    <Action
+                      title={groqConfigured ? 'Replace Groq' : 'Save Groq'}
+                      primary={!geminiConfigured}
+                      onPress={() => void groqKeyAction('save')}
+                      busy={groqKeyBusy === 'save'}
+                      disabled={!groqKeyInput.trim() || !!groqKeyBusy}
+                    />
+                    <Action
+                      title="Test Groq"
+                      onPress={() => void groqKeyAction('test')}
+                      busy={groqKeyBusy === 'test'}
+                      disabled={!groqConfigured || !!groqKeyBusy}
+                    />
+                    {groqConfigured && (
+                      <Action
+                        title="Remove Groq"
+                        onPress={() => void groqKeyAction('remove')}
+                        busy={groqKeyBusy === 'remove'}
+                        disabled={!!groqKeyBusy}
+                      />
+                    )}
+                  </View>
+                  {!!groqLastUsedModel && (
+                    <Text style={[ui.small, deskUi.small]}>
+                      Last Groq model: {groqLastUsedModel}
+                      {groqRateLimitNote ? ` · ${groqRateLimitNote}` : ''}
                     </Text>
                   )}
                 </AccordionCard>

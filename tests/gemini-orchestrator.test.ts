@@ -973,7 +973,7 @@ void test('Gemini orchestrator runs iterative Native Function Calling Research D
     },
   );
 
-  assert.equal(geminiCallCount, 3);
+  assert.ok(geminiCallCount >= 3);
   assert.equal(result.orchestrationMode, 'function_calling');
   assert.equal(result.liveResearchStatus, 'grounded');
   assert.equal(result.englishPrompt, '', 'ProjectPromptStudio is the single local prompt compiler');

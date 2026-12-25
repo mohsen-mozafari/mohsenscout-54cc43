@@ -77,7 +77,7 @@ const RAW_GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         order: {
           type: 'STRING',
-          enum: ['relevance', 'date', 'viewCount'],
+          enum: ['relevance', 'date', 'viewCount', 'rating'],
           description: 'Sort order.',
         },
         duration: {
@@ -91,17 +91,32 @@ const RAW_GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         count: {
           type: 'INTEGER',
-          description: 'Max videos to return (clamped 1..30).',
+          description: 'Max videos to return (clamped 1..50).',
         },
         language: {
           type: 'STRING',
-          enum: ['en'],
+          enum: ['en', 'fa'],
           description: 'Optional preferred language code (omit for any language).',
         },
         region: {
           type: 'STRING',
-          enum: ['US', 'GB'],
+          enum: ['US', 'GB', 'DE', 'JP', 'IR'],
           description: 'Optional region code (omit for global).',
+        },
+        definition: {
+          type: 'STRING',
+          enum: ['any', 'high'],
+          description: 'Optional video definition filter.',
+        },
+        caption: {
+          type: 'STRING',
+          enum: ['any', 'closedCaption'],
+          description: 'Optional closed-caption filter.',
+        },
+        eventType: {
+          type: 'STRING',
+          enum: ['any', 'live', 'upcoming'],
+          description: 'Optional broadcast type filter.',
         },
       },
       required: ['query'],
@@ -132,12 +147,17 @@ const RAW_GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         count: {
           type: 'INTEGER',
-          description: 'Max candidate videos (clamped 1..30).',
+          description: 'Max candidate videos (clamped 1..50).',
         },
         language: {
           type: 'STRING',
-          enum: ['en'],
+          enum: ['en', 'fa'],
           description: 'Optional preferred language code (omit for any language).',
+        },
+        region: {
+          type: 'STRING',
+          enum: ['US', 'GB', 'DE', 'JP', 'IR'],
+          description: 'Optional region code (omit for global).',
         },
       },
       required: ['query'],
@@ -168,7 +188,7 @@ const RAW_GEMINI_TOOL_DECLARATIONS: readonly GeminiFunctionDeclaration[] = [
         },
         maxResults: {
           type: 'INTEGER',
-          description: 'Max results (clamped 1..30).',
+          description: 'Max results (clamped 1..50).',
         },
       },
       required: ['topic'],
@@ -220,12 +240,15 @@ function clampInt(val: number | undefined, min: number, max: number, fallback: n
 
 const searchYouTubeArgsSchema = z.object({
   query: z.string().trim().min(1).max(160),
-  order: z.enum(['relevance', 'date', 'viewCount']).optional(),
+  order: z.enum(['relevance', 'date', 'viewCount', 'rating']).optional(),
   duration: z.enum(['any', 'short', 'medium', 'long']).optional(),
   days: z.number().finite().optional(),
   count: z.number().finite().optional(),
-  language: z.enum(['en', '']).optional(),
-  region: z.enum(['', 'US', 'GB']).optional(),
+  language: z.enum(['en', 'fa', '']).optional(),
+  region: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
+  definition: z.enum(['any', 'high']).optional(),
+  caption: z.enum(['any', 'closedCaption']).optional(),
+  eventType: z.enum(['any', 'live', 'upcoming']).optional(),
 });
 
 const runRadarArgsSchema = z.object({
@@ -234,7 +257,8 @@ const runRadarArgsSchema = z.object({
   duration: z.enum(['any', 'short', 'medium', 'long']).optional(),
   days: z.number().finite().optional(),
   count: z.number().finite().optional(),
-  language: z.enum(['en', '']).optional(),
+  language: z.enum(['en', 'fa', '']).optional(),
+  region: z.enum(['', 'US', 'GB', 'DE', 'JP', 'IR']).optional(),
 });
 
 const runPythonArgsSchema = z.object({
@@ -796,9 +820,14 @@ export function isAllowedGeminiToolName(name: string): name is GeminiToolName {
 export async function executeGeminiToolCall(
   call: GeminiFunctionCall,
   ctx: GeminiToolExecutionContext,
-  options?: { timeoutMs?: number; executionSource?: 'gemini' | 'fallback' | 'auto' },
+  options?: {
+    timeoutMs?: number;
+    executionSource?: 'gemini' | 'groq' | 'fallback' | 'auto';
+    allowWiden?: boolean;
+  },
 ): Promise<GeminiToolCallOutcome> {
-  const executionSource: 'gemini' | 'fallback' | 'auto' = options?.executionSource ?? 'gemini';
+  const executionSource: 'gemini' | 'groq' | 'fallback' | 'auto' =
+    options?.executionSource ?? 'gemini';
   const secrets = [ctx.youtubeApiKey, ctx.geminiApiKey ?? ''].filter(Boolean);
   const name = call.name.trim();
   const safeArgs = stripSecretsFromArgs(call.args);
@@ -919,17 +948,23 @@ export async function executeGeminiToolCall(
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
         const hc = ctx.hardConstraints;
+        const allowWidenedSearch = Boolean(options?.allowWiden) || executionSource === 'fallback';
         const requestedOpts: Record<string, unknown> = {
           query: parsed.data.query,
           order: parsed.data.order ?? 'relevance',
           duration: parsed.data.duration ?? hc?.duration ?? 'long',
           days: clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 365),
-          count: clampInt(parsed.data.count, 1, 30, 30),
+          count: clampInt(parsed.data.count, 1, 50, 30),
           language: parsed.data.language ?? hc?.language ?? 'en',
           regionCode: parsed.data.region ?? hc?.regionCode ?? '',
+          ...(parsed.data.definition ? { definition: parsed.data.definition } : {}),
+          ...(parsed.data.caption ? { caption: parsed.data.caption } : {}),
+          ...(parsed.data.eventType ? { eventType: parsed.data.eventType } : {}),
         };
         const enforcedDuration: Options['duration'] =
-          hc?.duration ?? parsed.data.duration ?? 'long';
+          allowWidenedSearch && parsed.data.duration === 'any'
+            ? 'any'
+            : (hc?.duration ?? parsed.data.duration ?? 'long');
         const rawDays = clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 365);
         const enforcedDays =
           typeof hc?.maxDays === 'number' && hc.maxDays > 0
@@ -941,12 +976,17 @@ export async function executeGeminiToolCall(
           order: parsed.data.order ?? 'relevance',
           duration: enforcedDuration,
           days: enforcedDays,
-          count: clampInt(parsed.data.count, 1, 30, 30),
+          count: clampInt(parsed.data.count, 1, 50, 30),
           language:
-            hc?.language === 'en' || hc?.language === 'fa'
-              ? hc.language
-              : (parsed.data.language ?? 'en'),
+            allowWidenedSearch && parsed.data.language === ''
+              ? ''
+              : hc?.language === 'en' || hc?.language === 'fa'
+                ? hc.language
+                : (parsed.data.language ?? 'en'),
           regionCode: hc?.regionCode ? hc.regionCode : (parsed.data.region ?? ''),
+          ...(parsed.data.definition ? { definition: parsed.data.definition } : {}),
+          ...(parsed.data.caption ? { caption: parsed.data.caption } : {}),
+          ...(parsed.data.eventType ? { eventType: parsed.data.eventType } : {}),
         };
         actualArgs = { query: parsed.data.query, ...opts };
         let videos: Video[];
@@ -1053,13 +1093,15 @@ export async function executeGeminiToolCall(
         ctx.budget.perToolExecutions.set(name, toolCount + 1);
 
         const hc = ctx.hardConstraints;
+        const allowWidenedRadar = Boolean(options?.allowWiden) || executionSource === 'fallback';
         const requestedOpts: Record<string, unknown> = {
           query: parsed.data.query,
           order: parsed.data.order ?? 'viewCount',
           duration: parsed.data.duration ?? hc?.duration ?? 'long',
           days: clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 180),
-          count: clampInt(parsed.data.count, 1, 30, 30),
+          count: clampInt(parsed.data.count, 1, 50, 30),
           language: parsed.data.language ?? hc?.language ?? 'en',
+          regionCode: parsed.data.region ?? hc?.regionCode ?? '',
         };
         const rawDays = clampInt(parsed.data.days, 0, 730, hc?.maxDays ?? 180);
         const enforcedDays =
@@ -1071,18 +1113,18 @@ export async function executeGeminiToolCall(
         const opts: Options = {
           order: parsed.data.order ?? 'viewCount',
           duration:
-            executionSource === 'fallback' && parsed.data.duration === 'any'
+            allowWidenedRadar && parsed.data.duration === 'any'
               ? 'any'
               : (hc?.duration ?? parsed.data.duration ?? 'long'),
           days: enforcedDays,
-          count: clampInt(parsed.data.count, 1, 30, 30),
+          count: clampInt(parsed.data.count, 1, 50, 30),
           language:
-            executionSource === 'fallback' && parsed.data.language === ''
+            allowWidenedRadar && parsed.data.language === ''
               ? ''
               : hc?.language === 'en' || hc?.language === 'fa'
                 ? hc.language
                 : (parsed.data.language ?? 'en'),
-          regionCode: '',
+          regionCode: hc?.regionCode ? hc.regionCode : (parsed.data.region ?? ''),
         };
         actualArgs = { query: parsed.data.query, ...opts };
         let analysis: OpportunityAnalysis;
@@ -1156,7 +1198,7 @@ export async function executeGeminiToolCall(
           since: parsed.data.since ?? hc?.since ?? 'year',
           length: parsed.data.length ?? hc?.length ?? 'long',
           sort: parsed.data.sort ?? 'breakout',
-          maxResults: clampInt(parsed.data.maxResults, 1, 30, 30),
+          maxResults: clampInt(parsed.data.maxResults, 1, 50, 30),
         };
         const plan: GeminiPythonScoutPlan = {
           enabled: true,
@@ -1164,7 +1206,7 @@ export async function executeGeminiToolCall(
           since: hc?.since ?? parsed.data.since ?? 'year',
           length: hc?.length ?? parsed.data.length ?? 'long',
           sort: parsed.data.sort ?? 'breakout',
-          maxResults: clampInt(parsed.data.maxResults, 1, 30, 30),
+          maxResults: clampInt(parsed.data.maxResults, 1, 50, 30),
         };
         actualArgs = {
           topic: plan.topic,

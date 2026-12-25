@@ -8,15 +8,112 @@ import type {
 } from './channel-blueprint';
 import type { GeminiFallbackEvent, GroundedSource } from './gemini-client';
 
+export type AiProviderId = 'gemini' | 'groq';
+export type AiProviderMode = 'auto' | 'gemini' | 'groq';
+
+export interface AiSchedulerWaitEvent {
+  callIndex: number;
+  provider: AiProviderId;
+  stage: string;
+  waitedMs: number;
+  elapsedSincePrevStartMs: number;
+  reason?: string;
+  waitMs?: number;
+  waitedAt?: string;
+}
+
+export interface AiSchedulerStats {
+  minIntervalMs: number;
+  totalScheduledCalls: number;
+  totalWaitMs: number;
+  waitEvents: AiSchedulerWaitEvent[];
+  waitsCount?: number;
+  totalRequests?: number;
+  totalTokensEstimated?: number;
+  rateLimitsByProvider?: Partial<
+    Record<
+      AiProviderId,
+      {
+        remainingRequests?: number;
+        remainingTokens?: number;
+        resetRequests?: string;
+        resetTokens?: string;
+      }
+    >
+  >;
+}
+
+export interface AiFailoverEvent {
+  fromProvider: AiProviderId;
+  toProvider: AiProviderId;
+  stage: GeminiResearchStage;
+  reason: string;
+  errorKind: string;
+  at: number;
+  statusCode?: number;
+  errorBodySnippet?: string;
+  occurredAt?: string;
+}
+
+export interface AiTokenBudgetCallEntry {
+  stage: string;
+  provider: AiProviderId;
+  model: string;
+  promptChars: number;
+  estimatedPromptTokens: number;
+  compacted: boolean;
+  estimatedCompletionTokens?: number;
+  actualPromptTokens?: number;
+  actualCompletionTokens?: number;
+  truncated?: boolean;
+  timestamp?: string;
+}
+
+export interface AiTokenBudgetReport {
+  totalPromptChars: number;
+  totalEstimatedPromptTokens: number;
+  calls: AiTokenBudgetCallEntry[];
+  totalEstimatedInputTokens?: number;
+  peakCallTokens?: number;
+  compactionsApplied?: number;
+  totalEstimatedCompletionTokens?: number;
+  totalActualPromptTokens?: number;
+  totalActualCompletionTokens?: number;
+  budgetCeilingTokens?: number;
+  compactionsCount?: number;
+}
+
+export interface ResearchStageHistoryEntry {
+  stage: GeminiResearchStage;
+  provider?: AiProviderId;
+  model?: string;
+  at: number;
+  note?: string;
+  startedAt?: string;
+  completedAt?: string;
+  durationMs?: number;
+  status?: 'ok' | 'failed' | 'skipped';
+  summary?: string;
+  error?: string;
+}
+
 export type GeminiResearchStage =
+  | 'prepare_context'
+  | 'planning_request'
   | 'plan'
   | 'execute_engines'
+  | 'retry_engines'
   | 'inspect_results'
   | 'channel_analysis'
   | 'refine_loop'
+  | 'web_research'
   | 'live_grounding'
+  | 'curation_synthesis'
   | 'synthesize'
+  | 'sufficiency_gate'
+  | 'follow_up_engines'
   | 'compile_prompt'
+  | 'scheduler_wait'
   | 'done';
 
 export interface GeminiResearchProgress {
@@ -27,6 +124,9 @@ export interface GeminiResearchProgress {
   progressPct: number;
   activeModel?: string;
   activeTool?: string;
+  activeProvider?: AiProviderId;
+  schedulerWaitRemainingSec?: number;
+  failoverActive?: boolean;
 }
 
 export interface GeminiInitialResearchPlan {
@@ -43,21 +143,25 @@ export interface GeminiInitialResearchPlan {
 
 export interface GeminiYouTubeSearchPlan {
   query: string;
-  order: 'relevance' | 'date' | 'viewCount';
+  order: 'relevance' | 'date' | 'viewCount' | 'rating';
   duration: 'any' | 'short' | 'medium' | 'long';
   days: number;
   count: number;
-  language: 'en' | '';
-  region: '' | 'US' | 'GB';
+  language: 'en' | 'fa' | '';
+  region: '' | 'US' | 'GB' | 'DE' | 'IR' | 'JP';
+  definition?: 'any' | 'high' | 'standard';
+  caption?: 'any' | 'closedCaption' | 'none';
+  eventType?: 'any' | 'completed' | 'live' | 'upcoming';
 }
 
 export interface GeminiRadarPlan {
   query: string;
-  order: 'relevance' | 'date' | 'viewCount';
+  order: 'relevance' | 'date' | 'viewCount' | 'rating';
   duration: 'any' | 'short' | 'medium' | 'long';
   days: number;
   count: number;
-  language: 'en' | '';
+  language: 'en' | 'fa' | '';
+  region?: '' | 'US' | 'GB' | 'DE' | 'IR' | 'JP';
 }
 
 export interface GeminiPythonScoutPlan {
@@ -77,7 +181,7 @@ export interface GeminiScienceSearchPlan {
 
 export interface GeminiTabExecutionPlan {
   rationaleFa: string;
-  executionSource?: 'gemini' | 'fallback' | 'mixed';
+  executionSource?: 'gemini' | 'fallback' | 'mixed' | 'groq';
   youtubeSearch: GeminiYouTubeSearchPlan;
   opportunityRadar: GeminiRadarPlan;
   channelAnalyzerTargets: string[];
@@ -85,16 +189,16 @@ export interface GeminiTabExecutionPlan {
   scienceSearch?: GeminiScienceSearchPlan;
   channelAnalyzerSources?: Array<{
     target: string;
-    executionSource: 'gemini' | 'fallback' | 'auto';
+    executionSource: 'gemini' | 'fallback' | 'auto' | 'groq';
   }>;
   executedYoutubeRuns?: Array<
-    GeminiYouTubeSearchPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
+    GeminiYouTubeSearchPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq' }
   >;
   executedRadarRuns?: Array<
-    GeminiRadarPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
+    GeminiRadarPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq' }
   >;
   executedPythonRuns?: Array<
-    GeminiPythonScoutPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' }
+    GeminiPythonScoutPlan & { executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq' }
   >;
 }
 
@@ -287,7 +391,7 @@ export interface YouTubeSearchRunRecord {
   query: string;
   options?: Record<string, unknown>;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq';
   retrievedAt: string;
   fromCache: boolean;
   totalAvailable: number;
@@ -329,7 +433,7 @@ export interface OpportunityRadarRunRecord {
   query: string;
   options?: Record<string, unknown>;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq';
   methodology: string;
   sampleConfidence?: string;
   medianViews: number | null;
@@ -351,7 +455,7 @@ export interface PythonScoutRunRecord {
   topic: string;
   options?: Record<string, unknown>;
   requestedOptions?: Record<string, unknown>;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq';
   ok: boolean;
   retrievedAt: string;
   fromCache: boolean;
@@ -416,7 +520,7 @@ export interface ChannelAnalyzerRunRecord {
   runIndex: number;
   status: EngineRunStatus;
   targetIds: string[];
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq';
   retrievedAt: string;
   fromCache: boolean;
   totalAvailable: number;
@@ -602,6 +706,7 @@ export interface GeminiBudgetSummary {
   httpAttempts?: number;
   maxHttpAttempts: number;
   geminiApiCalls?: number;
+  groqApiCalls?: number;
   logicalGeminiTurns?: number;
   functionCallInvocations?: number;
   localToolExecutions?: number;
@@ -636,6 +741,13 @@ export interface GeminiResearchResult {
   stopReason?: GeminiStopReason;
   combinedToolsSupported?: boolean;
   initialPlan?: GeminiInitialResearchPlan;
+  providerUsed?: AiProviderId | 'fallback' | 'mixed';
+  aiProviderMode?: AiProviderMode;
+  failoverEvent?: AiFailoverEvent;
+  failoverHistory?: AiFailoverEvent[];
+  schedulerStats?: AiSchedulerStats;
+  tokenBudgetReport?: AiTokenBudgetReport;
+  stageHistory?: ResearchStageHistoryEntry[];
   modelUsed: string;
   grounded: boolean;
   groundingWarning?: string;
@@ -678,11 +790,12 @@ export interface GeminiToolExecutionEntry {
   count?: number;
   durationMs?: number;
   argsSummary?: string;
-  executionSource?: 'gemini' | 'fallback' | 'auto';
+  executionSource?: 'gemini' | 'fallback' | 'auto' | 'groq';
   requestedArgs?: Record<string, unknown>;
   actualArgs?: Record<string, unknown>;
   fromCache?: boolean;
   retrievedAt?: string;
+  retryAttempts?: number;
 }
 
 export interface GeminiScriptAuditIssue {
@@ -705,6 +818,7 @@ export interface GeminiScriptAuditResult {
   fixPromptEn: string;
   modelUsed: string;
   fallbackHistory: GeminiFallbackEvent[];
+  providerUsed?: AiProviderId;
 }
 
 export interface GeminiScriptAuditContext {
