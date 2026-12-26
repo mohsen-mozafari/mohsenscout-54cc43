@@ -1216,7 +1216,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
     '- **Narrator Signature:** informed, curious, trustworthy, warm — one guide to one viewer. Connected phrasing, calmer explanations vs. brighter reveals, varied endings, thought-boundary pauses, accurate science terms/numbers/units, earned dry wit only, NEVER alter words.',
     '- **Cliché Replacements:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"Biggest mystery still ahead"* -> name the open question | *"Universe has a secret"* -> name the observation | *"Truth is more shocking"* -> state the finding and its limit.',
-    "- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300 words). Test special tokens separately in quantized GGUF/C++ builds. One-breath varied sentences, natural contractions (`it's`, `we're`, `that's`), zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), explain jargon on first use.",
+    "- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Pre-verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300 words). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. One-breath varied sentences, natural contractions (`it's`, `we're`, `that's`), zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), explain jargon on first use.",
     '',
     '### Section-to-Code Selection Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
@@ -1230,7 +1230,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
     '',
     '### Final Pre-Publish Narration & Policy Check',
-    '- Consistent `Mohsen` voice; ONE verbatim `Instruction:` per section; tone matches evidence; accurate names/numbers/units; varied endings & thought pauses; no overclaiming. Self-voice clone alone normally needs no AI disclosure; realistic synthetic scenes/altered real footage DO require YouTube Studio disclosure — originality and value stay core.',
+    '- Consistent `Mohsen` voice; ONE verbatim `Instruction:` per section; tone matches evidence; accurate names/numbers/units; varied endings & thought pauses; no overclaiming. Self-voice clone alone + stylized 2D graphics normally need no AI disclosure; realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require YouTube Studio disclosure — always verify current Studio policy and keep originality/value core.',
   ].join('\n');
 }
 

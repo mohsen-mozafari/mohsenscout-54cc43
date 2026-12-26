@@ -5,26 +5,35 @@ import {
   SHARED_SCRIPT_RULES,
   buildChannelIdentityExportText,
   buildCompactChannelIdentityMasterText,
+  buildCosyVoiceExportText,
   buildOptimizedChannelIdentityMasterText,
   detectNarrativeMode,
   getCosyVoiceInstruction,
   selectContextCosyVoiceCodes,
 } from '../lib/scout/channel-blueprint';
+import { buildScriptAuditRequestPackage } from '../lib/scout/external-research-package';
 import {
   auditEnglishScriptForHumanAndTts,
   validateTwoFileNarrationConsistency,
 } from '../lib/scout/humanizer-audit';
-import { PROMPT_TONES, buildProjectPrompt } from '../lib/scout/project-prompt';
+import {
+  LONG_LENGTH_OPTIONS,
+  PROMPT_TONES,
+  SHORT_LENGTH_OPTIONS,
+  buildProjectPrompt,
+} from '../lib/scout/project-prompt';
 import { synthesizeFourEngineBrain } from '../lib/scout/research-brain';
 import {
   extractVideoIdFromPythonRow,
   isLikelyShortsFarmOrOffTopicCandidate,
   validateAndDisambiguateQuery,
 } from '../lib/scout/research-quality-helpers';
+import { hydrateResearchSections } from '../lib/scout/research-store';
 import type {
   ChannelAnalyzerEngineRecord,
   FourEngineResearchSnapshot,
 } from '../lib/scout/research-types';
+import { VOICE_CARD_PRESETS } from '../lib/scout/voice-card';
 
 const WRONG_VISUAL_FILE_LEAK_RE =
   /#101B3C|#1050CC|#00D9FF|#9857FF|#45E0B0|#FF3B1D|#FFD43B|Deep Navy|Electric Blue|Plasma Cyan|Cosmic Violet|Mint Green|Brand Red|Solar Yellow|Kurzgesagt-inspired|2D Flat Vector|scene tint guide|navy panel|~60% story|~40% light|every 60–75s|every 45–75s|Cosmic Bad-Luck\/Humor|entertainment-first/i;
@@ -318,4 +327,84 @@ void test('humanizer avoids false-positive tragic laughter on "dead system" and 
     consistency.issues.some((i) => i.id === 'missing-top-or-bottom-layout'),
     false,
   );
+});
+
+void test('V2.1 and CosyVoice v4 subtle consistency fixes hold across storage, prompts, Stage D audit, and voice presets', () => {
+  // 1. Legacy persisted 'entertainment' tone migrates cleanly to 'casual' without corrupting search section
+  const hydrated = hydrateResearchSections({
+    search: JSON.stringify({
+      searchHistory: [],
+      savedSearches: [],
+      lastSearch: null,
+      projectStudioPrefsByProject: {
+        proj_legacy: {
+          tone: 'entertainment',
+          mode: 'long',
+          updatedAt: 123456,
+        },
+      },
+    }),
+  });
+  assert.equal(hydrated.corruptSections.includes('search'), false);
+  assert.equal(hydrated.state.projectStudioPrefsByProject.proj_legacy?.tone, 'casual');
+
+  // 2. Consistent ~152 wpm across both Long and Short prompt options
+  for (const opt of [...LONG_LENGTH_OPTIONS, ...SHORT_LENGTH_OPTIONS]) {
+    assert.match(opt.targetWords, /~152 wpm/);
+  }
+
+  // 3. No external competitor names inside Voice Card preset labels
+  for (const preset of VOICE_CARD_PRESETS) {
+    assert.doesNotMatch(preset.labelFa, /Veritasium|Kurzgesagt|Astrum|LEMMiNO|Cleo Abram/i);
+  }
+
+  // 4. Long prompt & Persian follow-up audit match 22-word threshold, AI music disclosure, optional chapters, and zero joke quota
+  const longBuilt = buildProjectPrompt({
+    project: {
+      id: 'proj_sync_check',
+      name: 'Why Uranus Is Knocked Sideways',
+      description: 'Voyager 2 flyby mystery',
+      createdAt: 1,
+      updatedAt: 1,
+      storyIds: [],
+      videoIds: [],
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    tone: 'casual',
+  });
+  assert.doesNotMatch(longBuilt.prompt, /24–36 word sentences/);
+  assert.match(longBuilt.prompt, /15–22 word sentences/);
+  assert.match(longBuilt.prompt, /prominent AI-generated music/);
+  assert.match(longBuilt.prompt, /optional `00:00` chapters when helpful for navigation/i);
+  assert.match(longBuilt.persianAuditPrompt, /۲۲ کلمه/);
+  assert.match(
+    longBuilt.persianAuditPrompt,
+    /بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک/,
+  );
+
+  // 5. CosyVoice export clearly distinguishes pre-verified vs GGUF/C++ test-required tokens + AI music disclosure
+  const cosyExport = buildCosyVoiceExportText();
+  assert.match(cosyExport, /Tokenizer tags requiring local GGUF\/C\+\+ test BEFORE production/);
+  assert.match(cosyExport, /prominent AI-generated music/);
+
+  // 6. Stage D script audit package matches ~152 wpm, 15-22w cadence, zero joke quota, AI music disclosure, and GGUF test note
+  const stageD = buildScriptAuditRequestPackage({
+    projectId: 'proj_sync_check',
+    topic: 'Why Uranus Is Knocked Sideways',
+    scriptText: 'Voyager 2 flew past Uranus during a solar storm.',
+    prefs: {
+      mode: 'short',
+      shortLength: '30-45s',
+      updatedAt: 1,
+    },
+  });
+  assert.match(stageD.promptText, /~152 wpm/);
+  assert.doesNotMatch(stageD.promptText, /24–36 word explanations/);
+  assert.match(stageD.promptText, /NO fixed joke quota/);
+  assert.match(stageD.promptText, /prominent AI-generated music/);
+  assert.match(stageD.promptText, /local GGUF\/C\+\+ test BEFORE production/);
 });

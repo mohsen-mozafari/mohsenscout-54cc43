@@ -23,7 +23,7 @@ export interface VoiceCardPreset {
 export const VOICE_CARD_PRESETS: readonly VoiceCardPreset[] = [
   {
     id: 'veritasium-mystery',
-    labelFa: 'مستند رازآلود (Veritasium)',
+    labelFa: 'تحقیقی و معمایی (Show How We Know)',
     card: {
       sampleHook:
         'You think size tells you how heavy an object is. Until you look at a black hole smaller than a coin.',

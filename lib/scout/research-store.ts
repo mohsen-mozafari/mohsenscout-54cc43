@@ -274,16 +274,19 @@ const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
   workflow: z.enum(['single', 'phase1', 'phase2']).optional(),
   mode: z.enum(['long', 'short', 'titles', 'audit']).optional(),
   tone: z
-    .enum([
-      'cinematic',
-      'scientific',
-      'storytelling',
-      'casual',
-      'news',
-      'mindblowing',
-      'calm',
-      'debunk',
-    ])
+    .preprocess(
+      (val) => (val === 'entertainment' ? 'casual' : val),
+      z.enum([
+        'cinematic',
+        'scientific',
+        'storytelling',
+        'casual',
+        'news',
+        'mindblowing',
+        'calm',
+        'debunk',
+      ]),
+    )
     .optional(),
   audienceDepth: z.enum(['broad', 'deep', 'story']).optional(),
   longLength: z.enum(['8-10m', '12-15m', '18-25m']).optional(),

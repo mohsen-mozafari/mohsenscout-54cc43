@@ -198,17 +198,17 @@ export const LONG_LENGTH_OPTIONS: ReadonlyArray<{
   {
     id: '8-10m',
     label: '۸ تا ۱۰ دقیقه',
-    targetWords: '1,200–1,550 spoken words (~150 wpm)',
+    targetWords: '1,200–1,550 spoken words (~152 wpm)',
   },
   {
     id: '12-15m',
     label: '۱۲ تا ۱۵ دقیقه',
-    targetWords: '1,800–2,300 spoken words (~150 wpm)',
+    targetWords: '1,800–2,300 spoken words (~152 wpm)',
   },
   {
     id: '18-25m',
     label: '۱۸ تا ۲۵ دقیقه',
-    targetWords: '2,700–3,800 spoken words (~150 wpm)',
+    targetWords: '2,700–3,800 spoken words (~152 wpm)',
   },
 ];
 
@@ -220,12 +220,12 @@ export const SHORT_LENGTH_OPTIONS: ReadonlyArray<{
   {
     id: '30-45s',
     label: '۳۰ تا ۴۵ ثانیه',
-    targetWords: '75–115 spoken words (~155 wpm)',
+    targetWords: '75–115 spoken words (~152 wpm)',
   },
   {
     id: '45-60s',
     label: '۴۵ تا ۶۰ ثانیه',
-    targetWords: '115–155 spoken words (~155 wpm)',
+    targetWords: '115–155 spoken words (~152 wpm)',
   },
 ];
 
@@ -2817,7 +2817,7 @@ function buildHumanEnglishAndViralRules(
     '  - *GOOD (vivid, factual, instant curiosity gap):* "A titanium hull dropped through clouds of sulfuric acid in 1982. It took color photos from the surface, then had roughly two hours before the sky itself crushed and cooked it dead. The surprise is what actually gave out first."',
     '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Cut *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), **negative parallelisms** (*"it\'s not just X — it\'s Y"*), **"Stack of No\'s"**, **Rule-of-Three** stacks, and puffery (*"pivotal role", "enduring legacy"*).',
     '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Do not wrap >45% of paragraphs with neat summaries — pull forward with a puzzle. Name the team/telescope/mechanism (never *"the data refuses"*); end on the fact (no *", highlighting..."*). Skip stock *"marble/grain of sand"* analogies.',
-    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Mix punchy 3–6 word beats beside 24–36 word sentences; max **2 em-dashes (`—`) per ~500 words**; vary sentence starters; name the mission/paper (never *"experts agree"*); zero absolutes (*"100% certain", "definitely aliens"*).',
+    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Mix punchy 3–6 word beats beside flowing 15–22 word sentences (rare dense clause `<=30` words); max **2 em-dashes (`—`) per ~500 words**; vary sentence starters; name the mission/paper (never *"experts agree"*); zero absolutes (*"100% certain", "definitely aliens"*).',
     includeCosyVoicePlan
       ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow **Master Reference 2** verbatim (CosyVoice 3 `Speaker: Mohsen`, breath-group chunks, no `/s/`-`/sh/`-`/z/` tongue-twisters, spell out symbols/units/acronyms phonetically, zero `[PAUSE]`, `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`).'
       : '- **AI VOICEOVER (TTS) NARRATION READINESS:** 100% speakable plain text — avoid monotone blocks, tongue-twisters, raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`.',
@@ -2893,10 +2893,10 @@ function buildFactCheckAndSafetyRules(
     '',
     '**4 Mandatory Verification Passes Before Finalizing:**',
     '1. *Numbers, Dates, Units & Physics Pass (Applies to EVERY Topic — Black Holes Are Just ONE Example):* Re-verify **every** number, date, distance, mass estimate, velocity, temperature, energy, orbital period, wavelength, equation, unit (solar masses, parsecs, AU, Kelvin, light-years), and arithmetic step across the episode. Example check only: for black holes, distinguish diameter vs. radius ($r_s = 2GM/c^2$, diameter $= 2r_s$); for exoplanets/moons/stars/cosmology/missions, apply the exact same rigor to **candidates vs. confirmed**, **projected vs. bound**, **error bars**, **redshifts/lookback time**, and **model assumptions vs. direct measurements**.',
-    '2. *YouTube Monetization, Policy & Licensing Pass (2025/2026 Standards):* Enforce Master Ref 1 §7 strictly — **Inauthentic Content** (original human insight & noun-swap proof), **Altered / Synthetic Content** disclosure (`YES` only for realistic AI scenes/altered footage; `NO` for stylized 2D + self-voice clone), **EDSA** framing on dramatic/catastrophe terms, and asset license checks (**ESA/Webb `CC BY 4.0`** requires visible on-screen/end-credit attribution).',
+    '2. *YouTube Monetization, Policy & Licensing Pass (2025/2026 Standards):* Enforce Master Ref 1 §12 strictly — **Inauthentic Content** (original human insight & noun-swap proof), **Altered / Synthetic Content** disclosure (`YES` for realistic AI scenes, materially altered footage, simulated real-person speech, or prominent AI-generated music; `NO` for stylized 2D graphics + own-voice clone alone — always verify current Studio policy), **EDSA** framing on dramatic/catastrophe terms, and asset license checks (**ESA/Webb `CC BY 4.0`** requires visible on-screen/end-credit attribution).',
     mode === 'short'
       ? '3. *2025/2026 Official YouTube SEO Hierarchy (Shorts-Tuned):* **Spoken first 3s** carries core topic keyword → **Title `<55` chars** (hook + clarity, keyword upfront) → **Short Description** (1–2 punchy sentences + primary source) → **3–5 Hashtags** (include `#shorts` only if natural; never >60). No bloated 250-word essay or multi-chapter list.'
-      : '3. *2025/2026 Official YouTube SEO Hierarchy:* **Spoken Transcript/CC** (core keyword in first 30–60s) > **Title `<60` chars** (keyword first 3–5 words) > **Description** (keyword first 100–150 chars, 200–250w human summary, sources + credits, `00:00` chapters) > **3–5 Tags** (disambiguation only) > **3–5 Hashtags** (never >60). Relevance unlocks discovery; **CTR + Retention** decide ranking.',
+      : '3. *2025/2026 Official YouTube SEO Hierarchy:* **Spoken Transcript/CC** (core keyword in first 30–60s) > **Title `<60` chars** (keyword first 3–5 words) > **Description** (keyword first 100–150 chars, 200–250w human summary, sources + credits, optional `00:00` chapters when helpful for navigation) > **3–5 Tags** (disambiguation only) > **3–5 Hashtags** (never >60). Relevance unlocks discovery; **CTR + Retention** decide ranking.',
     '4. *Brutal Red Team Self-Attack Loop (DO NOT SKIP):*',
     '   - Attack your draft like a **hostile senior YouTube strategist** across 10 scores (1–10): **(a) Topic Strength, (b) Trend Freshness, (c) Storytelling Arc, (d) Thumbnail Tension, (e) Title CTR, (f) 0–5s Hook Hold, (g) Up-to-Date SEO, (h) Tags/Hashtags Hygiene, (i) Competitor Outperform, (j) Fact/Policy Safety.**',
     '   - Rewrite anything **<8.5/10** internally BEFORE delivering. Keep the reported summary brief inside the chat Audit Report.',
@@ -2944,7 +2944,7 @@ function buildEnglishOutputContract(
         '     - **BODY (Timed Narration + CosyVoice A–Q):** `00:00`-to-end semantic sections timed at **~152 WPM** (e.g., 2,200w ≈ `14:25`). Each block:\n       `[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`\n       `Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>`\n       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
         mode === 'short'
           ? '     - **BOTTOM (Shorts SEO):** 1–2 punchy description lines + source credit + 3–5 hashtags.'
-          : '     - **BOTTOM (SEO + Compact Production Card):** Description (200–250w, keyword first 150 chars) + `00:00` Chapters (synced to 152 WPM) + primary source credits + `Tags:` (3–5) + `Hashtags:` (3–5) + **Compact Production Card** (`AI Disclosure: YES/NO + reason`, `Evidence Labels: OBSERVED / MEASURED / MODEL / ARTIST CONCEPT`, `ESA/Webb CC BY 4.0 credit check`, `Asset Log`).',
+          : '     - **BOTTOM (SEO + Compact Production Card):** Description (200–250w, keyword first 150 chars) + optional `00:00` Chapters (when helpful for navigation, synced to 152 WPM) + primary source credits + `Tags:` (3–5) + `Hashtags:` (3–5) + **Compact Production Card** (`AI Disclosure: YES/NO + reason`, `Evidence Labels: OBSERVED / MEASURED / MODEL / ARTIST CONCEPT`, `ESA/Webb CC BY 4.0 credit check`, `Asset Log`).',
         '  2. **`clean_tts_script.txt` — PURE SPOKEN ENGLISH NARRATION ONLY** (zero timestamps, titles, markdown, URLs, tags, brackets, `[PAUSE]`, or parentheses; sparse `[breath]`, earned `[laughter]`, or balanced `<strong>` only when needed).',
         `- Fallback **ONLY** if downloadable files are unsupported: wrap File 2 once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` and File 1 once in \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` (**never both files AND inline text**).`,
         "- **Plus in Chat (Concise Audit Summary Report ONLY):** web-search status, key claims vs. `[NEEDS VERIFICATION]`, 10-dimension Red Team scores, YouTube policy/disclosure/ESA-Webb verdict, and compact 2D Visual Cue Map (`[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`).",
@@ -3225,13 +3225,13 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که لحن ماشینی و قالبی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی تکراری دارد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
     ...(hasScriptOutput
       ? [
-          '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۴ کلمه، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
+          '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۲ کلمه (و جملات استثنایی بالای ۳۰ کلمه)، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
           includeCosyVoicePlan
-            ? '   - **چک ۲ فایل خروجی و چیدمان دقیق:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل تایم‌استمپ‌شده با کدهای انتخابی هوش مصنوعی از کل کتابخانه `A`–`Q` + متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (`00:00` چپترها)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
+            ? '   - **چک ۲ فایل خروجی و چیدمان دقیق:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل تایم‌استمپ‌شده با کدهای انتخابی هوش مصنوعی از کل کتابخانه `A`–`Q` + متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (با چپترهای `00:00` در صورت کمک به ناوبری)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
             : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
-    '   - **ممیزی هویت کانال V2.1، Red Team و سئو/سیاست‌های ۲۰۲۵–۲۰۲۶ یوتیوب:** کوتاه بررسی کن که (الف) لحن سرگرم‌کننده-علمی سینمایی (نه سخنرانی خشک دانشگاهی) و اصل **Show How We Know** رعایت شده، (ب) جداسازی `What We Know / What It Means / What We Still Don’t Know` و برچسب شواهد (`OBSERVED IMAGE`, `MEASURED DATA`, `MODEL / SIMULATION`, `ARTIST’S CONCEPT`) درست است، (ج) امتیاز **Red Team** روی هر ۱۰ بعد (وایرال بودن، ترند، سناریو، تامنیل، تیتر، قلاب، تگ/هشتگ، سئوی به‌روز، قدرت موضوع، مقایسه با رقبا) صادقانه است، (د) سلسله‌مراتب سئوی ۲۰۲۵–۲۰۲۶ (زیرنویس گفتاری > تیتر زیر ۶۰ کاراکتر > دیسکریپشن با کلیدواژه در ۱۵۰ کاراکتر اول و چپترها > ۳–۵ تگ > ۳–۵ هشتگ) رعایت شده، و (هـ) وضعیت **Inauthentic Content**، افشای **Altered/Synthetic Content (بله/خیر)**، چارچوب تبلیغ‌دوست **EDSA** و اعتباردهی **ESA / ESA-Webb (CC BY 4.0 روی تصویر یا تیتراژ پایانی)** تأیید شده است.',
+    '   - **ممیزی هویت کانال V2.1، Red Team و سئو/سیاست‌های ۲۰۲۵–۲۰۲۶ یوتیوب:** کوتاه بررسی کن که (الف) لحن سرگرم‌کننده-علمی سینمایی و کنجکاوی‌محور (نه سخنرانی خشک دانشگاهی)، اصل **Show How We Know**، و طنز طبیعی **بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک** رعایت شده، (ب) جداسازی `What We Know / What It Means / What We Still Don’t Know` و برچسب شواهد (`OBSERVED IMAGE`, `MEASURED DATA`, `MODEL / SIMULATION`, `ARTIST’S CONCEPT`) درست است، (ج) امتیاز **Red Team** روی هر ۱۰ بعد (وایرال بودن، ترند، سناریو، تامنیل، تیتر، قلاب، تگ/هشتگ، سئوی به‌روز، قدرت موضوع، مقایسه با رقبا) صادقانه است، (د) سلسله‌مراتب سئوی ۲۰۲۵–۲۰۲۶ (زیرنویس گفتاری > تیتر زیر ۶۰ کاراکتر > دیسکریپشن با کلیدواژه در ۱۵۰ کاراکتر اول و چپترهای ۰۰:۰۰ در صورت کمک به ناوبری > ۳–۵ تگ > ۳–۵ هشتگ) رعایت شده، و (هـ) وضعیت **Inauthentic Content**، افشای **Altered/Synthetic Content (بله برای صحنه مصنوعی واقع‌گرایانه، شبیه‌سازی صدای شخص واقعی یا موسیقی AI پررنگ / خیر برای ۲D ساده + کلون صدای خود خالق + چک سیاست روز Studio)**، چارچوب تبلیغ‌دوست **EDSA** و اعتباردهی **ESA / ESA-Webb (CC BY 4.0 روی تصویر یا تیتراژ پایانی)** تأیید شده است.',
     '',
     hasScriptOutput
       ? '۳. **نسخهٔ فارسی آمادهٔ ضبط (فقط تیتر/تامنیل برنده + سناریو):**'
