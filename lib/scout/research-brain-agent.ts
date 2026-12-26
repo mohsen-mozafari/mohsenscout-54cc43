@@ -39,6 +39,59 @@ export interface EpistemicHealthReport {
   strengthsFa: string[];
 }
 
+const INSTITUTIONAL_HOST_PATTERNS: ReadonlyArray<RegExp> = [
+  /(?:^|\.)nasa\.gov$/i,
+  /(?:^|\.)esa\.int$/i,
+  /(?:^|\.)esawebb\.org$/i,
+  /(?:^|\.)stsci\.edu$/i,
+  /(?:^|\.)eso\.org$/i,
+  /(?:^|\.)seti\.org$/i,
+  /(?:^|\.)nature\.com$/i,
+  /(?:^|\.)science\.org$/i,
+  /(?:^|\.)aaas\.org$/i,
+  /(?:^|\.)iop\.org$/i,
+  /(?:^|\.)aps\.org$/i,
+  /(?:^|\.)springer\.com$/i,
+  /(?:^|\.)oup\.com$/i,
+  /(?:^|\.)mpg\.de$/i,
+  /(?:^|\.)cern\.ch$/i,
+  /(?:^|\.)jaxa\.jp$/i,
+  /(?:^|\.)csiro\.au$/i,
+  /(?:^|\.)cam\.ac\.uk$/i,
+  /(?:^|\.)ox\.ac\.uk$/i,
+  /(?:^|\.)ethz\.ch$/i,
+  /(?:^|\.)edu$/i,
+  /(?:^|\.)ac\.uk$/i,
+];
+
+function extractNormalizedHostname(domain?: string, url?: string): string {
+  const rawDomain = (domain ?? '').trim().toLowerCase().replace(/^www\./, '');
+  if (rawDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(rawDomain)) return rawDomain;
+  if (!url) return '';
+  try {
+    return new URL(url).hostname.trim().toLowerCase().replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+}
+
+function isInstitutionalHostname(host: string): boolean {
+  if (!host) return false;
+  return INSTITUTIONAL_HOST_PATTERNS.some((re) => re.test(host));
+}
+
+function hasPlausibleCaveat(text?: string): boolean {
+  const t = (text ?? '').trim();
+  if (t.length < 18) return false;
+  if (/^(?:tbd|todo|none|n\/a|pending|unknown|soon|to be determined)\b/i.test(t)) return false;
+  return t.split(/\s+/).filter(Boolean).length >= 3;
+}
+
+function hasValidDoiFormat(doi?: string): boolean {
+  if (!doi) return false;
+  return /^10\.\d{4,9}\/[-._;()/:A-Z0-9]+$/i.test(doi.trim());
+}
+
 export function evaluateEpistemicHealth(
   session: ExternalResearchSession | null | undefined,
 ): EpistemicHealthReport {
@@ -49,20 +102,24 @@ export function evaluateEpistemicHealth(
   let institutionalCount = 0;
   let withCaveatsCount = 0;
   let missingDateCount = 0;
+  let unverifiedPeerClaims = 0;
 
   for (const s of sources) {
-    const dom = (s.domain ?? '').toLowerCase();
-    if (dom) uniqueDomains.add(dom);
-    if (s.peerReviewed) peerReviewedCount += 1;
-    if (s.isPreprint) preprintCount += 1;
-    if (
-      /nasa\.gov|esa\.int|jpl\.nasa\.gov|stsci\.edu|eso\.org|seti\.org|nature\.com|science\.org|iop\.org|oup\.com|edu$/i.test(
-        dom || s.url,
-      )
-    ) {
-      institutionalCount += 1;
+    const host = extractNormalizedHostname(s.domain, s.url);
+    if (host) uniqueDomains.add(host);
+    const isInst = isInstitutionalHostname(host);
+    if (isInst) institutionalCount += 1;
+    if (s.isPreprint) {
+      preprintCount += 1;
+    } else if (s.peerReviewed) {
+      const hasIndependentAnchor = isInst || hasValidDoiFormat(s.doi);
+      if (hasIndependentAnchor) {
+        peerReviewedCount += 1;
+      } else {
+        unverifiedPeerClaims += 1;
+      }
     }
-    if (s.caveats && s.caveats.trim().length >= 8) withCaveatsCount += 1;
+    if (hasPlausibleCaveat(s.caveats)) withCaveatsCount += 1;
     if (!s.publishedAt && !s.eventDate) missingDateCount += 1;
   }
 
@@ -76,15 +133,21 @@ export function evaluateEpistemicHealth(
     score += Math.min(30, sources.length * 8);
     if (peerReviewedCount > 0) {
       score += 22;
-      strengthsFa.push(`${peerReviewedCount} منبع داوری‌شده (peer-reviewed) ثبت شده است.`);
+      strengthsFa.push(`${peerReviewedCount} منبع داوری‌شده (دارای DOI یا دامنه علمی معتبر) ثبت شده است.`);
     } else {
-      issuesFa.push('هیچ منبع داوری‌شده (peer-reviewed) ثبت نشده؛ برای ادعاهای اصلی لازم است.');
+      issuesFa.push('هیچ منبع داوری‌شده با DOI/دامنه علمی معتبر ثبت نشده؛ برای ادعاهای اصلی لازم است.');
+    }
+    if (unverifiedPeerClaims > 0) {
+      score -= Math.min(12, unverifiedPeerClaims * 4);
+      issuesFa.push(
+        `${unverifiedPeerClaims} منبع بدون DOI یا دامنه ژورنال/نهاد رسمی، ادعای peerReviewed دارد و نیازمند راستی‌آزمایی مستقل است.`,
+      );
     }
     if (institutionalCount > 0) {
       score += 18;
-      strengthsFa.push(`${institutionalCount} منبع رسمی/علمی (NASA/ESA/STScI/دانشگاهی) دارید.`);
+      strengthsFa.push(`${institutionalCount} منبع رسمی/علمی (NASA/ESA/STScI/مؤسسات جهانی/دانشگاهی) دارید.`);
     } else {
-      issuesFa.push('منبع رسمی نهادی (NASA/ESA/STScI/ژورنال) دیده نمی‌شود.');
+      issuesFa.push('منبع رسمی نهادی (NASA/ESA/STScI/ژورنال معتبر) دیده نمی‌شود.');
     }
     if (uniqueDomains.size >= 3) {
       score += 12;
@@ -92,17 +155,19 @@ export function evaluateEpistemicHealth(
     } else if (sources.length >= 2) {
       issuesFa.push(`تنوع دامنه پایین است (فقط ${uniqueDomains.size} دامنه).`);
     }
-    if (preprintCount > 0 && preprintCount >= peerReviewedCount) {
-      score -= 10;
+    if (preprintCount > 0) {
+      const preprintRatio = preprintCount / sources.length;
+      const penalty = preprintRatio >= 1 ? 26 : preprintCount >= peerReviewedCount ? 16 : 8;
+      score -= penalty;
       issuesFa.push(
-        `${preprintCount} منبع پری‌پرینت (arXiv/bioRxiv) داریم؛ باید به‌عنوان فرضیه و با هشدار روایت شوند.`,
+        `${preprintCount} منبع پری‌پرینت (${Math.round(preprintRatio * 100)}٪ کل منابع) داریم؛ باید به‌عنوان فرضیه و با هشدار صریح روایت شوند.`,
       );
     }
     if (withCaveatsCount > 0) {
       score += 10;
-      strengthsFa.push(`برای ${withCaveatsCount} منبع، محدودیت/تردید (caveats) ثبت شده است.`);
+      strengthsFa.push(`برای ${withCaveatsCount} منبع، محدودیت/تردید علمی مشخص (caveats) ثبت شده است.`);
     } else {
-      issuesFa.push('برای منابع فعلی هیچ caveat یا محدودیت علمی ثبت نشده است.');
+      issuesFa.push('برای منابع فعلی هیچ caveat یا محدودیت علمی دقیق ثبت نشده است.');
     }
     if (missingDateCount > 0) {
       score -= Math.min(10, missingDateCount * 3);
@@ -158,11 +223,11 @@ export function proposeViralAnglesFromSnapshot(params: {
 
   for (const vid of synth.corroboratedVideos.slice(0, 3)) {
     const pillar = classifyPillarForText(`${params.topic} ${vid.title}`);
-    const curiosity = Math.min(20, Math.round(12 + vid.engines.length * 3));
-    const story = vid.momentumScore && vid.momentumScore >= 60 ? 18 : 14;
-    const angleScore = 9;
-    const visual2D = 8;
-    const evergreen = 8;
+    const curiosity = Math.min(20, Math.round(10 + vid.engines.length * 3 + (vid.coherenceScore >= 70 ? 2 : 0)));
+    const story = vid.momentumScore && vid.momentumScore >= 60 ? 18 : vid.momentumScore && vid.momentumScore >= 35 ? 15 : 12;
+    const angleScore = Math.min(10, 5 + (vid.engines.length >= 2 ? 3 : 1) + (vid.title.includes('?') ? 2 : 1));
+    const visual2D = /scale|orbit|layer|black hole|wave|field|ocean|atmosphere|spectrum|signal|star/i.test(`${params.topic} ${vid.title}`) ? 9 : 6;
+    const evergreen = /202[0-9]|today|breaking|yesterday|this week/i.test(vid.title) ? 6 : 9;
     const solo = 4;
     const total = Math.min(100, evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo);
     proposals.push({
@@ -170,7 +235,7 @@ export function proposeViralAnglesFromSnapshot(params: {
       pillarId: pillar.id,
       pillarLabelFa: pillar.labelFa,
       score: total,
-      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10`,
+      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10 · ماندگاری ${evergreen}/10 · ظرفیت ${solo}/5`,
       sourceEvidence: `هم‌پوشانی ${vid.engines.length} موتور (${vid.engines.join(', ')}) · انطباق ${vid.coherenceScore}٪`,
       showHowWeKnowHook: `Instead of repeating headlines around "${vid.title}", trace the exact instrument reading, what survives scrutiny, and where the data still stops.`,
     });
@@ -179,13 +244,19 @@ export function proposeViralAnglesFromSnapshot(params: {
   for (const q of synth.audienceQuestions.slice(0, 2)) {
     const cleanQ = q.replace(/\s+/g, ' ').trim();
     const pillar = classifyPillarForText(`${params.topic} ${cleanQ}`);
-    const total = Math.min(100, evidenceBase + 17 + 16 + 9 + 8 + 9 + 4);
+    const curiosity = cleanQ.includes('?') ? 17 : 14;
+    const story = cleanQ.length >= 35 ? 16 : 13;
+    const angleScore = 8;
+    const visual2D = /why|how|size|far|deep|orbit|inside|looks like|sound/i.test(cleanQ) ? 8 : 6;
+    const evergreen = /202[0-9]|today|now|this week/i.test(cleanQ) ? 6 : 9;
+    const solo = 4;
+    const total = Math.min(100, evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo);
     proposals.push({
       title: `Audience Question Angle: ${cleanQ.slice(0, 72)}`,
       pillarId: pillar.id,
       pillarLabelFa: pillar.labelFa,
       score: total,
-      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی 17/20 · داستان 16/20 · زاویه 9/10`,
+      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10 · ماندگاری ${evergreen}/10 · ظرفیت ${solo}/5`,
       sourceEvidence: 'استخراج مستقیم از پرسش واقعی مخاطبان در کامنت‌های ویدئوها',
       showHowWeKnowHook: `Open directly with the exact viewer confusion ("${cleanQ.slice(0, 80)}") and answer it visually with clean 2D scale & evidence overlays.`,
     });
@@ -342,12 +413,26 @@ export function summarizeLocalJsonDraft(raw: string): {
   const stage = typeof d.stage === 'string' ? d.stage : undefined;
   const requestId = typeof d.requestId === 'string' ? d.requestId : undefined;
   if (!d.packageType) issuesFa.push('فیلد packageType وجود ندارد.');
+  else if (d.packageType !== 'mohsen-scout-external-ai-response') {
+    issuesFa.push('مقدار packageType باید دقیقاً mohsen-scout-external-ai-response باشد.');
+  }
+  if (!d.schemaVersion) issuesFa.push('فیلد schemaVersion وجود ندارد.');
+  else if (d.schemaVersion !== RESEARCH_PACKAGE_SCHEMA_VERSION) {
+    issuesFa.push(`نسخه schemaVersion نامعتبر است (انتظار: ${RESEARCH_PACKAGE_SCHEMA_VERSION}).`);
+  }
+  if (typeof d.roundIndex !== 'number' || !Number.isInteger(d.roundIndex) || d.roundIndex < 1) {
+    issuesFa.push('فیلد roundIndex باید یک عدد صحیح مثبت باشد.');
+  }
   if (!d.projectFingerprint) issuesFa.push('فیلد projectFingerprint وجود ندارد.');
   if (!stage) issuesFa.push('فیلد stage وجود ندارد.');
   if (!requestId) issuesFa.push('فیلد requestId وجود ندارد.');
   if (stage === 'discovery') {
     if (!d.youtubeSearch) issuesFa.push('بخش youtubeSearch خالی است.');
     if (!d.opportunityRadar) issuesFa.push('بخش opportunityRadar خالی است.');
+    if (!d.pythonScout) issuesFa.push('بخش pythonScout وجود ندارد.');
+    if (!Array.isArray(d.channelCandidates) || d.channelCandidates.length === 0) {
+      issuesFa.push('فهرست channelCandidates خالی است یا وجود ندارد.');
+    }
   }
   if (stage === 'curation') {
     if (!Array.isArray(d.engineCoverage) || d.engineCoverage.length < 4) {

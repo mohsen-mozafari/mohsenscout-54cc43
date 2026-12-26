@@ -106,12 +106,13 @@ function findLatestValidImport(
   return undefined;
 }
 
-function fingerprintMatches(
+export function fingerprintMatches(
   currentFingerprint: string,
   storedProjectFp?: string,
   storedResearchFp?: string,
 ): boolean {
-  if (!storedProjectFp && !storedResearchFp) return true;
+  if (!currentFingerprint) return false;
+  if (!storedProjectFp && !storedResearchFp) return false;
   if (currentFingerprint.startsWith('fp_r1_')) {
     if (storedResearchFp) return storedResearchFp === currentFingerprint;
     return storedProjectFp === currentFingerprint;
@@ -211,18 +212,24 @@ export function verifyStage1Authorization(params: {
       session.projectFingerprint,
       session.researchFingerprint,
     ) ||
-    (latestImport.projectFingerprint &&
-      !fingerprintMatches(
-        currentFingerprint,
-        latestImport.projectFingerprint,
-        latestImport.researchFingerprint,
-      )) ||
-    (plan.approvedFingerprint &&
-      !fingerprintMatches(
-        currentFingerprint,
-        plan.approvedFingerprint,
-        session.researchFingerprint,
-      ))
+    (latestImport.projectFingerprint || latestImport.researchFingerprint
+      ? !fingerprintMatches(
+          currentFingerprint,
+          latestImport.projectFingerprint,
+          latestImport.researchFingerprint,
+        )
+      : false) ||
+    !(plan.approvedResearchFingerprint
+      ? fingerprintMatches(
+          currentFingerprint,
+          plan.approvedFingerprint,
+          plan.approvedResearchFingerprint,
+        )
+      : fingerprintMatches(currentFingerprint, plan.approvedFingerprint, undefined) ||
+        (Boolean(plan.approvedFingerprint) &&
+          plan.approvedFingerprint === session.projectFingerprint &&
+          session.researchFingerprint === currentFingerprint &&
+          matchedPkg.researchFingerprint === currentFingerprint))
   ) {
     return {
       authorized: false,
@@ -234,12 +241,20 @@ export function verifyStage1Authorization(params: {
     };
   }
 
-  // If a newer discovery package was exported AFTER the latest valid import, require its response before running again
+  // If a newer discovery package was exported AFTER the latest valid import (including same-ms / clock-skew),
+  // require its response before running again.
   const latestPkg = discoveryPackages[discoveryPackages.length - 1];
   if (latestPkg && latestPkg.requestId !== latestImport.requestId) {
+    const matchedPkgIdx = discoveryPackages.findIndex(
+      (p) => p.requestId === latestImport.requestId,
+    );
     const newerPkgTime = Date.parse(latestPkg.createdAt);
     const importTime = Date.parse(latestImport.importedAt);
-    if (Number.isFinite(newerPkgTime) && Number.isFinite(importTime) && newerPkgTime > importTime) {
+    const exportedAfterByOrder =
+      matchedPkgIdx >= 0 && discoveryPackages.length - 1 > matchedPkgIdx;
+    const exportedAfterByTime =
+      Number.isFinite(newerPkgTime) && Number.isFinite(importTime) && newerPkgTime >= importTime;
+    if (exportedAfterByOrder || exportedAfterByTime) {
       return {
         authorized: false,
         stale: true,
@@ -312,14 +327,17 @@ export function verifySnapshotLinkage(params: {
     return { linked: true, stale: false, reasonFa: '' };
   }
 
-  const matchedFollowupImport = (session.imports ?? []).find(
-    (rec) =>
-      rec.stage === 'followup' &&
-      rec.valid &&
-      rec.requestId === snapshot.planRequestId &&
-      fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint),
-  );
-  if (matchedFollowupImport) {
+  const latestFollowupImport = findLatestValidImport(session, 'followup');
+  if (
+    latestFollowupImport &&
+    snapshot.planRequestId === latestFollowupImport.requestId &&
+    fingerprintMatches(
+      currentFingerprint,
+      latestFollowupImport.projectFingerprint,
+      latestFollowupImport.researchFingerprint,
+    ) &&
+    Boolean(findPackageByRequestId(session, 'followup', latestFollowupImport.requestId))
+  ) {
     return { linked: true, stale: false, reasonFa: '' };
   }
 
@@ -423,18 +441,28 @@ export function verifyStage4Authorization(params: {
 
   const pendingRecuration = Boolean(session.pendingRecuration);
 
+  const currentSnap = session.researchSnapshot;
+  const curationMatchesSnapshot = (rec: ResearchImportRecord): boolean => {
+    if (rec.stage !== 'curation' || !rec.valid) return false;
+    if (!fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)) {
+      return false;
+    }
+    const pkg = findPackageByRequestId(session, 'curation', rec.requestId);
+    if (!pkg) return false;
+    const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
+    const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
+    if (boundSnapPlanId && currentSnap?.planRequestId && boundSnapPlanId !== currentSnap.planRequestId) {
+      return false;
+    }
+    if (boundSnapCapturedAt && currentSnap?.collectedAt && boundSnapCapturedAt !== currentSnap.collectedAt) {
+      return false;
+    }
+    return true;
+  };
+
   const hasValidCuration =
     params.hasStep3Done ??
-    (!pendingRecuration &&
-      (session.imports ?? []).some((rec) => {
-        if (rec.stage !== 'curation' || !rec.valid) return false;
-        if (
-          !fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)
-        ) {
-          return false;
-        }
-        return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
-      }));
+    (!pendingRecuration && (session.imports ?? []).some(curationMatchesSnapshot));
 
   if (pendingRecuration || !hasValidCuration) {
     return {
@@ -470,6 +498,7 @@ export function derivePipelineStepperState(params: {
     stage1Auth,
   });
   const pendingRecuration = Boolean(session?.pendingRecuration);
+  const currentSnap = session?.researchSnapshot;
   const hasValidCurationImport = Boolean(
     session &&
     snapshotLink.linked &&
@@ -481,7 +510,17 @@ export function derivePipelineStepperState(params: {
       ) {
         return false;
       }
-      return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
+      const pkg = findPackageByRequestId(session, 'curation', rec.requestId);
+      if (!pkg) return false;
+      const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
+      const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
+      if (boundSnapPlanId && currentSnap?.planRequestId && boundSnapPlanId !== currentSnap.planRequestId) {
+        return false;
+      }
+      if (boundSnapCapturedAt && currentSnap?.collectedAt && boundSnapCapturedAt !== currentSnap.collectedAt) {
+        return false;
+      }
+      return true;
     }),
   );
   const stage4Auth = verifyStage4Authorization({

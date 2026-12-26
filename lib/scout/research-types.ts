@@ -206,6 +206,7 @@ export interface EngineExecutionPlan {
   approvedRequestId?: string;
   approvedRoundIndex?: number;
   approvedFingerprint?: string;
+  approvedResearchFingerprint?: string;
   userAdjustedFields?: string[];
   followupUpdatedEngines?: EngineId[];
   executedYoutubeRuns?: Array<YouTubeSearchPlan & { executionSource?: PlanSource }>;
@@ -740,6 +741,8 @@ export interface ResearchPackageMetadata {
   byteSize: number;
   recordCount?: number;
   parentRequestId?: string;
+  snapshotCapturedAt?: string;
+  snapshotPlanRequestId?: string;
 }
 
 export interface ResearchImportRecord {
@@ -749,6 +752,8 @@ export interface ResearchImportRecord {
   roundIndex: number;
   projectFingerprint?: string;
   researchFingerprint?: string;
+  snapshotCapturedAt?: string;
+  snapshotPlanRequestId?: string;
   importedAt: string;
   valid: boolean;
   warnings: string[];
@@ -875,6 +880,7 @@ export interface ExternalScriptAuditIssue {
 export interface ExternalScriptAuditResult {
   requestId: string;
   projectFingerprint?: string;
+  roundIndex?: number;
   overallScore: number;
   humanScore: number;
   rhythmScore: number;

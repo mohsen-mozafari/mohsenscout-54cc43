@@ -274,6 +274,7 @@ export interface BuildProjectPromptInput {
   manualBrief?: string;
   includeProjectLinksInManual?: boolean;
   previousEpisodeTitles?: readonly string[];
+  currentFingerprint?: string;
   capturedAt?: number;
 }
 
@@ -2971,7 +2972,9 @@ export function buildPersianAuditFollowUpPrompt(params: {
             session.audit.completenessNoteFa
               ? `ارزیابی داده: ${session.audit.completenessNoteFa}`
               : '',
-            brief?.persianSummaryFa ? `جمع‌بندی تحلیلی: ${brief.persianSummaryFa}` : '',
+            brief?.persianSummaryFa || brief?.executiveSummary
+              ? `جمع‌بندی تحلیلی: ${brief.persianSummaryFa || brief.executiveSummary}`
+              : '',
             brief?.unfairAdvantageAngle
               ? `زاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}`
               : '',
@@ -3100,7 +3103,14 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         description: effectiveProjectDescription || undefined,
       }
     : project;
-  const hasFourEngineSnapshot = Boolean(researchSession?.researchSnapshot);
+  const snapForCount = researchSession?.researchSnapshot;
+  const hasFourEngineSnapshot = Boolean(
+    snapForCount &&
+      (snapForCount.youtubeSearch.records.length > 0 ||
+        snapForCount.opportunityRadar.records.length > 0 ||
+        snapForCount.pythonScout.records.length > 0 ||
+        snapForCount.channelAnalyzer.channels.length > 0),
+  );
   const suppressAutoDiscoveryFeeds = !isManualMode && hasFourEngineSnapshot;
   // Keep explicitly attached project items (stories/videos/articles/transcripts) so
   // creator-curated evidence is never silently dropped when the 4-engine snapshot exists.
@@ -3385,10 +3395,13 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   let liveGateBanner = '';
   if (effectiveSession && !isManualMode) {
     const snapForGate = effectiveSession.researchSnapshot;
+    const skippedReasonText = snapForGate?.pythonScout.skippedReason ?? '';
     const inferredAndroid = Boolean(
       snapForGate &&
       snapForGate.pythonScout.status !== 'unavailable' &&
-      !/android build/i.test(snapForGate.pythonScout.skippedReason ?? ''),
+      !/android\s*build|only\s+available\s+on.*android|فقط\s+روی\s+نسخه\s+اندروید/i.test(
+        skippedReasonText,
+      ),
     );
     const inferredHasYtKey = Boolean(
       snapForGate &&
@@ -3400,6 +3413,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     const liveGate = evaluateLocalCompletenessGate({
       snapshot: snapForGate,
       session: effectiveSession,
+      currentFingerprint:
+        input.currentFingerprint ??
+        effectiveSession.researchFingerprint ??
+        effectiveSession.projectFingerprint,
       isAndroid: inferredAndroid,
       hasYouTubeApiKey: inferredHasYtKey,
       userOverride: effectiveSession.completenessOverride,
@@ -3495,7 +3512,17 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     section6Header,
   ];
 
-  const prompt = sections.join('\n\n');
+  let prompt = sections.join('\n\n');
+  if (prompt.length > LARGE_PROMPT_CHAR_LIMIT) {
+    const tailReminder = [
+      '## CRITICAL TAIL REMINDER (LONG PROMPT ANTI-DRIFT ANCHOR)',
+      isFullProductionWorkflow
+        ? 'Deliver BOTH files strictly (`cosyvoice_production_script.txt` with exact A–Q `Instruction:` blocks and NO `[PAUSE]`, plus pure spoken `clean_tts_script.txt` matching spoken text character-for-character). Never paste full script text outside the delimited/file blocks.'
+        : 'Follow the exact output contract above: pure English, human spoken rhythm, zero fabricated URLs/numbers, explicit `[NEEDS VERIFICATION]` flags for unsupported claims.',
+      'Epistemic rule: keep What We Know / What It Means / What We Still Don’t Know clearly separated and name the real instrument, measurement, or model behind claims.',
+    ].join('\n');
+    prompt = `${prompt}\n\n${tailReminder}`;
+  }
   const persianAuditPrompt = buildPersianAuditFollowUpPrompt({
     projectName: effectiveProjectName,
     mode,

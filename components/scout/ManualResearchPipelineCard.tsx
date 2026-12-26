@@ -38,6 +38,7 @@ import {
 } from '@/lib/scout/channel-blueprint';
 import { getKey } from '@/lib/scout/connection';
 import {
+  hasValidEnglishSearchQuery,
   validateAndImportCurationResponse,
   validateAndImportDiscoveryResponse,
   validateAndImportFollowupResponse,
@@ -52,6 +53,7 @@ import {
 } from '@/lib/scout/external-research-package';
 import {
   derivePipelineStepperState,
+  fingerprintMatches,
   verifyFollowupRerunAuthorization,
   verifySnapshotLinkage,
   verifyStage1Authorization,
@@ -86,7 +88,10 @@ import type {
   ResearchPackageMetadata,
   ResearchSessionCounts,
 } from '@/lib/scout/research-types';
-import { resolveTargetYouTubeDuration } from '@/lib/scout/research-quality-helpers';
+import {
+  canonicalizeWebUrl,
+  resolveTargetYouTubeDuration,
+} from '@/lib/scout/research-quality-helpers';
 import {
   cancelPipelineRun,
   EMPTY_PIPELINE_RUNTIME,
@@ -524,9 +529,19 @@ export function ManualResearchPipelineCard({
   // NOTE: Background 4-engine runs live in `usePipelineRuntime` and MUST NOT abort on unmount,
   // so leaving the Projects tab or switching screens keeps research running safely.
 
-  const ensureBaseSession = (patch: Partial<ExternalResearchSession>): ExternalResearchSession => {
-    const basePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
-    const base: ExternalResearchSession = session ?? {
+  const ensureBaseSession = (
+    patch: Partial<ExternalResearchSession>,
+    options?: { resetOnFingerprintChange?: boolean },
+  ): ExternalResearchSession => {
+    const resetOnChange = options?.resetOnFingerprintChange ?? true;
+    const isFingerprintStale = Boolean(
+      session &&
+        resetOnChange &&
+        !fingerprintMatches(fingerprint, session.projectFingerprint, session.researchFingerprint),
+    );
+    const activeSession = isFingerprintStale ? null : session;
+    const basePlan = activeSession?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
+    const base: ExternalResearchSession = activeSession ?? {
       topic,
       workflowState: 'idle',
       resolvedPillar,
@@ -588,10 +603,10 @@ export function ManualResearchPipelineCard({
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const nextYtQuery = draftYtQuery.trim() || topic;
-    const nextRadarQuery = draftRadarQuery.trim() || nextYtQuery;
+    const nextYtQuery = draftYtQuery.trim();
+    const nextRadarQuery = draftRadarQuery.trim();
     const nextPythonEnabled = isAndroid && draftPythonEnabled;
-    const nextPythonTopic = draftPythonTopic.trim() || nextYtQuery;
+    const nextPythonTopic = draftPythonTopic.trim();
     const changedFields: string[] = [];
     if (nextYtQuery !== base.youtubeSearch.query) changedFields.push('youtubeSearch.query');
     if (nextRadarQuery !== base.opportunityRadar.query) {
@@ -697,7 +712,12 @@ export function ManualResearchPipelineCard({
       return;
     }
     const roundIndex =
-      (session.imports?.filter((imp) => imp.stage === 'curation' && imp.valid).length ?? 0) + 1;
+      (session.imports?.filter(
+        (imp) =>
+          imp.stage === 'curation' &&
+          imp.valid &&
+          fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
+      ).length ?? 0) + 1;
     const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
     const pkg = buildCurationRequestPackage({
       projectId,
@@ -715,10 +735,15 @@ export function ManualResearchPipelineCard({
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
     });
+    const stampedMeta: ResearchPackageMetadata = {
+      ...pkg.metadata,
+      snapshotCapturedAt: session.researchSnapshot.collectedAt,
+      snapshotPlanRequestId: session.researchSnapshot.planRequestId,
+    };
     const next = ensureBaseSession({
       workflowState: 'curation_package_ready',
-      activeRequestId: pkg.metadata.requestId,
-      packages: appendPackageIfNew(session?.packages, pkg.metadata),
+      activeRequestId: stampedMeta.requestId,
+      packages: appendPackageIfNew(session?.packages, stampedMeta),
     });
     onSaveSession(next);
     setActiveImportStage('curation');
@@ -817,6 +842,7 @@ export function ManualResearchPipelineCard({
         approvedRequestId: boundId,
         approvedRoundIndex: expectedRound,
         approvedFingerprint: fingerprint,
+        approvedResearchFingerprint: fingerprint,
         userAdjustedFields: [],
         followupUpdatedEngines: undefined,
       };
@@ -873,7 +899,12 @@ export function ManualResearchPipelineCard({
         return;
       }
       const curationRound =
-        (session.imports?.filter((imp) => imp.stage === 'curation' && imp.valid).length ?? 0) + 1;
+        (session.imports?.filter(
+          (imp) =>
+            imp.stage === 'curation' &&
+            imp.valid &&
+            fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
+        ).length ?? 0) + 1;
       const acceptedRequestIds = collectAcceptedRequestIds(
         session,
         'curation',
@@ -896,12 +927,43 @@ export function ManualResearchPipelineCard({
       }
       setLastValidationErrorForStage('curation', null);
       const boundId = res.matchedRequestId ?? expectedId;
-      const mergedExternal = [...res.externalSources];
+      const isRecuration = Boolean(session.pendingRecuration);
+      const seenCanonicalExternal = new Set<string>();
+      const mergedExternal = [
+        ...(isRecuration ? session.externalSources : []),
+        ...res.externalSources,
+      ].filter((src) => {
+        const key = src.canonicalUrl ?? canonicalizeWebUrl(src.url);
+        if (seenCanonicalExternal.has(key)) return false;
+        seenCanonicalExternal.add(key);
+        return true;
+      });
+      const existingClaimKeysOnRecuration = new Set(
+        (isRecuration ? (session.audit.factClaims ?? []) : []).map((fc) =>
+          fc.claim.trim().toLowerCase(),
+        ),
+      );
+      const mergedAudit = isRecuration
+        ? {
+            ...res.audit,
+            factClaims: [
+              ...(session.audit.factClaims ?? []),
+              ...(res.audit.factClaims ?? []).filter(
+                (fc) => !existingClaimKeysOnRecuration.has(fc.claim.trim().toLowerCase()),
+              ),
+            ],
+            gapProgress:
+              res.audit.gapProgress && res.audit.gapProgress.length > 0
+                ? res.audit.gapProgress
+                : session.audit.gapProgress,
+            episodeBrief: res.audit.episodeBrief ?? session.audit.episodeBrief,
+          }
+        : res.audit;
       const curationGate = evaluateLocalCompletenessGate({
         snapshot: session.researchSnapshot,
         session: {
           ...session,
-          audit: res.audit,
+          audit: mergedAudit,
           externalSources: mergedExternal,
         },
         isAndroid,
@@ -912,7 +974,7 @@ export function ManualResearchPipelineCard({
       });
       const counts = computeCounts({
         snapshot: session.researchSnapshot,
-        audit: res.audit,
+        audit: mergedAudit,
         externalSources: mergedExternal,
         invalidRefsRejected: res.invalidRefsRejected,
         executionLog: session.executionLog,
@@ -924,16 +986,18 @@ export function ManualResearchPipelineCard({
         roundIndex: curationRound,
         projectFingerprint: fingerprint,
         researchFingerprint: fingerprint,
+        snapshotCapturedAt: session.researchSnapshot.collectedAt,
+        snapshotPlanRequestId: session.researchSnapshot.planRequestId,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
         warnings: res.warnings,
         invalidRefsRejected: res.invalidRefsRejected,
       };
-      const selectedCount = res.audit.acceptedVideos.length + res.audit.acceptedChannels.length;
+      const selectedCount = mergedAudit.acceptedVideos.length + mergedAudit.acceptedChannels.length;
       const prevNegCount = session.negativeConstraints?.length ?? 0;
       const nextNegativeConstraints = buildNegativeConstraintsFromAudit(
-        res.audit,
+        mergedAudit,
         session.negativeConstraints ?? [],
       );
       const addedNegCount = Math.max(0, nextNegativeConstraints.length - prevNegCount);
@@ -942,7 +1006,7 @@ export function ManualResearchPipelineCard({
           ? 'ready_for_prompt'
           : 'curation_response_validated',
         roundsCompleted: Math.max(session.roundsCompleted ?? 0, curationRound),
-        audit: res.audit,
+        audit: mergedAudit,
         externalSources: mergedExternal,
         negativeConstraints: nextNegativeConstraints,
         counts,
@@ -1000,6 +1064,8 @@ export function ManualResearchPipelineCard({
       acceptedRequestIds,
       expectedProjectFingerprint: fingerprint,
       expectedRoundIndex: nextRound,
+      snapshot: session.researchSnapshot,
+      existingExternalSources: session.externalSources,
     });
     if (!res.ok || !res.data) {
       const joinedErr = res.errors.join(' | ');
@@ -1009,8 +1075,12 @@ export function ManualResearchPipelineCard({
     }
     setLastValidationErrorForStage('followup', null);
     const boundId = res.matchedRequestId ?? expectedId;
-    const existingUrls = new Set(session.externalSources.map((s) => s.url.toLowerCase()));
-    const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
+    const existingUrls = new Set(
+      session.externalSources.map((s) => s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
+    );
+    const addedExternal = res.externalSources.filter(
+      (s) => !existingUrls.has(s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
+    );
     const mergedExternal = [...session.externalSources, ...addedExternal];
     const followupUpdatedEngines: EngineId[] = [];
     const hasYtFanOut = (res.data.queryFanOut?.youtubeSearch?.length ?? 0) > 0;
@@ -1043,17 +1113,43 @@ export function ManualResearchPipelineCard({
               : session.plan.queryFanOut?.pythonScout,
           }
         : undefined;
+    const lockedDuration = resolveTargetYouTubeDuration(
+      prefs.mode,
+      prefs.longLength,
+      prefs.shortLength,
+    );
     const mergedPlan: EngineExecutionPlan = {
       ...session.plan,
       approvedRequestId: session.plan.approvedRequestId,
       approvedRoundIndex: session.plan.approvedRoundIndex,
       approvedFingerprint: session.plan.approvedFingerprint,
+      approvedResearchFingerprint: session.plan.approvedResearchFingerprint,
       followupUpdatedEngines: hasEngineUpdates ? followupUpdatedEngines : undefined,
       youtubeSearch: res.data.youtubeSearch?.query.trim()
-        ? { ...session.plan.youtubeSearch, ...res.data.youtubeSearch }
+        ? {
+            ...session.plan.youtubeSearch,
+            ...res.data.youtubeSearch,
+            duration: lockedDuration,
+            days: Math.min(
+              res.data.youtubeSearch.days ?? session.plan.youtubeSearch.days,
+              session.plan.youtubeSearch.days,
+            ),
+            language: session.plan.youtubeSearch.language || 'en',
+            region: session.plan.youtubeSearch.region,
+          }
         : session.plan.youtubeSearch,
       opportunityRadar: res.data.opportunityRadar?.query.trim()
-        ? { ...session.plan.opportunityRadar, ...res.data.opportunityRadar }
+        ? {
+            ...session.plan.opportunityRadar,
+            ...res.data.opportunityRadar,
+            duration: lockedDuration,
+            days: Math.min(
+              res.data.opportunityRadar.days ?? session.plan.opportunityRadar.days,
+              session.plan.opportunityRadar.days,
+            ),
+            language: session.plan.opportunityRadar.language || 'en',
+            region: session.plan.opportunityRadar.region,
+          }
         : session.plan.opportunityRadar,
       pythonScout: res.data.pythonScout?.topic.trim()
         ? { ...session.plan.pythonScout, ...res.data.pythonScout }
@@ -1071,25 +1167,23 @@ export function ManualResearchPipelineCard({
     const existingClaimKeys = new Set(
       (session.audit.factClaims ?? []).map((fc) => fc.claim.trim().toLowerCase()),
     );
-    const addedFactClaims = (res.data.factClaims ?? [])
-      .filter((fc) => !existingClaimKeys.has(fc.claim.trim().toLowerCase()))
-      .map((fc) => ({
-        claim: fc.claim,
-        epistemicStatus: fc.epistemicStatus,
-        evidenceRefs: fc.evidenceRefs,
-        caveats: fc.caveats,
-      }));
+    const addedFactClaims = (res.validatedFactClaims ?? res.data.factClaims ?? []).filter(
+      (fc) => !existingClaimKeys.has(fc.claim.trim().toLowerCase()),
+    );
     const existingRejectedKeys = new Set(
       session.audit.rejectedItems.map((r) => `${r.tab}:${r.idOrHandle.toLowerCase()}`),
     );
-    const addedRejectedItems = (res.data.rejectedRecords ?? [])
-      .filter((r) => !existingRejectedKeys.has(`${r.engineId}:${r.recordId.toLowerCase()}`))
-      .map((r) => ({
+    const incomingRejected =
+      res.validatedRejectedRecords ??
+      (res.data.rejectedRecords ?? []).map((r) => ({
         tab: r.engineId,
         idOrHandle: r.recordId,
         label: r.label ?? r.recordId,
         reason: r.reason,
       }));
+    const addedRejectedItems = incomingRejected.filter(
+      (r) => !existingRejectedKeys.has(`${r.tab}:${r.idOrHandle.toLowerCase()}`),
+    );
     const mergedEpisodeBrief = res.data.episodeBrief
       ? {
           unfairAdvantageAngle:
@@ -1140,7 +1234,12 @@ export function ManualResearchPipelineCard({
       rejectedItems: [...session.audit.rejectedItems, ...addedRejectedItems],
       ...(mergedEpisodeBrief ? { episodeBrief: mergedEpisodeBrief } : {}),
       gapProgress: [...(session.audit.gapProgress ?? []), ...(res.data.gapProgress ?? [])],
-      completenessNoteFa: res.data.completenessNoteFa || session.audit.completenessNoteFa,
+      unresolvedClaimRefsCount:
+        (session.audit.unresolvedClaimRefsCount ?? 0) + (res.unresolvedClaimRefsCount ?? 0),
+      completenessNoteFa:
+        res.data.completenessNoteFa ||
+        res.data.completenessNote ||
+        session.audit.completenessNoteFa,
       webFindings: [
         ...session.audit.webFindings,
         ...addedExternal.map((s) => ({
@@ -1331,8 +1430,27 @@ export function ManualResearchPipelineCard({
     }
     const plan = buildEditedPlanFromInputs();
     const needsYoutubeQuery = !targetEngines || targetEngines.includes('youtubeSearch');
-    if (needsYoutubeQuery && !plan.youtubeSearch.query.trim()) {
-      setErrorMsg('کوئری YouTube Search نمی‌تواند خالی باشد.');
+    const needsRadarQuery = !targetEngines || targetEngines.includes('opportunityRadar');
+    const needsPythonTopic = isAndroid && (!targetEngines || targetEngines.includes('pythonScout'));
+    if (needsYoutubeQuery && !hasValidEnglishSearchQuery(plan.youtubeSearch.query)) {
+      setErrorMsg('کوئری YouTube Search باید دارای عبارت انگلیسی معتبر باشد.');
+      return;
+    }
+    if (
+      needsRadarQuery &&
+      plan.opportunityRadar.query.trim() &&
+      !hasValidEnglishSearchQuery(plan.opportunityRadar.query)
+    ) {
+      setErrorMsg('کوئری Opportunity Radar باید دارای عبارت انگلیسی معتبر باشد.');
+      return;
+    }
+    if (
+      needsPythonTopic &&
+      plan.pythonScout.enabled &&
+      plan.pythonScout.topic.trim() &&
+      !hasValidEnglishSearchQuery(plan.pythonScout.topic)
+    ) {
+      setErrorMsg('موضوع Python Scout باید دارای عبارت انگلیسی معتبر باشد.');
       return;
     }
     const boundRequestId = fromFollowup
@@ -1389,6 +1507,17 @@ export function ManualResearchPipelineCard({
           signal,
           onProgress,
         });
+        // Red-Team #12: Read the latest session state right before committing so concurrent user edits are preserved.
+        const latestSession =
+          useResearch.getState().researchSessionsByProject[projectId] ?? runningSession;
+        const latestAudit = latestSession.audit ?? baseAuditAtStart;
+        const latestExternal = latestSession.externalSources ?? baseExternalAtStart;
+        const latestInvalidRefs = latestSession.counts?.invalidRefsRejected ?? baseInvalidRefsAtStart;
+        const latestWarnings = latestSession.warnings ?? baseWarningsAtStart;
+        const latestOverride = latestSession.completenessOverride ?? baseOverrideAtStart;
+        const latestPendingFlag = latestSession.pendingRecuration ?? basePendingFlagAtStart;
+        const latestPendingReason =
+          latestSession.pendingRecurationReasonFa ?? basePendingReasonAtStart;
         const coreOkCount = [
           res.statuses.youtubeSearch,
           res.statuses.opportunityRadar,
@@ -1398,31 +1527,31 @@ export function ManualResearchPipelineCard({
         const anyFailed = Object.values(res.statuses).some((s) => s === 'failed');
         const counts = computeCounts({
           snapshot: res.snapshot,
-          audit: baseAuditAtStart,
-          externalSources: baseExternalAtStart,
-          invalidRefsRejected: baseInvalidRefsAtStart,
+          audit: latestAudit,
+          externalSources: latestExternal,
+          invalidRefsRejected: latestInvalidRefs,
           executionLog: res.executionLog,
         });
         const gateAfterRun = evaluateLocalCompletenessGate({
           snapshot: res.snapshot,
           session: {
-            ...runningSession,
+            ...latestSession,
             researchSnapshot: res.snapshot,
-            audit: baseAuditAtStart,
+            audit: latestAudit,
           },
           isAndroid,
           hasYouTubeApiKey: true,
           quotaLimited: isSnapshotQuotaLimited(res.snapshot),
-          userOverride: baseOverrideAtStart,
+          userOverride: latestOverride,
           currentFingerprint: fingerprint,
         });
         const hadPreviousCuration =
-          baseAuditAtStart.acceptedVideos.length > 0 ||
-          baseAuditAtStart.acceptedChannels.length > 0 ||
-          baseExternalAtStart.length > 0 ||
-          baseAuditAtStart.webFindings.length > 0;
+          latestAudit.acceptedVideos.length > 0 ||
+          latestAudit.acceptedChannels.length > 0 ||
+          latestExternal.length > 0 ||
+          latestAudit.webFindings.length > 0;
         const nextSession: ExternalResearchSession = {
-          ...runningSession,
+          ...latestSession,
           workflowState:
             coreOkCount === 0 || anyFailed ? 'local_research_partial' : 'local_research_complete',
           plan,
@@ -1433,11 +1562,11 @@ export function ManualResearchPipelineCard({
           sufficiencyStatus: gateAfterRun.status,
           sufficiencyReason: gateAfterRun.summaryFa,
           completenessGate: gateAfterRun,
-          pendingRecuration: hadPreviousCuration ? true : basePendingFlagAtStart,
+          pendingRecuration: hadPreviousCuration ? true : latestPendingFlag,
           pendingRecurationReasonFa: hadPreviousCuration
             ? 'داده‌های ۴ موتور پس از ممیزی Stage B به‌روزرسانی شدند؛ برای پوشش موارد جدید، بسته Stage B را دوباره خروجی بگیرید و Import کنید.'
-            : basePendingReasonAtStart,
-          warnings: Array.from(new Set([...baseWarningsAtStart, ...res.warnings])),
+            : latestPendingReason,
+          warnings: Array.from(new Set([...latestWarnings, ...res.warnings])),
           channelExtractionNote: res.channelExtractionNote,
           completedAt: new Date().toISOString(),
         };
@@ -2029,148 +2158,188 @@ export function ManualResearchPipelineCard({
             <Text style={[styles.stepTitle, styles.stepTitleFlex, styles.faRtl]}>
               مرحله ۲ — اجرای چهار موتور داخلی روی دستگاه
             </Text>
-            <PressableFeedback
-              accessibilityRole="button"
-              isDisabled={!stage1Auth.authorized}
-              onPress={() => setPlanOpen((v) => !v)}
-              style={[styles.miniChip, !stage1Auth.authorized && styles.miniChipDisabled]}
-            >
-              <Text style={[styles.miniChipText, styles.faRtl]}>
-                {planOpen ? 'بستن ویرایش کوئری' : 'ویرایش کوئری‌ها'}
-              </Text>
-            </PressableFeedback>
+            {stage1Auth.authorized && (
+              <PressableFeedback
+                accessibilityRole="button"
+                onPress={() => setPlanOpen((v) => !v)}
+                style={styles.miniChip}
+              >
+                <Text style={[styles.miniChipText, styles.faRtl]}>
+                  {planOpen ? 'بستن ویرایش کوئری' : 'ویرایش کوئری‌ها'}
+                </Text>
+              </PressableFeedback>
+            )}
           </View>
 
-          {!stage1Auth.authorized && (
-            <View style={{ gap: 8 }}>
+          {!stage1Auth.authorized ? (
+            <View style={styles.lockedStageBox}>
               <View style={styles.gapRow}>
-                <AlertCircle size={14} color={palette.amber} strokeWidth={2} />
-                <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                <Lock size={15} color={palette.amber} strokeWidth={2} />
+                <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
                   {displayFaText(stage1Auth.reasonFa)}
                 </Text>
               </View>
-              {stage1Auth.reasonCode === 'request_mismatch' && (
-                <View style={styles.btnRow}>
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
                   <Action
-                    title="انصراف از بسته جدید و بازگشت به پلان قبلی"
-                    onPress={() => {
-                      useResearch.getState().discardPendingResearchPackage(projectId, 'discovery');
-                      flashNotice('بسته جدید لغو شد و پلان معتبر قبلی بازیابی گردید.');
-                    }}
+                    title="اجرای ۴ موتور"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Play size={13} color={palette.quiet} strokeWidth={2} />}
                   />
                 </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="ویرایش کوئری‌ها"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Wrench size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+              </View>
+              {stage1Auth.reasonCode === 'request_mismatch' && (
+                <Action
+                  title="انصراف از بسته جدید و بازگشت به پلان قبلی"
+                  onPress={() => {
+                    useResearch.getState().discardPendingResearchPackage(projectId, 'discovery');
+                    flashNotice('بسته جدید لغو شد و پلان معتبر قبلی بازیابی گردید.');
+                  }}
+                />
+              )}
+              {!showAllSteps && (
+                <Action
+                  title="بازگشت به مرحله 1"
+                  onPress={() => {
+                    setManualStep(1);
+                    setErrorMsg('');
+                  }}
+                />
               )}
             </View>
-          )}
+          ) : (
+            <>
+              {!planOpen && (
+                <Text numberOfLines={2} style={[styles.stepDesc, styles.enLtr]}>
+                  YT: {draftYtQuery || '—'} · Radar: {draftRadarQuery || '—'}
+                  {draftChannels ? ` · Channels: ${draftChannels}` : ''}
+                </Text>
+              )}
 
-          {!planOpen && (
-            <Text numberOfLines={2} style={[styles.stepDesc, styles.enLtr]}>
-              YT: {draftYtQuery || '—'} · Radar: {draftRadarQuery || '—'}
-              {draftChannels ? ` · Channels: ${draftChannels}` : ''}
-            </Text>
-          )}
-
-          {planOpen && (
-            <View style={styles.planInputs}>
-              <Text style={[styles.inputLabel, styles.faRtl]}>کوئری YouTube Search</Text>
-              <TextInput
-                value={draftYtQuery}
-                onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
-                placeholder="e.g. Webb telescope dark matter explained"
-                placeholderTextColor={palette.quiet}
-                style={[styles.input, styles.enLtr]}
-              />
-              <Text style={[styles.inputLabel, styles.faRtl]}>کوئری Opportunity Radar</Text>
-              <TextInput
-                value={draftRadarQuery}
-                onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
-                placeholder="e.g. black hole breakthrough"
-                placeholderTextColor={palette.quiet}
-                style={[styles.input, styles.enLtr]}
-              />
-              {isAndroid && (
-                <>
-                  <View style={styles.headerRow}>
-                    <Text style={[styles.inputLabel, styles.faRtl]}>
-                      موضوع Python Scout (Android)
-                    </Text>
-                    <PressableFeedback
-                      onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
-                      style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
-                    >
-                      <Text style={[styles.miniChipText, styles.faRtl]}>
-                        {draftPythonEnabled ? 'فعال' : 'خاموش'}
-                      </Text>
-                    </PressableFeedback>
-                  </View>
+              {planOpen && (
+                <View style={styles.planInputs}>
+                  <Text style={[styles.inputLabel, styles.faRtl]}>کوئری YouTube Search</Text>
                   <TextInput
-                    value={draftPythonTopic}
-                    onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
-                    placeholder="Python Scout breakout topic"
+                    value={draftYtQuery}
+                    onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
+                    placeholder="e.g. Webb telescope dark matter explained"
                     placeholderTextColor={palette.quiet}
                     style={[styles.input, styles.enLtr]}
                   />
-                </>
-              )}
-              <Text style={[styles.inputLabel, styles.faRtl]}>
-                کانال‌های Channel Analyzer (با کاما جدا کنید: @handle یا UC...)
-              </Text>
-              <TextInput
-                value={draftChannels}
-                onChangeText={(val) => updateDraftPlan({ channels: val })}
-                placeholder="@pbsspacetime, @astrumspace"
-                placeholderTextColor={palette.quiet}
-                style={[styles.input, styles.enLtr]}
-              />
-            </View>
-          )}
-
-          <View style={styles.btnRow}>
-            {busy ? (
-              <Action
-                title="لغو اجرا"
-                onPress={() => cancelPipelineRun(projectId)}
-                icon={<X size={14} color={palette.danger} strokeWidth={2} />}
-              />
-            ) : (
-              <Action
-                title="اجرای ۴ موتور"
-                primary={autoStep === 2 && stage1Auth.authorized}
-                disabled={!stage1Auth.authorized}
-                onPress={() => void handleRunEngines()}
-                icon={
-                  <Play
-                    size={14}
-                    color={autoStep === 2 && stage1Auth.authorized ? palette.black : palette.text}
-                    strokeWidth={2}
+                  <Text style={[styles.inputLabel, styles.faRtl]}>کوئری Opportunity Radar</Text>
+                  <TextInput
+                    value={draftRadarQuery}
+                    onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
+                    placeholder="e.g. black hole breakthrough"
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.input, styles.enLtr]}
                   />
-                }
-              />
-            )}
-            {!busy && followupAuth.authorized && (
-              <Action
-                title={`اجرای هدفمند پیگیری (${followupAuth.updatedEngines.length})`}
-                onPress={() => void handleRunEngines(followupAuth.updatedEngines, true)}
-                icon={<RefreshCw size={13} color={palette.accent} strokeWidth={2} />}
-              />
-            )}
-            {!busy && failedOrEmptyEngines.length > 0 && stage1Auth.authorized && (
-              <Action
-                title={`تلاش مجدد (${failedOrEmptyEngines.length})`}
-                onPress={() => void handleRunEngines(failedOrEmptyEngines)}
-                icon={<RefreshCw size={13} color={palette.amber} strokeWidth={2} />}
-              />
-            )}
-          </View>
+                  {isAndroid && (
+                    <>
+                      <View style={styles.headerRow}>
+                        <Text style={[styles.inputLabel, styles.faRtl]}>
+                          موضوع Python Scout (Android)
+                        </Text>
+                        <PressableFeedback
+                          onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
+                          style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
+                        >
+                          <Text style={[styles.miniChipText, styles.faRtl]}>
+                            {draftPythonEnabled ? 'فعال' : 'خاموش'}
+                          </Text>
+                        </PressableFeedback>
+                      </View>
+                      <TextInput
+                        value={draftPythonTopic}
+                        onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
+                        placeholder="Python Scout breakout topic"
+                        placeholderTextColor={palette.quiet}
+                        style={[styles.input, styles.enLtr]}
+                      />
+                    </>
+                  )}
+                  <Text style={[styles.inputLabel, styles.faRtl]}>
+                    کانال‌های Channel Analyzer (با کاما جدا کنید: @handle یا UC...)
+                  </Text>
+                  <TextInput
+                    value={draftChannels}
+                    onChangeText={(val) => updateDraftPlan({ channels: val })}
+                    placeholder="@pbsspacetime, @astrumspace"
+                    placeholderTextColor={palette.quiet}
+                    style={[styles.input, styles.enLtr]}
+                  />
+                </View>
+              )}
 
-          {busy && progress && (
-            <View style={styles.progressBox}>
-              <ActivityIndicator size="small" color={palette.accent} />
-              <Text style={[styles.progressText, styles.faRtl]}>
-                {displayFaText(progress.messageFa)} ({progress.completedCount}/{progress.totalCount}
-                )
-              </Text>
-            </View>
+              <View style={styles.btnRow}>
+                {busy ? (
+                  <Action
+                    title="لغو اجرا"
+                    onPress={() => cancelPipelineRun(projectId)}
+                    icon={<X size={14} color={palette.danger} strokeWidth={2} />}
+                  />
+                ) : (
+                  <Action
+                    title="اجرای ۴ موتور"
+                    primary={autoStep === 2}
+                    onPress={() => void handleRunEngines()}
+                    icon={
+                      <Play
+                        size={14}
+                        color={autoStep === 2 ? palette.black : palette.text}
+                        strokeWidth={2}
+                      />
+                    }
+                  />
+                )}
+                {!busy && followupAuth.authorized && (
+                  <Action
+                    title={`اجرای هدفمند پیگیری (${followupAuth.updatedEngines.length})`}
+                    onPress={() => void handleRunEngines(followupAuth.updatedEngines, true)}
+                    icon={<RefreshCw size={13} color={palette.accent} strokeWidth={2} />}
+                  />
+                )}
+                {!busy && failedOrEmptyEngines.length > 0 && (
+                  <Action
+                    title={`تلاش مجدد (${failedOrEmptyEngines.length})`}
+                    onPress={() => void handleRunEngines(failedOrEmptyEngines)}
+                    icon={<RefreshCw size={13} color={palette.amber} strokeWidth={2} />}
+                  />
+                )}
+              </View>
+
+              {!busy &&
+                snap &&
+                failedOrEmptyEngines.some((eid) => snap[eid].status === 'empty') && (
+                  <View style={styles.gapRow}>
+                    <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
+                    <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
+                      {displayFaText(
+                        'یک یا چند موتور بدون نتیجه (0 رکورد) برگشتند؛ کوئری را در «ویرایش کوئری‌ها» یا مرحله پیگیری اصلاح و دوباره اجرا کنید.',
+                      )}
+                    </Text>
+                  </View>
+                )}
+
+              {busy && progress && (
+                <View style={styles.progressBox}>
+                  <ActivityIndicator size="small" color={palette.accent} />
+                  <Text style={[styles.progressText, styles.faRtl]}>
+                    {displayFaText(progress.messageFa)} ({progress.completedCount}/
+                    {progress.totalCount})
+                  </Text>
+                </View>
+              )}
+            </>
           )}
         </Animated.View>
       )}
@@ -2181,66 +2350,120 @@ export function ManualResearchPipelineCard({
           <Text style={[styles.stepTitle, styles.faRtl]}>
             مرحله ۳ — ممیزی داده‌ها و تحقیق وب علمی
           </Text>
-          <Text style={[styles.stepDesc, styles.faRtl]}>
-            {snapshotLink.linked
-              ? 'Snapshot واقعی آماده است؛ بسته مرحله ۲ را به AI بدهید تا نویزها حذف و منابع علمی اضافه شوند.'
-              : snapshotLink.reasonFa ||
-                'ابتدا مرحله ۱ و مرحله ۲ (اجرای ۴ موتور) را کامل کنید تا داده‌های واقعی گردآوری شوند.'}
-          </Text>
-          <View style={styles.pairedGroup}>
-            <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته ممیزی به AI</Text>
-            <View style={styles.btnGridRow}>
-              <View style={styles.btnCell}>
-                <Action
-                  title="دریافت"
-                  primary={autoStep === 3 && snapshotLink.linked}
-                  disabled={!snapshotLink.linked}
-                  onPress={() => void handleExportCuration(false)}
-                  icon={
-                    <Download
-                      size={14}
-                      color={autoStep === 3 && snapshotLink.linked ? palette.black : palette.text}
-                      strokeWidth={2}
-                    />
-                  }
-                />
+          {!snapshotLink.linked ? (
+            <View style={styles.lockedStageBox}>
+              <View style={styles.gapRow}>
+                <Lock size={15} color={palette.amber} strokeWidth={2} />
+                <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
+                  {displayFaText(
+                    snapshotLink.reasonFa ||
+                      'ابتدا مرحله ۱ و مرحله ۲ (اجرای ۴ موتور) را کامل کنید تا Snapshot واقعی ساخته شود.',
+                  )}
+                </Text>
               </View>
-              <View style={styles.btnCell}>
-                <Action
-                  title="کپی"
-                  disabled={!snapshotLink.linked}
-                  onPress={() => void handleExportCuration(true)}
-                  icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-                />
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="دریافت"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
+                  />
+                </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="کپی"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
               </View>
-            </View>
-          </View>
-          <View style={styles.pairedGroup}>
-            <Text style={[styles.pairedLabel, styles.faRtl]}>وارد کردن پاسخ ممیزی</Text>
-            <View style={styles.btnGridRow}>
-              <View style={styles.btnCell}>
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="چسباندن"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="آپلود"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+              </View>
+              {!showAllSteps && (
                 <Action
-                  title="چسباندن"
-                  disabled={!snapshotLink.linked}
+                  title={`بازگشت به مرحله ${stage1Auth.authorized ? 2 : 1}`}
                   onPress={() => {
-                    setActiveImportStage('curation');
+                    setManualStep(stage1Auth.authorized ? 2 : 1);
                     setErrorMsg('');
-                    void handlePasteFromClipboard('curation');
                   }}
-                  icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
                 />
-              </View>
-              <View style={styles.btnCell}>
-                <Action
-                  title="آپلود"
-                  disabled={!snapshotLink.linked}
-                  onPress={() => void handlePickFileForStage('curation')}
-                  icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
-                />
-              </View>
+              )}
             </View>
-          </View>
-          {renderInlineImportDrawer('curation')}
+          ) : (
+            <>
+              <Text style={[styles.stepDesc, styles.faRtl]}>
+                Snapshot واقعی آماده است؛ بسته مرحله ۲ را به AI بدهید تا نویزها حذف و منابع علمی اضافه شوند.
+              </Text>
+              <View style={styles.pairedGroup}>
+                <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته ممیزی به AI</Text>
+                <View style={styles.btnGridRow}>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="دریافت"
+                      primary={autoStep === 3}
+                      onPress={() => void handleExportCuration(false)}
+                      icon={
+                        <Download
+                          size={14}
+                          color={autoStep === 3 ? palette.black : palette.text}
+                          strokeWidth={2}
+                        />
+                      }
+                    />
+                  </View>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="کپی"
+                      onPress={() => void handleExportCuration(true)}
+                      icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+                    />
+                  </View>
+                </View>
+              </View>
+              <View style={styles.pairedGroup}>
+                <Text style={[styles.pairedLabel, styles.faRtl]}>وارد کردن پاسخ ممیزی</Text>
+                <View style={styles.btnGridRow}>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="چسباندن"
+                      onPress={() => {
+                        setActiveImportStage('curation');
+                        setErrorMsg('');
+                        void handlePasteFromClipboard('curation');
+                      }}
+                      icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
+                    />
+                  </View>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="آپلود"
+                      onPress={() => void handlePickFileForStage('curation')}
+                      icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                    />
+                  </View>
+                </View>
+              </View>
+              {renderInlineImportDrawer('curation')}
+            </>
+          )}
         </Animated.View>
       )}
 

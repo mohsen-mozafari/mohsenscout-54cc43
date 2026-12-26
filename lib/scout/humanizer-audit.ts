@@ -67,7 +67,13 @@ export interface AuditScriptOptions {
   cosyVoiceCodes?: readonly CosyVoiceInstructionCode[];
   targetLength?: string;
   mode?: 'long' | 'short' | 'titles' | 'audit';
+  lockedTitle?: string;
+  lockedThumbnailText?: string;
+  lockedOpeningHook?: string;
 }
+
+const COSY_NON_SPOKEN_TAG_RE =
+  /\[(?:breath|quick_breath|laughter|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]/gi;
 
 const TARGET_WORD_BUDGETS: Readonly<Record<string, { min: number; max: number; label: string }>> = {
   '8-10m': { min: 1200, max: 1550, label: '8–10 دقیقه' },
@@ -84,12 +90,20 @@ const COSY_SOFT_FOOTER_LABEL_RE =
 const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
   /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package)\s*:/i;
 const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
+const COSY_SPOKEN_CLOCK_LINE_RE =
+  /^\d{1,2}:\d{2}\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night))\b/i;
 
 function isCosyStopFooterLine(trimmed: string, prevLineBlank: boolean): boolean {
   if (!trimmed) return false;
   if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
   if (COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(trimmed)) return true;
-  if (COSY_CHAPTER_TIMESTAMP_STOP_RE.test(trimmed)) return true;
+  if (
+    prevLineBlank &&
+    COSY_CHAPTER_TIMESTAMP_STOP_RE.test(trimmed) &&
+    !COSY_SPOKEN_CLOCK_LINE_RE.test(trimmed)
+  ) {
+    return true;
+  }
   return prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed);
 }
 
@@ -176,6 +190,15 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
 }
 
 function extractSpokenLinesFromRawCosyFile(rawText: string): string {
+  const parsedSections = parseCosyVoiceSections(rawText);
+  if (parsedSections.length > 0) {
+    const joinedFromSections = parsedSections
+      .map((s) => s.spokenText.trim())
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    if (joinedFromSections) return joinedFromSections;
+  }
   const lines = rawText.replace(/\r\n/g, '\n').split('\n');
   const spokenBlocks: string[] = [];
   let inTextBlock = false;
@@ -199,19 +222,18 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       prevLineBlank = false;
       continue;
     }
-    if (
+    const isHardHeader =
       /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) ||
-      /^(?:Instruction|Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
-      isCosyStopFooterLine(trimmed, prevLineBlank)
-    ) {
+      /^Instruction\s*:/i.test(trimmed) ||
+      ((prevLineBlank || !inTextBlock) &&
+        /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
+    if (isHardHeader || isCosyStopFooterLine(trimmed, prevLineBlank)) {
       flushPara();
       inTextBlock = false;
       prevLineBlank = false;
       continue;
     }
     if (inTextBlock) {
-      // Preserve multi-paragraph spoken blocks under one "Text to synthesize:" header
-      // instead of silently dropping paragraph 2+ on the first blank line.
       if (!trimmed) {
         flushPara();
       } else {
@@ -427,10 +449,7 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
 function stripCueAndCosyTagsForProse(raw: string): string {
   return raw
     .replace(EDITING_CUE_RE, ' ')
-    .replace(
-      /\[(?:breath|quick_breath|laughter|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]/gi,
-      ' ',
-    )
+    .replace(COSY_NON_SPOKEN_TAG_RE, ' ')
     .replace(/<\/?(?:strong|laughter)>/gi, '')
     .replace(/\r\n/g, '\n');
 }
@@ -1100,8 +1119,13 @@ export function auditEnglishScriptForHumanAndTts(
   const SERIOUS_TONE_RE =
     /\b(?:died?|death|dead|kill(?:ed|s|ing)?|didn['’]t\s+survive|never\s+survived|fatal(?:ly)?|tragic|tragedy|disaster|casualt(?:y|ies)|funeral|crash(?:ed)?|extinct(?:ion)?|suffer(?:ed|ing)?|suffocat(?:e|ed|ing)|radiation\s+sickness|catastrophic\s+loss)\b/i;
   while ((laughterMatch = laughterRe.exec(scriptToAudit)) !== null) {
-    const start = Math.max(0, laughterMatch.index - 140);
-    const end = Math.min(scriptToAudit.length, laughterMatch.index + 140);
+    const prevBreak = scriptToAudit.lastIndexOf('\n\n', laughterMatch.index);
+    const nextBreak = scriptToAudit.indexOf('\n\n', laughterMatch.index);
+    const paraStart = prevBreak >= 0 ? prevBreak + 2 : Math.max(0, laughterMatch.index - 350);
+    const paraEnd =
+      nextBreak >= 0 ? nextBreak : Math.min(scriptToAudit.length, laughterMatch.index + 350);
+    const start = Math.min(paraStart, Math.max(0, laughterMatch.index - 180));
+    const end = Math.max(paraEnd, Math.min(scriptToAudit.length, laughterMatch.index + 180));
     const windowText = scriptToAudit.slice(start, end);
     if (SERIOUS_TONE_RE.test(windowText)) {
       seriousLaughterSnippets.push(`"${truncateQuote(windowText, 95)}"`);
@@ -1159,7 +1183,7 @@ export function auditEnglishScriptForHumanAndTts(
   }
 
   const EMPTY_CLICKBAIT_RE =
-    /\b(?:will\s+blow\s+your\s+mind|scientists\s+(?:don't|do\s+not|are\s+hiding|never\s+want)\s+want\s+you\s+to\s+know|wait\s+until\s+you\s+hear|you\s+won(?:'t|’t)\s+believe\s+what\s+happened)\b/gi;
+    /\b(?:will\s+blow\s+your\s+mind|scientists\s+(?:(?:don['’]?t|do\s+not|never)\s+want\s+you\s+to\s+know|are\s+hiding(?:\s+this|\s+the\s+truth)?)|wait\s+until\s+you\s+hear|you\s+won(?:'t|’t)\s+believe\s+what\s+happened)\b/gi;
   const clickbaitHits = spokenText.match(EMPTY_CLICKBAIT_RE) ?? [];
   if (clickbaitHits.length > 0) {
     humanScore -= 12;
@@ -1260,18 +1284,151 @@ export function auditEnglishScriptForHumanAndTts(
       spokenText.match(
         /\b(?:suggests?|indicates?|estimates?|measured|observed|according\s+to|models?\s+predict|simulations?\s+show|data\s+from|telescope|spectrum|spectra|uncertain|unknown|open\s+question|don't\s+know|not\s+yet\s+confirmed|could\s+be|may\s+be|appears\s+to)\b/gi,
       ) ?? [];
-    if (assertiveClaimHits.length >= 3 && hedgingHits.length === 0) {
-      epistemicScore -= 16;
+    const requiredHedges = Math.max(1, Math.ceil(assertiveClaimHits.length / 3));
+    if (assertiveClaimHits.length >= 3 && hedgingHits.length < requiredHedges) {
+      epistemicScore -= hedgingHits.length === 0 ? 16 : 9;
       findings.push({
         id: 'missing-epistemic-hedging',
         category: 'epistemic',
         severity: 'warning',
-        titleFa: `ادعاهای علمی پشت‌سرهم بدون نشانگر روش‌شناسی یا عدم قطعیت (${assertiveClaimHits.length} مورد)`,
+        titleFa: `ادعاهای علمی پشت‌سرهم بدون نسبت کافی از روش‌شناسی یا عدم قطعیت (${assertiveClaimHits.length} ادعا / ${hedgingHits.length} نشانگر)`,
         detailFa:
-          'در متن‌های بالای ۱۸۰ کلمه نباید فکت‌های تفسیری را بدون اشاره به ابزار/تلسکوپ/مدل یا قید عدم قطعیت بیان کرد.',
+          'در متن‌های بالای ۱۸۰ کلمه نباید فکت‌های تفسیری را بدون اشاره متناسب به ابزار/تلسکوپ/مدل یا قید عدم قطعیت بیان کرد.',
         examples: assertiveClaimHits.slice(0, 4),
         fixInstructionEn: `Ground assertive causal/measurement claims (${assertiveClaimHits.slice(0, 3).join(', ')}) by naming the actual mission, instrument, model assumption, or open uncertainty.`,
       });
+    }
+  }
+
+  // 22. Red-Team #50: Paragraph-opener repetition, harsh sibilance clusters, OOV scientific acronyms, packaging overlap
+  if (paragraphs.length >= 5) {
+    const openerCounts = new Map<string, number>();
+    for (const p of paragraphs) {
+      const firstWord = p
+        .split(/\s+/)[0]
+        ?.toLowerCase()
+        .replace(/[^a-z']/g, '');
+      if (firstWord && firstWord.length >= 2) {
+        openerCounts.set(firstWord, (openerCounts.get(firstWord) ?? 0) + 1);
+      }
+    }
+    let topOpener = '';
+    let topCount = 0;
+    for (const [w, count] of openerCounts.entries()) {
+      if (count > topCount) {
+        topOpener = w;
+        topCount = count;
+      }
+    }
+    if (topOpener && topCount / paragraphs.length > 0.35 && topCount >= 3) {
+      humanScore -= 8;
+      rhythmScore -= 6;
+      findings.push({
+        id: 'paragraph-opener-repetition',
+        category: 'rhythm',
+        severity: 'warning',
+        titleFa: `تکرار شروع پاراگراف‌ها با «${topOpener}» (${topCount} از ${paragraphs.length})`,
+        detailFa:
+          'شروع بیش از ۳۵٪ پاراگراف‌ها با یک واژه تکراری حس قالبی و ماشینی ایجاد می‌کند.',
+        examples: [`"${topOpener}..." × ${topCount}`],
+        fixInstructionEn: `Vary paragraph openings: "${topOpener}" starts ${topCount}/${paragraphs.length} paragraphs.`,
+      });
+    }
+  }
+
+  const sibilantHits: string[] = [];
+  for (const s of sentences) {
+    const sWords = s.split(/\s+/).filter(Boolean);
+    let streak = 0;
+    for (let i = 0; i < sWords.length; i += 1) {
+      const clean = sWords[i].replace(/[^a-z]/gi, '');
+      const hasSibilant = /^(?:s|sh|z|ch|c[ei])|ss|sh|z/i.test(clean);
+      if (hasSibilant) {
+        streak += 1;
+        if (streak === 4) {
+          sibilantHits.push(sWords.slice(Math.max(0, i - 3), i + 1).join(' '));
+        }
+      } else {
+        streak = 0;
+      }
+    }
+  }
+  if (sibilantHits.length > 0) {
+    ttsScore -= Math.min(8, sibilantHits.length * 3);
+    findings.push({
+      id: 'harsh-sibilance-cluster',
+      category: 'tts',
+      severity: 'info',
+      titleFa: `تراکم صدای صفیری (s/sh/z) برای TTS (${sibilantHits.length} مورد)`,
+      detailFa:
+        'توالی چند واژه پیاپی با صدای س/ش/ز می‌تواند در کلون صدای CosyVoice 3 تیز یا خش‌دار شنیده شود.',
+      examples: sibilantHits.slice(0, 3),
+      fixInstructionEn: `Soften dense sibilant runs for smoother TTS delivery: ${sibilantHits.slice(0, 2).join(' | ')}.`,
+    });
+  }
+
+  const oovAcronyms = Array.from(
+    new Set(
+      spokenText.match(/\b(?:JWST|TRAPPIST-?1|K2-18b|Sgr\s*A\*?|CMB|EHT|LIGO|ESO|ALMA|VLT|CHIME|GRB)\b/g) ??
+        [],
+    ),
+  );
+  if (oovAcronyms.length > 0) {
+    findings.push({
+      id: 'oov-scientific-acronyms',
+      category: 'tts',
+      severity: 'info',
+      titleFa: `مخفف/نام علمی نیازمند بررسی تلفظ TTS (${oovAcronyms.length} مورد)`,
+      detailFa:
+        'مخفف‌هایی مثل JWST یا نام‌های کاتالوگی ممکن است در TTS حرف‌به‌حرف یا اشتباه خوانده شوند؛ در فایل Clean TTS املای آوایی یا نام کامل را تست کن.',
+      examples: oovAcronyms.slice(0, 6),
+      fixInstructionEn: `Verify TTS pronunciation for scientific labels/acronyms: ${oovAcronyms.slice(0, 6).join(', ')}.`,
+    });
+  }
+
+  if (options.lockedTitle?.trim() && options.lockedThumbnailText?.trim()) {
+    const normalizeTokens = (txt: string) =>
+      new Set(
+        txt
+          .toLowerCase()
+          .replace(/[^a-z0-9\s]/g, ' ')
+          .split(/\s+/)
+          .filter((w) => w.length >= 4),
+      );
+    const titleWords = normalizeTokens(options.lockedTitle);
+    const thumbWords = normalizeTokens(options.lockedThumbnailText);
+    const cleanTitle = options.lockedTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
+    const cleanThumb = options.lockedThumbnailText.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (cleanTitle && cleanThumb && cleanTitle === cleanThumb) {
+      structureScore -= 8;
+      findings.push({
+        id: 'packaging-verbatim-duplication',
+        category: 'structure',
+        severity: 'warning',
+        titleFa: 'تیتر و متن تامنیل کاملاً تکراری هستند',
+        detailFa: 'متن تامنیل باید مکمل تیتر باشد نه تکرار کلمه‌به‌کلمه آن.',
+        examples: [options.lockedTitle, options.lockedThumbnailText],
+        fixInstructionEn: 'Rewrite the thumbnail text so it complements rather than duplicates the title verbatim.',
+      });
+    } else if (titleWords.size > 0 && thumbWords.size > 0) {
+      const hookWords = options.lockedOpeningHook?.trim()
+        ? normalizeTokens(options.lockedOpeningHook)
+        : new Set<string>();
+      const thumbMatchesTitle = [...thumbWords].some((w) => titleWords.has(w));
+      const hookMatchesTitle = hookWords.size === 0 || [...hookWords].some((w) => titleWords.has(w));
+      if (!thumbMatchesTitle && !hookMatchesTitle) {
+        structureScore -= 6;
+        findings.push({
+          id: 'packaging-zero-overlap',
+          category: 'structure',
+          severity: 'info',
+          titleFa: 'تیتر، تامنیل و قلاب آغازین هیچ واژه محتوایی مشترکی ندارند',
+          detailFa:
+            'این ممکن است نشان‌دهنده گسست وعده کلیک (Click Promise) باشد؛ مطمئن شو مخاطب از تامنیل به قلاب ۵ ثانیه اول پل واضحی می‌بیند.',
+          examples: [options.lockedTitle.slice(0, 60), options.lockedThumbnailText.slice(0, 40)],
+          fixInstructionEn: 'Ensure the title, thumbnail text, and opening hook share the same core mystery promise.',
+        });
+      }
     }
   }
 
@@ -1481,7 +1638,10 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
       /\[(?:B-ROLL|SFX|PAUSE|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi,
   },
   { label: 'Markdown heading', regex: /^#{1,6}\s+.+$/gm },
-  { label: 'Markdown bold', regex: /\*\*[^*\n]{2,80}\*\*/g },
+  { label: 'Markdown bold', regex: /\*\*[\s\S]+?\*\*|\*\*/g },
+  { label: 'Markdown italic', regex: /(^|[^*])\*[^*\n]+\*(?!\*)/g },
+  { label: 'Markdown inline code', regex: /`[^`\n]+`/g },
+  { label: 'Markdown bullet line', regex: /^\s*[-*•]\s+\S+/gm },
   { label: 'URL', regex: /https?:\/\/\S+/gi },
   {
     label: 'Packaging/SEO header',
@@ -1740,7 +1900,7 @@ function isCosyInstructionValid(code: string, instruction: string, allowBrief: b
 function normalizeForExactSpokenComparison(raw: string): string {
   return raw
     .replace(/\r\n?/g, '\n')
-    .replace(/\[(?:breath|laughter)\]/gi, ' ')
+    .replace(COSY_NON_SPOKEN_TAG_RE, ' ')
     .replace(/<\/?(?:strong|laughter)>/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1948,7 +2108,7 @@ export function validateTwoFileNarrationConsistency(
       severity: 'critical',
       titleFa: `تگ غیرپشتیبانی‌شده داخل Text to synthesize فایل CosyVoice (${forbiddenCosyTags.length} مورد)`,
       detailFa:
-        'در خط `Text to synthesize:` فقط تگ‌های بومی `[breath]`، `[laughter]`، `<strong>` و `<laughter>` مجاز هستند؛ تگ‌های تصویری یا معرفتی مثل `[OBSERVED IMAGE]` و `[B-ROLL]` باید بیرون از متن گفتاری باشند.',
+        'در خط `Text to synthesize:` فقط تگ‌های بومی CosyVoice 3 (`[breath]`، `[quick_breath]`، `[laughter]`، `[sigh]`، `[cough]`، `[hissing]`، `[vocalized-noise]`، `[lipsmack]`، `[clucking]`، `[noise]`، `<strong>` و `<laughter>`) مجاز هستند؛ تگ‌های تصویری یا معرفتی مثل `[OBSERVED IMAGE]` و `[B-ROLL]` باید بیرون از متن گفتاری باشند.',
       examples: forbiddenCosyTags,
     });
   }
@@ -2105,7 +2265,9 @@ export function validateTwoFileNarrationConsistency(
     }
   }
 
+  const hasCriticalIssue = issues.some((i) => i.severity === 'critical');
   const ok =
+    !hasCriticalIssue &&
     sections.length > 0 &&
     exactOrderedMatch &&
     cosySentences.length > 0 &&

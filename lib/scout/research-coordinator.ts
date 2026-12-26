@@ -5,6 +5,7 @@ import {
 } from './channel-analysis';
 import { buildFourEngineSnapshot } from './four-engine-research';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from './opportunity';
+import { fingerprintMatches } from './pipeline-guard';
 import type { AndroidPythonScoutResponse } from './python-scout';
 import {
   buildSmartEnglishFallbackQueries,
@@ -386,6 +387,31 @@ async function runWithTransientRetry<T>(params: {
   }
 }
 
+function isLikelyQuotaErrorMessage(msg: string): boolean {
+  return /quotaExceeded|dailyLimitExceeded|rateLimitExceeded|userRateLimitExceeded|daily\s+limit|quota\s+(?:exceeded|limit|exhausted)/i.test(
+    msg,
+  );
+}
+
+function isTimeoutErrorMessage(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  return /timeout|timed?\s*out|aborted/i.test(msg);
+}
+
+function cleanQueryAfterPersianStrip(raw: string): { query: string; adjusted: boolean } {
+  const hasPersian = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(raw);
+  if (!hasPersian) return { query: raw.trim(), adjusted: false };
+  const cleaned = raw
+    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/"\s*"/g, ' ')
+    .replace(/\(\s*\)/g, ' ')
+    .replace(/(?:^|\s)(?:OR|AND|\|)(?=\s|$)/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[|,&\s]+|[|,&\s]+$/g, '')
+    .trim();
+  return { query: cleaned, adjusted: true };
+}
+
 async function defaultRunYouTubeSearch(
   query: string,
   opts: Options,
@@ -396,10 +422,17 @@ async function defaultRunYouTubeSearch(
   if (deps?.beforeApiRequest && !deps.beforeApiRequest('search', 1)) {
     throw new Error('Daily YouTube search quota limit reached.');
   }
+  let charged = false;
   try {
     const page = await searchVideos(query, opts, apiKey, undefined, signal);
     deps?.onQuotaCharge?.(101, { searchRequests: 1, detailRequests: 1 });
+    charged = true;
     return page.items;
+  } catch (err: unknown) {
+    if (!charged && isTimeoutErrorMessage(err)) {
+      deps?.onQuotaCharge?.(101, { searchRequests: 1, detailRequests: 1 });
+    }
+    throw err;
   } finally {
     deps?.onQuotaRelease?.('search', 1);
   }
@@ -411,15 +444,23 @@ async function defaultRunRadarSearch(
   apiKey: string,
   signal?: AbortSignal,
   deps?: Pick<LocalCoordinatorDeps, 'onQuotaCharge' | 'beforeApiRequest' | 'onQuotaRelease'>,
+  onWarning?: (msg: string) => void,
 ): Promise<OpportunityAnalysis> {
   if (deps?.beforeApiRequest && !deps.beforeApiRequest('search', 1)) {
     throw new Error('Daily YouTube search quota limit reached.');
   }
   let items: Video[] = [];
+  let charged = false;
   try {
     const page = await searchVideos(query, opts, apiKey, undefined, signal);
     items = page.items;
     deps?.onQuotaCharge?.(101, { searchRequests: 1, detailRequests: 1 });
+    charged = true;
+  } catch (err: unknown) {
+    if (!charged && isTimeoutErrorMessage(err)) {
+      deps?.onQuotaCharge?.(101, { searchRequests: 1, detailRequests: 1 });
+    }
+    throw err;
   } finally {
     deps?.onQuotaRelease?.('search', 1);
   }
@@ -437,7 +478,9 @@ async function defaultRunRadarSearch(
           deps?.onQuotaRelease?.('details', 1);
         }
       }
-    } catch {
+    } catch (subErr: unknown) {
+      const subMsg = subErr instanceof Error ? subErr.message : String(subErr);
+      onWarning?.(`دریافت تعداد سابسکرایبر کانال‌ها در رادار ناموفق بود (viewsPerSub ممکن است null شود): ${subMsg}`);
       subscriberCounts = {};
     }
   }
@@ -502,6 +545,8 @@ export async function runFourLocalEnginesFromPlan(params: {
   const hasYtKey = Boolean(youtubeApiKey.trim());
   const shouldRun = (id: EngineId) => !params.onlyEngines || params.onlyEngines.includes(id);
 
+  const warnings: string[] = [];
+  const executionLog: EngineExecutionLogEntry[] = [];
   const ytFn =
     params.deps?.runYouTubeSearch ??
     ((q: string, o: Options, k: string, s?: AbortSignal) =>
@@ -509,7 +554,7 @@ export async function runFourLocalEnginesFromPlan(params: {
   const radarFn =
     params.deps?.runRadarSearch ??
     ((q: string, o: Options, k: string, s?: AbortSignal) =>
-      defaultRunRadarSearch(q, o, k, s, params.deps));
+      defaultRunRadarSearch(q, o, k, s, params.deps, (w) => warnings.push(w)));
   const pyFn =
     params.deps?.runPythonScout ??
     (async (t, o, k, s) => {
@@ -531,8 +576,6 @@ export async function runFourLocalEnginesFromPlan(params: {
     ((target: string, k: string, s?: AbortSignal) =>
       defaultRunChannelAudit(target, k, s, params.deps));
 
-  const warnings: string[] = [];
-  const executionLog: EngineExecutionLogEntry[] = [];
   const statuses: Record<EngineId | 'videoIntelligence', EngineExecutionStatus> = {
     youtubeSearch: 'skipped',
     opportunityRadar: 'skipped',
@@ -565,12 +608,20 @@ export async function runFourLocalEnginesFromPlan(params: {
 
   const rawYtQuery = plan.youtubeSearch.query.trim();
   const ytQueryCheck = preserveAiQueries
-    ? {
-        query: rawYtQuery.replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ').replace(/\s+/g, ' ').trim(),
-        adjusted: false,
-        reasons: [] as string[],
-        suggestedDays: undefined as number | undefined,
-      }
+    ? (() => {
+        const cleaned = cleanQueryAfterPersianStrip(rawYtQuery);
+        if (cleaned.adjusted) {
+          warnings.push(
+            `کاراکترهای فارسی از کوئری YouTube Search حذف و عملگرهای معلق پاک‌سازی شدند: «${cleaned.query}»`,
+          );
+        }
+        return {
+          query: cleaned.query,
+          adjusted: cleaned.adjusted,
+          reasons: cleaned.adjusted ? ['persian_chars_stripped'] : ([] as string[]),
+          suggestedDays: undefined as number | undefined,
+        };
+      })()
     : validateAndDisambiguateQuery({
         query: rawYtQuery,
         topic: params.topic,
@@ -590,11 +641,19 @@ export async function runFourLocalEnginesFromPlan(params: {
 
   const rawRadarQuery = plan.opportunityRadar.query.trim();
   const radarQueryCheck = preserveAiQueries
-    ? {
-        query: rawRadarQuery.replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ').replace(/\s+/g, ' ').trim(),
-        adjusted: false,
-        reasons: [] as string[],
-      }
+    ? (() => {
+        const cleaned = cleanQueryAfterPersianStrip(rawRadarQuery);
+        if (cleaned.adjusted) {
+          warnings.push(
+            `کاراکترهای فارسی از کوئری Opportunity Radar حذف و عملگرهای معلق پاک‌سازی شدند: «${cleaned.query}»`,
+          );
+        }
+        return {
+          query: cleaned.query,
+          adjusted: cleaned.adjusted,
+          reasons: cleaned.adjusted ? ['persian_chars_stripped'] : ([] as string[]),
+        };
+      })()
     : validateAndDisambiguateQuery({
         query: rawRadarQuery,
         topic: params.topic,
@@ -671,13 +730,15 @@ export async function runFourLocalEnginesFromPlan(params: {
             }
             // Optional AI-authored Query Fan-Out (verbatim only — ZERO offline query rewriting/generation)
             const ytFanOutItems = (plan.queryFanOut?.youtubeSearch ?? [])
-              .map((item) => ({
-                angle: item.angle,
-                query: item.query
-                  .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
-                  .replace(/\s+/g, ' ')
-                  .trim(),
-              }))
+              .map((item) => {
+                const cleaned = cleanQueryAfterPersianStrip(item.query);
+                if (cleaned.adjusted) {
+                  warnings.push(
+                    `کاراکترهای فارسی از زیرکوئری YouTube (${item.angle}) پاک‌سازی شدند: «${cleaned.query}»`,
+                  );
+                }
+                return { angle: item.angle, query: cleaned.query };
+              })
               .filter(
                 (item) =>
                   item.query.length > 0 && !ytFinalQueriesTried.has(item.query.toLowerCase()),
@@ -777,6 +838,17 @@ export async function runFourLocalEnginesFromPlan(params: {
               }
             }
             statuses.youtubeSearch = asyncResults.ytVideos.length > 0 ? 'complete' : 'empty';
+            const ytFanFailedCount = executionLog.filter(
+              (entry) =>
+                entry.engineId === 'youtubeSearch' &&
+                entry.runId.startsWith(`${runId}_fan_`) &&
+                entry.status === 'failed',
+            ).length;
+            if (ytFanFailedCount > 0 && asyncResults.ytVideos.length > 0) {
+              warnings.push(
+                `YouTube Search به‌صورت جزئی کامل شد (${ytFanFailedCount} کوئری fan-out ناموفق بود).`,
+              );
+            }
           } catch (err: unknown) {
             asyncResults.ytError = err instanceof Error ? err.message : String(err);
             statuses.youtubeSearch = 'failed';
@@ -833,13 +905,15 @@ export async function runFourLocalEnginesFromPlan(params: {
             }
             // Optional AI-authored Query Fan-Out (verbatim only — ZERO offline query rewriting/generation)
             const radarFanOutItems = (plan.queryFanOut?.opportunityRadar ?? [])
-              .map((item) => ({
-                angle: item.angle,
-                query: item.query
-                  .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
-                  .replace(/\s+/g, ' ')
-                  .trim(),
-              }))
+              .map((item) => {
+                const cleaned = cleanQueryAfterPersianStrip(item.query);
+                if (cleaned.adjusted) {
+                  warnings.push(
+                    `کاراکترهای فارسی از زیرکوئری Radar (${item.angle}) پاک‌سازی شدند: «${cleaned.query}»`,
+                  );
+                }
+                return { angle: item.angle, query: cleaned.query };
+              })
               .filter(
                 (item) =>
                   item.query.length > 0 && !radarFinalQueriesTried.has(item.query.toLowerCase()),
@@ -932,11 +1006,21 @@ export async function runFourLocalEnginesFromPlan(params: {
                   signal,
                 });
                 if ((recovered.value?.candidates?.length ?? 0) > 0) {
-                  asyncResults.radarAnalysis = recovered.value;
+                  const prevCands = asyncResults.radarAnalysis?.candidates ?? [];
+                  const mergedCandMap = new Map(
+                    recovered.value.candidates.map((c) => [c.video.id, c]),
+                  );
+                  for (const c of prevCands) {
+                    if (!mergedCandMap.has(c.video.id)) mergedCandMap.set(c.video.id, c);
+                  }
+                  asyncResults.radarAnalysis = {
+                    ...recovered.value,
+                    candidates: [...mergedCandMap.values()],
+                  };
                   radarFinalQuery = altQuery;
                   warnings.push(
                     radarNoiseOnly
-                      ? `نتایج اولیه Opportunity Radar نویز موضوعی داشت؛ با کوئری علمی («${altQuery}») جایگزین شد.`
+                      ? `نتایج اولیه Opportunity Radar نویز موضوعی داشت؛ با کوئری علمی («${altQuery}») تقویت شد.`
                       : `Opportunity Radar با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
                   );
                 }
@@ -944,6 +1028,17 @@ export async function runFourLocalEnginesFromPlan(params: {
             }
             const count = asyncResults.radarAnalysis?.candidates?.length ?? 0;
             statuses.opportunityRadar = count > 0 ? 'complete' : 'empty';
+            const radarFanFailedCount = executionLog.filter(
+              (entry) =>
+                entry.engineId === 'opportunityRadar' &&
+                entry.runId.startsWith(`${runId}_fan_`) &&
+                entry.status === 'failed',
+            ).length;
+            if (radarFanFailedCount > 0 && count > 0) {
+              warnings.push(
+                `Opportunity Radar به‌صورت جزئی کامل شد (${radarFanFailedCount} کوئری fan-out ناموفق بود).`,
+              );
+            }
           } catch (err: unknown) {
             asyncResults.radarError = err instanceof Error ? err.message : String(err);
             statuses.opportunityRadar = 'failed';
@@ -1157,7 +1252,7 @@ export async function runFourLocalEnginesFromPlan(params: {
           const msg = err instanceof Error ? err.message : String(err);
           asyncResults.channelErrors.push(`${target}: ${msg}`);
           warnings.push(`تحلیل کانال ${target} ناموفق بود: ${msg}`);
-          if (/quota|daily limit|403/i.test(msg)) {
+          if (isLikelyQuotaErrorMessage(msg)) {
             quotaStopped = true;
             break;
           }
@@ -1405,6 +1500,89 @@ export async function runFourLocalEnginesFromPlan(params: {
       })()
     : prev?.channelAnalyzer ?? freshSnapshot.channelAnalyzer;
 
+  const mergedYoutubeSearch = shouldRun('youtubeSearch')
+    ? (() => {
+        if (params.onlyEngines && prev?.youtubeSearch.records.length) {
+          const seen = new Set(freshSnapshot.youtubeSearch.records.map((r) => r.videoId));
+          const combined = [
+            ...freshSnapshot.youtubeSearch.records,
+            ...prev.youtubeSearch.records.filter((r) => !seen.has(r.videoId)),
+          ].slice(0, 200);
+          return {
+            ...freshSnapshot.youtubeSearch,
+            records: combined,
+            includedCount: combined.length,
+            totalAvailable: Math.max(freshSnapshot.youtubeSearch.totalAvailable, combined.length),
+            status: combined.length > 0 ? ('ok' as const) : freshSnapshot.youtubeSearch.status,
+          };
+        }
+        return freshSnapshot.youtubeSearch;
+      })()
+    : prev?.youtubeSearch ?? freshSnapshot.youtubeSearch;
+
+  const mergedOpportunityRadar = shouldRun('opportunityRadar')
+    ? (() => {
+        if (params.onlyEngines && prev?.opportunityRadar.records.length) {
+          const seen = new Set(freshSnapshot.opportunityRadar.records.map((r) => r.videoId));
+          const combined = [
+            ...freshSnapshot.opportunityRadar.records,
+            ...prev.opportunityRadar.records.filter((r) => !seen.has(r.videoId)),
+          ].slice(0, 200);
+          return {
+            ...freshSnapshot.opportunityRadar,
+            records: combined,
+            includedCount: combined.length,
+            totalAvailable: Math.max(freshSnapshot.opportunityRadar.totalAvailable, combined.length),
+            status: combined.length > 0 ? ('ok' as const) : freshSnapshot.opportunityRadar.status,
+          };
+        }
+        return freshSnapshot.opportunityRadar;
+      })()
+    : prev?.opportunityRadar ?? freshSnapshot.opportunityRadar;
+
+  const mergedPythonScout = shouldRun('pythonScout')
+    ? (() => {
+        if (params.onlyEngines && prev?.pythonScout.records.length) {
+          const rowKey = (row: Record<string, unknown>) =>
+            extractVideoIdFromPythonRow(row) ?? JSON.stringify(row.Title ?? row.title ?? row);
+          const seen = new Set(freshSnapshot.pythonScout.records.map(rowKey));
+          const combined = [
+            ...freshSnapshot.pythonScout.records,
+            ...prev.pythonScout.records.filter((r) => !seen.has(rowKey(r))),
+          ].slice(0, 200);
+          return {
+            ...freshSnapshot.pythonScout,
+            records: combined,
+            includedCount: combined.length,
+            totalAvailable: Math.max(freshSnapshot.pythonScout.totalAvailable, combined.length),
+            status: combined.length > 0 ? ('ok' as const) : freshSnapshot.pythonScout.status,
+          };
+        }
+        return freshSnapshot.pythonScout;
+      })()
+    : prev?.pythonScout ?? freshSnapshot.pythonScout;
+
+  const mergedVideoIntelligence = (() => {
+    const prevIntel = prev?.videoIntelligence;
+    if (!params.onlyEngines || !prevIntel || prevIntel.records.length === 0) {
+      return videoIntelRecords.length > 0
+        ? freshSnapshot.videoIntelligence
+        : prevIntel ?? freshSnapshot.videoIntelligence;
+    }
+    const seenIds = new Set(freshSnapshot.videoIntelligence?.records.map((r) => r.videoId) ?? []);
+    const combinedRecords = [
+      ...(freshSnapshot.videoIntelligence?.records ?? []),
+      ...prevIntel.records.filter((r) => !seenIds.has(r.videoId)),
+    ].slice(0, 30);
+    return {
+      status: combinedRecords.length > 0 ? ('ok' as const) : prevIntel.status,
+      records: combinedRecords,
+      errors: Array.from(
+        new Set([...(prevIntel.errors ?? []), ...(freshSnapshot.videoIntelligence?.errors ?? [])]),
+      ),
+    };
+  })();
+
   const mergedSnapshot: FourEngineResearchSnapshot =
     prev && params.onlyEngines
       ? {
@@ -1413,16 +1591,11 @@ export async function runFourLocalEnginesFromPlan(params: {
           ...(effectivePlanRequestId ? { planRequestId: effectivePlanRequestId } : {}),
           ...(effectivePlanFingerprint ? { planFingerprint: effectivePlanFingerprint } : {}),
           planSource: effectivePlanSource,
-          youtubeSearch: shouldRun('youtubeSearch')
-            ? freshSnapshot.youtubeSearch
-            : prev.youtubeSearch,
-          opportunityRadar: shouldRun('opportunityRadar')
-            ? freshSnapshot.opportunityRadar
-            : prev.opportunityRadar,
-          pythonScout: shouldRun('pythonScout') ? freshSnapshot.pythonScout : prev.pythonScout,
+          youtubeSearch: mergedYoutubeSearch,
+          opportunityRadar: mergedOpportunityRadar,
+          pythonScout: mergedPythonScout,
           channelAnalyzer: mergedChannelAnalyzer,
-          videoIntelligence:
-            videoIntelRecords.length > 0 ? freshSnapshot.videoIntelligence : prev.videoIntelligence,
+          videoIntelligence: mergedVideoIntelligence,
         }
       : {
           ...freshSnapshot,
@@ -1463,9 +1636,7 @@ export function evaluateLocalCompletenessGate(params: {
       (snap.pythonScout.skippedReason.includes('فقط روی نسخه اندروید') ||
         /only available on.*android/i.test(snap.pythonScout.skippedReason)))
       ? false
-      : session?.plan.pythonScout.enabled === true ||
-        snap?.pythonScout.status === 'ok' ||
-        snap?.pythonScout.status === 'failed');
+      : snap?.pythonScout.status === 'ok' || snap?.pythonScout.status === 'failed');
 
   const hasApiKey = params.hasYouTubeApiKey ?? true;
   const quotaLimited =
@@ -1477,7 +1648,7 @@ export function evaluateLocalCompletenessGate(params: {
       ...(snap?.channelAnalyzer.errors ?? []),
     ]
       .filter(Boolean)
-      .some((msg) => /quota|daily limit|403/i.test(String(msg)));
+      .some((msg) => isLikelyQuotaErrorMessage(String(msg)));
 
   const webSources = session?.externalSources ?? [];
   const webQuality = assessExternalWebSourceQuality(webSources);
@@ -1560,15 +1731,26 @@ export function evaluateLocalCompletenessGate(params: {
   const pendingRecuration = Boolean(session?.pendingRecuration);
   const fingerprintMismatch = Boolean(
     params.currentFingerprint &&
-    session?.projectFingerprint &&
-    session.projectFingerprint !== params.currentFingerprint,
+    session &&
+    !fingerprintMatches(
+      params.currentFingerprint,
+      session.projectFingerprint,
+      session.researchFingerprint,
+    ),
   );
   const stage1Unapproved = Boolean(
     session &&
     params.currentFingerprint &&
     (session.plan.source !== 'external_ai_validated' ||
       (session.plan.approvedFingerprint &&
-        session.plan.approvedFingerprint !== params.currentFingerprint)),
+        !fingerprintMatches(
+          params.currentFingerprint,
+          session.plan.approvedFingerprint,
+          session.plan.approvedResearchFingerprint ??
+            (session.plan.approvedFingerprint.startsWith('fp_r1_')
+              ? session.plan.approvedFingerprint
+              : undefined),
+        ))),
   );
   const maxChannelSample = Math.max(
     0,
@@ -1853,6 +2035,7 @@ export function evaluateLocalCompletenessGate(params: {
 
   // Override is strictly limited to quota/platform exceptions — NEVER bypasses auth, invalid coverage, empty curation, failed Stage B audit, pendingRecuration, or unresolved refs (BUG-15, BUG-16)
   const nonOverridableBlocker =
+    !hasApiKey ||
     stage1Unapproved ||
     fingerprintMismatch ||
     pendingRecuration ||

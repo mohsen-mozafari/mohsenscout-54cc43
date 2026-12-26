@@ -1272,7 +1272,9 @@ export function buildScriptAuditRequestPackage(params: {
     params.scriptVariant ??
     (hasBothFiles
       ? 'both'
-      : /^\s*Section:\s*|^\s*Instruction:\s*|^\s*Text to synthesize:/im.test(params.scriptText)
+      : (/^\s*Text to synthesize:/im.test(params.scriptText) &&
+            /^\s*Instruction:\s*/im.test(params.scriptText)) ||
+          /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(params.scriptText)
         ? 'cosyvoice_timed'
         : 'clean_tts');
   const combinedRefUrls = Array.from(
@@ -1323,22 +1325,32 @@ export function buildScriptAuditRequestPackage(params: {
         ? '- **Submitted Script Variant**: `cosyvoice_timed` (production script with `Section:` + `Instruction:` + `Text to synthesize:` blocks — verify each `Instruction:` line matches one CosyVoice A–Q instruction verbatim and flag any unsupported `[PAUSE]` tag inside `Text to synthesize:`).'
         : '- **Submitted Script Variant**: `both` (TWO separate files supplied: `clean_tts_script.txt` AND `cosyvoice_production_script.txt` — audit BOTH independently AND enforce exact 1-to-1 spoken parity between them).';
 
-  const localFindingsLines = params.localAudit.findings.map((f) => {
-    const sample =
-      f.examples.length > 0
-        ? ` | Examples: ${f.examples.slice(0, 4).map((e) => stripPersianForEnglishLine(e)).filter(Boolean).join(' ; ')}`
-        : '';
-    return `- **[${f.severity.toUpperCase()} | ${f.category} | \`${f.id}\`]** ${stripPersianForEnglishLine(f.fixInstructionEn)}${sample}`;
-  });
+  const localFindingsLines = params.localAudit.findings
+    .map((f) => {
+      const cleanedFix = stripPersianForEnglishLine(f.fixInstructionEn).trim();
+      const cleanedSamples = f.examples
+        .slice(0, 4)
+        .map((e) => stripPersianForEnglishLine(e).trim())
+        .filter(Boolean);
+      if (!cleanedFix && cleanedSamples.length === 0) return '';
+      const sample = cleanedSamples.length > 0 ? ` | Examples: ${cleanedSamples.join(' ; ')}` : '';
+      return `- **[${f.severity.toUpperCase()} | ${f.category} | \`${f.id}\`]** ${cleanedFix || `Address ${f.id}`}${sample}`;
+    })
+    .filter(Boolean);
 
-  const factClaimLines = (params.factClaims ?? []).map((fc) => {
-    const caveats = fc.caveats ? ` | Caveat: ${stripPersianForEnglishLine(fc.caveats)}` : '';
-    const unresolved =
-      fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0
-        ? ` | UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}`
-        : '';
-    return `- **[${fc.epistemicStatus.toUpperCase()}]** ${stripPersianForEnglishLine(fc.claim)}${caveats}${unresolved}`;
-  });
+  const factClaimLines = (params.factClaims ?? [])
+    .map((fc) => {
+      const cleanedClaim = stripPersianForEnglishLine(fc.claim).trim();
+      if (!cleanedClaim) return '';
+      const cleanedCaveats = fc.caveats ? stripPersianForEnglishLine(fc.caveats).trim() : '';
+      const caveats = cleanedCaveats ? ` | Caveat: ${cleanedCaveats}` : '';
+      const unresolved =
+        fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0
+          ? ` | UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}`
+          : '';
+      return `- **[${fc.epistemicStatus.toUpperCase()}]** ${cleanedClaim}${caveats}${unresolved}`;
+    })
+    .filter(Boolean);
 
   const scriptSections: string[] = hasBothFiles
     ? [

@@ -110,7 +110,8 @@ export function hasValidEnglishSearchQuery(rawQuery: string): boolean {
     .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return /[A-Za-z0-9]{2,}/.test(stripped);
+  if (!stripped) return false;
+  return /\b[A-Za-z]{2,}\b/.test(stripped);
 }
 
 const plainRecordSchema = z.record(z.string(), z.unknown());
@@ -137,6 +138,8 @@ function unescapeMarkdownJsonPunctuation(text: string): string {
   });
 }
 
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
 function tryParseJsonCandidate(
   candidate: string,
 ):
@@ -144,17 +147,21 @@ function tryParseJsonCandidate(
   | { status: 'forbidden'; error: string }
   | { status: 'invalid' } {
   try {
-    const parsed: unknown = JSON.parse(candidate);
-    const obj = asPlainObject(parsed);
-    if (!obj) return { status: 'invalid' };
-    // Check raw JSON text too because JSON.parse handles `__proto__` specially as an own property
-    const rawKeyMatch = /"(?:__proto__|constructor|prototype)"\s*:/i.exec(candidate);
-    if (rawKeyMatch) {
+    const reviverState: { forbiddenKey: string | null } = { forbiddenKey: null };
+    const parsed: unknown = JSON.parse(candidate, (key, value: unknown) => {
+      if (key && FORBIDDEN_JSON_KEYS.has(key.toLowerCase())) {
+        reviverState.forbiddenKey = key;
+      }
+      return value;
+    });
+    if (reviverState.forbiddenKey) {
       return {
         status: 'forbidden',
-        error: `کلید ناامن (${rawKeyMatch[0].replace(/["\s:]/g, '')}) در پاسخ JSON شناسایی و مسدود شد.`,
+        error: `کلید ناامن (${reviverState.forbiddenKey}) در پاسخ JSON شناسایی و مسدود شد.`,
       };
     }
+    const obj = asPlainObject(parsed);
+    if (!obj) return { status: 'invalid' };
     const badKey = containsForbiddenKey(obj);
     if (badKey) {
       return { status: 'forbidden', error: `کلید ناامن (${badKey}) در پاسخ JSON مسدود شد.` };
@@ -1029,6 +1036,7 @@ const scriptAuditResponseSchema = z.object({
   schemaVersion: z.string().min(1),
   requestId: z.string().min(3),
   projectFingerprint: z.string().min(3),
+  roundIndex: z.number().int().positive().optional(),
   stage: z.literal('script_audit'),
   overallScore: z.number().min(0).max(100),
   humanScore: z.number().min(0).max(100),
@@ -1149,7 +1157,11 @@ function normalizeChannelTargets(
     const rawTarget = (typeof item === 'string' ? item : item.target).trim();
     const isUcId = /^UC[a-zA-Z0-9_-]{22}$/.test(rawTarget);
     const isHandle = /^@[a-zA-Z0-9._-]{2,}$/.test(rawTarget);
-    const isUrl = isSafeHttpUrl(rawTarget) && /youtube\.com\//i.test(rawTarget);
+    const isUrl =
+      isSafeHttpUrl(rawTarget) &&
+      /(?:^|\/\/)(?:www\.|m\.)?youtube\.com\/(?:@[\w.-]+|channel\/UC[\w-]{22}|c\/[\w.-]+|user\/[\w.-]+)(?:[/?#]|$)/i.test(
+        rawTarget,
+      );
     if (!isUcId && !isHandle && !isUrl) {
       warnings.push(`هدف کانال نامعتبر نادیده گرفته شد: ${rawTarget}`);
       continue;
@@ -1181,21 +1193,38 @@ function normalizeWebSources(
     if (seen.has(canonical)) continue;
     seen.add(canonical);
 
+    let domain: string | undefined;
+    let pathname = '';
+    try {
+      const parsedUrl = new URL(src.url);
+      domain = parsedUrl.hostname.replace(/^www\./i, '').toLowerCase();
+      pathname = parsedUrl.pathname.toLowerCase();
+    } catch {
+      domain = undefined;
+    }
+
+    const preprintHost = Boolean(
+      domain &&
+        ([
+          'arxiv.org',
+          'biorxiv.org',
+          'medrxiv.org',
+          'chemrxiv.org',
+          'ssrn.com',
+          'researchsquare.com',
+          'eartharxiv.org',
+          'preprints.org',
+          'zenodo.org',
+        ].some((host) => domain === host || domain.endsWith(`.${host}`)) ||
+          ((domain === 'osf.io' || domain.endsWith('.osf.io')) &&
+            pathname.startsWith('/preprints/'))),
+    );
     const isPreprint =
-      Boolean(src.isPreprint) ||
-      src.sourceType === 'preprint' ||
-      /arxiv\.org|biorxiv\.org|medrxiv\.org/i.test(src.url);
+      Boolean(src.isPreprint) || src.sourceType === 'preprint' || preprintHost;
     let peerReviewed = Boolean(src.peerReviewed);
     if (isPreprint && peerReviewed) {
       peerReviewed = false;
       warnings.push(`منبع پری‌پرینت (${src.title}) به‌صورت peerReviewed: false اصلاح شد.`);
-    }
-
-    let domain: string | undefined;
-    try {
-      domain = new URL(src.url).hostname.replace(/^www\./i, '').toLowerCase();
-    } catch {
-      domain = undefined;
     }
 
     out.push({
@@ -1432,12 +1461,26 @@ export function validateAndImportDiscoveryResponse(params: {
     ...parsed.data.opportunityRadar,
     query: finalRadarQuery,
     duration: params.hardConstraints?.duration ?? parsed.data.opportunityRadar.duration,
+    days:
+      params.hardConstraints?.maxDays !== undefined
+        ? Math.min(parsed.data.opportunityRadar.days, params.hardConstraints.maxDays)
+        : parsed.data.opportunityRadar.days,
     language: params.hardConstraints?.language ?? (parsed.data.opportunityRadar.language || 'en'),
     region: params.hardConstraints?.regionCode ?? parsed.data.opportunityRadar.region ?? '',
   };
+  let fallbackPythonTopic = '';
+  if (!parsed.data.pythonScout) {
+    if (hasValidEnglishSearchQuery(params.topic)) {
+      fallbackPythonTopic = params.topic.trim();
+    } else {
+      warnings.push(
+        'موضوع پروژه انگلیسی معتبر نداشت؛ موضوع پیش‌فرض Python Scout (غیرفعال) خالی گذاشته شد تا داده غیرانگلیسی تزریق نشود.',
+      );
+    }
+  }
   const pythonPlan = parsed.data.pythonScout ?? {
     enabled: false,
-    topic: params.topic,
+    topic: fallbackPythonTopic,
     since: 'year' as const,
     length: 'any' as const,
     sort: 'breakout' as const,
@@ -1594,7 +1637,7 @@ export function validateAndImportCurationResponse(params: {
         warnings,
       };
     }
-  } else if (totalSnapshotRecords > 0) {
+  } else if (totalSnapshotRecords > 0 || parsed.data.qualityPassed) {
     return {
       ok: false,
       externalSources: [],
@@ -1641,13 +1684,17 @@ export function validateAndImportCurationResponse(params: {
       knownEvidenceIds.add(canonicalizeWebUrl(`https://www.youtube.com/watch?v=${av.videoId}`));
     }
   }
+  const pyCanonicalKeyById = new Map<string, string>();
   params.snapshot.pythonScout.records.forEach((row, idx) => {
     const vid = extractVideoIdFromPythonRow(row);
     const pyRowId = `py_row_${idx + 1}`;
+    const canonicalPyKey = vid ?? pyRowId;
     pyMap.set(pyRowId, row);
+    pyCanonicalKeyById.set(pyRowId, canonicalPyKey);
     knownEvidenceIds.add(pyRowId);
     if (vid) {
       pyMap.set(vid, row);
+      pyCanonicalKeyById.set(vid, canonicalPyKey);
       knownEvidenceIds.add(vid);
     }
     const rawLink =
@@ -1656,6 +1703,12 @@ export function validateAndImportCurationResponse(params: {
       knownEvidenceIds.add(canonicalizeWebUrl(rawLink));
     }
   });
+  const resolveEngineKey = (engineId: string, recordId: string): string => {
+    if (engineId === 'pythonScout') {
+      return `${engineId}:${pyCanonicalKeyById.get(recordId) ?? recordId}`;
+    }
+    return `${engineId}:${recordId}`;
+  };
 
   const acceptedVideos: CuratedVideoEntry[] = [];
   const acceptedChannels: CuratedChannelEntry[] = [];
@@ -1690,7 +1743,7 @@ export function validateAndImportCurationResponse(params: {
       warnings.push(`شناسه ناموجود در rejectedRecords (${r.engineId}) رد شد: ${r.recordId}`);
       continue;
     }
-    const rKey = `${r.engineId}:${r.recordId}`;
+    const rKey = resolveEngineKey(r.engineId, r.recordId);
     if (rejectedKeySet.has(rKey)) continue;
     rejectedKeySet.add(rKey);
     rejectedItems.push({
@@ -1702,7 +1755,7 @@ export function validateAndImportCurationResponse(params: {
   }
 
   for (const sel of parsed.data.selectedRecords) {
-    const selKey = `${sel.engineId}:${sel.recordId}`;
+    const selKey = resolveEngineKey(sel.engineId, sel.recordId);
     if (selectedKeySet.has(selKey)) {
       warnings.push(`رکورد تکراری در selectedRecords نادیده گرفته شد: ${selKey}`);
       continue;
@@ -1966,11 +2019,17 @@ export function validateAndImportFollowupResponse(params: {
   acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
+  snapshot?: FourEngineResearchSnapshot;
+  existingExternalSources?: readonly ExternalWebSource[];
 }): {
   ok: boolean;
   data?: z.infer<typeof followupResponseSchema>;
   matchedRequestId?: string;
   externalSources: ExternalWebSource[];
+  validatedFactClaims?: FactClaimEntry[];
+  validatedRejectedRecords?: RejectedResearchItem[];
+  unresolvedClaimRefsCount?: number;
+  invalidRefsRejected?: number;
   errors: string[];
   warnings: string[];
 } {
@@ -2079,11 +2138,129 @@ export function validateAndImportFollowupResponse(params: {
     };
   }
 
+  // Red-Team #21: Validate follow-up evidenceRefs and rejectedRecords against snapshot + web sources when provided
+  let unresolvedClaimRefsCount = 0;
+  let invalidRefsRejected = 0;
+  const knownEvidenceIds = new Set<string>();
+  const ytIds = new Set<string>();
+  const radarIds = new Set<string>();
+  const pyIds = new Set<string>();
+  const chIds = new Set<string>();
+
+  if (params.snapshot) {
+    for (const r of params.snapshot.youtubeSearch.records) {
+      ytIds.add(r.videoId);
+      knownEvidenceIds.add(r.videoId);
+      if (isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
+    }
+    for (const r of params.snapshot.opportunityRadar.records) {
+      radarIds.add(r.videoId);
+      knownEvidenceIds.add(r.videoId);
+      if (isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
+    }
+    for (const c of params.snapshot.channelAnalyzer.channels) {
+      chIds.add(c.channelId);
+      knownEvidenceIds.add(c.channelId);
+      for (const o of c.topOutliers) {
+        knownEvidenceIds.add(o.videoId);
+        if (isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
+      }
+      for (const av of c.analyzedVideos ?? []) {
+        knownEvidenceIds.add(av.videoId);
+        knownEvidenceIds.add(canonicalizeWebUrl(`https://www.youtube.com/watch?v=${av.videoId}`));
+      }
+    }
+    params.snapshot.pythonScout.records.forEach((row, idx) => {
+      const vid = extractVideoIdFromPythonRow(row);
+      const pyRowId = `py_row_${idx + 1}`;
+      pyIds.add(pyRowId);
+      knownEvidenceIds.add(pyRowId);
+      if (vid) {
+        pyIds.add(vid);
+        knownEvidenceIds.add(vid);
+      }
+      const rawLink =
+        formatMetricCell(row['Video Link']) ??
+        formatMetricCell(row.URL) ??
+        formatMetricCell(row.url);
+      if (rawLink && isSafeHttpUrl(rawLink)) {
+        knownEvidenceIds.add(canonicalizeWebUrl(rawLink));
+      }
+    });
+  }
+  for (const src of [...(params.existingExternalSources ?? []), ...externalSources]) {
+    knownEvidenceIds.add(src.url);
+    if (src.canonicalUrl) knownEvidenceIds.add(src.canonicalUrl);
+    else if (isSafeHttpUrl(src.url)) knownEvidenceIds.add(canonicalizeWebUrl(src.url));
+    if (src.doi) knownEvidenceIds.add(src.doi);
+    if (src.arxivId) knownEvidenceIds.add(src.arxivId);
+  }
+
+  const shouldValidateRefs = Boolean(params.snapshot || (params.existingExternalSources?.length ?? 0) > 0 || externalSources.length > 0);
+  const validatedFactClaims: FactClaimEntry[] | undefined = parsed.data.factClaims?.map((claim) => {
+    const unresolvedEvidenceRefs: string[] = [];
+    if (shouldValidateRefs) {
+      for (const ref of claim.evidenceRefs) {
+        const trimmedRef = ref.trim();
+        if (!trimmedRef) continue;
+        const isKnownDirect = knownEvidenceIds.has(trimmedRef);
+        const isKnownCanonicalUrl =
+          isSafeHttpUrl(trimmedRef) && knownEvidenceIds.has(canonicalizeWebUrl(trimmedRef));
+        if (!isKnownDirect && !isKnownCanonicalUrl) {
+          unresolvedEvidenceRefs.push(trimmedRef);
+        }
+      }
+      unresolvedClaimRefsCount += unresolvedEvidenceRefs.length;
+    }
+    return {
+      claim: claim.claim,
+      epistemicStatus: claim.epistemicStatus,
+      evidenceRefs: claim.evidenceRefs,
+      ...(unresolvedEvidenceRefs.length > 0 ? { unresolvedEvidenceRefs } : {}),
+      caveats: claim.caveats,
+      confidenceRationale: claim.confidenceRationale,
+    };
+  });
+  if (unresolvedClaimRefsCount > 0) {
+    warnings.push(
+      `${unresolvedClaimRefsCount} ارجاع ادعا (evidenceRef) در Follow-up با منابع معتبر یا شناسه‌های اسنپ‌شات تطبیق نداشت و علامت‌گذاری شد.`,
+    );
+  }
+
+  const validatedRejectedRecords: RejectedResearchItem[] = [];
+  for (const r of parsed.data.rejectedRecords ?? []) {
+    if (params.snapshot && r.engineId !== 'externalWebDiscovery') {
+      const valid =
+        r.engineId === 'youtubeSearch'
+          ? ytIds.has(r.recordId)
+          : r.engineId === 'opportunityRadar'
+            ? radarIds.has(r.recordId)
+            : r.engineId === 'pythonScout'
+              ? pyIds.has(r.recordId)
+              : chIds.has(r.recordId);
+      if (!valid) {
+        invalidRefsRejected += 1;
+        warnings.push(`شناسه ناموجود در rejectedRecords تکمیلی (${r.engineId}) رد شد: ${r.recordId}`);
+        continue;
+      }
+    }
+    validatedRejectedRecords.push({
+      tab: r.engineId,
+      label: r.label ?? r.recordId,
+      idOrHandle: r.recordId,
+      reason: r.reason,
+    });
+  }
+
   return {
     ok: true,
     data: parsed.data,
     matchedRequestId: envCheck.matchedRequestId,
     externalSources,
+    validatedFactClaims,
+    validatedRejectedRecords,
+    unresolvedClaimRefsCount,
+    invalidRefsRejected,
     errors: [],
     warnings,
   };
@@ -2094,6 +2271,7 @@ export function validateAndImportScriptAuditResponse(params: {
   expectedRequestId: string;
   acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
+  expectedRoundIndex?: number;
 }): {
   ok: boolean;
   result?: ExternalScriptAuditResult;
@@ -2109,6 +2287,7 @@ export function validateAndImportScriptAuditResponse(params: {
     acceptedRequestIds: params.acceptedRequestIds,
     expectedStage: 'script_audit',
     expectedProjectFingerprint: params.expectedProjectFingerprint,
+    expectedRoundIndex: params.expectedRoundIndex,
   });
   if (envCheck.errors.length > 0) {
     return { ok: false, errors: envCheck.errors, warnings: envCheck.warnings };
@@ -2120,6 +2299,43 @@ export function validateAndImportScriptAuditResponse(params: {
       errors: parsed.error.issues.map((i) => `${i.path.join('.') || 'root'}: ${i.message}`),
       warnings: envCheck.warnings,
     };
+  }
+
+  const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+  const consistencyErrors: string[] = [];
+  const criticalIssuesCount = parsed.data.issues.filter((i) => i.severity === 'critical').length;
+  const subscoreAvg =
+    (parsed.data.humanScore +
+      parsed.data.rhythmScore +
+      parsed.data.epistemicScore +
+      parsed.data.ttsScore) /
+    4;
+  if (
+    typeof parsed.data.policyRiskScore === 'number' &&
+    parsed.data.overallScore >= 90 &&
+    parsed.data.policyRiskScore < 50
+  ) {
+    consistencyErrors.push(
+      `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز ریسک پالیسی پایین (${parsed.data.policyRiskScore}) هم‌خوانی ندارد.`,
+    );
+  }
+  if (criticalIssuesCount > 0 && !(parsed.data.fixPromptEn ?? '').trim()) {
+    consistencyErrors.push(
+      `تناقض ممیزی: ${criticalIssuesCount} خطای بحرانی گزارش شده اما fixPromptEn خالی است.`,
+    );
+  }
+  if (consistencyErrors.length > 0) {
+    return { ok: false, errors: consistencyErrors, warnings };
+  }
+  if (Math.abs(parsed.data.overallScore - subscoreAvg) > 25) {
+    warnings.push(
+      `اختلاف زیاد بین امتیاز کل (${parsed.data.overallScore}) و میانگین زیرمعیارها (${Math.round(subscoreAvg)}).`,
+    );
+  }
+  if (criticalIssuesCount > 0 && parsed.data.overallScore >= 92) {
+    warnings.push(
+      `هشدار: با وجود ${criticalIssuesCount} خطای بحرانی، امتیاز کل (${parsed.data.overallScore}) بسیار بالا گزارش شده است.`,
+    );
   }
 
   const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => ({
@@ -2140,6 +2356,7 @@ export function validateAndImportScriptAuditResponse(params: {
     result: {
       requestId: parsed.data.requestId,
       projectFingerprint: parsed.data.projectFingerprint,
+      ...(typeof parsed.data.roundIndex === 'number' ? { roundIndex: parsed.data.roundIndex } : {}),
       overallScore: parsed.data.overallScore,
       humanScore: parsed.data.humanScore,
       rhythmScore: parsed.data.rhythmScore,
@@ -2167,6 +2384,6 @@ export function validateAndImportScriptAuditResponse(params: {
       importedAt: new Date().toISOString(),
     },
     errors: [],
-    warnings: [...envCheck.warnings, ...(parsed.data.warnings ?? [])],
+    warnings,
   };
 }
