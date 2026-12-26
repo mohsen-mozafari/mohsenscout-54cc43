@@ -47,9 +47,8 @@ import type { ChannelDataset, RawVideo } from '../lib/scout/vendor/tubescope/typ
 import type { Video } from '../lib/scout/youtube';
 
 /**
- * Legacy filename retained strictly for `package.json` `scripts.test` parity.
- * All tests verify the provider-neutral Manual External-AI Research Pipeline
- * (zero Gemini/Groq API calls, zero LLM SDKs, zero TPM/scheduler concepts).
+ * Verifies the provider-neutral Manual External-AI Research Pipeline
+ * (zero Gemini/Groq files or API calls, zero LLM SDKs, zero TPM/scheduler concepts).
  */
 
 const SAMPLE_PREFS: ProjectStudioPrefs = {
@@ -278,7 +277,7 @@ void test('1. Stage A discovery package includes full Identity V2.1, 4-engine ca
   assert.ok(pkg.content.includes('opportunityRadar'));
   assert.ok(pkg.content.includes('pythonScout'));
   assert.ok(pkg.content.includes('channelAnalyzer'));
-  // Zero API keys, zero Gemini/Groq runtime instructions, zero Space/YouTube News tabs injected
+  // Zero API keys, zero external-LLM runtime instructions, zero Space/YouTube News tabs injected
   assert.ok(!/AIzaSy|gsk_/i.test(pkg.content));
   assert.ok(!pkg.content.includes('spaceNewsCandidates'));
   assert.ok(!pkg.content.includes('youtubeNewsCandidates'));
@@ -895,24 +894,28 @@ void test('8. buildProjectPrompt preserves all modes/workflows/masters, tags ext
 // ---------------------------------------------------------------------------
 // 11. Repository-Wide Provider-Removal Sweep
 // ---------------------------------------------------------------------------
-void test('11. Active runtime code contains zero Gemini/Groq/TPM/scheduler references outside legacy-ai-migration.ts', () => {
+void test('11. Active runtime code and file tree contain zero leftover Gemini/Groq/TPM/scheduler references', () => {
   const rootDir = process.cwd();
-  const scanDirs = ['app', 'components', 'lib'];
-  const allowlist = new Set([path.normalize('lib/scout/legacy-ai-migration.ts')]);
+  const scanDirs = ['app', 'components', 'lib', 'scripts'];
   const banned =
-    /gemini|groq|generativelanguage|api\.groq|ai-request-scheduler|tokenBudget|\bTPM\b|fallbackHistory/i;
+    /gemini|groq|generativelanguage|api\.groq|ai-request-scheduler|tokenBudget|\bTPM\b|fallbackHistory|legacy-ai-migration/i;
+  const bannedFileName = /gemini|groq|legacy-ai/i;
   const offenders: string[] = [];
+  const offendingFiles: string[] = [];
 
   function walk(dir: string) {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
+      const rel = path.normalize(path.relative(rootDir, full));
       if (entry.isDirectory()) {
+        if (bannedFileName.test(entry.name)) offendingFiles.push(rel);
         walk(full);
         continue;
       }
+      if (bannedFileName.test(entry.name)) {
+        offendingFiles.push(rel);
+      }
       if (!/\.(ts|tsx|js|jsx|mjs)$/.test(entry.name)) continue;
-      const rel = path.normalize(path.relative(rootDir, full));
-      if (allowlist.has(rel)) continue;
       const content = fs.readFileSync(full, 'utf8');
       if (banned.test(content)) {
         const lines = content.split(/\r?\n/);
@@ -929,7 +932,20 @@ void test('11. Active runtime code contains zero Gemini/Groq/TPM/scheduler refer
     const abs = path.join(rootDir, d);
     if (fs.existsSync(abs)) walk(abs);
   }
+  const testsDir = path.join(rootDir, 'tests');
+  if (fs.existsSync(testsDir)) {
+    for (const entry of fs.readdirSync(testsDir)) {
+      if (bannedFileName.test(entry)) {
+        offendingFiles.push(path.join('tests', entry));
+      }
+    }
+  }
 
+  assert.deepEqual(
+    offendingFiles.sort((a, b) => a.localeCompare(b)),
+    [],
+    `Unexpected legacy LLM files found:\n${offendingFiles.join('\n')}`,
+  );
   assert.deepEqual(
     offenders.sort((a, b) => a.localeCompare(b)),
     [],

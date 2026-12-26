@@ -15,7 +15,6 @@ import { sources, type Desk, type Source } from './sources';
 import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
 import type { ExternalResearchSession, ProjectStudioPrefs } from './research-types';
-import { extractLegacyResearchMapFromSection } from './legacy-ai-migration';
 import { usePipelineRuntime } from './pipeline-runtime-store';
 import { mergeProjectResearchSessions } from './research-quality-helpers';
 import type { ChannelDataset } from './vendor/tubescope/types';
@@ -737,11 +736,7 @@ export function hydrateResearchSections(
       next.lastPythonScout = parsed.data.lastPythonScout ?? null;
       next.lastChannelAnalysis = parsed.data.lastChannelAnalysis ?? null;
       next.projectLiveCache = parsed.data.projectLiveCache ?? {};
-      const legacySessions = json.ok ? extractLegacyResearchMapFromSection(json.value) : {};
-      next.researchSessionsByProject = {
-        ...legacySessions,
-        ...parsed.data.researchSessionsByProject,
-      };
+      next.researchSessionsByProject = parsed.data.researchSessionsByProject ?? {};
       next.projectStudioPrefsByProject = parsed.data.projectStudioPrefsByProject ?? {};
     } else {
       markCorrupt('search', sections.search);

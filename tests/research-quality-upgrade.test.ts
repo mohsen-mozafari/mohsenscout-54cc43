@@ -37,11 +37,6 @@ import {
   auditEnglishScriptForHumanAndTts,
   validateTwoFileNarrationConsistency,
 } from '../lib/scout/humanizer-audit';
-import {
-  extractLegacyResearchMapFromSection,
-  migrateLegacyResearchEntry,
-  runLegacyAiProviderCleanupOnce,
-} from '../lib/scout/legacy-ai-migration';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   formatEngineCatalogForPackage,
@@ -658,156 +653,6 @@ void test('9. Local script audit, 2-file TTS consistency, and external script au
   assert.equal(imported.ok, true);
   assert.equal(imported.result?.overallScore, 86);
   assert.equal(imported.result?.issues.length, 1);
-});
-
-// ---------------------------------------------------------------------------
-// 10. Legacy Migration & Idempotent Cleanup (YouTube API Key Untouched)
-// ---------------------------------------------------------------------------
-void test('10. Legacy cleanup is idempotent, never touches YouTube API key, and migrates old research sessions cleanly', async () => {
-  const secureStore = new Map<string, string>([
-    ['scout.gemini.apiKey', 'legacy-gemini-secret'],
-    ['scout.groq.apiKey', 'legacy-groq-secret'],
-    ['scout.youtube.apiKey', 'keep-this-youtube-key'],
-  ]);
-  const asyncStore = new Map<string, string>([
-    ['scout:gemini:prefs:v1', '{"model":"old"}'],
-    ['scout:gemini:quota:v1', '{"tpm":8000}'],
-    ['scout:projects:v1', '{"keep":true}'],
-  ]);
-
-  const first = await runLegacyAiProviderCleanupOnce({
-    deleteSecureKey: async (key) => {
-      secureStore.delete(key);
-    },
-    getAsyncItem: async (key) => asyncStore.get(key) ?? null,
-    setAsyncItem: async (key, val) => {
-      asyncStore.set(key, val);
-    },
-    removeAsyncItem: async (key) => {
-      asyncStore.delete(key);
-    },
-  });
-
-  assert.equal(first.ran, true);
-  assert.equal(first.alreadyCompleted, false);
-  assert.equal(secureStore.has('scout.gemini.apiKey'), false);
-  assert.equal(secureStore.has('scout.groq.apiKey'), false);
-  assert.equal(secureStore.get('scout.youtube.apiKey'), 'keep-this-youtube-key');
-  assert.equal(asyncStore.has('scout:gemini:prefs:v1'), false);
-  assert.equal(asyncStore.has('scout:gemini:quota:v1'), false);
-  assert.equal(asyncStore.get('scout:projects:v1'), '{"keep":true}');
-
-  // Second run must be a no-op
-  const second = await runLegacyAiProviderCleanupOnce({
-    deleteSecureKey: async () => {
-      throw new Error('should not be called again');
-    },
-    getAsyncItem: async (key) => asyncStore.get(key) ?? null,
-    setAsyncItem: async (key, val) => {
-      asyncStore.set(key, val);
-    },
-    removeAsyncItem: async (key) => {
-      asyncStore.delete(key);
-    },
-  });
-  assert.equal(second.alreadyCompleted, true);
-  assert.equal(second.ran, false);
-
-  // Migrate legacy research entry preserving groundedSources as ai_reported_unverified
-  const migrated = migrateLegacyResearchEntry({
-    topic: 'Voyager 1 Interstellar',
-    resolvedPillar: 'cosmic_mysteries',
-    groundedSources: [
-      { title: 'NASA Voyager Status', url: 'https://voyager.jpl.nasa.gov/mission/status/' },
-    ],
-    audit: {
-      acceptedVideos: [
-        {
-          videoId: 'old_vid_001',
-          title: 'Voyager 1 Signal',
-          channel: 'NASA JPL',
-          tab: 'youtubeSearch',
-          reason: 'official',
-          url: 'https://www.youtube.com/watch?v=old_vid_001',
-        },
-      ],
-      webFindings: [
-        {
-          title: 'Voyager Telemetry',
-          url: 'https://voyager.jpl.nasa.gov/',
-          sourceName: 'JPL',
-          publishedOrYear: '2026',
-          keyFact: 'Signal received',
-          epistemicStatus: 'measured',
-          isPreprint: false,
-          peerReviewed: false,
-        },
-      ],
-    },
-    counts: { youtubeRaw: 5, youtubeAccepted: 1 },
-  });
-
-  assert.ok(migrated);
-  assert.equal(migrated.topic, 'Voyager 1 Interstellar');
-  assert.equal(migrated.externalSources[0]?.verificationStatus, 'ai_reported_unverified');
-  assert.equal(migrated.audit.acceptedVideos[0]?.videoId, 'old_vid_001');
-  assert.equal(migrated.audit.webFindings[0]?.verificationStatus, 'ai_reported_unverified');
-
-  // Extract map with multi-project isolation
-  const migratedMap = extractLegacyResearchMapFromSection({
-    researchSessionsByProject: {
-      'proj-1': { topic: 'Project One Topic', groundedSources: [] },
-      'proj-2': { topic: 'Project Two Topic', groundedSources: [] },
-    },
-  });
-  assert.equal(Object.keys(migratedMap).length, 2);
-  assert.equal(migratedMap['proj-1']?.topic, 'Project One Topic');
-  assert.equal(migratedMap['proj-2']?.topic, 'Project Two Topic');
-
-  // Failed secure delete MUST NOT mark cleanup done and MUST retry cleanly on next run
-  const retryAsync = new Map<string, string>();
-  const retrySecure = new Map<string, string>([
-    ['scout.gemini.apiKey', 'stuck-gemini-key'],
-    ['scout.youtube.apiKey', 'keep-this-youtube-key'],
-  ]);
-  let failOnce = true;
-  const failedAttempt = await runLegacyAiProviderCleanupOnce({
-    deleteSecureKey: async (key) => {
-      if (failOnce && key === 'scout.gemini.apiKey') {
-        failOnce = false;
-        throw new Error('keystore temporarily locked');
-      }
-      retrySecure.delete(key);
-    },
-    getAsyncItem: async (k) => retryAsync.get(k) ?? null,
-    setAsyncItem: async (k, v) => {
-      retryAsync.set(k, v);
-    },
-    removeAsyncItem: async (k) => {
-      retryAsync.delete(k);
-    },
-  });
-  assert.equal(failedAttempt.ran, true);
-  assert.ok(failedAttempt.errors.length >= 1);
-  assert.equal(retryAsync.has('scout:migration:manual-external-ai:v1'), false);
-
-  const retryAttempt = await runLegacyAiProviderCleanupOnce({
-    deleteSecureKey: async (key) => {
-      retrySecure.delete(key);
-    },
-    getAsyncItem: async (k) => retryAsync.get(k) ?? null,
-    setAsyncItem: async (k, v) => {
-      retryAsync.set(k, v);
-    },
-    removeAsyncItem: async (k) => {
-      retryAsync.delete(k);
-    },
-  });
-  assert.equal(retryAttempt.ran, true);
-  assert.equal(retryAttempt.errors.length, 0);
-  assert.equal(retrySecure.has('scout.gemini.apiKey'), false);
-  assert.equal(retrySecure.get('scout.youtube.apiKey'), 'keep-this-youtube-key');
-  assert.ok(retryAsync.has('scout:migration:manual-external-ai:v1'));
 });
 
 // ---------------------------------------------------------------------------
@@ -1890,22 +1735,26 @@ void test('16. P0 pipeline-guard blocks bypasses, fingerprint v2 tracks research
   assert.equal(derivedFake.hasStep3Done, false);
   assert.equal(derivedFake.hasStep4Done, false);
 
-  // Legacy migration NEVER authorizes external_ai_validated or sufficiencyMet: true without package + import proof
-  const migrated = migrateLegacyResearchEntry({
-    topic: 'Legacy Topic',
-    workflowState: 'ready_for_prompt',
-    sufficiencyMet: true,
-    sufficiencyStatus: 'complete',
-    plan: { source: 'external_ai_validated', executionSource: 'external_ai_validated' },
+  // An unlinked session with no package/import proof MUST fail snapshot linkage
+  const unlinkedSession: ExternalResearchSession = {
+    ...fakeReadyLabel,
+    sufficiencyMet: false,
+    sufficiencyStatus: 'incomplete',
+    plan: {
+      ...fakeReadyLabel.plan,
+      source: 'local_default',
+      executionSource: 'local_default',
+    },
     packages: [],
     imports: [],
     externalSources: [],
-  });
-  assert.notEqual(migrated?.plan.source, 'external_ai_validated');
-  assert.equal(migrated?.sufficiencyMet, false);
+  };
   assert.equal(
-    verifySnapshotLinkage({ session: migrated, snapshot: undefined, currentFingerprint: fpBase })
-      .linked,
+    verifySnapshotLinkage({
+      session: unlinkedSession,
+      snapshot: undefined,
+      currentFingerprint: fpBase,
+    }).linked,
     false,
   );
 });

@@ -139,6 +139,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if command -v sdkmanager >/dev/null 2>&1; then
+            yes | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
+          fi
           if command -v android >/dev/null 2>&1; then
             package_list="$RUNNER_TEMP/android-sdk-packages.txt"
             android sdk list --all --canary | tee "$package_list"
@@ -146,20 +149,19 @@ jobs:
               echo "::error::Exact Android SDK Platform 37.0 package is not available in the configured SDK channels."
               exit 1
             }
-            android sdk install --canary \
+            printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | android sdk install --canary \
               platforms/android-37.0 \
               build-tools/37.0.0 \
               ndk/27.1.12297006 \
               cmake/3.22.1
           else
-            yes | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
             package_list="$RUNNER_TEMP/android-sdk-packages.txt"
             sdkmanager --list --channel=3 | tee "$package_list"
             grep -Eq '^[[:space:]]*platforms;android-37\.0([[:space:]]|$)' "$package_list" || {
               echo "::error::Exact Android SDK Platform 37.0 package is not available in sdkmanager."
               exit 1
             }
-            sdkmanager --channel=3 \
+            printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --channel=3 \
               "platforms;android-37.0" \
               "build-tools;37.0.0" \
               "ndk;27.1.12297006" \
@@ -168,6 +170,9 @@ jobs:
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           test -n "$sdk_root"
           test -s "$sdk_root/platforms/android-37.0/android.jar"
+          if [[ -d "$sdk_root/platforms/android-37.0" && ! -e "$sdk_root/platforms/android-37" ]]; then
+            ln -s "$sdk_root/platforms/android-37.0" "$sdk_root/platforms/android-37"
+          fi
           test -x "$sdk_root/build-tools/37.0.0/apksigner"
           test -x "$sdk_root/build-tools/37.0.0/zipalign"
           test -d "$sdk_root/ndk/27.1.12297006"

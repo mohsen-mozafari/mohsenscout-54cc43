@@ -18,8 +18,8 @@ test -f "$SCOUT_SIGNING_KEYSTORE"
 npm run icons
 npm test
 npx expo prebuild --clean --platform android --no-install
-(cd android && ./gradlew :scout-translation:testDebugUnitTest)
-(cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a)
+(cd android && ./gradlew :scout-translation:testDebugUnitTest --stacktrace -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m")
+(cd android && ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --stacktrace -Dorg.gradle.jvmargs="-Xmx4096m -XX:MaxMetaspaceSize=1024m")
 release_dir=android/app/build/outputs/apk/release
 input="$release_dir/app-release-unsigned.apk"
 if [[ ! -f "$input" ]]; then input="$release_dir/app-release.apk"; fi
