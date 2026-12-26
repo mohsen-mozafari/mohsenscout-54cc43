@@ -83,11 +83,13 @@ const COSY_SOFT_FOOTER_LABEL_RE =
   /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?)\s*:/i;
 const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
   /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package)\s*:/i;
+const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
 
 function isCosyStopFooterLine(trimmed: string, prevLineBlank: boolean): boolean {
   if (!trimmed) return false;
   if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
   if (COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(trimmed)) return true;
+  if (COSY_CHAPTER_TIMESTAMP_STOP_RE.test(trimmed)) return true;
   return prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed);
 }
 
@@ -671,10 +673,19 @@ export function auditEnglishScriptForHumanAndTts(
   const symbolExamples: string[] = [];
   const parenAsides = spokenText.match(/\([^()\n]{2,80}\)/g) ?? [];
   const tildeApprox = spokenText.match(/~\s*\d[\d,.]*/g) ?? [];
-  const sciNotation = spokenText.match(/\b\d+(?:\.\d+)?\s*(?:\^|\*\*)\s*-?\d+\b/g) ?? [];
+  const sciNotation =
+    spokenText.match(/\b\d+(?:\.\d+)?\s*(?:(?:\^|\*\*)\s*-?\d+|[eE][+-]?\d+)\b/g) ?? [];
   const unitExponent = spokenText.match(/\b(?:[a-z]+\/)?[a-z]+\^-?\d+\b/gi) ?? [];
   const slashUnits =
-    spokenText.match(/\b(?:km|m|cm|mm|kg|g|mi)\/(?:s|hr?|day|yr)(?:\^-?\d+)?\b/gi) ?? [];
+    spokenText.match(
+      /\b(?:km|m|cm|mm|kg|g|mi|au|pc|ev|kev|mev|gev|tev)\/(?:s|hr?|day|yr)(?:\^-?\d+)?\b/gi,
+    ) ?? [];
+  const attachedScienceUnits =
+    spokenText.match(
+      /\b\d+(?:\.\d+)?\s*(?:Gyr|Myr|kyr|Mpc|kpc|pc|AU|ppm|ppb|TeV|GeV|MeV|keV|eV|nm|μm|µm)\b/g,
+    ) ?? [];
+  const unicodeSuperscripts = spokenText.match(/(?:[A-Za-z0-9)][²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]+|[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]{2,})/g) ?? [];
+  const toleranceAndCompare = spokenText.match(/(?:±|[≤≥<>])\s*\d[\d,.]*/g) ?? [];
   const pctSymbols = spokenText.match(/\b\d+(?:\.\d+)?%/g) ?? [];
   const vsAbbr = spokenText.match(/\b(?:vs|e\.g|i\.e)\./gi) ?? [];
   const tempShorthand =
@@ -687,6 +698,9 @@ export function auditEnglishScriptForHumanAndTts(
   if (sciNotation.length > 0) symbolExamples.push(...sciNotation.slice(0, 2));
   if (unitExponent.length > 0) symbolExamples.push(...unitExponent.slice(0, 2));
   if (slashUnits.length > 0) symbolExamples.push(...slashUnits.slice(0, 2));
+  if (attachedScienceUnits.length > 0) symbolExamples.push(...attachedScienceUnits.slice(0, 2));
+  if (unicodeSuperscripts.length > 0) symbolExamples.push(...unicodeSuperscripts.slice(0, 2));
+  if (toleranceAndCompare.length > 0) symbolExamples.push(...toleranceAndCompare.slice(0, 2));
   if (pctSymbols.length >= 1) symbolExamples.push(...pctSymbols.slice(0, 2));
   if (vsAbbr.length > 0) symbolExamples.push(...vsAbbr.slice(0, 2));
   if (tempShorthand.length > 0)
@@ -700,6 +714,9 @@ export function auditEnglishScriptForHumanAndTts(
     sciNotation.length +
     unitExponent.length +
     slashUnits.length +
+    attachedScienceUnits.length +
+    unicodeSuperscripts.length +
+    toleranceAndCompare.length +
     vsAbbr.length +
     pctSymbols.length +
     tempShorthand.length +
@@ -715,9 +732,9 @@ export function auditEnglishScriptForHumanAndTts(
       severity: symbolHazardCount >= 2 ? 'critical' : 'warning',
       titleFa: `نمادها، واحدهای علامتی یا پرانتزهای خطرناک برای TTS (${symbolHazardCount} مورد)`,
       detailFa:
-        'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `10^`، `m/s^2`، `ly`، `-180C`، `3x`، `e.g.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
+        'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `10^`، `1e5`، `m/s^2`، `Gyr`/`AU`/`Mpc`، توان یونیکد، `±`، `ly`، `-180C`، `3x`، `e.g.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
       examples: Array.from(new Set(symbolExamples)).slice(0, 6),
-      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "m/s^2" -> "meters per second squared", "ly" -> "light-years", "-180C" -> "minus 180 degrees Celsius", "3x" -> "three times", "10^4" -> "ten thousand", "%" -> "percent", "vs." -> "versus", "e.g." -> "for example"), and remove parenthetical asides.`,
+      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "m/s^2" -> "meters per second squared", "Gyr/Myr/AU/Mpc" -> "billion years / million years / astronomical units / megaparsecs", "±" -> "plus or minus", "ly" -> "light-years", "-180C" -> "minus 180 degrees Celsius", "3x" -> "three times", "10^4 / 1e4" -> "ten thousand", "%" -> "percent", "vs." -> "versus", "e.g." -> "for example"), and remove parenthetical asides.`,
     });
   }
 
@@ -1121,6 +1138,143 @@ export function auditEnglishScriptForHumanAndTts(
     });
   }
 
+  // 19. BUG-24: Viral hook / throat-clearing / empty hype / flat monotone retention stretch
+  const openerWindow = sentences.slice(0, 2).join(' ');
+  const THROAT_CLEARING_OPENER_RE =
+    /\b(?:in\s+(?:this|today(?:'s|’s))\s+video|today\s+we(?:'re|’re|\s+are|\s+will)\s+(?:going\s+to\s+|gonna\s+)?(?:look|talk|explore|dive|discuss)|welcome\s+back\s+to|hey\s+guys|let(?:'s|’s)\s+(?:dive\s+into|talk\s+about|take\s+a\s+look\s+at))\b/gi;
+  const throatHits = openerWindow.match(THROAT_CLEARING_OPENER_RE) ?? [];
+  if (throatHits.length > 0) {
+    structureScore -= 14;
+    rhythmScore -= 8;
+    findings.push({
+      id: 'throat-clearing-opener',
+      category: 'structure',
+      severity: 'warning',
+      titleFa: 'مقدمه‌چینی کند در ۰ تا ۵ ثانیه اول (Throat-Clearing Opener)',
+      detailFa:
+        'شروع ویدیو با عباراتی مثل «In this video» یا «Today we are going to» باعث ریزش مخاطب در ۵ ثانیه اول (Hook Drop) می‌شود؛ مستقیماً با پارادوکس یا داده تکان‌دهنده شروع کن.',
+      examples: throatHits.slice(0, 3),
+      fixInstructionEn: `Delete the throat-clearing opener ("${throatHits[0]}") and open immediately in seconds 0–5 with the concrete anomaly, measurement contrast, or unresolved physical tension.`,
+    });
+  }
+
+  const EMPTY_CLICKBAIT_RE =
+    /\b(?:will\s+blow\s+your\s+mind|scientists\s+(?:don't|do\s+not|are\s+hiding|never\s+want)\s+want\s+you\s+to\s+know|wait\s+until\s+you\s+hear|you\s+won(?:'t|’t)\s+believe\s+what\s+happened)\b/gi;
+  const clickbaitHits = spokenText.match(EMPTY_CLICKBAIT_RE) ?? [];
+  if (clickbaitHits.length > 0) {
+    humanScore -= 12;
+    structureScore -= 10;
+    findings.push({
+      id: 'empty-clickbait-hype',
+      category: 'structure',
+      severity: 'warning',
+      titleFa: `هیجان‌سازی توخالی و کلیک‌بیت کلیشه‌ای (${clickbaitHits.length} مورد)`,
+      detailFa:
+        'عبارت‌هایی مثل «will blow your mind» یا «scientists don’t want you to know» هم مصنوعی هستند و هم اعتماد مخاطب علمی را می‌سوزانند.',
+      examples: clickbaitHits.slice(0, 3),
+      fixInstructionEn: `Replace empty clickbait phrases (${clickbaitHits.slice(0, 3).join(' | ')}) with the specific physical surprise or measurement anomaly itself.`,
+    });
+  }
+
+  if (wordCount >= 350 && sentences.length >= 12) {
+    let monotoneStreak = 0;
+    let maxMonotoneStreak = 0;
+    for (let i = 0; i < sentences.length; i += 1) {
+      const s = sentences[i] ?? '';
+      const wc = sentenceLengths[i] ?? 0;
+      const hasTurn =
+        s.includes('?') ||
+        wc <= 6 ||
+        /\b(?:however|yet|except|wait|instead|strangely|wrong|twist|paradox)\b/i.test(s);
+      if (hasTurn) {
+        monotoneStreak = 0;
+      } else {
+        monotoneStreak += 1;
+        if (monotoneStreak > maxMonotoneStreak) maxMonotoneStreak = monotoneStreak;
+      }
+    }
+    if (maxMonotoneStreak >= 10) {
+      rhythmScore -= 10;
+      structureScore -= 6;
+      findings.push({
+        id: 'monotone-expository-stretch',
+        category: 'rhythm',
+        severity: 'warning',
+        titleFa: `بخش توضیحی یکنواخت طولانی (${maxMonotoneStreak} جمله پیاپی بدون چرخش کنجکاوی/Re-hook)`,
+        detailFa:
+          'در ادامه ویدیو، جمله‌های توضیحی طولانی بدون قلاب کنجکاوی یا ضرباهنگ کوتاه کنار هم چیده شده‌اند و خطر افت Retention را بالا می‌برند.',
+        examples: [`${maxMonotoneStreak} consecutive declarative sentences without a curiosity turn`],
+        fixInstructionEn: `Insert a sharp 3–6 word pattern-break or curiosity pivot inside the ${maxMonotoneStreak}-sentence declarative stretch to keep viewer retention active.`,
+      });
+    }
+  }
+
+  // 20. BUG-25: Repeated Tricolon / Rule-of-Three AI stacking & sterile low lexical diversity
+  const TRICOLON_PATTERN_RE =
+    /\b[a-z][a-z'-]{2,20},\s+[a-z][a-z'-]{2,20},\s+and\s+[a-z][a-z'-]{2,20}\b/gi;
+  const tricolonMatches = spokenText.match(TRICOLON_PATTERN_RE) ?? [];
+  if (tricolonMatches.length >= 2) {
+    humanScore -= Math.min(14, tricolonMatches.length * 4);
+    findings.push({
+      id: 'tricolon-stacking',
+      category: 'human',
+      severity: 'warning',
+      titleFa: `تکرار الگوی سه‌تایی AI یا Tricolon (${tricolonMatches.length} مورد)`,
+      detailFa:
+        'فهرست‌های سه‌تایی پیاپی («X, Y, and Z») از امضاهای رایج WP:AISIGNS در متن‌های هوش مصنوعی هستند.',
+      examples: tricolonMatches.slice(0, 4),
+      fixInstructionEn: `Break repeated three-item "X, Y, and Z" tricolon stacks (${tricolonMatches.slice(0, 3).join(' | ')}) by picking the two strongest concrete details or stating a single direct comparison.`,
+    });
+  }
+
+  if (wordCount >= 140) {
+    const contentWords = words
+      .map((w) => w.toLowerCase().replace(/[^a-z']/g, ''))
+      .filter((w) => w.length >= 4);
+    if (contentWords.length >= 60) {
+      const uniqueRatio = new Set(contentWords).size / contentWords.length;
+      if (uniqueRatio < 0.42) {
+        humanScore -= 10;
+        findings.push({
+          id: 'low-lexical-diversity',
+          category: 'human',
+          severity: 'warning',
+          titleFa: `تنوع واژگانی پایین و تکرار چرخه‌ای کلمات (نسبت ${(uniqueRatio * 100).toFixed(0)}٪)`,
+          detailFa:
+            'تکرار مداوم چند واژه محدود در متن طولانی، نشانه نگارش تکراری و یکنواخت هوش مصنوعی است.',
+          examples: [`Content-word uniqueness: ${(uniqueRatio * 100).toFixed(1)}% (< 42%)`],
+          fixInstructionEn:
+            'Replace repeated adjectives/nouns in adjacent paragraphs with specific instrument names, physical measurements, or fresh concrete phrasing.',
+        });
+      }
+    }
+  }
+
+  // 21. BUG-26: Missing epistemic hedging / "Show How We Know" grounding in assertive long prose
+  if (wordCount >= 180) {
+    const assertiveClaimHits =
+      spokenText.match(
+        /\b(?:is\s+caused\s+by|means\s+that|shows\s+that|proves?\s+that|contains?\s+(?:an?\s+)?ocean|has\s+(?:liquid|hidden)\s+water|travels?\s+at|formed\s+when)\b/gi,
+      ) ?? [];
+    const hedgingHits =
+      spokenText.match(
+        /\b(?:suggests?|indicates?|estimates?|measured|observed|according\s+to|models?\s+predict|simulations?\s+show|data\s+from|telescope|spectrum|spectra|uncertain|unknown|open\s+question|don't\s+know|not\s+yet\s+confirmed|could\s+be|may\s+be|appears\s+to)\b/gi,
+      ) ?? [];
+    if (assertiveClaimHits.length >= 3 && hedgingHits.length === 0) {
+      epistemicScore -= 16;
+      findings.push({
+        id: 'missing-epistemic-hedging',
+        category: 'epistemic',
+        severity: 'warning',
+        titleFa: `ادعاهای علمی پشت‌سرهم بدون نشانگر روش‌شناسی یا عدم قطعیت (${assertiveClaimHits.length} مورد)`,
+        detailFa:
+          'در متن‌های بالای ۱۸۰ کلمه نباید فکت‌های تفسیری را بدون اشاره به ابزار/تلسکوپ/مدل یا قید عدم قطعیت بیان کرد.',
+        examples: assertiveClaimHits.slice(0, 4),
+        fixInstructionEn: `Ground assertive causal/measurement claims (${assertiveClaimHits.slice(0, 3).join(', ')}) by naming the actual mission, instrument, model assumption, or open uncertainty.`,
+      });
+    }
+  }
+
   humanScore = Math.max(0, Math.min(100, Math.round(humanScore)));
   rhythmScore = Math.max(0, Math.min(100, Math.round(rhythmScore)));
   structureScore = Math.max(0, Math.min(100, Math.round(structureScore)));
@@ -1268,6 +1422,7 @@ export interface TwoFileConsistencyIssue {
     | 'seo-tags-cap-exceeded'
     | 'seo-hashtags-cap-exceeded'
     | 'clean-metadata-leak'
+    | 'forbidden-cosy-inline-tag'
     | 'sentence-count-mismatch'
     | 'missing-in-clean'
     | 'extra-in-clean'
@@ -1321,8 +1476,9 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
   { label: 'Instruction:', regex: /^\s*Instruction\s*:/gim },
   { label: 'Text to synthesize:', regex: /^\s*Text to synthesize\s*:/gim },
   {
-    label: 'Visual/SFX tag',
-    regex: /\[(?:B-ROLL|SFX|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT)(?:[:\s][^\]]*)?\]/gi,
+    label: 'Visual/SFX/Cue tag',
+    regex:
+      /\[(?:B-ROLL|SFX|PAUSE|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi,
   },
   { label: 'Markdown heading', regex: /^#{1,6}\s+.+$/gm },
   { label: 'Markdown bold', regex: /\*\*[^*\n]{2,80}\*\*/g },
@@ -1330,9 +1486,12 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
   {
     label: 'Packaging/SEO header',
     regex:
-      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Description|Chapters|Tags|Hashtags|SEO Package)\s*:/gim,
+      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
   },
 ];
+
+const COSY_FORBIDDEN_INLINE_TAG_RE =
+  /\[(?:B-ROLL|SFX|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi;
 
 function unwrapDelimiterIfPresent(raw: string, startDelim: string, endDelim: string): string {
   const normalized = raw.replace(/\r\n/g, '\n').trim();
@@ -1511,26 +1670,34 @@ function matchesCanonicalInstruction(trimmed: string, canonicalRaw: string): boo
   const norm = trimmed.toLowerCase();
   if (norm === canonical) return true;
 
-  // Allow ONLY tiny punctuation/whitespace differences (strict token-sequence parity >= 90%)
-  // so partial-prefix hijacks or appended trailer junk are rejected deterministically.
+  // Allow ONLY tiny punctuation/whitespace differences with strict ORDERED LCS parity >= 90%
+  // so scrambled, reversed, or partial-prefix hijacks fail deterministically.
   const candTokens = normalizeInstructionTokens(norm);
   const refTokens = normalizeInstructionTokens(canonical);
-  if (candTokens.length === 0 || refTokens.length === 0) return false;
-  const lengthRatio =
-    Math.min(candTokens.length, refTokens.length) / Math.max(candTokens.length, refTokens.length);
+  const m = candTokens.length;
+  const n = refTokens.length;
+  if (m === 0 || n === 0) return false;
+  const lengthRatio = Math.min(m, n) / Math.max(m, n);
   if (lengthRatio < 0.9) return false;
-  const refCounts = new Map<string, number>();
-  for (const tok of refTokens) refCounts.set(tok, (refCounts.get(tok) ?? 0) + 1);
-  let shared = 0;
-  for (const tok of candTokens) {
-    const rem = refCounts.get(tok) ?? 0;
-    if (rem > 0) {
-      shared += 1;
-      refCounts.set(tok, rem - 1);
+
+  let prev = Array.from({ length: n + 1 }, () => 0);
+  let curr = Array.from({ length: n + 1 }, () => 0);
+  for (let i = 1; i <= m; i += 1) {
+    for (let j = 1; j <= n; j += 1) {
+      if (candTokens[i - 1] === refTokens[j - 1]) {
+        curr[j] = (prev[j - 1] ?? 0) + 1;
+      } else {
+        curr[j] = Math.max(prev[j] ?? 0, curr[j - 1] ?? 0);
+      }
     }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+    curr.fill(0);
   }
-  const overlap = shared / Math.max(candTokens.length, refTokens.length);
-  return overlap >= 0.9;
+  const lcs = prev[n] ?? 0;
+  const orderedOverlap = lcs / Math.max(m, n);
+  return orderedOverlap >= 0.9;
 }
 
 function isCosyInstructionValid(code: string, instruction: string, allowBrief: boolean): boolean {
@@ -1654,6 +1821,10 @@ export function validateTwoFileNarrationConsistency(
       cleanMetadataLeaks.push(`${pat.label}: "${truncateQuote(m, 64)}"`);
     }
   }
+  const forbiddenCosyTags = (cosyCombinedSpoken.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []).slice(
+    0,
+    5,
+  );
 
   // Exact multiset + LCS alignment for missing, extra, and out-of-order sentences
   const cleanCounts = new Map<string, number>();
@@ -1769,6 +1940,16 @@ export function validateTwoFileNarrationConsistency(
       detailFa:
         'فایل `clean_tts_script.txt` فقط باید متن خالص گفتاری باشد (بدون تایم‌استمپ، تیتر، تگ، لینک یا دستور تدوین).',
       examples: cleanMetadataLeaks.slice(0, 5),
+    });
+  }
+  if (forbiddenCosyTags.length > 0) {
+    issues.push({
+      id: 'forbidden-cosy-inline-tag',
+      severity: 'critical',
+      titleFa: `تگ غیرپشتیبانی‌شده داخل Text to synthesize فایل CosyVoice (${forbiddenCosyTags.length} مورد)`,
+      detailFa:
+        'در خط `Text to synthesize:` فقط تگ‌های بومی `[breath]`، `[laughter]`، `<strong>` و `<laughter>` مجاز هستند؛ تگ‌های تصویری یا معرفتی مثل `[OBSERVED IMAGE]` و `[B-ROLL]` باید بیرون از متن گفتاری باشند.',
+      examples: forbiddenCosyTags,
     });
   }
   if (
@@ -1935,6 +2116,7 @@ export function validateTwoFileNarrationConsistency(
     orderMismatchCount === 0 &&
     invalidInstructions.length === 0 &&
     pauseTagCount === 0 &&
+    forbiddenCosyTags.length === 0 &&
     !hasUnbalancedStrong &&
     cleanMetadataLeaks.length === 0;
 

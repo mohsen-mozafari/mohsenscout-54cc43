@@ -289,7 +289,9 @@ function tokenizeNormalized(text: string): string[] {
 }
 
 export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSemanticProfile {
-  const combined = `${topic} ${brief}`.trim();
+  const safeTopic = typeof topic === 'string' ? topic : '';
+  const safeBrief = typeof brief === 'string' ? brief : '';
+  const combined = `${safeTopic} ${safeBrief}`.trim();
   const hasPersianInput = /[\u0600-\u06FF]/.test(combined);
   const mappedTokens: string[] = [];
   const mappedConcepts: string[] = [];
@@ -301,9 +303,9 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
     }
   }
 
-  const topicLatin = stripPersianForEnglishQuery(topic, '');
+  const topicLatin = stripPersianForEnglishQuery(safeTopic, '');
   const topicEnTokens = tokenizeNormalized(topicLatin).filter((t) => /[a-z0-9]/i.test(t));
-  const briefLatin = stripPersianForEnglishQuery(brief, '');
+  const briefLatin = stripPersianForEnglishQuery(safeBrief, '');
   const briefEnTokens = tokenizeNormalized(briefLatin).filter((t) => /[a-z0-9]/i.test(t));
 
   const coreTerms = Array.from(new Set([...topicEnTokens, ...mappedTokens])).slice(0, 14);
@@ -322,8 +324,8 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
         : mappedConcepts.join(' ').trim() || 'deep space astrophysics';
 
   return {
-    rawTopic: topic.trim(),
-    rawBrief: brief.trim(),
+    rawTopic: safeTopic.trim(),
+    rawBrief: safeBrief.trim(),
     englishTopicSeed,
     coreTerms,
     anchorTerms,

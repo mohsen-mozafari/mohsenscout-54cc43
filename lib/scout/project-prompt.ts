@@ -1189,8 +1189,8 @@ function formatEnrichedDataPacket(params: {
   ];
   const allowlistedUrls: string[] = [];
   const seenUrls = new Set<string>();
-  const pushAllowUrl = (url: string, label: string) => {
-    const clean = url.trim();
+  const pushAllowUrl = (url: string | undefined | null, label: string) => {
+    const clean = typeof url === 'string' ? url.trim() : '';
     if (!clean || seenUrls.has(clean)) return;
     seenUrls.add(clean);
     allowlistedUrls.push(`${clean} — ${label}`);
@@ -1213,7 +1213,10 @@ function formatEnrichedDataPacket(params: {
       }
     }
     for (const wf of researchSession.audit.webFindings) {
-      pushAllowUrl(wf.url, `AI-reported Web Finding (unverified by app): ${wf.sourceName}`);
+      pushAllowUrl(
+        wf.url,
+        `AI-reported Web Finding (unverified by app): ${wf.sourceName || wf.title || 'Source'}`,
+      );
     }
     for (const vid of researchSession.audit.acceptedVideos) {
       if (vid.url) {
@@ -1630,11 +1633,21 @@ function formatEnrichedDataPacket(params: {
           }
         }
       } else {
+        const acceptedVideoIds = new Set(
+          researchSession.audit.acceptedVideos.map((v) => v.videoId).filter(Boolean),
+        );
+        const acceptedChannelIds = new Set(
+          researchSession.audit.acceptedChannels.map((c) => c.channelId).filter(Boolean),
+        );
         lines.push(
           '',
           '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
           '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
-          ...formatFourEngineSnapshotForPrompt(snap),
+          ...formatFourEngineSnapshotForPrompt(snap, {
+            compactForScriptPrompt: true,
+            acceptedVideoIds,
+            acceptedChannelIds,
+          }),
         );
       }
     }
@@ -1830,6 +1843,9 @@ function formatEnrichedDataPacket(params: {
     const aiReportedUrls = new Set<string>();
     for (const s of researchSession.externalSources) {
       if (/^https?:\/\//i.test(s.url)) aiReportedUrls.add(s.url);
+    }
+    for (const wf of researchSession.audit.webFindings) {
+      if (/^https?:\/\//i.test(wf.url)) aiReportedUrls.add(wf.url);
     }
     lines.push('', '#### G. Reference URL Registry');
     if (localVerifiedUrls.size > 0 || aiReportedUrls.size > 0) {
@@ -2599,13 +2615,13 @@ function buildHumanEnglishAndViralRules(
         ? [
             '  - **Short Beat Map (Word Budgets):** `30-45s` = **75–115 words** (0–3s Hook: 12–18w → Escalation: 30–48w → Twist/Proof: 22–32w → Seamless Loop Ending: 10–16w) | `45-60s` = **115–155 words** (0–3s Hook: 14–20w → Setup/Evidence: 45–60w → Re-Hook + Twist: 38–50w → Seamless Loop Ending: 16–24w).',
             '  - **Value-Proof & Baton Passing:** Deliver the first visual/factual proof inside the opening 3 seconds; every sentence hands tension directly to the next.',
-            "  - **2D Visual–Audio Co-Design + Epistemic Tagging:** Pair every spoken beat with one clean 2D motion/diagram cue labeled `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`.",
+            '  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair every spoken beat with one clean 2D motion/diagram cue labeled `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST\'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER inside spoken narration text or `Text to synthesize:`).',
           ]
         : [
             '  - **Act Beat Map (Word Budgets):** `8-10m` = **1,200–1,550 words** (Act 1 Hook/Promise: 120–160w → Act 2 Baseline Evidence: 320–420w → Act 3 Escalation/Conflict: 360–460w → Act 4 Midpoint Flip/Payoff: 260–340w → Act 5 Resolution/Next Mystery: 140–170w) | `12-15m` = **1,800–2,300 words** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800 words** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
             '  - **0–15s Value-Proof:** Confirm the Title/Thumbnail promise within 5 seconds, then drop ONE concrete verified observation, number, or visual contrast by second 15 so the viewer trusts the episode immediately.',
             '  - **Baton Passing Between Sections:** Never dead-stop after answering a sub-question — close each act with the single exception, measurement gap, or physical paradox that pulls the viewer directly into the next section.',
-            "  - **2D Visual–Audio Co-Design + Epistemic Tagging:** Design each section alongside its Cavalry/Natron 2D visual beat and sound transition, explicitly tagging every visual/claim as `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`.",
+            '  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Design each section alongside its Cavalry/Natron 2D visual beat and sound transition, explicitly tagging visual overlays/director notes with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST\'S CONCEPT]` — NEVER insert these bracket tags inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).',
           ]),
       includeCosyVoicePlan
         ? '  - **Strict File Separation:** `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]` stay inside the Director Cue Map / Audit Summary; Thumbnail+Title+Hook, timestamped `[COSYVOICE X]` + verbatim `Instruction:` lines, and Description/Chapters/Tags/Hashtags belong in **`cosyvoice_production_script.txt`**; **`clean_tts_script.txt`** contains PURE spoken narration ONLY.'
@@ -3370,7 +3386,9 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   if (effectiveSession && !isManualMode) {
     const snapForGate = effectiveSession.researchSnapshot;
     const inferredAndroid = Boolean(
-      snapForGate && !/android build/i.test(snapForGate.pythonScout.skippedReason ?? ''),
+      snapForGate &&
+      snapForGate.pythonScout.status !== 'unavailable' &&
+      !/android build/i.test(snapForGate.pythonScout.skippedReason ?? ''),
     );
     const inferredHasYtKey = Boolean(
       snapForGate &&
@@ -3396,12 +3414,14 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       ].join('\n');
     }
     if (effectiveSession.pendingRecuration) {
+      const sanitizedReason = (effectiveSession.pendingRecurationReasonFa ?? '')
+        .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
       const pendingLines = [
         '## PENDING STAGE B RE-CURATION WARNING',
         'A fresh engine rerun updated the local 4-engine snapshot after the previous Stage B curation import.',
-        ...(effectiveSession.pendingRecurationReasonFa
-          ? [`Reason: ${effectiveSession.pendingRecurationReasonFa}`]
-          : []),
+        ...(sanitizedReason ? [`Reason: ${sanitizedReason}`] : []),
         'Treat newly added uncurated records cautiously until the creator exports and re-imports an updated Stage B Curation response.',
       ].join('\n');
       liveGateBanner = liveGateBanner ? `${liveGateBanner}\n\n${pendingLines}` : pendingLines;
@@ -3450,11 +3470,12 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         .map((t) =>
           t
             .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+            .replace(/[^\p{L}\p{N}\s:,\-/'().]+/gu, ' ')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 60),
+            .slice(0, 72),
         )
-        .filter(Boolean)
+        .filter((t) => /[A-Za-z0-9]{2,}/.test(t))
         .slice(0, 5);
       if (cleanPrior.length === 0) return [];
       return [

@@ -640,6 +640,7 @@ export function buildCurationRequestPackage(params: {
   roundIndex?: number;
   parentRequestId?: string;
   previousEpisodes?: CrossEpisodeMemoryReport | null;
+  negativeConstraints?: readonly NegativeConstraintEntry[];
   claimMatrix?: ClaimEvidenceMatrixReport | null;
   hookCommentClusters?: HookAndCommentClusterReport | null;
   useResearchIdentityFingerprint?: boolean;
@@ -780,6 +781,9 @@ export function buildCurationRequestPackage(params: {
     '## Complete Local Four-Engine Research Snapshot',
     formatFourEngineSnapshotForExternalAi(params.snapshot),
     '',
+    params.negativeConstraints && params.negativeConstraints.length > 0
+      ? formatNegativeConstraintsForPackage(params.negativeConstraints)
+      : '',
     params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : '',
     params.hookCommentClusters
       ? formatHookCommentClustersForPackage(params.hookCommentClusters)
@@ -1104,6 +1108,7 @@ export function buildFollowupRequestPackage(params: {
     '- `channelAnalyzerTargets[]`: `["@handle", "UC..."]` OR `[{ "target": "@handle or UC...", "reason": string }]`.',
     '- `queryFanOut` (optional, up to 3 complementary AI-authored queries per engine, executed verbatim): `{ "youtubeSearch": [{ "angle": "science" | "debate" | "viral" | "mechanism" | "custom", "query": string }], "opportunityRadar": [...], "pythonScout": [...] }`.',
     '- `externalSources[]`: `{ "title": string, "url": "https://...", "publisher": string, "sourceType": "primary" | "peer_reviewed" | "preprint" | "institutional" | "news" | "other", "publishedAt": "YYYY-MM-DD", "eventDate": string (optional), "doi": string (optional), "arxivId": string (optional), "snippet": string, "supportsClaim": string, "caveats": string, "epistemicStatus": "measured" | "hypothesis" | "open_question" | "news", "isPreprint": boolean, "peerReviewed": boolean }`.',
+    '- Optional Stage C evidence patch fields (include ONLY if closing claim/brief/rejection gaps): `factClaims[]`, `rejectedRecords[]`, and partial `episodeBrief` fields (`unfairAdvantageAngle`, `keyPhysicalMechanisms`, `commonMisconceptions`, `openQuestions`, `recommendedTitles`, `recommendedHooks`, `seoPrimaryKeywords`, `executiveSummary`).',
     '- `warnings[]`: **array of plain strings (`string[]`)**.',
     '',
     '## Required Response JSON Contract (English Only)',
@@ -1375,9 +1380,9 @@ export function buildScriptAuditRequestPackage(params: {
     '  - *Vocoder & listener-fatigue traps:* Flag harsh sibilant clusters (`/s/`, `/sh/`, `/z/` tongue-twisters), OOV scientific terms/acronyms lacking spoken spelling, un-spoken symbols (`~`, `^`, `km/s`, `%`, `vs.`), URLs/markdown/parentheticals, repeated dramatic endings on consecutive lines, and any `[PAUSE]` tag.',
     '  - *CosyVoice directive & emphasis hygiene:* Verify every `Instruction:` matches one A–Q directive **verbatim** (never code-only or shortened); check balanced `<strong>2–5 words</strong>` emphasis (no spam).',
     '  - *Cross-file parity:* Verify exact 1-to-1 spoken text equality between `clean_tts_script.txt` and `Text to synthesize:` inside `cosyvoice_production_script.txt` (ignoring only allowed tags `[breath]`, `[laughter]`, `<strong>`, `<laughter>`), exact sentence order, and zero metadata leaks in `clean_tts_script.txt`. (If only 1 file was submitted, score `parityScore: 100` only if self-consistent and note single-file audit.)',
-    '- **D. Topic Lock, Hook Hold & Retention Integrity (`rhythmScore`):**',
-    '  - Verify the script preserves the **exact locked topic, title promise, thumbnail tension, and 0–5s hook** — NEVER flatten curiosity or dilute the topic while humanizing!',
-    '  - Verify 0–15s value-proof, stakes/re-hooks every 60–90s (long-form) or seamless loop ending (short-form), baton-passing transitions, and an earned ending.',
+    '- **D. Topic Lock, Viral Hook, CTR & Retention Integrity (`rhythmScore`):**',
+    '  - *0–5s Hook & CTR Promise:* Verify the opener jumps immediately into physical anomaly, paradox, or high-stakes measurement matching the locked Title/Thumbnail curiosity gap using fresh non-duplicate wording — flag throat-clearing (*"In this video"*, *"Welcome back"*, *"Today we will look at"*) and empty fake hype (*"will blow your mind"*, *"scientists don’t want you to know"*).',
+    '  - *Retention Mechanics:* Verify concrete 0–15s value-proof, curiosity pivots / stakes re-hooks every 60–90s (long-form) or seamless loop ending (short-form), baton-passing transitions between paragraphs, zero long flat monotone expository walls, and an earned ending.',
     '',
     '### 3) Strict Output & Iterative Fix-Prompt Rule (NO Extra Commentary)',
     '- **Zero conversational fluff:** Do NOT write essays, praise, apologies, or explanations outside the JSON file. Deliver **ONLY** the downloadable UTF-8 file `stage_d_script_audit_response.json` (plus at most 1–2 short status lines if required by your platform).',

@@ -3,6 +3,7 @@ import { create } from 'zustand';
 import type {
   EngineId,
   ExternalResearchSession,
+  ExternalScriptAuditResult,
   ResearchEngineProgress,
   ResearchImportDiffReport,
 } from './research-types';
@@ -22,6 +23,19 @@ export interface DraftPlanEditState {
 export interface PickedFileMeta {
   name: string;
   bytes: number;
+}
+
+export interface ScriptAuditPackageMeta {
+  requestId: string;
+  acceptedRequestIds: string[];
+  fileName: string;
+  fingerprint: string;
+}
+
+export interface ExternalScriptAuditState {
+  result: ExternalScriptAuditResult | null;
+  error: string;
+  notice: string;
 }
 
 export interface PipelineProjectRuntime {
@@ -47,6 +61,14 @@ export interface PipelineProjectRuntime {
   draftPlanEdit: DraftPlanEditState | null;
   lastValidationErrors: Partial<Record<ImportStage, string>>;
   lastImportDiff: ResearchImportDiffReport | null;
+  scriptCheckInput: string;
+  cosyPairInput: string;
+  showCosyPairInput: boolean;
+  useRawAuditInput: boolean;
+  scriptAuditPackageMeta: ScriptAuditPackageMeta | null;
+  externalScriptAudit: ExternalScriptAuditState | null;
+  scriptAuditImportOpen: boolean;
+  scriptAuditImportDraft: string;
 }
 
 export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
@@ -73,6 +95,14 @@ export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
   draftPlanEdit: null,
   lastValidationErrors: {},
   lastImportDiff: null,
+  scriptCheckInput: '',
+  cosyPairInput: '',
+  showCosyPairInput: false,
+  useRawAuditInput: false,
+  scriptAuditPackageMeta: null,
+  externalScriptAudit: null,
+  scriptAuditImportOpen: false,
+  scriptAuditImportDraft: '',
 };
 
 function cloneDefaultRuntime(): PipelineProjectRuntime {
@@ -82,6 +112,8 @@ function cloneDefaultRuntime(): PipelineProjectRuntime {
     lastPickedFiles: {},
     lastValidationErrors: {},
     lastImportDiff: null,
+    scriptAuditPackageMeta: null,
+    externalScriptAudit: null,
   };
 }
 

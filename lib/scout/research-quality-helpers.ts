@@ -826,12 +826,46 @@ export function mergeProjectResearchSessions(
 
   const mergedSnapshot = mergeSnapshots(prev.researchSnapshot, next.researchSnapshot);
 
+  const prevImportIds = new Set((prev.imports ?? []).map((imp) => imp.requestId));
+  const hasNewCurationImport = (next.imports ?? []).some(
+    (imp) => imp.stage === 'curation' && imp.valid && !prevImportIds.has(imp.requestId),
+  );
+  const hasNewFollowupImport = (next.imports ?? []).some(
+    (imp) => imp.stage === 'followup' && imp.valid && !prevImportIds.has(imp.requestId),
+  );
+  const isCurationWorkflow =
+    next.workflowState === 'curation_response_validated' ||
+    next.workflowState === 'ready_for_prompt';
+  const isCurationRefresh =
+    hasNewCurationImport ||
+    (isCurationWorkflow &&
+      !hasNewFollowupImport &&
+      next.pendingRecuration !== true &&
+      next.audit !== prev.audit);
+
+  const rejectedIds = new Set<string>();
+  for (const r of next.audit.rejectedItems) {
+    if (r.idOrHandle?.trim()) {
+      const rawId = r.idOrHandle.trim();
+      rejectedIds.add(rawId.toLowerCase());
+      if (/^https?:\/\//i.test(rawId)) {
+        rejectedIds.add(canonicalizeWebUrl(rawId).toLowerCase());
+      }
+    }
+    if (r.label?.trim()) rejectedIds.add(r.label.trim().toLowerCase());
+  }
+
   const sourceMap = new Map<string, ExternalWebSource>();
-  for (const s of prev.externalSources) {
-    sourceMap.set(canonicalizeWebUrl(s.url), s);
+  if (!isCurationRefresh) {
+    for (const s of prev.externalSources) {
+      const canon = canonicalizeWebUrl(s.url);
+      if (rejectedIds.has(canon.toLowerCase()) || rejectedIds.has(s.url.toLowerCase())) continue;
+      sourceMap.set(canon, s);
+    }
   }
   for (const s of next.externalSources) {
     const k = canonicalizeWebUrl(s.url);
+    if (rejectedIds.has(k.toLowerCase()) || rejectedIds.has(s.url.toLowerCase())) continue;
     const existing = sourceMap.get(k);
     if (!existing) {
       sourceMap.set(k, s);
@@ -846,36 +880,46 @@ export function mergeProjectResearchSessions(
   }
   const mergedSources = [...sourceMap.values()];
 
-  const rejectedIds = new Set<string>();
-  for (const r of next.audit.rejectedItems) {
-    if (r.idOrHandle?.trim()) rejectedIds.add(r.idOrHandle.trim().toLowerCase());
-    if (r.label?.trim()) rejectedIds.add(r.label.trim().toLowerCase());
-  }
-
   const videoMap = new Map<string, ExternalResearchSession['audit']['acceptedVideos'][number]>();
-  for (const v of prev.audit.acceptedVideos) {
-    if (rejectedIds.has(v.videoId.toLowerCase())) continue;
-    videoMap.set(v.videoId, v);
+  if (!isCurationRefresh) {
+    for (const v of prev.audit.acceptedVideos) {
+      if (rejectedIds.has(v.videoId.toLowerCase())) continue;
+      videoMap.set(v.videoId, v);
+    }
   }
   for (const v of next.audit.acceptedVideos) videoMap.set(v.videoId, v);
 
   const chMap = new Map<string, ExternalResearchSession['audit']['acceptedChannels'][number]>();
-  for (const c of prev.audit.acceptedChannels) {
-    if (rejectedIds.has(c.channelId.toLowerCase())) continue;
-    chMap.set(c.channelId, c);
+  if (!isCurationRefresh) {
+    for (const c of prev.audit.acceptedChannels) {
+      if (rejectedIds.has(c.channelId.toLowerCase())) continue;
+      chMap.set(c.channelId, c);
+    }
   }
   for (const c of next.audit.acceptedChannels) chMap.set(c.channelId, c);
 
   const wfMap = new Map<string, ExternalResearchSession['audit']['webFindings'][number]>();
-  for (const w of prev.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
-  for (const w of next.audit.webFindings) wfMap.set(canonicalizeWebUrl(w.url), w);
+  if (!isCurationRefresh) {
+    for (const w of prev.audit.webFindings) {
+      const canon = canonicalizeWebUrl(w.url);
+      if (rejectedIds.has(canon.toLowerCase()) || rejectedIds.has(w.url.toLowerCase())) continue;
+      wfMap.set(canon, w);
+    }
+  }
+  for (const w of next.audit.webFindings) {
+    const canon = canonicalizeWebUrl(w.url);
+    if (rejectedIds.has(canon.toLowerCase()) || rejectedIds.has(w.url.toLowerCase())) continue;
+    wfMap.set(canon, w);
+  }
 
   const claimMap = new Map<
     string,
     NonNullable<ExternalResearchSession['audit']['factClaims']>[number]
   >();
-  for (const fc of prev.audit.factClaims ?? []) {
-    claimMap.set(fc.claim.trim().toLowerCase(), fc);
+  if (!isCurationRefresh) {
+    for (const fc of prev.audit.factClaims ?? []) {
+      claimMap.set(fc.claim.trim().toLowerCase(), fc);
+    }
   }
   for (const fc of next.audit.factClaims ?? []) {
     claimMap.set(fc.claim.trim().toLowerCase(), fc);
@@ -887,7 +931,7 @@ export function mergeProjectResearchSessions(
     acceptedVideos: [...videoMap.values()],
     acceptedChannels: [...chMap.values()],
     webFindings: [...wfMap.values()],
-    ...(claimMap.size > 0 ? { factClaims: [...claimMap.values()] } : {}),
+    factClaims: claimMap.size > 0 ? [...claimMap.values()] : isCurationRefresh ? [] : prev.audit.factClaims,
     episodeBrief: next.audit.episodeBrief ?? prev.audit.episodeBrief,
     completenessNoteFa: next.audit.completenessNoteFa || prev.audit.completenessNoteFa,
   };
@@ -896,7 +940,8 @@ export function mergeProjectResearchSessions(
     (next.researchSnapshot?.youtubeSearch.includedCount ?? 0) === 0 &&
     (prev.researchSnapshot?.youtubeSearch.includedCount ?? 0) > 0;
   const preservedPriorDataOnLatestRun =
-    nextHasLessData || (next.externalSources.length === 0 && prev.externalSources.length > 0);
+    !isCurationRefresh &&
+    (nextHasLessData || (next.externalSources.length === 0 && prev.externalSources.length > 0));
 
   const prevMeta = prev.accumulationMeta;
   const latestRunStatus: ResearchAccumulationMeta['latestRunStatus'] = next.sufficiencyMet
@@ -918,6 +963,13 @@ export function mergeProjectResearchSessions(
     },
   ];
 
+  const mergedYtAccepted = mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length;
+  const mergedRadarAccepted = mergedAudit.acceptedVideos.filter(
+    (v) => v.tab === 'opportunityRadar',
+  ).length;
+  const mergedPyAccepted = mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length;
+  const mergedChannelsAccepted = mergedAudit.acceptedChannels.length;
+
   const mergedCounts = {
     ...next.counts,
     youtubeRaw: Math.max(
@@ -925,41 +977,33 @@ export function mergeProjectResearchSessions(
       next.counts.youtubeRaw,
       mergedSnapshot?.youtubeSearch.includedCount ?? 0,
     ),
-    youtubeAccepted: Math.max(
-      mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length,
-      prev.counts.youtubeAccepted,
-      next.counts.youtubeAccepted,
-    ),
+    youtubeAccepted: isCurationRefresh
+      ? mergedYtAccepted
+      : Math.max(mergedYtAccepted, prev.counts.youtubeAccepted, next.counts.youtubeAccepted),
     radarRaw: Math.max(
       prev.counts.radarRaw,
       next.counts.radarRaw,
       mergedSnapshot?.opportunityRadar.includedCount ?? 0,
     ),
-    radarAccepted: Math.max(
-      mergedAudit.acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length,
-      prev.counts.radarAccepted,
-      next.counts.radarAccepted,
-    ),
+    radarAccepted: isCurationRefresh
+      ? mergedRadarAccepted
+      : Math.max(mergedRadarAccepted, prev.counts.radarAccepted, next.counts.radarAccepted),
     pythonRaw: Math.max(
       prev.counts.pythonRaw,
       next.counts.pythonRaw,
       mergedSnapshot?.pythonScout.includedCount ?? 0,
     ),
-    pythonAccepted: Math.max(
-      mergedAudit.acceptedVideos.filter((v) => v.tab === 'pythonScout').length,
-      prev.counts.pythonAccepted,
-      next.counts.pythonAccepted,
-    ),
+    pythonAccepted: isCurationRefresh
+      ? mergedPyAccepted
+      : Math.max(mergedPyAccepted, prev.counts.pythonAccepted, next.counts.pythonAccepted),
     channelsRaw: Math.max(
       prev.counts.channelsRaw,
       next.counts.channelsRaw,
       mergedSnapshot?.channelAnalyzer.includedCount ?? 0,
     ),
-    channelsAccepted: Math.max(
-      mergedAudit.acceptedChannels.length,
-      prev.counts.channelsAccepted,
-      next.counts.channelsAccepted,
-    ),
+    channelsAccepted: isCurationRefresh
+      ? mergedChannelsAccepted
+      : Math.max(mergedChannelsAccepted, prev.counts.channelsAccepted, next.counts.channelsAccepted),
     webSources: mergedSources.length,
     externalSourcesAccepted: mergedSources.length,
   };
@@ -974,24 +1018,20 @@ export function mergeProjectResearchSessions(
     (mergedSnapshot?.opportunityRadar.includedCount ?? 0) +
     (mergedSnapshot?.pythonScout.includedCount ?? 0) +
     (mergedSnapshot?.channelAnalyzer.includedCount ?? 0);
+  const snapshotCollectedAtChanged = Boolean(
+    next.researchSnapshot?.collectedAt &&
+      prev.researchSnapshot?.collectedAt &&
+      next.researchSnapshot.collectedAt !== prev.researchSnapshot.collectedAt,
+  );
   const hasPriorCuration =
     prev.workflowState === 'curation_response_validated' ||
     prev.workflowState === 'ready_for_prompt' ||
     (prev.audit.engineCoverage?.length ?? 0) > 0;
-  const isCurationRefresh =
-    next.workflowState === 'curation_response_validated' ||
-    next.workflowState === 'ready_for_prompt' ||
-    (next.imports ?? []).some(
-      (imp) =>
-        imp.stage === 'curation' &&
-        imp.valid &&
-        !(prev.imports ?? []).some((p) => p.requestId === imp.requestId),
-    );
   const pendingRecuration = isCurationRefresh
     ? false
     : next.pendingRecuration !== undefined
       ? next.pendingRecuration
-      : hasPriorCuration && mergedRawTotal > prevRawTotal;
+      : hasPriorCuration && (mergedRawTotal > prevRawTotal || snapshotCollectedAtChanged);
 
   return {
     ...next,

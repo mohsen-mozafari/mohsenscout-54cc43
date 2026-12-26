@@ -421,25 +421,30 @@ export function verifyStage4Authorization(params: {
     };
   }
 
+  const pendingRecuration = Boolean(session.pendingRecuration);
+
   const hasValidCuration =
     params.hasStep3Done ??
-    (session.imports ?? []).some((rec) => {
-      if (rec.stage !== 'curation' || !rec.valid) return false;
-      if (
-        !fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)
-      ) {
-        return false;
-      }
-      return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
-    });
+    (!pendingRecuration &&
+      (session.imports ?? []).some((rec) => {
+        if (rec.stage !== 'curation' || !rec.valid) return false;
+        if (
+          !fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)
+        ) {
+          return false;
+        }
+        return Boolean(findPackageByRequestId(session, 'curation', rec.requestId));
+      }));
 
-  if (!hasValidCuration) {
+  if (pendingRecuration || !hasValidCuration) {
     return {
       authorized: false,
-      stale: false,
+      stale: pendingRecuration,
       blockedByStage: 3,
-      reasonFa:
-        'مرحله ۴ قفل است: ابتدا در مرحله ۳ بسته ممیزی (Stage B) را دریافت و پاسخ معتبر آن را Import کنید.',
+      reasonFa: pendingRecuration
+        ? session.pendingRecurationReasonFa ??
+          'مرحله ۴ قفل است: داده‌های جدید پیگیری وارد Snapshot شده‌اند و باید دوباره در مرحله ۳ (Stage B) ممیزی شوند.'
+        : 'مرحله ۴ قفل است: ابتدا در مرحله ۳ بسته ممیزی (Stage B) را دریافت و پاسخ معتبر آن را Import کنید.',
     };
   }
 
@@ -464,9 +469,11 @@ export function derivePipelineStepperState(params: {
     currentFingerprint,
     stage1Auth,
   });
+  const pendingRecuration = Boolean(session?.pendingRecuration);
   const hasValidCurationImport = Boolean(
     session &&
     snapshotLink.linked &&
+    !pendingRecuration &&
     (session.imports ?? []).some((rec) => {
       if (rec.stage !== 'curation' || !rec.valid) return false;
       if (
@@ -490,7 +497,11 @@ export function derivePipelineStepperState(params: {
     hasStep2Done: snapshotLink.linked,
     hasStep3Done: hasValidCurationImport,
     hasStep4Done:
-      stage1Auth.authorized && snapshotLink.linked && hasValidCurationImport && gateSufficiencyMet,
+      stage1Auth.authorized &&
+      snapshotLink.linked &&
+      hasValidCurationImport &&
+      gateSufficiencyMet &&
+      !pendingRecuration,
     stage1Stale: stage1Auth.stale,
     stage1Auth,
     snapshotLink,

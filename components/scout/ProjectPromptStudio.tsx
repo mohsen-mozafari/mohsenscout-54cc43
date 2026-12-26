@@ -96,12 +96,23 @@ import {
   type PromptWorkflow,
   type ShortPromptLength,
 } from '@/lib/scout/project-prompt';
-import { buildStudioMetaParts, resolveWorkflowCopyLabel } from '@/lib/scout/prompt-studio';
+import {
+  buildFilteredExternalFixPrompt,
+  buildStudioMetaParts,
+  resolveTwoFileAuditPair,
+  resolveWorkflowCopyLabel,
+} from '@/lib/scout/prompt-studio';
 import { verifyPromptGenerationAuthorization } from '@/lib/scout/pipeline-guard';
+import {
+  EMPTY_PIPELINE_RUNTIME,
+  usePipelineRuntime,
+  type ExternalScriptAuditState,
+  type ScriptAuditPackageMeta,
+} from '@/lib/scout/pipeline-runtime-store';
 import { assessWorkspaceBrainState } from '@/lib/scout/research-brain';
 import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
 import { useResearch } from '@/lib/scout/research-store';
-import type { ExternalScriptAuditResult, ProjectStudioPrefs } from '@/lib/scout/research-types';
+import type { ProjectStudioPrefs } from '@/lib/scout/research-types';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -170,7 +181,6 @@ export function ProjectPromptStudio({
   const [cosyExpanded, setCosyExpanded] = useState(false);
   const [showAllCosy, setShowAllCosy] = useState(false);
   const [copiedCosyId, setCopiedCosyId] = useState<string | null>(null);
-  const [useRawAuditInput, setUseRawAuditInput] = useState(false);
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
@@ -178,17 +188,6 @@ export function ProjectPromptStudio({
   const [videoTranscripts, setVideoTranscripts] = useState<Record<string, VideoTranscriptBundle>>(
     {},
   );
-  const [scriptAuditPackageByProject, setScriptAuditPackageByProject] = useState<
-    Record<
-      string,
-      { requestId: string; acceptedRequestIds: string[]; fileName: string; fingerprint: string }
-    >
-  >({});
-  const [externalScriptAuditByProject, setExternalScriptAuditByProject] = useState<
-    Record<string, { result: ExternalScriptAuditResult | null; error: string; notice: string }>
-  >({});
-  const [scriptAuditImportOpen, setScriptAuditImportOpen] = useState(false);
-  const [scriptAuditImportDraft, setScriptAuditImportDraft] = useState('');
   const [scriptAuditSafCandidates, setScriptAuditSafCandidates] = useState<
     PickTextFileCandidate[] | null
   >(null);
@@ -199,9 +198,6 @@ export function ProjectPromptStudio({
     projectId: string;
     message: string;
   } | null>(null);
-  const [scriptCheckByProject, setScriptCheckByProject] = useState<Record<string, string>>({});
-  const [cosyPairByProject, setCosyPairByProject] = useState<Record<string, string>>({});
-  const [showCosyPairInput, setShowCosyPairInput] = useState(false);
   const [phase1ImportOpen, setPhase1ImportOpen] = useState(false);
   const [phase1RawInput, setPhase1RawInput] = useState('');
   const [phase1ParsedOptions, setPhase1ParsedOptions] = useState<ParsedPhase1PackagingOption[]>([]);
@@ -228,8 +224,18 @@ export function ProjectPromptStudio({
   const previousEpisodeTitles = useMemo(
     () =>
       Object.entries(allResearchSessions)
-        .filter(([pid, sess]) => pid !== project.id && Boolean(sess?.topic?.trim()))
-        .map(([, sess]) => sess?.topic?.trim() ?? '')
+        .filter(([pid, sess]) => pid !== project.id && Boolean(sess))
+        .map(([, sess]) => {
+          const candidates = [
+            sess?.audit?.episodeBrief?.recommendedTitles?.[0]?.trim(),
+            sess?.topic?.trim(),
+          ];
+          return (
+            candidates.find((c) => Boolean(c) && /[A-Za-z0-9]{2,}/.test(c ?? '')) ??
+            sess?.topic?.trim() ??
+            ''
+          );
+        })
         .filter(Boolean)
         .slice(0, 5),
     [allResearchSessions, project.id],
@@ -290,6 +296,10 @@ export function ProjectPromptStudio({
         includeProjectLinksInManual,
         customFocus,
         selectedAngle,
+        selectedThumbnailText,
+        selectedThumbnailVisual,
+        selectedOpeningHook,
+        selectedOpeningCode,
         manualTopic,
         manualBrief,
       },
@@ -312,6 +322,10 @@ export function ProjectPromptStudio({
       includeProjectLinksInManual,
       customFocus,
       selectedAngle,
+      selectedThumbnailText,
+      selectedThumbnailVisual,
+      selectedOpeningHook,
+      selectedOpeningCode,
       manualTopic,
       manualBrief,
     ],
@@ -324,8 +338,21 @@ export function ProjectPromptStudio({
   const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
   const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
-  const scriptCheckInput = scriptCheckByProject[project.id] ?? '';
-  const cosyPairInput = cosyPairByProject[project.id] ?? '';
+
+  const projectRuntime = usePipelineRuntime((s) => s.byProject[project.id] ?? EMPTY_PIPELINE_RUNTIME);
+  const scriptCheckInput = projectRuntime.scriptCheckInput;
+  const cosyPairInput = projectRuntime.cosyPairInput;
+  const showCosyPairInput = projectRuntime.showCosyPairInput;
+  const useRawAuditInput = projectRuntime.useRawAuditInput;
+  const scriptAuditImportOpen = projectRuntime.scriptAuditImportOpen;
+  const scriptAuditImportDraft = projectRuntime.scriptAuditImportDraft;
+  const currentAuditPkgMeta = projectRuntime.scriptAuditPackageMeta;
+  const currentExternalAuditState = projectRuntime.externalScriptAudit;
+
+  const patchStudioRuntime = (
+    targetProjectId: string,
+    patch: Partial<typeof EMPTY_PIPELINE_RUNTIME> | ((prev: typeof EMPTY_PIPELINE_RUNTIME) => Partial<typeof EMPTY_PIPELINE_RUNTIME>),
+  ) => usePipelineRuntime.getState().patchProject(targetProjectId, patch);
 
   const setPromptSourceMode = (value: PromptSourceMode) =>
     persistPrefs({ promptSourceMode: value });
@@ -351,9 +378,37 @@ export function ProjectPromptStudio({
   const setManualTopic = (value: string) => persistPrefs({ manualTopic: value });
   const setManualBrief = (value: string) => persistPrefs({ manualBrief: value });
   const setScriptCheckInput = (value: string) =>
-    setScriptCheckByProject((prev) => ({ ...prev, [project.id]: value }));
+    patchStudioRuntime(project.id, { scriptCheckInput: value });
   const setCosyPairInput = (value: string) =>
-    setCosyPairByProject((prev) => ({ ...prev, [project.id]: value }));
+    patchStudioRuntime(project.id, { cosyPairInput: value });
+  const setShowCosyPairInput = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchStudioRuntime(project.id, (prev) => ({
+      showCosyPairInput: typeof val === 'function' ? val(prev.showCosyPairInput) : val,
+    }));
+  const setUseRawAuditInput = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchStudioRuntime(project.id, (prev) => ({
+      useRawAuditInput: typeof val === 'function' ? val(prev.useRawAuditInput) : val,
+    }));
+  const setScriptAuditImportOpen = (val: boolean | ((prev: boolean) => boolean)) =>
+    patchStudioRuntime(project.id, (prev) => ({
+      scriptAuditImportOpen: typeof val === 'function' ? val(prev.scriptAuditImportOpen) : val,
+    }));
+  const setScriptAuditImportDraft = (val: string) =>
+    patchStudioRuntime(project.id, { scriptAuditImportDraft: val });
+  const setProjectAuditPackageMeta = (
+    targetProjectId: string,
+    updater: (prev: ScriptAuditPackageMeta | null) => ScriptAuditPackageMeta | null,
+  ) =>
+    patchStudioRuntime(targetProjectId, (prev) => ({
+      scriptAuditPackageMeta: updater(prev.scriptAuditPackageMeta),
+    }));
+  const setProjectExternalAuditState = (
+    targetProjectId: string,
+    updater: (prev: ExternalScriptAuditState | null) => ExternalScriptAuditState | null,
+  ) =>
+    patchStudioRuntime(targetProjectId, (prev) => ({
+      externalScriptAudit: updater(prev.externalScriptAudit),
+    }));
 
   const mountedRef = useRef(true);
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -386,7 +441,7 @@ export function ProjectPromptStudio({
     () =>
       computeResearchIdentityFingerprintFromPrefs({
         projectId: project.id,
-        topic: (effectivePrefs.manualTopic?.trim() || project.name).trim(),
+        topic: project.name.trim(),
         brief: (project.description ?? '').trim(),
         prefs: effectivePrefs,
       }),
@@ -452,10 +507,13 @@ export function ProjectPromptStudio({
       lastChannelAnalysis,
     ],
   );
-  const currentExternalAuditState = externalScriptAuditByProject[project.id];
   const activeExternalScriptAudit = currentExternalAuditState?.result ?? null;
   const externalScriptAuditError = currentExternalAuditState?.error ?? '';
   const externalScriptAuditNotice = currentExternalAuditState?.notice ?? '';
+  const filteredExternalFixPrompt = useMemo(
+    () => buildFilteredExternalFixPrompt(activeExternalScriptAudit),
+    [activeExternalScriptAudit],
+  );
 
   const storiesToHydrate = useMemo(() => {
     const seen = new Set<string>();
@@ -703,44 +761,21 @@ export function ProjectPromptStudio({
     [previewTab, scriptCheckInput],
   );
 
+  const resolvedTwoFilePair = useMemo(
+    () =>
+      previewTab === 'check' && scriptCheckInput.trim()
+        ? resolveTwoFileAuditPair(scriptCheckInput, cosyPairInput)
+        : null,
+    [previewTab, scriptCheckInput, cosyPairInput],
+  );
+
   const twoFileConsistency = useMemo(() => {
-    if (previewTab !== 'check') return null;
-    const primaryTrim = scriptCheckInput.trim();
-    const pairTrim = cosyPairInput.trim();
-    if (pairTrim && primaryTrim) {
-      const pairIsCosy = isLikelyCosyVoiceProductionScript(pairTrim);
-      const primaryIsCosy = isLikelyCosyVoiceProductionScript(primaryTrim);
-      if (pairIsCosy && !primaryIsCosy) {
-        return validateTwoFileNarrationConsistency(
-          pairTrim,
-          scriptAudit?.extraction.cleanText || primaryTrim,
-        );
-      }
-      if (primaryIsCosy && !pairIsCosy) {
-        return validateTwoFileNarrationConsistency(
-          cosyTimedExtraction?.text || primaryTrim,
-          pairTrim,
-        );
-      }
-      return pairIsCosy
-        ? validateTwoFileNarrationConsistency(
-            pairTrim,
-            scriptAudit?.extraction.cleanText || primaryTrim,
-          )
-        : validateTwoFileNarrationConsistency(cosyTimedExtraction?.text || primaryTrim, pairTrim);
-    }
-    if (
-      cosyTimedExtraction?.extracted &&
-      scriptAudit?.extraction.extractionMode === 'delimiter' &&
-      scriptAudit.extraction.cleanText.trim()
-    ) {
-      return validateTwoFileNarrationConsistency(
-        cosyTimedExtraction.text,
-        scriptAudit.extraction.cleanText,
-      );
-    }
-    return null;
-  }, [previewTab, scriptCheckInput, cosyPairInput, cosyTimedExtraction, scriptAudit]);
+    if (previewTab !== 'check' || !resolvedTwoFilePair?.hasBothFiles) return null;
+    return validateTwoFileNarrationConsistency(
+      resolvedTwoFilePair.cosyVoiceScriptText,
+      resolvedTwoFilePair.cleanScriptText,
+    );
+  }, [previewTab, resolvedTwoFilePair]);
 
   const resetFeedback = () => {
     setCopiedTarget(null);
@@ -767,7 +802,7 @@ export function ProjectPromptStudio({
             ? (scriptAudit?.extraction.cleanText ?? '')
             : target === 'cosyTimed'
               ? (cosyTimedExtraction?.text ?? '')
-              : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt || '';
+              : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt || '';
     if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
@@ -823,7 +858,7 @@ export function ProjectPromptStudio({
               : kind === 'persian'
                 ? resolvedPersianPrompt
                 : kind === 'fix'
-                  ? activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt || ''
+                  ? filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt || ''
                   : resolvedMainPrompt;
     if (!content) return;
     const slug =
@@ -923,49 +958,16 @@ export function ProjectPromptStudio({
     const targetProjectId = project.id;
     const text = scriptCheckInput.trim();
     if (!text) {
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: 'ابتدا متن اسکریپت را وارد کنید.',
-          notice: '',
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: 'ابتدا متن اسکریپت را وارد کنید.',
+        notice: '',
       }));
       return;
     }
     const pairText = cosyPairInput.trim();
-    let cleanScriptText = '';
-    let cosyVoiceScriptText = '';
-    if (pairText) {
-      const pairIsCosy = isLikelyCosyVoiceProductionScript(pairText);
-      const primaryIsCosy = isLikelyCosyVoiceProductionScript(text);
-      if (pairIsCosy && !primaryIsCosy) {
-        cosyVoiceScriptText = pairText;
-        cleanScriptText = scriptAudit?.extraction.cleanText || text;
-      } else if (primaryIsCosy && !pairIsCosy) {
-        cosyVoiceScriptText = cosyTimedExtraction?.text || text;
-        cleanScriptText = pairText;
-      } else if (pairIsCosy) {
-        cosyVoiceScriptText = pairText;
-        cleanScriptText = scriptAudit?.extraction.cleanText || text;
-      } else {
-        cosyVoiceScriptText = cosyTimedExtraction?.text || text;
-        cleanScriptText = pairText;
-      }
-    } else if (
-      cosyTimedExtraction?.extracted &&
-      scriptAudit?.extraction.extractionMode === 'delimiter' &&
-      scriptAudit.extraction.cleanText.trim()
-    ) {
-      cosyVoiceScriptText = cosyTimedExtraction.text;
-      cleanScriptText = scriptAudit.extraction.cleanText;
-    } else if (isLikelyCosyVoiceProductionScript(text)) {
-      cosyVoiceScriptText = cosyTimedExtraction?.text || text;
-      cleanScriptText = scriptAudit?.extraction.cleanText || '';
-    } else {
-      cleanScriptText = scriptAudit?.extraction.cleanText || text;
-    }
-    const hasBothFiles = Boolean(cleanScriptText.trim() && cosyVoiceScriptText.trim());
+    const resolvedPair = resolveTwoFileAuditPair(text, pairText);
+    const { cleanScriptText, cosyVoiceScriptText, hasBothFiles } = resolvedPair;
     const computedParity = hasBothFiles
       ? validateTwoFileNarrationConsistency(cosyVoiceScriptText, cleanScriptText)
       : twoFileConsistency;
@@ -980,15 +982,19 @@ export function ProjectPromptStudio({
     const auditPayloadText = hasBothFiles
       ? `${cleanScriptText}\n\n=== COSYVOICE PRODUCTION SCRIPT ===\n${cosyVoiceScriptText}`
       : text;
-    const unifiedAuditTopic = (manualTopic.trim() || project.name).trim();
-    const unifiedAuditBrief = (manualBrief.trim() || project.description?.trim() || '').trim();
+    const unifiedAuditTopic = isManualMode
+      ? (manualTopic.trim() || project.name).trim()
+      : project.name.trim();
+    const unifiedAuditBrief = isManualMode
+      ? (manualBrief.trim() || project.description?.trim() || '').trim()
+      : (project.description ?? '').trim();
     const nextFingerprint = computeResearchIdentityFingerprintFromPrefs({
       projectId: targetProjectId,
       topic: unifiedAuditTopic,
       brief: unifiedAuditBrief,
-      prefs: storedPrefs,
+      prefs: effectivePrefs,
     });
-    const prevMeta = scriptAuditPackageByProject[targetProjectId];
+    const prevMeta = currentAuditPkgMeta;
     const reuseId =
       prevMeta && prevMeta.fingerprint === nextFingerprint ? prevMeta.requestId : undefined;
     const pkg = buildScriptAuditRequestPackage({
@@ -1005,7 +1011,7 @@ export function ProjectPromptStudio({
           ? 'cosyvoice_timed'
           : 'clean_tts',
       localAudit: localReport,
-      prefs: storedPrefs,
+      prefs: effectivePrefs,
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
       factClaims:
@@ -1038,21 +1044,17 @@ export function ProjectPromptStudio({
           : undefined,
     });
     const pkgFp = pkg.metadata.researchFingerprint ?? pkg.metadata.projectFingerprint;
-    setScriptAuditPackageByProject((prev) => {
-      const existing = prev[targetProjectId];
+    setProjectAuditPackageMeta(targetProjectId, (existing) => {
       const priorIds =
         existing && existing.fingerprint === pkgFp ? existing.acceptedRequestIds : [];
       const acceptedRequestIds = priorIds.includes(pkg.metadata.requestId)
         ? priorIds
         : [...priorIds, pkg.metadata.requestId];
       return {
-        ...prev,
-        [targetProjectId]: {
-          requestId: pkg.metadata.requestId,
-          acceptedRequestIds,
-          fileName: pkg.fileName,
-          fingerprint: pkgFp,
-        },
+        requestId: pkg.metadata.requestId,
+        acceptedRequestIds,
+        fileName: pkg.fileName,
+        fingerprint: pkgFp,
       };
     });
     const bundleDesc = hasBothFiles
@@ -1061,13 +1063,10 @@ export function ProjectPromptStudio({
     setScriptAuditImportOpen(true);
     if (copyOnly) {
       await Clipboard.setStringAsync(pkg.content);
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: '',
-          notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: '',
+        notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
       }));
       return;
     }
@@ -1077,28 +1076,22 @@ export function ProjectPromptStudio({
       'text/markdown;charset=utf-8',
     );
     if (saved.ok) {
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: '',
-          notice:
-            saved.method === 'android-downloads'
-              ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
-              : saved.method === 'android-saf'
-                ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
-                : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: '',
+        notice:
+          saved.method === 'android-downloads'
+            ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+            : saved.method === 'android-saf'
+              ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+              : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
       }));
     } else {
       await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
-          notice: '',
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
+        notice: '',
       }));
     }
   };
@@ -1107,35 +1100,33 @@ export function ProjectPromptStudio({
     const targetProjectId = project.id;
     const rawText = (rawOverride ?? scriptAuditImportDraft).trim();
     if (!rawText) {
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: 'پاسخ JSON ممیزی خالی است.',
-          notice: '',
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: 'پاسخ JSON ممیزی خالی است.',
+        notice: '',
       }));
       return;
     }
-    const pkgMeta = scriptAuditPackageByProject[targetProjectId];
-    const unifiedAuditTopic = (manualTopic.trim() || project.name).trim();
-    const unifiedAuditBrief = (manualBrief.trim() || project.description?.trim() || '').trim();
+    const pkgMeta = usePipelineRuntime.getState().byProject[targetProjectId]?.scriptAuditPackageMeta;
+    const unifiedAuditTopic = isManualMode
+      ? (manualTopic.trim() || project.name).trim()
+      : project.name.trim();
+    const unifiedAuditBrief = isManualMode
+      ? (manualBrief.trim() || project.description?.trim() || '').trim()
+      : (project.description ?? '').trim();
     const expectedFingerprint =
       pkgMeta?.fingerprint ??
       computeResearchIdentityFingerprintFromPrefs({
         projectId: targetProjectId,
         topic: unifiedAuditTopic,
         brief: unifiedAuditBrief,
-        prefs: storedPrefs,
+        prefs: effectivePrefs,
       });
     if (!pkgMeta?.requestId) {
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: 'ابتدا «ساخت بسته ممیزی AI» را بزنید تا شناسه درخواست ثبت شود.',
-          notice: '',
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: 'ابتدا «ساخت بسته ممیزی AI» را بزنید تا شناسه درخواست ثبت شود.',
+        notice: '',
       }));
       return;
     }
@@ -1146,23 +1137,17 @@ export function ProjectPromptStudio({
       expectedProjectFingerprint: expectedFingerprint,
     });
     if (!res.ok || !res.result) {
-      setExternalScriptAuditByProject((prev) => ({
-        ...prev,
-        [targetProjectId]: {
-          result: prev[targetProjectId]?.result ?? null,
-          error: `پاسخ ممیزی رد شد: ${res.errors.join(' | ')}`,
-          notice: '',
-        },
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: `پاسخ ممیزی رد شد: ${res.errors.join(' | ')}`,
+        notice: '',
       }));
       return;
     }
-    setExternalScriptAuditByProject((prev) => ({
-      ...prev,
-      [targetProjectId]: {
-        result: res.result ?? null,
-        error: '',
-        notice: `پاسخ ممیزی Import شد (${res.result?.issues.length ?? 0} مورد بررسی‌شدنی).`,
-      },
+    setProjectExternalAuditState(targetProjectId, () => ({
+      result: res.result ?? null,
+      error: '',
+      notice: `پاسخ ممیزی Import شد (${res.result?.issues.length ?? 0} مورد بررسی‌شدنی).`,
     }));
     setScriptAuditImportDraft('');
     setScriptAuditImportOpen(false);
@@ -1170,21 +1155,17 @@ export function ProjectPromptStudio({
 
   const handleToggleAuditIssueStatus = (issueId: string, decision: 'accepted' | 'rejected') => {
     const targetProjectId = project.id;
-    setExternalScriptAuditByProject((prev) => {
-      const current = prev[targetProjectId];
-      if (!current?.result) return prev;
+    setProjectExternalAuditState(targetProjectId, (current) => {
+      if (!current?.result) return current;
       return {
-        ...prev,
-        [targetProjectId]: {
-          ...current,
-          result: {
-            ...current.result,
-            issues: current.result.issues.map((iss) =>
-              iss.id === issueId
-                ? { ...iss, decision: iss.decision === decision ? 'pending' : decision }
-                : iss,
-            ),
-          },
+        ...current,
+        result: {
+          ...current.result,
+          issues: current.result.issues.map((iss) =>
+            iss.id === issueId
+              ? { ...iss, decision: iss.decision === decision ? 'pending' : decision }
+              : iss,
+          ),
         },
       };
     });
@@ -1319,7 +1300,7 @@ export function ProjectPromptStudio({
       );
     }
     if (previewTab === 'check') {
-      if (activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt) {
+      if (filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt) {
         return (
           <Action
             title={
@@ -1739,7 +1720,6 @@ export function ProjectPromptStudio({
                           return;
                         }
                         const first = parsed[0];
-                        if (first.title) setSelectedAngle(first.title);
                         persistPrefs({
                           selectedAngle: first.title || selectedAngle,
                           selectedThumbnailText: first.thumbnailText || selectedThumbnailText,
@@ -1860,7 +1840,6 @@ export function ProjectPromptStudio({
                           key={`${opt.label}-${opt.title}`}
                           accessibilityRole="button"
                           onPress={() => {
-                            if (opt.title) setSelectedAngle(opt.title);
                             persistPrefs({
                               selectedAngle: opt.title || selectedAngle,
                               selectedThumbnailText: opt.thumbnailText || selectedThumbnailText,
@@ -1908,7 +1887,6 @@ export function ProjectPromptStudio({
                             accessibilityState={{ selected: chosen }}
                             onPress={() => {
                               setSelectedAngle(titleSeed);
-                              persistPrefs({ selectedAngle: titleSeed });
                               resetFeedback();
                             }}
                             style={[styles.toneChip, chosen && styles.toneChipActive]}
@@ -1932,7 +1910,6 @@ export function ProjectPromptStudio({
                 value={selectedAngle}
                 onChangeText={(val) => {
                   setSelectedAngle(val);
-                  persistPrefs({ selectedAngle: val });
                   resetFeedback();
                 }}
                 placeholder="تیتر برنده مرحله ۱ را اینجا بچسبان تا سناریو روی همان قفل شود..."
@@ -2999,7 +2976,7 @@ export function ProjectPromptStudio({
                         />
                       }
                     />
-                  ) : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt ? (
+                  ) : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt ? (
                     <Action
                       title="دریافت"
                       onPress={() => void handleDownloadTxt('fix')}
@@ -3314,34 +3291,25 @@ export function ProjectPromptStudio({
                         void Clipboard.getStringAsync()
                           .then((clip) => {
                             if (!clip.trim()) {
-                              setExternalScriptAuditByProject((prev) => ({
-                                ...prev,
-                                [project.id]: {
-                                  result: prev[project.id]?.result ?? null,
-                                  error: 'کلیپ‌بورد خالی است.',
-                                  notice: '',
-                                },
+                              setProjectExternalAuditState(project.id, (prev) => ({
+                                result: prev?.result ?? null,
+                                error: 'کلیپ‌بورد خالی است.',
+                                notice: '',
                               }));
                               return;
                             }
                             setScriptAuditImportDraft(clip);
-                            setExternalScriptAuditByProject((prev) => ({
-                              ...prev,
-                              [project.id]: {
-                                result: prev[project.id]?.result ?? null,
-                                error: '',
-                                notice: '',
-                              },
+                            setProjectExternalAuditState(project.id, (prev) => ({
+                              result: prev?.result ?? null,
+                              error: '',
+                              notice: '',
                             }));
                           })
                           .catch(() => {
-                            setExternalScriptAuditByProject((prev) => ({
-                              ...prev,
-                              [project.id]: {
-                                result: prev[project.id]?.result ?? null,
-                                error: 'خواندن کلیپ‌بورد مجاز نیست؛ داخل کادر بچسبانید.',
-                                notice: '',
-                              },
+                            setProjectExternalAuditState(project.id, (prev) => ({
+                              result: prev?.result ?? null,
+                              error: 'خواندن کلیپ‌بورد مجاز نیست؛ داخل کادر بچسبانید.',
+                              notice: '',
                             }));
                           });
                       }}
@@ -3364,13 +3332,10 @@ export function ProjectPromptStudio({
                             return;
                           }
                           setScriptAuditSafCandidates(null);
-                          setExternalScriptAuditByProject((prev) => ({
-                            ...prev,
-                            [project.id]: {
-                              result: prev[project.id]?.result ?? null,
-                              error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
-                              notice: '',
-                            },
+                          setProjectExternalAuditState(project.id, (prev) => ({
+                            result: prev?.result ?? null,
+                            error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
+                            notice: '',
                           }));
                         });
                       }}
@@ -3405,13 +3370,10 @@ export function ProjectPromptStudio({
                                   void handleImportScriptAuditResponse(loaded.content);
                                   return;
                                 }
-                                setExternalScriptAuditByProject((prev) => ({
-                                  ...prev,
-                                  [project.id]: {
-                                    result: prev[project.id]?.result ?? null,
-                                    error: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
-                                    notice: '',
-                                  },
+                                setProjectExternalAuditState(project.id, (prev) => ({
+                                  result: prev?.result ?? null,
+                                  error: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+                                  notice: '',
                                 }));
                               });
                             }}
@@ -3608,7 +3570,7 @@ export function ProjectPromptStudio({
                       </View>
                     </View>
                   ))}
-                  {!!activeExternalScriptAudit.fixPromptEn && (
+                  {!!filteredExternalFixPrompt && (
                     <View style={styles.checkerActionsRow}>
                       <Action
                         title={copiedTarget === 'fix' ? 'کپی شد' : 'کپی'}
@@ -4194,7 +4156,7 @@ export function ProjectPromptStudio({
                   />
                 }
               />
-            ) : activeExternalScriptAudit?.fixPromptEn || scriptAudit?.targetedFixPrompt ? (
+            ) : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt ? (
               <Action
                 title="دریافت"
                 onPress={() => void handleDownloadTxt('fix')}

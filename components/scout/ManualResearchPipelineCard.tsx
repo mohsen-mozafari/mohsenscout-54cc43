@@ -332,7 +332,7 @@ export function ManualResearchPipelineCard({
   const styles = getStyles(useThemeMode());
   const isAndroid = Platform.OS === 'android';
 
-  const topic = (prefs.manualTopic?.trim() || projectName).trim();
+  const topic = projectName.trim();
   const brief = projectDescription.trim();
   const fingerprint = computeResearchIdentityFingerprintFromPrefs({
     projectId,
@@ -692,7 +692,8 @@ export function ManualResearchPipelineCard({
       );
       return;
     }
-    const roundIndex = Math.max(1, session.roundsCompleted || 1);
+    const roundIndex =
+      (session.imports?.filter((imp) => imp.stage === 'curation' && imp.valid).length ?? 0) + 1;
     const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
     const pkg = buildCurationRequestPackage({
       projectId,
@@ -703,6 +704,7 @@ export function ManualResearchPipelineCard({
       snapshot: session.researchSnapshot,
       roundIndex,
       parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
+      negativeConstraints: session.negativeConstraints,
       previousEpisodes: crossEpisodeMemory,
       claimMatrix,
       hookCommentClusters,
@@ -866,7 +868,8 @@ export function ManualResearchPipelineCard({
         setErrorMsg('ابتدا بسته مرحله ۳ (Stage B) را بر پایه Snapshot واقعی بسازید.');
         return;
       }
-      const curationRound = Math.max(1, session.roundsCompleted || 1);
+      const curationRound =
+        (session.imports?.filter((imp) => imp.stage === 'curation' && imp.valid).length ?? 0) + 1;
       const acceptedRequestIds = collectAcceptedRequestIds(
         session,
         'curation',
@@ -934,7 +937,7 @@ export function ManualResearchPipelineCard({
         workflowState: curationGate.sufficiencyMet
           ? 'ready_for_prompt'
           : 'curation_response_validated',
-        roundsCompleted: Math.max(1, (session.roundsCompleted ?? 0) + 1),
+        roundsCompleted: Math.max(session.roundsCompleted ?? 0, curationRound),
         audit: res.audit,
         externalSources: mergedExternal,
         negativeConstraints: nextNegativeConstraints,
@@ -1006,15 +1009,36 @@ export function ManualResearchPipelineCard({
     const addedExternal = res.externalSources.filter((s) => !existingUrls.has(s.url.toLowerCase()));
     const mergedExternal = [...session.externalSources, ...addedExternal];
     const followupUpdatedEngines: EngineId[] = [];
-    if (res.data.youtubeSearch?.query.trim()) followupUpdatedEngines.push('youtubeSearch');
-    if (res.data.opportunityRadar?.query.trim()) followupUpdatedEngines.push('opportunityRadar');
-    if (res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) {
+    const hasYtFanOut = (res.data.queryFanOut?.youtubeSearch?.length ?? 0) > 0;
+    const hasRadarFanOut = (res.data.queryFanOut?.opportunityRadar?.length ?? 0) > 0;
+    const hasPyFanOut = (res.data.queryFanOut?.pythonScout?.length ?? 0) > 0;
+    if (res.data.youtubeSearch?.query.trim() || hasYtFanOut) {
+      followupUpdatedEngines.push('youtubeSearch');
+    }
+    if (res.data.opportunityRadar?.query.trim() || hasRadarFanOut) {
+      followupUpdatedEngines.push('opportunityRadar');
+    }
+    if ((res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) || hasPyFanOut) {
       followupUpdatedEngines.push('pythonScout');
     }
     if ((res.data.channelAnalyzerTargets?.length ?? 0) > 0) {
       followupUpdatedEngines.push('channelAnalyzer');
     }
     const hasEngineUpdates = followupUpdatedEngines.length > 0;
+    const mergedFanOut =
+      hasYtFanOut || hasRadarFanOut || hasPyFanOut || session.plan.queryFanOut
+        ? {
+            youtubeSearch: hasYtFanOut
+              ? res.data.queryFanOut?.youtubeSearch
+              : session.plan.queryFanOut?.youtubeSearch,
+            opportunityRadar: hasRadarFanOut
+              ? res.data.queryFanOut?.opportunityRadar
+              : session.plan.queryFanOut?.opportunityRadar,
+            pythonScout: hasPyFanOut
+              ? res.data.queryFanOut?.pythonScout
+              : session.plan.queryFanOut?.pythonScout,
+          }
+        : undefined;
     const mergedPlan: EngineExecutionPlan = {
       ...session.plan,
       approvedRequestId: session.plan.approvedRequestId,
@@ -1030,6 +1054,7 @@ export function ManualResearchPipelineCard({
       pythonScout: res.data.pythonScout?.topic.trim()
         ? { ...session.plan.pythonScout, ...res.data.pythonScout }
         : session.plan.pythonScout,
+      ...(mergedFanOut ? { queryFanOut: mergedFanOut } : {}),
       channelAnalyzerTargets: Array.from(
         new Set([
           ...session.plan.channelAnalyzerTargets,
@@ -1039,9 +1064,77 @@ export function ManualResearchPipelineCard({
         ]),
       ),
     };
+    const existingClaimKeys = new Set(
+      (session.audit.factClaims ?? []).map((fc) => fc.claim.trim().toLowerCase()),
+    );
+    const addedFactClaims = (res.data.factClaims ?? [])
+      .filter((fc) => !existingClaimKeys.has(fc.claim.trim().toLowerCase()))
+      .map((fc) => ({
+        claim: fc.claim,
+        epistemicStatus: fc.epistemicStatus,
+        evidenceRefs: fc.evidenceRefs,
+        caveats: fc.caveats,
+      }));
+    const existingRejectedKeys = new Set(
+      session.audit.rejectedItems.map((r) => `${r.tab}:${r.idOrHandle.toLowerCase()}`),
+    );
+    const addedRejectedItems = (res.data.rejectedRecords ?? [])
+      .filter((r) => !existingRejectedKeys.has(`${r.engineId}:${r.recordId.toLowerCase()}`))
+      .map((r) => ({
+        tab: r.engineId,
+        idOrHandle: r.recordId,
+        label: r.label ?? r.recordId,
+        reason: r.reason,
+      }));
+    const mergedEpisodeBrief = res.data.episodeBrief
+      ? {
+          unfairAdvantageAngle:
+            res.data.episodeBrief.unfairAdvantageAngle ||
+            session.audit.episodeBrief?.unfairAdvantageAngle ||
+            '',
+          keyPhysicalMechanisms:
+            res.data.episodeBrief.keyPhysicalMechanisms?.length
+              ? res.data.episodeBrief.keyPhysicalMechanisms
+              : (session.audit.episodeBrief?.keyPhysicalMechanisms ?? []),
+          commonMisconceptions:
+            res.data.episodeBrief.commonMisconceptions?.length
+              ? res.data.episodeBrief.commonMisconceptions
+              : (session.audit.episodeBrief?.commonMisconceptions ?? []),
+          openQuestions:
+            res.data.episodeBrief.openQuestions?.length
+              ? res.data.episodeBrief.openQuestions
+              : (session.audit.episodeBrief?.openQuestions ?? []),
+          recommendedTitles:
+            res.data.episodeBrief.recommendedTitles?.length
+              ? res.data.episodeBrief.recommendedTitles
+              : (session.audit.episodeBrief?.recommendedTitles ?? []),
+          recommendedHooks:
+            res.data.episodeBrief.recommendedHooks?.length
+              ? res.data.episodeBrief.recommendedHooks
+              : (session.audit.episodeBrief?.recommendedHooks ?? []),
+          seoPrimaryKeywords:
+            res.data.episodeBrief.seoPrimaryKeywords?.length
+              ? res.data.episodeBrief.seoPrimaryKeywords
+              : (session.audit.episodeBrief?.seoPrimaryKeywords ?? []),
+          disambiguatedSearchQueries:
+            res.data.episodeBrief.disambiguatedSearchQueries?.length
+              ? res.data.episodeBrief.disambiguatedSearchQueries
+              : (session.audit.episodeBrief?.disambiguatedSearchQueries ?? []),
+          persianSummaryFa:
+            res.data.episodeBrief.persianSummaryFa ||
+            session.audit.episodeBrief?.persianSummaryFa ||
+            '',
+          executiveSummary:
+            res.data.episodeBrief.executiveSummary ||
+            session.audit.episodeBrief?.executiveSummary ||
+            '',
+        }
+      : session.audit.episodeBrief;
     const nextAudit = {
       ...session.audit,
-      factClaims: [...(session.audit.factClaims ?? [])],
+      factClaims: [...(session.audit.factClaims ?? []), ...addedFactClaims],
+      rejectedItems: [...session.audit.rejectedItems, ...addedRejectedItems],
+      ...(mergedEpisodeBrief ? { episodeBrief: mergedEpisodeBrief } : {}),
       gapProgress: [...(session.audit.gapProgress ?? []), ...(res.data.gapProgress ?? [])],
       completenessNoteFa: res.data.completenessNoteFa || session.audit.completenessNoteFa,
       webFindings: [
@@ -1233,7 +1326,8 @@ export function ManualResearchPipelineCard({
       return;
     }
     const plan = buildEditedPlanFromInputs();
-    if (!plan.youtubeSearch.query.trim()) {
+    const needsYoutubeQuery = !targetEngines || targetEngines.includes('youtubeSearch');
+    if (needsYoutubeQuery && !plan.youtubeSearch.query.trim()) {
       setErrorMsg('کوئری YouTube Search نمی‌تواند خالی باشد.');
       return;
     }
@@ -1885,11 +1979,24 @@ export function ManualResearchPipelineCard({
           </View>
 
           {!stage1Auth.authorized && (
-            <View style={styles.gapRow}>
-              <AlertCircle size={14} color={palette.amber} strokeWidth={2} />
-              <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
-                {displayFaText(stage1Auth.reasonFa)}
-              </Text>
+            <View style={{ gap: 8 }}>
+              <View style={styles.gapRow}>
+                <AlertCircle size={14} color={palette.amber} strokeWidth={2} />
+                <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                  {displayFaText(stage1Auth.reasonFa)}
+                </Text>
+              </View>
+              {stage1Auth.reasonCode === 'request_mismatch' && (
+                <View style={styles.btnRow}>
+                  <Action
+                    title="انصراف از بسته جدید و بازگشت به پلان قبلی"
+                    onPress={() => {
+                      useResearch.getState().discardPendingResearchPackage(projectId, 'discovery');
+                      flashNotice('بسته جدید لغو شد و پلان معتبر قبلی بازیابی گردید.');
+                    }}
+                  />
+                </View>
+              )}
             </View>
           )}
 

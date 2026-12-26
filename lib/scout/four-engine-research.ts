@@ -159,6 +159,9 @@ export interface ChannelRunInput {
 
 export interface BuildFourEngineSnapshotInput {
   collectedAt?: string;
+  topic?: string;
+  requestId?: string;
+  projectFingerprint?: string;
   youtubeQuery?: string;
   youtubeOptions?: Options;
   youtubeVideos: readonly Video[];
@@ -168,22 +171,24 @@ export interface BuildFourEngineSnapshotInput {
   youtubeRuns?: readonly YouTubeRunInput[];
   radarQuery?: string;
   radarOptions?: Options;
-  radarAnalysis: OpportunityAnalysis | null;
+  radarAnalysis?: OpportunityAnalysis | null;
+  radarVideos?: readonly Video[];
   radarFromCache?: boolean;
   radarError?: string;
   radarSkippedReason?: string;
   radarRuns?: readonly RadarRunInput[];
-  pythonTopic: string;
+  pythonTopic?: string;
   pythonOptions?: Record<string, unknown>;
-  pythonResponse: AndroidPythonScoutResponse | null;
+  pythonResponse?: AndroidPythonScoutResponse | null;
+  pythonItems?: readonly unknown[];
   pythonFromCache?: boolean;
   pythonError?: string;
   pythonSkippedReason?: string;
   pythonRuns?: readonly PythonRunInput[];
-  channelTargets: readonly string[];
+  channelTargets?: readonly string[];
   channelAnalyses: readonly ChannelAnalysis[];
   channelFromCache?: boolean;
-  channelErrors: readonly string[];
+  channelErrors?: readonly string[];
   channelSkippedReason?: string;
   channelRuns?: readonly ChannelRunInput[];
   videoIntelligence?: readonly VideoIntelligenceRecord[];
@@ -317,7 +322,10 @@ function mapChannelAnalyses(
   retrievedAt: string,
   limit: number,
 ): ChannelAnalyzerEngineRecord[] {
-  return analyses.slice(0, limit).map((audit) => {
+  return (analyses ?? [])
+    .filter((audit): audit is ChannelAnalysis => Boolean(audit && audit.dataset && audit.dataset.channel))
+    .slice(0, limit)
+    .map((audit) => {
     const ch = audit.dataset.channel;
     const sortedCandidates = [...(audit.candidates ?? [])].sort(
       (a, b) =>
@@ -507,7 +515,7 @@ export function buildFourEngineSnapshot(
           {
             query: input.radarQuery ?? '',
             options: input.radarOptions,
-            analysis: input.radarAnalysis,
+            analysis: input.radarAnalysis ?? null,
             fromCache: input.radarFromCache,
             error: input.radarError,
             skippedReason: input.radarSkippedReason,
@@ -1103,10 +1111,43 @@ function formatOptionsInline(options: Record<string, unknown> | undefined): stri
   return bits.length > 0 ? ` (${bits.join(', ')})` : '';
 }
 
-export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSnapshot): string[] {
+export interface FormatFourEngineSnapshotPromptOptions {
+  /**
+   * When true, renders a high-signal compact benchmark digest for the final script prompt
+   * (prioritizing curated/accepted records and bounding per-engine lists to prevent >48k bloat)
+   * while preserving every summary metric and verified URL provenance.
+   */
+  compactForScriptPrompt?: boolean;
+  acceptedVideoIds?: ReadonlySet<string>;
+  acceptedChannelIds?: ReadonlySet<string>;
+}
+
+export function formatFourEngineSnapshotForPrompt(
+  snapshot: FourEngineResearchSnapshot,
+  options: FormatFourEngineSnapshotPromptOptions = {},
+): string[] {
+  const compact = Boolean(options.compactForScriptPrompt);
   const ytRuns = snapshot.youtubeSearch.runs;
   const radarRuns = snapshot.opportunityRadar.runs;
   const pyRuns = snapshot.pythonScout.runs;
+
+  const capList = <T>(
+    items: readonly T[],
+    getId: (item: T) => string,
+    acceptedIds: ReadonlySet<string> | undefined,
+    maxCount: number,
+  ): { shown: T[]; omitted: number } => {
+    if (!compact || items.length <= maxCount) {
+      return { shown: [...items], omitted: 0 };
+    }
+    if (acceptedIds && acceptedIds.size > 0) {
+      const accepted = items.filter((it) => acceptedIds.has(getId(it)));
+      const rest = items.filter((it) => !acceptedIds.has(getId(it)));
+      const merged = [...accepted, ...rest].slice(0, maxCount);
+      return { shown: merged, omitted: Math.max(0, items.length - merged.length) };
+    }
+    return { shown: items.slice(0, maxCount), omitted: items.length - maxCount };
+  };
 
   const lines: string[] = [
     `_Snapshot collected: ${snapshot.collectedAt} · Freshness: ${snapshot.freshness} (missing metrics remain \`n/a\`, never zero; multi-run Radar baselines are kept strictly separate)._`,
@@ -1120,6 +1161,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
   if (snapshot.youtubeSearch.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.youtubeSearch.selectionRule}`);
   }
+  const ytPerRunCap = compact ? 8 : Number.POSITIVE_INFINITY;
   if (ytRuns && ytRuns.length > 1) {
     for (const run of ytRuns) {
       lines.push(
@@ -1131,7 +1173,8 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         );
         continue;
       }
-      for (const r of run.records) {
+      const { shown, omitted } = capList(run.records, (r) => r.videoId, options.acceptedVideoIds, ytPerRunCap);
+      for (const r of shown) {
         const velBits = [
           r.viewsPerDay !== null && r.viewsPerDay !== undefined
             ? `Views/Day: ${fmtDec(r.viewsPerDay, 1)}`
@@ -1144,12 +1187,21 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
           `  * #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''}${velBits.length > 0 ? ` | ${velBits.join(' | ')}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
         );
       }
+      if (omitted > 0) {
+        lines.push(`  * _(+${omitted} additional lower-priority records retained in curated/session store)_`);
+      }
     }
   } else if (snapshot.youtubeSearch.records.length > 0) {
     lines.push(
       `- Query: "${snapshot.youtubeSearch.query}"${formatOptionsInline(snapshot.youtubeSearch.options)}`,
     );
-    for (const r of snapshot.youtubeSearch.records) {
+    const { shown, omitted } = capList(
+      snapshot.youtubeSearch.records,
+      (r) => r.videoId,
+      options.acceptedVideoIds,
+      compact ? 12 : Number.POSITIVE_INFINITY,
+    );
+    for (const r of shown) {
       const velBits = [
         r.viewsPerDay !== null && r.viewsPerDay !== undefined
           ? `Views/Day: ${fmtDec(r.viewsPerDay, 1)}`
@@ -1161,6 +1213,9 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       lines.push(
         `- #${r.relevanceRank} **${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)}${r.likes !== null && r.likes !== undefined ? ` | Likes: ${fmtNum(r.likes)}` : ''}${r.comments !== null && r.comments !== undefined ? ` | Comments: ${fmtNum(r.comments)}` : ''}${velBits.length > 0 ? ` | ${velBits.join(' | ')}` : ''} | Subs: ${fmtNum(r.subscribers)} | Duration: ${r.duration ?? 'n/a'} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
       );
+    }
+    if (omitted > 0) {
+      lines.push(`- _(+${omitted} additional records summarized in curated shortlist)_`);
     }
   } else {
     lines.push('- No YouTube Search records collected.');
@@ -1186,7 +1241,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
     if (r.contentType) extras.push(`Type: ${r.contentType}`);
     if (r.titleFormat) extras.push(`Format: ${r.titleFormat}`);
     if (r.scoreReasons && r.scoreReasons.length > 0) {
-      extras.push(`Reasons: ${r.scoreReasons.join('; ')}`);
+      extras.push(`Reasons: ${r.scoreReasons.slice(0, compact ? 2 : 5).join('; ')}`);
     }
     lines.push(
       `${prefix}**${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtDec(r.viewsPerSub, 2)}x | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${fmtDec(r.relativeToMedian, 2)}x (${r.baselineKind ?? 'n/a'})${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
@@ -1204,8 +1259,17 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         );
         continue;
       }
-      for (const r of run.records) {
+      const { shown, omitted } = capList(
+        run.records,
+        (r) => r.videoId,
+        options.acceptedVideoIds,
+        compact ? 8 : Number.POSITIVE_INFINITY,
+      );
+      for (const r of shown) {
         renderRadarRecordLine(r, '  * ');
+      }
+      if (omitted > 0) {
+        lines.push(`  * _(+${omitted} additional radar rows retained in session store)_`);
       }
     }
   } else {
@@ -1213,8 +1277,17 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       `- Query: "${snapshot.opportunityRadar.query}"${formatOptionsInline(snapshot.opportunityRadar.options)} | Sample Median Views: ${fmtNum(snapshot.opportunityRadar.medianViews)} | Median Views/Day: ${fmtDec(snapshot.opportunityRadar.medianViewsPerDay, 1)}${snapshot.opportunityRadar.avgEngagementPct !== null && snapshot.opportunityRadar.avgEngagementPct !== undefined ? ` | Avg Eng: ${fmtDec(snapshot.opportunityRadar.avgEngagementPct, 2)}%` : ''} | Confidence: ${snapshot.opportunityRadar.sampleConfidence ?? 'n/a'}${snapshot.opportunityRadar.marketSignal ? ` | Market Signal: ${snapshot.opportunityRadar.marketSignal}` : ''}`,
     );
     if (snapshot.opportunityRadar.records.length > 0) {
-      for (const r of snapshot.opportunityRadar.records) {
+      const { shown, omitted } = capList(
+        snapshot.opportunityRadar.records,
+        (r) => r.videoId,
+        options.acceptedVideoIds,
+        compact ? 12 : Number.POSITIVE_INFINITY,
+      );
+      for (const r of shown) {
         renderRadarRecordLine(r, '- ');
+      }
+      if (omitted > 0) {
+        lines.push(`- _(+${omitted} additional radar candidates retained in session store)_`);
       }
     } else {
       lines.push('- No Opportunity Radar records collected.');
@@ -1245,13 +1318,18 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       `- Warnings: ${englishDiagnosticList(snapshot.pythonScout.warnings.slice(0, 4)).join(' ; ')}`,
     );
   }
-  const renderPythonRows = (rows: ReadonlyArray<Record<string, unknown>>, prefix: string) => {
-    for (const row of rows) {
+  const renderPythonRows = (rows: ReadonlyArray<Record<string, unknown>>, prefix: string, maxRows = Number.POSITIVE_INFINITY) => {
+    const slice = rows.slice(0, maxRows);
+    const cellLimit = compact ? 180 : 600;
+    for (const row of slice) {
       const pairs = Object.entries(row)
         .map(([k, v]) => [k, formatPythonCell(v)] as const)
         .filter(([, text]) => text !== '')
-        .map(([k, text]) => `${k}: ${text.slice(0, 600)}`);
+        .map(([k, text]) => `${k}: ${text.slice(0, cellLimit)}`);
       lines.push(`${prefix}${pairs.join(' | ')}`);
+    }
+    if (rows.length > slice.length) {
+      lines.push(`${prefix}_(+${rows.length - slice.length} additional Python Scout rows retained in session store)_`);
     }
   };
   if (pyRuns && pyRuns.length > 1) {
@@ -1260,7 +1338,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'user_override' ? ', USER_OVERRIDE' : ''}, retrieved: ${run.retrievedAt}, ${run.includedCount}/${run.totalAvailable} rows):`,
       );
       if (run.records.length > 0) {
-        renderPythonRows(run.records, '  * ');
+        renderPythonRows(run.records, '  * ', compact ? 8 : Number.POSITIVE_INFINITY);
       } else {
         lines.push(
           `  * No rows${run.skippedReason ? ` (${englishSkippedReason(run.skippedReason)})` : run.error ? ` (${englishDiagnosticText(run.error)})` : ''}.`,
@@ -1268,7 +1346,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       }
     }
   } else if (snapshot.pythonScout.records.length > 0) {
-    renderPythonRows(snapshot.pythonScout.records, '- ');
+    renderPythonRows(snapshot.pythonScout.records, '- ', compact ? 12 : Number.POSITIVE_INFINITY);
   } else {
     lines.push('- No Python Scout rows collected.');
   }
@@ -1283,7 +1361,14 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
     );
   }
   if (snapshot.channelAnalyzer.channels.length > 0) {
-    for (const ch of snapshot.channelAnalyzer.channels) {
+    const channelCap = compact ? 6 : Number.POSITIVE_INFINITY;
+    const { shown: shownChannels, omitted: omittedChannels } = capList(
+      snapshot.channelAnalyzer.channels,
+      (c) => c.channelId,
+      options.acceptedChannelIds,
+      channelCap,
+    );
+    for (const ch of shownChannels) {
       const splitStr = ch.durationSplit
         ? ` | Split: ${ch.durationSplit.longCount} long (med ${fmtNum(ch.durationSplit.longMedianViews)}) vs ${ch.durationSplit.shortCount} shorts (med ${fmtNum(ch.durationSplit.shortMedianViews)})`
         : '';
@@ -1322,7 +1407,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       );
       if (ch.topOutliers.length > 0) {
         lines.push('  * Top Outlier Videos:');
-        for (const o of ch.topOutliers) {
+        for (const o of ch.topOutliers.slice(0, compact ? 5 : ch.topOutliers.length)) {
           lines.push(
             `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
           );
@@ -1332,21 +1417,25 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         const topIds = new Set(ch.topOutliers.map((o) => o.videoId));
         const extraVideos = ch.analyzedVideos.filter((v) => !topIds.has(v.videoId));
         if (extraVideos.length > 0) {
+          const extraCap = compact ? 10 : 60;
           lines.push(
             `  * Additional Analyzed Channel Uploads (${extraVideos.length} compact baseline rows):`,
           );
-          for (const v of extraVideos.slice(0, 60)) {
+          for (const v of extraVideos.slice(0, extraCap)) {
             lines.push(
               `    - \`${v.videoId}\` | ${v.contentType} | Views: ${fmtNum(v.viewCount)} (${fmtDec(v.viewsPerDay, 1)}/day, ${fmtDec(v.outlierRatio, 2)}x) | ${v.publishedAt || 'n/a'} | ${v.title}`,
             );
           }
-          if (extraVideos.length > 60) {
+          if (extraVideos.length > extraCap) {
             lines.push(
-              `    - _(${extraVideos.length - 60} more compact rows retained in structured snapshot JSON)_`,
+              `    - _(${extraVideos.length - extraCap} more compact rows retained in structured snapshot JSON)_`,
             );
           }
         }
       }
+    }
+    if (omittedChannels > 0) {
+      lines.push(`- _(+${omittedChannels} additional benchmark channels retained in snapshot JSON)_`);
     }
   } else {
     lines.push('- No Channel Analyzer records collected.');
@@ -1357,6 +1446,7 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
       '',
       `#### D2. Strategic Video Intelligence (Chapters, Captions vs. Description, Top Comments)`,
     );
+    const viExcerptLimit = compact ? 220 : 420;
     for (const vi of snapshot.videoIntelligence.records) {
       lines.push(
         `- **${vi.title}** (\`${vi.videoId}\` · ${vi.channel}) | Transcript Source: \`${vi.transcriptSource}\`${vi.transcriptSource === 'captions' ? ` (~${vi.wordCount} words)` : ' (captions unavailable — description is NOT treated as spoken transcript)'}`,
@@ -1379,10 +1469,10 @@ export function formatFourEngineSnapshotForPrompt(snapshot: FourEngineResearchSn
         );
       }
       if (vi.transcriptSource === 'captions' && vi.transcriptExcerpt) {
-        lines.push(`  * Spoken Transcript Excerpt: "${vi.transcriptExcerpt.slice(0, 420)}"`);
+        lines.push(`  * Spoken Transcript Excerpt: "${vi.transcriptExcerpt.slice(0, viExcerptLimit)}"`);
       }
       if (vi.transcriptSource !== 'captions' && vi.description) {
-        lines.push(`  * Video Description Snippet: ${vi.description.slice(0, 420)}`);
+        lines.push(`  * Video Description Snippet: ${vi.description.slice(0, viExcerptLimit)}`);
       }
     }
   }

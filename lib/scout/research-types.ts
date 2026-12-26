@@ -39,7 +39,7 @@ export type EngineExecutionStatus =
   | 'skipped'
   | 'unavailable';
 
-export type EngineRunStatus = 'ok' | 'skipped' | 'failed' | 'empty';
+export type EngineRunStatus = 'ok' | 'skipped' | 'failed' | 'empty' | 'unavailable';
 
 export type DetailedEngineOutcome =
   | 'success_with_data'
@@ -232,7 +232,7 @@ export interface ExternalWebSource {
   epistemicStatus?: 'measured' | 'hypothesis' | 'open_question' | 'news';
   isPreprint?: boolean;
   peerReviewed?: boolean;
-  verificationStatus: EvidenceVerificationStatus;
+  verificationStatus?: EvidenceVerificationStatus;
 }
 
 export interface CuratedVideoEntry {
@@ -280,16 +280,21 @@ export interface RejectedResearchItem {
     | 'externalWebDiscovery';
   label: string;
   idOrHandle: string;
+  recordId?: string;
   reason: string;
 }
 
 export interface CuratedWebFinding {
   title: string;
   url: string;
+  canonicalUrl?: string;
+  domain?: string;
   sourceName: string;
+  sourceType?: string;
   publishedOrYear: string;
   publishedAt?: string;
   eventDate?: string;
+  retrievedAt?: string;
   doi?: string;
   arxivId?: string;
   caveats?: string;
@@ -302,6 +307,7 @@ export interface CuratedWebFinding {
 
 export interface FactClaimEntry {
   claim: string;
+  claimId?: string;
   epistemicStatus: EpistemicStatus;
   evidenceRefs: string[];
   unresolvedEvidenceRefs?: string[];
@@ -359,6 +365,7 @@ export interface EpisodeResearchBrief {
   seoPrimaryKeywords: string[];
   disambiguatedSearchQueries: string[];
   persianSummaryFa: string;
+  executiveSummary?: string;
 }
 
 export interface FollowupPlanAdvice {
@@ -847,6 +854,7 @@ export interface ExternalResearchSession {
   accumulationMeta?: ResearchAccumulationMeta;
   negativeConstraints?: NegativeConstraintEntry[];
   lastImportDiff?: ResearchImportDiffReport;
+  curationRound?: number;
   completedAt: string;
 }
 
@@ -856,6 +864,8 @@ export interface ExternalScriptAuditIssue {
   category: 'human' | 'rhythm' | 'epistemic' | 'cosyvoice' | 'structure';
   titleFa: string;
   detailFa: string;
+  titleEn?: string;
+  detailEn?: string;
   lineOrSegment?: string;
   excerpt?: string;
   suggestedFix?: string;

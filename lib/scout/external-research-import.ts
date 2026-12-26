@@ -105,6 +105,14 @@ function formatMetricCell(value: unknown): string | undefined {
   return undefined;
 }
 
+export function hasValidEnglishSearchQuery(rawQuery: string): boolean {
+  const stripped = (rawQuery || '')
+    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return /[A-Za-z0-9]{2,}/.test(stripped);
+}
+
 const plainRecordSchema = z.record(z.string(), z.unknown());
 
 function asPlainObject(value: unknown): Record<string, unknown> | null {
@@ -537,7 +545,7 @@ const discoveryResponseSchema = z.object({
     query: z.string().min(1),
     order: z.enum(YOUTUBE_ORDER_ENUM).default('relevance'),
     duration: z.enum(YOUTUBE_DURATION_ENUM).default('any'),
-    days: z.number().int().min(0).max(730).default(0),
+    days: z.number().int().min(0).max(3650).default(0),
     count: z.number().int().min(5).max(50).default(30),
     language: z.enum(YOUTUBE_LANGUAGE_ENUM).default('en'),
     region: z.enum(YOUTUBE_REGION_ENUM).default(''),
@@ -549,7 +557,7 @@ const discoveryResponseSchema = z.object({
     query: z.string().min(1),
     order: z.enum(YOUTUBE_ORDER_ENUM).default('viewCount'),
     duration: z.enum(YOUTUBE_DURATION_ENUM).default('any'),
-    days: z.number().int().min(1).max(730).default(365),
+    days: z.number().int().min(0).max(3650).default(365),
     count: z.number().int().min(5).max(50).default(30),
     language: z.enum(YOUTUBE_LANGUAGE_ENUM).default('en'),
     region: z.enum(YOUTUBE_REGION_ENUM).optional(),
@@ -945,7 +953,7 @@ const followupResponseSchema = z.object({
       query: z.string(),
       order: z.enum(YOUTUBE_ORDER_ENUM).default('relevance'),
       duration: z.enum(YOUTUBE_DURATION_ENUM).default('any'),
-      days: z.number().int().min(0).max(730).default(0),
+      days: z.number().int().min(0).max(3650).default(0),
       count: z.number().int().min(5).max(50).default(30),
       language: z.enum(YOUTUBE_LANGUAGE_ENUM).default('en'),
       region: z.enum(YOUTUBE_REGION_ENUM).default(''),
@@ -959,7 +967,7 @@ const followupResponseSchema = z.object({
       query: z.string(),
       order: z.enum(YOUTUBE_ORDER_ENUM).default('viewCount'),
       duration: z.enum(YOUTUBE_DURATION_ENUM).default('any'),
-      days: z.number().int().min(1).max(730).default(365),
+      days: z.number().int().min(0).max(3650).default(365),
       count: z.number().int().min(5).max(50).default(30),
       language: z.enum(YOUTUBE_LANGUAGE_ENUM).default('en'),
       region: z.enum(YOUTUBE_REGION_ENUM).optional(),
@@ -969,6 +977,9 @@ const followupResponseSchema = z.object({
   queryFanOut: queryFanOutSchema,
   channelAnalyzerTargets: z.array(channelTargetSchema).optional(),
   externalSources: z.array(externalSourceSchema).optional(),
+  factClaims: curationResponseSchema.shape.factClaims.optional(),
+  rejectedRecords: curationResponseSchema.shape.rejectedRecords.optional(),
+  episodeBrief: curationResponseSchema.shape.episodeBrief.unwrap().partial().optional(),
   warnings: z.array(resilientStringSchema).optional(),
   completenessNote: z.string().optional(),
   completenessNoteFa: z.string().optional(),
@@ -1227,6 +1238,8 @@ export function validateAndImportDiscoveryResponse(params: {
   acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
+  /** When true (default), preserves external AI queries verbatim instead of rewriting them offline. */
+  preserveExternalAiQueries?: boolean;
   hardConstraints?: {
     duration?: 'any' | 'short' | 'medium' | 'long';
     maxDays?: number;
@@ -1270,6 +1283,41 @@ export function validateAndImportDiscoveryResponse(params: {
     );
   }
 
+  // Enforce non-empty English/ASCII search tokens before executing local engines (BUG-05)
+  const queryLanguageErrors: string[] = [];
+  if (!hasValidEnglishSearchQuery(parsed.data.youtubeSearch.query)) {
+    queryLanguageErrors.push(
+      `کوئری YouTube Search فاقد عبارت جستجوی معتبر انگلیسی است («${parsed.data.youtubeSearch.query}»).`,
+    );
+  }
+  if (!hasValidEnglishSearchQuery(parsed.data.opportunityRadar.query)) {
+    queryLanguageErrors.push(
+      `کوئری Opportunity Radar فاقد عبارت جستجوی معتبر انگلیسی است («${parsed.data.opportunityRadar.query}»).`,
+    );
+  }
+  if (
+    parsed.data.pythonScout?.enabled &&
+    !hasValidEnglishSearchQuery(parsed.data.pythonScout.topic)
+  ) {
+    queryLanguageErrors.push(
+      `موضوع Python Scout هنگام فعال‌بودن باید انگلیسی معتبر باشد («${parsed.data.pythonScout.topic}»).`,
+    );
+  }
+  for (const [fanEngine, fanItems] of Object.entries(parsed.data.queryFanOut ?? {})) {
+    for (const item of fanItems ?? []) {
+      if (!hasValidEnglishSearchQuery(item.query)) {
+        queryLanguageErrors.push(
+          `کوئری زیرمجموعه ${fanEngine} (${item.angle}) فاقد عبارت معتبر انگلیسی است («${item.query}»).`,
+        );
+      }
+    }
+  }
+  if (queryLanguageErrors.length > 0) {
+    return { ok: false, errors: queryLanguageErrors, warnings };
+  }
+
+  // BUG-04: Preserve external AI queries verbatim by default; offline disambiguation is diagnostic-only unless explicitly opted into rewriting.
+  const preserveAiQueries = params.preserveExternalAiQueries ?? true;
   const ytQueryCheck = validateAndDisambiguateQuery({
     query: parsed.data.youtubeSearch.query,
     topic: params.topic,
@@ -1281,11 +1329,25 @@ export function validateAndImportDiscoveryResponse(params: {
     days: parsed.data.opportunityRadar.days,
   });
   if (ytQueryCheck.adjusted) {
-    warnings.push(`YouTube Search query normalized: ${ytQueryCheck.reasons.join(', ')}`);
+    warnings.push(
+      preserveAiQueries
+        ? `YouTube Search query diagnostic (${ytQueryCheck.reasons.join(', ')}); preserved verbatim.`
+        : `YouTube Search query normalized: ${ytQueryCheck.reasons.join(', ')}`,
+    );
   }
   if (radarQueryCheck.adjusted) {
-    warnings.push(`Opportunity Radar query normalized: ${radarQueryCheck.reasons.join(', ')}`);
+    warnings.push(
+      preserveAiQueries
+        ? `Opportunity Radar query diagnostic (${radarQueryCheck.reasons.join(', ')}); preserved verbatim.`
+        : `Opportunity Radar query normalized: ${radarQueryCheck.reasons.join(', ')}`,
+    );
   }
+  const finalYtQuery = preserveAiQueries
+    ? parsed.data.youtubeSearch.query.trim()
+    : ytQueryCheck.query;
+  const finalRadarQuery = preserveAiQueries
+    ? parsed.data.opportunityRadar.query.trim()
+    : radarQueryCheck.query;
 
   const channels = normalizeChannelTargets(parsed.data.channelAnalyzerTargets, warnings);
   const ytDiscoveryEvidence: DiscoveryYoutubeEvidenceEntry[] = (
@@ -1357,7 +1419,7 @@ export function validateAndImportDiscoveryResponse(params: {
 
   const ytPlan = {
     ...parsed.data.youtubeSearch,
-    query: ytQueryCheck.query,
+    query: finalYtQuery,
     duration: params.hardConstraints?.duration ?? parsed.data.youtubeSearch.duration,
     days:
       params.hardConstraints?.maxDays !== undefined
@@ -1368,7 +1430,7 @@ export function validateAndImportDiscoveryResponse(params: {
   };
   const radarPlan = {
     ...parsed.data.opportunityRadar,
-    query: radarQueryCheck.query,
+    query: finalRadarQuery,
     duration: params.hardConstraints?.duration ?? parsed.data.opportunityRadar.duration,
     language: params.hardConstraints?.language ?? (parsed.data.opportunityRadar.language || 'en'),
     region: params.hardConstraints?.regionCode ?? parsed.data.opportunityRadar.region ?? '',
@@ -1754,6 +1816,38 @@ export function validateAndImportCurationResponse(params: {
     }
   }
 
+  // BUG-11: Reconcile engineCoverage.relevantCount against actual valid selectedRecords after filtering fake/conflicting/duplicate IDs
+  if (parsed.data.engineCoverage && parsed.data.engineCoverage.length > 0) {
+    const actualSelectedByEngine: Record<EngineId, number> = {
+      youtubeSearch: acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length,
+      opportunityRadar: acceptedVideos.filter((v) => v.tab === 'opportunityRadar').length,
+      pythonScout: acceptedVideos.filter((v) => v.tab === 'pythonScout').length,
+      channelAnalyzer: acceptedChannels.length,
+    };
+    const reconciliationErrors: string[] = [];
+    for (const cov of parsed.data.engineCoverage) {
+      const actualSelected = actualSelectedByEngine[cov.engineId];
+      if (parsed.data.qualityPassed && cov.relevantCount !== actualSelected) {
+        reconciliationErrors.push(
+          `تعارض engineCoverage برای ${cov.engineId}: relevantCount (${cov.relevantCount}) با تعداد واقعی رکوردهای انتخاب‌شده در selectedRecords (${actualSelected}) برابر نیست.`,
+        );
+      } else if (!parsed.data.qualityPassed && cov.relevantCount > actualSelected) {
+        warnings.push(
+          `هشدار Stage B برای ${cov.engineId}: relevantCount (${cov.relevantCount}) از تعداد selectedRecords معتبر (${actualSelected}) بیشتر است.`,
+        );
+      }
+    }
+    if (reconciliationErrors.length > 0) {
+      return {
+        ok: false,
+        externalSources: [],
+        invalidRefsRejected,
+        errors: reconciliationErrors,
+        warnings,
+      };
+    }
+  }
+
   const externalSources = normalizeWebSources(parsed.data.externalSources, warnings);
   for (const src of externalSources) {
     knownEvidenceIds.add(src.url);
@@ -1905,6 +1999,48 @@ export function validateAndImportFollowupResponse(params: {
     };
   }
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+
+  // BUG-05: Enforce valid English query tokens on non-empty follow-up queries too
+  const followupQueryErrors: string[] = [];
+  if (
+    parsed.data.youtubeSearch &&
+    parsed.data.youtubeSearch.query.trim() &&
+    !hasValidEnglishSearchQuery(parsed.data.youtubeSearch.query)
+  ) {
+    followupQueryErrors.push(
+      `کوئری YouTube Search در Follow-up فاقد عبارت انگلیسی معتبر است («${parsed.data.youtubeSearch.query}»).`,
+    );
+  }
+  if (
+    parsed.data.opportunityRadar &&
+    parsed.data.opportunityRadar.query.trim() &&
+    !hasValidEnglishSearchQuery(parsed.data.opportunityRadar.query)
+  ) {
+    followupQueryErrors.push(
+      `کوئری Opportunity Radar در Follow-up فاقد عبارت انگلیسی معتبر است («${parsed.data.opportunityRadar.query}»).`,
+    );
+  }
+  if (
+    parsed.data.pythonScout?.enabled &&
+    !hasValidEnglishSearchQuery(parsed.data.pythonScout.topic)
+  ) {
+    followupQueryErrors.push(
+      `موضوع Python Scout در Follow-up فاقد عبارت انگلیسی معتبر است («${parsed.data.pythonScout.topic}»).`,
+    );
+  }
+  for (const [fanEngine, fanItems] of Object.entries(parsed.data.queryFanOut ?? {})) {
+    for (const item of fanItems ?? []) {
+      if (item.query.trim() && !hasValidEnglishSearchQuery(item.query)) {
+        followupQueryErrors.push(
+          `کوئری زیرمجموعه ${fanEngine} (${item.angle}) در Follow-up فاقد عبارت انگلیسی معتبر است («${item.query}»).`,
+        );
+      }
+    }
+  }
+  if (followupQueryErrors.length > 0) {
+    return { ok: false, externalSources: [], errors: followupQueryErrors, warnings };
+  }
+
   const externalSources = normalizeWebSources(parsed.data.externalSources ?? [], warnings);
   const channels = normalizeChannelTargets(parsed.data.channelAnalyzerTargets ?? [], warnings);
   const hasYtQuery = Boolean(parsed.data.youtubeSearch?.query.trim());
@@ -1912,15 +2048,26 @@ export function validateAndImportFollowupResponse(params: {
   const hasPythonTopic = Boolean(
     parsed.data.pythonScout?.enabled && parsed.data.pythonScout.topic.trim(),
   );
+  const hasFanOutQueries =
+    (parsed.data.queryFanOut?.youtubeSearch?.length ?? 0) > 0 ||
+    (parsed.data.queryFanOut?.opportunityRadar?.length ?? 0) > 0 ||
+    (parsed.data.queryFanOut?.pythonScout?.length ?? 0) > 0;
   const hasGapProgress = (parsed.data.gapProgress?.length ?? 0) > 0;
+  const hasStructuredPatch = Boolean(
+    (parsed.data.factClaims?.length ?? 0) > 0 ||
+      (parsed.data.rejectedRecords?.length ?? 0) > 0 ||
+      parsed.data.episodeBrief,
+  );
 
   if (
     !hasYtQuery &&
     !hasRadarQuery &&
     !hasPythonTopic &&
+    !hasFanOutQueries &&
     channels.ids.length === 0 &&
     externalSources.length === 0 &&
-    !hasGapProgress
+    !hasGapProgress &&
+    !hasStructuredPatch
   ) {
     return {
       ok: false,

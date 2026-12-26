@@ -1047,10 +1047,17 @@ export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
   },
   {
     id: 'contrast-template',
-    label: "formula contrast (it's not just X — it's Y / not only X but also Y)",
+    label: "formula contrast (it's not just X — it's Y / not merely X, but Y / less about X)",
     regex:
-      /\bit(?:'s|’s|\s+is)\s+not\s+just\s+[^.!?\n]{2,45}[—–-]\s*it(?:'s|’s|\s+is)\b|\bnot\s+only\s+[^.!?\n]{2,45},\s*but\s+also\b/gi,
-    replacementEn: 'say the stronger claim in one direct sentence',
+      /\b(?:it(?:'s|’s|\s+is)\s+)?not\s+(?:just|merely|simply)\s+[^.!?\n]{2,55}(?:[—–-]|,\s*(?:but|it(?:'s|’s|\s+is)))\s*(?:also\s+)?(?:it(?:'s|’s|\s+is)|a|an|the)?\b|\bnot\s+only\s+[^.!?\n]{2,45},\s*but\s+also\b|\bless\s+about\s+[^.!?\n]{2,40}\s+and\s+more\s+about\b/gi,
+    replacementEn: 'say the stronger claim in one direct sentence without antithesis formulas',
+  },
+  {
+    id: 'wp-aisigns-puffery',
+    label: 'WP:AISIGNS puffery (pivotal role / enduring legacy / stands as a testament / intricate interplay)',
+    regex:
+      /\b(?:stands?\s+as\s+a\s+(?:testament|beacon|reminder)|pivotal\s+role|enduring\s+legacy|serves?\s+as\s+a\s+(?:reminder|testament|catalyst|crucial)|underscore(?:s|d|ing)?\s+the\s+importance|paramount\s+importance|rich\s+tapestry|intricate\s+(?:interplay|dance|web))\b/gi,
+    replacementEn: 'state the measurable result or physical mechanism plainly',
   },
   {
     id: 'stock-analogy',
@@ -1092,7 +1099,7 @@ export const INFLATED_ING_TAIL_RE =
   /,\s+(?:highlighting|underscoring|marking|showcasing|revealing|signaling|cementing|illustrating|emphasizing)\s+(?:a|an|the|its|their|our)\s+(?:pivotal|crucial|major|new|remarkable|profound|fundamental|groundbreaking|historic|key|broader)\b/gi;
 
 export const EPISTEMIC_OVERCLAIM_RE =
-  /\b(?:100%\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?|proves?)|confirmed\s+aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|scientifically\s+proven\s+fact\s+that|know\s+for\s+sure|zero\s+doubts?\s+left|no\s+doubt\s+at\s+all|proves?\s+once\s+and\s+for\s+all|undisputed\s+fact)\b/gi;
+  /\b(?:100%\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?|proves?)|confirmed\s+(?:extraterrestrial\s+)?aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|conclusively\s+proves?|irrefutable\s+proof|scientifically\s+proven\s+fact\s+that|know\s+for\s+sure|zero\s+doubts?\s+left|no\s+doubt(?:s)?\s+(?:at\s+all|anywhere)|there\s+(?:is|are)\s+no\s+doubts?\b|undoubtedly\s+(?:proves?|confirms?|means?|aliens?|life)|proves?\s+(?:that\s+)?(?:alien\s+)?life\s+exists|proves?\s+once\s+and\s+for\s+all|undisputed\s+fact)\b/gi;
 
 export const STAGING_AND_VAGUE_ATTRIBUTION_RE =
   /\b(?:experts?\s+agree|many\s+scientists\s+believe|some\s+scientists\s+say|it\s+is\s+widely\s+believed|i(?:'m|’m|\s+am)\s+not\s+saying\s+[^.!?\n]{2,50}\bbut\b)\b/gi;

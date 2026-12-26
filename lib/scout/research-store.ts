@@ -467,6 +467,10 @@ type ResearchStore = Persisted & {
   setLastChannelAnalysis: (session: LastChannelAnalysisSession | null) => void;
   setProjectLiveCache: (projectId: string, entry: ProjectLiveResearchCacheEntry | null) => void;
   setProjectResearchSession: (projectId: string, session: ExternalResearchSession | null) => void;
+  discardPendingResearchPackage: (
+    projectId: string,
+    stage?: 'discovery' | 'curation' | 'followup',
+  ) => void;
   setProjectStudioPrefs: (projectId: string, patch: Partial<ProjectStudioPrefs>) => void;
   toggleSavedVideo: (video: Video) => void;
   ensureSavedVideo: (video: Video) => void;
@@ -1902,6 +1906,61 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     }
     set({ researchSessionsByProject: nextMap });
     persist(get(), 'search');
+  },
+
+  discardPendingResearchPackage(projectId, stage = 'discovery') {
+    if (
+      !projectId ||
+      projectId === '__proto__' ||
+      projectId === 'constructor' ||
+      projectId === 'prototype'
+    ) {
+      return;
+    }
+    const nextMap = { ...get().researchSessionsByProject };
+    const prev = Object.prototype.hasOwnProperty.call(nextMap, projectId)
+      ? nextMap[projectId]
+      : undefined;
+    if (!prev) return;
+    const imports = prev.imports ?? [];
+    let latestValid: (typeof imports)[number] | undefined;
+    for (let i = imports.length - 1; i >= 0; i -= 1) {
+      const imp = imports[i];
+      if (imp.stage === stage && imp.valid) {
+        latestValid = imp;
+        break;
+      }
+    }
+    if (!latestValid) return;
+    const latestImportMs = Date.parse(latestValid.importedAt);
+    const cleanedPackages = (prev.packages ?? []).filter((pkg) => {
+      if (pkg.stage !== stage) return true;
+      if (pkg.requestId === latestValid.requestId) return true;
+      const pkgMs = Date.parse(pkg.createdAt);
+      if (Number.isFinite(latestImportMs) && Number.isFinite(pkgMs) && pkgMs > latestImportMs) {
+        return false;
+      }
+      return true;
+    });
+    const hasCuration =
+      prev.audit.acceptedVideos.length > 0 ||
+      prev.audit.acceptedChannels.length > 0 ||
+      (prev.audit.engineCoverage?.length ?? 0) > 0;
+    const restoredWorkflow: ExternalResearchSession['workflowState'] = hasCuration
+      ? prev.sufficiencyMet
+        ? 'ready_for_prompt'
+        : 'curation_response_validated'
+      : prev.researchSnapshot
+        ? 'local_research_complete'
+        : 'discovery_response_validated';
+    nextMap[projectId] = {
+      ...prev,
+      packages: cleanedPackages,
+      activeRequestId: latestValid.requestId,
+      workflowState: restoredWorkflow,
+    };
+    set({ researchSessionsByProject: nextMap });
+    persist(get(), 'search', true);
   },
 
   setProjectStudioPrefs(projectId, patch) {
