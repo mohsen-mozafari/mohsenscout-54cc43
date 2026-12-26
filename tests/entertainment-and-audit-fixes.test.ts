@@ -402,9 +402,9 @@ void test('V2.1 and CosyVoice v4 subtle consistency fixes hold across storage, p
       updatedAt: 1,
     },
   });
-  assert.match(stageD.promptText, /~152 wpm/);
-  assert.doesNotMatch(stageD.promptText, /24–36 word explanations/);
-  assert.match(stageD.promptText, /NO fixed joke quota/);
-  assert.match(stageD.promptText, /prominent AI-generated music/);
-  assert.match(stageD.promptText, /local GGUF\/C\+\+ test BEFORE production/);
+  assert.match(stageD.content, /~152 wpm/);
+  assert.doesNotMatch(stageD.content, /24–36 word explanations/);
+  assert.match(stageD.content, /NO fixed joke quota/);
+  assert.match(stageD.content, /prominent AI-generated music/);
+  assert.match(stageD.content, /local GGUF\/C\+\+ test BEFORE production/);
 });
