@@ -92,7 +92,7 @@ export const CHANNEL_IDENTITY = {
   coreValues: ['Wonder', 'Knowledge', 'Trust'] as const,
   epistemicStandard: 'Epistemic Honesty',
   personality:
-    'Scientific at its core, cinematic in experience, conversational and occasionally wry when earned — space-science ENTERTAINMENT with real curiosity and warmth, NEVER a dry academic textbook, university lecture, or press release.',
+    'Space-Science ENTERTAINMENT first, rock-solid science underneath (~60% story, wonder, concrete everyday analogies, sharp curiosity hooks, and natural dry wit / ~40% light, accurate science). Warm, energetic, and genuinely fun to watch — NEVER a dry academic textbook, university lecture, or press release.',
   evergreenFreshMix:
     'Channel-wide long-term portfolio target across ALL uploads (NOT a rule for any single video): ~75% evergreen / ~25% timely discoveries. Each fresh discovery video should still carry lasting scientific insight.',
   epistemicLayers: ['What We Know', 'What It Means', "What We Still Don't Know"] as const,
@@ -111,8 +111,12 @@ export const CHANNEL_IDENTITY = {
   ] as const,
   visualPipeline2D:
     '2D-first solo pipeline (Cavalry vector/motion graphics, Natron compositing, Affinity assets, Filmora edit, Audacity audio, Shutter Encoder, HandBrake — NO Blender or 3D dependency).',
+  visualIdentity2DPalette:
+    'Kurzgesagt-inspired 2D Flat Vector (clean, modern, geometric, vibrant yet credible documentary — NOT childish, NOT game-y, NOT extreme neon, NOT 3D CGI). Vector palette ratios: Deep Navy #101B3C (35%), Electric Blue #1050CC (18%), White #FFFFFF (7%) [60% brand base]; Plasma Cyan #00D9FF (12%), Cosmic Violet #9857FF (7%), Mint Green #45E0B0 (6%) [25% cool]; Brand Red #FF3B1D (8%), Solar Yellow #FFD43B (7%) [15% warm accents].',
+  visualFootageBlendingRule:
+    'Blend 2D vector with real NASA/ESA/telescope footage in 2 ways (full-scene cuts between vector & real footage, OR clean vector overlays/orbits/arrows on footage). Keep real footage colors natural — NEVER tint real footage to match the palette. Use semi-transparent Deep Navy panels + white text on footage; cyan/yellow trajectories; red key highlights. Scene tint guide: Earth/atmospheres (blue/cyan/white), Mars (navy/cyan/controlled red), Sun/stars (yellow/white/orange), galaxies/nebulae (violet/blue/cyan), spacecraft (blue/white/cyan/yellow), diagrams (controlled cyan/green/yellow/red).',
   humorRule:
-    'Occasional dry, intelligent, understated verbal or situational humor only when it clarifies science or sharpens pacing. Never mock viewers/scientists, never weaken accuracy, never turn planets into permanent mascots, and skip humor on tragic or sensitive topics.',
+    'Natural, intelligent, understated verbal or situational humor (~1 smile or relatable analogy every 60–75s when earned) that clarifies science and keeps pacing lively. Never mock viewers/scientists, never weaken accuracy, never turn planets into permanent mascots, and skip humor on tragic or sensitive topics.',
   uapBoundary:
     'Search for life is core science; never declare life confirmed without sufficient evidence. Cover UAP only when real scientific data/questions exist — unknown never equals alien.',
   licenseRule:
@@ -540,7 +544,11 @@ export function detectChannelPillarDetailed(text: string): PillarDetectionResult
     matchedTerms: matches[p.id],
   })).sort((a, b) => b.score - a.score);
 
-  const top = ranked[0] ?? { id: 'defies_expectations' as const, score: 0, matchedTerms: [] };
+  const top = ranked[0] ?? {
+    id: 'defies_expectations' as const,
+    score: 0,
+    matchedTerms: [],
+  };
   const second = ranked[1];
   const tied = top.score > 0 && second !== undefined && Math.abs(second.score - top.score) <= 0.01;
   const confidence: PillarDetectionResult['confidence'] =
@@ -586,6 +594,22 @@ export function detectNarrativeMode(
     'k2-18b',
     'hubble tension',
     'fermi paradox',
+    'voyager',
+    'flyby',
+    'reanalysis',
+    'storm',
+    'missing',
+    'only visited',
+    'never went back',
+    'why havent we',
+    "why haven't we",
+    'wrong day',
+    'knocked',
+    'secret',
+    'hidden',
+    'puzzle',
+    'clue',
+    'suspect',
     'راز',
     'سیگنال',
     'حیات فرازمینی',
@@ -609,7 +633,6 @@ export function detectNarrativeMode(
     'wormhole',
     'event horizon',
     'inside',
-    'why',
     'چگونه',
     'مکانیزم',
     'مقیاس',
@@ -619,7 +642,7 @@ export function detectNarrativeMode(
   ];
   const invScore = investigationTriggers.filter((kw) => keywordMatchesText(normalized, kw)).length;
   const mechScore = mechanismTriggers.filter((kw) => keywordMatchesText(normalized, kw)).length;
-  if (invScore > mechScore) return 'investigation';
+  if (invScore >= 2 || invScore > mechScore) return 'investigation';
   if (pillar === 'cosmic_mysteries' && mechScore <= invScore) return 'investigation';
   return 'mechanism_scale';
 }
@@ -869,6 +892,7 @@ export const COSYVOICE_SECTION_MAP_EN = [
 export const TONE_TO_COSYVOICE_CODES: Readonly<
   Record<string, readonly CosyVoiceInstructionCode[]>
 > = {
+  entertainment: ['C', 'B', 'I', 'J', 'F', 'G', 'P'],
   cinematic: ['B', 'E', 'F', 'P'],
   scientific: ['A', 'D', 'O', 'P'],
   storytelling: ['B', 'G', 'F', 'Q'],
@@ -889,10 +913,10 @@ export function selectContextCosyVoiceCodes(params: {
   narrativeMode: ResolvedNarrativeModeId;
   mode: string;
 }): CosyVoiceInstructionCode[] {
-  const base = [...(TONE_TO_COSYVOICE_CODES[params.tone] ?? ['A', 'B', 'D', 'P'])];
+  const base = [...(TONE_TO_COSYVOICE_CODES[params.tone] ?? ['C', 'B', 'I', 'J', 'F', 'P'])];
   if (params.mode === 'short') {
     const shortList: CosyVoiceInstructionCode[] = [
-      params.tone === 'mindblowing' ? 'C' : 'B',
+      params.tone === 'mindblowing' || params.tone === 'entertainment' ? 'C' : 'B',
       params.pillar === 'worlds_beyond_earth'
         ? 'N'
         : params.narrativeMode === 'investigation'
@@ -903,15 +927,15 @@ export function selectContextCosyVoiceCodes(params: {
     return Array.from(new Set(shortList));
   }
   if (params.pillar === 'worlds_beyond_earth' && !base.includes('N')) {
-    base.splice(Math.min(2, base.length), 0, 'N');
+    base.splice(Math.min(3, base.length), 0, 'N');
   }
   if (params.narrativeMode === 'investigation' && !base.includes('G')) {
-    base.splice(Math.min(2, base.length), 0, 'G');
+    base.splice(Math.min(3, base.length), 0, 'G');
   }
   if (params.pillar === 'defies_expectations' && params.mode === 'long' && !base.includes('O')) {
-    base.splice(Math.min(2, base.length), 0, 'O');
+    base.splice(Math.min(3, base.length), 0, 'O');
   }
-  return Array.from(new Set(base)).slice(0, 5);
+  return Array.from(new Set(base)).slice(0, 6);
 }
 
 // Machine-extractable Output Isolation Delimiters — shared by prompt generator & offline AI checker
@@ -932,15 +956,17 @@ export const OUTPUT_DELIMITERS = {
 // by BOTH project-prompt.ts (generation rules) AND humanizer-audit.ts (detector & fix prompt).
 export const SHARED_SCRIPT_RULES = {
   targetSentenceWordsMin: 8,
-  targetSentenceWordsMax: 18,
-  maxSpokenSentenceWords: 24,
-  criticalSentenceWords: 34,
+  targetSentenceWordsMax: 16,
+  maxSpokenSentenceWords: 22,
+  criticalSentenceWords: 30,
   minBurstinessStdDev: 3.2,
   maxConsecutiveSimilarLengthRun: 3,
   similarLengthToleranceWords: 2,
   maxEmDashesPer500Words: 2,
   maxExclamationsPer500Words: 2,
   maxRhetoricalQuestionsPer150Words: 2,
+  maxTricolonsPerScript: 3,
+  defaultSpeakerWpm: 152,
   minContractionWordsThreshold: 45,
   maxBowTieCloserRatio: 0.45,
   maxRepeatedStarterRatio: 0.35,
@@ -1165,10 +1191,11 @@ export function buildOptimizedChannelIdentityMasterText(params: {
     '- **11-Item Claim–Evidence Ledger (for load-bearing claims, title/thumb promises, numbers & disputes):** (1) claim & segment; (2) authoritative source; (3) exact data/observation/image; (4) limits / what it does NOT prove; (5) publish date AND event date; (6) status (observed/measured/accepted/hypothesis/disputed/unknown); (7) credible alternatives & evidence; (8) uncertainty/error bars/instrument limits; (9) open unknowns; (10) visual category label; (11) asset source, license, commercial rights, credit line (+ music/SFX/font).',
     '- **Error Correction:** Re-verify primary sources; disclose in description + pinned comment; log internally; trim via Studio or post linked correction if core conclusion breaks.',
     '',
-    '### 7. Visuals, 2D Solo Pipeline, AI Roles, Licensing & Policy',
-    `- **Visuals:** 3 languages (real mission/telescope imagery, clean 2D diagrams, restrained atmospheric art). Overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}.`,
-    `- **2D Solo Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D} (Cavalry, Natron, Affinity, Filmora, Audacity, Shutter Encoder, HandBrake; NO Blender/3D).`,
-    `- **Humor:** ${CHANNEL_IDENTITY.humorRule} No planet mascots; no humor over tragedy/danger. **7 AI Roles (human holds editorial authority):** research, devil's advocate, script/structure, packaging, visual ideation, QC audit, cloned self-voice.`,
+    '### 7. Visuals, 2D Flat-Vector Brand Identity, AI Roles, Licensing & Policy',
+    `- **Visual Style & Palette (Fixed Brand Standard):** ${CHANNEL_IDENTITY.visualIdentity2DPalette}`,
+    `- **Real Footage Blending (CRITICAL):** ${CHANNEL_IDENTITY.visualFootageBlendingRule}`,
+    `- **Evidence Overlays (non-spoken):** ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Solo Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D}`,
+    `- **Humor & Entertainment Cadence:** ${CHANNEL_IDENTITY.humorRule} No planet mascots; no humor over tragedy/danger. **7 AI Roles (human holds editorial authority):** research, devil's advocate, script/structure, packaging, visual ideation, QC audit, cloned self-voice.`,
     `- **Asset & License Log (per file):** ${CHANNEL_IDENTITY.licenseRule} Track URL, rights holder, license, commercial use, credit placement, edits, date. **ESA general:** no commercial/entertainment without written permission OR \`CC BY-SA 3.0 IGO\`. **ESA/Webb (\`CC BY 4.0\`):** visible **on-screen or end-credit** required (description alone insufficient). **NASA:** US-gov PD except contractors/logos/endorsements/people.`,
     `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} One honest Title+Thumb+0–5s Hook promise. SEO: Spoken Transcript/CC > Title (<60ch, keyword first 3–5 words) > Desc (keyword first 100–150ch, 200–250w, 00:00 chapters) > 3–5 Tags > 3–5 Hashtags (<=60).`,
     ...(includeTopicGate
@@ -1226,8 +1253,8 @@ export function buildCompactChannelIdentityMasterText(params: {
     `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh discoveries across catalog (never a rule for one video).`,
     `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,
     `- **Arc & Epistemic Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source hierarchy: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI > mission briefings > news context only.`,
-    `- **Visuals & Licensing:** 2D solo pipeline (Cavalry, Natron, Affinity, Filmora, Audacity; NO Blender/3D). Non-spoken overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **ESA/Webb (\`CC BY 4.0\`)** requires visible **on-screen/end-credit**; ESA general excludes commercial without permission or \`CC BY-SA 3.0 IGO\`; log every asset license.`,
-    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} One honest Title+Thumb+0–5s Hook promise. Humor: subtle earned wit only, zero planet mascots, zero humor on tragedy.`,
+    `- **Visuals & Brand Palette:** 2D Flat Vector (Kurzgesagt-inspired, NOT childish/3D): \`#101B3C\` 35%, \`#1050CC\` 18%, \`#FFFFFF\` 7%, \`#00D9FF\` 12%, \`#9857FF\` 7%, \`#45E0B0\` 6%, \`#FF3B1D\` 8%, \`#FFD43B\` 7%. Keep NASA/ESA footage natural; navy panel + white text. **ESA/Webb (\`CC BY 4.0\`):** on-screen/end-credit.`,
+    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} Honest Title+Thumb+0–5s Hook. Earned wit (~every 60–75s), no mascots/tragedy humor.`,
   ].join('\n');
 }
 
@@ -1321,6 +1348,12 @@ export function buildChannelAndCosyVoiceBlock(params: {
     } else if (params.mode === 'titles' || params.mode === 'audit') {
       parts.push(buildCompactCosyVoiceQuickMapText(selectedCosyCodes));
     } else {
+      if (selectedCosyCodes.length > 0) {
+        parts.push(
+          `**Episode Voice Priority (~${SHARED_SCRIPT_RULES.defaultSpeakerWpm} WPM for realistic timestamps):** Prioritize **${selectedCosyCodes.join(', ')}** (mix lively hook/wit/wonder beats — do NOT stay stuck on A/D).`,
+          '',
+        );
+      }
       parts.push(buildOptimizedCosyVoiceMasterText());
     }
   } else if (params.includeCosyVoicePlan && params.workflow === 'phase1') {
@@ -1377,14 +1410,16 @@ export function buildSharedExactConstraintsText(): string {
   const r = SHARED_SCRIPT_RULES;
   return [
     `  - **Exact Numeric Pass-100 Constraints (Verified by In-App Detector):**`,
-    `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, preferred cap **${r.maxSpokenSentenceWords} words** (rare dense clause max ${r.criticalSentenceWords} words; split anything longer).`,
-    `    - Rhythm / burstiness: mix crisp 3–6 word beats with 14–18 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**). **Per-paragraph rhythm rule:** in every paragraph of 4+ sentences, include at least ONE short 3–6 word sentence or one 16–22 word sentence — NEVER write ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${r.similarLengthToleranceWords} words of each other (Bad: 11w, 10w, 12w, 11w. Good: 11w, 4w, 16w, 10w).`,
+    `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard preferred cap **${r.maxSpokenSentenceWords} words** (rare dense clause max ${r.criticalSentenceWords} words; split anything longer for clean CosyVoice breath!).`,
+    `    - Rhythm / burstiness: mix crisp 3–6 word beats with 12–16 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**). **Per-paragraph rhythm rule:** in every paragraph of 4+ sentences, include at least ONE short 3–6 word sentence or one 15–20 word sentence — NEVER write ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${r.similarLengthToleranceWords} words of each other (Bad: 11w, 10w, 12w, 11w. Good: 11w, 4w, 16w, 10w).`,
+    `    - Tricolon cap: max **${r.maxTricolonsPerScript} "X, Y, and Z" three-item stacks** across the whole script (pick 2 vivid details instead!).`,
+    `    - Realistic chapter timestamps: compute chapter lengths using **~${r.defaultSpeakerWpm} spoken words/min** (e.g., 2,200 words ≈ **14:25**, NOT 13:20).`,
     `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
     `    - Exclamation cap: max **${r.maxExclamationsPer500Words} \`!\` per ~500 words**.`,
     `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,
     `    - Natural contractions: REQUIRED in spoken English (\`it's, don't, doesn't, we're, that's, can't, wouldn't\`).`,
     `    - Bow-tie paragraph closers: keep **under ${Math.round(r.maxBowTieCloserRatio * 100)}%** of paragraphs ending with a neat summary/slogan sentence.`,
-    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`m/s^2\`, \`km/s\`, \`ly\`, \`-180C\`, \`3x\`, \`%\`, \`vs.\`, \`e.g.\`) inside spoken narration. If inline CosyVoice tokens are used, keep ONLY sparse \`[breath]\` or strictly balanced \`<strong>...</strong>\` — ZERO editing brackets (\`[B-ROLL]\`, \`[SFX]\`, \`[COSYVOICE X]\`, \`[PAUSE]\`).`,
+    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`m/s^2\`, \`km/s\`, \`ly\`, \`-180C\`, \`3x\`, \`%\`, \`vs.\`, \`e.g.\`) inside spoken narration. If inline CosyVoice tokens are used, keep ONLY sparse \`[breath]\` / earned \`[laughter]\` or strictly balanced \`<strong>...</strong>\` — ZERO editing brackets (\`[B-ROLL]\`, \`[SFX]\`, \`[COSYVOICE X]\`, \`[PAUSE]\`).`,
     `    - Zero unhedged overclaims (*"100% certain"*, *"know for sure"*, *"definitely aliens"*, *"every scientist agrees"*, *"proves beyond a doubt"*).`,
   ].join('\n');
 }

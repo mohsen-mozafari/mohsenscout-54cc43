@@ -831,7 +831,10 @@ export function auditEnglishScriptForHumanAndTts(
       }
     }
     if (runLen > rules.maxConsecutiveSimilarLengthRun) {
-      uniformRuns.push({ startIdx: runStartIdx, endIdx: sentenceLengths.length - 1 });
+      uniformRuns.push({
+        startIdx: runStartIdx,
+        endIdx: sentenceLengths.length - 1,
+      });
     }
 
     if (uniformRuns.length > 0) {
@@ -1162,7 +1165,11 @@ export function auditEnglishScriptForHumanAndTts(
     const start = Math.min(paraStart, Math.max(0, laughterMatch.index - 180));
     const end = Math.max(paraEnd, Math.min(scriptToAudit.length, laughterMatch.index + 180));
     const windowText = scriptToAudit.slice(start, end);
-    if (SERIOUS_TONE_RE.test(windowText)) {
+    const sanitizedWindow = windowText.replace(
+      /\bdead\s+(?:system|planet|moon|star|world|zone|core|silence|giveaway|end|weight|battery|signal|space|rock|ice|galaxy|nebula|atmosphere|orbit|surface|ocean|magnetic\s+field|interior|volcano|crater)\b/gi,
+      'inactive feature',
+    );
+    if (SERIOUS_TONE_RE.test(sanitizedWindow)) {
       seriousLaughterSnippets.push(`"${truncateQuote(windowText, 95)}"`);
     }
   }
@@ -1648,7 +1655,11 @@ export interface TwoFileNarrationConsistencyReport {
   missingInClean: string[];
   extraInClean: string[];
   orderMismatchCount: number;
-  invalidInstructions: Array<{ sectionLabel: string; code: string; instruction: string }>;
+  invalidInstructions: Array<{
+    sectionLabel: string;
+    code: string;
+    instruction: string;
+  }>;
   pauseTagCount: number;
   cleanMetadataLeaks: string[];
   issues: TwoFileConsistencyIssue[];
@@ -1665,7 +1676,10 @@ interface ParsedCosySection {
 const COSY_SECTION_HEADER_RE = /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/;
 const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
 const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
-  { label: 'timestamp', regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g },
+  {
+    label: 'timestamp',
+    regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g,
+  },
   { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Z0-9]+\]/gi },
   { label: 'Instruction:', regex: /^\s*Instruction\s*:/gim },
   { label: 'Text to synthesize:', regex: /^\s*Text to synthesize\s*:/gim },
@@ -2052,8 +2066,11 @@ export function validateTwoFileNarrationConsistency(
     };
   }
 
-  const invalidInstructions: Array<{ sectionLabel: string; code: string; instruction: string }> =
-    [];
+  const invalidInstructions: Array<{
+    sectionLabel: string;
+    code: string;
+    instruction: string;
+  }> = [];
   for (const sec of sections) {
     if (!isCosyInstructionValid(sec.code, sec.instruction, allowBrief)) {
       invalidInstructions.push({
@@ -2312,11 +2329,22 @@ export function validateTwoFileNarrationConsistency(
     });
   }
 
-  const hasTopTitle = /^(?:Winning\s+Title|Title)\s*:/im.test(unwrappedCosy);
-  const hasTopThumb = /^Thumbnail(?:\s+Text|\s+Visual)?\s*:/im.test(unwrappedCosy);
+  const hasTopTitle =
+    /^(?:[-*•]\s*)?(?:\*\*)?(?:Winning\s+Title|Title)(?:\s*\([^)]*\))?\s*:?(?:\*\*)?\s*[:-]?\s*\S/im.test(
+      unwrappedCosy,
+    ) || /(?:Winning\s+Title|Title)[^\n:]{0,20}:\s*\S/i.test(unwrappedCosy);
+  const hasTopThumb =
+    /^(?:[-*•]\s*)?(?:\*\*)?Thumbnail(?:\s+(?:Text|Visual|Concept))?(?:\s*\([^)]*\))?\s*:?(?:\*\*)?\s*[:-]?\s*\S/im.test(
+      unwrappedCosy,
+    ) || /Thumbnail(?:\s+(?:Text|Visual|Concept))?[^\n:]{0,30}:\s*\S/i.test(unwrappedCosy);
   const hasTopPackaging = hasTopTitle && hasTopThumb;
-  const hasBottomDesc = /^(?:Description|YouTube\s+Description)\s*:/im.test(unwrappedCosy);
-  const hasBottomChapters = /(?:^Chapters?\s*:|^\s*00:00\b)/im.test(unwrappedCosy);
+  const hasBottomDesc =
+    /^(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+)?Description(?:\s*\([^)]*\))?\s*:?(?:\*\*)?/im.test(
+      unwrappedCosy,
+    );
+  const hasBottomChapters = /(?:^(?:[-*•]\s*)?(?:\*\*)?Chapters?\s*:|^\s*00:00\b)/im.test(
+    unwrappedCosy,
+  );
   const hasBottomSeo = hasBottomDesc && hasBottomChapters;
   if (sections.length > 0 && (!hasTopPackaging || !hasBottomSeo)) {
     const missingParts = [
@@ -2336,7 +2364,9 @@ export function validateTwoFileNarrationConsistency(
   }
 
   // Enforce YouTube Tags (<= 5) and Hashtags (<= 5; >60 invalidates all hashtags) caps in BOTTOM SEO
-  const tagsLineMatch = unwrappedCosy.match(/^\s*Tags?\s*:\s*(.+)$/im);
+  const tagsLineMatch = unwrappedCosy.match(
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?Tags?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im,
+  );
   if (tagsLineMatch?.[1]) {
     const tagItems = tagsLineMatch[1]
       .split(/[,;|]/)
@@ -2354,7 +2384,9 @@ export function validateTwoFileNarrationConsistency(
     }
   }
 
-  const hashtagsLineMatch = unwrappedCosy.match(/^\s*Hashtags?\s*:\s*(.+)$/im);
+  const hashtagsLineMatch = unwrappedCosy.match(
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?Hashtags?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im,
+  );
   if (hashtagsLineMatch?.[1]) {
     const rawHashtagLine = hashtagsLineMatch[1].trim();
     const hashMatches = rawHashtagLine.match(/#[^\s,;#]+/g);

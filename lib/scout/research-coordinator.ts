@@ -164,7 +164,12 @@ export function discoverTopChannelsFromLocalData(params: {
   // Score and aggregate candidates across all 3 discovery engines (corroboration + topic coherence)
   const pool = new Map<
     string,
-    { target: string; bestScore: number; engines: Set<EngineId>; occurrences: number }
+    {
+      target: string;
+      bestScore: number;
+      engines: Set<EngineId>;
+      occurrences: number;
+    }
   >();
   const registerCandidate = (
     targetRaw: string | null | undefined,
@@ -455,7 +460,10 @@ function isTimeoutErrorMessage(err: unknown): boolean {
   return /timeout|timed?\s*out|aborted/i.test(msg);
 }
 
-function cleanQueryAfterPersianStrip(raw: string): { query: string; adjusted: boolean } {
+function cleanQueryAfterPersianStrip(raw: string): {
+  query: string;
+  adjusted: boolean;
+} {
   const hasPersian = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(raw);
   if (!hasPersian) return { query: raw.trim(), adjusted: false };
   const cleaned = raw
@@ -571,7 +579,10 @@ function recordQueryFanOutHit(
   query: string,
   angle: string,
 ) {
-  const cur = map.get(videoId) ?? { queries: new Set<string>(), angles: new Set<string>() };
+  const cur = map.get(videoId) ?? {
+    queries: new Set<string>(),
+    angles: new Set<string>(),
+  };
   if (query.trim()) cur.queries.add(query.trim());
   if (angle.trim()) cur.angles.add(angle.trim());
   map.set(videoId, cur);
@@ -741,7 +752,11 @@ export async function runFourLocalEnginesFromPlan(params: {
     : plan.pythonScout.topic || params.topic;
 
   const isAllOffTopicNoise = (
-    items: ReadonlyArray<{ title: string; channel: string; durationSec?: number | null }>,
+    items: ReadonlyArray<{
+      title: string;
+      channel: string;
+      durationSec?: number | null;
+    }>,
   ) => {
     if (items.length < 3 || topicProfile.coreTerms.length === 0) return false;
     let relevant = 0;
@@ -1369,7 +1384,13 @@ export async function runFourLocalEnginesFromPlan(params: {
     );
     const scoredVideoCandidates = new Map<
       string,
-      { videoId: string; title: string; channel: string; description: string; priority: number }
+      {
+        videoId: string;
+        title: string;
+        channel: string;
+        description: string;
+        priority: number;
+      }
     >();
     const upsertVideoCandidate = (
       videoId: string | null | undefined,
@@ -2202,7 +2223,7 @@ export function evaluateLocalCompletenessGate(params: {
       unresolvedClaims > 0
         ? `ممیزی Stage B دارای ${unresolvedClaims} ارجاع نامعتبر/حل‌نشده است؛ تا رفع این خطا پرامپت نهایی آماده نمی‌شود.`
         : !coverageValid
-          ? 'پوشش ۴ موتور در Stage B ناقص، تکراری یا ناسازگار با اسنپ‌شات است؛ پرامپت نهایی مسدود شد.'
+          ? `پرامپت نهایی مسدود شد (${coverageDetailFa})`
           : 'هیچ رکورد مفیدی در Stage B انتخاب نشده است؛ یک ممیزی دقیق‌تر یا Follow-up انجام دهید.';
   } else if (curationAttempted && (!qualityPassedFlag || refinementNeededFlag)) {
     status = 'incomplete';

@@ -144,41 +144,89 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
   enTokens: readonly string[];
   queryPhrase: string;
 }> = [
-  { faPattern: /ماده\s*تاریک/, enTokens: ['dark', 'matter'], queryPhrase: 'dark matter' },
-  { faPattern: /انرژی\s*تاریک/, enTokens: ['dark', 'energy'], queryPhrase: 'dark energy' },
-  { faPattern: /سیاه\s*چاله|سیاهچاله/, enTokens: ['black', 'hole'], queryPhrase: 'black hole' },
+  {
+    faPattern: /ماده\s*تاریک/,
+    enTokens: ['dark', 'matter'],
+    queryPhrase: 'dark matter',
+  },
+  {
+    faPattern: /انرژی\s*تاریک/,
+    enTokens: ['dark', 'energy'],
+    queryPhrase: 'dark energy',
+  },
+  {
+    faPattern: /سیاه\s*چاله|سیاهچاله/,
+    enTokens: ['black', 'hole'],
+    queryPhrase: 'black hole',
+  },
   {
     faPattern: /تلسکوپ\s*(?:جیمز\s*)?وب|جیمز\s*وب/,
     enTokens: ['jwst', 'webb', 'telescope'],
     queryPhrase: 'James Webb Space Telescope JWST',
   },
-  { faPattern: /تلسکوپ\s*هابل|هابل/, enTokens: ['hubble'], queryPhrase: 'Hubble Space Telescope' },
+  {
+    faPattern: /تلسکوپ\s*هابل|هابل/,
+    enTokens: ['hubble'],
+    queryPhrase: 'Hubble Space Telescope',
+  },
   { faPattern: /مریخ/, enTokens: ['mars', 'martian'], queryPhrase: 'Mars' },
   {
     faPattern: /قمر\s*اروپا|اروپا/,
     enTokens: ['europa', 'jupiter', 'ocean'],
     queryPhrase: 'Europa moon',
   },
-  { faPattern: /تیتان/, enTokens: ['titan', 'saturn'], queryPhrase: 'Titan moon Saturn' },
-  { faPattern: /انسلادوس/, enTokens: ['enceladus', 'plume'], queryPhrase: 'Enceladus moon' },
+  {
+    faPattern: /تیتان/,
+    enTokens: ['titan', 'saturn'],
+    queryPhrase: 'Titan moon Saturn',
+  },
+  {
+    faPattern: /انسلادوس/,
+    enTokens: ['enceladus', 'plume'],
+    queryPhrase: 'Enceladus moon',
+  },
   { faPattern: /زحل/, enTokens: ['saturn', 'rings'], queryPhrase: 'Saturn' },
   { faPattern: /مشتری/, enTokens: ['jupiter'], queryPhrase: 'Jupiter' },
-  { faPattern: /زهره|ناهید/, enTokens: ['venus'], queryPhrase: 'Venus atmosphere' },
+  {
+    faPattern: /زهره|ناهید/,
+    enTokens: ['venus'],
+    queryPhrase: 'Venus atmosphere',
+  },
   { faPattern: /عطارد/, enTokens: ['mercury'], queryPhrase: 'Mercury planet' },
   { faPattern: /اورانوس/, enTokens: ['uranus'], queryPhrase: 'Uranus planet' },
   { faPattern: /نپتون/, enTokens: ['neptune'], queryPhrase: 'Neptune planet' },
-  { faPattern: /پلوتو/, enTokens: ['pluto'], queryPhrase: 'Pluto dwarf planet' },
+  {
+    faPattern: /پلوتو/,
+    enTokens: ['pluto'],
+    queryPhrase: 'Pluto dwarf planet',
+  },
   {
     faPattern: /فراخورشیدی|سیاره\s*فراخورشیدی/,
     enTokens: ['exoplanet', 'habitable'],
     queryPhrase: 'exoplanet',
   },
-  { faPattern: /ابرنواختر|سوپرنوا/, enTokens: ['supernova'], queryPhrase: 'supernova' },
-  { faPattern: /ستاره\s*نوترونی/, enTokens: ['neutron', 'star'], queryPhrase: 'neutron star' },
+  {
+    faPattern: /ابرنواختر|سوپرنوا/,
+    enTokens: ['supernova'],
+    queryPhrase: 'supernova',
+  },
+  {
+    faPattern: /ستاره\s*نوترونی/,
+    enTokens: ['neutron', 'star'],
+    queryPhrase: 'neutron star',
+  },
   { faPattern: /مگنتار/, enTokens: ['magnetar'], queryPhrase: 'magnetar' },
-  { faPattern: /تپ[\s‌]*اختر|پولسار/, enTokens: ['pulsar'], queryPhrase: 'pulsar' },
+  {
+    faPattern: /تپ[\s‌]*اختر|پولسار/,
+    enTokens: ['pulsar'],
+    queryPhrase: 'pulsar',
+  },
   { faPattern: /اختروش|کوازار/, enTokens: ['quasar'], queryPhrase: 'quasar' },
-  { faPattern: /کهکشان/, enTokens: ['galaxy', 'galaxies'], queryPhrase: 'galaxy' },
+  {
+    faPattern: /کهکشان/,
+    enTokens: ['galaxy', 'galaxies'],
+    queryPhrase: 'galaxy',
+  },
   { faPattern: /سحابی/, enTokens: ['nebula'], queryPhrase: 'nebula' },
   {
     faPattern: /بیگ\s*بنگ|مهبانگ/,
@@ -190,7 +238,11 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['gravitational', 'waves', 'ligo'],
     queryPhrase: 'gravitational waves LIGO',
   },
-  { faPattern: /کرم\s*چاله|کرمچاله/, enTokens: ['wormhole'], queryPhrase: 'wormhole physics' },
+  {
+    faPattern: /کرم\s*چاله|کرمچاله/,
+    enTokens: ['wormhole'],
+    queryPhrase: 'wormhole physics',
+  },
   {
     faPattern: /اتساع\s*زمان|نسبیت/,
     enTokens: ['relativity', 'time', 'dilation'],
@@ -206,7 +258,11 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['sun', 'solar', 'parker'],
     queryPhrase: 'Sun solar physics',
   },
-  { faPattern: /ماه/, enTokens: ['moon', 'lunar', 'artemis'], queryPhrase: 'Moon lunar science' },
+  {
+    faPattern: /ماه/,
+    enTokens: ['moon', 'lunar', 'artemis'],
+    queryPhrase: 'Moon lunar science',
+  },
   {
     faPattern: /شفق\s*قطبی/,
     enTokens: ['aurora', 'geomagnetic'],
@@ -224,7 +280,11 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['universe', 'timeline'],
     queryPhrase: 'cosmic timeline',
   },
-  { faPattern: /کیهان|عالم/, enTokens: ['cosmos', 'universe'], queryPhrase: 'universe cosmology' },
+  {
+    faPattern: /کیهان|عالم/,
+    enTokens: ['cosmos', 'universe'],
+    queryPhrase: 'universe cosmology',
+  },
   {
     faPattern: /افق\s*رویداد/,
     enTokens: ['event', 'horizon', 'black', 'hole'],
@@ -265,14 +325,26 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['kilonova', 'neutron', 'merger'],
     queryPhrase: 'kilonova neutron star merger',
   },
-  { faPattern: /کوتوله\s*سفید/, enTokens: ['white', 'dwarf'], queryPhrase: 'white dwarf star' },
-  { faPattern: /کوتوله\s*قهوه[\s‌]*ای/, enTokens: ['brown', 'dwarf'], queryPhrase: 'brown dwarf' },
+  {
+    faPattern: /کوتوله\s*سفید/,
+    enTokens: ['white', 'dwarf'],
+    queryPhrase: 'white dwarf star',
+  },
+  {
+    faPattern: /کوتوله\s*قهوه[\s‌]*ای/,
+    enTokens: ['brown', 'dwarf'],
+    queryPhrase: 'brown dwarf',
+  },
   {
     faPattern: /کوتوله\s*سرخ/,
     enTokens: ['red', 'dwarf', 'trappist'],
     queryPhrase: 'red dwarf flare habitability',
   },
-  { faPattern: /غول\s*سرخ/, enTokens: ['red', 'giant'], queryPhrase: 'red giant star' },
+  {
+    faPattern: /غول\s*سرخ/,
+    enTokens: ['red', 'giant'],
+    queryPhrase: 'red giant star',
+  },
   {
     faPattern: /بیتلجوس|ابط\s*الجوزا/,
     enTokens: ['betelgeuse', 'supernova'],
@@ -283,7 +355,11 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['rogue', 'planet'],
     queryPhrase: 'rogue planet interstellar',
   },
-  { faPattern: /مشتری\s*داغ/, enTokens: ['hot', 'jupiter'], queryPhrase: 'hot Jupiter exoplanet' },
+  {
+    faPattern: /مشتری\s*داغ/,
+    enTokens: ['hot', 'jupiter'],
+    queryPhrase: 'hot Jupiter exoplanet',
+  },
   {
     faPattern: /پارادوکس\s*فرمی/,
     enTokens: ['fermi', 'paradox', 'alien'],
@@ -389,7 +465,11 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['roman', 'telescope', 'nasa'],
     queryPhrase: 'Nancy Grace Roman telescope',
   },
-  { faPattern: /یوکلید/, enTokens: ['euclid', 'esa', 'dark'], queryPhrase: 'Euclid ESA telescope' },
+  {
+    faPattern: /یوکلید/,
+    enTokens: ['euclid', 'esa', 'dark'],
+    queryPhrase: 'Euclid ESA telescope',
+  },
   {
     faPattern: /پان[\s‌]*اسپرمیا|پانسپرمیا/,
     enTokens: ['panspermia', 'life', 'origin'],
@@ -410,7 +490,11 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['kuiper', 'belt', 'trans-neptunian'],
     queryPhrase: 'Kuiper belt',
   },
-  { faPattern: /ابر\s*اورت/, enTokens: ['oort', 'cloud', 'comet'], queryPhrase: 'Oort cloud' },
+  {
+    faPattern: /ابر\s*اورت/,
+    enTokens: ['oort', 'cloud', 'comet'],
+    queryPhrase: 'Oort cloud',
+  },
   {
     faPattern: /نقاط\s*لاگرانژ|لاگرانژ/,
     enTokens: ['lagrange', 'point', 'l2'],
@@ -857,7 +941,11 @@ export interface BrainSynthesisReport {
   engineMetrics: Record<EngineId, EngineCoherenceMetrics>;
   corroboratedVideos: CorroboratedVideoSignal[];
   rankedChannels: RankedChannelSignal[];
-  titleArchetypes: Array<{ pattern: string; count: number; exampleTitle: string }>;
+  titleArchetypes: Array<{
+    pattern: string;
+    count: number;
+    exampleTitle: string;
+  }>;
   semanticClusters: SemanticClusterSummary[];
   audienceQuestions: string[];
   audienceSignals: AudienceSignalClassification;
@@ -1029,7 +1117,10 @@ export function synthesizeFourEngineBrain(params: {
     radScoreSum += sc.score;
     if (sc.isRelevant) {
       radRel += 1;
-      relevantTitlesForArchetypes.push({ title: r.title, weight: sc.score + 10 });
+      relevantTitlesForArchetypes.push({
+        title: r.title,
+        weight: sc.score + 10,
+      });
     }
     if (sc.isNoise) radNoise += 1;
     trackVideo({
@@ -1100,17 +1191,21 @@ export function synthesizeFourEngineBrain(params: {
   let chNoise = 0;
   let chScoreSum = 0;
   for (const ch of chList) {
-    const outlierTitles = ch.topOutliers.map((o) => o.title).join(' ');
+    const safeOutliers = Array.isArray(ch.topOutliers) ? ch.topOutliers : [];
+    const outlierTitles = safeOutliers.map((o) => o.title).join(' ');
     const sc = scoreCandidateCoherence(profile, {
-      title: `${ch.title} ${outlierTitles}`,
+      title: `${ch.title} ${outlierTitles}`.trim(),
       channel: ch.title,
       views: ch.medianViews,
     });
-    chScoreSum += sc.score;
-    if (sc.isRelevant || sc.score >= 25) chRel += 1;
-    else if (sc.isNoise) chNoise += 1;
-    recordChannelAppearance(ch.channelId, ch.title, 'channelAnalyzer', sc.score + 15);
-    for (const o of ch.topOutliers.slice(0, 5)) {
+    const isUnpopulatedChannelRecord =
+      safeOutliers.length === 0 && !sc.reasons.includes('off_topic_or_shorts_noise');
+    const adjustedScore = isUnpopulatedChannelRecord ? Math.max(sc.score, 45) : sc.score;
+    chScoreSum += adjustedScore;
+    if (sc.isRelevant || adjustedScore >= 25) chRel += 1;
+    else if (sc.isNoise && !isUnpopulatedChannelRecord) chNoise += 1;
+    recordChannelAppearance(ch.channelId, ch.title, 'channelAnalyzer', adjustedScore + 15);
+    for (const o of safeOutliers.slice(0, 5)) {
       const osc = scoreCandidateCoherence(profile, {
         title: o.title,
         channel: ch.title,
@@ -1118,7 +1213,10 @@ export function synthesizeFourEngineBrain(params: {
         momentumScore: o.momentumScore,
       });
       if (osc.isRelevant) {
-        relevantTitlesForArchetypes.push({ title: o.title, weight: osc.score + 8 });
+        relevantTitlesForArchetypes.push({
+          title: o.title,
+          weight: osc.score + 8,
+        });
       }
     }
   }
@@ -1223,7 +1321,11 @@ export function synthesizeFourEngineBrain(params: {
     archetypeBuckets.set(pattern, cur);
   }
   const titleArchetypes = [...archetypeBuckets.entries()]
-    .map(([pattern, val]) => ({ pattern, count: val.count, exampleTitle: val.exampleTitle }))
+    .map(([pattern, val]) => ({
+      pattern,
+      count: val.count,
+      exampleTitle: val.exampleTitle,
+    }))
     .sort((a, b) => b.count - a.count);
 
   const allViComments: string[] = [];
@@ -1334,7 +1436,11 @@ export function buildCompactSnapshotBrainSummaryForAi(params: {
     snapshot.pythonScout.topic;
   if (!seedTopic) return undefined;
 
-  const report = synthesizeFourEngineBrain({ snapshot, topic: seedTopic, brief });
+  const report = synthesizeFourEngineBrain({
+    snapshot,
+    topic: seedTopic,
+    brief,
+  });
   return {
     advisoryNote:
       'Deterministic local heuristic pre-analysis ONLY; inspect every raw snapshot record and verify independently.',
@@ -1591,7 +1697,7 @@ function evaluateChannelIdentityForBrain(params: {
       ESA_WEBB_LICENSE_RE.test(`${s.url} ${s.publisher}`),
     );
 
-  const tone = prefs?.tone ?? 'scientific';
+  const tone = prefs?.tone ?? 'entertainment';
   const promptMode = prefs?.mode ?? 'long';
   const recommendedCosyCodes = selectContextCosyVoiceCodes({
     tone,
@@ -1872,6 +1978,7 @@ function evaluateTabCacheMatch(params: {
 }
 
 const TONE_LABELS_FA: Record<NonNullable<ProjectStudioPrefs['tone']>, string> = {
+  entertainment: 'سرگرمی فضایی + علم سبک',
   cinematic: 'سینمایی',
   scientific: 'علمی دقیق',
   storytelling: 'قصه‌گو',
@@ -1908,8 +2015,8 @@ export function recommendSmartStudioSettings(params: {
   );
 
   // Determine smart tone based on topic semantics, V2.1 guardrails, and viewer comments
-  let recTone: NonNullable<ProjectStudioPrefs['tone']> = 'scientific';
-  let toneReasonFa = 'تنظیم پیش‌فرض علمی متعادل با هویت کانال.';
+  let recTone: NonNullable<ProjectStudioPrefs['tone']> = 'entertainment';
+  let toneReasonFa = 'هویت اصلی کانال: سرگرمی فضایی + علم سبک، زنده و پرکشش.';
   if (isTragic) {
     recTone = 'calm';
     toneReasonFa = 'برای موضوعات حساس/فاجعه، لحن آرام و محترمانه قفل شد.';
@@ -2007,7 +2114,7 @@ export function recommendSmartStudioSettings(params: {
     });
   }
 
-  const curTone = prefs?.tone ?? 'scientific';
+  const curTone = prefs?.tone ?? 'entertainment';
   if (curTone !== recTone) {
     applyPatch.tone = recTone;
     diffs.push({

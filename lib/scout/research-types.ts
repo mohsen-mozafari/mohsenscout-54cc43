@@ -908,6 +908,7 @@ export interface ProjectStudioPrefs {
   workflow?: 'single' | 'phase1' | 'phase2';
   mode?: 'long' | 'short' | 'titles' | 'audit';
   tone?:
+    | 'entertainment'
     | 'cinematic'
     | 'scientific'
     | 'storytelling'

@@ -239,9 +239,10 @@ export function ProjectPromptStudio({
   const [scriptAuditSafCandidates, setScriptAuditSafCandidates] = useState<
     PickTextFileCandidate[] | null
   >(null);
-  const [copiedState, setCopiedState] = useState<{ projectId: string; target: CopyTarget } | null>(
-    null,
-  );
+  const [copiedState, setCopiedState] = useState<{
+    projectId: string;
+    target: CopyTarget;
+  } | null>(null);
   const [copyErrorState, setCopyErrorState] = useState<{
     projectId: string;
     message: string;
@@ -512,7 +513,7 @@ export function ProjectPromptStudio({
   const smartRecPrefs = autoSettingsEnabled
     ? brainState.recommendedSettings.recommendedPrefs
     : undefined;
-  const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'scientific';
+  const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'entertainment';
   const audienceDepth: PromptAudienceDepth =
     storedPrefs?.audienceDepth ?? smartRecPrefs?.audienceDepth ?? 'broad';
   const longLength: LongPromptLength =
@@ -1237,7 +1238,10 @@ export function ProjectPromptStudio({
       if (isSameActiveProject(targetProjectId)) {
         setScriptCheckSafCandidates(null);
       }
-      patchStudioRuntime(targetProjectId, { cosyPairInput: clip, showCosyPairInput: true });
+      patchStudioRuntime(targetProjectId, {
+        cosyPairInput: clip,
+        showCosyPairInput: true,
+      });
     } catch {
       if (mountedRef.current) {
         setCopyError(
@@ -1256,7 +1260,10 @@ export function ProjectPromptStudio({
       if (picked.cancelled) return;
       if (picked.candidates && picked.candidates.length > 0) {
         if (isSameActiveProject(targetProjectId)) {
-          setScriptCheckSafCandidates({ target, candidates: picked.candidates });
+          setScriptCheckSafCandidates({
+            target,
+            candidates: picked.candidates,
+          });
         }
         return;
       }
@@ -1553,7 +1560,10 @@ export function ProjectPromptStudio({
           ...current.result,
           issues: current.result.issues.map((iss) =>
             iss.id === issueId
-              ? { ...iss, decision: iss.decision === decision ? 'pending' : decision }
+              ? {
+                  ...iss,
+                  decision: iss.decision === decision ? 'pending' : decision,
+                }
               : iss,
           ),
         },
@@ -2643,7 +2653,8 @@ export function ProjectPromptStudio({
                       effectiveIncludeChannelIdentity && styles.toggleTextActive,
                     ]}
                   >
-                    تزریق هوشمند هویت کانال{isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
+                    تزریق هوشمند هویت کانال
+                    {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
                   </Text>
                 </FastPressable>
 
@@ -2830,7 +2841,9 @@ export function ProjectPromptStudio({
                 <View style={styles.segmentTrack}>
                   <FastPressable
                     accessibilityRole="button"
-                    accessibilityState={{ selected: productionLevelChoice === 'auto' }}
+                    accessibilityState={{
+                      selected: productionLevelChoice === 'auto',
+                    }}
                     onPress={() => {
                       setProductionLevel('auto');
                       persistPrefs({ productionLevel: 'auto' });
@@ -3299,9 +3312,15 @@ export function ProjectPromptStudio({
             style={[
               styles.noticeBox,
               statusNotice.tone === 'live'
-                ? { borderColor: palette.liveBorder, backgroundColor: palette.liveSoft }
+                ? {
+                    borderColor: palette.liveBorder,
+                    backgroundColor: palette.liveSoft,
+                  }
                 : statusNotice.tone === 'info'
-                  ? { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft }
+                  ? {
+                      borderColor: palette.accentBorder,
+                      backgroundColor: palette.accentSoft,
+                    }
                   : null,
             ]}
           >
@@ -3777,7 +3796,9 @@ export function ProjectPromptStudio({
                                 }));
                                 return;
                               }
-                              patchStudioRuntime(targetProjectId, { scriptAuditImportDraft: clip });
+                              patchStudioRuntime(targetProjectId, {
+                                scriptAuditImportDraft: clip,
+                              });
                               setProjectExternalAuditState(targetProjectId, (prev) => ({
                                 result: prev?.result ?? null,
                                 error: '',
@@ -4445,7 +4466,9 @@ export function ProjectPromptStudio({
               <View style={styles.desktopControlsTabs}>
                 <FastPressable
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: activeDesktopTab === 'research' }}
+                  accessibilityState={{
+                    selected: activeDesktopTab === 'research',
+                  }}
                   onPress={() => switchStudioStep('research')}
                   style={[
                     styles.mobileSegmentBtn,
@@ -4470,7 +4493,9 @@ export function ProjectPromptStudio({
                 </FastPressable>
                 <FastPressable
                   accessibilityRole="tab"
-                  accessibilityState={{ selected: activeDesktopTab === 'settings' }}
+                  accessibilityState={{
+                    selected: activeDesktopTab === 'settings',
+                  }}
                   onPress={() => switchStudioStep('settings')}
                   style={[
                     styles.mobileSegmentBtn,

@@ -376,7 +376,7 @@ export default function ProjectsScreen() {
           promptSourceMode: 'research',
           workflow: 'single',
           mode: 'long',
-          tone: 'scientific',
+          tone: 'entertainment',
           audienceDepth: 'broad',
           longLength: '12-15m',
           shortLength: '45-60s',
@@ -840,7 +840,10 @@ export default function ProjectsScreen() {
                               onPress={() =>
                                 router.push({
                                   pathname: '/tools-settings',
-                                  params: { tab: 'saved', projectId: project.id },
+                                  params: {
+                                    tab: 'saved',
+                                    projectId: project.id,
+                                  },
                                 })
                               }
                               style={styles.savedLinkBtn}
@@ -1015,14 +1018,18 @@ export default function ProjectsScreen() {
                             onPress={() => router.navigate(eng.href)}
                             style={[
                               styles.engineRowItem,
-                              matchedActive && { borderColor: palette.accentBorder },
+                              matchedActive && {
+                                borderColor: palette.accentBorder,
+                              },
                             ]}
                           >
                             <View
                               style={[
                                 styles.engineDot,
                                 loaded && styles.engineDotActive,
-                                matchedActive && { backgroundColor: palette.accent },
+                                matchedActive && {
+                                  backgroundColor: palette.accent,
+                                },
                               ]}
                             />
                             <Text

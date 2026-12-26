@@ -60,7 +60,7 @@ const AMBIGUOUS_SINGLE_WORDS = new Set([
 ]);
 
 const STRONG_SCIENCE_ANCHOR_RE =
-  /\b(nasa|esa|jpl|stsci|eso|jwst|webb|hubble|astrophysics|astronomy|cosmology|planetary science|solar physics|heliophysics|parker solar|coronal|exoplanet|supernova|black hole|neutron star|neutrino|spectroscopy|telescope|spacecraft|mission|astrophysicist|documentary|explainer|physics|science)\b/i;
+  /\b(nasa|esa|jpl|stsci|eso|jwst|webb|hubble|voyager|cassini|parker solar|astrophysics|astronomy|cosmology|planetary science|solar physics|heliophysics|solar system|coronal|exoplanet|supernova|black hole|neutron star|neutrino|spectroscopy|telescope|spacecraft|mission|flyby|orbiter|astrophysicist|documentary|explainer|physics|science|mystery|tilted|orbit|magnetic field|magnetosphere)\b/i;
 
 const HOMONYM_SPACE_WORD_RE =
   /\b(sun|solar|moon|lunar|mars|mercury|venus|jupiter|saturn|uranus|neptune|pluto|titan|europa|enceladus|nova|eclipse|horizon|galaxy|star|aurora|pulsar|quasar|orbit|comet|asteroid|cosmos|nebula|universe|space)\b/i;
@@ -185,10 +185,12 @@ export function stripPersianForEnglishQuery(raw: string, fallback: string): stri
 }
 
 const SHORTS_FARM_CHANNEL_RE =
-  /\b(shorts|short clips|daily clips|reels|tiktok|viral clips|memes|edits)\b/i;
-const SHORTS_TITLE_RE = /(?:^|\s)#shorts\b|\bshort\s+clip\b/i;
+  /\b(shorts|short clips|daily clips|reels|tiktok|viral clips|memes?|memeclips|edits)\b/i;
+const SHORTS_HASH_OR_MEME_RE =
+  /(?:^|\s)#shorts\b|\bjoke\s+compilation\b|\bmeme\s+compilation\b|\bfunny\s+clips?\b/i;
+const SHORT_CLIP_TITLE_RE = /\bshort\s+clip\b/i;
 const OFF_TOPIC_NOISE_RE =
-  /\b(lyrics|karaoke|music video|soundtrack|fortnite|minecraft|roblox|horoscope|zodiac|tarot|astrology)\b/i;
+  /\b(lyrics|karaoke|music video|soundtrack|fortnite|minecraft|roblox|horoscope|zodiac|tarot|astrology|joke\s+compilation|meme\s+compilation)\b/i;
 
 export function isLikelyShortsFarmOrOffTopicCandidate(params: {
   channelTitle?: string | null;
@@ -199,8 +201,17 @@ export function isLikelyShortsFarmOrOffTopicCandidate(params: {
   const title = (params.videoTitle ?? '').trim();
   if (OFF_TOPIC_NOISE_RE.test(title) || OFF_TOPIC_NOISE_RE.test(ch)) return true;
   if (SHORTS_FARM_CHANNEL_RE.test(ch)) return true;
+  if (SHORTS_HASH_OR_MEME_RE.test(title)) {
+    if (
+      typeof params.durationSec !== 'number' ||
+      !Number.isFinite(params.durationSec) ||
+      params.durationSec <= 180
+    ) {
+      return true;
+    }
+  }
   if (typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)) {
-    if (params.durationSec > 0 && params.durationSec <= 90 && SHORTS_TITLE_RE.test(title)) {
+    if (params.durationSec > 0 && params.durationSec <= 90 && SHORT_CLIP_TITLE_RE.test(title)) {
       return true;
     }
     if (params.durationSec > 0 && params.durationSec <= 65) {
@@ -300,11 +311,19 @@ export function extractChannelTargetFromPythonRow(
   if (rawUrl) {
     const idMatch = rawUrl.match(/youtube\.com\/channel\/(UC[a-zA-Z0-9_-]{22})/i);
     if (idMatch?.[1]) {
-      return { target: idMatch[1], kind: 'channel_id', sourceField: 'Channel URL' };
+      return {
+        target: idMatch[1],
+        kind: 'channel_id',
+        sourceField: 'Channel URL',
+      };
     }
     const handleMatch = rawUrl.match(/youtube\.com\/(@[a-zA-Z0-9._-]{3,40})/i);
     if (handleMatch?.[1]) {
-      return { target: handleMatch[1], kind: 'handle', sourceField: 'Channel URL' };
+      return {
+        target: handleMatch[1],
+        kind: 'handle',
+        sourceField: 'Channel URL',
+      };
     }
   }
 
@@ -324,15 +343,30 @@ export function extractVideoIdFromPythonRow(row: Record<string, unknown>): strin
   const raw =
     typeof row['Video ID'] === 'string'
       ? row['Video ID']
-      : typeof row.video_id === 'string'
-        ? row.video_id
-        : typeof row.videoId === 'string'
-          ? row.videoId
-          : typeof row.id === 'string'
-            ? row.id
-            : '';
+      : typeof row.VideoID === 'string'
+        ? row.VideoID
+        : typeof row.Video_ID === 'string'
+          ? row.Video_ID
+          : typeof row.video_id === 'string'
+            ? row.video_id
+            : typeof row.videoId === 'string'
+              ? row.videoId
+              : typeof row.id === 'string'
+                ? row.id
+                : '';
   const clean = raw.trim();
-  return /^[a-zA-Z0-9_-]{11}$/.test(clean) ? clean : null;
+  if (/^[a-zA-Z0-9_-]{11}$/.test(clean)) return clean;
+
+  const linkRaw =
+    typeof row['Video Link'] === 'string'
+      ? row['Video Link']
+      : typeof row.URL === 'string'
+        ? row.URL
+        : typeof row.url === 'string'
+          ? row.url
+          : '';
+  const linkMatch = linkRaw.match(/(?:v=|youtu\.be\/|shorts\/)([a-zA-Z0-9_-]{11})(?:[?&/]|$)/);
+  return linkMatch?.[1] ?? null;
 }
 
 export function canonicalizeWebUrl(url: string): string {

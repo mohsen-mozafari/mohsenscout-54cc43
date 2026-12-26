@@ -36,6 +36,7 @@ import type { VideoTranscriptBundle } from './youtube-transcripts';
 
 export type ProjectPromptMode = 'long' | 'short' | 'titles' | 'audit';
 export type ProjectPromptTone =
+  | 'entertainment'
   | 'cinematic'
   | 'scientific'
   | 'storytelling'
@@ -82,10 +83,22 @@ export const PROMPT_MODES: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: 'long', label: 'سناریوی بلند', hint: '۲ فایل TTS + فصل‌بندی + تدوین ۲D' },
+  {
+    id: 'long',
+    label: 'سناریوی بلند',
+    hint: '۲ فایل TTS + فصل‌بندی + تدوین ۲D',
+  },
   { id: 'short', label: 'Shorts', hint: '۳۰ تا ۶۰ ثانیه + حلقه + ۲ فایل TTS' },
-  { id: 'titles', label: 'عنوان و قلاب', hint: '۱۵ تیتر امتیازدار + ۶ قلاب + تامنیل ۲D' },
-  { id: 'audit', label: 'پژوهش و فکت‌چک', hint: 'شکاف منابع + لایسنس + نقشه ضبط' },
+  {
+    id: 'titles',
+    label: 'عنوان و قلاب',
+    hint: '۱۵ تیتر امتیازدار + ۶ قلاب + تامنیل ۲D',
+  },
+  {
+    id: 'audit',
+    label: 'پژوهش و فکت‌چک',
+    hint: 'شکاف منابع + لایسنس + نقشه ضبط',
+  },
 ];
 
 export const PROMPT_TONES: ReadonlyArray<{
@@ -96,6 +109,16 @@ export const PROMPT_TONES: ReadonlyArray<{
   voiceProfile: string;
   avoid: string;
 }> = [
+  {
+    id: 'entertainment',
+    label: 'سرگرمی فضایی + علم سبک (پیش‌فرض)',
+    enLabel: 'Space Entertainment & Light Science',
+    shortHint: 'هویت اصلی کانال: پرانرژی، تصویری، بانمک و دقیق (کد C·B·I·J·F·P)',
+    voiceProfile:
+      'High-retention space-science ENTERTAINMENT guide (~60% story, vivid everyday analogies, curiosity twists, and earned dry wit / ~40% light, rock-solid science). Warm, witty, brisk, and impossible to zone out on — explain physics through bowling balls, leaf blowers, and car crashes BEFORE naming the technical term (max 1 new jargon term per minute).',
+    avoid:
+      'Do NOT sound like a dry university lecture, academic abstract, or timid textbook. Never use cringe meme spam, fake clickbait, or jokes during tragic/sensitive beats.',
+  },
   {
     id: 'cinematic',
     label: 'سینمایی و مقیاس کیهانی',
@@ -108,11 +131,11 @@ export const PROMPT_TONES: ReadonlyArray<{
   },
   {
     id: 'scientific',
-    label: 'مستند و علمی (پیش‌فرض)',
+    label: 'مستند و علمی',
     enLabel: 'Show-How-We-Know Science Documentary',
-    shortHint: 'هویت اصلی کانال: دقیق، مستدل و صمیمی (کد A·D·O·P)',
+    shortHint: 'تحلیلی، دقیق، مستدل و صمیمی (کد A·D·O·P)',
     voiceProfile:
-      'Warm, trustworthy, evidence-first science communicator (the channel baseline voice). Open with a real question, trace what was observed vs. inferred, state error bars and uncertainty naturally, and speak with calm intellectual clarity.',
+      'Warm, trustworthy, evidence-first science communicator. Open with a real question, trace what was observed vs. inferred, state error bars and uncertainty naturally, and speak with calm intellectual clarity.',
     avoid:
       'Do NOT sound like a dry textbook, university lecture, or robotic abstract. Keep every technical phrase intuitive when spoken aloud.',
   },
@@ -183,9 +206,21 @@ export const LONG_LENGTH_OPTIONS: ReadonlyArray<{
   label: string;
   targetWords: string;
 }> = [
-  { id: '8-10m', label: '۸ تا ۱۰ دقیقه', targetWords: '1,200–1,550 spoken words (~150 wpm)' },
-  { id: '12-15m', label: '۱۲ تا ۱۵ دقیقه', targetWords: '1,800–2,300 spoken words (~150 wpm)' },
-  { id: '18-25m', label: '۱۸ تا ۲۵ دقیقه', targetWords: '2,700–3,800 spoken words (~150 wpm)' },
+  {
+    id: '8-10m',
+    label: '۸ تا ۱۰ دقیقه',
+    targetWords: '1,200–1,550 spoken words (~150 wpm)',
+  },
+  {
+    id: '12-15m',
+    label: '۱۲ تا ۱۵ دقیقه',
+    targetWords: '1,800–2,300 spoken words (~150 wpm)',
+  },
+  {
+    id: '18-25m',
+    label: '۱۸ تا ۲۵ دقیقه',
+    targetWords: '2,700–3,800 spoken words (~150 wpm)',
+  },
 ];
 
 export const SHORT_LENGTH_OPTIONS: ReadonlyArray<{
@@ -193,8 +228,16 @@ export const SHORT_LENGTH_OPTIONS: ReadonlyArray<{
   label: string;
   targetWords: string;
 }> = [
-  { id: '30-45s', label: '۳۰ تا ۴۵ ثانیه', targetWords: '75–115 spoken words (~155 wpm)' },
-  { id: '45-60s', label: '۴۵ تا ۶۰ ثانیه', targetWords: '115–155 spoken words (~155 wpm)' },
+  {
+    id: '30-45s',
+    label: '۳۰ تا ۴۵ ثانیه',
+    targetWords: '75–115 spoken words (~155 wpm)',
+  },
+  {
+    id: '45-60s',
+    label: '۴۵ تا ۶۰ ثانیه',
+    targetWords: '115–155 spoken words (~155 wpm)',
+  },
 ];
 
 export const LARGE_PROMPT_CHAR_LIMIT = 48_000;
@@ -1994,7 +2037,10 @@ function formatEnrichedDataPacket(params: {
 
   if (videos.length > 0) {
     const ranked = videos
-      .map((video) => ({ video, metrics: computeVideoMetrics(video, capturedAtMs) }))
+      .map((video) => ({
+        video,
+        metrics: computeVideoMetrics(video, capturedAtMs),
+      }))
       .sort(
         (a, b) =>
           (b.metrics.viewsPerDay ?? -1) - (a.metrics.viewsPerDay ?? -1) ||
@@ -2676,7 +2722,18 @@ function buildIndependentResearchSection(
   isManualMode = false,
   workflow: PromptWorkflow = 'single',
   mode: ProjectPromptMode = 'long',
+  hasCompletedResearch = false,
 ): string {
+  if (hasCompletedResearch && workflow !== 'phase1' && mode !== 'audit') {
+    const compactLines = [
+      '# 2. LOCKED RESEARCH EXECUTION & OUTPERFORM BRIEF',
+      '**STAGES A & B ARE ALREADY COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 directly (accepted viral benchmarks, audience objections, verified claims, and URLs). Spend your research energy strictly on **(a) double-checking load-bearing numbers, names, dates, and spelling (e.g., proper researcher names!)**, **(b) locking a 3-angle packaging tournament (Mystery/Twist, Cosmic Bad-Luck/Humor, Scale/Stakes)**, and **(c) writing an unforgettable, entertainment-first script that beats every attached competitor**.',
+      requireWebVerification
+        ? '**Quick Live Verify:** Confirm exact primary numbers/names (NASA/ESA/JPL/STScI/arXiv) when browsing is enabled; otherwise flag `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]` in the Audit Summary.'
+        : '',
+    ].filter(Boolean);
+    return compactLines.join('\n');
+  }
   if (workflow === 'phase2') {
     const p2Lines = [
       '# 2. PHASE 2 CONTINUITY, VIRAL VERIFICATION & OUTPERFORM CHECK',
@@ -2785,7 +2842,7 @@ function buildHumanEnglishAndViralRules(
       '  - Never chain facts as a flat Wikipedia timeline ("first X happened, and then Y happened"). Connect every beat with **conflict (`BUT`)** or **consequence (`THEREFORE`)**, placing one tangible sensory/human stake or surprising visual scale shift inside each act/beat.',
       mode === 'short'
         ? '  - **0–2s Scroll-Stop Hook:** Open mid-action or on a stark counterintuitive visual fact (zero greeting). **Micro-rehook every 8–12s.** **Seamless Loop Ending:** final clause snaps grammatically back into line 1 so viewers rewatch past 100% (NO "like & subscribe" CTA).'
-        : '  - **0–5s Hook + 0–15s Value Proof:** Confirm the Title/Thumbnail promise immediately with zero throat-clearing, then drop ONE concrete verified observation or contrast by second 15. **Micro-rehook every 45–75s**, **1 genuine midpoint reversal** that reframes Act 1, and **baton passing** between acts (close each section on the puzzle/exception that drags viewers forward). **Earned Payoff + Watch-Next Binge Bridge CTA:** pay off the central promise cleanly first, then close with ONE natural 1-line next-mystery handoff (zero begging *"smash like and subscribe"*).',
+        : '  - **0–30s Escalation Rule:** **0–5s** contradiction/paradox (confirm Title+Thumb using *different* words, zero greeting) → **5–15s** vivid everyday picture + small smile/surprise → **15–30s** concrete stakes/open-loop promise viewers stay to resolve. **Entertainment Cadence:** hit **~1 smile, relatable analogy, or micro-rehook every 45–75s** (~60% story/wonder/wit, ~40% light accurate science, **max 1 new jargon term/min**), **1 genuine midpoint reversal** that reframes Act 1, and **baton passing** between acts. **Earned Payoff + Binge Bridge CTA:** close the central mystery cleanly, then point to ONE natural next-mystery video.',
       '- **Positive Viral Engineering & Retention Blueprint:**',
       ...(mode === 'short'
         ? [
@@ -2894,12 +2951,12 @@ function buildEnglishOutputContract(
         '  1. **`cosyvoice_production_script.txt` — PRIMARY MASTER PRODUCTION REFERENCE** (3-part layout):',
         mode === 'short'
           ? '     - **TOP (Packaging & Recommendations):** 3 Short Titles (`<55` chars), 0–3s Opening Frame, Hook line.'
-          : '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Titles (`<60` chars), Thumbnail Visual + 2–4 Word Text (zero title overlap), 0–5s Hook.',
-        '     - **BODY (Timed Narration + CosyVoice A–Q):** `00:00`-to-end semantic sections. Each block:\n       `[00:00–00:35] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`\n       `Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>`\n       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
+          : '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Titles (`<60` chars, keyword first 3–5 words), Thumbnail Visual (**Kurzgesagt-inspired 2D Flat Vector** using `#101B3C`/`#1050CC`/`#00D9FF`/`#FFD43B`/`#FF3B1D` OR clean natural NASA footage + navy panel) + 2–4 Word Text (zero title overlap), 0–5s Hook, and realistic runtime at **~152 WPM**.',
+        '     - **BODY (Timed Narration + CosyVoice A–Q):** `00:00`-to-end semantic sections timed at **~152 WPM** (e.g., 2,200w ≈ `14:25`). Each block:\n       `[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`\n       `Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>`\n       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
         mode === 'short'
           ? '     - **BOTTOM (Shorts SEO):** 1–2 punchy description lines + source credit + 3–5 hashtags.'
-          : '     - **BOTTOM (SEO):** Follow Section 4 Pass 3 (Description 200–250w + `00:00` Chapters + credits, 3–5 Tags, 3–5 Hashtags).',
-        '  2. **`clean_tts_script.txt` — PURE SPOKEN ENGLISH NARRATION ONLY** (zero timestamps, titles, markdown, URLs, tags, brackets, `[PAUSE]`, or parentheses; sparse `[breath]`/`<strong>` only when earned).',
+          : '     - **BOTTOM (SEO + Compact Production Card):** Description (200–250w, keyword first 150 chars) + `00:00` Chapters (synced to 152 WPM) + primary source credits + `Tags:` (3–5) + `Hashtags:` (3–5) + **Compact Production Card** (`AI Disclosure: YES/NO + reason`, `Evidence Labels: OBSERVED / MEASURED / MODEL / ARTIST CONCEPT`, `ESA/Webb CC BY 4.0 credit check`, `Asset Log`).',
+        '  2. **`clean_tts_script.txt` — PURE SPOKEN ENGLISH NARRATION ONLY** (zero timestamps, titles, markdown, URLs, tags, brackets, `[PAUSE]`, or parentheses; sparse `[breath]`, earned `[laughter]`, or balanced `<strong>` only when needed).',
         `- Fallback **ONLY** if downloadable files are unsupported: wrap File 2 once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` and File 1 once in \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` (**never both files AND inline text**).`,
         "- **Plus in Chat (Concise Audit Summary Report ONLY):** web-search status, key claims vs. `[NEEDS VERIFICATION]`, 10-dimension Red Team scores, YouTube policy/disclosure/ESA-Webb verdict, and compact 2D Visual Cue Map (`[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`).",
       ].join('\n')
@@ -3751,6 +3808,12 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       isManualMode,
       workflow,
       mode,
+      Boolean(
+        effectiveSession &&
+        (effectiveSession.audit.acceptedVideos.length > 0 ||
+          effectiveSession.audit.acceptedChannels.length > 0 ||
+          effectiveSession.audit.webFindings.length > 0),
+      ),
     ),
     buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
     buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow, mode),
