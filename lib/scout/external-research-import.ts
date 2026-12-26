@@ -1046,6 +1046,8 @@ const scriptAuditResponseSchema = z.object({
   policyRiskScore: z.number().min(0).max(100).optional(),
   detectionRiskScore: z.number().min(0).max(100).optional(),
   parityScore: z.number().min(0).max(100).optional(),
+  dimensionScores: z.record(z.string(), z.number().min(0).max(100)).optional(),
+  postProductionNotes: z.array(resilientStringSchema).optional(),
   livePolicyChecks: z.array(resilientStringSchema).optional(),
   correctionSummary: z.string().optional(),
   verdictLabel: z.string().optional(),
@@ -2370,6 +2372,12 @@ export function validateAndImportScriptAuditResponse(params: {
         : {}),
       ...(typeof parsed.data.parityScore === 'number'
         ? { parityScore: parsed.data.parityScore }
+        : {}),
+      ...(parsed.data.dimensionScores && Object.keys(parsed.data.dimensionScores).length > 0
+        ? { dimensionScores: parsed.data.dimensionScores }
+        : {}),
+      ...(parsed.data.postProductionNotes && parsed.data.postProductionNotes.length > 0
+        ? { postProductionNotes: parsed.data.postProductionNotes }
         : {}),
       ...(parsed.data.livePolicyChecks && parsed.data.livePolicyChecks.length > 0
         ? { livePolicyChecks: parsed.data.livePolicyChecks }

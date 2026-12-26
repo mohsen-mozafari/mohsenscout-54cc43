@@ -2857,7 +2857,7 @@ void test('20. Red Team fixes — multi-paragraph extraction, Note preservation,
     ],
   });
   assert.equal(audPkg.metadata.projectFingerprint, curPkg.metadata.projectFingerprint);
-  assert.ok(audPkg.content.includes('unbalanced-strong-tag'));
+  assert.ok(!audPkg.content.includes('unbalanced-strong-tag'));
   assert.ok(audPkg.content.includes('UNRESOLVED REFS: missing_ref_1'));
   assert.ok(audPkg.content.includes('"verdictLabel": ""'));
   assert.ok(!audPkg.content.includes('"verdictLabelFa"'));

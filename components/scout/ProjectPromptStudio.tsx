@@ -78,9 +78,8 @@ import {
   type PickTextFileCandidate,
 } from '@/lib/scout/text-file-io';
 import {
-  auditEnglishScriptForHumanAndTts,
+  extractCleanScriptFromAiOutput,
   extractCosyVoiceTimedScriptFromAiOutput,
-  validateTwoFileNarrationConsistency,
 } from '@/lib/scout/humanizer-audit';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';
 import {
@@ -355,7 +354,6 @@ export function ProjectPromptStudio({
   const scriptCheckInput = projectRuntime.scriptCheckInput;
   const cosyPairInput = projectRuntime.cosyPairInput;
   const showCosyPairInput = projectRuntime.showCosyPairInput;
-  const useRawAuditInput = projectRuntime.useRawAuditInput;
   const scriptAuditImportOpen = projectRuntime.scriptAuditImportOpen;
   const scriptAuditImportDraft = projectRuntime.scriptAuditImportDraft;
   const currentAuditPkgMeta = projectRuntime.scriptAuditPackageMeta;
@@ -396,10 +394,6 @@ export function ProjectPromptStudio({
   const setShowCosyPairInput = (val: boolean | ((prev: boolean) => boolean)) =>
     patchStudioRuntime(project.id, (prev) => ({
       showCosyPairInput: typeof val === 'function' ? val(prev.showCosyPairInput) : val,
-    }));
-  const setUseRawAuditInput = (val: boolean | ((prev: boolean) => boolean)) =>
-    patchStudioRuntime(project.id, (prev) => ({
-      useRawAuditInput: typeof val === 'function' ? val(prev.useRawAuditInput) : val,
     }));
   const setScriptAuditImportOpen = (val: boolean | ((prev: boolean) => boolean)) =>
     patchStudioRuntime(project.id, (prev) => ({
@@ -746,26 +740,12 @@ export function ProjectPromptStudio({
     ? activePreviewText.trim().split(/\s+/).length
     : 0;
 
-  const scriptAudit = useMemo(
+  const cleanExtraction = useMemo(
     () =>
       previewTab === 'check' && scriptCheckInput.trim()
-        ? auditEnglishScriptForHumanAndTts(scriptCheckInput, {
-            useRawInput: useRawAuditInput,
-            includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
-            cosyVoiceCodes: built.embeddedCosyVoiceCodes,
-            targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
-            mode,
-          })
+        ? extractCleanScriptFromAiOutput(scriptCheckInput)
         : null,
-    [
-      previewTab,
-      scriptCheckInput,
-      useRawAuditInput,
-      effectiveIncludeCosyVoicePlan,
-      built.embeddedCosyVoiceCodes,
-      activeTargetLength,
-      mode,
-    ],
+    [previewTab, scriptCheckInput],
   );
 
   const cosyTimedExtraction = useMemo(
@@ -775,22 +755,6 @@ export function ProjectPromptStudio({
         : null,
     [previewTab, scriptCheckInput],
   );
-
-  const resolvedTwoFilePair = useMemo(
-    () =>
-      previewTab === 'check' && scriptCheckInput.trim()
-        ? resolveTwoFileAuditPair(scriptCheckInput, cosyPairInput)
-        : null,
-    [previewTab, scriptCheckInput, cosyPairInput],
-  );
-
-  const twoFileConsistency = useMemo(() => {
-    if (previewTab !== 'check' || !resolvedTwoFilePair?.hasBothFiles) return null;
-    return validateTwoFileNarrationConsistency(
-      resolvedTwoFilePair.cosyVoiceScriptText,
-      resolvedTwoFilePair.cleanScriptText,
-    );
-  }, [previewTab, resolvedTwoFilePair]);
 
   const resetFeedback = () => {
     setCopiedTarget(null);
@@ -814,10 +778,10 @@ export function ProjectPromptStudio({
         : target === 'persian'
           ? resolvedPersianPrompt
           : target === 'clean'
-            ? (scriptAudit?.extraction.cleanText ?? '')
+            ? (cleanExtraction?.cleanText || scriptCheckInput.trim())
             : target === 'cosyTimed'
               ? (cosyTimedExtraction?.text ?? '')
-              : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt || '';
+              : filteredExternalFixPrompt;
     if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
@@ -869,11 +833,11 @@ export function ProjectPromptStudio({
           : kind === 'cosyTimed'
             ? (cosyTimedExtraction?.text ?? '')
             : kind === 'clean'
-              ? (scriptAudit?.extraction.cleanText ?? scriptCheckInput.trim())
+              ? (cleanExtraction?.cleanText || scriptCheckInput.trim())
               : kind === 'persian'
                 ? resolvedPersianPrompt
                 : kind === 'fix'
-                  ? filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt || ''
+                  ? filteredExternalFixPrompt
                   : resolvedMainPrompt;
     if (!content) return;
     const slug =
@@ -983,17 +947,6 @@ export function ProjectPromptStudio({
     const pairText = cosyPairInput.trim();
     const resolvedPair = resolveTwoFileAuditPair(text, pairText);
     const { cleanScriptText, cosyVoiceScriptText, hasBothFiles } = resolvedPair;
-    const computedParity = hasBothFiles
-      ? validateTwoFileNarrationConsistency(cosyVoiceScriptText, cleanScriptText)
-      : twoFileConsistency;
-    const localReportSource = cleanScriptText.trim() || text;
-    const localReport = auditEnglishScriptForHumanAndTts(localReportSource, {
-      useRawInput: hasBothFiles ? true : useRawAuditInput,
-      includeCosyVoiceFile: effectiveIncludeCosyVoicePlan,
-      cosyVoiceCodes: built.embeddedCosyVoiceCodes,
-      targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
-      mode,
-    });
     const auditPayloadText = hasBothFiles
       ? `${cleanScriptText}\n\n=== COSYVOICE PRODUCTION SCRIPT ===\n${cosyVoiceScriptText}`
       : text;
@@ -1019,13 +972,11 @@ export function ProjectPromptStudio({
       scriptText: auditPayloadText,
       cleanScriptText: hasBothFiles ? cleanScriptText : undefined,
       cosyVoiceScriptText: hasBothFiles ? cosyVoiceScriptText : undefined,
-      twoFileParity: computedParity,
       scriptVariant: hasBothFiles
         ? 'both'
         : cosyVoiceScriptText.trim()
           ? 'cosyvoice_timed'
           : 'clean_tts',
-      localAudit: localReport,
       prefs: effectivePrefs,
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
@@ -1073,8 +1024,8 @@ export function ProjectPromptStudio({
       };
     });
     const bundleDesc = hasBothFiles
-      ? 'هر ۲ فایل (Clean TTS + CosyVoice) + گزارش آفلاین + هم‌ترازی + چک ضدتشخیص AI و سیاست یوتیوب'
-      : 'اسکریپت + گزارش آفلاین + چک ضدتشخیص AI و سیاست یوتیوب';
+      ? 'هر ۲ فایل خام (Clean TTS + CosyVoice) + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)'
+      : 'اسکریپت خام + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)';
     setScriptAuditImportOpen(true);
     if (copyOnly) {
       await Clipboard.setStringAsync(pkg.content);
@@ -1338,7 +1289,7 @@ export function ProjectPromptStudio({
       );
     }
     if (previewTab === 'check') {
-      if (filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt) {
+      if (filteredExternalFixPrompt) {
         return (
           <Action
             title={
@@ -2998,7 +2949,7 @@ export function ProjectPromptStudio({
                       />
                     }
                   />
-                ) : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt ? (
+                ) : filteredExternalFixPrompt ? (
                   <Action
                     title="دریافت"
                     onPress={() => void handleDownloadTxt('fix')}
@@ -3019,7 +2970,7 @@ export function ProjectPromptStudio({
                 </Text>
               ) : (
                 <Text style={[styles.previewCount, styles.faRtl]}>
-                  آفلاین + تحلیل هوشمند
+                  ممیزی عمیق AI خارجی (بدون بررسی آفلاین)
                 </Text>
               )}
             </View>
@@ -3037,12 +2988,11 @@ export function ProjectPromptStudio({
               keyboardShouldPersistTaps="handled"
             >
               <Text style={[styles.toneHint, styles.faRtl]}>
-                محتوای فایل clean_tts_script.txt یا cosyvoice_production_script.txt (یا کل پاسخ AI)
-                را اینجا بچسبان؛ متن خالص گوینده بررسی می‌شود و پرامپت اصلاح{' '}
-                {effectiveIncludeCosyVoicePlan
-                  ? 'دوباره هر دو فایل قابل دانلود (اسکریپت خالص + CosyVoice تایم‌استمپ‌شده) را بدون پرکردن چت می‌خواهد'
-                  : 'فایل قابل دانلود اسکریپت خالص را بدون پرکردن چت می‌خواهد'}
-                :
+                ۱) متن خام اسکریپت TTS را در کادر اول (و در صورت داشتن نسخه CosyVoice 3، آن را در کادر
+                هم‌ترازی پایین) وارد کنید. ۲) بسته ممیزی انگلیسی را بدون هیچ بررسی آفلاینی برای هوش
+                مصنوعی خارجی دانلود یا کپی کنید (شامل ۱۲ بعد امتیازدهی، جستجوی زنده سیاست یوتیوب و
+                ضدتشخیص AI، و هم‌ترازی مستقیم دو فایل). ۳) پاسخ JSON را Import کنید و با حلقه پرامپت
+                اصلاح تا رسیدن به امتیاز ۱۰۰/۱۰۰ جلو بروید:
               </Text>
               <View style={styles.checkerActionsRow}>
                 <PressableFeedback
@@ -3067,7 +3017,6 @@ export function ProjectPromptStudio({
                       accessibilityRole="button"
                       onPress={() => {
                         setScriptCheckInput('');
-                        setUseRawAuditInput(false);
                         setScriptCheckSafCandidates(null);
                         resetFeedback();
                       }}
@@ -3104,7 +3053,7 @@ export function ProjectPromptStudio({
                     >
                       <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
                     </PressableFeedback>
-                    {scriptAudit?.extraction.extracted && (
+                    {cleanExtraction?.extracted && (
                       <>
                         <PressableFeedback
                           accessibilityRole="button"
@@ -3439,64 +3388,6 @@ export function ProjectPromptStudio({
                 </Text>
               )}
               {!!externalScriptAuditError && <ErrorBanner>{externalScriptAuditError}</ErrorBanner>}
-              {twoFileConsistency && (
-                <View
-                  style={[
-                    styles.checkerScoreCard,
-                    {
-                      borderColor: twoFileConsistency.ok
-                        ? palette.liveBorder
-                        : palette.dangerBorder,
-                      backgroundColor: twoFileConsistency.ok
-                        ? palette.liveSoft
-                        : palette.dangerSoft,
-                    },
-                  ]}
-                >
-                  <View style={styles.checkerScoreTop}>
-                    <Text
-                      style={[
-                        styles.auditScore,
-                        { color: twoFileConsistency.ok ? palette.live : palette.danger },
-                      ]}
-                    >
-                      {twoFileConsistency.ok
-                        ? 'هم‌ترازی دو فایل: تأییدشده'
-                        : `ناهماهنگی دو فایل (${twoFileConsistency.issues.length} مورد)`}
-                    </Text>
-                    <Text style={[styles.checkerMetricsText, styles.faRtl]}>
-                      {displayFaText(
-                        `بخش CosyVoice: ${twoFileConsistency.cosySectionCount} · جمله‌ها: ${twoFileConsistency.cosySentenceCount}/${twoFileConsistency.cleanSentenceCount} · منطبق: ${twoFileConsistency.matchedSentenceCount} · [PAUSE]: ${twoFileConsistency.pauseTagCount}`,
-                      )}
-                    </Text>
-                  </View>
-                  <Text style={[styles.checkerVerdictText, styles.faRtl]}>
-                    {displayFaText(twoFileConsistency.summaryFa)}
-                  </Text>
-                  {twoFileConsistency.issues.map((issue) => (
-                    <View key={issue.id} style={styles.checkerFinding}>
-                      <View style={styles.auditRow}>
-                        {issue.severity === 'critical' ? (
-                          <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
-                        ) : (
-                          <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
-                        )}
-                        <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                          {displayFaText(issue.titleFa)}
-                        </Text>
-                      </View>
-                      <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
-                        {displayFaText(issue.detailFa)}
-                      </Text>
-                      {issue.examples.length > 0 && (
-                        <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                          {issue.examples.join('  ·  ')}
-                        </Text>
-                      )}
-                    </View>
-                  ))}
-                </View>
-              )}
               {activeExternalScriptAudit && (
                 <View style={styles.checkerResults}>
                   <View style={styles.extractionBanner}>
@@ -3526,10 +3417,25 @@ export function ProjectPromptStudio({
                       <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
                         {displayFaText(activeExternalScriptAudit.summaryFa)}
                       </Text>
+                      {activeExternalScriptAudit.dimensionScores &&
+                        Object.keys(activeExternalScriptAudit.dimensionScores).length > 0 && (
+                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                            12D:{' '}
+                            {Object.entries(activeExternalScriptAudit.dimensionScores)
+                              .map(([key, score]) => `${key}=${Math.round(score)}`)
+                              .join(' · ')}
+                          </Text>
+                        )}
                       {activeExternalScriptAudit.livePolicyChecks &&
                         activeExternalScriptAudit.livePolicyChecks.length > 0 && (
                           <Text style={[styles.checkerExampleText, styles.enLtr]}>
                             Live checks: {activeExternalScriptAudit.livePolicyChecks.slice(0, 4).join(' · ')}
+                          </Text>
+                        )}
+                      {activeExternalScriptAudit.postProductionNotes &&
+                        activeExternalScriptAudit.postProductionNotes.length > 0 && (
+                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                            DAW / post notes: {activeExternalScriptAudit.postProductionNotes.slice(0, 5).join(' · ')}
                           </Text>
                         )}
                     </View>
@@ -3620,121 +3526,6 @@ export function ProjectPromptStudio({
                       />
                     </View>
                   )}
-                </View>
-              )}
-              {scriptAudit && (
-                <View style={styles.checkerResults}>
-                  {cosyTimedExtraction?.extracted && (
-                    <View style={styles.extractionBanner}>
-                      <View style={styles.extractionBannerTextCol}>
-                        <Text style={[styles.extractionTitle, styles.faRtl]}>
-                          {`فایل تولید CosyVoice 3 جدا شد${cosyTimedExtraction.sectionCount > 0 ? ` (${cosyTimedExtraction.sectionCount} بخش تایم‌استمپ‌شده)` : ''}`}
-                        </Text>
-                        <Text style={[styles.extractionSub, styles.faRtl]}>
-                          آماده کپی یا دانلود جداگانه برای قرار دادن کنار WebUI بدون پریدن بین
-                          بخش‌ها.
-                        </Text>
-                      </View>
-                    </View>
-                  )}
-                  {(scriptAudit.extraction.extracted || useRawAuditInput) && (
-                    <View style={styles.extractionBanner}>
-                      <View style={styles.extractionBannerTextCol}>
-                        <Text style={[styles.extractionTitle, styles.faRtl]}>
-                          {useRawAuditInput
-                            ? 'در حال بررسی متن خام (بدون جداسازی خودکار)'
-                            : `فقط متن خالص سناریو جدا و بررسی شد (${scriptAudit.extraction.strippedChars.toLocaleString()} کاراکتر اضافه حذف شد)`}
-                        </Text>
-                        {!useRawAuditInput &&
-                          scriptAudit.extraction.strippedReasonsFa.length > 0 && (
-                            <Text style={[styles.extractionSub, styles.faRtl]}>
-                              {scriptAudit.extraction.strippedReasonsFa.join(' · ')}
-                            </Text>
-                          )}
-                      </View>
-                      <PressableFeedback
-                        accessibilityRole="button"
-                        onPress={() => setUseRawAuditInput((prev) => !prev)}
-                        style={styles.lenChip}
-                      >
-                        <Text style={[styles.lenText, styles.faRtl]}>
-                          {useRawAuditInput ? 'جداسازی خودکار' : 'بررسی خام'}
-                        </Text>
-                      </PressableFeedback>
-                    </View>
-                  )}
-                  <View
-                    style={[
-                      styles.checkerScoreCard,
-                      {
-                        borderColor:
-                          scriptAudit.verdict === 'pass'
-                            ? palette.liveBorder
-                            : scriptAudit.verdict === 'tweak'
-                              ? palette.amberBorder
-                              : palette.dangerBorder,
-                        backgroundColor:
-                          scriptAudit.verdict === 'pass'
-                            ? palette.liveSoft
-                            : scriptAudit.verdict === 'tweak'
-                              ? palette.amberSoft
-                              : palette.dangerSoft,
-                      },
-                    ]}
-                  >
-                    <View style={styles.checkerScoreTop}>
-                      <Text
-                        style={[
-                          styles.auditScore,
-                          {
-                            color:
-                              scriptAudit.verdict === 'pass'
-                                ? palette.live
-                                : scriptAudit.verdict === 'tweak'
-                                  ? palette.amber
-                                  : palette.danger,
-                          },
-                        ]}
-                      >
-                        امتیاز کل: {scriptAudit.overallScore}/100
-                      </Text>
-                      <Text style={[styles.checkerMetricsText, styles.faRtl]}>
-                        انسانی: {scriptAudit.humanScore} · ریتم: {scriptAudit.rhythmScore} · ساختار:{' '}
-                        {scriptAudit.structureScore} · صداقت علمی: {scriptAudit.epistemicScore} ·
-                        CosyVoice: {scriptAudit.ttsScore}
-                      </Text>
-                    </View>
-                    <Text style={[styles.checkerVerdictText, styles.faRtl]}>
-                      {scriptAudit.verdictLabelFa} ({scriptAudit.wordCount} کلمه · میانگین{' '}
-                      {scriptAudit.avgWordsPerSentence} کلمه/جمله · تنوع ریتم{' '}
-                      {scriptAudit.burstinessStdDev} · مخفف گفتاری {scriptAudit.contractionCount}×)
-                    </Text>
-                  </View>
-
-                  {scriptAudit.findings.map((finding) => (
-                    <View key={finding.id} style={styles.checkerFinding}>
-                      <View style={styles.auditRow}>
-                        {finding.severity === 'critical' ? (
-                          <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
-                        ) : finding.severity === 'warning' ? (
-                          <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
-                        ) : (
-                          <CheckCircle2 size={14} color={palette.accent} strokeWidth={2} />
-                        )}
-                        <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                          {finding.titleFa}
-                        </Text>
-                      </View>
-                      <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
-                        {finding.detailFa}
-                      </Text>
-                      {finding.examples.length > 0 && (
-                        <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                          {finding.examples.join('  ·  ')}
-                        </Text>
-                      )}
-                    </View>
-                  ))}
                 </View>
               )}
             </ScrollView>

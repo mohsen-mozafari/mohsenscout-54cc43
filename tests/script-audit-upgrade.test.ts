@@ -16,7 +16,7 @@ import type { ResearchProject } from '../lib/scout/research-utils';
 const PERSIAN_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
 const NOW = 1_760_000_000_000;
 
-void test('two-file buildScriptAuditRequestPackage injects both scripts, offline metrics, parity report, live-search mandate, WP:AISIGNS, silent deliverable rule, and zero Persian text', () => {
+void test('two-file buildScriptAuditRequestPackage emits ONLY raw scripts + 12-dimension live-search external AI protocol with zero offline bias and zero Persian text', () => {
   const cleanScript =
     'A single spectrum from JWST sparked headlines about life on K2-18b. That number needs one important footnote before we jump to aliens.';
   const cosyScript = [
@@ -39,6 +39,7 @@ void test('two-file buildScriptAuditRequestPackage injects both scripts, offline
     scriptText: `${cleanScript}\n\n${cosyScript}`,
     cleanScriptText: cleanScript,
     cosyVoiceScriptText: cosyScript,
+    // Even if legacy callers pass offline reports, the package MUST ignore them completely
     twoFileParity: parity,
     localAudit,
     useResearchIdentityFingerprint: true,
@@ -47,32 +48,37 @@ void test('two-file buildScriptAuditRequestPackage injects both scripts, offline
   // Strict English-only invariant
   assert.equal(PERSIAN_RE.test(pkg.content), false);
 
-  // Separate file blocks injected cleanly
+  // Separate raw file blocks injected cleanly
   assert.match(pkg.content, /File 1 — Clean TTS Narration \(`clean_tts_script\.txt`\)/);
   assert.match(pkg.content, /File 2 — CosyVoice 3 Timed Production Script \(`cosyvoice_production_script\.txt`\)/);
   assert.ok(pkg.content.includes(cleanScript));
   assert.ok(pkg.content.includes('Extra drift sentence.'));
 
-  // All offline metrics & parity diagnostics injected
-  assert.match(pkg.content, /Offline Dimension Scores/);
-  assert.match(pkg.content, /BurstinessStdDev=/);
-  assert.match(pkg.content, /Local Two-File Parity & Alignment Audit/);
-  assert.match(pkg.content, /Forbidden `\[PAUSE\]` Tag Count/);
-  assert.match(pkg.content, /FAIL \(mismatches or rule violations detected\)/);
+  // Zero offline bias: MUST NOT contain any offline scores, regex metrics, or pre-computed parity report
+  assert.doesNotMatch(pkg.content, /Offline Dimension Scores/);
+  assert.doesNotMatch(pkg.content, /BurstinessStdDev=/);
+  assert.doesNotMatch(pkg.content, /Local Offline Audit Baseline/);
+  assert.doesNotMatch(pkg.content, /Local Two-File Parity/);
 
-  // Mandatory live web search + WP:AISIGNS + YouTube Inauthentic Content + CosyVoice failure modes
+  // Mandatory live web search + 12-dimension rubric + WP:AISIGNS + YouTube Inauthentic Content + CosyVoice + silent deliverable + 100/100 loop
   assert.match(pkg.content, /Mandatory Live Web Search Before Scoring/);
+  assert.match(pkg.content, /12-Dimension Deep Inspection Rubric/);
+  assert.match(pkg.content, /dimensionScores/);
+  assert.match(pkg.content, /postProductionNotes/);
   assert.match(pkg.content, /Inauthentic Content/);
+  assert.match(pkg.content, /noun-swap test/i);
   assert.match(pkg.content, /WP:AISIGNS/);
   assert.match(pkg.content, /negative parallelisms/i);
+  assert.match(pkg.content, /Stack of No/i);
   assert.match(pkg.content, /Rule of Three/i);
   assert.match(pkg.content, /sibilant/i);
-  assert.match(pkg.content, /SILENT AUDIT ONLY — NO CONVERSATIONAL COMMENTARY/);
+  assert.match(pkg.content, /SILENT AUDIT ONLY — ZERO CONVERSATIONAL COMMENTARY/);
+  assert.match(pkg.content, /100\/100/);
   assert.match(pkg.content, /policyRiskScore/);
   assert.match(pkg.content, /detectionRiskScore/);
   assert.match(pkg.content, /parityScore/);
   assert.match(pkg.content, /livePolicyChecks/);
-  assert.match(pkg.content, /BOTH.*corrected downloadable files/i);
+  assert.match(pkg.content, /BOTH.*corrected downloadable.*files/i);
 });
 
 void test('validateAndImportScriptAuditResponse stays backwards-compatible and parses new deep-audit fields + resilient category aliases', () => {
@@ -132,7 +138,22 @@ void test('validateAndImportScriptAuditResponse stays backwards-compatible and p
     policyRiskScore: 89,
     detectionRiskScore: 68,
     parityScore: 95,
+    dimensionScores: {
+      perplexityNaturalness: 74,
+      burstinessMacroCadence: 79,
+      structuralAntiFingerprint: 69,
+      humanCreatorVoice: 77,
+      antiTemplateMonetization: 91,
+      disclosureAndLicensing: 96,
+      epistemicAndShowHowWeKnow: 85,
+      acousticProsodyCosyVoice: 76,
+      twoFileParityCleanliness: 95,
+      hookAndRetentionEnergy: 84,
+      seoSpokenHierarchy: 88,
+      factAndUnitRigor: 92,
+    },
     livePolicyChecks: ['Checked YouTube Inauthentic Content YPP guidance'],
+    postProductionNotes: ['Add 180ms pause before the starquake energy figure'],
     correctionSummary: 'Remove negative parallelisms and shorten paragraph 3.',
     verdictLabel: 'Needs one humanization pass',
     summary: 'Close to publication grade.',
@@ -161,6 +182,11 @@ void test('validateAndImportScriptAuditResponse stays backwards-compatible and p
   assert.equal(richRes.result?.policyRiskScore, 89);
   assert.equal(richRes.result?.detectionRiskScore, 68);
   assert.equal(richRes.result?.parityScore, 95);
+  assert.equal(richRes.result?.dimensionScores?.perplexityNaturalness, 74);
+  assert.equal(richRes.result?.dimensionScores?.factAndUnitRigor, 92);
+  assert.deepEqual(richRes.result?.postProductionNotes, [
+    'Add 180ms pause before the starquake energy figure',
+  ]);
   assert.deepEqual(richRes.result?.livePolicyChecks, [
     'Checked YouTube Inauthentic Content YPP guidance',
   ]);

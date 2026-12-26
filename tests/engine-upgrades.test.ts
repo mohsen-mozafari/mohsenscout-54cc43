@@ -2482,8 +2482,8 @@ void test('Prompt Studio — resolves route projectId cleanly, builds summary me
   assert.ok(studioSrc.includes('validateAndImportScriptAuditResponse'));
   assert.ok(!studioSrc.includes('runGeminiOrchestratedResearch'));
   assert.ok(!studioSrc.includes('runGeminiScriptAudit'));
-  assert.ok(studioSrc.includes('auditEnglishScriptForHumanAndTts'));
-  assert.ok(studioSrc.includes('validateTwoFileNarrationConsistency'));
+  assert.ok(!studioSrc.includes('auditEnglishScriptForHumanAndTts'));
+  assert.ok(!studioSrc.includes('validateTwoFileNarrationConsistency'));
   assert.ok(studioSrc.includes('VOICE_CARD_PRESETS'));
   assert.ok(studioSrc.includes('saveCreatorVoiceCard'));
   assert.ok(studioSrc.includes('buildProjectPrompt'));

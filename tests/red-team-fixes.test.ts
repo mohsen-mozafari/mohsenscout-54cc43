@@ -1294,6 +1294,6 @@ void test('BUG-31 & BUG-32 & BUG-33: resolveTwoFileAuditPair, filtered External 
     }),
   });
   assert.equal(PERSIAN_RE.test(pkg.content), false);
-  assert.match(pkg.content, /Topic Lock, Viral Hook, CTR & Retention Integrity/);
-  assert.match(pkg.content, /curiosity pivots \/ stakes re-hooks every 60[–-]90s/i);
+  assert.match(pkg.content, /hookAndRetentionEnergy/);
+  assert.match(pkg.content, /curiosity re-hooks every 60[–-]90s/i);
 });

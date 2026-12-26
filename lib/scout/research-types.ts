@@ -889,6 +889,8 @@ export interface ExternalScriptAuditResult {
   policyRiskScore?: number;
   detectionRiskScore?: number;
   parityScore?: number;
+  dimensionScores?: Record<string, number>;
+  postProductionNotes?: string[];
   livePolicyChecks?: string[];
   correctionSummary?: string;
   verdictLabelFa: string;
