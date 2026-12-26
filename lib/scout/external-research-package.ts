@@ -118,7 +118,7 @@ export function computeProjectFingerprint(params: {
     ['region', (params.region ?? '').trim().toUpperCase()],
     ['selectedAngle', (params.selectedAngle ?? '').trim().toLowerCase().replace(/\s+/g, ' ')],
     ['targetLength', (params.targetLength ?? '').trim().toLowerCase()],
-    ['tone', (params.tone ?? 'entertainment').trim().toLowerCase()],
+    ['tone', (params.tone ?? 'scientific').trim().toLowerCase()],
     ['topic', params.topic.trim().toLowerCase().replace(/\s+/g, ' ')],
     ['workflow', (params.workflow ?? 'single').trim().toLowerCase()],
   ];
@@ -152,7 +152,7 @@ export function computeProjectFingerprintFromPrefs(params: {
     workflow: params.prefs?.workflow ?? 'single',
     targetLength,
     audienceDepth: params.prefs?.audienceDepth ?? 'broad',
-    tone: params.prefs?.tone ?? 'entertainment',
+    tone: params.prefs?.tone ?? 'scientific',
     pillar: params.prefs?.pillar ?? 'auto',
     narrativeMode: params.prefs?.narrativeMode ?? 'auto',
     productionLevel: params.prefs?.productionLevel ?? 'standard',
@@ -233,7 +233,7 @@ function buildSafeSettingsObject(
     topic: fallbackTopic,
     mode: prefs?.mode ?? 'long',
     workflow: prefs?.workflow ?? 'single',
-    tone: prefs?.tone ?? 'entertainment',
+    tone: prefs?.tone ?? 'scientific',
     audienceDepth: prefs?.audienceDepth ?? 'broad',
     targetLength:
       prefs?.mode === 'short' ? (prefs?.shortLength ?? '45-60s') : (prefs?.longLength ?? '12-15m'),

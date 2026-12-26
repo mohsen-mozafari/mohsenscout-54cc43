@@ -513,7 +513,7 @@ export function ProjectPromptStudio({
   const smartRecPrefs = autoSettingsEnabled
     ? brainState.recommendedSettings.recommendedPrefs
     : undefined;
-  const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'entertainment';
+  const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'scientific';
   const audienceDepth: PromptAudienceDepth =
     storedPrefs?.audienceDepth ?? smartRecPrefs?.audienceDepth ?? 'broad';
   const longLength: LongPromptLength =

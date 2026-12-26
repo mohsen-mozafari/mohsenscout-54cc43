@@ -1697,7 +1697,7 @@ function evaluateChannelIdentityForBrain(params: {
       ESA_WEBB_LICENSE_RE.test(`${s.url} ${s.publisher}`),
     );
 
-  const tone = prefs?.tone ?? 'entertainment';
+  const tone = prefs?.tone ?? 'scientific';
   const promptMode = prefs?.mode ?? 'long';
   const recommendedCosyCodes = selectContextCosyVoiceCodes({
     tone,
@@ -1978,7 +1978,6 @@ function evaluateTabCacheMatch(params: {
 }
 
 const TONE_LABELS_FA: Record<NonNullable<ProjectStudioPrefs['tone']>, string> = {
-  entertainment: 'سرگرمی فضایی + علم سبک',
   cinematic: 'سینمایی',
   scientific: 'علمی دقیق',
   storytelling: 'قصه‌گو',
@@ -2015,8 +2014,9 @@ export function recommendSmartStudioSettings(params: {
   );
 
   // Determine smart tone based on topic semantics, V2.1 guardrails, and viewer comments
-  let recTone: NonNullable<ProjectStudioPrefs['tone']> = 'entertainment';
-  let toneReasonFa = 'هویت اصلی کانال: سرگرمی فضایی + علم سبک، زنده و پرکشش.';
+  let recTone: NonNullable<ProjectStudioPrefs['tone']> = 'scientific';
+  let toneReasonFa =
+    'هویت اصلی V2.1 (Show How We Know): علمی در هسته، سینمایی در تجربه و دقیق در شواهد.';
   if (isTragic) {
     recTone = 'calm';
     toneReasonFa = 'برای موضوعات حساس/فاجعه، لحن آرام و محترمانه قفل شد.';
@@ -2114,7 +2114,7 @@ export function recommendSmartStudioSettings(params: {
     });
   }
 
-  const curTone = prefs?.tone ?? 'entertainment';
+  const curTone = prefs?.tone ?? 'scientific';
   if (curTone !== recTone) {
     applyPatch.tone = recTone;
     diffs.push({

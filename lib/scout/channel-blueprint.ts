@@ -92,7 +92,7 @@ export const CHANNEL_IDENTITY = {
   coreValues: ['Wonder', 'Knowledge', 'Trust'] as const,
   epistemicStandard: 'Epistemic Honesty',
   personality:
-    'Space-Science ENTERTAINMENT first, rock-solid science underneath (~60% story, wonder, concrete everyday analogies, sharp curiosity hooks, and natural dry wit / ~40% light, accurate science). Warm, energetic, and genuinely fun to watch — NEVER a dry academic textbook, university lecture, or press release.',
+    'Scientific at Its Core, Cinematic in Experience, Playful When Appropriate — curious, intelligent, trustworthy, and warm (like a smart friend explaining something fascinating), NEVER dry academic/university lecture and NEVER childish or over-the-top hype. Temporary conceptual characters and subtle humor serve understanding and pacing; no fixed visual host or mandatory mascot.',
   evergreenFreshMix:
     'Channel-wide long-term portfolio target across ALL uploads (NOT a rule for any single video): ~75% evergreen / ~25% timely discoveries. Each fresh discovery video should still carry lasting scientific insight.',
   epistemicLayers: ['What We Know', 'What It Means', "What We Still Don't Know"] as const,
@@ -111,18 +111,18 @@ export const CHANNEL_IDENTITY = {
   ] as const,
   visualPipeline2D:
     '2D-first solo pipeline (Cavalry vector/motion graphics, Natron compositing, Affinity assets, Filmora edit, Audacity audio, Shutter Encoder, HandBrake — NO Blender or 3D dependency).',
-  visualIdentity2DPalette:
-    'Kurzgesagt-inspired 2D Flat Vector (clean, modern, geometric, vibrant yet credible documentary — NOT childish, NOT game-y, NOT extreme neon, NOT 3D CGI). Vector palette ratios: Deep Navy #101B3C (35%), Electric Blue #1050CC (18%), White #FFFFFF (7%) [60% brand base]; Plasma Cyan #00D9FF (12%), Cosmic Violet #9857FF (7%), Mint Green #45E0B0 (6%) [25% cool]; Brand Red #FF3B1D (8%), Solar Yellow #FFD43B (7%) [15% warm accents].',
-  visualFootageBlendingRule:
-    'Blend 2D vector with real NASA/ESA/telescope footage in 2 ways (full-scene cuts between vector & real footage, OR clean vector overlays/orbits/arrows on footage). Keep real footage colors natural — NEVER tint real footage to match the palette. Use semi-transparent Deep Navy panels + white text on footage; cyan/yellow trajectories; red key highlights. Scene tint guide: Earth/atmospheres (blue/cyan/white), Mars (navy/cyan/controlled red), Sun/stars (yellow/white/orange), galaxies/nebulae (violet/blue/cyan), spacecraft (blue/white/cyan/yellow), diagrams (controlled cyan/green/yellow/red).',
+  visualDirection:
+    'Cinematic Documentary + Scientific Animation across 3 visual languages: Evidence (real telescope/mission footage, data, archives), Explanation (custom 2D vector animation, diagrams, scale comparisons, planet cutaways, orbits, fields), and Cinematic Reconstruction (clearly labeled conceptual visuals where real footage does not exist).',
+  visualRules:
+    'Build cinematic quality through composition, depth/layering, purposeful movement/scale, pacing, transitions, sound design, and pauses/silence — NOT mandatory 3D or high cost. No fixed footage-to-animation ratio (chosen per story); keep text/graphics readable on TV. DO NOT lock a fixed color palette, hex scheme, or icon set before final brand visual identity design. Never imitate Kurzgesagt or other competitors.',
   humorRule:
-    'Natural, intelligent, understated verbal or situational humor (~1 smile or relatable analogy every 60–75s when earned) that clarifies science and keeps pacing lively. Never mock viewers/scientists, never weaken accuracy, never turn planets into permanent mascots, and skip humor on tragic or sensitive topics.',
+    'Gentle, intelligent, selective visual, situational, or verbal humor that serves understanding, pacing, or delight — seasoning, NOT the main dish, and NO fixed joke quota per video or per minute. Never weaken accuracy, never blur hypothesis/reconstruction with reality, no childish jokes/constant hype/fleeting memes/forced gags, never mock viewers/scientists/real groups, and skip humor on tragic, fatal, or sensitive topics.',
   uapBoundary:
     'Search for life is core science; never declare life confirmed without sufficient evidence. Cover UAP only when real scientific data/questions exist — unknown never equals alien.',
   licenseRule:
-    'Verify each asset license individually (never assume all NASA/ESA media is free for monetized use). ESA general terms exclude commercial/entertainment use without permission unless explicitly CC BY-SA 3.0 IGO. ESA/Webb assets are generally CC BY 4.0 and REQUIRE full on-screen or end-credit attribution (description alone is NOT enough).',
+    'Verify each asset license individually (never assume all NASA/ESA media is free for monetized use). ESA general terms exclude commercial/entertainment use without written permission unless explicitly CC BY-SA 3.0 IGO (attribution, link, changes, ShareAlike on adaptations). ESA/Webb assets are generally CC BY 4.0 and REQUIRE full visible on-screen or end-credit attribution (description alone is NOT enough). Check commercial license/plan for any external AI voice or music tool.',
   monetizationPolicy:
-    'YouTube 2025/2026 standards: (1) Inauthentic Content policy replaced old repetitious-content rules — AI tools are allowed, mass-produced template slop is demonetized; every video requires original human insight, research depth, and a distinct narrative arc (no unverified AI avatars on sensitive topics). (2) Altered/Synthetic Content disclosure in Studio is required for realistic AI-generated scenes, altered real footage, or deepfakes — NOT required for clearly stylized 2D graphics, script/outline aids, captions, audio cleanup, or self-voice clone alone; disclosure does NOT reduce reach/monetization. (3) Advertiser-Friendly EDSA (Educational, Documentary, Scientific, Artistic) context framing protects space catastrophe/destruction language; human review is available if misflagged.',
+    'YouTube 2025/2026 standards: (1) Inauthentic Content policy replaced old repetitious-content rules — AI tools are allowed, mass-produced template slop is demonetized; every video requires original human insight, research depth, and a distinct narrative arc (no unverified AI avatars on sensitive topics). (2) Altered/Synthetic Content disclosure in Studio is required for realistic AI-generated scenes, materially altered real footage, simulated real-person speech/behavior, or AI music (especially if central) — NOT required for clearly stylized 2D animation, script/outline aids, captions, audio cleanup, or self-voice clone alone; always check current Studio policy before upload. (3) Advertiser-Friendly EDSA (Educational, Documentary, Scientific, Artistic) context framing protects dramatic space language; human review is available if misflagged.',
 } as const;
 
 export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
@@ -892,7 +892,6 @@ export const COSYVOICE_SECTION_MAP_EN = [
 export const TONE_TO_COSYVOICE_CODES: Readonly<
   Record<string, readonly CosyVoiceInstructionCode[]>
 > = {
-  entertainment: ['C', 'B', 'I', 'J', 'F', 'G', 'P'],
   cinematic: ['B', 'E', 'F', 'P'],
   scientific: ['A', 'D', 'O', 'P'],
   storytelling: ['B', 'G', 'F', 'Q'],
@@ -913,10 +912,10 @@ export function selectContextCosyVoiceCodes(params: {
   narrativeMode: ResolvedNarrativeModeId;
   mode: string;
 }): CosyVoiceInstructionCode[] {
-  const base = [...(TONE_TO_COSYVOICE_CODES[params.tone] ?? ['C', 'B', 'I', 'J', 'F', 'P'])];
+  const base = [...(TONE_TO_COSYVOICE_CODES[params.tone] ?? ['A', 'D', 'O', 'P'])];
   if (params.mode === 'short') {
     const shortList: CosyVoiceInstructionCode[] = [
-      params.tone === 'mindblowing' || params.tone === 'entertainment' ? 'C' : 'B',
+      params.tone === 'mindblowing' ? 'C' : 'B',
       params.pillar === 'worlds_beyond_earth'
         ? 'N'
         : params.narrativeMode === 'investigation'
@@ -935,7 +934,7 @@ export function selectContextCosyVoiceCodes(params: {
   if (params.pillar === 'defies_expectations' && params.mode === 'long' && !base.includes('O')) {
     base.splice(Math.min(3, base.length), 0, 'O');
   }
-  return Array.from(new Set(base)).slice(0, 6);
+  return Array.from(new Set(base)).slice(0, 5);
 }
 
 // Machine-extractable Output Isolation Delimiters — shared by prompt generator & offline AI checker
@@ -1156,54 +1155,53 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   const includeTopicGate = params.includeTopicGate !== false;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
-    '**HOW TO USE THIS REFERENCE:** Do NOT copy internal labels into narration or write a dry textbook. Create **Space Science Entertainment** — investigative, cinematic, curiosity-driven, and fun to watch, backed by rigorous science. Balance wonder, pacing, subtle wit, evidence, and 2D storytelling.',
+    '**HOW TO USE THIS REFERENCE:** Do NOT copy internal labels into narration or write a dry textbook. Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate.',
     '',
     '### 1. Core Identity & Signature',
-    `- **Working Identity:** ${CHANNEL_IDENTITY.workingName} *(positioning label; trademark separate)* | **Niche:** ${CHANNEL_IDENTITY.niche} (global English general audience)`,
-    `- **Positioning & Angle:** ${CHANNEL_IDENTITY.positioning} | ${CHANNEL_IDENTITY.angle} — ${CHANNEL_IDENTITY.narrativeStyle}`,
-    `- **Signature:** **${CHANNEL_IDENTITY.editorialRule}** — show how we know, what supports it, and where knowledge stops. **Promise:** ${CHANNEL_IDENTITY.promise}`,
-    `- **Philosophy:** ${CHANNEL_IDENTITY.philosophy} | **Experience:** ${CHANNEL_IDENTITY.viewerExperience} *(off-screen narrator; NO fixed host/mascot)*`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality}`,
+    `- **Working Identity:** ${CHANNEL_IDENTITY.workingName} *(label; trademark separate)* | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning}`,
+    `- **Angle & Style:** ${CHANNEL_IDENTITY.angle} — ${CHANNEL_IDENTITY.narrativeStyle}`,
+    `- **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | **Philosophy:** ${CHANNEL_IDENTITY.philosophy}`,
+    `- **Experience:** ${CHANNEL_IDENTITY.viewerExperience} | **Values:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** = Trust standard, NOT 4th value)`,
+    `- **Personality:** ${CHANNEL_IDENTITY.personality}`,
     '',
     '### 2. Niche Boundaries & Audience',
-    '- **IN-SCOPE:** accessible astronomy/astrophysics; surprising cosmic phenomena; black holes, stars, galaxies; exoplanets, moons, subsurface oceans & habitability; genuine open mysteries; lasting signals/observations/discoveries; missions/tech ONLY when illuminating a story.',
-    '- **OUT-OF-SCOPE:** routine daily space news with no lasting story; standalone hardware; non-cosmic physics; kids lessons; clickbait/conspiracy/pseudoscience; UFO-belief content.',
-    `- **Life/UAP:** ${CHANNEL_IDENTITY.uapBoundary} | **Audience:** curious general adults (non-specialists, non-kids, non-academics), global English. Link to Earth/humans/time/future where natural — helpful hook, not mandatory.`,
+    '- **IN:** accessible astronomy/astrophysics, surprising cosmic phenomena, black holes/stars/galaxies, exoplanets/moons/subsurface oceans/habitability, open mysteries, lasting signals/discoveries, missions/tech when illuminating a story. **OUT:** routine news, standalone hardware, non-cosmic physics, kids lessons, clickbait/conspiracy/pseudoscience, UFO-belief.',
+    `- **Life/UAP:** ${CHANNEL_IDENTITY.uapBoundary} | **Audience:** curious non-specialists (youth & adults, family-appropriate, NOT childish, no narrow age/country lock), global English (\`Broad Appeal, Intellectual Depth\`). Link to Earth/humans/future where natural (optional).`,
     '',
-    '### 3. Differentiation (Principles Only — Never Imitate)',
-    '- Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov**. Learn their rigor/visual clarity/pacing, then stand out via **case-led curiosity + visible evidence (`Show How We Know`) + observation vs. model vs. mystery separation + cohesive 2D animation**.',
+    '### 3. Differentiation (Never Imitate)',
+    '- Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov**. Learn their clarity/rigor/pacing, then stay independent via **case-led curiosity + visible evidence (`Show How We Know`) + observation/model/mystery separation + 2D animation**.',
     '',
-    '### 4. Channel-Wide Portfolio Context (3 Pillars & Ratios — Catalog Only)',
-    '- **Pillars != Playlists:** Pillars organize catalog strategy; YouTube Playlists aid viewer navigation.',
-    '- **Pillar 1 — The Universe Defies Expectations (~40%):** black holes, extreme stars, gravity, time, galaxies, counterintuitive physics.',
-    '- **Pillar 2 — Worlds Beyond Earth (~35%):** exoplanets, moons, subsurface oceans, atmospheres, extreme climates, habitability.',
-    '- **Pillar 3 — Cosmic Mysteries & New Evidence (~25%):** open questions, anomalous signals, new observations, missions, search for life.',
-    `- **Mix:** ${CHANNEL_IDENTITY.evergreenFreshMix}. **Locked:** mission, niche, promise, audience, philosophy, 3 pillars. **Flexible:** workflows, visual tools, ratios (adapt to real data).`,
+    '### 4. Channel-Wide Portfolio Context (3 Pillars != Playlists — Catalog Only)',
+    '- **Pillars != Playlists:** 1 primary pillar/video internally; playlists are viewer-navigation groups and may overlap.',
+    '- **P1 — The Universe Defies Expectations (~40%):** why/how known phenomena work (black holes, gravity, time, stars, galaxies).',
+    '- **P2 — Worlds Beyond Earth (~35%):** specific worlds outside Earth (exoplanets, moons, oceans, atmospheres, habitability).',
+    '- **P3 — Cosmic Mysteries & New Evidence (~25%):** open questions, signals, new observations, competing explanations, search for life.',
+    `- **Mix:** ${CHANNEL_IDENTITY.evergreenFreshMix} **Locked:** mission, niche, promise, audience, philosophy, 3 pillars. **Flexible:** methods, visual tools, ratios.`,
     '',
     "### 5. This Single Video's Active Brief",
     `- **Pillar:** **${pillarMeta.enLabel}** — ${pillarMeta.enDirective}`,
-    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(Investigation for evidence puzzles; Mechanism/Scale for physics/worlds — never force a thriller template.)*`,
-    `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Tiers: Signature / Standard / Discovery Update — identical scientific rigor in all three.)*`,
+    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(No forced thriller template or fake competing hypotheses.)*`,
+    `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Tiers: Signature / Standard / Discovery Update; Pilot #1 = Standard; equal rigor.)*`,
     '',
-    '### 6. Narrative Arc, Epistemic Integrity & 11-Item Ledger',
-    `- **5-Beat Arc:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | **3 Layers (Separate):** ${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}`,
-    '- **Source Hierarchy:** (1) primary peer-reviewed paper / raw dataset -> (2) NASA/ESA/JPL/STScI/ESO/SETI/university -> (3) official mission briefings -> (4) science media (context only, NEVER proof). Repetition/AI output != proof.',
-    '- **11-Item Claim–Evidence Ledger (for load-bearing claims, title/thumb promises, numbers & disputes):** (1) claim & segment; (2) authoritative source; (3) exact data/observation/image; (4) limits / what it does NOT prove; (5) publish date AND event date; (6) status (observed/measured/accepted/hypothesis/disputed/unknown); (7) credible alternatives & evidence; (8) uncertainty/error bars/instrument limits; (9) open unknowns; (10) visual category label; (11) asset source, license, commercial rights, credit line (+ music/SFX/font).',
-    '- **Error Correction:** Re-verify primary sources; disclose in description + pinned comment; log internally; trim via Studio or post linked correction if core conclusion breaks.',
+    '### 6. Narrative Arc, Epistemic Integrity & Tiered 11-Item Ledger',
+    `- **Flexible Arc:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | **3 Layers:** ${CHANNEL_IDENTITY.epistemicLayers.join(' | ')} *(Weave evidence into pacing; keep caveats.)*`,
+    '- **Sources:** (1) peer-reviewed paper/raw data -> (2) NASA/ESA/JPL/STScI/ESO/SETI/university -> (3) official mission brief -> (4) science media (context only). Repetition/AI != proof.',
+    '- **Tiered Claim–Evidence Ledger:** Full **11 items** for core claims/numbers/title promises/disputes: (1) claim & beat; (2) source; (3) exact data/observation; (4) limits; (5) publish & event dates; (6) status (observed/measured/accepted/hypothesis/disputed/unknown); (7) credible alternatives; (8) uncertainty/error bars; (9) open unknowns; (10) visual category; (11) asset source, license, commercial rights & credit (+ music/SFX/font). Established background: source + date + status. Per-asset license ALWAYS mandatory.',
+    '- **Error Correction:** Re-verify; update description + pinned comment; log internally; trim in Studio or post linked new upload if core claim breaks (YouTube cannot replace a file at same URL).',
     '',
-    '### 7. Visuals, 2D Flat-Vector Brand Identity, AI Roles, Licensing & Policy',
-    `- **Visual Style & Palette (Fixed Brand Standard):** ${CHANNEL_IDENTITY.visualIdentity2DPalette}`,
-    `- **Real Footage Blending (CRITICAL):** ${CHANNEL_IDENTITY.visualFootageBlendingRule}`,
-    `- **Evidence Overlays (non-spoken):** ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Solo Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D}`,
-    `- **Humor & Entertainment Cadence:** ${CHANNEL_IDENTITY.humorRule} No planet mascots; no humor over tragedy/danger. **7 AI Roles (human holds editorial authority):** research, devil's advocate, script/structure, packaging, visual ideation, QC audit, cloned self-voice.`,
-    `- **Asset & License Log (per file):** ${CHANNEL_IDENTITY.licenseRule} Track URL, rights holder, license, commercial use, credit placement, edits, date. **ESA general:** no commercial/entertainment without written permission OR \`CC BY-SA 3.0 IGO\`. **ESA/Webb (\`CC BY 4.0\`):** visible **on-screen or end-credit** required (description alone insufficient). **NASA:** US-gov PD except contractors/logos/endorsements/people.`,
-    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} One honest Title+Thumb+0–5s Hook promise. SEO: Spoken Transcript/CC > Title (<60ch, keyword first 3–5 words) > Desc (keyword first 100–150ch, 200–250w, 00:00 chapters) > 3–5 Tags > 3–5 Hashtags (<=60).`,
+    '### 7. Visual Identity, Humor, AI Roles, Licensing & Policy',
+    `- **Visual Direction:** ${CHANNEL_IDENTITY.visualDirection}`,
+    `- **Visual Rules:** ${CHANNEL_IDENTITY.visualRules}`,
+    `- **Evidence Overlays (non-spoken, key scenes):** ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D}`,
+    `- **Humor & 7 AI Roles:** ${CHANNEL_IDENTITY.humorRule} Human holds editorial authority over Topic Scout, Research, Red-Team, Script, Visual, Voice (QA: 3 short + 3m & 10–15m check + native English review), Production.`,
+    `- **Asset & License Log (per file):** ${CHANNEL_IDENTITY.licenseRule} Log ID, URL, holder, license/version, commercial rights, exact credit & placement, edits, dates, proof. **NASA:** US-gov PD except third-party/logos/people.`,
+    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} SEO: Transcript/CC > Title (<60ch, kw first 3–5w) > Desc (kw first 100–150ch, 200–250w, optional 00:00 chapters) > 3–5 Tags > 3–5 Hashtags (<=60).`,
     ...(includeTopicGate
       ? [
           '',
           '### 8. 100-Point Topic Selection Gate (+ Vetoes)',
-          '- **Weights:** Evidence **25**, Curiosity **20**, Storytelling/Payoff **20**, Fresh Angle/`Show How We Know` **10**, 2D Visuals **10**, Evergreen/Timeliness **10**, Solo Capacity **5**. **Thresholds:** 80–100 high priority; 70–79 sharpen; <70 defer *(not a view predictor)*.',
-          '- **Scientific Veto:** weak primary evidence or distortion clickbait = VETO. **Solo Capacity Gate:** step down tier instead of cutting rigor. **12-Video Pilot Mindset:** evaluate across batches, never panic-pivot on one upload.',
+          '- **Weights:** Evidence **25**, Curiosity **20**, Storytelling **20**, Fresh Angle/`Show How We Know` **10**, 2D Visuals **10**, Evergreen/Timeliness **10**, Capacity **5** (80–100 priority; 70–79 sharpen; <70 defer).',
+          '- **Scientific Veto:** weak evidence/clickbait = VETO (unoffsettable). **Capacity Gate:** step down tier, never rigor. **12-Video Pilot:** 5/4/3 across P1/P2/P3; review every 3 videos.',
         ]
       : []),
   ].join('\n');
@@ -1246,15 +1244,15 @@ export function buildCompactChannelIdentityMasterText(params: {
   const levelMeta = getProductionLevelMeta(params.productionLevel);
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
-    '**HOW TO USE THIS REFERENCE:** Write **Space Science Entertainment** — investigative, cinematic, curiosity-driven, and genuinely fun to watch, backed by rigorous science. Never copy internal labels into narration or write a dry textbook.',
-    `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English general adults; NO fixed host/mascot, NO kids lessons, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality}.`,
-    `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win on case-led curiosity + visible evidence + 2D clarity.`,
-    `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh discoveries across catalog (never a rule for one video).`,
+    '**HOW TO USE THIS REFERENCE:** Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate. Never copy internal labels into narration or write a dry textbook.',
+    `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English curious youth & adults; family-appropriate, NOT childish, NO fixed host/mascot, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
+    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality}`,
+    `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win via case-led curiosity + visible evidence + independent 2D clarity.`,
+    `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars (!= playlists) — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh across catalog (flexible).`,
     `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,
     `- **Arc & Epistemic Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source hierarchy: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI > mission briefings > news context only.`,
-    `- **Visuals & Brand Palette:** 2D Flat Vector (Kurzgesagt-inspired, NOT childish/3D): \`#101B3C\` 35%, \`#1050CC\` 18%, \`#FFFFFF\` 7%, \`#00D9FF\` 12%, \`#9857FF\` 7%, \`#45E0B0\` 6%, \`#FF3B1D\` 8%, \`#FFD43B\` 7%. Keep NASA/ESA footage natural; navy panel + white text. **ESA/Webb (\`CC BY 4.0\`):** on-screen/end-credit.`,
-    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} Honest Title+Thumb+0–5s Hook. Earned wit (~every 60–75s), no mascots/tragedy humor.`,
+    `- **Visuals & Licensing:** Cinematic Documentary + 2D Scientific Animation (Evidence / Explanation / Reconstruction; **NO fixed color palette/hex locked before final brand design**, no mandatory 3D, no competitor copying). Overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **ESA/Webb (\`CC BY 4.0\`):** on-screen/end-credit required.`,
+    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} Honest Title+Thumb+0–5s Hook. Subtle earned humor only (NO fixed quota; skip on tragedy/sensitive beats).`,
   ].join('\n');
 }
 
@@ -1350,7 +1348,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
     } else {
       if (selectedCosyCodes.length > 0) {
         parts.push(
-          `**Episode Voice Priority (~${SHARED_SCRIPT_RULES.defaultSpeakerWpm} WPM for realistic timestamps):** Prioritize **${selectedCosyCodes.join(', ')}** (mix lively hook/wit/wonder beats — do NOT stay stuck on A/D).`,
+          `**Episode Voice Priority (~${SHARED_SCRIPT_RULES.defaultSpeakerWpm} WPM for realistic timestamps):** Prioritize **${selectedCosyCodes.join(', ')}** (vary naturally across hook, curiosity, evidence, and reveal beats — do NOT stay flat on A/D).`,
           '',
         );
       }

@@ -36,7 +36,6 @@ import type { VideoTranscriptBundle } from './youtube-transcripts';
 
 export type ProjectPromptMode = 'long' | 'short' | 'titles' | 'audit';
 export type ProjectPromptTone =
-  | 'entertainment'
   | 'cinematic'
   | 'scientific'
   | 'storytelling'
@@ -109,16 +108,6 @@ export const PROMPT_TONES: ReadonlyArray<{
   voiceProfile: string;
   avoid: string;
 }> = [
-  {
-    id: 'entertainment',
-    label: 'سرگرمی فضایی + علم سبک (پیش‌فرض)',
-    enLabel: 'Space Entertainment & Light Science',
-    shortHint: 'هویت اصلی کانال: پرانرژی، تصویری، بانمک و دقیق (کد C·B·I·J·F·P)',
-    voiceProfile:
-      'High-retention space-science ENTERTAINMENT guide (~60% story, vivid everyday analogies, curiosity twists, and earned dry wit / ~40% light, rock-solid science). Warm, witty, brisk, and impossible to zone out on — explain physics through bowling balls, leaf blowers, and car crashes BEFORE naming the technical term (max 1 new jargon term per minute).',
-    avoid:
-      'Do NOT sound like a dry university lecture, academic abstract, or timid textbook. Never use cringe meme spam, fake clickbait, or jokes during tragic/sensitive beats.',
-  },
   {
     id: 'cinematic',
     label: 'سینمایی و مقیاس کیهانی',
@@ -2727,7 +2716,7 @@ function buildIndependentResearchSection(
   if (hasCompletedResearch && workflow !== 'phase1' && mode !== 'audit') {
     const compactLines = [
       '# 2. LOCKED RESEARCH EXECUTION & OUTPERFORM BRIEF',
-      '**STAGES A & B ARE ALREADY COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 directly (accepted viral benchmarks, audience objections, verified claims, and URLs). Spend your research energy strictly on **(a) double-checking load-bearing numbers, names, dates, and spelling (e.g., proper researcher names!)**, **(b) locking a 3-angle packaging tournament (Mystery/Twist, Cosmic Bad-Luck/Humor, Scale/Stakes)**, and **(c) writing an unforgettable, entertainment-first script that beats every attached competitor**.',
+      '**STAGES A & B ARE ALREADY COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 directly (accepted viral benchmarks, audience objections, verified claims, and URLs). Spend your research energy strictly on **(a) double-checking load-bearing numbers, names, dates, and spelling (e.g., proper researcher names)**, **(b) locking a 3-angle packaging tournament (Evidence/Mystery, Counterintuitive Mechanism, Scale/Human Relevance)**, and **(c) writing a vivid, accurate `Show How We Know` script that beats every attached competitor**.',
       requireWebVerification
         ? '**Quick Live Verify:** Confirm exact primary numbers/names (NASA/ESA/JPL/STScI/arXiv) when browsing is enabled; otherwise flag `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]` in the Audit Summary.'
         : '',
@@ -2842,7 +2831,7 @@ function buildHumanEnglishAndViralRules(
       '  - Never chain facts as a flat Wikipedia timeline ("first X happened, and then Y happened"). Connect every beat with **conflict (`BUT`)** or **consequence (`THEREFORE`)**, placing one tangible sensory/human stake or surprising visual scale shift inside each act/beat.',
       mode === 'short'
         ? '  - **0–2s Scroll-Stop Hook:** Open mid-action or on a stark counterintuitive visual fact (zero greeting). **Micro-rehook every 8–12s.** **Seamless Loop Ending:** final clause snaps grammatically back into line 1 so viewers rewatch past 100% (NO "like & subscribe" CTA).'
-        : '  - **0–30s Escalation Rule:** **0–5s** contradiction/paradox (confirm Title+Thumb using *different* words, zero greeting) → **5–15s** vivid everyday picture + small smile/surprise → **15–30s** concrete stakes/open-loop promise viewers stay to resolve. **Entertainment Cadence:** hit **~1 smile, relatable analogy, or micro-rehook every 45–75s** (~60% story/wonder/wit, ~40% light accurate science, **max 1 new jargon term/min**), **1 genuine midpoint reversal** that reframes Act 1, and **baton passing** between acts. **Earned Payoff + Binge Bridge CTA:** close the central mystery cleanly, then point to ONE natural next-mystery video.',
+        : "  - **0–30s Escalation Rule:** **0–5s** observation/contradiction (confirm Title+Thumb using *different* words, zero greeting) → **5–15s** concrete visual cue or evidence hint → **15–30s** stakes and central question viewers stay to resolve. **Narrative Rhythm (V2.1):** weave evidence into story momentum (never stall the narrative or drop caveats needed for accuracy), vary pacing with natural visual/conceptual re-hooks every **60–90s**, allow **subtle, earned humor only when appropriate (NO fixed joke quota)**, include **1 genuine perspective shift or midpoint reveal** where facts support it, and pass the baton cleanly between acts. **Earned Payoff + Next-Question Bridge:** answer the central question honestly (`What We Know / What It Means / What We Still Don't Know`), then point naturally to ONE related video.",
       '- **Positive Viral Engineering & Retention Blueprint:**',
       ...(mode === 'short'
         ? [
@@ -2951,7 +2940,7 @@ function buildEnglishOutputContract(
         '  1. **`cosyvoice_production_script.txt` — PRIMARY MASTER PRODUCTION REFERENCE** (3-part layout):',
         mode === 'short'
           ? '     - **TOP (Packaging & Recommendations):** 3 Short Titles (`<55` chars), 0–3s Opening Frame, Hook line.'
-          : '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Titles (`<60` chars, keyword first 3–5 words), Thumbnail Visual (**Kurzgesagt-inspired 2D Flat Vector** using `#101B3C`/`#1050CC`/`#00D9FF`/`#FFD43B`/`#FF3B1D` OR clean natural NASA footage + navy panel) + 2–4 Word Text (zero title overlap), 0–5s Hook, and realistic runtime at **~152 WPM**.',
+          : '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Titles (`<60` chars, keyword first 3–5 words), Thumbnail Visual (**independent 2D Scientific Animation / real NASA-ESA visual** — one clear uncluttered idea/question, **NO fixed brand hex locked before final design**, zero competitor copying) + 2–4 Word Text (zero title overlap), 0–5s Hook, and realistic runtime at **~152 WPM**.',
         '     - **BODY (Timed Narration + CosyVoice A–Q):** `00:00`-to-end semantic sections timed at **~152 WPM** (e.g., 2,200w ≈ `14:25`). Each block:\n       `[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`\n       `Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>`\n       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
         mode === 'short'
           ? '     - **BOTTOM (Shorts SEO):** 1–2 punchy description lines + source credit + 3–5 hashtags.'

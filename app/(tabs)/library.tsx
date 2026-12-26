@@ -376,7 +376,7 @@ export default function ProjectsScreen() {
           promptSourceMode: 'research',
           workflow: 'single',
           mode: 'long',
-          tone: 'entertainment',
+          tone: 'scientific',
           audienceDepth: 'broad',
           longLength: '12-15m',
           shortLength: '45-60s',

@@ -3,6 +3,9 @@ import test from 'node:test';
 import {
   CHANNEL_IDENTITY,
   SHARED_SCRIPT_RULES,
+  buildChannelIdentityExportText,
+  buildCompactChannelIdentityMasterText,
+  buildOptimizedChannelIdentityMasterText,
   detectNarrativeMode,
   getCosyVoiceInstruction,
   selectContextCosyVoiceCodes,
@@ -11,7 +14,7 @@ import {
   auditEnglishScriptForHumanAndTts,
   validateTwoFileNarrationConsistency,
 } from '../lib/scout/humanizer-audit';
-import { buildProjectPrompt } from '../lib/scout/project-prompt';
+import { PROMPT_TONES, buildProjectPrompt } from '../lib/scout/project-prompt';
 import { synthesizeFourEngineBrain } from '../lib/scout/research-brain';
 import {
   extractVideoIdFromPythonRow,
@@ -23,27 +26,68 @@ import type {
   FourEngineResearchSnapshot,
 } from '../lib/scout/research-types';
 
-void test('visual identity palette and entertainment-first defaults are embedded', () => {
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#101B3C/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#1050CC/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#00D9FF/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#9857FF/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#45E0B0/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#FF3B1D/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /#FFD43B/);
-  assert.match(CHANNEL_IDENTITY.visualIdentity2DPalette, /Kurzgesagt/i);
+const WRONG_VISUAL_FILE_LEAK_RE =
+  /#101B3C|#1050CC|#00D9FF|#9857FF|#45E0B0|#FF3B1D|#FFD43B|Deep Navy|Electric Blue|Plasma Cyan|Cosmic Violet|Mint Green|Brand Red|Solar Yellow|Kurzgesagt-inspired|2D Flat Vector|scene tint guide|navy panel|~60% story|~40% light|every 60–75s|every 45–75s|Cosmic Bad-Luck\/Humor|entertainment-first/i;
+
+void test('Channel Identity strictly follows V2.1 roadmap with zero leaks from the wrong visual identity file', () => {
+  assert.equal(CHANNEL_IDENTITY.workingName, 'The Strange & Unexpected Universe');
+  assert.equal(CHANNEL_IDENTITY.niche, 'Space Science Entertainment');
+  assert.equal(CHANNEL_IDENTITY.positioning, 'Investigative Space-Science Entertainment');
+  assert.equal(CHANNEL_IDENTITY.editorialRule, 'Show How We Know');
+  assert.match(
+    CHANNEL_IDENTITY.personality,
+    /Scientific at Its Core, Cinematic in Experience, Playful When Appropriate/,
+  );
+  assert.match(CHANNEL_IDENTITY.visualRules, /DO NOT lock a fixed color palette/i);
+  assert.match(CHANNEL_IDENTITY.humorRule, /NO fixed joke quota/i);
   assert.equal(SHARED_SCRIPT_RULES.defaultSpeakerWpm, 152);
   assert.equal(SHARED_SCRIPT_RULES.maxTricolonsPerScript, 3);
 
+  assert.equal(PROMPT_TONES.length, 8);
+  assert.equal(
+    PROMPT_TONES.some((t) => (t.id as string) === 'entertainment'),
+    false,
+  );
+  for (const t of PROMPT_TONES) {
+    assert.equal(WRONG_VISUAL_FILE_LEAK_RE.test(`${t.label} ${t.voiceProfile} ${t.avoid}`), false);
+  }
+
+  const fullId = buildOptimizedChannelIdentityMasterText({
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
+  });
+  const compactId = buildCompactChannelIdentityMasterText({
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
+  });
+  const exportId = buildChannelIdentityExportText({
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
+  });
+
+  for (const doc of [fullId, compactId, exportId]) {
+    assert.equal(WRONG_VISUAL_FILE_LEAK_RE.test(doc), false);
+    assert.match(doc, /Show How We Know/);
+    assert.match(doc, /Investigative Space-Science Entertainment/);
+    assert.match(doc, /Scientific at Its Core, Cinematic in Experience, Playful When Appropriate/);
+    assert.match(doc, /(?:DO NOT lock a|NO) fixed color palette/i);
+    assert.match(doc, /Never clone .*Kurzgesagt/i);
+  }
+
   const codes = selectContextCosyVoiceCodes({
-    tone: 'entertainment',
+    tone: 'scientific',
     pillar: 'worlds_beyond_earth',
     narrativeMode: 'investigation',
     mode: 'long',
   });
-  assert.ok(codes.includes('C'));
-  assert.ok(codes.includes('I'));
-  assert.ok(codes.includes('J'));
+  assert.ok(codes.includes('A'));
+  assert.ok(codes.includes('D'));
+  assert.ok(codes.includes('O'));
+  assert.ok(codes.includes('N'));
+  assert.ok(codes.includes('G'));
 
   const mode = detectNarrativeMode(
     'Why Uranus Is Knocked Sideways — Voyager 2 Flyby Storm Mystery',
@@ -51,28 +95,38 @@ void test('visual identity palette and entertainment-first defaults are embedded
   );
   assert.equal(mode, 'investigation');
 
-  const built = buildProjectPrompt({
-    project: {
-      id: 'proj_ent_1',
-      name: 'Why Uranus Is Knocked Sideways',
-      description: 'Voyager 2 hit a freak 4% solar wind storm.',
-      createdAt: 1,
-      updatedAt: 1,
-      storyIds: [],
-      videoIds: [],
-    },
-    stories: [],
-    videos: [],
-    annotations: {},
-    timestampNotes: {},
-    mode: 'long',
-    tone: 'entertainment',
-  });
-  assert.match(built.prompt, /#101B3C/);
-  assert.match(built.prompt, /0–30s Escalation Rule/);
-  assert.match(built.prompt, /Episode Voice Priority/);
-  assert.match(built.prompt, /152 WPM/);
-  assert.match(built.prompt, /Compact Production Card/);
+  for (const promptMode of ['long', 'short', 'titles'] as const) {
+    const built = buildProjectPrompt({
+      project: {
+        id: `proj_v21_${promptMode}`,
+        name: 'Why Uranus Is Knocked Sideways',
+        description: 'Voyager 2 hit a rare solar wind storm.',
+        createdAt: 1,
+        updatedAt: 1,
+        storyIds: [],
+        videoIds: [],
+      },
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: promptMode,
+      tone: 'scientific',
+    });
+    assert.equal(
+      WRONG_VISUAL_FILE_LEAK_RE.test(built.prompt),
+      false,
+      `mode=${promptMode} must not contain wrong visual-identity file leaks`,
+    );
+    assert.match(built.prompt, /Show How We Know/);
+    if (promptMode === 'long') {
+      assert.match(built.prompt, /0–30s Escalation Rule/);
+      assert.match(built.prompt, /Episode Voice Priority/);
+      assert.match(built.prompt, /152 WPM/);
+      assert.match(built.prompt, /Compact Production Card/);
+      assert.match(built.prompt, /NO fixed joke quota/i);
+    }
+  }
 });
 
 void test('query anchor, Python VideoID extraction, and joke/shorts noise detection work cleanly', () => {
