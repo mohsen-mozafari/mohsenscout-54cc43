@@ -14,8 +14,6 @@ import {
   type TopicDisambiguationProfile,
 } from './brain-semantic-engine';
 import {
-  detectChannelPillarDetailed,
-  detectNarrativeMode,
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
@@ -32,7 +30,11 @@ import type {
   FourEngineResearchSnapshot,
   ProjectStudioPrefs,
 } from './research-types';
-import { derivePipelineStepperState, verifyPromptGenerationAuthorization } from './pipeline-guard';
+import {
+  derivePipelineStepperState,
+  verifyPromptGenerationAuthorization,
+  verifyStage1SettingsGate,
+} from './pipeline-guard';
 import {
   extractChannelTargetFromPythonRow,
   extractVideoIdFromPythonRow,
@@ -1509,6 +1511,7 @@ export interface EngineTabCacheMatch {
 
 export interface WorkspaceBrainNextAction {
   target:
+    | 'complete_settings'
     | 'api_key'
     | 'stage1_export'
     | 'stage1_import'
@@ -1525,15 +1528,11 @@ export interface WorkspaceBrainNextAction {
 }
 
 export interface ChannelEditorialBrainEvaluation {
-  detectedPillarId: ResolvedChannelPillarId;
+  settingsComplete: boolean;
   resolvedPillarId: ResolvedChannelPillarId;
   pillarLabelFa: string;
-  pillarConfidence: 'high' | 'medium' | 'low';
-  pillarPinnedMismatch: boolean;
-  detectedNarrativeMode: ResolvedNarrativeModeId;
   resolvedNarrativeMode: ResolvedNarrativeModeId;
   narrativeModeLabelFa: string;
-  narrativeModeMismatch: boolean;
   productionLevel: ProductionLevelId;
   isTimelyDiscoveryTopic: boolean;
   isSensitiveOrSpeculativeLifeTopic: boolean;
@@ -1544,22 +1543,6 @@ export interface ChannelEditorialBrainEvaluation {
   stageVerdictFa: string;
   editorialWarningsFa: string[];
   editorialInsightsFa: string[];
-}
-
-export interface SmartSettingDiffItem {
-  key: keyof ProjectStudioPrefs;
-  labelFa: string;
-  currentLabelFa: string;
-  recommendedLabelFa: string;
-  reasonFa: string;
-}
-
-export interface SmartStudioSettingsRecommendation {
-  recommendedPrefs: Partial<ProjectStudioPrefs>;
-  applyPatch: Partial<ProjectStudioPrefs>;
-  diffs: SmartSettingDiffItem[];
-  diffCount: number;
-  summaryFa: string;
 }
 
 export interface WorkspaceBrainAssessment {
@@ -1575,7 +1558,6 @@ export interface WorkspaceBrainAssessment {
   nextAction: WorkspaceBrainNextAction;
   synthesis: BrainSynthesisReport | null;
   channelIdentity: ChannelEditorialBrainEvaluation;
-  recommendedSettings: SmartStudioSettingsRecommendation;
   disambiguation: TopicDisambiguationProfile;
   semanticAxes: TopicSemanticProfile['matchedAxes'];
 }
@@ -1657,35 +1639,39 @@ function evaluateChannelIdentityForBrain(params: {
     .filter(Boolean)
     .join(' ');
 
-  const pillarDetection = detectChannelPillarDetailed(identityCorpus);
-  const pinnedPillar = prefs?.pillar && prefs.pillar !== 'auto' ? prefs.pillar : null;
-  const resolvedPillarId: ResolvedChannelPillarId = pinnedPillar ?? pillarDetection.id;
-  const pillarPinnedMismatch = Boolean(
-    pinnedPillar && pinnedPillar !== pillarDetection.id && pillarDetection.confidence === 'high',
-  );
-  const pillarMeta = getChannelPillarMeta(resolvedPillarId);
+  const rawPillar = prefs?.pillar as string | undefined;
+  const rawNarrative = prefs?.narrativeMode as string | undefined;
+  const rawProd = prefs?.productionLevel as string | undefined;
+  const hasExplicitPillar =
+    rawPillar === 'defies_expectations' ||
+    rawPillar === 'worlds_beyond_earth' ||
+    rawPillar === 'cosmic_mysteries';
+  const hasExplicitNarrative =
+    rawNarrative === 'investigation' || rawNarrative === 'mechanism_scale';
+  const hasExplicitProd =
+    rawProd === 'standard' || rawProd === 'signature' || rawProd === 'discovery_update';
 
-  const detectedNarrativeMode = detectNarrativeMode(identityCorpus, resolvedPillarId);
-  const pinnedNarrative =
-    prefs?.narrativeMode && prefs.narrativeMode !== 'auto' ? prefs.narrativeMode : null;
-  const resolvedNarrativeMode: ResolvedNarrativeModeId = pinnedNarrative ?? detectedNarrativeMode;
-  const narrativeModeMismatch = Boolean(
-    pinnedNarrative &&
-    pinnedNarrative !== detectedNarrativeMode &&
-    (SPECULATIVE_LIFE_UAP_RE.test(identityCorpus) || pillarDetection.confidence === 'high'),
-  );
-  const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeMode);
-
-  const isTimelyDiscoveryTopic = TIMELY_DISCOVERY_RE.test(identityCorpus);
-  const autoProductionLevel: ProductionLevelId = isTimelyDiscoveryTopic
-    ? 'discovery_update'
-    : 'standard';
+  const resolvedPillarId: ResolvedChannelPillarId =
+    rawPillar === 'defies_expectations' ||
+    rawPillar === 'worlds_beyond_earth' ||
+    rawPillar === 'cosmic_mysteries'
+      ? rawPillar
+      : 'defies_expectations';
+  const resolvedNarrativeMode: ResolvedNarrativeModeId =
+    rawNarrative === 'investigation' || rawNarrative === 'mechanism_scale'
+      ? rawNarrative
+      : 'investigation';
   const productionLevel: ProductionLevelId =
-    !prefs?.productionLevel || prefs.productionLevel === 'auto'
-      ? autoProductionLevel
-      : prefs.productionLevel;
+    rawProd === 'standard' || rawProd === 'signature' || rawProd === 'discovery_update'
+      ? rawProd
+      : 'standard';
+  const settingsComplete = hasExplicitPillar && hasExplicitNarrative && hasExplicitProd;
+
+  const pillarMeta = getChannelPillarMeta(resolvedPillarId);
+  const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeMode);
   const prodMeta = getProductionLevelMeta(productionLevel);
 
+  const isTimelyDiscoveryTopic = TIMELY_DISCOVERY_RE.test(identityCorpus);
   const isSensitiveOrSpeculativeLifeTopic =
     SENSITIVE_TRAGEDY_RE.test(identityCorpus) || SPECULATIVE_LIFE_UAP_RE.test(identityCorpus);
   const isTragicTopic = SENSITIVE_TRAGEDY_RE.test(identityCorpus);
@@ -1754,19 +1740,6 @@ function evaluateChannelIdentityForBrain(params: {
   const editorialWarningsFa: string[] = [];
   const editorialInsightsFa: string[] = [];
 
-  if (pillarPinnedMismatch) {
-    const detectedMeta = getChannelPillarMeta(pillarDetection.id);
-    editorialWarningsFa.push(
-      `ناهماهنگی ستون V2.1: موضوع بیشتر به «${detectedMeta.labelFa}» می‌خورد نه «${pillarMeta.labelFa}».`,
-    );
-  }
-  if (narrativeModeMismatch) {
-    editorialWarningsFa.push(
-      resolvedNarrativeMode === 'mechanism_scale' && isLifeUapTopic
-        ? 'برای موضوعات شواهدِ باز/حیات فرازمینی، هویت V2.1 حالت «تحقیقی» و ارزیابی فرضیه‌های رقیب را توصیه می‌کند.'
-        : `حالت روایت «${narrativeMeta.labelFa}» با الگوی شواهد موضوع ناهمخوان است؛ از ایجاد فرضیه رقیب ساختگی پرهیز کنید.`,
-    );
-  }
   if (isTragicTopic && (tone === 'casual' || tone === 'mindblowing')) {
     editorialWarningsFa.push(
       'طبق هویت V2.1، در موضوعات حساس/فاجعه لحن شوخ یا هیجان‌زده ممنوع است (لحن علمی یا آرام انتخاب کنید).',
@@ -1793,11 +1766,17 @@ function evaluateChannelIdentityForBrain(params: {
     );
   }
 
-  // Positive Channel Identity Insights
+  // Passive read-only summary respecting creator's manual settings (no offline override/prescription)
   const cosyPreview = recommendedCosyCodes.slice(0, 4).join(', ');
-  editorialInsightsFa.push(
-    `هویت V2.1: «${pillarMeta.labelFa}» · ${narrativeMeta.labelFa} · سطح ${prodMeta.labelFa} · CosyVoice: ${cosyPreview}`,
-  );
+  if (settingsComplete) {
+    editorialInsightsFa.push(
+      `تنظیم دستی فعال: «${pillarMeta.labelFa}» · ${narrativeMeta.labelFa} · سطح ${prodMeta.labelFa} · CosyVoice: ${cosyPreview}`,
+    );
+  } else {
+    editorialInsightsFa.push(
+      'در انتظار انتخاب دستی ستون، حالت روایت و سطح تولید در بخش «تنظیمات» (بدون انتخاب خودکار آفلاین).',
+    );
+  }
   if (unfairAngle) {
     editorialInsightsFa.push(
       `زاویه برنده در برابر الگوهای تکراری یوتیوب: ${unfairAngle.slice(0, 95)}`,
@@ -1810,11 +1789,6 @@ function evaluateChannelIdentityForBrain(params: {
   if (VISUAL_2D_EVIDENCE_RE.test(identityCorpus)) {
     editorialInsightsFa.push(
       'ظرفیت ۲D (Cavalry/Natron): موضوع از نمودار طیف/مدار/مقیاس و برچسب بصری [OBSERVED IMAGE]/[MEASURED DATA] پشتیبانی می‌کند.',
-    );
-  }
-  if (isTimelyDiscoveryTopic && productionLevel !== 'discovery_update') {
-    editorialInsightsFa.push(
-      'اصل ۷۵/۲۵ ماندگاری V2.1: خبر تازه را به یک بینش فیزیکی پایدار گره بزنید تا ویدیو تاریخ‌مصرف نگیرد.',
     );
   }
 
@@ -1844,37 +1818,34 @@ function evaluateChannelIdentityForBrain(params: {
         ? ` (${differentTopicTabs.slice(0, 2).join('، ')} روی موضوع دیگری است)`
         : '';
     const leadAngle = synthesis?.titleArchetypes[0]
-      ? `تیتر غالب رقبا «${synthesis.titleArchetypes[0].pattern}» است — برتری با ${pillarMeta.centralQuestionFa}`
-      : `مناسب ستون «${pillarMeta.enLabel}» با تمرکز بر Show How We Know`;
+      ? `تیتر غالب رقبا «${synthesis.titleArchetypes[0].pattern}» است`
+      : `ستون انتخابی: «${pillarMeta.enLabel}»`;
     crossTabSynthesisFa = `${signalParts.join(' + ') || `${matchedTabs.length} تب هم‌موضوع`}${offTopicNote}؛ ${leadAngle}.`;
   } else if (synthesis && synthesis.corroboratedVideos.length > 0) {
     const topArch = synthesis.titleArchetypes[0]?.pattern ?? 'Mechanism / Discovery';
-    crossTabSynthesisFa = `هم‌ترازی ${synthesis.corroboratedVideos.length} ویدئوی ۴موتوره روی الگوی «${topArch}»؛ بهترین تمایز V2.1: «${pillarMeta.centralQuestionFa}».`;
+    crossTabSynthesisFa = `هم‌ترازی ${synthesis.corroboratedVideos.length} ویدئوی ۴موتوره روی الگوی «${topArch}»؛ آماده ممیزی Show How We Know.`;
   } else if (differentTopicTabs.length > 0) {
-    crossTabSynthesisFa = `تب‌های باز فعلی (${differentTopicTabs.slice(0, 2).join('، ')}) مربوط به پروژه دیگری هستند؛ اسکن رادار/سرچ روی «${profile.englishTopicSeed}» دید رقابتی V2.1 را باز می‌کند.`;
+    crossTabSynthesisFa = `تب‌های باز فعلی (${differentTopicTabs.slice(0, 2).join('، ')}) مربوط به پروژه دیگری هستند؛ داده‌های این پروژه پس از اجرای پلان AI پر می‌شوند.`;
+  } else if (!settingsComplete) {
+    crossTabSynthesisFa =
+      'ابتدا تنظیمات دستی تحقیق (قالب، لحن، ستون و حالت روایت) را وارد کنید تا مرحله ۱ باز شود.';
   } else {
-    crossTabSynthesisFa = `تشخیص مغز برای این موضوع: «${pillarMeta.labelFa}» با روایت «${narrativeMeta.labelFa}» — تمرکز بر شواهد ابزارمحور برای فرار از محتوای تکراری یوتیوب.`;
+    crossTabSynthesisFa = `تنظیمات دستی ثبت شده: «${pillarMeta.labelFa}» با روایت «${narrativeMeta.labelFa}». موتور داخلی فقط پلان هوش مصنوعی خارجی را اجرا می‌کند.`;
   }
 
-  // Editorial Fit Score (0-100)
+  // Editorial Fit Score (0-100) reflecting real verified session progress & policy compliance
   const peerCount = (session?.externalSources ?? []).filter(
     (s) => s.peerReviewed && !s.isPreprint,
   ).length;
   const instCount = (session?.externalSources ?? []).filter(
     (s) => s.sourceType === 'institutional' || s.sourceType === 'primary',
   ).length;
-  let editorialFitScore = 62;
-  if (pillarDetection.confidence === 'high') editorialFitScore += 10;
-  else if (pillarDetection.confidence === 'medium') editorialFitScore += 5;
-  if (!pillarPinnedMismatch) editorialFitScore += 5;
-  else editorialFitScore -= 12;
-  if (!narrativeModeMismatch) editorialFitScore += 5;
-  else editorialFitScore -= 10;
+  let editorialFitScore = settingsComplete ? 68 : 42;
   if (VISUAL_2D_EVIDENCE_RE.test(identityCorpus)) editorialFitScore += 5;
-  if (unfairAngle) editorialFitScore += 7;
-  if (peerCount > 0 || instCount > 0) editorialFitScore += 6;
+  if (unfairAngle) editorialFitScore += 9;
+  if (peerCount > 0 || instCount > 0) editorialFitScore += 9;
   if (matchedFreshTabs.length > 0 || (synthesis?.corroboratedVideos.length ?? 0) > 0) {
-    editorialFitScore += 4;
+    editorialFitScore += 5;
   } else if (matchedStaleTabs.length > 0) {
     editorialFitScore -= 3;
   }
@@ -1883,38 +1854,36 @@ function evaluateChannelIdentityForBrain(params: {
   if (mode === 'manual' && brief.length < 20 && !topic) editorialFitScore -= 15;
   editorialFitScore = Math.max(25, Math.min(100, editorialFitScore));
 
-  // Stage-aware editorial mentor line
+  // Stage-aware diagnostic line (never overrides creator preferences)
   let stageVerdictFa: string;
   if (mode === 'manual') {
     stageVerdictFa =
       brief.length >= 25
-        ? `آماده تولید در چارچوب «${pillarMeta.labelFa}» (${narrativeMeta.labelFa}) با کدهای CosyVoice ${cosyPreview}.`
-        : `موضوع به ستون «${pillarMeta.labelFa}» نگاشت شد؛ افزودن ۱ جمله توضیح علمی، ریسک کلیشه‌شدن پرامپت دستی را کم می‌کند.`;
+        ? `آماده تولید در چارچوب انتخابی «${pillarMeta.labelFa}» (${narrativeMeta.labelFa}) با کدهای CosyVoice ${cosyPreview}.`
+        : `در چارچوب انتخابی «${pillarMeta.labelFa}» آماده است؛ افزودن ۱ جمله توضیح علمی کیفیت خروجی دستی را بالا می‌برد.`;
+  } else if (!settingsComplete) {
+    stageVerdictFa =
+      'تنظیمات دستی کامل نشده است — ابتدا در بخش «تنظیمات» گزینه‌ها را انتخاب و ثبت کنید تا مرحله ۱ باز شود.';
   } else if (!stepper.hasStep1Done) {
-    stageVerdictFa = `پیشنهاد مرحله ۱: کوئری‌های AI را دقیقاً برای «${pillarMeta.enLabel}» (${narrativeMeta.enLabel}) قفل کنید تا دیتای همنام وارد نشود.`;
+    stageVerdictFa = `تنظیمات دستی «${pillarMeta.enLabel}» آماده ارسال در بسته مرحله ۱ به هوش مصنوعی خارجی است.`;
   } else if (!stepper.hasStep2Done) {
-    stageVerdictFa = `آماده استخراج سیگنال‌های وایرال و پرسش‌های مخاطب برای «${pillarMeta.labelFa}».`;
+    stageVerdictFa = `پلان AI دریافت شد؛ آماده اجرای ۴ موتور داخلی برای «${pillarMeta.labelFa}».`;
   } else if (!stepper.hasStep3Done) {
     stageVerdictFa = isLifeUapTopic
-      ? 'در مرحله ۳ حتمأ منابع داوری‌شده متعارض و caveats خطا را ثبت کنید تا مرز «شواهد vs فرضیه» رعایت شود.'
-      : `در ممیزی Stage B زاویه غیرتکراری (فراتر از noun-swap) را برای «${pillarMeta.labelFa}» قفل کنید.`;
+      ? 'در مرحله ۳ حتماً منابع داوری‌شده متعارض و caveats خطا را برای رعایت مرز «شواهد vs فرضیه» ثبت کنید.'
+      : `در ممیزی Stage B بهترین زاویه غیرتکراری را در چارچوب «${pillarMeta.labelFa}» قفل کنید.`;
   } else if (!stepper.hasStep4Done) {
-    stageVerdictFa =
-      'در مرحله ۴ شکاف شواهد و تعادل علم/داستان را کامل کنید تا امتیاز انسانی‌سازی پرامپت افت نکند.';
+    stageVerdictFa = 'در مرحله ۴ شکاف شواهد را کامل کنید تا مجوز تولید پرامپت نهایی صادر شود.';
   } else {
     stageVerdictFa = `تأیید هویت V2.1 (${editorialFitScore}٪): آماده نگاشت «شواهد ← مکانیزم ← ابهام باز» و خروجی دوفایلی CosyVoice (${cosyPreview}).`;
   }
 
   return {
-    detectedPillarId: pillarDetection.id,
+    settingsComplete,
     resolvedPillarId,
-    pillarLabelFa: pillarMeta.labelFa,
-    pillarConfidence: pillarDetection.confidence,
-    pillarPinnedMismatch,
-    detectedNarrativeMode,
+    pillarLabelFa: hasExplicitPillar ? pillarMeta.labelFa : 'انتخاب‌نشده (دستی)',
     resolvedNarrativeMode,
-    narrativeModeLabelFa: narrativeMeta.labelFa,
-    narrativeModeMismatch,
+    narrativeModeLabelFa: hasExplicitNarrative ? narrativeMeta.labelFa : 'انتخاب‌نشده (دستی)',
     productionLevel,
     isTimelyDiscoveryTopic,
     isSensitiveOrSpeculativeLifeTopic,
@@ -1977,227 +1946,7 @@ function evaluateTabCacheMatch(params: {
   };
 }
 
-const TONE_LABELS_FA: Record<NonNullable<ProjectStudioPrefs['tone']>, string> = {
-  cinematic: 'سینمایی',
-  scientific: 'علمی دقیق',
-  storytelling: 'قصه‌گو',
-  casual: 'صمیمی',
-  news: 'خبری/فوری',
-  mindblowing: 'شگفت‌انگیز',
-  calm: 'آرام و مستند',
-  debunk: 'راستی‌آزمایی و ابطال',
-};
-
-const AUDIENCE_DEPTH_LABELS_FA: Record<NonNullable<ProjectStudioPrefs['audienceDepth']>, string> = {
-  broad: 'عمومی هوشمند',
-  deep: 'تحلیلی و عمیق',
-  story: 'داستان‌محور',
-};
-
-export function recommendSmartStudioSettings(params: {
-  topic: string;
-  brief?: string;
-  prefs?: ProjectStudioPrefs;
-  channelIdentity: ChannelEditorialBrainEvaluation;
-  synthesis?: BrainSynthesisReport | null;
-  semanticAxes?: TopicSemanticProfile['matchedAxes'];
-}): SmartStudioSettingsRecommendation {
-  const { topic, brief = '', prefs, channelIdentity, synthesis, semanticAxes = [] } = params;
-  const corpus = `${topic} ${brief}`.trim();
-  const isTragic = SENSITIVE_TRAGEDY_RE.test(corpus);
-  const isLifeUap = SPECULATIVE_LIFE_UAP_RE.test(corpus);
-  const isTimely = channelIdentity.isTimelyDiscoveryTopic;
-  const hasMisconceptions = (synthesis?.audienceSignals?.misconceptions?.length ?? 0) > 0;
-  const hasSkeptics = (synthesis?.audienceSignals?.skepticChallenges?.length ?? 0) > 0;
-  const isTechnicalInstrument = semanticAxes.some(
-    (a) => a.id === 'instrumentation_measurement' || a.id === 'quantum_relativity',
-  );
-
-  // Determine smart tone based on topic semantics, V2.1 guardrails, and viewer comments
-  let recTone: NonNullable<ProjectStudioPrefs['tone']> = 'scientific';
-  let toneReasonFa =
-    'هویت اصلی V2.1 (Show How We Know): علمی در هسته، سینمایی در تجربه و دقیق در شواهد.';
-  if (isTragic) {
-    recTone = 'calm';
-    toneReasonFa = 'برای موضوعات حساس/فاجعه، لحن آرام و محترمانه قفل شد.';
-  } else if (hasMisconceptions) {
-    recTone = 'debunk';
-    toneReasonFa = 'به دلیل وجود باورهای غلط در کامنت‌ها، لحن راستی‌آزمایی/ابطال پیشنهاد شد.';
-  } else if (isTimely) {
-    recTone = 'news';
-    toneReasonFa = 'موضوع رصد تازه است؛ لحن خبری/تحلیلی فوری با اصل ۷۵/۲۵ ماندگاری پیشنهاد شد.';
-  } else if (channelIdentity.detectedNarrativeMode === 'investigation') {
-    recTone = 'storytelling';
-    toneReasonFa = 'بر پایه حالت روایت تحقیقی V2.1، لحن قصه‌گوی مبتنی بر شواهد انتخاب شد.';
-  } else if (
-    semanticAxes.some((a) => a.id === 'compact_objects_gravity' || a.id === 'cosmology_dark')
-  ) {
-    recTone = 'cinematic';
-    toneReasonFa = 'موضوع کیهان‌شناسی/اجرام فشرده ظرفیت سینمایی و مقیاس‌بندی بالا دارد.';
-  }
-
-  const recPillar = channelIdentity.detectedPillarId;
-  const recNarrativeMode = channelIdentity.detectedNarrativeMode;
-  const recProductionLevel: ProductionLevelId = isTimely
-    ? 'discovery_update'
-    : semanticAxes.length >= 2 || isTechnicalInstrument || hasSkeptics
-      ? 'signature'
-      : 'standard';
-
-  const recAudienceDepth: NonNullable<ProjectStudioPrefs['audienceDepth']> =
-    isTechnicalInstrument || hasSkeptics
-      ? 'deep'
-      : recNarrativeMode === 'investigation'
-        ? 'story'
-        : 'broad';
-
-  const recLongLength: NonNullable<ProjectStudioPrefs['longLength']> =
-    recProductionLevel === 'signature' ? '18-25m' : isTimely ? '8-10m' : '12-15m';
-  const recShortLength: NonNullable<ProjectStudioPrefs['shortLength']> = '45-60s';
-
-  const recommendedPrefs: Partial<ProjectStudioPrefs> = {
-    pillar: recPillar,
-    narrativeMode: recNarrativeMode,
-    productionLevel: recProductionLevel,
-    tone: recTone,
-    audienceDepth: recAudienceDepth,
-    longLength: recLongLength,
-    shortLength: recShortLength,
-    requireWebVerification: true,
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
-  };
-
-  // Never touch mode/manualTopic/manualBrief/promptSourceMode so research fingerprint stays intact!
-  const applyPatch: Partial<ProjectStudioPrefs> = {};
-  const diffs: SmartSettingDiffItem[] = [];
-
-  const curPillar = prefs?.pillar ?? 'auto';
-  if (curPillar !== 'auto' && curPillar !== recPillar) {
-    applyPatch.pillar = recPillar;
-    diffs.push({
-      key: 'pillar',
-      labelFa: 'ستون محتوایی V2.1',
-      currentLabelFa: getChannelPillarMeta(curPillar).labelFa,
-      recommendedLabelFa: getChannelPillarMeta(recPillar).labelFa,
-      reasonFa: 'تناسب معنایی بالاتر با محورهای موضوع.',
-    });
-  } else if (curPillar === 'auto') {
-    // Keep pillar as 'auto' when unset or let resolved detection work cleanly; recommend explicitly if needed
-  }
-
-  const curNarrative = prefs?.narrativeMode ?? 'auto';
-  if (curNarrative !== 'auto' && curNarrative !== recNarrativeMode) {
-    applyPatch.narrativeMode = recNarrativeMode;
-    diffs.push({
-      key: 'narrativeMode',
-      labelFa: 'حالت روایت',
-      currentLabelFa: getNarrativeModeMeta(curNarrative).labelFa,
-      recommendedLabelFa: getNarrativeModeMeta(recNarrativeMode).labelFa,
-      reasonFa: isLifeUap
-        ? 'برای موضوعات شواهدِ باز باید فرضیه رقیب بررسی شود.'
-        : 'هماهنگ با ساختار علمی موضوع.',
-    });
-  }
-
-  const curProd = prefs?.productionLevel ?? 'auto';
-  if (curProd !== 'auto' && curProd !== recProductionLevel) {
-    applyPatch.productionLevel = recProductionLevel;
-    diffs.push({
-      key: 'productionLevel',
-      labelFa: 'سطح تولید',
-      currentLabelFa: getProductionLevelMeta(curProd).labelFa,
-      recommendedLabelFa: getProductionLevelMeta(recProductionLevel).labelFa,
-      reasonFa: isTimely
-        ? 'موضوع رصد تازه (Discovery Update) است.'
-        : 'عمق داده‌های موضوع سطح پرچم‌دار را پشتیبانی می‌کند.',
-    });
-  }
-
-  const curTone = prefs?.tone ?? 'scientific';
-  if (curTone !== recTone) {
-    applyPatch.tone = recTone;
-    diffs.push({
-      key: 'tone',
-      labelFa: 'لحن روایت',
-      currentLabelFa: TONE_LABELS_FA[curTone],
-      recommendedLabelFa: TONE_LABELS_FA[recTone],
-      reasonFa: toneReasonFa,
-    });
-  }
-
-  const curDepth = prefs?.audienceDepth ?? 'broad';
-  if (curDepth !== recAudienceDepth) {
-    applyPatch.audienceDepth = recAudienceDepth;
-    diffs.push({
-      key: 'audienceDepth',
-      labelFa: 'عمق مخاطب',
-      currentLabelFa: AUDIENCE_DEPTH_LABELS_FA[curDepth],
-      recommendedLabelFa: AUDIENCE_DEPTH_LABELS_FA[recAudienceDepth],
-      reasonFa: 'تنظیم بر اساس پیچیدگی ابزار و شواهد موضوع.',
-    });
-  }
-
-  const curLongLen = prefs?.longLength ?? '12-15m';
-  if ((prefs?.mode ?? 'long') === 'long' && curLongLen !== recLongLength) {
-    applyPatch.longLength = recLongLength;
-    diffs.push({
-      key: 'longLength',
-      labelFa: 'زمان ویدئوی بلند',
-      currentLabelFa: curLongLen,
-      recommendedLabelFa: recLongLength,
-      reasonFa: 'متناسب با سطح تولید پیشنهادی و کشش داستانی موضوع.',
-    });
-  }
-
-  if (prefs?.requireWebVerification === false) {
-    applyPatch.requireWebVerification = true;
-    diffs.push({
-      key: 'requireWebVerification',
-      labelFa: 'راستی‌آزمایی وب',
-      currentLabelFa: 'غیرفعال',
-      recommendedLabelFa: 'فعال',
-      reasonFa: 'حفظ استاندارد منابع داوری‌شده V2.1.',
-    });
-  }
-  if (prefs?.includeChannelIdentity === false) {
-    applyPatch.includeChannelIdentity = true;
-    diffs.push({
-      key: 'includeChannelIdentity',
-      labelFa: 'هویت کانال V2.1',
-      currentLabelFa: 'غیرفعال',
-      recommendedLabelFa: 'فعال',
-      reasonFa: 'قفل کیفیت سناریو و هویت یکپارچه کانال.',
-    });
-  }
-  if (prefs?.includeCosyVoicePlan === false) {
-    applyPatch.includeCosyVoicePlan = true;
-    diffs.push({
-      key: 'includeCosyVoicePlan',
-      labelFa: 'پلن CosyVoice',
-      currentLabelFa: 'غیرفعال',
-      recommendedLabelFa: 'فعال',
-      reasonFa: 'الزامی برای خروجی استاندارد دوفایلی گویندگی.',
-    });
-  }
-
-  const diffCount = diffs.length;
-  const summaryFa =
-    diffCount > 0
-      ? `${diffCount} تنظیم استودیو قابل بهینه‌سازی با تحلیل موضوع است (${diffs
-          .slice(0, 2)
-          .map((d) => `${d.labelFa} ← ${d.recommendedLabelFa}`)
-          .join(' · ')}).`
-      : `تنظیمات فعلی استودیو با هویت و محور معنایی موضوع کاملاً هم‌تراز است (${TONE_LABELS_FA[recTone]} · ${getProductionLevelMeta(recProductionLevel).labelFa}).`;
-
-  return {
-    recommendedPrefs,
-    applyPatch,
-    diffs,
-    diffCount,
-    summaryFa,
-  };
-}
+// Local engine is strictly hands & feet for external AI — zero offline studio settings generation.
 
 export function resolveActiveProjectTopicAndBrief(
   project: Pick<ResearchProject, 'name' | 'description'>,
@@ -2340,13 +2089,9 @@ export function assessWorkspaceBrainState(params: {
     profile,
   });
 
-  const recommendedSettings = recommendSmartStudioSettings({
+  const stage1SettingsGate = verifyStage1SettingsGate({
     topic,
-    brief,
     prefs: params.prefs,
-    channelIdentity,
-    synthesis,
-    semanticAxes: profile.matchedAxes,
   });
 
   const diagnosticsFa: string[] = [];
@@ -2415,7 +2160,6 @@ export function assessWorkspaceBrainState(params: {
       },
       synthesis: null,
       channelIdentity,
-      recommendedSettings,
       disambiguation: profile.disambiguation,
       semanticAxes: profile.matchedAxes,
     };
@@ -2440,7 +2184,14 @@ export function assessWorkspaceBrainState(params: {
   const hasExportedStage3 = Boolean(session?.packages?.some((p) => p.stage === 'curation'));
   const followupNeedsRun = Boolean(session?.plan.followupUpdatedEngines?.length);
 
-  if (params.hasYtKey === false && stepper.hasStep1Done && !stepper.hasStep2Done) {
+  if (!stage1SettingsGate.unlocked) {
+    nextAction = {
+      target: 'complete_settings',
+      labelFa: 'تکمیل و ثبت تنظیمات دستی تحقیق',
+      detailFa: stage1SettingsGate.reasonFa,
+      priority: 'blocker',
+    };
+  } else if (params.hasYtKey === false && stepper.hasStep1Done && !stepper.hasStep2Done) {
     nextAction = {
       target: 'api_key',
       labelFa: 'تنظیم کلید YouTube API',
@@ -2544,7 +2295,6 @@ export function assessWorkspaceBrainState(params: {
     nextAction,
     synthesis,
     channelIdentity,
-    recommendedSettings,
     disambiguation: profile.disambiguation,
     semanticAxes: profile.matchedAxes,
   };

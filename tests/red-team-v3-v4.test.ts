@@ -44,11 +44,8 @@ function makePrefs(overrides: Partial<ProjectStudioPrefs> = {}): ProjectStudioPr
     longLength: '12-15m',
     tone: 'scientific',
     audienceDepth: 'deep',
-    productionLevel: 'auto',
+    productionLevel: 'standard',
     workflow: 'single',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
-    requireWebVerification: true,
     promptSourceMode: 'manual',
     manualTopic: 'Challenger 1986 Launch Failure',
     manualBrief: 'Explain the O-ring cold-weather failure with factual reverence.',
@@ -133,8 +130,6 @@ void test('V3 #5, #12 & V4 #2: project prompt preserves non-English prior titles
     timestampNotes: {},
     mode: 'long',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     hasYouTubeApiKey: false,
     previousEpisodeTitles: ['راز کیهان فارسی', 'Why JWST Saw Methane on K2-18b'],
   });
@@ -243,7 +238,7 @@ void test('V3 #11 & V4 #1, #3: Stage D package resolves auto productionLevel, fo
     scriptText: 'Seven astronauts stepped onto the launchpad on January 28, 1986.',
     cleanScriptText: 'Seven astronauts stepped onto the launchpad on January 28, 1986.',
     scriptVariant: 'clean_tts',
-    prefs: makePrefs({ shortLength: '30-45s', productionLevel: 'auto' }),
+    prefs: makePrefs({ shortLength: '30-45s', productionLevel: 'standard' }),
     resolvedProductionLevel: 'signature',
     factClaims: [
       {

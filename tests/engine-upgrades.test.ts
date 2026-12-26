@@ -769,7 +769,6 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
       },
       mode: modeEntry.id,
       tone: 'scientific',
-      requireWebVerification: true,
     });
     assert.equal(
       persianScriptRe.test(pureEnglish.prompt),
@@ -781,7 +780,6 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
       ...enrichedBase,
       mode: modeEntry.id,
       tone: 'scientific',
-      requireWebVerification: true,
     });
     assert.equal(built.isEmpty, false);
     if (modeEntry.id === 'short') {
@@ -818,7 +816,6 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     ...enrichedBase,
     mode: 'long',
     tone: 'scientific',
-    requireWebVerification: false,
   });
   assert.equal(longSci.isLarge, false);
   assert.equal(longSci.storyCount, 1);
@@ -844,7 +841,7 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
   assert.ok(longSci.prompt.includes('James Webb Space Telescope'));
   assert.ok(!longSci.prompt.includes('تلسکوپ جیمز وب'));
   assert.ok(!longSci.prompt.includes('موشک نامرتبط'));
-  assert.ok(!longSci.prompt.includes('WEB SEARCH & LIVE CHECK'));
+  assert.ok(longSci.prompt.includes('WEB SEARCH & LIVE CHECK'));
 
   const shortCasual = buildProjectPrompt({
     ...enrichedBase,

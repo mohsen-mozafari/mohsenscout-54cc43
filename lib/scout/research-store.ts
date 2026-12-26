@@ -269,36 +269,48 @@ const externalResearchSessionSchema = z.custom<ExternalResearchSession>((val) =>
   );
 });
 
-const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
+export const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
   promptSourceMode: z.enum(['research', 'manual']).optional(),
   workflow: z.enum(['single', 'phase1', 'phase2']).optional(),
   mode: z.enum(['long', 'short', 'titles', 'audit']).optional(),
   tone: z
     .preprocess(
       (val) => (val === 'entertainment' ? 'casual' : val),
-      z.enum([
-        'cinematic',
-        'scientific',
-        'storytelling',
-        'casual',
-        'news',
-        'mindblowing',
-        'calm',
-        'debunk',
-      ]),
+      z
+        .enum([
+          'cinematic',
+          'scientific',
+          'storytelling',
+          'casual',
+          'news',
+          'mindblowing',
+          'calm',
+          'debunk',
+        ])
+        .optional(),
     )
     .optional(),
   audienceDepth: z.enum(['broad', 'deep', 'story']).optional(),
   longLength: z.enum(['8-10m', '12-15m', '18-25m']).optional(),
   shortLength: z.enum(['30-45s', '45-60s']).optional(),
-  requireWebVerification: z.boolean().optional(),
-  includeChannelIdentity: z.boolean().optional(),
-  includeCosyVoicePlan: z.boolean().optional(),
   pillar: z
-    .enum(['auto', 'defies_expectations', 'worlds_beyond_earth', 'cosmic_mysteries'])
+    .preprocess(
+      (val) => (val === 'auto' ? undefined : val),
+      z.enum(['defies_expectations', 'worlds_beyond_earth', 'cosmic_mysteries']).optional(),
+    )
     .optional(),
-  narrativeMode: z.enum(['auto', 'investigation', 'mechanism_scale']).optional(),
-  productionLevel: z.enum(['auto', 'standard', 'signature', 'discovery_update']).optional(),
+  narrativeMode: z
+    .preprocess(
+      (val) => (val === 'auto' ? undefined : val),
+      z.enum(['investigation', 'mechanism_scale']).optional(),
+    )
+    .optional(),
+  productionLevel: z
+    .preprocess(
+      (val) => (val === 'auto' ? undefined : val),
+      z.enum(['standard', 'signature', 'discovery_update']).optional(),
+    )
+    .optional(),
   persianStyle: z.enum(['natural', 'faithful']).optional(),
   customFocus: z.string().optional(),
   selectedAngle: z.string().optional(),
@@ -309,6 +321,7 @@ const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
   manualTopic: z.string().optional(),
   manualBrief: z.string().optional(),
   includeProjectLinksInManual: z.boolean().optional(),
+  settingsConfirmedAt: z.number().optional(),
   updatedAt: z.number(),
 });
 

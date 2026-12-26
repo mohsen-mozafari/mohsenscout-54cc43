@@ -2,6 +2,7 @@ import type {
   EngineId,
   ExternalResearchSession,
   FourEngineResearchSnapshot,
+  ProjectStudioPrefs,
   ResearchImportRecord,
   ResearchPackageMetadata,
 } from './research-types';
@@ -11,6 +12,8 @@ import type {
  * Manual External-AI Research Pipeline.
  *
  * Fail-closed guarantees:
+ * 0. Stage 1 stays strictly locked until the creator explicitly enters and
+ *    confirms all required manual studio/research settings (`verifyStage1SettingsGate`).
  * 1. No local engine run, retry, or curation export is permitted without a
  *    validated Stage-1 (`discovery`) import matching `session.packages`,
  *    `session.imports`, `requestId`, `roundIndex`, `projectFingerprint`, and
@@ -23,6 +26,117 @@ import type {
  * 5. Stepper completion is derived strictly from validated records and
  *    provenance — never from a workflow label or unlinked snapshot alone.
  */
+
+export interface Stage1SettingsGateResult {
+  unlocked: boolean;
+  fieldsComplete: boolean;
+  confirmed: boolean;
+  missingFields: string[];
+  missingFieldsFa: string[];
+  reasonFa: string;
+}
+
+const VALID_WORKFLOWS = new Set(['single', 'phase1', 'phase2']);
+const VALID_MODES = new Set(['long', 'short', 'titles', 'audit']);
+const VALID_LONG_LENGTHS = new Set(['8-10m', '12-15m', '18-25m']);
+const VALID_SHORT_LENGTHS = new Set(['30-45s', '45-60s']);
+const VALID_TONES = new Set([
+  'cinematic',
+  'scientific',
+  'storytelling',
+  'casual',
+  'news',
+  'mindblowing',
+  'calm',
+  'debunk',
+]);
+const VALID_AUDIENCE_DEPTHS = new Set(['broad', 'deep', 'story']);
+const VALID_PILLARS = new Set(['defies_expectations', 'worlds_beyond_earth', 'cosmic_mysteries']);
+const VALID_NARRATIVE_MODES = new Set(['investigation', 'mechanism_scale']);
+const VALID_PRODUCTION_LEVELS = new Set(['standard', 'signature', 'discovery_update']);
+
+/**
+ * Pure, fail-closed gate locking Stage 1 until the creator explicitly selects
+ * and confirms every manual studio/research setting (NO offline auto defaults).
+ */
+export function verifyStage1SettingsGate(params: {
+  topic?: string;
+  prefs?: ProjectStudioPrefs | null;
+}): Stage1SettingsGateResult {
+  const topic = (params.topic ?? '').trim();
+  const prefs = params.prefs ?? undefined;
+  const missingFields: string[] = [];
+  const missingFieldsFa: string[] = [];
+
+  if (!topic) {
+    missingFields.push('topic');
+    missingFieldsFa.push('عنوان یا موضوع پروژه');
+  }
+  if (!prefs?.workflow || !VALID_WORKFLOWS.has(prefs.workflow)) {
+    missingFields.push('workflow');
+    missingFieldsFa.push('روش گرفتن خروجی');
+  }
+  if (!prefs?.mode || !VALID_MODES.has(prefs.mode)) {
+    missingFields.push('mode');
+    missingFieldsFa.push('قالب خروجی ویدئو');
+  } else if (prefs.mode === 'long') {
+    if (!prefs.longLength || !VALID_LONG_LENGTHS.has(prefs.longLength)) {
+      missingFields.push('longLength');
+      missingFieldsFa.push('مدت هدف ویدئوی بلند');
+    }
+  } else if (prefs.mode === 'short') {
+    if (!prefs.shortLength || !VALID_SHORT_LENGTHS.has(prefs.shortLength)) {
+      missingFields.push('shortLength');
+      missingFieldsFa.push('مدت هدف شورتس');
+    }
+  }
+  if (!prefs?.tone || !VALID_TONES.has(prefs.tone)) {
+    missingFields.push('tone');
+    missingFieldsFa.push('لحن انگلیسی یوتیوب');
+  }
+  if (!prefs?.audienceDepth || !VALID_AUDIENCE_DEPTHS.has(prefs.audienceDepth)) {
+    missingFields.push('audienceDepth');
+    missingFieldsFa.push('سطح مخاطب و عمق علمی');
+  }
+  if (!prefs?.pillar || !VALID_PILLARS.has(prefs.pillar)) {
+    missingFields.push('pillar');
+    missingFieldsFa.push('ستون محتوایی کانال');
+  }
+  if (!prefs?.narrativeMode || !VALID_NARRATIVE_MODES.has(prefs.narrativeMode)) {
+    missingFields.push('narrativeMode');
+    missingFieldsFa.push('حالت روایت');
+  }
+  if (!prefs?.productionLevel || !VALID_PRODUCTION_LEVELS.has(prefs.productionLevel)) {
+    missingFields.push('productionLevel');
+    missingFieldsFa.push('سطح پیچیدگی تولید (۲D)');
+  }
+
+  const fieldsComplete = missingFields.length === 0;
+  const confirmed =
+    typeof prefs?.settingsConfirmedAt === 'number' &&
+    Number.isFinite(prefs.settingsConfirmedAt) &&
+    prefs.settingsConfirmedAt > 0;
+  const unlocked = fieldsComplete && confirmed;
+
+  let reasonFa: string;
+  if (!fieldsComplete) {
+    reasonFa = `مرحله ۱ قفل است — ابتدا این تنظیمات دستی را مشخص و ثبت کنید: ${missingFieldsFa.join('، ')}.`;
+  } else if (!confirmed) {
+    reasonFa =
+      'تنظیمات دستی انتخاب شده‌اند — برای باز شدن مرحله ۱، دکمه «ثبت تنظیمات و باز کردن مرحله ۱» را در بخش تنظیمات بزنید.';
+  } else {
+    reasonFa = 'تنظیمات دستی ثبت شده است؛ مرحله ۱ آماده اجراست.';
+  }
+
+  return {
+    unlocked,
+    fieldsComplete,
+    confirmed,
+    missingFields,
+    missingFieldsFa,
+    reasonFa,
+  };
+}
 
 export interface Stage1AuthorizationResult {
   authorized: boolean;

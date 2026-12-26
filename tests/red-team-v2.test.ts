@@ -68,12 +68,9 @@ function makePrefs(overrides: Partial<ProjectStudioPrefs> = {}): ProjectStudioPr
     audienceDepth: 'deep',
     longLength: '12-15m',
     shortLength: '45-60s',
-    pillar: 'auto',
-    narrativeMode: 'auto',
-    productionLevel: 'auto',
-    requireWebVerification: true,
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
     persianStyle: 'natural',
     customFocus: 'JWST MIRI transmission spectroscopy',
     selectedAngle: 'Sulfur dioxide vs dimethyl sulfide absorption signature',
@@ -598,7 +595,7 @@ void test('V2 #6: Stage B recuration (curationRound: 2) union-merges Round 1 and
   assert.equal(merged.audit.candidateAngles?.length, 2);
 });
 
-void test('V2 #7 & #11: resolveActiveProjectTopicAndBrief respects promptSourceMode, Brain resolves auto productionLevel, Shorts <=182s, and stale tab cache penalty', () => {
+void test('V2 #7 & #11: resolveActiveProjectTopicAndBrief respects promptSourceMode, Brain never auto-overrides missing productionLevel, Shorts <=182s, and stale tab cache penalty', () => {
   const project = makeProject(
     'proj_brain_v2',
     'New 2026 JWST Discovery on Europa Plumes',
@@ -608,7 +605,7 @@ void test('V2 #7 & #11: resolveActiveProjectTopicAndBrief respects promptSourceM
     promptSourceMode: 'research',
     manualTopic: 'Quantum Gravity Wormholes',
     manualBrief: 'Old abandoned manual prompt text',
-    productionLevel: 'auto',
+    productionLevel: undefined,
   });
 
   const resolvedResearch = resolveActiveProjectTopicAndBrief(project, abandonedManualPrefs);
@@ -653,7 +650,8 @@ void test('V2 #7 & #11: resolveActiveProjectTopicAndBrief respects promptSourceM
   });
 
   assert.equal(freshAssess.topicDriftDetected, false);
-  assert.equal(freshAssess.channelIdentity.productionLevel, 'discovery_update');
+  assert.equal(freshAssess.channelIdentity.productionLevel, 'standard');
+  assert.equal(freshAssess.channelIdentity.settingsComplete, false);
   assert.ok(
     freshAssess.channelIdentity.editorialWarningsFa.some((w) => w.includes('شورتس')),
     'Brain must recognize 140s-175s videos as Shorts under YouTube 3-min rule',
@@ -821,8 +819,6 @@ void test('V2 #12: buildProjectPrompt applies progressive 3-stage budget compact
     mode: 'long',
     workflow: 'single',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
   });
 
   assert.ok(
@@ -1217,7 +1213,7 @@ void test('E2E Red-Team Creator Workflow: Stage A -> 4 engines -> Stage B -> Bra
   const prefs = makePrefs({
     promptSourceMode: 'research',
     manualTopic: 'Stale Manual Topic Ignored',
-    productionLevel: 'auto',
+    productionLevel: 'discovery_update',
   });
 
   // 1. Stage A Discovery Request & Import
@@ -1422,8 +1418,6 @@ void test('E2E Red-Team Creator Workflow: Stage A -> 4 engines -> Stage B -> Bra
     mode: 'long',
     workflow: 'single',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
   });
   assert.ok(promptBuilt.prompt.length < 56_000);
   assert.ok(promptBuilt.prompt.includes('tr_yt_1'));

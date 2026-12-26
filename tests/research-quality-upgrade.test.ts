@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { buildChannelAnalysis, type ChannelAnalysis } from '../lib/scout/channel-analysis';
 import {
+  buildCompactChannelIdentityMasterText,
   buildOptimizedChannelIdentityMasterText,
   buildOptimizedCosyVoiceMasterText,
   getCosyVoiceInstruction,
@@ -1118,6 +1119,11 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     narrativeMode: 'mechanism_scale',
     productionLevel: 'standard',
   });
+  const idCompact = buildCompactChannelIdentityMasterText({
+    pillar: 'defies_expectations',
+    narrativeMode: 'mechanism_scale',
+    productionLevel: 'standard',
+  });
   const cvMaster = buildOptimizedCosyVoiceMasterText();
 
   // Exact scout.py columns + viral strategy framing in catalog
@@ -1141,6 +1147,18 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     projectId: 'p15',
     topic,
     brief: 'Focus on extreme magnetic field physics and QED vacuum effects.',
+    prefs: {
+      workflow: 'single',
+      mode: 'long',
+      longLength: '12-15m',
+      tone: 'scientific',
+      audienceDepth: 'broad',
+      pillar: 'defies_expectations',
+      narrativeMode: 'mechanism_scale',
+      productionLevel: 'standard',
+      settingsConfirmedAt: 1,
+      updatedAt: 1,
+    },
     isAndroid: true,
     hasYouTubeApiKey: true,
   });
@@ -1221,9 +1239,22 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
       channelAnalyzerTargets: [],
     },
     snapshot: snap,
+    prefs: {
+      workflow: 'single',
+      mode: 'long',
+      longLength: '12-15m',
+      tone: 'scientific',
+      audienceDepth: 'broad',
+      pillar: 'defies_expectations',
+      narrativeMode: 'mechanism_scale',
+      productionLevel: 'standard',
+      settingsConfirmedAt: 1,
+      updatedAt: 1,
+    },
   });
   assert.ok(!FA_RE.test(cur.content), 'Stage B package must contain zero Persian characters');
-  assert.ok(cur.content.includes(idMaster), 'Stage B must include full Channel Identity V2.1');
+  assert.ok(cur.content.includes(idCompact), 'Stage B must include focused V2.1 anchor');
+  assert.equal(cur.content.includes('MASTER REFERENCE 2 — COSYVOICE 3'), false);
 
   // Stage C Follow-up: pure English even with Persian detailFa + zero truncation (>12 items preserved)
   const manyVideos = Array.from({ length: 16 }, (_, i) => ({
@@ -1329,7 +1360,8 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     ],
   });
   assert.ok(!FA_RE.test(fup.content), 'Stage C follow-up must contain zero Persian characters');
-  assert.ok(fup.content.includes(idMaster), 'Stage C must include full Channel Identity V2.1');
+  assert.ok(fup.content.includes(idCompact), 'Stage C must include focused V2.1 anchor');
+  assert.equal(fup.content.includes('MASTER REFERENCE 2 — COSYVOICE 3'), false);
   assert.ok(fup.content.includes('vid_16'), 'Stage C must not truncate accepted videos at 12');
   assert.ok(fup.content.includes('noise_15'), 'Stage C must not truncate rejected items at 12');
   assert.ok(fup.content.includes('query_1'), 'Stage C must not truncate prior search queries');
@@ -1342,6 +1374,18 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     localAudit: auditEnglishScriptForHumanAndTts(
       'A magnetar field can stretch an atom into a needle.',
     ),
+    prefs: {
+      workflow: 'single',
+      mode: 'long',
+      longLength: '12-15m',
+      tone: 'scientific',
+      audienceDepth: 'broad',
+      pillar: 'defies_expectations',
+      narrativeMode: 'mechanism_scale',
+      productionLevel: 'standard',
+      settingsConfirmedAt: 1,
+      updatedAt: 1,
+    },
   });
   assert.ok(!FA_RE.test(aud.content), 'Script Audit package must contain zero Persian characters');
   assert.ok(aud.content.includes(idMaster));
@@ -1374,9 +1418,6 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     pillar: 'defies_expectations',
     narrativeMode: 'mechanism_scale',
     productionLevel: 'standard',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
-    requireWebVerification: true,
   });
   assert.ok(
     !FA_RE.test(compiled.prompt),
@@ -1497,13 +1538,11 @@ void test('16. P0 pipeline-guard blocks bypasses, fingerprint v2 tracks research
     audienceDepth: 'broad' as const,
     longLength: '12-15m' as const,
     shortLength: '45-60s' as const,
-    pillar: 'auto' as const,
-    narrativeMode: 'auto' as const,
+    pillar: 'defies_expectations' as const,
+    narrativeMode: 'investigation' as const,
     productionLevel: 'standard' as const,
     customFocus: 'Focus on lensing mass maps',
     selectedAngle: '',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     persianStyle: 'natural' as const,
     updatedAt: 1,
   };
@@ -1520,7 +1559,7 @@ void test('16. P0 pipeline-guard blocks bypasses, fingerprint v2 tracks research
       projectId: 'p16',
       topic: 'Dark Matter Filaments',
       brief: 'Investigate weak lensing',
-      prefs: { ...basePrefs, persianStyle: 'faithful', includeChannelIdentity: false },
+      prefs: { ...basePrefs, persianStyle: 'faithful' },
     }),
     'UI-only preferences must not invalidate research fingerprint',
   );
@@ -1953,13 +1992,11 @@ void test('18. Golden E2E pipeline preserves Stage-A/B signals, Data Manifest, V
     audienceDepth: 'broad' as const,
     longLength: '12-15m' as const,
     shortLength: '45-60s' as const,
-    pillar: 'auto' as const,
-    narrativeMode: 'auto' as const,
+    pillar: 'worlds_beyond_earth' as const,
+    narrativeMode: 'investigation' as const,
     productionLevel: 'standard' as const,
     customFocus: 'Separate confirmed detections from models',
     selectedAngle: 'How Europa Plumes Actually Work',
-    includeChannelIdentity: false, // Even if toggled off, Single & Phase 2 research-backed long-form MUST lock ON!
-    includeCosyVoicePlan: false,
     persianStyle: 'natural' as const,
     updatedAt: 1,
   };
@@ -2286,8 +2323,8 @@ void test('18. Golden E2E pipeline preserves Stage-A/B signals, Data Manifest, V
     tone: 'scientific' as const,
     audienceDepth: 'broad' as const,
     targetLength: '12-15m' as const,
-    includeChannelIdentity: false,
-    includeCosyVoicePlan: false,
+    pillar: 'cosmic_mysteries' as const,
+    narrativeMode: 'investigation' as const,
     selectedAngle: prefs.selectedAngle,
     voiceCard: {
       sampleHook: 'You are looking at an ocean hidden under twenty kilometers of ice.',

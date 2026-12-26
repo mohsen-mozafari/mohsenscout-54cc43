@@ -561,8 +561,6 @@ void test('Full Channel Identity V2.1 and CosyVoice 3 v4.0 masters are complete 
     pillar: 'defies_expectations',
     narrativeMode: 'investigation',
     productionLevel: 'signature',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: Date.UTC(2026, 11, 1),
   });
   assert.equal(PERSIAN_CHAR_RE.test(built.prompt), false);

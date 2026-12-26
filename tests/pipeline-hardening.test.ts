@@ -347,8 +347,8 @@ void test('1. Research identity fingerprint stays stable across script-writing p
     audienceDepth: 'broad',
     longLength: '12-15m',
     shortLength: '45-60s',
-    pillar: 'auto',
-    narrativeMode: 'auto',
+    pillar: 'defies_expectations',
+    narrativeMode: 'investigation',
     productionLevel: 'standard',
     persianStyle: 'natural',
     customFocus: 'Emphasize telescope calibration',
@@ -729,9 +729,6 @@ void test('9. Prompt compiler keeps attached project items, locks Shorts product
     mode: 'long',
     tone: 'scientific',
     audienceDepth: 'broad',
-    includeChannelIdentity: false,
-    includeCosyVoicePlan: false,
-    requireWebVerification: true,
     includeOfflineNewsIntel: false,
     includeRadarIntel: false,
     includeChannelIntel: false,
@@ -754,9 +751,6 @@ void test('9. Prompt compiler keeps attached project items, locks Shorts product
     targetLength: '30-45s',
     tone: 'scientific',
     audienceDepth: 'broad',
-    includeChannelIdentity: false,
-    includeCosyVoicePlan: false,
-    requireWebVerification: true,
     includeOfflineNewsIntel: false,
     includeRadarIntel: false,
     includeChannelIntel: false,
@@ -1021,7 +1015,7 @@ void test('15. Android export uses direct MediaStore Downloads and FileProvider 
   assert.ok(studioSrc.includes('title="دریافت"'));
   assert.ok(studioSrc.includes('title="چسباندن"'));
   assert.ok(studioSrc.includes('title="آپلود"'));
-  assert.ok(studioSrc.includes('Boolean(storedResearchSession)'));
+  assert.ok(studioSrc.includes('storedResearchSession'));
   assert.ok(studioSrc.includes('phase1SafCandidates'));
   assert.ok(studioSrc.includes('scriptCheckSafCandidates'));
   assert.ok(studioSrc.includes('کپی مرجع هویت V2.1'));
@@ -1518,6 +1512,18 @@ void test('20. WorkspaceBrain assesses cross-tab cache hits, topic drift, next a
   const nowMs = 1_750_000_000_000;
   const assessment = assessWorkspaceBrainState({
     project: proj,
+    prefs: {
+      workflow: 'single',
+      mode: 'long',
+      longLength: '12-15m',
+      tone: 'scientific',
+      audienceDepth: 'deep',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      settingsConfirmedAt: nowMs - 1000,
+      updatedAt: nowMs - 1000,
+    },
     session: null,
     currentFingerprint: 'fp_r1_proj_brain',
     hasYtKey: true,

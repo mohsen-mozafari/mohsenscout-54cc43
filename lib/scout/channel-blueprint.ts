@@ -1300,8 +1300,6 @@ export function buildChannelAndCosyVoiceBlock(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
-  includeChannelIdentity: boolean;
-  includeCosyVoicePlan: boolean;
   workflow: string;
 }): { text: string; selectedCosyCodes: CosyVoiceInstructionCode[] } {
   const parts: string[] = [];
@@ -1317,34 +1315,37 @@ export function buildChannelAndCosyVoiceBlock(params: {
   const useCompactIdentity =
     params.workflow === 'phase1' || params.mode === 'short' || params.mode === 'titles';
 
-  if (params.includeChannelIdentity) {
-    if (useCompactIdentity) {
-      parts.push(
-        buildCompactChannelIdentityMasterText({
-          pillar: params.pillar,
-          narrativeMode: params.narrativeMode,
-          productionLevel: params.productionLevel,
-        }),
-      );
-    } else {
-      const isLockedScriptMode = params.workflow === 'phase2' || isLongFullScript;
-      parts.push(
-        buildOptimizedChannelIdentityMasterText({
-          pillar: params.pillar,
-          narrativeMode: params.narrativeMode,
-          productionLevel: params.productionLevel,
-          includeTopicGate: !isLockedScriptMode,
-        }),
-      );
-    }
+  // Channel Identity V2.1 is ALWAYS injected across all workflows & modes (fixed by spec).
+  if (useCompactIdentity) {
+    parts.push(
+      buildCompactChannelIdentityMasterText({
+        pillar: params.pillar,
+        narrativeMode: params.narrativeMode,
+        productionLevel: params.productionLevel,
+      }),
+    );
+  } else {
+    const isLockedScriptMode = params.workflow === 'phase2' || isLongFullScript;
+    parts.push(
+      buildOptimizedChannelIdentityMasterText({
+        pillar: params.pillar,
+        narrativeMode: params.narrativeMode,
+        productionLevel: params.productionLevel,
+        includeTopicGate: !isLockedScriptMode,
+      }),
+    );
   }
 
-  if (params.includeCosyVoicePlan && params.workflow !== 'phase1') {
-    if (parts.length > 0) parts.push('');
+  // CosyVoice 3 is injected ONLY for full script outputs (single or phase2 with long/short).
+  // Phase 1 packaging, titles, and audit inject Channel Identity V2.1 only.
+  const shouldInjectCosyVoice =
+    (params.workflow === 'single' || params.workflow === 'phase2') &&
+    (params.mode === 'long' || params.mode === 'short');
+
+  if (shouldInjectCosyVoice) {
+    parts.push('');
     if (params.mode === 'short') {
       parts.push(buildCompactCosyVoiceMasterText(selectedCosyCodes));
-    } else if (params.mode === 'titles' || params.mode === 'audit') {
-      parts.push(buildCompactCosyVoiceQuickMapText(selectedCosyCodes));
     } else {
       if (selectedCosyCodes.length > 0) {
         parts.push(
@@ -1354,14 +1355,11 @@ export function buildChannelAndCosyVoiceBlock(params: {
       }
       parts.push(buildOptimizedCosyVoiceMasterText());
     }
-  } else if (params.includeCosyVoicePlan && params.workflow === 'phase1') {
-    if (parts.length > 0) parts.push('');
-    parts.push(buildCompactCosyVoiceQuickMapText(selectedCosyCodes));
   }
 
   return {
     text: parts.join('\n'),
-    selectedCosyCodes,
+    selectedCosyCodes: shouldInjectCosyVoice ? selectedCosyCodes : [],
   };
 }
 

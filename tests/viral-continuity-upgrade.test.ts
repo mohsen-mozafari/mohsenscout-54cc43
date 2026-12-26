@@ -177,8 +177,6 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
     mode: 'long',
     workflow: 'single',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
@@ -191,8 +189,6 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
     mode: 'short',
     workflow: 'single',
     tone: 'mindblowing',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
@@ -205,8 +201,6 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
     mode: 'titles',
     workflow: 'single',
     tone: 'storytelling',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
@@ -219,8 +213,6 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
     mode: 'long',
     workflow: 'phase1',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
@@ -245,9 +237,10 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
     ['phase1', phase1],
   ] as const) {
     assert.ok(out.prompt.includes('V2.1 — COMPACT CORE'), `${label} must use compact identity`);
-    assert.ok(
+    assert.equal(
       out.prompt.includes('COSYVOICE 3 OPENING-CODE QUICK MAP'),
-      `${label} must include quick map`,
+      false,
+      `${label} must omit CosyVoice quick map`,
     );
     assert.equal(
       out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'),
@@ -283,8 +276,6 @@ void test('Phase 1 and Phase 2 connect seamlessly and Single includes internal 3
     mode: 'long',
     workflow: 'phase1',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
@@ -297,8 +288,6 @@ void test('Phase 1 and Phase 2 connect seamlessly and Single includes internal 3
     mode: 'long',
     workflow: 'phase2',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
@@ -311,15 +300,13 @@ void test('Phase 1 and Phase 2 connect seamlessly and Single includes internal 3
     mode: 'long',
     workflow: 'single',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     capturedAt: NOW_MS,
   });
 
   assert.ok(phase1.prompt.includes('PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY'));
   assert.ok(phase1.prompt.includes('CONTINUITY CONTRACT (PART 1 -> PART 2 HANDOFF)'));
   assert.ok(phase1.prompt.includes('Primary SEO Keyword + 3 Seed Tags'));
-  assert.ok(phase1.prompt.includes('Recommended CosyVoice Opening Code'));
+  assert.equal(phase1.prompt.includes('Recommended CosyVoice Opening Code'), false);
 
   assert.ok(phase2.prompt.includes('PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT'));
   assert.ok(phase2.prompt.includes('PHASE 1 -> PHASE 2 CONTINUITY'));

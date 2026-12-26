@@ -10,14 +10,18 @@ import {
   scoreHomonymDisambiguation,
   stemBrainToken,
 } from '../lib/scout/brain-semantic-engine';
-import { computeResearchIdentityFingerprintFromPrefs } from '../lib/scout/external-research-package';
+import {
+  buildDiscoveryRequestPackage,
+  buildScriptAuditRequestPackage,
+} from '../lib/scout/external-research-package';
 import {
   assessWorkspaceBrainState,
   buildCompactSnapshotBrainSummaryForAi,
   buildTopicSemanticProfile,
-  recommendSmartStudioSettings,
   scoreCandidateCoherence,
 } from '../lib/scout/research-brain';
+import { verifyStage1SettingsGate } from '../lib/scout/pipeline-guard';
+import { projectStudioPrefsSchema } from '../lib/scout/research-store';
 import {
   buildExternalAiCrossExamPrompt,
   buildExternalAiRepairPrompt,
@@ -478,8 +482,9 @@ void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab sig
       videoIds: [],
     },
     prefs: {
-      pillar: 'defies_expectations', // mismatched vs worlds_beyond_earth
-      narrativeMode: 'mechanism_scale', // mismatched vs investigation on biosignature debate
+      pillar: 'defies_expectations',
+      narrativeMode: 'mechanism_scale',
+      productionLevel: 'standard',
       tone: 'mindblowing', // speculative hype warning for alien/biosignature V2.1
       mode: 'long',
       updatedAt: now,
@@ -547,18 +552,17 @@ void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab sig
   });
 
   const ci = mismatchedBrain.channelIdentity;
-  assert.equal(ci.detectedPillarId, 'worlds_beyond_earth');
-  assert.equal(ci.pillarPinnedMismatch, true);
-  assert.equal(ci.narrativeModeMismatch, true);
+  assert.equal(ci.resolvedPillarId, 'defies_expectations');
+  assert.equal(ci.resolvedNarrativeMode, 'mechanism_scale');
+  assert.equal(ci.settingsComplete, true);
   assert.equal(ci.esaWebbAttributionNeeded, true);
   assert.equal(ci.isSensitiveOrSpeculativeLifeTopic, true);
-  assert.ok(ci.editorialWarningsFa.some((w) => w.includes('ناهماهنگی ستون V2.1')));
   assert.ok(ci.editorialWarningsFa.some((w) => w.includes('ناشناخته ≠ بیگانه')));
   assert.ok(ci.editorialWarningsFa.some((w) => w.includes('CC BY 4.0')));
   assert.ok(ci.editorialWarningsFa.some((w) => w.includes('شورتس')));
   assert.match(ci.crossTabSynthesisFa, /جهش وایرال/);
 
-  // 2) Well-aligned research session with V2.1 auto detection scores higher & suggests CosyVoice codes
+  // 2) Well-aligned research session with explicit manual V2.1 settings scores higher & suggests CosyVoice codes
   const snap = makeSnapshot();
   const alignedSession = makeSession(snap);
   alignedSession.externalSources[0].peerReviewed = true;
@@ -573,8 +577,9 @@ void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab sig
       videoIds: [],
     },
     prefs: {
-      pillar: 'auto',
-      narrativeMode: 'auto',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
       tone: 'scientific',
       mode: 'long',
       updatedAt: now,
@@ -583,8 +588,9 @@ void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab sig
     currentFingerprint: 'fp_brain_1',
     nowMs: now,
   });
-  assert.equal(alignedBrain.channelIdentity.pillarPinnedMismatch, false);
-  assert.equal(alignedBrain.channelIdentity.narrativeModeMismatch, false);
+  assert.equal(alignedBrain.channelIdentity.settingsComplete, true);
+  assert.equal(alignedBrain.channelIdentity.resolvedPillarId, 'worlds_beyond_earth');
+  assert.equal(alignedBrain.channelIdentity.resolvedNarrativeMode, 'investigation');
   assert.ok(
     alignedBrain.channelIdentity.editorialFitScore >
       mismatchedBrain.channelIdentity.editorialFitScore,
@@ -651,9 +657,9 @@ void test('Embedded 16-axis semantic brain engine stems astrophysics morphology,
   assert.equal(classified.curiosityQuestions.length, 1);
 });
 
-void test('Smart studio auto-settings preserve research fingerprint, respect promptSourceMode, and detect <=182s Shorts', () => {
+void test('Manual studio settings lock Stage 1 until confirmed, preserve research fingerprint, respect promptSourceMode, and coerce legacy auto', () => {
   const now = 1_760_100_000_000;
-  const basePrefs = {
+  const incompletePrefs = {
     promptSourceMode: 'research' as const,
     mode: 'long' as const,
     tone: 'scientific' as const,
@@ -663,7 +669,7 @@ void test('Smart studio auto-settings preserve research fingerprint, respect pro
     updatedAt: now,
   };
 
-  const assessment = assessWorkspaceBrainState({
+  const incompleteAssessment = assessWorkspaceBrainState({
     project: {
       id: 'proj_smart_1',
       name: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
@@ -671,7 +677,7 @@ void test('Smart studio auto-settings preserve research fingerprint, respect pro
       storyIds: [],
       videoIds: [],
     },
-    prefs: basePrefs,
+    prefs: incompletePrefs,
     currentFingerprint: 'fp_smart_1',
     nowMs: now,
     tabCaches: {
@@ -714,31 +720,86 @@ void test('Smart studio auto-settings preserve research fingerprint, respect pro
 
   // In research mode, stale manualTopic must NOT leak into profile or warnings
   assert.equal(
-    assessment.channelIdentity.editorialWarningsFa.some((w) => w.includes('شورتس')),
+    incompleteAssessment.channelIdentity.editorialWarningsFa.some((w) => w.includes('شورتس')),
     true,
   );
+  assert.equal(incompleteAssessment.channelIdentity.settingsComplete, false);
+  assert.equal(incompleteAssessment.nextAction.target, 'complete_settings');
 
-  const smartRec = recommendSmartStudioSettings({
-    topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
-    brief: 'New preprint calibration limits',
-    prefs: basePrefs,
-    channelIdentity: assessment.channelIdentity,
-    semanticAxes: assessment.semanticAxes,
+  // Stage 1 hard gate: locked when fields incomplete or settingsConfirmedAt missing
+  const gateEmptyTopic = verifyStage1SettingsGate({
+    topic: '   ',
+    prefs: incompletePrefs,
   });
-  assert.ok(smartRec.diffCount > 0);
-  const fpBefore = computeResearchIdentityFingerprintFromPrefs({
+  assert.equal(gateEmptyTopic.unlocked, false);
+  assert.ok(gateEmptyTopic.missingFields.includes('topic'));
+
+  const completePrefs = {
+    promptSourceMode: 'research' as const,
+    workflow: 'single' as const,
+    mode: 'long' as const,
+    longLength: '12-15m' as const,
+    tone: 'scientific' as const,
+    audienceDepth: 'deep' as const,
+    pillar: 'worlds_beyond_earth' as const,
+    narrativeMode: 'investigation' as const,
+    productionLevel: 'standard' as const,
+    settingsConfirmedAt: now,
+    updatedAt: now,
+  };
+  const gateUnconfirmed = verifyStage1SettingsGate({
+    topic: 'K2-18b JWST Spectrum',
+    prefs: { ...completePrefs, settingsConfirmedAt: undefined },
+  });
+  assert.equal(gateUnconfirmed.fieldsComplete, true);
+  assert.equal(gateUnconfirmed.confirmed, false);
+  assert.equal(gateUnconfirmed.unlocked, false);
+
+  const gateShortMissingLength = verifyStage1SettingsGate({
+    topic: 'K2-18b JWST Spectrum',
+    prefs: { ...completePrefs, mode: 'short', shortLength: undefined },
+  });
+  assert.equal(gateShortMissingLength.unlocked, false);
+  assert.ok(gateShortMissingLength.missingFields.includes('shortLength'));
+
+  const gateUnlocked = verifyStage1SettingsGate({
+    topic: 'K2-18b JWST Spectrum',
+    prefs: completePrefs,
+  });
+  assert.equal(gateUnlocked.unlocked, true);
+  assert.equal(gateUnlocked.missingFields.length, 0);
+
+  // Legacy 'auto' values in persisted storage are safely coerced to undefined
+  const parsedLegacy = projectStudioPrefsSchema.parse({
+    pillar: 'auto',
+    narrativeMode: 'auto',
+    productionLevel: 'auto',
+    tone: 'scientific',
+    updatedAt: now,
+  });
+  assert.equal(parsedLegacy.pillar, undefined);
+  assert.equal(parsedLegacy.narrativeMode, undefined);
+  assert.equal(parsedLegacy.productionLevel, undefined);
+
+  // Stage A injects full V2.1 without CosyVoice; Stage D injects full V2.1 + full CosyVoice A–Q
+  const stageA = buildDiscoveryRequestPackage({
     projectId: 'proj_smart_1',
-    topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
-    brief: 'New preprint calibration limits',
-    prefs: basePrefs,
+    topic: 'K2-18b JWST Spectrum',
+    prefs: completePrefs,
+    isAndroid: false,
   });
-  const fpAfter = computeResearchIdentityFingerprintFromPrefs({
+  assert.ok(stageA.content.includes('V2.1 — FULL OPTIMIZED'));
+  assert.equal(stageA.content.includes('MASTER REFERENCE 2 — COSYVOICE 3'), false);
+
+  const stageD = buildScriptAuditRequestPackage({
     projectId: 'proj_smart_1',
-    topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
-    brief: 'New preprint calibration limits',
-    prefs: { ...basePrefs, ...smartRec.applyPatch },
+    topic: 'K2-18b JWST Spectrum',
+    scriptText: 'Sample spoken line about exoplanet spectra.',
+    cleanScriptText: 'Sample spoken line about exoplanet spectra.',
+    prefs: completePrefs,
   });
-  assert.equal(fpBefore, fpAfter);
+  assert.ok(stageD.content.includes('V2.1 — FULL OPTIMIZED'));
+  assert.equal((stageD.content.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
 
   const snap = makeSnapshot();
   const aiSummary = buildCompactSnapshotBrainSummaryForAi({
@@ -894,5 +955,6 @@ void test('Research tab shows ONE minimal Internal Brain box with only project r
   assert.doesNotMatch(cardSrc, /هویت \{brainAssessment/);
   assert.doesNotMatch(cardSrc, /brainScoreBadge/);
   assert.match(cardSrc, /مغز داخلی · آمادگی \{brainAssessment\.readinessScore\}٪/);
-  assert.match(studioSrc, /تنظیم خودکار هوشمند \(مغز داخلی\)/);
+  assert.doesNotMatch(studioSrc, /تنظیم خودکار هوشمند|recommendSmartStudioSettings/);
+  assert.match(studioSrc, /تنظیمات دستی|تأیید و باز کردن مرحله ۱/);
 });

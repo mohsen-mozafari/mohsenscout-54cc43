@@ -82,13 +82,15 @@ void test('Project Prompt — injects context-scoped V2.1 identity, CosyVoice 3 
     timestampNotes: {},
     mode: 'long',
     tone: 'scientific',
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
     productionLevel: 'standard',
     capturedAt: NOW,
   });
 
   // Channel Identity V2.1
   assert.equal(europaBuilt.resolvedPillar.id, 'worlds_beyond_earth');
-  assert.equal(europaBuilt.resolvedPillar.autoDetected, true);
+  assert.equal(europaBuilt.resolvedPillar.autoDetected, false);
   assert.equal(europaBuilt.resolvedNarrativeMode.id, 'investigation');
   assert.ok(europaBuilt.prompt.includes(CHANNEL_IDENTITY.workingName));
   assert.ok(europaBuilt.prompt.includes('Show How We Know'));
@@ -125,7 +127,7 @@ void test('Project Prompt — injects context-scoped V2.1 identity, CosyVoice 3 
   assert.ok(europaBuilt.persianAuditPrompt.includes('Red Team'));
   assert.ok(europaBuilt.persianAuditPrompt.includes('Inauthentic Content'));
 
-  // Toggling OFF actually omits Channel Identity & CosyVoice 3 blocks
+  // Fixed policy: single + long ALWAYS embeds Channel Identity V2.1 and CosyVoice 3 A–Q
   const minimalBuilt = buildProjectPrompt({
     project: {
       id: 'p-min',
@@ -141,12 +143,10 @@ void test('Project Prompt — injects context-scoped V2.1 identity, CosyVoice 3 
     timestampNotes: {},
     mode: 'long',
     tone: 'scientific',
-    includeChannelIdentity: false,
-    includeCosyVoicePlan: false,
     capturedAt: NOW,
   });
-  assert.equal(minimalBuilt.prompt.includes('MASTER REFERENCE 1 — CHANNEL IDENTITY'), false);
-  assert.equal(minimalBuilt.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3'), false);
+  assert.equal(minimalBuilt.prompt.includes('MASTER REFERENCE 1 — CHANNEL IDENTITY'), true);
+  assert.equal(minimalBuilt.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3'), true);
 });
 
 void test('Clean Script Extractor — strips AI chatter, packaging, source tables, and editing cues cleanly', () => {
@@ -838,7 +838,6 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
       mode: cfg.mode,
       workflow: cfg.workflow,
       tone: 'scientific',
-      includeCosyVoicePlan: true,
       glossary: [
         { id: 'g-au', source: 'AU', target: 'واحد نجومی' },
         { id: 'g-gw', source: 'gravitational wave', target: 'موج گرانشی' },
@@ -868,24 +867,29 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
     }
   }
 
-  // 2) includeCosyVoicePlan=false asks for ONLY 1 clean file (zero contradiction)
-  const cleanOnly = buildProjectPrompt({
-    project: baseProject,
-    stories: [],
-    videos: [],
-    annotations: {},
-    timestampNotes: {},
-    mode: 'long',
-    tone: 'scientific',
-    includeCosyVoicePlan: false,
-    capturedAt: NOW,
-  });
-  assert.ok(
-    cleanOnly.prompt.includes('ONE downloadable UTF-8 `.txt` file (`clean_tts_script.txt`) ONLY'),
-  );
-  assert.equal(cleanOnly.prompt.includes('cosyvoice_production_script.txt'), false);
-  assert.equal(cleanOnly.persianAuditPrompt.includes('cosyvoice_production_script.txt'), false);
-  assert.equal(cleanOnly.persianAuditPrompt.includes('چک فایل خروجی و عدم تکرار در چت'), true);
+  // 2) Non-script modes (phase1 / titles / audit) omit CosyVoice completely while keeping Identity V2.1
+  for (const nonScript of [
+    { mode: 'long' as const, workflow: 'phase1' as const },
+    { mode: 'titles' as const, workflow: 'single' as const },
+    { mode: 'audit' as const, workflow: 'single' as const },
+  ]) {
+    const out = buildProjectPrompt({
+      project: baseProject,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: nonScript.mode,
+      workflow: nonScript.workflow,
+      tone: 'scientific',
+      capturedAt: NOW,
+    });
+    assert.ok(out.prompt.includes('MASTER REFERENCE 1 — CHANNEL IDENTITY'));
+    assert.equal(out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3'), false);
+    assert.equal(out.prompt.includes('cosyvoice_production_script.txt'), false);
+    assert.equal(out.persianAuditPrompt.includes('cosyvoice_production_script.txt'), false);
+    assert.equal(out.persianAuditPrompt.includes('چک ۲ فایل خروجی'), false);
+  }
 
   // 3) Phase 1 / Titles / Audit omit script-file TTS audit in Persian follow-up prompt
   const phase1 = buildProjectPrompt({
@@ -974,7 +978,6 @@ void test('Manual topic mode extracts creator YouTube & paper URLs into Verified
     manualTopic: 'Why Supermassive Black Holes Fire Relativistic Jets',
     manualBrief:
       'Check this competitor explainer video: https://www.youtube.com/watch?v=kYUX2uW2-h4 and the new Nature paper at https://www.nature.com/articles/s41586-024-07123-x for the magnetic field geometry.',
-    includeCosyVoicePlan: true,
     capturedAt: NOW,
   });
 
@@ -1034,8 +1037,6 @@ void test('16-point overhaul — Full, Phase 1 & Phase 2 embed complete Identity
       mode: 'long',
       workflow,
       tone: 'scientific',
-      includeChannelIdentity: true,
-      includeCosyVoicePlan: true,
       capturedAt: NOW,
     });
     assert.equal(out.prompt.includes('Pilot 1'), false, `${workflow} must not leak Pilot 1`);

@@ -1,16 +1,11 @@
 import {
+  buildCompactChannelIdentityMasterText,
   buildOptimizedChannelIdentityMasterText,
   buildOptimizedCosyVoiceMasterText,
   COSYVOICE_META,
-  detectChannelPillarDetailed,
-  detectNarrativeMode,
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
-  TIMELY_DISCOVERY_RE,
-  type ChannelPillarId,
-  type NarrativeModeId,
-  type ProductionLevelChoice,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
@@ -111,8 +106,8 @@ export function computeProjectFingerprint(params: {
     ['customFocus', (params.customFocus ?? '').trim().toLowerCase().replace(/\s+/g, ' ')],
     ['language', (params.language ?? 'en').trim().toLowerCase()],
     ['mode', (params.mode ?? 'long').trim().toLowerCase()],
-    ['narrativeMode', (params.narrativeMode ?? 'auto').trim().toLowerCase()],
-    ['pillar', (params.pillar ?? 'auto').trim().toLowerCase()],
+    ['narrativeMode', (params.narrativeMode ?? 'investigation').trim().toLowerCase()],
+    ['pillar', (params.pillar ?? 'defies_expectations').trim().toLowerCase()],
     ['productionLevel', (params.productionLevel ?? 'standard').trim().toLowerCase()],
     ['projectId', params.projectId.trim()],
     ['region', (params.region ?? '').trim().toUpperCase()],
@@ -153,8 +148,8 @@ export function computeProjectFingerprintFromPrefs(params: {
     targetLength,
     audienceDepth: params.prefs?.audienceDepth ?? 'broad',
     tone: params.prefs?.tone ?? 'scientific',
-    pillar: params.prefs?.pillar ?? 'auto',
-    narrativeMode: params.prefs?.narrativeMode ?? 'auto',
+    pillar: params.prefs?.pillar ?? 'defies_expectations',
+    narrativeMode: params.prefs?.narrativeMode ?? 'investigation',
     productionLevel: params.prefs?.productionLevel ?? 'standard',
     customFocus: params.prefs?.customFocus ?? '',
     selectedAngle: params.prefs?.selectedAngle ?? '',
@@ -237,12 +232,11 @@ function buildSafeSettingsObject(
     audienceDepth: prefs?.audienceDepth ?? 'broad',
     targetLength:
       prefs?.mode === 'short' ? (prefs?.shortLength ?? '45-60s') : (prefs?.longLength ?? '12-15m'),
-    pillar: prefs?.pillar ?? 'auto',
-    narrativeMode: prefs?.narrativeMode ?? 'auto',
+    pillar: prefs?.pillar ?? 'defies_expectations',
+    narrativeMode: prefs?.narrativeMode ?? 'investigation',
     productionLevel: resolvedProductionLevel ?? prefs?.productionLevel ?? 'standard',
-    requireWebVerification: prefs?.requireWebVerification !== false,
-    includeChannelIdentity: prefs?.includeChannelIdentity !== false,
-    includeCosyVoicePlan: prefs?.includeCosyVoicePlan !== false,
+    channelIdentityPolicy: 'V2.1_always_injected',
+    webVerificationPolicy: 'mandatory',
     persianStyle: prefs?.persianStyle ?? 'natural',
     customFocus: prefs?.customFocus ?? '',
     selectedAngle: prefs?.selectedAngle ?? '',
@@ -251,60 +245,46 @@ function buildSafeSettingsObject(
 
 function resolveIdentityContext(params: {
   prefs?: ProjectStudioPrefs;
-  topic?: string;
-  brief?: string;
   resolvedPillar?: ResolvedChannelPillarId;
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
   resolvedProductionLevel?: ProductionLevelId;
 }) {
-  const pillarSetting: ChannelPillarId = params.prefs?.pillar ?? 'auto';
-  const narrativeSetting: NarrativeModeId = params.prefs?.narrativeMode ?? 'auto';
-  const rawProd: ProductionLevelChoice = params.prefs?.productionLevel ?? 'standard';
-  const corpus = [
-    params.topic ?? '',
-    params.brief ?? '',
-    params.prefs?.customFocus ?? '',
-    params.prefs?.selectedAngle ?? '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  const productionLevel: ProductionLevelId =
-    params.resolvedProductionLevel ??
-    (rawProd === 'auto'
-      ? TIMELY_DISCOVERY_RE.test(corpus)
-        ? 'discovery_update'
-        : 'standard'
-      : rawProd);
-  const detection = detectChannelPillarDetailed(corpus);
+  const rawPillar = params.prefs?.pillar as string | undefined;
+  const rawNarrative = params.prefs?.narrativeMode as string | undefined;
+  const rawProd = params.prefs?.productionLevel as string | undefined;
+
   const resolvedPillar: ResolvedChannelPillarId =
-    params.resolvedPillar ?? (pillarSetting === 'auto' ? detection.id : pillarSetting);
+    params.resolvedPillar ??
+    (rawPillar === 'defies_expectations' ||
+    rawPillar === 'worlds_beyond_earth' ||
+    rawPillar === 'cosmic_mysteries'
+      ? rawPillar
+      : 'defies_expectations');
   const resolvedNarrative: ResolvedNarrativeModeId =
     params.resolvedNarrativeMode ??
-    (narrativeSetting === 'auto' ? detectNarrativeMode(corpus, resolvedPillar) : narrativeSetting);
+    (rawNarrative === 'investigation' || rawNarrative === 'mechanism_scale'
+      ? rawNarrative
+      : 'investigation');
+  const productionLevel: ProductionLevelId =
+    params.resolvedProductionLevel ??
+    (rawProd === 'standard' || rawProd === 'signature' || rawProd === 'discovery_update'
+      ? rawProd
+      : 'standard');
 
   return {
     resolvedPillar,
     resolvedNarrative,
     productionLevel,
-    pillarSetting,
-    narrativeSetting,
-    detection,
   };
 }
 
 function buildFullIdentitySection(params: {
   prefs?: ProjectStudioPrefs;
-  topic?: string;
-  brief?: string;
   resolvedPillar?: ResolvedChannelPillarId;
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
   resolvedProductionLevel?: ProductionLevelId;
 }): string {
   const resolved = resolveIdentityContext(params);
-  const autoNote =
-    resolved.pillarSetting === 'auto'
-      ? `Auto-detected (${resolved.detection.confidence}${resolved.detection.matchedTerms.length > 0 ? `: ${resolved.detection.matchedTerms.join(', ')}` : ''}${resolved.detection.tied ? ' | tie-resolved' : ''})`
-      : 'Manual selection';
   return [
     '## Channel Identity Reference (V2.1)',
     buildOptimizedChannelIdentityMasterText({
@@ -313,8 +293,26 @@ function buildFullIdentitySection(params: {
       productionLevel: resolved.productionLevel,
     }),
     '',
-    `Active Pillar Context: ${getChannelPillarMeta(resolved.resolvedPillar).enLabel} (${autoNote}) | Narrative: ${getNarrativeModeMeta(resolved.resolvedNarrative).enLabel} | Production Level: ${getProductionLevelMeta(resolved.productionLevel).enLabel}`,
-    `Downstream Audio Note: Final production uses CosyVoice 3 (${COSYVOICE_META.version}, A-Q directives). During research stages (discovery/curation/followup), do NOT write the final script or alter voice instructions.`,
+    `Active Creator Brief: Pillar=${getChannelPillarMeta(resolved.resolvedPillar).enLabel} | Narrative=${getNarrativeModeMeta(resolved.resolvedNarrative).enLabel} | Production Level=${getProductionLevelMeta(resolved.productionLevel).enLabel}`,
+    `Downstream Audio Note: Final script production uses CosyVoice 3 (${COSYVOICE_META.version}, A-Q directives). During discovery, do NOT write final scripts or modify voice instructions.`,
+  ].join('\n');
+}
+
+function buildTargetedIdentitySection(params: {
+  prefs?: ProjectStudioPrefs;
+  resolvedPillar?: ResolvedChannelPillarId;
+  resolvedNarrativeMode?: ResolvedNarrativeModeId;
+  resolvedProductionLevel?: ProductionLevelId;
+  stageLabel: 'Stage B Curation' | 'Stage C Follow-up';
+}): string {
+  const resolved = resolveIdentityContext(params);
+  return [
+    `## Focused Channel Identity Anchor (V2.1 — ${params.stageLabel})`,
+    buildCompactChannelIdentityMasterText({
+      pillar: resolved.resolvedPillar,
+      narrativeMode: resolved.resolvedNarrative,
+      productionLevel: resolved.productionLevel,
+    }),
   ].join('\n');
 }
 
@@ -470,8 +468,6 @@ export function buildDiscoveryRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
-    topic: params.topic,
-    brief: params.brief,
   });
   const settings = buildSafeSettingsObject(
     params.prefs,
@@ -603,8 +599,6 @@ export function buildDiscoveryRequestPackage(params: {
     '',
     buildFullIdentitySection({
       prefs: params.prefs,
-      topic: params.topic,
-      brief: params.brief,
     }),
     '',
     formatEngineCatalogForPackage(),
@@ -700,8 +694,6 @@ export function buildCurationRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
-    topic: params.topic,
-    brief: params.brief,
   });
   const settings = buildSafeSettingsObject(
     params.prefs,
@@ -815,10 +807,9 @@ export function buildCurationRequestPackage(params: {
     `- **Total Engine Records Included**: ${recordCount} (YT=${ytCount}, Radar=${radarCount}, Python=${pyCount}, Channels=${chCount} — complete verbatim snapshot, zero artificial truncation)`,
     priorPlanNote ? `- **Prior Plan Note**: ${priorPlanNote}` : '',
     '',
-    buildFullIdentitySection({
+    buildTargetedIdentitySection({
       prefs: params.prefs,
-      topic: params.topic,
-      brief: params.brief,
+      stageLabel: 'Stage B Curation',
     }),
     '',
     '## Complete Local Four-Engine Research Snapshot',
@@ -921,8 +912,6 @@ export function buildFollowupRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
-    topic: params.topic,
-    brief: params.brief,
     resolvedPillar: params.session.resolvedPillar,
     resolvedNarrativeMode: params.session.resolvedNarrativeMode,
   });
@@ -1161,12 +1150,11 @@ export function buildFollowupRequestPackage(params: {
       ? formatHookCommentClustersForPackage(params.hookCommentClusters)
       : '',
     params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
-    buildFullIdentitySection({
+    buildTargetedIdentitySection({
       prefs: params.prefs,
-      topic: params.topic,
-      brief: params.brief,
       resolvedPillar: params.session.resolvedPillar,
       resolvedNarrativeMode: params.session.resolvedNarrativeMode,
+      stageLabel: 'Stage C Follow-up',
     }),
     '',
     formatEngineCatalogForPackage(),
@@ -1306,8 +1294,6 @@ export function buildScriptAuditRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
-    topic: params.topic,
-    brief: params.brief,
     resolvedProductionLevel: params.resolvedProductionLevel,
   });
   const settings = buildSafeSettingsObject(
@@ -1532,8 +1518,6 @@ export function buildScriptAuditRequestPackage(params: {
     '',
     buildFullIdentitySection({
       prefs: params.prefs,
-      topic: params.topic,
-      brief: params.brief,
       resolvedProductionLevel: resolvedIdentity.productionLevel,
     }),
     '',

@@ -5,7 +5,6 @@ import {
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
-  Brain,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -15,7 +14,6 @@ import {
   Download,
   FileText,
   FolderKanban,
-  Globe,
   Languages,
   Lock,
   Mic,
@@ -62,10 +60,9 @@ import {
   COSYVOICE_META,
   NARRATIVE_MODES,
   PRODUCTION_LEVELS,
-  type ChannelPillarId,
-  type NarrativeModeId,
-  type ProductionLevelChoice,
   type ProductionLevelId,
+  type ResolvedChannelPillarId,
+  type ResolvedNarrativeModeId,
 } from '@/lib/scout/channel-blueprint';
 import { getCachedArticle } from '@/lib/scout/article-reader';
 import { getKey } from '@/lib/scout/connection';
@@ -113,7 +110,10 @@ import {
   resolveTwoFileAuditPair,
   resolveWorkflowCopyLabel,
 } from '@/lib/scout/prompt-studio';
-import { verifyPromptGenerationAuthorization } from '@/lib/scout/pipeline-guard';
+import {
+  verifyPromptGenerationAuthorization,
+  verifyStage1SettingsGate,
+} from '@/lib/scout/pipeline-guard';
 import {
   EMPTY_PIPELINE_RUNTIME,
   usePipelineRuntime,
@@ -122,7 +122,6 @@ import {
 } from '@/lib/scout/pipeline-runtime-store';
 import {
   assessWorkspaceBrainState,
-  recommendSmartStudioSettings,
   resolveActiveProjectTopicAndBrief,
 } from '@/lib/scout/research-brain';
 import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
@@ -223,7 +222,7 @@ export function ProjectPromptStudio({
   const [translatingManual, setTranslatingManual] = useState(false);
   const [manualTranslateNote, setManualTranslateNote] = useState('');
   const [voiceCard, setVoiceCard] = useState<CreatorVoiceCard>(EMPTY_VOICE_CARD);
-  const [identityExpanded, setIdentityExpanded] = useState(false);
+  const [identityExpanded, setIdentityExpanded] = useState(true);
   const [voiceExpanded, setVoiceExpanded] = useState(false);
   const [cosyExpanded, setCosyExpanded] = useState(false);
   const [showAllCosy, setShowAllCosy] = useState(false);
@@ -313,9 +312,8 @@ export function ProjectPromptStudio({
   );
 
   const promptSourceMode: PromptSourceMode = storedPrefs?.promptSourceMode ?? initialSourceMode;
-  const workflow: PromptWorkflow = storedPrefs?.workflow ?? 'single';
-  const mode: ProjectPromptMode = storedPrefs?.mode ?? 'long';
-  const autoSettingsEnabled = storedPrefs?.autoSettingsEnabled ?? true;
+  const workflowChoice: PromptWorkflow | undefined = storedPrefs?.workflow;
+  const modeChoice: ProjectPromptMode | undefined = storedPrefs?.mode;
   const includeProjectLinksInManual = storedPrefs?.includeProjectLinksInManual ?? false;
   const persianStyle: PersianOutputStyle = storedPrefs?.persianStyle ?? 'natural';
   const customFocus = storedPrefs?.customFocus ?? '';
@@ -331,12 +329,12 @@ export function ProjectPromptStudio({
   const identityPrefsForFingerprint = useMemo<ProjectStudioPrefs>(
     () => ({
       promptSourceMode,
-      mode,
+      mode: modeChoice,
       manualTopic,
       manualBrief,
       updatedAt: 0,
     }),
-    [promptSourceMode, mode, manualTopic, manualBrief],
+    [promptSourceMode, modeChoice, manualTopic, manualBrief],
   );
 
   const projectRuntime = usePipelineRuntime(
@@ -358,15 +356,10 @@ export function ProjectPromptStudio({
   const setAudienceDepth = (value: PromptAudienceDepth) => persistPrefs({ audienceDepth: value });
   const setLongLength = (value: LongPromptLength) => persistPrefs({ longLength: value });
   const setShortLength = (value: ShortPromptLength) => persistPrefs({ shortLength: value });
-  const setRequireWebVerification = (value: boolean) =>
-    persistPrefs({ requireWebVerification: value });
-  const setIncludeChannelIdentity = (value: boolean) =>
-    persistPrefs({ includeChannelIdentity: value });
-  const setIncludeCosyVoicePlan = (value: boolean) => persistPrefs({ includeCosyVoicePlan: value });
-  const setPillar = (value: ChannelPillarId) => persistPrefs({ pillar: value });
-  const setNarrativeMode = (value: NarrativeModeId) => persistPrefs({ narrativeMode: value });
-  const setProductionLevel = (value: ProductionLevelChoice) =>
-    persistPrefs({ productionLevel: value });
+  const setPillar = (value: ResolvedChannelPillarId) => persistPrefs({ pillar: value });
+  const setNarrativeMode = (value: ResolvedNarrativeModeId) =>
+    persistPrefs({ narrativeMode: value });
+  const setProductionLevel = (value: ProductionLevelId) => persistPrefs({ productionLevel: value });
   const setPersianStyle = (value: PersianOutputStyle) => persistPrefs({ persianStyle: value });
   const setIncludeProjectLinksInManual = (value: boolean) =>
     persistPrefs({ includeProjectLinksInManual: value });
@@ -510,51 +503,51 @@ export function ProjectPromptStudio({
     ],
   );
 
-  const smartRecPrefs = autoSettingsEnabled
-    ? brainState.recommendedSettings.recommendedPrefs
-    : undefined;
-  const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'scientific';
-  const audienceDepth: PromptAudienceDepth =
-    storedPrefs?.audienceDepth ?? smartRecPrefs?.audienceDepth ?? 'broad';
-  const longLength: LongPromptLength =
-    storedPrefs?.longLength ?? smartRecPrefs?.longLength ?? '12-15m';
-  const shortLength: ShortPromptLength =
-    storedPrefs?.shortLength ?? smartRecPrefs?.shortLength ?? '45-60s';
-  const requireWebVerification =
-    storedPrefs?.requireWebVerification ?? smartRecPrefs?.requireWebVerification ?? true;
-  const includeChannelIdentity =
-    storedPrefs?.includeChannelIdentity ?? smartRecPrefs?.includeChannelIdentity ?? true;
-  const includeCosyVoicePlan =
-    storedPrefs?.includeCosyVoicePlan ?? smartRecPrefs?.includeCosyVoicePlan ?? true;
-  const pillar: ChannelPillarId = storedPrefs?.pillar ?? 'auto';
-  const narrativeMode: NarrativeModeId = storedPrefs?.narrativeMode ?? 'auto';
-  const productionLevelChoice: ProductionLevelChoice = storedPrefs?.productionLevel ?? 'auto';
-  const recommendedProdId: ProductionLevelId =
-    smartRecPrefs?.productionLevel && smartRecPrefs.productionLevel !== 'auto'
-      ? smartRecPrefs.productionLevel
-      : brainState.channelIdentity.productionLevel;
+  // Strict manual-only stored selections (undefined until user explicitly selects them)
+  const toneChoice: ProjectPromptTone | undefined = storedPrefs?.tone;
+  const audienceDepthChoice: PromptAudienceDepth | undefined = storedPrefs?.audienceDepth;
+  const longLengthChoice: LongPromptLength | undefined = storedPrefs?.longLength;
+  const shortLengthChoice: ShortPromptLength | undefined = storedPrefs?.shortLength;
+  const pillarChoice: ResolvedChannelPillarId | undefined =
+    (storedPrefs?.pillar as string | undefined) === 'auto' ? undefined : storedPrefs?.pillar;
+  const narrativeModeChoice: ResolvedNarrativeModeId | undefined =
+    (storedPrefs?.narrativeMode as string | undefined) === 'auto'
+      ? undefined
+      : storedPrefs?.narrativeMode;
+  const productionLevelChoice: ProductionLevelId | undefined =
+    (storedPrefs?.productionLevel as string | undefined) === 'auto'
+      ? undefined
+      : storedPrefs?.productionLevel;
+
+  // Fallback values used strictly for prompt/preview rendering (never pre-selected in Settings UI)
+  const workflow: PromptWorkflow = workflowChoice ?? 'single';
+  const mode: ProjectPromptMode = modeChoice ?? 'long';
+  const tone: ProjectPromptTone = toneChoice ?? 'scientific';
+  const audienceDepth: PromptAudienceDepth = audienceDepthChoice ?? 'broad';
+  const longLength: LongPromptLength = longLengthChoice ?? '12-15m';
+  const shortLength: ShortPromptLength = shortLengthChoice ?? '45-60s';
+  const resolvedPillarChoice: ResolvedChannelPillarId =
+    pillarChoice ?? brainState.channelIdentity.resolvedPillarId;
+  const resolvedNarrativeChoice: ResolvedNarrativeModeId =
+    narrativeModeChoice ?? brainState.channelIdentity.resolvedNarrativeMode;
   const resolvedProductionLevel: ProductionLevelId =
-    productionLevelChoice === 'auto' ? recommendedProdId : productionLevelChoice;
+    productionLevelChoice ?? brainState.channelIdentity.productionLevel;
 
   const effectivePrefs: ProjectStudioPrefs = useMemo(
     () => ({
       ...storedPrefs,
       promptSourceMode,
-      workflow,
-      mode,
-      tone,
-      audienceDepth,
-      longLength,
-      shortLength,
-      requireWebVerification,
-      includeChannelIdentity,
-      includeCosyVoicePlan,
-      pillar,
-      narrativeMode,
+      workflow: workflowChoice,
+      mode: modeChoice,
+      tone: toneChoice,
+      audienceDepth: audienceDepthChoice,
+      longLength: longLengthChoice,
+      shortLength: shortLengthChoice,
+      pillar: pillarChoice,
+      narrativeMode: narrativeModeChoice,
       productionLevel: productionLevelChoice,
       persianStyle,
       includeProjectLinksInManual,
-      autoSettingsEnabled,
       customFocus,
       selectedAngle,
       selectedThumbnailText,
@@ -563,26 +556,23 @@ export function ProjectPromptStudio({
       selectedOpeningCode,
       manualTopic,
       manualBrief,
+      settingsConfirmedAt: storedPrefs?.settingsConfirmedAt,
       updatedAt: storedPrefs?.updatedAt ?? 0,
     }),
     [
       storedPrefs,
       promptSourceMode,
-      workflow,
-      mode,
-      tone,
-      audienceDepth,
-      longLength,
-      shortLength,
-      requireWebVerification,
-      includeChannelIdentity,
-      includeCosyVoicePlan,
-      pillar,
-      narrativeMode,
+      workflowChoice,
+      modeChoice,
+      toneChoice,
+      audienceDepthChoice,
+      longLengthChoice,
+      shortLengthChoice,
+      pillarChoice,
+      narrativeModeChoice,
       productionLevelChoice,
       persianStyle,
       includeProjectLinksInManual,
-      autoSettingsEnabled,
       customFocus,
       selectedAngle,
       selectedThumbnailText,
@@ -593,62 +583,22 @@ export function ProjectPromptStudio({
       manualBrief,
     ],
   );
-  const brainProjectCopy = useMemo(
-    () => resolveActiveProjectTopicAndBrief(project, storedPrefs ?? identityPrefsForFingerprint),
-    [project, storedPrefs, identityPrefsForFingerprint],
+  const stage1SettingsGate = useMemo(
+    () => verifyStage1SettingsGate({ topic: project.name.trim(), prefs: effectivePrefs }),
+    [project.name, effectivePrefs],
   );
   const resolvedProjectCopy = useMemo(
     () => resolveActiveProjectTopicAndBrief(project, effectivePrefs),
     [project, effectivePrefs],
   );
-  const effectiveSmartRec = useMemo(() => {
-    const recPrefs = brainState.recommendedSettings.recommendedPrefs;
-    const unchangedFromBrain =
-      resolvedProjectCopy.topic === brainProjectCopy.topic &&
-      resolvedProjectCopy.brief === brainProjectCopy.brief &&
-      (recPrefs?.tone ?? storedPrefs?.tone) === effectivePrefs.tone &&
-      (recPrefs?.audienceDepth ?? storedPrefs?.audienceDepth) === effectivePrefs.audienceDepth &&
-      (recPrefs?.longLength ?? storedPrefs?.longLength) === effectivePrefs.longLength &&
-      (recPrefs?.shortLength ?? storedPrefs?.shortLength) === effectivePrefs.shortLength &&
-      (recPrefs?.requireWebVerification ?? storedPrefs?.requireWebVerification) ===
-        effectivePrefs.requireWebVerification &&
-      (recPrefs?.includeChannelIdentity ?? storedPrefs?.includeChannelIdentity) ===
-        effectivePrefs.includeChannelIdentity &&
-      (recPrefs?.includeCosyVoicePlan ?? storedPrefs?.includeCosyVoicePlan) ===
-        effectivePrefs.includeCosyVoicePlan &&
-      (recPrefs?.productionLevel ?? storedPrefs?.productionLevel) ===
-        effectivePrefs.productionLevel;
-    if (unchangedFromBrain) {
-      return brainState.recommendedSettings;
-    }
-    return recommendSmartStudioSettings({
-      topic: resolvedProjectCopy.topic,
-      brief: resolvedProjectCopy.brief,
-      prefs: effectivePrefs,
-      channelIdentity: brainState.channelIdentity,
-      synthesis: brainState.synthesis,
-      semanticAxes: brainState.semanticAxes,
-    });
-  }, [
-    resolvedProjectCopy.topic,
-    resolvedProjectCopy.brief,
-    brainProjectCopy.topic,
-    brainProjectCopy.brief,
-    brainState.recommendedSettings,
-    brainState.channelIdentity,
-    brainState.synthesis,
-    brainState.semanticAxes,
-    storedPrefs,
-    effectivePrefs,
-  ]);
 
-  const isFullProductionWorkflow =
-    !isManualMode &&
-    Boolean(storedResearchSession) &&
-    (workflow === 'single' || workflow === 'phase2') &&
-    (mode === 'long' || mode === 'short');
-  const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
-  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
+  // Fixed channel injection rules:
+  // - Channel Identity V2.1: ALWAYS injected
+  // - Web verification: ALWAYS mandatory
+  // - CosyVoice 3: injected ONLY on full script workflows (single / phase2) in long / short modes
+  const effectiveIncludeChannelIdentity = true;
+  const effectiveIncludeCosyVoicePlan =
+    (workflow === 'single' || workflow === 'phase2') && (mode === 'long' || mode === 'short');
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
 
   const effectivePairText = effectiveIncludeCosyVoicePlan ? cosyPairInput.trim() : '';
@@ -838,12 +788,11 @@ export function ProjectPromptStudio({
   const deferredTone = useDeferredValue(tone);
   const deferredAudienceDepth = useDeferredValue(audienceDepth);
   const deferredActiveTargetLength = useDeferredValue(activeTargetLength);
-  const deferredRequireWebVerification = useDeferredValue(requireWebVerification);
   const deferredCustomFocus = useDeferredValue(customFocus);
   const deferredWorkflow = useDeferredValue(workflow);
   const deferredMode = useDeferredValue(mode);
-  const deferredPillar = useDeferredValue(pillar);
-  const deferredNarrativeMode = useDeferredValue(narrativeMode);
+  const deferredPillar = useDeferredValue(resolvedPillarChoice);
+  const deferredNarrativeMode = useDeferredValue(resolvedNarrativeChoice);
   const deferredProductionLevel = useDeferredValue(resolvedProductionLevel);
   const deferredPersianStyle = useDeferredValue(persianStyle);
   const deferredPromptSourceMode = useDeferredValue(promptSourceMode);
@@ -875,8 +824,6 @@ export function ProjectPromptStudio({
       includeOfflineNewsIntel: false,
       includeRadarIntel: false,
       includeChannelIntel: false,
-      includeChannelIdentity: effectiveIncludeChannelIdentity,
-      includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
       pillar: deferredPillar,
       narrativeMode: deferredNarrativeMode,
       productionLevel: deferredProductionLevel,
@@ -887,7 +834,6 @@ export function ProjectPromptStudio({
         deferredMode === 'long' || deferredMode === 'short'
           ? deferredActiveTargetLength
           : undefined,
-      requireWebVerification: deferredRequireWebVerification,
       customFocus: deferredCustomFocus,
       workflow: deferredWorkflow,
       selectedAngle: deferredSelectedAngle,
@@ -913,8 +859,6 @@ export function ProjectPromptStudio({
     annotations,
     deferredAudienceDepth,
     deferredCustomFocus,
-    effectiveIncludeChannelIdentity,
-    effectiveIncludeCosyVoicePlan,
     researchFingerprint,
     researchSession,
     glossary,
@@ -929,7 +873,6 @@ export function ProjectPromptStudio({
     deferredProductionLevel,
     project,
     deferredPromptSourceMode,
-    deferredRequireWebVerification,
     deferredSelectedAngle,
     deferredSelectedOpeningCode,
     deferredSelectedOpeningHook,
@@ -945,7 +888,9 @@ export function ProjectPromptStudio({
     hasYtKey,
   ]);
 
-  const activeToneMeta = PROMPT_TONES.find((entry) => entry.id === tone) ?? PROMPT_TONES[0];
+  const activeToneMeta = toneChoice
+    ? PROMPT_TONES.find((entry) => entry.id === toneChoice)
+    : undefined;
 
   const resolvedMainPrompt = built.prompt;
   const resolvedPersianPrompt = built.persianAuditPrompt;
@@ -993,25 +938,16 @@ export function ProjectPromptStudio({
     [setProjectResearchSession, project.id],
   );
 
-  const handleApplySmartSettings = useCallback(
-    (patch: Partial<ProjectStudioPrefs>) => {
-      persistPrefs(patch);
-      resetFeedback();
-    },
-    [persistPrefs, resetFeedback],
-  );
-
   const resolveActiveBuiltForExport = () => {
     const isPromptDeferredStale =
       deferredTone !== tone ||
       deferredAudienceDepth !== audienceDepth ||
       deferredActiveTargetLength !== activeTargetLength ||
-      deferredRequireWebVerification !== requireWebVerification ||
       deferredCustomFocus !== customFocus ||
       deferredWorkflow !== workflow ||
       deferredMode !== mode ||
-      deferredPillar !== pillar ||
-      deferredNarrativeMode !== narrativeMode ||
+      deferredPillar !== resolvedPillarChoice ||
+      deferredNarrativeMode !== resolvedNarrativeChoice ||
       deferredProductionLevel !== resolvedProductionLevel ||
       deferredPersianStyle !== persianStyle ||
       deferredPromptSourceMode !== promptSourceMode ||
@@ -1040,16 +976,13 @@ export function ProjectPromptStudio({
           includeOfflineNewsIntel: false,
           includeRadarIntel: false,
           includeChannelIntel: false,
-          includeChannelIdentity: effectiveIncludeChannelIdentity,
-          includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
-          pillar,
-          narrativeMode,
+          pillar: resolvedPillarChoice,
+          narrativeMode: resolvedNarrativeChoice,
           productionLevel: resolvedProductionLevel,
           mode,
           tone,
           audienceDepth,
           targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
-          requireWebVerification,
           customFocus,
           workflow,
           selectedAngle,
@@ -1976,41 +1909,55 @@ export function ProjectPromptStudio({
           projectName={project.name}
           projectDescription={project.description ?? ''}
           prefs={effectivePrefs}
-          resolvedPillar={brainState.channelIdentity.resolvedPillarId}
-          resolvedNarrativeMode={brainState.channelIdentity.resolvedNarrativeMode}
+          resolvedPillar={resolvedPillarChoice}
+          resolvedNarrativeMode={resolvedNarrativeChoice}
           selectedCosyCodes={brainState.channelIdentity.recommendedCosyCodes}
           creatorSeedReferences={creatorSeedReferences}
           session={researchSession}
           brainAssessment={brainState}
           onSaveSession={handleSaveResearchSession}
-          onApplySmartSettings={handleApplySmartSettings}
+          onOpenSettings={() => switchStudioStep('settings')}
           onClearNotice={resetFeedback}
         />
       )}
     </View>
   );
 
+  const handleConfirmManualSettings = () => {
+    if (!stage1SettingsGate.fieldsComplete) return;
+    persistPrefs({ settingsConfirmedAt: Date.now() });
+    resetFeedback();
+    switchStudioStep('research');
+  };
+
   const renderSettingsStep = () => (
     <View style={styles.controlsStack}>
-      {!promptAuth.authorized && (
+      {!isManualMode && !stage1SettingsGate.unlocked ? (
         <View style={styles.lockStrip}>
           <View style={styles.lockStripTop}>
             <Lock size={14} color={palette.amber} strokeWidth={2} />
             <Text style={[styles.lockStripTitle, styles.faRtl]}>
-              {displayFaText(
-                `خروجی قفل است (مرحله ${promptAuth.missingStage ?? 1} کامل نشده) — می‌توانید تنظیمات را از الان آماده کنید.`,
-              )}
+              {displayFaText(stage1SettingsGate.reasonFa)}
             </Text>
           </View>
+          {!stage1SettingsGate.fieldsComplete && stage1SettingsGate.missingFieldsFa.length > 0 && (
+            <Text style={[styles.toneHint, styles.faRtl]}>
+              {displayFaText(`موارد باقی‌مانده: ${stage1SettingsGate.missingFieldsFa.join('، ')}`)}
+            </Text>
+          )}
           <View style={styles.lockStripActions}>
-            <FastPressable
-              accessibilityRole="button"
-              onPress={() => switchStudioStep('research')}
-              style={styles.lockStripBtnPrimary}
-            >
-              <Search size={12} color={palette.black} strokeWidth={2.2} />
-              <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>تکمیل تحقیق</Text>
-            </FastPressable>
+            {stage1SettingsGate.fieldsComplete ? (
+              <FastPressable
+                accessibilityRole="button"
+                onPress={handleConfirmManualSettings}
+                style={styles.lockStripBtnPrimary}
+              >
+                <ShieldCheck size={12} color={palette.black} strokeWidth={2.2} />
+                <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>
+                  ثبت تنظیمات و باز کردن مرحله ۱
+                </Text>
+              </FastPressable>
+            ) : null}
             <FastPressable
               accessibilityRole="button"
               onPress={() => {
@@ -2024,66 +1971,54 @@ export function ProjectPromptStudio({
             </FastPressable>
           </View>
         </View>
-      )}
-      {/* Smart Auto-Settings Sync Row (Internal Brain) */}
-      <View style={styles.glassCard}>
-        <View style={styles.optionsRow}>
-          <FastPressable
-            accessibilityRole="switch"
-            accessibilityState={{ checked: autoSettingsEnabled }}
-            onPress={() => {
-              const next = !autoSettingsEnabled;
-              persistPrefs({ autoSettingsEnabled: next });
-              resetFeedback();
-            }}
-            style={[styles.toggleChip, autoSettingsEnabled && styles.toggleChipActive]}
-          >
-            <Brain
-              size={14}
-              color={autoSettingsEnabled ? palette.live : palette.quiet}
-              strokeWidth={2}
-            />
-            <Text
-              style={[
-                styles.toggleText,
-                styles.faRtl,
-                autoSettingsEnabled && styles.toggleTextActive,
-              ]}
-            >
-              تنظیم خودکار هوشمند (مغز داخلی)
-            </Text>
-          </FastPressable>
-          {effectiveSmartRec.diffCount > 0 && (
-            <FastPressable
-              accessibilityRole="button"
-              onPress={() => {
-                persistPrefs(effectiveSmartRec.applyPatch);
-                resetFeedback();
-              }}
-              style={styles.lockStripBtnPrimary}
-            >
-              <Sparkles size={12} color={palette.black} strokeWidth={2.2} />
-              <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>
-                {displayFaText(`همگام‌سازی خودکار (${effectiveSmartRec.diffCount})`)}
+      ) : (
+        !promptAuth.authorized && (
+          <View style={styles.lockStrip}>
+            <View style={styles.lockStripTop}>
+              <Lock size={14} color={palette.amber} strokeWidth={2} />
+              <Text style={[styles.lockStripTitle, styles.faRtl]}>
+                {displayFaText(
+                  `خروجی قفل است (مرحله ${promptAuth.missingStage ?? 1} کامل نشده) — مرحله ۱ باز است.`,
+                )}
               </Text>
-            </FastPressable>
-          )}
-        </View>
-        <Text style={[styles.toneHint, styles.faRtl]}>
-          {displayFaText(effectiveSmartRec.summaryFa)}
-        </Text>
-      </View>
-      {/* Core Script & Format Essentials */}
+            </View>
+            <View style={styles.lockStripActions}>
+              <FastPressable
+                accessibilityRole="button"
+                onPress={() => switchStudioStep('research')}
+                style={styles.lockStripBtnPrimary}
+              >
+                <Search size={12} color={palette.black} strokeWidth={2.2} />
+                <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>رفتن به مرحله ۱</Text>
+              </FastPressable>
+              <FastPressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setPromptSourceMode('manual');
+                  resetFeedback();
+                }}
+                style={styles.lockStripBtnGhost}
+              >
+                <PenLine size={12} color={palette.secondary} strokeWidth={2} />
+                <Text style={[styles.lockStripBtnGhostText, styles.faRtl]}>موضوع دستی</Text>
+              </FastPressable>
+            </View>
+          </View>
+        )
+      )}
+      {/* Core Script & Format Essentials (Strict Manual Control) */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
           <View style={styles.groupHead}>
             <Text style={[styles.groupLabel, styles.faRtl]}>۱. روش گرفتن خروجی</Text>
             <Text style={[styles.groupHint, styles.faRtl]}>
-              {workflow === 'single'
+              {workflowChoice === 'single'
                 ? 'یک‌جا: تیتر + تامنیل + ۲ فایل TTS'
-                : workflow === 'phase1'
+                : workflowChoice === 'phase1'
                   ? 'اول ۳ تیتر و قلاب ۲D بگیر'
-                  : '۲ فایل TTS روی تیتر انتخابی'}
+                  : workflowChoice === 'phase2'
+                    ? '۲ فایل TTS روی تیتر انتخابی'
+                    : 'انتخاب نشده'}
             </Text>
           </View>
           <View style={styles.segmentTrack}>
@@ -2094,7 +2029,7 @@ export function ProjectPromptStudio({
                 { id: 'phase2', label: 'مرحله ۲: سناریو' },
               ] as const
             ).map((entry) => {
-              const selected = workflow === entry.id;
+              const selected = workflowChoice === entry.id;
               return (
                 <FastPressable
                   key={entry.id}
@@ -2121,7 +2056,7 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
-          {workflow === 'phase2' && (
+          {workflowChoice === 'phase2' && (
             <View style={{ gap: 7 }}>
               <Action
                 title="استخراج خودکار ۵ فیلد از پاسخ مرحله ۱ (۱-کلیک)"
@@ -2403,10 +2338,13 @@ export function ProjectPromptStudio({
         <View style={styles.hairlineDivider} />
 
         <View style={styles.group}>
-          <Text style={[styles.groupLabel, styles.faRtl]}>۲. قالب خروجی ویدئو</Text>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>۲. قالب خروجی ویدئو</Text>
+            {!modeChoice && <Text style={[styles.groupHint, styles.faRtl]}>انتخاب نشده</Text>}
+          </View>
           <View style={styles.modeGrid}>
             {PROMPT_MODES.map((entry) => {
-              const selected = mode === entry.id;
+              const selected = modeChoice === entry.id;
               return (
                 <FastPressable
                   key={entry.id}
@@ -2438,15 +2376,21 @@ export function ProjectPromptStudio({
           </View>
         </View>
 
-        {(mode === 'long' || mode === 'short') && (
+        {(modeChoice === 'long' || modeChoice === 'short') && (
           <>
             <View style={styles.hairlineDivider} />
             <View style={styles.group}>
-              <Text style={[styles.groupLabel, styles.faRtl]}>مدت هدف ویدئو</Text>
+              <View style={styles.groupHead}>
+                <Text style={[styles.groupLabel, styles.faRtl]}>مدت هدف ویدئو</Text>
+                {((modeChoice === 'long' && !longLengthChoice) ||
+                  (modeChoice === 'short' && !shortLengthChoice)) && (
+                  <Text style={[styles.groupHint, styles.faRtl]}>انتخاب نشده</Text>
+                )}
+              </View>
               <View style={styles.segmentTrack}>
-                {mode === 'short'
+                {modeChoice === 'short'
                   ? SHORT_LENGTH_OPTIONS.map((opt) => {
-                      const selected = shortLength === opt.id;
+                      const selected = shortLengthChoice === opt.id;
                       return (
                         <FastPressable
                           key={opt.id}
@@ -2473,7 +2417,7 @@ export function ProjectPromptStudio({
                       );
                     })
                   : LONG_LENGTH_OPTIONS.map((opt) => {
-                      const selected = longLength === opt.id;
+                      const selected = longLengthChoice === opt.id;
                       return (
                         <FastPressable
                           key={opt.id}
@@ -2509,11 +2453,13 @@ export function ProjectPromptStudio({
         <View style={styles.group}>
           <View style={styles.groupHead}>
             <Text style={[styles.groupLabel, styles.faRtl]}>۳. لحن انگلیسی یوتیوب</Text>
-            <Text style={[styles.groupHint, styles.faRtl]}>{activeToneMeta.label}</Text>
+            <Text style={[styles.groupHint, styles.faRtl]}>
+              {activeToneMeta ? activeToneMeta.label : 'انتخاب نشده'}
+            </Text>
           </View>
           <View style={styles.toneGrid}>
             {PROMPT_TONES.map((entry) => {
-              const selected = tone === entry.id;
+              const selected = toneChoice === entry.id;
               return (
                 <FastPressable
                   key={entry.id}
@@ -2536,16 +2482,27 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
-          <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
+          {activeToneMeta ? (
+            <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
+          ) : (
+            <Text style={[styles.toneHint, styles.faRtl]}>
+              لحن اصلی گویندگی و روایت انگلیسی ویدئو را دستی انتخاب کنید.
+            </Text>
+          )}
         </View>
 
         <View style={styles.hairlineDivider} />
 
         <View style={styles.group}>
-          <Text style={[styles.groupLabel, styles.faRtl]}>سطح مخاطب و عمق علمی</Text>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>سطح مخاطب و عمق علمی</Text>
+            {!audienceDepthChoice && (
+              <Text style={[styles.groupHint, styles.faRtl]}>انتخاب نشده</Text>
+            )}
+          </View>
           <View style={styles.segmentTrack}>
             {AUDIENCE_DEPTH_OPTIONS.map((opt) => {
-              const selected = audienceDepth === opt.id;
+              const selected = audienceDepthChoice === opt.id;
               return (
                 <FastPressable
                   key={opt.id}
@@ -2610,7 +2567,7 @@ export function ProjectPromptStudio({
                   هویت کانال (V2.1)، ستون و فکت‌چک
                 </Text>
                 <Text numberOfLines={1} style={[styles.accordionSub, styles.faRtl]}>
-                  {`${built.resolvedPillar.labelFa} · ${built.resolvedNarrativeMode.labelFa} · ${requireWebVerification ? 'فکت‌چک وب فعال' : 'بدون فکت‌چک وب'}`}
+                  {`${pillarChoice ? CHANNEL_PILLARS.find((p) => p.id === pillarChoice)?.labelFa : 'ستون انتخاب‌نشده'} · ${narrativeModeChoice ? (narrativeModeChoice === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس') : 'روایت انتخاب‌نشده'} · تزریق ثابت V2.1 و فکت‌چک اجباری`}
                 </Text>
               </View>
             </View>
@@ -2622,115 +2579,25 @@ export function ProjectPromptStudio({
           </FastPressable>
           {identityExpanded && (
             <View style={styles.voiceFields}>
-              <View style={styles.optionsRow}>
-                <FastPressable
-                  accessibilityRole="switch"
-                  accessibilityState={{
-                    checked: effectiveIncludeChannelIdentity,
-                    disabled: isFullProductionWorkflow,
-                  }}
-                  onPress={() => {
-                    if (isFullProductionWorkflow) return;
-                    const next = !includeChannelIdentity;
-                    setIncludeChannelIdentity(next);
-                    persistPrefs({ includeChannelIdentity: next });
-                    resetFeedback();
-                  }}
-                  style={[
-                    styles.toggleChip,
-                    effectiveIncludeChannelIdentity && styles.toggleChipActive,
-                  ]}
-                >
-                  <Compass
-                    size={14}
-                    color={effectiveIncludeChannelIdentity ? palette.live : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      styles.faRtl,
-                      effectiveIncludeChannelIdentity && styles.toggleTextActive,
-                    ]}
-                  >
-                    تزریق هوشمند هویت کانال
-                    {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
-                  </Text>
-                </FastPressable>
-
-                <FastPressable
-                  accessibilityRole="switch"
-                  accessibilityState={{
-                    checked: effectiveIncludeCosyVoicePlan,
-                    disabled: isFullProductionWorkflow,
-                  }}
-                  onPress={() => {
-                    if (isFullProductionWorkflow) return;
-                    const next = !includeCosyVoicePlan;
-                    setIncludeCosyVoicePlan(next);
-                    persistPrefs({ includeCosyVoicePlan: next });
-                    resetFeedback();
-                  }}
-                  style={[
-                    styles.toggleChip,
-                    effectiveIncludeCosyVoicePlan && styles.toggleChipActive,
-                  ]}
-                >
-                  <Volume2
-                    size={14}
-                    color={effectiveIncludeCosyVoicePlan ? palette.live : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      styles.faRtl,
-                      effectiveIncludeCosyVoicePlan && styles.toggleTextActive,
-                    ]}
-                  >
-                    پروفایل CosyVoice 3 ({built.embeddedCosyVoiceCodes.join('·')})
-                    {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
-                  </Text>
-                </FastPressable>
-              </View>
-              {isFullProductionWorkflow && (
-                <Text style={[styles.toneHint, styles.faRtl]}>
-                  در حالت تولید کامل ویدئو، هویت کانال V2.1، کدهای A–Q و خروجی دقیق ۲ فایل متنی
-                  اجباری هستند.
-                </Text>
-              )}
+              <Text style={[styles.toneHint, styles.faRtl]}>
+                تزریق مرجع‌ها به‌صورت ثابت و خودکار طبق ساختار برنامه انجام می‌شود: هویت کانال V2.1 در
+                مرحله ۱ تحقیق، ممیزی/پیگیری و همه پرامپت‌های نهایی حضور دارد؛ راهنمای CosyVoice 3
+                (نسخه ۴) فقط در تولید سناریوی کامل (۱ پرامپت کامل یا مرحله ۲ دو‌مرحله‌ای) و ممیزی
+                اسکریپت تزریق می‌شود؛ فکت‌چک وب نیز همیشه اجباری است.
+              </Text>
 
               <View style={styles.group}>
                 <View style={styles.groupHead}>
                   <Text style={[styles.groupLabel, styles.faRtl]}>ستون محتوایی کانال</Text>
                   <Text style={[styles.groupHint, styles.faRtl]}>
-                    {built.resolvedPillar.autoDetected ? 'تشخیص خودکار: ' : ''}
-                    {built.resolvedPillar.labelFa}
+                    {pillarChoice
+                      ? CHANNEL_PILLARS.find((p) => p.id === pillarChoice)?.labelFa
+                      : 'انتخاب نشده'}
                   </Text>
                 </View>
                 <View style={styles.chipRow}>
-                  <FastPressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: pillar === 'auto' }}
-                    onPress={() => {
-                      setPillar('auto');
-                      persistPrefs({ pillar: 'auto' });
-                      resetFeedback();
-                    }}
-                    style={[styles.toneChip, pillar === 'auto' && styles.toneChipActive]}
-                  >
-                    <Text
-                      style={[
-                        styles.toneText,
-                        styles.faRtl,
-                        pillar === 'auto' && styles.toneTextActive,
-                      ]}
-                    >
-                      خودکار
-                    </Text>
-                  </FastPressable>
                   {CHANNEL_PILLARS.map((p) => {
-                    const selected = pillar === p.id;
+                    const selected = pillarChoice === p.id;
                     return (
                       <FastPressable
                         key={p.id}
@@ -2752,23 +2619,6 @@ export function ProjectPromptStudio({
                     );
                   })}
                 </View>
-                {pillar === 'auto' && (
-                  <Text
-                    style={[
-                      styles.toneHint,
-                      styles.faRtl,
-                      (built.resolvedPillar.confidence === 'low' || built.resolvedPillar.tied) && {
-                        color: palette.amber,
-                      },
-                    ]}
-                  >
-                    {built.resolvedPillar.tied
-                      ? 'تشخیص بین دو ستون برابر بود؛ بهتر است ستون اصلی را دستی انتخاب کنی.'
-                      : built.resolvedPillar.confidence === 'low'
-                        ? 'کلیدواژه قطعی برای ستون پیدا نشد (پیش‌فرض: ستون ۱) — اگر موضوع فرق دارد، دستی انتخاب کن.'
-                        : `تشخیص ${built.resolvedPillar.confidence === 'high' ? 'مطمئن' : 'متوسط'} بر اساس: ${built.resolvedPillar.matchedTerms.join('، ')}`}
-                  </Text>
-                )}
               </View>
 
               <View style={styles.group}>
@@ -2777,37 +2627,16 @@ export function ProjectPromptStudio({
                     حالت روایت (Show How We Know)
                   </Text>
                   <Text style={[styles.groupHint, styles.faRtl]}>
-                    {built.resolvedNarrativeMode.autoDetected ? 'خودکار: ' : ''}
-                    {built.resolvedNarrativeMode.labelFa}
+                    {narrativeModeChoice
+                      ? narrativeModeChoice === 'investigation'
+                        ? 'تحقیقی'
+                        : 'مکانیزم/مقیاس'
+                      : 'انتخاب نشده'}
                   </Text>
                 </View>
                 <View style={styles.segmentTrack}>
-                  <FastPressable
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: narrativeMode === 'auto' }}
-                    onPress={() => {
-                      setNarrativeMode('auto');
-                      persistPrefs({ narrativeMode: 'auto' });
-                      resetFeedback();
-                    }}
-                    style={[
-                      styles.segmentOption,
-                      narrativeMode === 'auto' && styles.segmentOptionActive,
-                    ]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.segmentOptionText,
-                        styles.faRtl,
-                        narrativeMode === 'auto' && styles.segmentOptionTextActive,
-                      ]}
-                    >
-                      خودکار
-                    </Text>
-                  </FastPressable>
                   {NARRATIVE_MODES.map((nm) => {
-                    const selected = narrativeMode === nm.id;
+                    const selected = narrativeModeChoice === nm.id;
                     return (
                       <FastPressable
                         key={nm.id}
@@ -2837,34 +2666,13 @@ export function ProjectPromptStudio({
               </View>
 
               <View style={styles.group}>
-                <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
+                <View style={styles.groupHead}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
+                  {!productionLevelChoice && (
+                    <Text style={[styles.groupHint, styles.faRtl]}>انتخاب نشده</Text>
+                  )}
+                </View>
                 <View style={styles.segmentTrack}>
-                  <FastPressable
-                    accessibilityRole="button"
-                    accessibilityState={{
-                      selected: productionLevelChoice === 'auto',
-                    }}
-                    onPress={() => {
-                      setProductionLevel('auto');
-                      persistPrefs({ productionLevel: 'auto' });
-                      resetFeedback();
-                    }}
-                    style={[
-                      styles.segmentOption,
-                      productionLevelChoice === 'auto' && styles.segmentOptionLive,
-                    ]}
-                  >
-                    <Text
-                      numberOfLines={1}
-                      style={[
-                        styles.segmentOptionText,
-                        styles.faRtl,
-                        productionLevelChoice === 'auto' && styles.segmentOptionTextLive,
-                      ]}
-                    >
-                      خودکار
-                    </Text>
-                  </FastPressable>
                   {PRODUCTION_LEVELS.map((lv) => {
                     const selected = productionLevelChoice === lv.id;
                     return (
@@ -2900,33 +2708,6 @@ export function ProjectPromptStudio({
               </View>
 
               <View style={styles.optionsRow}>
-                <FastPressable
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: requireWebVerification }}
-                  onPress={() => {
-                    const next = !requireWebVerification;
-                    setRequireWebVerification(next);
-                    persistPrefs({ requireWebVerification: next });
-                    resetFeedback();
-                  }}
-                  style={[styles.toggleChip, requireWebVerification && styles.toggleChipActive]}
-                >
-                  <Globe
-                    size={14}
-                    color={requireWebVerification ? palette.live : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    style={[
-                      styles.toggleText,
-                      styles.faRtl,
-                      requireWebVerification && styles.toggleTextActive,
-                    ]}
-                  >
-                    جست‌وجوی وب + تحقیق مستقل و فکت‌چک
-                  </Text>
-                </FastPressable>
-
                 <FastPressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: persianStyle === 'natural' }}
@@ -3115,7 +2896,9 @@ export function ProjectPromptStudio({
                   دستورهای آماده CosyVoice 3 (نسخه ۴)
                 </Text>
                 <Text numberOfLines={1} style={[styles.accordionSub, styles.faRtl]}>
-                  {`کدهای پیشنهادی همین پرامپت: ${built.embeddedCosyVoiceCodes.join('، ')}`}
+                  {effectiveIncludeCosyVoicePlan
+                    ? `کدهای پیشنهادی همین پرامپت: ${built.embeddedCosyVoiceCodes.join('، ')}`
+                    : 'در حالت بسته‌بندی/ممیزی در پرامپت تزریق نمی‌شود (فقط برای سناریوی کامل)'}
                 </Text>
               </View>
             </View>
@@ -3266,6 +3049,47 @@ export function ProjectPromptStudio({
           )}
         </View>
       </View>
+
+      {!isManualMode && (
+        <View style={styles.glassCard}>
+          <View style={styles.groupHead}>
+            <Text style={[styles.groupLabel, styles.faRtl]}>تأیید تنظیمات دستی تحقیق</Text>
+            <Text
+              style={[
+                styles.groupHint,
+                styles.faRtl,
+                stage1SettingsGate.unlocked ? { color: palette.live } : { color: palette.amber },
+              ]}
+            >
+              {stage1SettingsGate.unlocked
+                ? 'مرحله ۱ باز است'
+                : stage1SettingsGate.fieldsComplete
+                  ? 'آماده ثبت نهایی'
+                  : `${stage1SettingsGate.missingFieldsFa.length} مورد باقی‌مانده`}
+            </Text>
+          </View>
+          <Text style={[styles.toneHint, styles.faRtl]}>
+            {displayFaText(stage1SettingsGate.reasonFa)}
+          </Text>
+          <Action
+            title={
+              stage1SettingsGate.unlocked
+                ? 'به‌روزرسانی تنظیمات و رفتن به مرحله ۱'
+                : 'ثبت تنظیمات و باز کردن مرحله ۱'
+            }
+            primary
+            disabled={!stage1SettingsGate.fieldsComplete}
+            onPress={handleConfirmManualSettings}
+            icon={
+              <ShieldCheck
+                size={14}
+                color={stage1SettingsGate.fieldsComplete ? palette.black : palette.quiet}
+                strokeWidth={2}
+              />
+            }
+          />
+        </View>
+      )}
     </View>
   );
 

@@ -1,8 +1,6 @@
 import type {
-  ChannelPillarId,
   CosyVoiceInstructionCode,
-  NarrativeModeId,
-  ProductionLevelChoice,
+  ProductionLevelId,
   ResolvedChannelPillarId,
   ResolvedNarrativeModeId,
 } from './channel-blueprint';
@@ -919,12 +917,9 @@ export interface ProjectStudioPrefs {
   audienceDepth?: 'broad' | 'deep' | 'story';
   longLength?: '8-10m' | '12-15m' | '18-25m';
   shortLength?: '30-45s' | '45-60s';
-  requireWebVerification?: boolean;
-  includeChannelIdentity?: boolean;
-  includeCosyVoicePlan?: boolean;
-  pillar?: ChannelPillarId;
-  narrativeMode?: NarrativeModeId;
-  productionLevel?: ProductionLevelChoice;
+  pillar?: ResolvedChannelPillarId;
+  narrativeMode?: ResolvedNarrativeModeId;
+  productionLevel?: ProductionLevelId;
   persianStyle?: 'natural' | 'faithful';
   customFocus?: string;
   selectedAngle?: string;
@@ -935,6 +930,7 @@ export interface ProjectStudioPrefs {
   manualTopic?: string;
   manualBrief?: string;
   includeProjectLinksInManual?: boolean;
-  autoSettingsEnabled?: boolean;
+  /** Epoch ms when the user explicitly saved/confirmed manual settings (unlocks Stage 1). */
+  settingsConfirmedAt?: number;
   updatedAt: number;
 }

@@ -70,9 +70,6 @@ function makePrefs(overrides: Partial<ProjectStudioPrefs> = {}): ProjectStudioPr
     pillar: 'cosmic_mysteries',
     narrativeMode: 'investigation',
     productionLevel: 'standard',
-    requireWebVerification: true,
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     persianStyle: 'natural',
     customFocus: 'JWST transmission spectroscopy evidence',
     selectedAngle: 'Sulfur dioxide photochemistry vs dimethyl sulfide',
@@ -1156,8 +1153,6 @@ void test('BUG-18..22: buildProjectPrompt compacts snapshot, marks overlays non-
     researchSession: session,
     mode: 'long',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
     previousEpisodeTitles: ['قسمت ۱: راز کیهان فارسی', 'Why JWST Saw Methane on K2-18b'],
   });
   const compactPhase1 = buildProjectPrompt({
@@ -1170,8 +1165,6 @@ void test('BUG-18..22: buildProjectPrompt compacts snapshot, marks overlays non-
     mode: 'long',
     workflow: 'phase1',
     tone: 'scientific',
-    includeChannelIdentity: true,
-    includeCosyVoicePlan: true,
   });
 
   // BUG-18: Persian recuration banner text should not leak into English prompt

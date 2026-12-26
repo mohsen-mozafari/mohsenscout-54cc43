@@ -15,6 +15,7 @@ import {
   Play,
   RefreshCw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Wrench,
   X,
@@ -56,6 +57,7 @@ import {
   verifyFollowupRerunAuthorization,
   verifySnapshotLinkage,
   verifyStage1Authorization,
+  verifyStage1SettingsGate,
   verifyStage4Authorization,
 } from '@/lib/scout/pipeline-guard';
 import {
@@ -124,7 +126,7 @@ export interface ManualResearchPipelineCardProps {
   session: ExternalResearchSession | null;
   brainAssessment?: WorkspaceBrainAssessment;
   onSaveSession: (session: ExternalResearchSession) => void;
-  onApplySmartSettings?: (patch: Partial<ProjectStudioPrefs>) => void;
+  onOpenSettings?: () => void;
   onClearNotice?: () => void;
 }
 
@@ -354,7 +356,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
   session,
   brainAssessment: brainAssessmentProp,
   onSaveSession,
-  onApplySmartSettings,
+  onOpenSettings,
   onClearNotice,
 }: ManualResearchPipelineCardProps) {
   const palette = useScoutPalette();
@@ -607,6 +609,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
   const lastPythonScout = useResearch((s) => s.lastPythonScout);
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
 
+  const stage1SettingsGate = useMemo(
+    () => verifyStage1SettingsGate({ topic, prefs }),
+    [topic, prefs],
+  );
   const stage1Auth = useMemo(
     () => verifyStage1Authorization({ session, currentFingerprint: fingerprint }),
     [session, fingerprint],
@@ -905,6 +911,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       setErrorMsg('ابتدا عنوان یا موضوع پروژه را مشخص کنید.');
       return;
     }
+    if (!stage1SettingsGate.unlocked) {
+      setErrorMsg(stage1SettingsGate.reasonFa);
+      return;
+    }
     exportInFlightRef.current = true;
     try {
       const ytKey = await getKey().catch(() => '');
@@ -1102,6 +1112,15 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         return;
       }
       if (stage === 'discovery') {
+        const targetPrefs =
+          targetProjectId === projectId
+            ? prefs
+            : useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+        const gateCheck = verifyStage1SettingsGate({ topic, prefs: targetPrefs });
+        if (!gateCheck.unlocked) {
+          setTargetError(gateCheck.reasonFa);
+          return;
+        }
         const discPkg = findLatestPackage(targetSession, 'discovery');
         const expectedId = discPkg?.requestId ?? targetSession?.activeRequestId;
         if (!expectedId) {
@@ -1761,6 +1780,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     const targetProjectId = projectId;
     const isTargetCurrent = () =>
       mountedRef.current && latestProjectIdRef.current === targetProjectId;
+    if (stage === 'discovery' && !stage1SettingsGate.unlocked) {
+      setErrorMsg(stage1SettingsGate.reasonFa);
+      return;
+    }
     if (stage === 'curation' && !snapshotLink.linked) {
       setErrorMsg(snapshotLink.reasonFa || 'مرحله ۳ قفل است: ابتدا مراحل ۱ و ۲ را تکمیل کنید.');
       return;
@@ -2415,23 +2438,22 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           )}
         </Text>
 
-        {onApplySmartSettings && brainAssessment.recommendedSettings.diffCount > 0 && (
+        {!stage1SettingsGate.unlocked && onOpenSettings && (
           <View style={styles.brainSmartRow}>
-            <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={1}>
-              {displayFaText(brainAssessment.recommendedSettings.summaryFa)}
+            <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={2}>
+              {displayFaText(
+                stage1SettingsGate.missingFieldsFa.length > 0
+                  ? `فیلدهای باقی‌مانده: ${stage1SettingsGate.missingFieldsFa.join('، ')}`
+                  : 'تنظیمات انتخاب شده و منتظر تأیید نهایی است.',
+              )}
             </Text>
             <FastPressable
               accessibilityRole="button"
-              onPress={() => {
-                onApplySmartSettings(brainAssessment.recommendedSettings.applyPatch);
-                flashNotice('تنظیمات استودیو با تحلیل مغز داخلی همگام‌سازی شد.');
-              }}
+              onPress={onOpenSettings}
               style={styles.miniChip}
             >
               <Text style={[styles.miniChipText, styles.faRtl, { color: palette.accent }]}>
-                {displayFaText(
-                  `اعمال تنظیمات هوشمند (${brainAssessment.recommendedSettings.diffCount})`,
-                )}
+                تنظیمات دستی
               </Text>
             </FastPressable>
           </View>
@@ -2535,24 +2557,29 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         <View style={styles.stepperRail}>
           {(
             [
-              { step: 1 as const, label: '۱. پلان AI', done: hasStep1Done, locked: false },
+              {
+                step: 1 as const,
+                label: '۱. پلان AI',
+                done: hasStep1Done,
+                locked: !stage1SettingsGate.unlocked,
+              },
               {
                 step: 2 as const,
                 label: '۲. موتورها',
                 done: hasStep2Done,
-                locked: !hasStep1Done,
+                locked: !stage1SettingsGate.unlocked || !hasStep1Done,
               },
               {
                 step: 3 as const,
                 label: '۳. ممیزی',
                 done: hasStep3Done,
-                locked: !hasStep2Done,
+                locked: !stage1SettingsGate.unlocked || !hasStep2Done,
               },
               {
                 step: 4 as const,
                 label: '۴. تکمیل',
                 done: hasStep4Done,
-                locked: !stage4Auth.authorized,
+                locked: !stage1SettingsGate.unlocked || !stage4Auth.authorized,
               },
             ] as const
           ).map((item) => {
@@ -2609,7 +2636,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         </View>
       )}
 
-      {/* Stage 1: Discovery Package & AI Query Plan */}
+      {/* Stage 1: Discovery Package & AI Query Plan (Locked until manual settings confirmed) */}
       {(showAllSteps || activeStep === 1) && (
         <View key="stage-1" style={styles.stepSection}>
           <View style={styles.headerRow}>
@@ -2617,60 +2644,131 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               مرحله ۱ — دریافت پلان جست‌وجو از هوش مصنوعی
             </Text>
           </View>
-          <Text style={[styles.stepDesc, styles.faRtl]}>
-            بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ را
-            Import کنید.
-          </Text>
-          <View style={styles.pairedGroup}>
-            <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته پلان به AI</Text>
-            <View style={styles.btnGridRow}>
-              <View style={styles.btnCell}>
+          {!stage1SettingsGate.unlocked ? (
+            <View style={styles.lockedStageBox}>
+              <View style={styles.gapRow}>
+                <Lock size={15} color={palette.amber} strokeWidth={2} />
+                <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
+                  {displayFaText(stage1SettingsGate.reasonFa)}
+                </Text>
+              </View>
+              {!stage1SettingsGate.fieldsComplete &&
+                stage1SettingsGate.missingFieldsFa.length > 0 && (
+                  <Text style={[styles.stepDesc, styles.faRtl]}>
+                    {displayFaText(
+                      `موارد انتخاب‌نشده: ${stage1SettingsGate.missingFieldsFa.join('، ')}`,
+                    )}
+                  </Text>
+                )}
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="دریافت"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
+                  />
+                </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="کپی"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+              </View>
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="چسباندن"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="آپلود"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+              </View>
+              {onOpenSettings && (
                 <Action
-                  title="دریافت"
-                  primary={autoStep === 1}
-                  onPress={() => void handleExportDiscovery(false)}
-                  icon={
-                    <Download
-                      size={14}
-                      color={autoStep === 1 ? palette.black : palette.text}
-                      strokeWidth={2}
-                    />
+                  title={
+                    stage1SettingsGate.fieldsComplete
+                      ? 'تأیید تنظیمات و باز کردن مرحله ۱'
+                      : 'تکمیل و ثبت تنظیمات دستی'
                   }
+                  primary
+                  onPress={onOpenSettings}
+                  icon={<SlidersHorizontal size={14} color={palette.black} strokeWidth={2} />}
                 />
-              </View>
-              <View style={styles.btnCell}>
-                <Action
-                  title="کپی"
-                  onPress={() => void handleExportDiscovery(true)}
-                  icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-                />
-              </View>
+              )}
             </View>
-          </View>
-          <View style={styles.pairedGroup}>
-            <Text style={[styles.pairedLabel, styles.faRtl]}>وارد کردن پاسخ AI</Text>
-            <View style={styles.btnGridRow}>
-              <View style={styles.btnCell}>
-                <Action
-                  title="چسباندن"
-                  onPress={() => {
-                    setActiveImportStage('discovery');
-                    setErrorMsg('');
-                    void handlePasteFromClipboard('discovery');
-                  }}
-                  icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
-                />
+          ) : (
+            <>
+              <Text style={[styles.stepDesc, styles.faRtl]}>
+                بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ
+                را Import کنید.
+              </Text>
+              <View style={styles.pairedGroup}>
+                <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته پلان به AI</Text>
+                <View style={styles.btnGridRow}>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="دریافت"
+                      primary={autoStep === 1}
+                      onPress={() => void handleExportDiscovery(false)}
+                      icon={
+                        <Download
+                          size={14}
+                          color={autoStep === 1 ? palette.black : palette.text}
+                          strokeWidth={2}
+                        />
+                      }
+                    />
+                  </View>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="کپی"
+                      onPress={() => void handleExportDiscovery(true)}
+                      icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+                    />
+                  </View>
+                </View>
               </View>
-              <View style={styles.btnCell}>
-                <Action
-                  title="آپلود"
-                  onPress={() => void handlePickFileForStage('discovery')}
-                  icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
-                />
+              <View style={styles.pairedGroup}>
+                <Text style={[styles.pairedLabel, styles.faRtl]}>وارد کردن پاسخ AI</Text>
+                <View style={styles.btnGridRow}>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="چسباندن"
+                      onPress={() => {
+                        setActiveImportStage('discovery');
+                        setErrorMsg('');
+                        void handlePasteFromClipboard('discovery');
+                      }}
+                      icon={
+                        <ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />
+                      }
+                    />
+                  </View>
+                  <View style={styles.btnCell}>
+                    <Action
+                      title="آپلود"
+                      onPress={() => void handlePickFileForStage('discovery')}
+                      icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                    />
+                  </View>
+                </View>
               </View>
-            </View>
-          </View>
-          {renderInlineImportDrawer('discovery')}
+              {renderInlineImportDrawer('discovery')}
+            </>
+          )}
         </View>
       )}
 

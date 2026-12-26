@@ -374,18 +374,6 @@ export default function ProjectsScreen() {
         brief: briefForFp,
         prefs: savedPrefs ?? {
           promptSourceMode: 'research',
-          workflow: 'single',
-          mode: 'long',
-          tone: 'scientific',
-          audienceDepth: 'broad',
-          longLength: '12-15m',
-          shortLength: '45-60s',
-          requireWebVerification: true,
-          includeChannelIdentity: true,
-          includeCosyVoicePlan: true,
-          pillar: 'auto',
-          narrativeMode: 'auto',
-          productionLevel: 'standard',
           persianStyle: 'natural',
           includeProjectLinksInManual: false,
           customFocus: '',
@@ -658,13 +646,15 @@ export default function ProjectsScreen() {
                           : 'در حال اجرا در پس‌زمینه…'
                         : isManualProject
                           ? 'حالت دستی'
-                          : brain?.nextAction.priority === 'ready'
-                            ? `آماده پرامپت (${readinessPct}٪)`
-                            : hasCuratedSession
-                              ? `پژوهش · ${readinessPct}٪`
-                              : savedSession
-                                ? `در جریان · ${readinessPct}٪`
-                                : `آماده تحقیق · ${readinessPct}٪`;
+                          : brain?.nextAction.target === 'complete_settings'
+                            ? 'نیازمند تنظیمات دستی'
+                            : brain?.nextAction.priority === 'ready'
+                              ? `آماده پرامپت (${readinessPct}٪)`
+                              : hasCuratedSession
+                                ? `پژوهش · ${readinessPct}٪`
+                                : savedSession
+                                  ? `در جریان · ${readinessPct}٪`
+                                  : `آماده تحقیق · ${readinessPct}٪`;
                       const statusColor = isBackgroundRunning
                         ? palette.accent
                         : isManualProject

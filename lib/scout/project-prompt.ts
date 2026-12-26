@@ -5,8 +5,6 @@ import type { LiveResearchSummary } from './live-research-types';
 import {
   buildChannelAndCosyVoiceBlock,
   buildSharedExactConstraintsText,
-  detectChannelPillarDetailed,
-  detectNarrativeMode,
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
@@ -16,6 +14,8 @@ import {
   type CosyVoiceInstructionCode,
   type NarrativeModeId,
   type ProductionLevelId,
+  type ResolvedChannelPillarId,
+  type ResolvedNarrativeModeId,
 } from './channel-blueprint';
 import {
   cleanRssNoise,
@@ -283,7 +283,9 @@ export interface BuildProjectPromptInput {
   includeOfflineNewsIntel?: boolean;
   includeRadarIntel?: boolean;
   includeChannelIntel?: boolean;
+  /** @deprecated Ignored — Channel Identity V2.1 is always injected deterministically. */
   includeChannelIdentity?: boolean;
+  /** @deprecated Ignored — CosyVoice 3 is always injected in full script workflows (`single` & `phase2`, `long`/`short`). */
   includeCosyVoicePlan?: boolean;
   pillar?: ChannelPillarId;
   narrativeMode?: NarrativeModeId;
@@ -292,6 +294,7 @@ export interface BuildProjectPromptInput {
   tone: ProjectPromptTone;
   audienceDepth?: PromptAudienceDepth;
   targetLength?: PromptTargetLength;
+  /** @deprecated Ignored — live web verification is always mandatory. */
   requireWebVerification?: boolean;
   customFocus?: string;
   workflow?: PromptWorkflow;
@@ -2974,7 +2977,6 @@ function buildEnglishOutputContract(
         '   - **0–5s Spoken Hook** (exact first 1–2 sentences confirming the promise + opening a fresh question)',
         '   - **Primary SEO Keyword + 3 Seed Tags** (disambiguation only — carried directly into Phase 2)',
         '   - **Evidence Backing (1 line)** (why Section 6 metrics/gaps prove viewers will click this angle over competitors)',
-        '   - **Recommended CosyVoice Opening Code** (1 single code letter picked from the Quick Map `A`–`Q`)',
         '   - **Red Team Scores (1–10):** Demand / Curiosity / Clarity / Trend Fit / SEO / Fact-Safety',
         '3. **#1 Pick + 1-Line Reason** + compact `[SEARCH QUERY: ...]` list if live search was unavailable.',
         '4. **Required Handoff Closing Line:** End with: *"Reply with A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file production script."*',
@@ -3023,7 +3025,7 @@ function buildEnglishOutputContract(
         '1. **Live Trend & Competitor Outperform Brief** — current space-science entertainment packaging trends (live search) + Section 6 benchmarks/gaps + our #1 Unfair Advantage Angle.',
         '2. **15 High-CTR English Titles** (`<60` chars, keyword in first 3–5 words) across 5 archetypes (3 each): Curiosity Paradox, Scale/Extreme Contrast, Myth-Busting, Discovery Angle, Human/Consequence Angle — scored 1–10 on Curiosity, Clarity, Trend Fit, SEO, Fact-Safety.',
         '3. **5 Distinct 2D-Friendly Thumbnail Blueprints** (Foreground / Background Contrast / Visual Tension / 2–4 Overlay Words with zero overlap with Title).',
-        '4. **6 Spoken Cold-Open Hooks (First 10–15s)** in natural CosyVoice-ready English (with AI-chosen `A`–`Q` code + `[EVIDENCE OVERLAY]` cue).',
+        '4. **6 Spoken Cold-Open Hooks (First 10–15s)** in natural conversational English (with `[EVIDENCE OVERLAY]` cue).',
         '5. **Top 3 Complete A/B Test Combos (Title + Thumbnail + 0–5s Hook + 3–5 Tags + 3–5 Hashtags)** ranked #1, #2, #3 after Red Team self-attack.',
         OUTPUT_DELIMITERS.packagingEnd,
         '',
@@ -3039,7 +3041,7 @@ function buildEnglishOutputContract(
         '2. **Deep Primary-Source Research Dossier (Beyond Packet)** — NASA/ESA/STScI/EHT/CERN/arXiv/Nature/ApJ missions, measurements, error bars, dissenting hypotheses, and exact `[SEARCH QUERY: ...]` lookups.',
         '3. **Competitor Outperform Matrix** — `Attached Ref / Competitor Hook | What Is Stale, Missing, or Oversimplified | Our Unfair Advantage Angle`.',
         '4. **Claim–Evidence & License Ledger** — `Claim/Number | Source/URL or [SEARCH QUERY] | Data vs. Limit | Epistemic Status | Overlay Label | License/ESA-Webb Credit | Safest Spoken Wording`.',
-        '5. **Recommended Viral Video & SEO Blueprint** — chapter retention plan, 2D Cavalry/Natron asset plan, AI-chosen CosyVoice 3 `A`–`Q` section map, 2025/2026 SEO plan (Transcript/Title/Description/3–5 Tags/3–5 Hashtags), and Red Team risks.',
+        '5. **Recommended Viral Video & SEO Blueprint** — chapter retention plan, 2D Cavalry/Natron asset plan, pacing & emotional arc guide, 2025/2026 SEO plan (Transcript/Title/Description/3–5 Tags/3–5 Hashtags), and Red Team risks.',
         '6. **Complete Pre-Recording Checklist (`[ ]` / `[x]`)** covering transcripts, timestamps, updated numbers, Asset & License Log, Inauthentic Content check, Altered/Synthetic disclosure YES/NO, and EDSA review.',
         OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
@@ -3280,16 +3282,13 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     includeOfflineNewsIntel = true,
     includeRadarIntel = true,
     includeChannelIntel = true,
-    includeChannelIdentity = true,
-    includeCosyVoicePlan = true,
-    pillar = 'auto',
-    narrativeMode = 'auto',
+    pillar = 'defies_expectations',
+    narrativeMode = 'investigation',
     productionLevel = 'standard',
     mode,
     tone,
     audienceDepth = 'broad',
     targetLength,
-    requireWebVerification = true,
     customFocus,
     workflow = 'single',
     selectedAngle,
@@ -3347,16 +3346,15 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     isManualMode || suppressAutoDiscoveryFeeds ? false : includeRadarIntel;
   const effectiveIncludeChannel =
     isManualMode || suppressAutoDiscoveryFeeds ? false : includeChannelIntel;
-  // Mandatory production locks when research-backed full production workflow runs:
-  // Channel Identity V2.1, CosyVoice 3 A-Q, and exact 2-file delivery cannot be disabled
-  // in Single or Phase 2 long-form AND Short modes. Phase 1 stays packaging-only.
+  // Deterministic spec-driven injection (zero user toggle confusion):
+  // - Web verification is ALWAYS mandatory.
+  // - Channel Identity V2.1 is ALWAYS injected across all workflows & modes.
+  // - CosyVoice 3 A-Q is ALWAYS injected for full script outputs (single/phase2 + long/short),
+  //   and omitted in phase1 packaging, titles, and audit.
+  const effectiveRequireWebVerification = true;
   const isFullProductionWorkflow =
-    !isManualMode &&
-    (workflow === 'single' || workflow === 'phase2') &&
-    (mode === 'long' || mode === 'short') &&
-    Boolean(effectiveSession);
-  const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
-  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
+    (workflow === 'single' || workflow === 'phase2') && (mode === 'long' || mode === 'short');
+  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow;
 
   const capturedAtMs =
     typeof capturedAt === 'number' && Number.isFinite(capturedAt) ? capturedAt : Date.now();
@@ -3537,35 +3535,30 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     !hasResearchSessionIntel;
   const targetMeta = resolveTargetLengthMeta(mode, targetLength);
 
-  // Context-smart Channel Pillar / Narrative Mode / Production Level resolution
-  const detectionCorpus = [
-    effectiveProjectName,
-    effectiveProjectDescription,
-    customFocus ?? '',
-    selectedAngle ?? '',
-    effectiveSession?.audit.episodeBrief?.unfairAdvantageAngle ?? '',
-  ]
-    .concat(effectiveStories.slice(0, 4).map((s) => s.title))
-    .concat(effectiveVideos.slice(0, 4).map((v) => v.title))
-    .concat(effectiveSession?.audit.webFindings.slice(0, 3).map((w) => w.title) ?? [])
-    .join(' ');
-  const pillarDetection = detectChannelPillarDetailed(detectionCorpus);
-  const resolvedPillarId = pillar === 'auto' ? pillarDetection.id : pillar;
-  const resolvedNarrativeModeId =
-    narrativeMode === 'auto'
-      ? detectNarrativeMode(detectionCorpus, resolvedPillarId)
-      : narrativeMode;
+  // Strict manual-only resolution (no offline keyword guessing or 'auto' override).
+  const resolvedPillarId: ResolvedChannelPillarId =
+    pillar === 'worlds_beyond_earth' ||
+    pillar === 'cosmic_mysteries' ||
+    pillar === 'defies_expectations'
+      ? pillar
+      : 'defies_expectations';
+  const resolvedNarrativeModeId: ResolvedNarrativeModeId =
+    narrativeMode === 'investigation' || narrativeMode === 'mechanism_scale'
+      ? narrativeMode
+      : 'investigation';
   const pillarMeta = getChannelPillarMeta(resolvedPillarId);
   const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeModeId);
   const productionMeta = getProductionLevelMeta(productionLevel);
 
   if (!includePromptText) {
-    const selectedCosyCodes = selectContextCosyVoiceCodes({
-      tone,
-      pillar: resolvedPillarId,
-      narrativeMode: resolvedNarrativeModeId,
-      mode,
-    });
+    const selectedCosyCodes = effectiveIncludeCosyVoicePlan
+      ? selectContextCosyVoiceCodes({
+          tone,
+          pillar: resolvedPillarId,
+          narrativeMode: resolvedNarrativeModeId,
+          mode,
+        })
+      : [];
     return {
       prompt: '',
       persianAuditPrompt: '',
@@ -3585,16 +3578,16 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         id: pillarMeta.id,
         labelFa: pillarMeta.labelFa,
         enLabel: pillarMeta.enLabel,
-        autoDetected: pillar === 'auto',
-        confidence: pillar === 'auto' ? pillarDetection.confidence : 'high',
-        matchedTerms: pillar === 'auto' ? pillarDetection.matchedTerms : [],
-        tied: pillar === 'auto' ? pillarDetection.tied : false,
+        autoDetected: false,
+        confidence: 'high',
+        matchedTerms: [],
+        tied: false,
       },
       resolvedNarrativeMode: {
         id: narrativeMeta.id,
         labelFa: narrativeMeta.labelFa,
         enLabel: narrativeMeta.enLabel,
-        autoDetected: narrativeMode === 'auto',
+        autoDetected: false,
       },
       resolvedProductionLevel: {
         id: productionMeta.id,
@@ -3614,8 +3607,6 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     pillar: resolvedPillarId,
     narrativeMode: resolvedNarrativeModeId,
     productionLevel,
-    includeChannelIdentity: effectiveIncludeChannelIdentity,
-    includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
     workflow,
   });
 
@@ -3792,7 +3783,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       ];
     })(),
     buildIndependentResearchSection(
-      requireWebVerification,
+      effectiveRequireWebVerification,
       hasBenchmarkVideos,
       isManualMode,
       workflow,
@@ -3805,7 +3796,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       ),
     ),
     buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
-    buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow, mode),
+    buildFactCheckAndSafetyRules(audit, effectiveRequireWebVerification, workflow, mode),
     buildEnglishOutputContract(
       mode,
       targetMeta,
@@ -3883,16 +3874,16 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       id: pillarMeta.id,
       labelFa: pillarMeta.labelFa,
       enLabel: pillarMeta.enLabel,
-      autoDetected: pillar === 'auto',
-      confidence: pillar === 'auto' ? pillarDetection.confidence : 'high',
-      matchedTerms: pillar === 'auto' ? pillarDetection.matchedTerms : [],
-      tied: pillar === 'auto' ? pillarDetection.tied : false,
+      autoDetected: false,
+      confidence: 'high',
+      matchedTerms: [],
+      tied: false,
     },
     resolvedNarrativeMode: {
       id: narrativeMeta.id,
       labelFa: narrativeMeta.labelFa,
       enLabel: narrativeMeta.enLabel,
-      autoDetected: narrativeMode === 'auto',
+      autoDetected: false,
     },
     resolvedProductionLevel: {
       id: productionMeta.id,
