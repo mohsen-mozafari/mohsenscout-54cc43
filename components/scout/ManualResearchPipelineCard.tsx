@@ -119,6 +119,7 @@ export interface ManualResearchPipelineCardProps {
   creatorSeedReferences?: readonly CreatorSeedReference[];
   session: ExternalResearchSession | null;
   onSaveSession: (session: ExternalResearchSession) => void;
+  onApplySmartSettings?: (patch: Partial<ProjectStudioPrefs>) => void;
   onClearNotice?: () => void;
 }
 
@@ -334,6 +335,7 @@ export function ManualResearchPipelineCard({
   creatorSeedReferences,
   session,
   onSaveSession,
+  onApplySmartSettings,
   onClearNotice,
 }: ManualResearchPipelineCardProps) {
   const palette = useScoutPalette();
@@ -938,6 +940,67 @@ export function ManualResearchPipelineCard({
         seenCanonicalExternal.add(key);
         return true;
       });
+      const rejectedKeysOnRecuration = new Set<string>();
+      for (const r of res.audit.rejectedItems) {
+        if (r.idOrHandle?.trim()) rejectedKeysOnRecuration.add(r.idOrHandle.trim().toLowerCase());
+        if (r.label?.trim()) rejectedKeysOnRecuration.add(r.label.trim().toLowerCase());
+      }
+      const prevAcceptedVideosMap = new Map<
+        string,
+        ExternalResearchSession['audit']['acceptedVideos'][number]
+      >();
+      if (isRecuration) {
+        for (const v of session.audit.acceptedVideos) {
+          if (rejectedKeysOnRecuration.has(v.videoId.toLowerCase())) continue;
+          prevAcceptedVideosMap.set(v.videoId, v);
+        }
+      }
+      for (const v of res.audit.acceptedVideos) {
+        prevAcceptedVideosMap.set(v.videoId, v);
+      }
+      const prevAcceptedChannelsMap = new Map<
+        string,
+        ExternalResearchSession['audit']['acceptedChannels'][number]
+      >();
+      if (isRecuration) {
+        for (const c of session.audit.acceptedChannels) {
+          if (rejectedKeysOnRecuration.has(c.channelId.toLowerCase())) continue;
+          prevAcceptedChannelsMap.set(c.channelId, c);
+        }
+      }
+      for (const c of res.audit.acceptedChannels) {
+        prevAcceptedChannelsMap.set(c.channelId, c);
+      }
+      const prevWebFindingsMap = new Map<
+        string,
+        ExternalResearchSession['audit']['webFindings'][number]
+      >();
+      if (isRecuration) {
+        for (const w of session.audit.webFindings) {
+          const canon = canonicalizeWebUrl(w.url).toLowerCase();
+          if (rejectedKeysOnRecuration.has(canon) || rejectedKeysOnRecuration.has(w.url.toLowerCase()))
+            continue;
+          prevWebFindingsMap.set(canon, w);
+        }
+      }
+      for (const w of res.audit.webFindings) {
+        const canon = canonicalizeWebUrl(w.url).toLowerCase();
+        prevWebFindingsMap.set(canon, w);
+      }
+      const prevRejectedMap = new Map<
+        string,
+        ExternalResearchSession['audit']['rejectedItems'][number]
+      >();
+      if (isRecuration) {
+        for (const r of session.audit.rejectedItems) {
+          const rk = (r.idOrHandle || r.label).trim().toLowerCase();
+          if (rk) prevRejectedMap.set(rk, r);
+        }
+      }
+      for (const r of res.audit.rejectedItems) {
+        const rk = (r.idOrHandle || r.label).trim().toLowerCase();
+        if (rk) prevRejectedMap.set(rk, r);
+      }
       const existingClaimKeysOnRecuration = new Set(
         (isRecuration ? (session.audit.factClaims ?? []) : []).map((fc) =>
           fc.claim.trim().toLowerCase(),
@@ -946,6 +1009,10 @@ export function ManualResearchPipelineCard({
       const mergedAudit = isRecuration
         ? {
             ...res.audit,
+            acceptedVideos: [...prevAcceptedVideosMap.values()],
+            acceptedChannels: [...prevAcceptedChannelsMap.values()],
+            webFindings: [...prevWebFindingsMap.values()],
+            rejectedItems: [...prevRejectedMap.values()],
             factClaims: [
               ...(session.audit.factClaims ?? []),
               ...(res.audit.factClaims ?? []).filter(
@@ -1575,18 +1642,24 @@ export function ManualResearchPipelineCard({
           noticeMsg: `اجرای موتورها انجام شد: YT=${res.snapshot.youtubeSearch.records.length} · Radar=${res.snapshot.opportunityRadar.records.length} · Python=${res.snapshot.pythonScout.records.length} · Channels=${res.snapshot.channelAnalyzer.channels.length}.`,
         };
       },
-      onAbortSession: () => ({
-        ...runningSession,
-        workflowState: baseSnapshotAtStart
-          ? 'local_research_partial'
-          : 'discovery_response_validated',
-        completedAt: new Date().toISOString(),
-      }),
-      onFailureSession: () => ({
-        ...runningSession,
-        workflowState: 'local_research_partial',
-        completedAt: new Date().toISOString(),
-      }),
+      onAbortSession: () => {
+        const cur = useResearch.getState().researchSessionsByProject[projectId] ?? runningSession;
+        return {
+          ...cur,
+          workflowState: baseSnapshotAtStart
+            ? 'local_research_partial'
+            : 'discovery_response_validated',
+          completedAt: new Date().toISOString(),
+        };
+      },
+      onFailureSession: () => {
+        const cur = useResearch.getState().researchSessionsByProject[projectId] ?? runningSession;
+        return {
+          ...cur,
+          workflowState: 'local_research_partial',
+          completedAt: new Date().toISOString(),
+        };
+      },
     });
   };
 
@@ -1861,13 +1934,14 @@ export function ManualResearchPipelineCard({
       {/* Silent Diagnostic & AI-File Orchestrator Brain (NO Chat / NO Autonomous Queries) */}
       {(() => {
         const epistemic = evaluateEpistemicHealth(session);
+        const smartRec = brainAssessment.recommendedSettings;
         const warningCount =
           brainAssessment.diagnosticsFa.slice(0, 3).length +
           epistemic.issuesFa.slice(0, 2).length +
           crossEpisodeMemory.overlapWarningsFa.slice(0, 2).length;
         const detailsCount =
           warningCount +
-          brainAssessment.insightsFa.slice(0, 3).length +
+          brainAssessment.insightsFa.slice(0, 4).length +
           (claimMatrix.totalClaims > 0 ? 1 : 0) +
           (hookCommentClusters.analyzedVideosCount > 0 ? 1 : 0) +
           ((session?.negativeConstraints?.length ?? 0) > 0 ? 1 : 0) +
@@ -1900,21 +1974,6 @@ export function ManualResearchPipelineCard({
                   {brainAssessment.readinessLabelFa})
                 </Text>
               </View>
-              <View style={styles.brainHeaderActions}>
-                <Text style={[styles.brainScoreBadge, styles.faRtl]}>
-                  هویت {brainAssessment.channelIdentity.editorialFitScore}٪
-                </Text>
-                {brainAssessment.synthesis && (
-                  <Text style={[styles.brainScoreBadge, styles.faRtl]}>
-                    انطباق {brainAssessment.synthesis.overallCoherence}٪
-                  </Text>
-                )}
-                {epistemic.totalSources > 0 && (
-                  <Text style={[styles.brainScoreBadge, styles.faRtl]}>
-                    شواهد {epistemic.healthScore}٪
-                  </Text>
-                )}
-              </View>
             </View>
             <View style={styles.brainProgressTrack}>
               <View
@@ -1929,9 +1988,39 @@ export function ManualResearchPipelineCard({
             </View>
             <Text style={[styles.brainActionLine, styles.faRtl]} numberOfLines={3}>
               {displayFaText(
-                `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa} | ${brainAssessment.channelIdentity.stageVerdictFa}`,
+                `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
               )}
             </Text>
+            <Text style={[styles.brainSubLine, styles.faRtl]} numberOfLines={2}>
+              {displayFaText(
+                brainAssessment.topicDriftDetected && brainAssessment.topicDriftDetailFa
+                  ? brainAssessment.topicDriftDetailFa
+                  : brainAssessment.disambiguation.isAmbiguous &&
+                      brainAssessment.disambiguation.disambiguationHintFa
+                    ? `${brainAssessment.channelIdentity.pillarLabelFa} · ${brainAssessment.disambiguation.disambiguationHintFa}`
+                    : brainAssessment.channelIdentity.crossTabSynthesisFa,
+              )}
+            </Text>
+
+            {onApplySmartSettings && smartRec.diffCount > 0 && (
+              <View style={styles.brainSmartRow}>
+                <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={1}>
+                  {displayFaText(smartRec.summaryFa)}
+                </Text>
+                <PressableFeedback
+                  accessibilityRole="button"
+                  onPress={() => {
+                    onApplySmartSettings(smartRec.applyPatch);
+                    flashNotice('تنظیمات استودیو با تحلیل مغز داخلی همگام‌سازی شد.');
+                  }}
+                  style={styles.miniChip}
+                >
+                  <Text style={[styles.miniChipText, styles.faRtl, { color: palette.accent }]}>
+                    {displayFaText(`اعمال تنظیمات هوشمند (${smartRec.diffCount})`)}
+                  </Text>
+                </PressableFeedback>
+              </View>
+            )}
 
             <PressableFeedback
               accessibilityRole="button"
@@ -1960,12 +2049,15 @@ export function ManualResearchPipelineCard({
                     'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
                   )}
                 </Text>
+                <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                  {displayFaText(`• تحلیل مرحله: ${brainAssessment.channelIdentity.stageVerdictFa}`)}
+                </Text>
                 {brainAssessment.diagnosticsFa.slice(0, 3).map((diag) => (
                   <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
                     {displayFaText(`• ${diag}`)}
                   </Text>
                 ))}
-                {brainAssessment.insightsFa.slice(0, 3).map((ins) => (
+                {brainAssessment.insightsFa.slice(0, 4).map((ins) => (
                   <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
                     {displayFaText(`• ${ins}`)}
                   </Text>
@@ -2858,15 +2950,28 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 12.5,
       fontWeight: '700',
     },
-    brainScoreBadge: {
-      color: palette.accent,
-      fontSize: 11,
-      fontWeight: '700',
-    },
     brainActionLine: {
       color: palette.faText,
       fontSize: 12,
       lineHeight: 19,
+      fontWeight: '600',
+    },
+    brainSubLine: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      lineHeight: 17,
+    },
+    brainSmartRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      paddingTop: 4,
+    },
+    brainSmartHint: {
+      flex: 1,
+      color: palette.accent,
+      fontSize: 11,
       fontWeight: '600',
     },
     brainDetailsToggle: {
@@ -3106,11 +3211,6 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     enLtr: {
       writingDirection: 'ltr',
       textAlign: 'left',
-    },
-    brainHeaderActions: {
-      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
-      alignItems: 'center',
-      gap: 6,
     },
   }),
 );

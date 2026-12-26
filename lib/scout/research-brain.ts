@@ -1,4 +1,19 @@
 import {
+  classifyAudienceComments,
+  clusterTitlesSemantically,
+  cosineSimilarityVectors,
+  detectTopicDisambiguation,
+  encodeSemanticVector,
+  normalizeTextForBrain,
+  scoreHomonymDisambiguation,
+  stemBrainToken,
+  tokenizeStemmedForBrain,
+  type AudienceSignalClassification,
+  type SemanticAxisId,
+  type SemanticClusterSummary,
+  type TopicDisambiguationProfile,
+} from './brain-semantic-engine';
+import {
   detectChannelPillarDetailed,
   detectNarrativeMode,
   getChannelPillarMeta,
@@ -285,16 +300,23 @@ export interface TopicSemanticProfile {
   rawBrief: string;
   englishTopicSeed: string;
   coreTerms: string[];
+  stemmedCoreTerms: string[];
   anchorTerms: string[];
   allTerms: string[];
   hasPersianInput: boolean;
   mappedConcepts: string[];
+  semanticVector: number[];
+  matchedAxes: Array<{
+    id: SemanticAxisId;
+    labelFa: string;
+    enLabel: string;
+    weight: number;
+  }>;
+  disambiguation: TopicDisambiguationProfile;
 }
 
 function tokenizeNormalized(text: string): string[] {
-  return (text || '')
-    .toLowerCase()
-    .replace(/['’`]/g, '')
+  return normalizeTextForBrain(text)
     .split(/[^a-z0-9\u0600-\u06ff-]+/i)
     .map((t) => t.replace(/^-+|-+$/g, ''))
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
@@ -315,18 +337,22 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
     }
   }
 
+  const disambiguation = detectTopicDisambiguation(safeTopic, safeBrief);
   const topicLatin = stripPersianForEnglishQuery(safeTopic, '');
   const topicEnTokens = tokenizeNormalized(topicLatin).filter((t) => /[a-z0-9]/i.test(t));
   const briefLatin = stripPersianForEnglishQuery(safeBrief, '');
   const briefEnTokens = tokenizeNormalized(briefLatin).filter((t) => /[a-z0-9]/i.test(t));
 
   const coreTerms = Array.from(new Set([...topicEnTokens, ...mappedTokens])).slice(0, 14);
+  const stemmedCoreTerms = Array.from(
+    new Set(coreTerms.map((t) => stemBrainToken(t)).filter((t) => t.length >= 2)),
+  );
   const anchorTerms = Array.from(
     new Set(briefEnTokens.filter((t) => !coreTerms.includes(t))),
   ).slice(0, 12);
   const allTerms = Array.from(new Set([...coreTerms, ...anchorTerms]));
 
-  const englishTopicSeed =
+  let englishTopicSeed =
     mappedConcepts.length > 0 && topicEnTokens.length < 2
       ? Array.from(new Set([...mappedConcepts, ...topicEnTokens]))
           .join(' ')
@@ -335,15 +361,43 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
         ? topicLatin
         : mappedConcepts.join(' ').trim() || 'deep space astrophysics';
 
+  if (
+    disambiguation.isAmbiguous &&
+    disambiguation.canonicalDomainPhrase &&
+    topicEnTokens.length <= 2
+  ) {
+    const seedWords = englishTopicSeed.toLowerCase().split(/\s+/);
+    const extraAnchorWords = disambiguation.canonicalDomainPhrase
+      .split(/\s+/)
+      .filter((w) => !seedWords.includes(w.toLowerCase()))
+      .slice(0, 3);
+    if (extraAnchorWords.length > 0) {
+      englishTopicSeed = `${englishTopicSeed} ${extraAnchorWords.join(' ')}`.trim();
+    }
+  }
+
+  const semEncoded = encodeSemanticVector(
+    `${safeTopic} ${safeBrief} ${mappedConcepts.join(' ')} ${disambiguation.canonicalDomainPhrase}`,
+  );
+
   return {
     rawTopic: safeTopic.trim(),
     rawBrief: safeBrief.trim(),
     englishTopicSeed,
     coreTerms,
+    stemmedCoreTerms,
     anchorTerms,
     allTerms,
     hasPersianInput,
     mappedConcepts,
+    semanticVector: semEncoded.vector,
+    matchedAxes: semEncoded.matchedAxes.slice(0, 4).map((a) => ({
+      id: a.id,
+      labelFa: a.labelFa,
+      enLabel: a.enLabel,
+      weight: a.weight,
+    })),
+    disambiguation,
   };
 }
 
@@ -403,15 +457,23 @@ export function scoreCandidateCoherence(
   const title = (candidate.title ?? '').trim();
   const channel = (candidate.channel ?? '').trim();
   const desc = (candidate.description ?? '').trim();
-  const titleLower = title.toLowerCase();
-  const corpusLower = `${title} ${channel} ${desc.slice(0, 300)}`.toLowerCase();
+  const titleLower = normalizeTextForBrain(title);
+  const corpusLower = normalizeTextForBrain(`${title} ${channel} ${desc.slice(0, 300)}`);
+  const disambiguation =
+    profile.disambiguation ?? detectTopicDisambiguation(profile.rawTopic, profile.rawBrief);
+  const homonymEval = scoreHomonymDisambiguation(disambiguation, corpusLower);
+
   const hardNoise =
     isLikelyShortsFarmOrOffTopicCandidate({
       channelTitle: channel,
       videoTitle: title,
       durationSec: candidate.durationSec,
     }) ||
+    homonymEval.isHomonymNoise ||
     (!SCIENCE_ANCHOR_RE.test(corpusLower) && HOMONYM_OR_OFFTOPIC_NOISE_RE.test(corpusLower));
+
+  const titleStemSet = new Set(tokenizeStemmedForBrain(titleLower));
+  const corpusStemSet = new Set(tokenizeStemmedForBrain(corpusLower));
   const matchedTerms: string[] = [];
   const reasons: string[] = [];
   let score = 0;
@@ -419,10 +481,11 @@ export function scoreCandidateCoherence(
   let coreHitsTitle = 0;
   let coreHitsCorpus = 0;
   for (const term of profile.coreTerms) {
-    if (titleLower.includes(term)) {
+    const stemmedTerm = stemBrainToken(term);
+    if (titleLower.includes(term) || (stemmedTerm && titleStemSet.has(stemmedTerm))) {
       coreHitsTitle += 1;
       matchedTerms.push(term);
-    } else if (corpusLower.includes(term)) {
+    } else if (corpusLower.includes(term) || (stemmedTerm && corpusStemSet.has(stemmedTerm))) {
       coreHitsCorpus += 1;
       matchedTerms.push(term);
     }
@@ -430,7 +493,8 @@ export function scoreCandidateCoherence(
 
   let anchorHits = 0;
   for (const term of profile.anchorTerms) {
-    if (corpusLower.includes(term)) {
+    const stemmedTerm = stemBrainToken(term);
+    if (corpusLower.includes(term) || (stemmedTerm && corpusStemSet.has(stemmedTerm))) {
       anchorHits += 1;
       if (!matchedTerms.includes(term)) matchedTerms.push(term);
     }
@@ -448,6 +512,26 @@ export function scoreCandidateCoherence(
     score += SCIENCE_ANCHOR_RE.test(corpusLower) ? 35 : 15;
   }
 
+  const candVec = encodeSemanticVector(corpusLower);
+  const topicVec =
+    profile.semanticVector && profile.semanticVector.length > 0
+      ? profile.semanticVector
+      : encodeSemanticVector(`${profile.rawTopic} ${profile.rawBrief}`).vector;
+  const semanticSim = cosineSimilarityVectors(topicVec, candVec.vector);
+  if (semanticSim >= 0.25) {
+    const simPoints = Math.min(18, Math.round(semanticSim * 18));
+    score += simPoints;
+    if (semanticSim >= 0.45) reasons.push(`semantic_vector:${semanticSim.toFixed(2)}`);
+  }
+
+  if (homonymEval.boost > 0) {
+    score += homonymEval.boost;
+    reasons.push(`homonym_anchored:${homonymEval.matchedPositiveAnchors.length}`);
+  } else if (homonymEval.penalty > 0 && !homonymEval.isHomonymNoise) {
+    score -= homonymEval.penalty;
+    reasons.push('ambiguous_unanchored');
+  }
+
   if (anchorHits > 0) {
     score += Math.min(10, anchorHits * 4);
     reasons.push(`brief_anchor:${anchorHits}`);
@@ -462,11 +546,14 @@ export function scoreCandidateCoherence(
     if (candidate.durationSec >= 240) {
       score += 12;
       reasons.push('documentary_length');
-    } else if (candidate.durationSec > 90) {
+    } else if (candidate.durationSec > 182) {
       score += 5;
     } else if (candidate.durationSec > 0 && candidate.durationSec <= 75) {
       score -= 30;
       reasons.push('short_clip_penalty');
+    } else if (candidate.durationSec > 75 && candidate.durationSec <= 182) {
+      score -= 12;
+      reasons.push('youtube_short_penalty');
     }
   }
 
@@ -487,16 +574,20 @@ export function scoreCandidateCoherence(
 
   const clamped = Math.max(0, Math.min(100, Math.round(score)));
   const minThreshold = profile.coreTerms.length > 0 ? 32 : 30;
+  const conceptualAlignment =
+    semanticSim >= 0.48 && candVec.matchedAxes.length > 0 && homonymEval.penalty === 0;
   const isRelevant =
     !hardNoise &&
     clamped >= minThreshold &&
     (profile.coreTerms.length === 0 ||
       matchedTerms.length > 0 ||
+      conceptualAlignment ||
       SCIENCE_ANCHOR_RE.test(titleLower));
   const isNoise =
     hardNoise ||
     (profile.coreTerms.length >= 2 &&
       matchedTerms.length === 0 &&
+      !conceptualAlignment &&
       !SCIENCE_ANCHOR_RE.test(titleLower));
 
   return {
@@ -546,7 +637,9 @@ export interface BrainSynthesisReport {
   corroboratedVideos: CorroboratedVideoSignal[];
   rankedChannels: RankedChannelSignal[];
   titleArchetypes: Array<{ pattern: string; count: number; exampleTitle: string }>;
+  semanticClusters: SemanticClusterSummary[];
   audienceQuestions: string[];
+  audienceSignals: AudienceSignalClassification;
   recommendedNextQueries: string[];
   insightsFa: string[];
   warningsFa: string[];
@@ -912,19 +1005,18 @@ export function synthesizeFourEngineBrain(params: {
     .map(([pattern, val]) => ({ pattern, count: val.count, exampleTitle: val.exampleTitle }))
     .sort((a, b) => b.count - a.count);
 
-  // Extract audience curiosity questions from Video Intelligence comments
-  const audienceQuestions: string[] = [];
+  const allViComments: string[] = [];
   for (const vi of snapshot.videoIntelligence?.records ?? []) {
     for (const c of vi.topComments) {
-      const clean = c.replace(/\s+/g, ' ').trim();
-      if (!clean || clean.length < 18 || clean.length > 220) continue;
-      if (/\?|why|how|what if|wonder|confused|explain/i.test(clean)) {
-        if (!audienceQuestions.includes(clean)) audienceQuestions.push(clean);
-      }
-      if (audienceQuestions.length >= 6) break;
+      allViComments.push(c);
     }
-    if (audienceQuestions.length >= 6) break;
   }
+  const audienceSignals = classifyAudienceComments(allViComments);
+  const audienceQuestions = audienceSignals.curiosityQuestions;
+  const semanticClusters = clusterTitlesSemantically(
+    relevantTitlesForArchetypes.map((t) => t.title),
+    4,
+  );
 
   const totalCount = ytRecords.length + radRecords.length + pyRecords.length + chList.length;
   const weightedSum = ytScoreSum + radScoreSum + pyScoreSum + chScoreSum;
@@ -944,6 +1036,11 @@ export function synthesizeFourEngineBrain(params: {
       `قوی‌ترین کانال همسو: ${topCh.title} (انطباق ${topCh.avgCoherence}٪ · ${topCh.engines.length} موتور).`,
     );
   }
+  if (semanticClusters.length > 0) {
+    insightsFa.push(
+      `خوشه مفهومی مسلط رقبا: ${semanticClusters[0].labelFa} (${semanticClusters[0].count} عنوان مرتبط).`,
+    );
+  }
   if (titleArchetypes.length > 0) {
     insightsFa.push(
       `الگوی غالب تیترهای همسو: ${titleArchetypes[0].pattern} (${titleArchetypes[0].count} نمونه مرتبط).`,
@@ -953,6 +1050,19 @@ export function synthesizeFourEngineBrain(params: {
     insightsFa.push(
       `${audienceQuestions.length} پرسش/کنجکاوی واقعی مخاطبان از کامنت‌های ویدئوها استخراج شد.`,
     );
+  }
+  if (audienceSignals.misconceptions.length > 0) {
+    insightsFa.push(
+      `${audienceSignals.misconceptions.length} باور غلط رایج مخاطبان در کامنت‌ها کشف شد (مناسب برای قلاب ابطال در ابتدای سناریو).`,
+    );
+  }
+  if (audienceSignals.skepticChallenges.length > 0) {
+    insightsFa.push(
+      `${audienceSignals.skepticChallenges.length} چالش روش‌شناسی/خطای اندازه‌گیری در دیدگاه مخاطبان شناسایی شد.`,
+    );
+  }
+  if (profile.disambiguation.isAmbiguous && profile.disambiguation.disambiguationHintFa) {
+    insightsFa.push(profile.disambiguation.disambiguationHintFa);
   }
 
   for (const m of Object.values(engineMetrics)) {
@@ -970,7 +1080,9 @@ export function synthesizeFourEngineBrain(params: {
     corroboratedVideos,
     rankedChannels,
     titleArchetypes,
+    semanticClusters,
     audienceQuestions,
+    audienceSignals,
     recommendedNextQueries: recoveryPool,
     insightsFa,
     warningsFa,
@@ -1006,6 +1118,19 @@ export function buildCompactSnapshotBrainSummaryForAi(params: {
     advisoryNote:
       'Deterministic local heuristic pre-analysis ONLY; inspect every raw snapshot record and verify independently.',
     overallTopicCoherenceScore: report.overallCoherence,
+    ...(report.topicProfile.disambiguation.isAmbiguous
+      ? {
+          homonymDisambiguationLock: {
+            headwords: report.topicProfile.disambiguation.matchedHeadwords,
+            canonicalDomain: report.topicProfile.disambiguation.canonicalDomainPhrase,
+            excludeTerms: report.topicProfile.disambiguation.exclusionTermsEn,
+          },
+        }
+      : {}),
+    topSemanticAxes: report.topicProfile.matchedAxes.slice(0, 3).map((a) => ({
+      axis: a.enLabel,
+      weight: a.weight,
+    })),
     corroboratedVideoIds: report.corroboratedVideos.map((v) => ({
       videoId: v.videoId,
       engines: v.engines,
@@ -1027,6 +1152,18 @@ export function buildCompactSnapshotBrainSummaryForAi(params: {
       pattern: a.pattern,
       count: a.count,
     })),
+    semanticTitleClusters: report.semanticClusters.slice(0, 3).map((c) => ({
+      cluster: c.enLabel,
+      count: c.count,
+    })),
+    audienceSignalsSummary: {
+      curiosityQuestionsCount: report.audienceQuestions.length,
+      misconceptionsCount: report.audienceSignals.misconceptions.length,
+      skepticChallengesCount: report.audienceSignals.skepticChallenges.length,
+      sampleQuestions: report.audienceQuestions.slice(0, 3),
+      sampleMisconceptions: report.audienceSignals.misconceptions.slice(0, 2),
+      sampleSkepticChallenges: report.audienceSignals.skepticChallenges.slice(0, 2),
+    },
     audienceHookQuestionsCount: report.audienceQuestions.length,
   };
 }
@@ -1082,6 +1219,22 @@ export interface ChannelEditorialBrainEvaluation {
   editorialInsightsFa: string[];
 }
 
+export interface SmartSettingDiffItem {
+  key: keyof ProjectStudioPrefs;
+  labelFa: string;
+  currentLabelFa: string;
+  recommendedLabelFa: string;
+  reasonFa: string;
+}
+
+export interface SmartStudioSettingsRecommendation {
+  recommendedPrefs: Partial<ProjectStudioPrefs>;
+  applyPatch: Partial<ProjectStudioPrefs>;
+  diffs: SmartSettingDiffItem[];
+  diffCount: number;
+  summaryFa: string;
+}
+
 export interface WorkspaceBrainAssessment {
   mode: 'research' | 'manual';
   readinessScore: number;
@@ -1095,6 +1248,9 @@ export interface WorkspaceBrainAssessment {
   nextAction: WorkspaceBrainNextAction;
   synthesis: BrainSynthesisReport | null;
   channelIdentity: ChannelEditorialBrainEvaluation;
+  recommendedSettings: SmartStudioSettingsRecommendation;
+  disambiguation: TopicDisambiguationProfile;
+  semanticAxes: TopicSemanticProfile['matchedAxes'];
 }
 
 const STALE_CACHE_HOURS = 48;
@@ -1109,6 +1265,18 @@ const ESA_WEBB_LICENSE_RE =
   /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
 const VISUAL_2D_EVIDENCE_RE =
   /\b(spectrum|orbit|scale|size|layer|comparison|diagram|curve|wave|plume|horizon|disk|chart|jwst|hubble|alma|ligo|chandra|clipper)\b/i;
+
+function parseVideoViews(v: LastRadarSession['items'][number]): number {
+  const stat = v.stats.find((s) => /view/i.test(s.label)) ?? v.stats[0];
+  if (!stat?.count) return 0;
+  const raw = stat.count.replace(/,/g, '').trim().toUpperCase();
+  const match = raw.match(/([0-9]+(?:\.[0-9]+)?)\s*([KMB])?/);
+  if (!match) return 0;
+  const num = Number(match[1]);
+  if (!Number.isFinite(num)) return 0;
+  const mult = match[2] === 'B' ? 1e9 : match[2] === 'M' ? 1e6 : match[2] === 'K' ? 1e3 : 1;
+  return Math.round(num * mult);
+}
 
 function evaluateChannelIdentityForBrain(params: {
   topic: string;
@@ -1211,18 +1379,6 @@ function evaluateChannelIdentityForBrain(params: {
     (m) => m.engineId === 'channelAnalyzer' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
   );
 
-  const parseVideoViews = (v: LastRadarSession['items'][number]): number => {
-    const stat = v.stats.find((s) => /view/i.test(s.label)) ?? v.stats[0];
-    if (!stat?.count) return 0;
-    const raw = stat.count.replace(/,/g, '').trim().toUpperCase();
-    const match = raw.match(/([0-9]+(?:\.[0-9]+)?)\s*([KMB])?/);
-    if (!match) return 0;
-    const num = Number(match[1]);
-    if (!Number.isFinite(num)) return 0;
-    const mult = match[2] === 'B' ? 1e9 : match[2] === 'M' ? 1e6 : match[2] === 'K' ? 1e3 : 1;
-    return Math.round(num * mult);
-  };
-
   const radarItems = radarMatched ? (tabCaches?.lastRadar?.items ?? []) : [];
   const searchItems = searchMatched ? (tabCaches?.lastSearch?.items ?? []) : [];
   const breakoutRadarCount = radarItems.filter((item) => {
@@ -1236,7 +1392,7 @@ function evaluateChannelIdentityForBrain(params: {
   const searchShortRatioPct =
     searchDurations.length >= 3
       ? Math.round(
-          (searchDurations.filter((d) => d < 95).length / searchDurations.length) * 100,
+          (searchDurations.filter((d) => d <= 182).length / searchDurations.length) * 100,
         )
       : 0;
   const staleTabLabels = engineTabMatches
@@ -1463,6 +1619,223 @@ function evaluateTabCacheMatch(params: {
   };
 }
 
+const TONE_LABELS_FA: Record<NonNullable<ProjectStudioPrefs['tone']>, string> = {
+  cinematic: 'سینمایی',
+  scientific: 'علمی دقیق',
+  storytelling: 'قصه‌گو',
+  casual: 'صمیمی',
+  news: 'خبری/فوری',
+  mindblowing: 'شگفت‌انگیز',
+  calm: 'آرام و مستند',
+  debunk: 'راستی‌آزمایی و ابطال',
+};
+
+const AUDIENCE_DEPTH_LABELS_FA: Record<NonNullable<ProjectStudioPrefs['audienceDepth']>, string> = {
+  broad: 'عمومی هوشمند',
+  deep: 'تحلیلی و عمیق',
+  story: 'داستان‌محور',
+};
+
+export function recommendSmartStudioSettings(params: {
+  topic: string;
+  brief?: string;
+  prefs?: ProjectStudioPrefs;
+  channelIdentity: ChannelEditorialBrainEvaluation;
+  synthesis?: BrainSynthesisReport | null;
+  semanticAxes?: TopicSemanticProfile['matchedAxes'];
+}): SmartStudioSettingsRecommendation {
+  const { topic, brief = '', prefs, channelIdentity, synthesis, semanticAxes = [] } = params;
+  const corpus = `${topic} ${brief}`.trim();
+  const isTragic = SENSITIVE_TRAGEDY_RE.test(corpus);
+  const isLifeUap = SPECULATIVE_LIFE_UAP_RE.test(corpus);
+  const isTimely = channelIdentity.isTimelyDiscoveryTopic;
+  const hasMisconceptions = (synthesis?.audienceSignals?.misconceptions?.length ?? 0) > 0;
+  const hasSkeptics = (synthesis?.audienceSignals?.skepticChallenges?.length ?? 0) > 0;
+  const isTechnicalInstrument = semanticAxes.some(
+    (a) => a.id === 'instrumentation_measurement' || a.id === 'quantum_relativity',
+  );
+
+  // Determine smart tone based on topic semantics, V2.1 guardrails, and viewer comments
+  let recTone: NonNullable<ProjectStudioPrefs['tone']> = 'scientific';
+  let toneReasonFa = 'تنظیم پیش‌فرض علمی متعادل با هویت کانال.';
+  if (isTragic) {
+    recTone = 'calm';
+    toneReasonFa = 'برای موضوعات حساس/فاجعه، لحن آرام و محترمانه قفل شد.';
+  } else if (hasMisconceptions) {
+    recTone = 'debunk';
+    toneReasonFa = 'به دلیل وجود باورهای غلط در کامنت‌ها، لحن راستی‌آزمایی/ابطال پیشنهاد شد.';
+  } else if (isTimely) {
+    recTone = 'news';
+    toneReasonFa = 'موضوع رصد تازه است؛ لحن خبری/تحلیلی فوری با اصل ۷۵/۲۵ ماندگاری پیشنهاد شد.';
+  } else if (channelIdentity.detectedNarrativeMode === 'investigation') {
+    recTone = 'storytelling';
+    toneReasonFa = 'بر پایه حالت روایت تحقیقی V2.1، لحن قصه‌گوی مبتنی بر شواهد انتخاب شد.';
+  } else if (semanticAxes.some((a) => a.id === 'compact_objects_gravity' || a.id === 'cosmology_dark')) {
+    recTone = 'cinematic';
+    toneReasonFa = 'موضوع کیهان‌شناسی/اجرام فشرده ظرفیت سینمایی و مقیاس‌بندی بالا دارد.';
+  }
+
+  const recPillar = channelIdentity.detectedPillarId;
+  const recNarrativeMode = channelIdentity.detectedNarrativeMode;
+  const recProductionLevel: ProductionLevelId = isTimely
+    ? 'discovery_update'
+    : semanticAxes.length >= 2 || isTechnicalInstrument || hasSkeptics
+      ? 'signature'
+      : 'standard';
+
+  const recAudienceDepth: NonNullable<ProjectStudioPrefs['audienceDepth']> =
+    isTechnicalInstrument || hasSkeptics
+      ? 'deep'
+      : recNarrativeMode === 'investigation'
+        ? 'story'
+        : 'broad';
+
+  const recLongLength: NonNullable<ProjectStudioPrefs['longLength']> =
+    recProductionLevel === 'signature' ? '18-25m' : isTimely ? '8-10m' : '12-15m';
+  const recShortLength: NonNullable<ProjectStudioPrefs['shortLength']> = '45-60s';
+
+  const recommendedPrefs: Partial<ProjectStudioPrefs> = {
+    pillar: recPillar,
+    narrativeMode: recNarrativeMode,
+    productionLevel: recProductionLevel,
+    tone: recTone,
+    audienceDepth: recAudienceDepth,
+    longLength: recLongLength,
+    shortLength: recShortLength,
+    requireWebVerification: true,
+    includeChannelIdentity: true,
+    includeCosyVoicePlan: true,
+  };
+
+  // Never touch mode/manualTopic/manualBrief/promptSourceMode so research fingerprint stays intact!
+  const applyPatch: Partial<ProjectStudioPrefs> = {};
+  const diffs: SmartSettingDiffItem[] = [];
+
+  const curPillar = prefs?.pillar ?? 'auto';
+  if (curPillar !== 'auto' && curPillar !== recPillar) {
+    applyPatch.pillar = recPillar;
+    diffs.push({
+      key: 'pillar',
+      labelFa: 'ستون محتوایی V2.1',
+      currentLabelFa: getChannelPillarMeta(curPillar).labelFa,
+      recommendedLabelFa: getChannelPillarMeta(recPillar).labelFa,
+      reasonFa: 'تناسب معنایی بالاتر با محورهای موضوع.',
+    });
+  } else if (curPillar === 'auto') {
+    // Keep pillar as 'auto' when unset or let resolved detection work cleanly; recommend explicitly if needed
+  }
+
+  const curNarrative = prefs?.narrativeMode ?? 'auto';
+  if (curNarrative !== 'auto' && curNarrative !== recNarrativeMode) {
+    applyPatch.narrativeMode = recNarrativeMode;
+    diffs.push({
+      key: 'narrativeMode',
+      labelFa: 'حالت روایت',
+      currentLabelFa: getNarrativeModeMeta(curNarrative).labelFa,
+      recommendedLabelFa: getNarrativeModeMeta(recNarrativeMode).labelFa,
+      reasonFa: isLifeUap
+        ? 'برای موضوعات شواهدِ باز باید فرضیه رقیب بررسی شود.'
+        : 'هماهنگ با ساختار علمی موضوع.',
+    });
+  }
+
+  const curProd = prefs?.productionLevel ?? 'standard';
+  if (curProd !== recProductionLevel) {
+    applyPatch.productionLevel = recProductionLevel;
+    diffs.push({
+      key: 'productionLevel',
+      labelFa: 'سطح تولید',
+      currentLabelFa: getProductionLevelMeta(curProd).labelFa,
+      recommendedLabelFa: getProductionLevelMeta(recProductionLevel).labelFa,
+      reasonFa: isTimely ? 'موضوع رصد تازه (Discovery Update) است.' : 'عمق داده‌های موضوع سطح پرچم‌دار را پشتیبانی می‌کند.',
+    });
+  }
+
+  const curTone = prefs?.tone ?? 'scientific';
+  if (curTone !== recTone) {
+    applyPatch.tone = recTone;
+    diffs.push({
+      key: 'tone',
+      labelFa: 'لحن روایت',
+      currentLabelFa: TONE_LABELS_FA[curTone],
+      recommendedLabelFa: TONE_LABELS_FA[recTone],
+      reasonFa: toneReasonFa,
+    });
+  }
+
+  const curDepth = prefs?.audienceDepth ?? 'broad';
+  if (curDepth !== recAudienceDepth) {
+    applyPatch.audienceDepth = recAudienceDepth;
+    diffs.push({
+      key: 'audienceDepth',
+      labelFa: 'عمق مخاطب',
+      currentLabelFa: AUDIENCE_DEPTH_LABELS_FA[curDepth],
+      recommendedLabelFa: AUDIENCE_DEPTH_LABELS_FA[recAudienceDepth],
+      reasonFa: 'تنظیم بر اساس پیچیدگی ابزار و شواهد موضوع.',
+    });
+  }
+
+  const curLongLen = prefs?.longLength ?? '12-15m';
+  if ((prefs?.mode ?? 'long') === 'long' && curLongLen !== recLongLength) {
+    applyPatch.longLength = recLongLength;
+    diffs.push({
+      key: 'longLength',
+      labelFa: 'زمان ویدئوی بلند',
+      currentLabelFa: curLongLen,
+      recommendedLabelFa: recLongLength,
+      reasonFa: 'متناسب با سطح تولید پیشنهادی و کشش داستانی موضوع.',
+    });
+  }
+
+  if (prefs?.requireWebVerification === false) {
+    applyPatch.requireWebVerification = true;
+    diffs.push({
+      key: 'requireWebVerification',
+      labelFa: 'راستی‌آزمایی وب',
+      currentLabelFa: 'غیرفعال',
+      recommendedLabelFa: 'فعال',
+      reasonFa: 'حفظ استاندارد منابع داوری‌شده V2.1.',
+    });
+  }
+  if (prefs?.includeChannelIdentity === false) {
+    applyPatch.includeChannelIdentity = true;
+    diffs.push({
+      key: 'includeChannelIdentity',
+      labelFa: 'هویت کانال V2.1',
+      currentLabelFa: 'غیرفعال',
+      recommendedLabelFa: 'فعال',
+      reasonFa: 'قفل کیفیت سناریو و هویت یکپارچه کانال.',
+    });
+  }
+  if (prefs?.includeCosyVoicePlan === false) {
+    applyPatch.includeCosyVoicePlan = true;
+    diffs.push({
+      key: 'includeCosyVoicePlan',
+      labelFa: 'پلن CosyVoice',
+      currentLabelFa: 'غیرفعال',
+      recommendedLabelFa: 'فعال',
+      reasonFa: 'الزامی برای خروجی استاندارد دوفایلی گویندگی.',
+    });
+  }
+
+  const diffCount = diffs.length;
+  const summaryFa =
+    diffCount > 0
+      ? `${diffCount} تنظیم استودیو قابل بهینه‌سازی با تحلیل موضوع است (${diffs
+          .slice(0, 2)
+          .map((d) => `${d.labelFa} ← ${d.recommendedLabelFa}`)
+          .join(' · ')}).`
+      : `تنظیمات فعلی استودیو با هویت و محور معنایی موضوع کاملاً هم‌تراز است (${TONE_LABELS_FA[recTone]} · ${getProductionLevelMeta(recProductionLevel).labelFa}).`;
+
+  return {
+    recommendedPrefs,
+    applyPatch,
+    diffs,
+    diffCount,
+    summaryFa,
+  };
+}
+
 export function assessWorkspaceBrainState(params: {
   project: Pick<ResearchProject, 'id' | 'name' | 'description' | 'storyIds' | 'videoIds'>;
   prefs?: ProjectStudioPrefs;
@@ -1480,11 +1853,15 @@ export function assessWorkspaceBrainState(params: {
 }): WorkspaceBrainAssessment {
   const nowMs = params.nowMs ?? Date.now();
   const mode = params.prefs?.promptSourceMode ?? 'research';
-  const topic = (params.prefs?.manualTopic?.trim() || params.project.name).trim();
+  const topic = (
+    mode === 'manual'
+      ? params.prefs?.manualTopic?.trim() || params.project.name
+      : params.project.name
+  ).trim();
   const brief = (
-    params.prefs?.manualBrief?.trim() ||
-    params.project.description?.trim() ||
-    ''
+    mode === 'manual'
+      ? params.prefs?.manualBrief?.trim() || params.project.description?.trim() || ''
+      : params.project.description?.trim() || ''
   ).trim();
   const profile = buildTopicSemanticProfile(topic, brief);
   const session = params.session;
@@ -1553,6 +1930,8 @@ export function assessWorkspaceBrainState(params: {
   const matchedCacheCount = engineTabMatches.filter(
     (m) => m.status === 'matched_fresh' || m.status === 'matched_stale',
   ).length;
+  const freshCacheCount = engineTabMatches.filter((m) => m.status === 'matched_fresh').length;
+  const staleCacheCount = engineTabMatches.filter((m) => m.status === 'matched_stale').length;
 
   const synthesis =
     session?.researchSnapshot && stepper.hasStep2Done
@@ -1592,6 +1971,15 @@ export function assessWorkspaceBrainState(params: {
     profile,
   });
 
+  const recommendedSettings = recommendSmartStudioSettings({
+    topic,
+    brief,
+    prefs: params.prefs,
+    channelIdentity,
+    synthesis,
+    semanticAxes: profile.matchedAxes,
+  });
+
   const diagnosticsFa: string[] = [];
   const insightsFa: string[] = [];
 
@@ -1608,10 +1996,20 @@ export function assessWorkspaceBrainState(params: {
         .join(' · ')}).`,
     );
   }
+  if (profile.matchedAxes.length > 0) {
+    insightsFa.push(
+      `محورهای معنایی فعال: ${profile.matchedAxes
+        .slice(0, 2)
+        .map((a) => a.labelFa)
+        .join(' · ')}`,
+    );
+  }
   insightsFa.push(...channelIdentity.editorialInsightsFa);
   if (synthesis) {
     insightsFa.push(...synthesis.insightsFa);
     diagnosticsFa.push(...synthesis.warningsFa);
+  } else if (profile.disambiguation.isAmbiguous && profile.disambiguation.disambiguationHintFa) {
+    insightsFa.push(profile.disambiguation.disambiguationHintFa);
   }
   if (profile.hasPersianInput && profile.mappedConcepts.length > 0) {
     insightsFa.push(
@@ -1648,6 +2046,9 @@ export function assessWorkspaceBrainState(params: {
       },
       synthesis: null,
       channelIdentity,
+      recommendedSettings,
+      disambiguation: profile.disambiguation,
+      semanticAxes: profile.matchedAxes,
     };
   }
 
@@ -1657,6 +2058,9 @@ export function assessWorkspaceBrainState(params: {
   if (stepper.hasStep2Done) readinessScore += 28;
   if (stepper.hasStep3Done) readinessScore += 25;
   if (stepper.hasStep4Done) readinessScore += 20;
+  if (!stepper.hasStep2Done && staleCacheCount > 0 && freshCacheCount === 0) {
+    readinessScore = Math.max(0, readinessScore - 4);
+  }
   if (synthesis && synthesis.overallCoherence > 0) {
     readinessScore = Math.min(100, readinessScore + (synthesis.overallCoherence >= 55 ? 0 : -6));
   }
@@ -1672,7 +2076,7 @@ export function assessWorkspaceBrainState(params: {
       target: 'api_key',
       labelFa: 'تنظیم کلید YouTube API',
       detailFa:
-        'برای اجرای ۴ موتور داخلی در مرحله ۲، ابتدا کلید API را در Library → Settings ثبت کنید.',
+        'برای اجرای ۴ موتور داخلی در مرحله ۲، ابتدا کلید API را از آیکون چرخ‌دنده (تنظیمات و ابزارها) در نوار بالای برنامه ثبت کنید.',
       priority: 'blocker',
     };
   } else if (!stepper.hasStep1Done) {
@@ -1771,5 +2175,8 @@ export function assessWorkspaceBrainState(params: {
     nextAction,
     synthesis,
     channelIdentity,
+    recommendedSettings,
+    disambiguation: profile.disambiguation,
+    semanticAxes: profile.matchedAxes,
   };
 }

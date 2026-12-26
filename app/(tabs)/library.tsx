@@ -267,8 +267,15 @@ export default function ProjectsScreen() {
     for (const p of projects) {
       const savedPrefs = projectStudioPrefsByProject[p.id];
       const savedSession = researchSessionsByProject[p.id];
-      const topicForFp = (savedPrefs?.manualTopic?.trim() || p.name).trim();
-      const briefForFp = (p.description ?? '').trim();
+      const savedSourceMode = savedPrefs?.promptSourceMode ?? 'research';
+      const topicForFp = (
+        savedSourceMode === 'manual' ? savedPrefs?.manualTopic?.trim() || p.name : p.name
+      ).trim();
+      const briefForFp = (
+        savedSourceMode === 'manual'
+          ? savedPrefs?.manualBrief?.trim() || p.description?.trim() || ''
+          : p.description?.trim() || ''
+      ).trim();
       const fp = computeResearchIdentityFingerprintFromPrefs({
         projectId: p.id,
         topic: topicForFp,

@@ -932,5 +932,6 @@ export interface ProjectStudioPrefs {
   manualTopic?: string;
   manualBrief?: string;
   includeProjectLinksInManual?: boolean;
+  autoSettingsEnabled?: boolean;
   updatedAt: number;
 }

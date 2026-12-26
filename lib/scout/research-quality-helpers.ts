@@ -842,6 +842,7 @@ export function mergeProjectResearchSessions(
       !hasNewFollowupImport &&
       next.pendingRecuration !== true &&
       next.audit !== prev.audit);
+  const isRecurationAdditive = Boolean(prev.pendingRecuration && isCurationRefresh);
 
   const rejectedIds = new Set<string>();
   for (const r of next.audit.rejectedItems) {
@@ -856,7 +857,7 @@ export function mergeProjectResearchSessions(
   }
 
   const sourceMap = new Map<string, ExternalWebSource>();
-  if (!isCurationRefresh) {
+  if (!isCurationRefresh || isRecurationAdditive) {
     for (const s of prev.externalSources) {
       const canon = canonicalizeWebUrl(s.url);
       if (rejectedIds.has(canon.toLowerCase()) || rejectedIds.has(s.url.toLowerCase())) continue;
@@ -881,7 +882,7 @@ export function mergeProjectResearchSessions(
   const mergedSources = [...sourceMap.values()];
 
   const videoMap = new Map<string, ExternalResearchSession['audit']['acceptedVideos'][number]>();
-  if (!isCurationRefresh) {
+  if (!isCurationRefresh || isRecurationAdditive) {
     for (const v of prev.audit.acceptedVideos) {
       if (rejectedIds.has(v.videoId.toLowerCase())) continue;
       videoMap.set(v.videoId, v);
@@ -890,7 +891,7 @@ export function mergeProjectResearchSessions(
   for (const v of next.audit.acceptedVideos) videoMap.set(v.videoId, v);
 
   const chMap = new Map<string, ExternalResearchSession['audit']['acceptedChannels'][number]>();
-  if (!isCurationRefresh) {
+  if (!isCurationRefresh || isRecurationAdditive) {
     for (const c of prev.audit.acceptedChannels) {
       if (rejectedIds.has(c.channelId.toLowerCase())) continue;
       chMap.set(c.channelId, c);
@@ -899,7 +900,7 @@ export function mergeProjectResearchSessions(
   for (const c of next.audit.acceptedChannels) chMap.set(c.channelId, c);
 
   const wfMap = new Map<string, ExternalResearchSession['audit']['webFindings'][number]>();
-  if (!isCurationRefresh) {
+  if (!isCurationRefresh || isRecurationAdditive) {
     for (const w of prev.audit.webFindings) {
       const canon = canonicalizeWebUrl(w.url);
       if (rejectedIds.has(canon.toLowerCase()) || rejectedIds.has(w.url.toLowerCase())) continue;
@@ -916,7 +917,7 @@ export function mergeProjectResearchSessions(
     string,
     NonNullable<ExternalResearchSession['audit']['factClaims']>[number]
   >();
-  if (!isCurationRefresh) {
+  if (!isCurationRefresh || isRecurationAdditive) {
     for (const fc of prev.audit.factClaims ?? []) {
       claimMap.set(fc.claim.trim().toLowerCase(), fc);
     }
@@ -931,7 +932,12 @@ export function mergeProjectResearchSessions(
     acceptedVideos: [...videoMap.values()],
     acceptedChannels: [...chMap.values()],
     webFindings: [...wfMap.values()],
-    factClaims: claimMap.size > 0 ? [...claimMap.values()] : isCurationRefresh ? [] : prev.audit.factClaims,
+    factClaims:
+      claimMap.size > 0
+        ? [...claimMap.values()]
+        : isCurationRefresh && !isRecurationAdditive
+          ? []
+          : prev.audit.factClaims,
     episodeBrief: next.audit.episodeBrief ?? prev.audit.episodeBrief,
     completenessNoteFa: next.audit.completenessNoteFa || prev.audit.completenessNoteFa,
   };

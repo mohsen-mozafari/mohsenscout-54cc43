@@ -125,6 +125,7 @@ export function discoverTopChannelsFromLocalData(params: {
   radarAnalysis: OpportunityAnalysis | null;
   pythonResponse: AndroidPythonScoutResponse | null;
   existingTargets: readonly string[];
+  existingSnapshot?: FourEngineResearchSnapshot;
   topic?: string;
   brief?: string;
   maxTotal?: number;
@@ -260,6 +261,56 @@ export function discoverTopChannelsFromLocalData(params: {
       },
       10,
     );
+  }
+
+  // Fallback harvest from existingSnapshot when executing a subset retry (e.g. onlyEngines: ['channelAnalyzer'])
+  const snap = params.existingSnapshot;
+  if (snap) {
+    for (const r of snap.opportunityRadar.records ?? []) {
+      registerCandidate(
+        r.channelId,
+        'opportunityRadar',
+        {
+          channelTitle: r.channel,
+          videoTitle: r.title,
+          durationSec: r.durationSeconds ?? null,
+          views: r.views,
+          viewsPerSub: r.viewsPerSub,
+          momentumScore: r.momentumScore,
+        },
+        13,
+      );
+    }
+    for (const row of snap.pythonScout.records ?? []) {
+      if (!row || typeof row !== 'object') continue;
+      const extracted = extractChannelTargetFromPythonRow(row);
+      registerCandidate(
+        extracted?.target,
+        'pythonScout',
+        {
+          channelTitle: typeof row.Creator === 'string' ? row.Creator : '',
+          videoTitle: typeof row.Title === 'string' ? row.Title : '',
+          durationSec: typeof row['Duration s'] === 'number' ? row['Duration s'] : null,
+          views: typeof row.Views === 'number' ? row.Views : null,
+          viewsPerSub: typeof row['Views/Sub'] === 'number' ? row['Views/Sub'] : null,
+          momentumScore: typeof row['Momentum Score'] === 'number' ? row['Momentum Score'] : null,
+        },
+        15,
+      );
+    }
+    for (const r of snap.youtubeSearch.records ?? []) {
+      registerCandidate(
+        r.channelId,
+        'youtubeSearch',
+        {
+          channelTitle: r.channel,
+          videoTitle: r.title,
+          durationSec: parseDurationLabelToSeconds(r.duration),
+          views: r.views,
+        },
+        9,
+      );
+    }
   }
 
   const sortedCandidates = [...pool.values()].sort((a, b) => {
@@ -1208,6 +1259,7 @@ export async function runFourLocalEnginesFromPlan(params: {
       radarAnalysis: asyncResults.radarAnalysis,
       pythonResponse: asyncResults.pythonResponse,
       existingTargets: plan.channelAnalyzerTargets,
+      existingSnapshot: params.existingSnapshot,
       topic: params.topic,
       maxTotal: Math.max(3, Math.min(10, plan.channelAnalyzerTargets.length)),
     });
@@ -1293,6 +1345,9 @@ export async function runFourLocalEnginesFromPlan(params: {
   const videoIntelRecords: VideoIntelligenceRecord[] = [];
   const videoIntelErrors: string[] = [];
   if (plan.videoIntelEnabled && hasYtKey) {
+    const existingIntelIds = new Set(
+      (params.existingSnapshot?.videoIntelligence?.records ?? []).map((r) => r.videoId),
+    );
     const scoredVideoCandidates = new Map<
       string,
       { videoId: string; title: string; channel: string; description: string; priority: number }
@@ -1309,7 +1364,7 @@ export async function runFourLocalEnginesFromPlan(params: {
         engineBonus: number;
       },
     ) => {
-      if (!videoId) return;
+      if (!videoId || existingIntelIds.has(videoId)) return;
       const sc = scoreCandidateCoherence(topicProfile, {
         title: meta.title,
         channel: meta.channel,
@@ -1318,9 +1373,15 @@ export async function runFourLocalEnginesFromPlan(params: {
         viewsPerSub: meta.viewsPerSub,
         momentumScore: meta.momentumScore,
       });
+      if (sc.isNoise) return;
+      const shortsPenalty =
+        typeof meta.durationSec === 'number' && meta.durationSec > 0 && meta.durationSec <= 182
+          ? -25
+          : 0;
       const priority =
         sc.score +
         meta.engineBonus +
+        shortsPenalty +
         (typeof meta.momentumScore === 'number' ? Math.min(25, meta.momentumScore * 0.25) : 0);
       const prev = scoredVideoCandidates.get(videoId);
       if (prev) {
@@ -1367,6 +1428,38 @@ export async function runFourLocalEnginesFromPlan(params: {
         durationSec: parseDurationLabelToSeconds(v.duration),
         engineBonus: 10,
       });
+    }
+
+    if (params.existingSnapshot) {
+      for (const r of params.existingSnapshot.opportunityRadar.records ?? []) {
+        upsertVideoCandidate(r.videoId, {
+          title: r.title,
+          channel: r.channel,
+          durationSec: r.durationSeconds ?? null,
+          viewsPerSub: r.viewsPerSub,
+          momentumScore: r.momentumScore,
+          engineBonus: 12,
+        });
+      }
+      for (const row of params.existingSnapshot.pythonScout.records ?? []) {
+        const vid = extractVideoIdFromPythonRow(row);
+        upsertVideoCandidate(vid, {
+          title: typeof row.Title === 'string' ? row.Title : '',
+          channel: typeof row.Creator === 'string' ? row.Creator : '',
+          durationSec: typeof row['Duration s'] === 'number' ? row['Duration s'] : null,
+          viewsPerSub: typeof row['Views/Sub'] === 'number' ? row['Views/Sub'] : null,
+          momentumScore: typeof row['Momentum Score'] === 'number' ? row['Momentum Score'] : null,
+          engineBonus: 14,
+        });
+      }
+      for (const r of params.existingSnapshot.youtubeSearch.records ?? []) {
+        upsertVideoCandidate(r.videoId, {
+          title: r.title,
+          channel: r.channel,
+          durationSec: parseDurationLabelToSeconds(r.duration),
+          engineBonus: 8,
+        });
+      }
     }
 
     const prioritizedCandidates = [...scoredVideoCandidates.values()]

@@ -1,3 +1,4 @@
+import { detectTopicDisambiguation } from './brain-semantic-engine';
 import { extractJsonPayloadFromImportText } from './external-research-import';
 import type { BrainSynthesisReport } from './research-brain';
 import { RESEARCH_PACKAGE_SCHEMA_VERSION } from './research-engine-catalog';
@@ -323,6 +324,13 @@ export function buildExternalAiCrossExamPrompt(params: {
   nextStepTarget: string;
 }): { promptEn: string; summaryFa: string } {
   const questions: string[] = [];
+  const disambiguation = detectTopicDisambiguation(params.topic, params.brief);
+
+  if (disambiguation.isAmbiguous) {
+    questions.push(
+      `CRITICAL HOMONYM LOCK: "${params.topic}" is ambiguous. Constrain every query and evidence check strictly to ${disambiguation.canonicalDomainPhrase} and exclude off-topic domains (${disambiguation.exclusionTermsEn.join(', ')}).`,
+    );
+  }
 
   if (!params.synthesis) {
     questions.push(
@@ -344,6 +352,22 @@ export function buildExternalAiCrossExamPrompt(params: {
         .join(', ');
       questions.push(
         `Cross-examine why these locally corroborated outliers resonated across multiple engines: ${topTitles}. What scientific mechanism or open question did they NOT fully explain yet?`,
+      );
+    }
+    if (params.synthesis.audienceSignals?.misconceptions?.length > 0) {
+      questions.push(
+        `Viewers expressed these common misconceptions in comments: ${params.synthesis.audienceSignals.misconceptions
+          .slice(0, 3)
+          .map((m) => `"${m}"`)
+          .join(' | ')}. Identify the strongest physics counter-evidence and empirical demonstrations to debunk them clearly.`,
+      );
+    }
+    if (params.synthesis.audienceSignals?.skepticChallenges?.length > 0) {
+      questions.push(
+        `Skeptical viewers raised these methodological/systematic questions: ${params.synthesis.audienceSignals.skepticChallenges
+          .slice(0, 3)
+          .map((s) => `"${s}"`)
+          .join(' | ')}. Address calibration, error bars, and abiotic alternatives directly.`,
       );
     }
     if (params.synthesis.audienceQuestions.length > 0) {

@@ -88,6 +88,7 @@ export default function ProjectPromptScreen() {
 
           {activeProject ? (
             <ProjectPromptStudio
+              key={activeProject.id}
               project={activeProject}
               projects={projects}
               stories={projectStories}

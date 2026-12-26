@@ -2,7 +2,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
 
-import { assessWorkspaceBrainState, buildTopicSemanticProfile } from '../lib/scout/research-brain';
+import {
+  classifyAudienceComments,
+  cosineSimilarityVectors,
+  detectTopicDisambiguation,
+  encodeSemanticVector,
+  scoreHomonymDisambiguation,
+  stemBrainToken,
+} from '../lib/scout/brain-semantic-engine';
+import { computeResearchIdentityFingerprintFromPrefs } from '../lib/scout/external-research-package';
+import {
+  assessWorkspaceBrainState,
+  buildCompactSnapshotBrainSummaryForAi,
+  buildTopicSemanticProfile,
+  recommendSmartStudioSettings,
+  scoreCandidateCoherence,
+} from '../lib/scout/research-brain';
 import {
   buildExternalAiCrossExamPrompt,
   buildExternalAiRepairPrompt,
@@ -10,9 +25,11 @@ import {
   proposeViralAnglesFromSnapshot,
   summarizeLocalJsonDraft,
 } from '../lib/scout/research-brain-agent';
+import { buildChannelAnalysis } from '../lib/scout/channel-analysis';
 import { runFourLocalEnginesFromPlan } from '../lib/scout/research-coordinator';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import { usePipelineRuntime } from '../lib/scout/pipeline-runtime-store';
+import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import type {
   ExternalResearchSession,
   FourEngineResearchSnapshot,
@@ -572,4 +589,300 @@ void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab sig
   assert.ok(alignedBrain.channelIdentity.recommendedCosyCodes.includes('N'));
   assert.ok(alignedBrain.channelIdentity.stageVerdictFa.includes('مرحله ۳') || alignedBrain.channelIdentity.stageVerdictFa.length > 20);
 });
+
+void test('Embedded 16-axis semantic brain engine stems astrophysics morphology, disambiguates homonyms, and classifies comments', () => {
+  assert.equal(stemBrainToken('galaxies'), 'galaxy');
+  assert.equal(stemBrainToken('flaring'), 'flare');
+  assert.equal(stemBrainToken('spectroscopic'), 'spectroscopy');
+  assert.equal(stemBrainToken('orbiting'), 'orbit');
+
+  const sunVec = encodeSemanticVector('خورشید و تاج خورشیدی در طوفان خورشیدی');
+  const parkerVec = encodeSemanticVector('Parker Solar Probe inside the solar corona plasma flare');
+  const footballVec = encodeSemanticVector('UEFA Europa League football match highlights');
+  assert.ok(sunVec.matchedAxes.some((a) => a.id === 'solar_physics'));
+  assert.ok(cosineSimilarityVectors(sunVec.vector, parkerVec.vector) > 0.75);
+  assert.equal(cosineSimilarityVectors(sunVec.vector, footballVec.vector), 0);
+
+  const disambigSun = detectTopicDisambiguation('Sun', 'solar physics');
+  assert.equal(disambigSun.isAmbiguous, true);
+  assert.ok(disambigSun.matchedHeadwords.includes('sun'));
+  const newspaperEval = scoreHomonymDisambiguation(
+    disambigSun,
+    'The Sun UK newspaper showbiz celebrity gossip',
+  );
+  assert.equal(newspaperEval.isHomonymNoise, true);
+  assert.ok(newspaperEval.penalty >= 50);
+
+  const solarScienceEval = scoreHomonymDisambiguation(
+    disambigSun,
+    'Parker Solar Probe measures solar corona flare magnetic field',
+  );
+  assert.equal(solarScienceEval.isHomonymNoise, false);
+  assert.ok(solarScienceEval.boost >= 10);
+
+  const profileSun = buildTopicSemanticProfile('Sun', '');
+  const goodCand = scoreCandidateCoherence(profileSun, {
+    title: 'How Parker Solar Probe Survived the Solar Corona',
+    channel: 'NASA Goddard',
+    durationSec: 640,
+  });
+  const noiseCand = scoreCandidateCoherence(profileSun, {
+    title: 'Best Sunglasses Unboxing on a Sunny Day',
+    channel: 'Fashion Vlog',
+    durationSec: 55,
+  });
+  assert.equal(goodCand.isRelevant, true);
+  assert.ok(goodCand.score > 50);
+  assert.equal(noiseCand.isNoise, true);
+
+  const classified = classifyAudienceComments([
+    'Wait why does the sun not freeze without oxygen burning fire?',
+    'Could those spectral error bars be instrumental calibration contamination instead of DMS?',
+    'How deep below Europa ice crust does the ocean start?',
+  ]);
+  assert.equal(classified.misconceptions.length, 1);
+  assert.equal(classified.skepticChallenges.length, 1);
+  assert.equal(classified.curiosityQuestions.length, 1);
+});
+
+void test('Smart studio auto-settings preserve research fingerprint, respect promptSourceMode, and detect <=182s Shorts', () => {
+  const now = 1_760_100_000_000;
+  const basePrefs = {
+    promptSourceMode: 'research' as const,
+    mode: 'long' as const,
+    tone: 'scientific' as const,
+    productionLevel: 'standard' as const,
+    manualTopic: 'Unrelated Stale Manual Topic',
+    manualBrief: 'Ignore this in research mode',
+    updatedAt: now,
+  };
+
+  const assessment = assessWorkspaceBrainState({
+    project: {
+      id: 'proj_smart_1',
+      name: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
+      description: 'New preprint calibration limits on biosignature detection.',
+      storyIds: [],
+      videoIds: [],
+    },
+    prefs: basePrefs,
+    currentFingerprint: 'fp_smart_1',
+    nowMs: now,
+    tabCaches: {
+      lastSearch: {
+        query: 'K2-18b JWST',
+        options: { order: 'relevance', duration: 'any', days: 0, count: 10 },
+        savedAt: now - 1000,
+        items: [
+          {
+            id: 'sh1',
+            title: 'K2-18b JWST 3 min Short clip',
+            description: '',
+            channel: 'QuickSpace',
+            channelId: 'UCq1',
+            duration: '2:55',
+            stats: [{ label: 'views', count: '5K' }],
+          },
+          {
+            id: 'sh2',
+            title: 'K2-18b JWST 2 min Short clip',
+            description: '',
+            channel: 'QuickSpace',
+            channelId: 'UCq1',
+            duration: '1:50',
+            stats: [{ label: 'views', count: '4K' }],
+          },
+          {
+            id: 'sh3',
+            title: 'K2-18b JWST 1 min Short clip',
+            description: '',
+            channel: 'QuickSpace',
+            channelId: 'UCq1',
+            duration: '0:58',
+            stats: [{ label: 'views', count: '3K' }],
+          },
+        ],
+      },
+    },
+  });
+
+  // In research mode, stale manualTopic must NOT leak into profile or warnings
+  assert.equal(assessment.channelIdentity.editorialWarningsFa.some((w) => w.includes('شورتس')), true);
+
+  const smartRec = recommendSmartStudioSettings({
+    topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
+    brief: 'New preprint calibration limits',
+    prefs: basePrefs,
+    channelIdentity: assessment.channelIdentity,
+    semanticAxes: assessment.semanticAxes,
+  });
+  assert.ok(smartRec.diffCount > 0);
+  const fpBefore = computeResearchIdentityFingerprintFromPrefs({
+    projectId: 'proj_smart_1',
+    topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
+    brief: 'New preprint calibration limits',
+    prefs: basePrefs,
+  });
+  const fpAfter = computeResearchIdentityFingerprintFromPrefs({
+    projectId: 'proj_smart_1',
+    topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
+    brief: 'New preprint calibration limits',
+    prefs: { ...basePrefs, ...smartRec.applyPatch },
+  });
+  assert.equal(fpBefore, fpAfter);
+
+  const snap = makeSnapshot();
+  const aiSummary = buildCompactSnapshotBrainSummaryForAi({
+    snapshot: snap,
+    topic: 'Sun',
+    brief: 'Solar corona flare physics',
+  });
+  assert.ok(aiSummary && typeof aiSummary === 'object');
+  assert.ok('homonymDisambiguationLock' in aiSummary);
+  assert.ok('audienceSignalsSummary' in aiSummary);
+});
+
+void test('Coordinator single-engine channelAnalyzer retry harvests snapshot targets and videoIntel skips existing IDs', async () => {
+  const existingSnapshot = makeSnapshot();
+  const seenChannels: string[] = [];
+  const seenIntelIds: string[] = [];
+
+  existingSnapshot.youtubeSearch.records.push({
+    videoId: 'vid_new_enrich_2',
+    title: 'K2-18b Transmission Spectroscopy Explained',
+    url: 'https://www.youtube.com/watch?v=vid_new_enrich_2',
+    channel: 'Astra Physics',
+    channelId: 'UCnewAstra999',
+    publishedAt: '2026-12-01T00:00:00Z',
+    duration: '15:00',
+    views: 90000,
+    viewsPerDay: 1200,
+    likes: 4000,
+    comments: 300,
+    subscribers: 50000,
+    relevanceRank: 2,
+    query: 'K2-18b JWST DMS biosignature',
+    retrievedAt: '2026-12-20T00:00:00Z',
+  });
+
+  const res = await runFourLocalEnginesFromPlan({
+    topic: 'K2-18b biosignature',
+    onlyEngines: ['channelAnalyzer'],
+    existingSnapshot,
+    plan: {
+      source: 'external_ai_validated',
+      rationaleFa: 'Channel retry test',
+      youtubeSearch: {
+        query: 'K2-18b JWST',
+        order: 'relevance',
+        duration: 'medium',
+        days: 365,
+        count: 10,
+        language: 'en',
+        region: '',
+      },
+      opportunityRadar: {
+        query: 'K2-18b explained',
+        order: 'viewCount',
+        duration: 'medium',
+        days: 365,
+        count: 10,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: false,
+        topic: '',
+        since: 'year',
+        length: 'medium',
+        sort: 'breakout',
+        maxResults: 10,
+      },
+      channelAnalyzerTargets: [],
+      videoIntelEnabled: true,
+      videoIntelMaxVideos: 2,
+    },
+    youtubeApiKey: 'dummy-key',
+    isAndroid: false,
+    maxTransientRetries: 0,
+    retryDelayMs: 0,
+    deps: {
+      runChannelAudit: async (target) => {
+        seenChannels.push(target);
+        const rows = computeVideoRows(
+          [
+            {
+              videoId: `vid_${target}_1`,
+              title: 'Sample Deep Space Analysis',
+              description: '',
+              publishedAt: '2026-10-01T00:00:00Z',
+              viewCount: 40000,
+              likeCount: 2000,
+              commentCount: 150,
+              durationSeconds: 780,
+              definition: 'hd',
+              caption: true,
+              tags: [],
+              categoryId: '28',
+              thumbnail: '',
+            },
+          ],
+          new Date('2026-12-21T00:00:00Z'),
+        );
+        return buildChannelAnalysis({
+          generatedAt: '2026-12-21T00:00:00Z',
+          channel: {
+            id: target,
+            title: 'Recovered Channel',
+            description: '',
+            publishedAt: '2020-01-01T00:00:00Z',
+            subscriberCount: 50000,
+            totalViewCount: 5000000,
+            videoCount: 50,
+            uploadsPlaylistId: 'UU_test',
+            thumbnail: '',
+          },
+          summary: computeChannelSummary(rows),
+          videos: rows,
+        });
+      },
+      runVideoIntel: async (vid) => {
+        seenIntelIds.push(vid);
+        return {
+          videoId: vid,
+          title: 'Enriched',
+          url: `https://www.youtube.com/watch?v=${vid}`,
+          channel: 'Astra Physics',
+          description: '',
+          transcriptSource: 'unavailable',
+          openingHook: null,
+          transcriptExcerpt: null,
+          wordCount: 0,
+          chapters: [],
+          topComments: [],
+          retrievedAt: '2026-12-21T00:00:00Z',
+          fromCache: false,
+        };
+      },
+    },
+  });
+
+  assert.ok(seenChannels.length >= 1, 'Expected snapshot channel harvesting on single-engine retry');
+  assert.ok(seenIntelIds.includes('vid_new_enrich_2'));
+  assert.equal(seenIntelIds.includes('vid_k218b_01'), false);
+  assert.equal(res.statuses.channelAnalyzer, 'complete');
+});
+
+void test('Research tab shows ONE minimal Internal Brain box with only project readiness progress', () => {
+  const studioSrc = fs.readFileSync('components/scout/ProjectPromptStudio.tsx', 'utf8');
+  const cardSrc = fs.readFileSync('components/scout/ManualResearchPipelineCard.tsx', 'utf8');
+
+  assert.doesNotMatch(studioSrc, /brainInsightStrip/);
+  assert.doesNotMatch(studioSrc, /تحلیل بین‌تبی و هویت کانال/);
+  assert.doesNotMatch(cardSrc, /هویت \{brainAssessment/);
+  assert.doesNotMatch(cardSrc, /brainScoreBadge/);
+  assert.match(cardSrc, /مغز داخلی · آمادگی \{brainAssessment\.readinessScore\}٪/);
+  assert.match(studioSrc, /تنظیم خودکار هوشمند \(مغز داخلی\)/);
+});
+
 

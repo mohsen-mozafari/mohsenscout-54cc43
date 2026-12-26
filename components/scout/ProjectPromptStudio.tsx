@@ -114,7 +114,10 @@ import {
   type ExternalScriptAuditState,
   type ScriptAuditPackageMeta,
 } from '@/lib/scout/pipeline-runtime-store';
-import { assessWorkspaceBrainState } from '@/lib/scout/research-brain';
+import {
+  assessWorkspaceBrainState,
+  recommendSmartStudioSettings,
+} from '@/lib/scout/research-brain';
 import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
 import { useResearch } from '@/lib/scout/research-store';
 import type { ProjectStudioPrefs } from '@/lib/scout/research-types';
@@ -266,18 +269,9 @@ export function ProjectPromptStudio({
   const promptSourceMode: PromptSourceMode = storedPrefs?.promptSourceMode ?? initialSourceMode;
   const workflow: PromptWorkflow = storedPrefs?.workflow ?? 'single';
   const mode: ProjectPromptMode = storedPrefs?.mode ?? 'long';
-  const tone: ProjectPromptTone = storedPrefs?.tone ?? 'scientific';
-  const audienceDepth: PromptAudienceDepth = storedPrefs?.audienceDepth ?? 'broad';
-  const longLength: LongPromptLength = storedPrefs?.longLength ?? '12-15m';
-  const shortLength: ShortPromptLength = storedPrefs?.shortLength ?? '45-60s';
-  const requireWebVerification = storedPrefs?.requireWebVerification ?? true;
-  const includeChannelIdentity = storedPrefs?.includeChannelIdentity ?? true;
-  const includeCosyVoicePlan = storedPrefs?.includeCosyVoicePlan ?? true;
-  const pillar: ChannelPillarId = storedPrefs?.pillar ?? 'auto';
-  const narrativeMode: NarrativeModeId = storedPrefs?.narrativeMode ?? 'auto';
-  const productionLevel: ProductionLevelId = storedPrefs?.productionLevel ?? 'standard';
-  const persianStyle: PersianOutputStyle = storedPrefs?.persianStyle ?? 'natural';
+  const autoSettingsEnabled = storedPrefs?.autoSettingsEnabled ?? true;
   const includeProjectLinksInManual = storedPrefs?.includeProjectLinksInManual ?? false;
+  const persianStyle: PersianOutputStyle = storedPrefs?.persianStyle ?? 'natural';
   const customFocus = storedPrefs?.customFocus ?? '';
   const selectedAngle = storedPrefs?.selectedAngle ?? '';
   const selectedThumbnailText = storedPrefs?.selectedThumbnailText ?? '';
@@ -287,68 +281,17 @@ export function ProjectPromptStudio({
   const manualTopic = storedPrefs?.manualTopic ?? project.name;
   const manualBrief = storedPrefs?.manualBrief ?? project.description ?? '';
   const isManualMode = promptSourceMode === 'manual';
-  const effectivePrefs: ProjectStudioPrefs = useMemo(
-    () =>
-      storedPrefs ?? {
-        promptSourceMode,
-        workflow,
-        mode,
-        tone,
-        audienceDepth,
-        longLength,
-        shortLength,
-        requireWebVerification,
-        includeChannelIdentity,
-        includeCosyVoicePlan,
-        pillar,
-        narrativeMode,
-        productionLevel,
-        persianStyle,
-        includeProjectLinksInManual,
-        customFocus,
-        selectedAngle,
-        selectedThumbnailText,
-        selectedThumbnailVisual,
-        selectedOpeningHook,
-        selectedOpeningCode,
-        manualTopic,
-        manualBrief,
-      },
-    [
-      storedPrefs,
+
+  const identityPrefsForFingerprint = useMemo<ProjectStudioPrefs>(
+    () => ({
       promptSourceMode,
-      workflow,
       mode,
-      tone,
-      audienceDepth,
-      longLength,
-      shortLength,
-      requireWebVerification,
-      includeChannelIdentity,
-      includeCosyVoicePlan,
-      pillar,
-      narrativeMode,
-      productionLevel,
-      persianStyle,
-      includeProjectLinksInManual,
-      customFocus,
-      selectedAngle,
-      selectedThumbnailText,
-      selectedThumbnailVisual,
-      selectedOpeningHook,
-      selectedOpeningCode,
       manualTopic,
       manualBrief,
-    ],
+      updatedAt: storedPrefs?.updatedAt ?? 0,
+    }),
+    [promptSourceMode, mode, manualTopic, manualBrief, storedPrefs?.updatedAt],
   );
-  const isFullProductionWorkflow =
-    !isManualMode &&
-    Boolean(storedResearchSession) &&
-    (workflow === 'single' || workflow === 'phase2') &&
-    (mode === 'long' || mode === 'short');
-  const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
-  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
-  const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
 
   const projectRuntime = usePipelineRuntime((s) => s.byProject[project.id] ?? EMPTY_PIPELINE_RUNTIME);
   const scriptCheckInput = projectRuntime.scriptCheckInput;
@@ -452,9 +395,9 @@ export function ProjectPromptStudio({
         projectId: project.id,
         topic: project.name.trim(),
         brief: (project.description ?? '').trim(),
-        prefs: effectivePrefs,
+        prefs: identityPrefsForFingerprint,
       }),
-    [project.id, project.name, project.description, effectivePrefs],
+    [project.id, project.name, project.description, identityPrefsForFingerprint],
   );
   const gateForStudio = useMemo(() => {
     if (!researchSession) return null;
@@ -494,7 +437,7 @@ export function ProjectPromptStudio({
     () =>
       assessWorkspaceBrainState({
         project,
-        prefs: effectivePrefs,
+        prefs: storedPrefs ?? identityPrefsForFingerprint,
         session: researchSession,
         currentFingerprint: researchFingerprint,
         isAndroid: Platform.OS === 'android',
@@ -507,7 +450,8 @@ export function ProjectPromptStudio({
       }),
     [
       project,
-      effectivePrefs,
+      storedPrefs,
+      identityPrefsForFingerprint,
       researchSession,
       researchFingerprint,
       lastSearch,
@@ -516,6 +460,115 @@ export function ProjectPromptStudio({
       lastChannelAnalysis,
     ],
   );
+
+  const smartRecPrefs = autoSettingsEnabled ? brainState.recommendedSettings.recommendedPrefs : undefined;
+  const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'scientific';
+  const audienceDepth: PromptAudienceDepth =
+    storedPrefs?.audienceDepth ?? smartRecPrefs?.audienceDepth ?? 'broad';
+  const longLength: LongPromptLength =
+    storedPrefs?.longLength ?? smartRecPrefs?.longLength ?? '12-15m';
+  const shortLength: ShortPromptLength =
+    storedPrefs?.shortLength ?? smartRecPrefs?.shortLength ?? '45-60s';
+  const requireWebVerification =
+    storedPrefs?.requireWebVerification ?? smartRecPrefs?.requireWebVerification ?? true;
+  const includeChannelIdentity =
+    storedPrefs?.includeChannelIdentity ?? smartRecPrefs?.includeChannelIdentity ?? true;
+  const includeCosyVoicePlan =
+    storedPrefs?.includeCosyVoicePlan ?? smartRecPrefs?.includeCosyVoicePlan ?? true;
+  const pillar: ChannelPillarId = storedPrefs?.pillar ?? 'auto';
+  const narrativeMode: NarrativeModeId = storedPrefs?.narrativeMode ?? 'auto';
+  const productionLevel: ProductionLevelId =
+    storedPrefs?.productionLevel ?? smartRecPrefs?.productionLevel ?? 'standard';
+
+  const effectivePrefs: ProjectStudioPrefs = useMemo(
+    () => ({
+      ...storedPrefs,
+      promptSourceMode,
+      workflow,
+      mode,
+      tone,
+      audienceDepth,
+      longLength,
+      shortLength,
+      requireWebVerification,
+      includeChannelIdentity,
+      includeCosyVoicePlan,
+      pillar,
+      narrativeMode,
+      productionLevel,
+      persianStyle,
+      includeProjectLinksInManual,
+      autoSettingsEnabled,
+      customFocus,
+      selectedAngle,
+      selectedThumbnailText,
+      selectedThumbnailVisual,
+      selectedOpeningHook,
+      selectedOpeningCode,
+      manualTopic,
+      manualBrief,
+      updatedAt: storedPrefs?.updatedAt ?? 0,
+    }),
+    [
+      storedPrefs,
+      promptSourceMode,
+      workflow,
+      mode,
+      tone,
+      audienceDepth,
+      longLength,
+      shortLength,
+      requireWebVerification,
+      includeChannelIdentity,
+      includeCosyVoicePlan,
+      pillar,
+      narrativeMode,
+      productionLevel,
+      persianStyle,
+      includeProjectLinksInManual,
+      autoSettingsEnabled,
+      customFocus,
+      selectedAngle,
+      selectedThumbnailText,
+      selectedThumbnailVisual,
+      selectedOpeningHook,
+      selectedOpeningCode,
+      manualTopic,
+      manualBrief,
+    ],
+  );
+  const effectiveSmartRec = useMemo(
+    () =>
+      recommendSmartStudioSettings({
+        topic: isManualMode && manualTopic.trim() ? manualTopic : project.name,
+        brief: isManualMode && manualBrief.trim() ? manualBrief : (project.description ?? ''),
+        prefs: effectivePrefs,
+        channelIdentity: brainState.channelIdentity,
+        synthesis: brainState.synthesis,
+        semanticAxes: brainState.semanticAxes,
+      }),
+    [
+      isManualMode,
+      manualTopic,
+      manualBrief,
+      project.name,
+      project.description,
+      effectivePrefs,
+      brainState.channelIdentity,
+      brainState.synthesis,
+      brainState.semanticAxes,
+    ],
+  );
+
+  const isFullProductionWorkflow =
+    !isManualMode &&
+    Boolean(storedResearchSession) &&
+    (workflow === 'single' || workflow === 'phase2') &&
+    (mode === 'long' || mode === 'short');
+  const effectiveIncludeChannelIdentity = isFullProductionWorkflow ? true : includeChannelIdentity;
+  const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
+  const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
+
   const activeExternalScriptAudit = currentExternalAuditState?.result ?? null;
   const externalScriptAuditError = currentExternalAuditState?.error ?? '';
   const externalScriptAuditNotice = currentExternalAuditState?.notice ?? '';
@@ -1511,100 +1564,26 @@ export function ProjectPromptStudio({
           )}
         </View>
       ) : (
-        <View style={{ gap: 10 }}>
-          <View
-            style={[
-              styles.brainInsightStrip,
-              brainState.topicDriftDetected ||
-              brainState.channelIdentity.editorialWarningsFa.length > 0
-                ? { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft }
-                : { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft },
-            ]}
-          >
-            <View style={styles.brainBannerHead}>
-              <View style={styles.brainBannerTitleRow}>
-                <Brain
-                  size={14}
-                  color={
-                    brainState.topicDriftDetected ||
-                    brainState.channelIdentity.editorialWarningsFa.length > 0
-                      ? palette.amber
-                      : palette.accent
-                  }
-                  strokeWidth={2}
-                />
-                <Text style={[styles.brainBannerTitle, styles.faRtl]}>
-                  {displayFaText(
-                    brainState.topicDriftDetected
-                      ? 'هشدار انحراف موضوع بین پروژه و نشست پژوهش'
-                      : 'تحلیل بین‌تبی و هویت کانال (V2.1)',
-                  )}
-                </Text>
-              </View>
-              <Text style={[styles.brainBannerBadge, styles.faRtl]}>
-                {displayFaText(
-                  brainState.matchedCacheCount > 0
-                    ? `${brainState.matchedCacheCount} تب هم‌موضوع · هویت ${brainState.channelIdentity.editorialFitScore}٪`
-                    : `هویت ${brainState.channelIdentity.editorialFitScore}٪`,
-                )}
-              </Text>
-            </View>
-            <Text
-              style={[
-                brainState.topicDriftDetected ||
-                brainState.channelIdentity.editorialWarningsFa.length > 0
-                  ? styles.brainBannerWarnText
-                  : styles.brainBannerSubText,
-                !brainState.topicDriftDetected &&
-                  brainState.channelIdentity.editorialWarningsFa.length === 0 && {
-                    color: palette.faText,
-                  },
-                styles.faRtl,
-              ]}
-              numberOfLines={2}
-            >
-              {displayFaText(
-                brainState.topicDriftDetected && brainState.topicDriftDetailFa
-                  ? brainState.topicDriftDetailFa
-                  : brainState.channelIdentity.editorialWarningsFa[0]
-                    ? `${brainState.channelIdentity.editorialWarningsFa[0]} — ${brainState.channelIdentity.crossTabSynthesisFa}`
-                    : brainState.channelIdentity.crossTabSynthesisFa,
-              )}
-            </Text>
-            <Text style={[styles.brainBannerSubText, styles.faRtl]} numberOfLines={2}>
-              {displayFaText(
-                [
-                  `${brainState.channelIdentity.pillarLabelFa} · ${brainState.channelIdentity.narrativeModeLabelFa}`,
-                  brainState.synthesis?.titleArchetypes[0]
-                    ? `تیتر غالب: ${brainState.synthesis.titleArchetypes[0].pattern}`
-                    : '',
-                  brainState.synthesis?.audienceQuestions[0]
-                    ? `سوال مخاطب: «${brainState.synthesis.audienceQuestions[0].slice(0, 64)}»`
-                    : `CosyVoice: ${brainState.channelIdentity.recommendedCosyCodes.slice(0, 4).join(', ')}`,
-                ]
-                  .filter(Boolean)
-                  .join(' · '),
-              )}
-            </Text>
-          </View>
-
-          <ManualResearchPipelineCard
-            projectId={project.id}
-            projectName={project.name}
-            projectDescription={project.description ?? ''}
-            prefs={effectivePrefs}
-            resolvedPillar={built.resolvedPillar.id}
-            resolvedNarrativeMode={built.resolvedNarrativeMode.id}
-            selectedCosyCodes={built.embeddedCosyVoiceCodes}
-            creatorSeedReferences={creatorSeedReferences}
-            session={researchSession}
-            onSaveSession={(nextSession) => {
-              setProjectResearchSession(project.id, nextSession);
-              setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
-            }}
-            onClearNotice={resetFeedback}
-          />
-        </View>
+        <ManualResearchPipelineCard
+          projectId={project.id}
+          projectName={project.name}
+          projectDescription={project.description ?? ''}
+          prefs={effectivePrefs}
+          resolvedPillar={built.resolvedPillar.id}
+          resolvedNarrativeMode={built.resolvedNarrativeMode.id}
+          selectedCosyCodes={built.embeddedCosyVoiceCodes}
+          creatorSeedReferences={creatorSeedReferences}
+          session={researchSession}
+          onSaveSession={(nextSession) => {
+            setProjectResearchSession(project.id, nextSession);
+            setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
+          }}
+          onApplySmartSettings={(patch) => {
+            persistPrefs(patch);
+            resetFeedback();
+          }}
+          onClearNotice={resetFeedback}
+        />
       )}
     </View>
   );
@@ -1645,6 +1624,54 @@ export function ProjectPromptStudio({
           </View>
         </View>
       )}
+      {/* Smart Auto-Settings Sync Row (Internal Brain) */}
+      <View style={styles.glassCard}>
+        <View style={styles.optionsRow}>
+          <PressableFeedback
+            accessibilityRole="switch"
+            accessibilityState={{ checked: autoSettingsEnabled }}
+            onPress={() => {
+              const next = !autoSettingsEnabled;
+              persistPrefs({ autoSettingsEnabled: next });
+              resetFeedback();
+            }}
+            style={[styles.toggleChip, autoSettingsEnabled && styles.toggleChipActive]}
+          >
+            <Brain
+              size={14}
+              color={autoSettingsEnabled ? palette.live : palette.quiet}
+              strokeWidth={2}
+            />
+            <Text
+              style={[
+                styles.toggleText,
+                styles.faRtl,
+                autoSettingsEnabled && styles.toggleTextActive,
+              ]}
+            >
+              تنظیم خودکار هوشمند (مغز داخلی)
+            </Text>
+          </PressableFeedback>
+          {effectiveSmartRec.diffCount > 0 && (
+            <PressableFeedback
+              accessibilityRole="button"
+              onPress={() => {
+                persistPrefs(effectiveSmartRec.applyPatch);
+                resetFeedback();
+              }}
+              style={styles.lockStripBtnPrimary}
+            >
+              <Sparkles size={12} color={palette.black} strokeWidth={2.2} />
+              <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>
+                {displayFaText(`همگام‌سازی خودکار (${effectiveSmartRec.diffCount})`)}
+              </Text>
+            </PressableFeedback>
+          )}
+        </View>
+        <Text style={[styles.toneHint, styles.faRtl]}>
+          {displayFaText(effectiveSmartRec.summaryFa)}
+        </Text>
+      </View>
       {/* Core Script & Format Essentials */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
@@ -4997,13 +5024,6 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       color: palette.faText,
       fontSize: 11,
       lineHeight: 16,
-    },
-    brainInsightStrip: {
-      borderRadius: 13,
-      borderWidth: 1,
-      paddingHorizontal: 12,
-      paddingVertical: 9,
-      gap: 4,
     },
     lockStrip: {
       borderRadius: 14,
