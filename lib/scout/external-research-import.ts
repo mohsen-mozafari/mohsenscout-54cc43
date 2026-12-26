@@ -2479,8 +2479,7 @@ export function validateAndImportScriptAuditResponse(params: {
     const cleanTitleFa = issue.titleFa?.trim() || '';
     const cleanDetail = issue.detail?.trim() || '';
     const cleanDetailFa = issue.detailFa?.trim() || '';
-    const rawTitleEn =
-      cleanTitle && !/[\u0600-\u06FF]/.test(cleanTitle) ? cleanTitle : undefined;
+    const rawTitleEn = cleanTitle && !/[\u0600-\u06FF]/.test(cleanTitle) ? cleanTitle : undefined;
     const rawDetailEn =
       cleanDetail && !/[\u0600-\u06FF]/.test(cleanDetail) ? cleanDetail : undefined;
     return {

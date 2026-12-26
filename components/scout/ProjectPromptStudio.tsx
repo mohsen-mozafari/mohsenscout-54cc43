@@ -1174,31 +1174,31 @@ export function ProjectPromptStudio({
                 : kind === 'fix'
                   ? `${slug}-fix-prompt.txt`
                   : `${slug}-prompt.txt`;
-      try {
-        const saved = await exportUtf8TextFile(filename, content, 'text/plain;charset=utf-8');
-        if (!mountedRef.current) return;
-        if (!saved.ok) {
-          await Clipboard.setStringAsync(content).catch(() => undefined);
-          setCopyError(
-            saved.error ??
-              (Platform.OS === 'web'
-                ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
-                : 'ذخیره فایل انجام نشد؛ متن کامل در کلیپ‌بورد کپی شد.'),
-            targetProjectId,
-          );
-        }
-      } catch (err: unknown) {
+    try {
+      const saved = await exportUtf8TextFile(filename, content, 'text/plain;charset=utf-8');
+      if (!mountedRef.current) return;
+      if (!saved.ok) {
         await Clipboard.setStringAsync(content).catch(() => undefined);
-        if (mountedRef.current) {
-          setCopyError(
-            err instanceof Error
-              ? `خطا در خروجی فایل (${err.message}) — متن در کلیپ‌بورد کپی شد.`
-              : 'ذخیره فایل با خطا مواجه شد؛ متن کامل در کلیپ‌بورد کپی شد.',
-            targetProjectId,
-          );
-        }
+        setCopyError(
+          saved.error ??
+            (Platform.OS === 'web'
+              ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
+              : 'ذخیره فایل انجام نشد؛ متن کامل در کلیپ‌بورد کپی شد.'),
+          targetProjectId,
+        );
       }
-    };
+    } catch (err: unknown) {
+      await Clipboard.setStringAsync(content).catch(() => undefined);
+      if (mountedRef.current) {
+        setCopyError(
+          err instanceof Error
+            ? `خطا در خروجی فایل (${err.message}) — متن در کلیپ‌بورد کپی شد.`
+            : 'ذخیره فایل با خطا مواجه شد؛ متن کامل در کلیپ‌بورد کپی شد.',
+          targetProjectId,
+        );
+      }
+    }
+  };
 
   const handlePasteScriptFromClipboard = async () => {
     const targetProjectId = project.id;
@@ -1579,7 +1579,10 @@ export function ProjectPromptStudio({
         const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
         if (enTopic && enTopic !== topicToTranslate.trim() && !hasPersianScript(enTopic)) {
           persistPrefs(
-            { ...(latestPrefs ? { manualBrief: latestPrefs.manualBrief } : {}), manualTopic: enTopic },
+            {
+              ...(latestPrefs ? { manualBrief: latestPrefs.manualBrief } : {}),
+              manualTopic: enTopic,
+            },
             targetProjectId,
           );
           topicUpdated = true;
@@ -1592,7 +1595,10 @@ export function ProjectPromptStudio({
         const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
         if (enBrief && enBrief !== briefToTranslate.trim() && !hasPersianScript(enBrief)) {
           persistPrefs(
-            { ...(latestPrefs ? { manualTopic: latestPrefs.manualTopic } : {}), manualBrief: enBrief },
+            {
+              ...(latestPrefs ? { manualTopic: latestPrefs.manualTopic } : {}),
+              manualBrief: enBrief,
+            },
             targetProjectId,
           );
           briefUpdated = true;
@@ -1601,7 +1607,11 @@ export function ProjectPromptStudio({
         }
       }
       if (isSameActiveProject(targetProjectId)) {
-        if ((topicUpdated || briefUpdated) && !topicUnchangedOrPersian && !briefUnchangedOrPersian) {
+        if (
+          (topicUpdated || briefUpdated) &&
+          !topicUnchangedOrPersian &&
+          !briefUnchangedOrPersian
+        ) {
           setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
           resetFeedback();
         } else if (topicUpdated || briefUpdated) {
@@ -3440,10 +3450,7 @@ export function ProjectPromptStudio({
             </View>
           </View>
 
-          <View
-            key={previewTab}
-            style={isWideDesktop ? styles.desktopOutputScroll : undefined}
-          >
+          <View key={previewTab} style={isWideDesktop ? styles.desktopOutputScroll : undefined}>
             {previewTab === 'check' ? (
               <ScrollView
                 style={isWideDesktop ? styles.desktopOutputScroll : undefined}

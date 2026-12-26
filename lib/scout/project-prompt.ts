@@ -2568,8 +2568,7 @@ function buildRoleSection(
   const anchorBrief = cleanEnLine(episodeAnchor?.brief, 280);
   if (anchorBrief) anchorLines.push(`- **Creator Brief:** ${anchorBrief}`);
   const anchorAngle =
-    cleanEnLine(selectedAngle, 180) ||
-    cleanEnLine(episodeBriefFallback?.unfairAdvantageAngle, 220);
+    cleanEnLine(selectedAngle, 180) || cleanEnLine(episodeBriefFallback?.unfairAdvantageAngle, 220);
   if (anchorAngle) anchorLines.push(`- **Winning Angle to Beat Competitors:** ${anchorAngle}`);
   const anchorHook =
     cleanEnLine(phase2Handoff?.openingHook, 200) ||

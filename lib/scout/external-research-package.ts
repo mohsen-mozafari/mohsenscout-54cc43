@@ -1216,7 +1216,8 @@ export function buildFollowupRequestPackage(params: {
 const SENSITIVE_TRAGEDY_AUDIT_RE =
   /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|lost their lives|loss of life|lose their lives|perish|victims|memorial|mourning|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
 
-const ESA_WEBB_AUDIT_RE = /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
+const ESA_WEBB_AUDIT_RE =
+  /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
 
 function formatSourceLineForAudit(text: string): string {
   const trimmed = text.replace(/\s+/g, ' ').trim();
@@ -1581,11 +1582,17 @@ export function buildScriptAuditRequestPackage(params: {
             : '',
           params.episodeBrief.keyPhysicalMechanisms &&
           params.episodeBrief.keyPhysicalMechanisms.length > 0
-            ? `- **Key Physical Mechanisms**: ${params.episodeBrief.keyPhysicalMechanisms.map((m) => formatSourceLineForAudit(m)).filter(Boolean).join(' ; ')}`
+            ? `- **Key Physical Mechanisms**: ${params.episodeBrief.keyPhysicalMechanisms
+                .map((m) => formatSourceLineForAudit(m))
+                .filter(Boolean)
+                .join(' ; ')}`
             : '',
           params.episodeBrief.commonMisconceptions &&
           params.episodeBrief.commonMisconceptions.length > 0
-            ? `- **Common Misconceptions to Avoid/Correct**: ${params.episodeBrief.commonMisconceptions.map((m) => formatSourceLineForAudit(m)).filter(Boolean).join(' ; ')}`
+            ? `- **Common Misconceptions to Avoid/Correct**: ${params.episodeBrief.commonMisconceptions
+                .map((m) => formatSourceLineForAudit(m))
+                .filter(Boolean)
+                .join(' ; ')}`
             : '',
         ]
           .filter(Boolean)
@@ -1595,7 +1602,10 @@ export function buildScriptAuditRequestPackage(params: {
       ? `## Structured Claim–Evidence Ledger (Check Caveats & Unresolved Refs)\n${factClaimLines.join('\n')}`
       : '',
     params.keyFacts && params.keyFacts.length > 0
-      ? `## Reference Facts (From Project Research Session)\n${params.keyFacts.map((f) => `- ${formatSourceLineForAudit(f)}`).filter((l) => l !== '- ').join('\n')}`
+      ? `## Reference Facts (From Project Research Session)\n${params.keyFacts
+          .map((f) => `- ${formatSourceLineForAudit(f)}`)
+          .filter((l) => l !== '- ')
+          .join('\n')}`
       : '',
     combinedRefUrls.length > 0
       ? `## Reference URLs (Unverified AI/Local References — Do NOT Treat as Independently Confirmed)\n${combinedRefUrls.map((u) => `- ${u}`).join('\n')}`

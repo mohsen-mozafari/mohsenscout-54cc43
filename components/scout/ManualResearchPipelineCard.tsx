@@ -509,7 +509,14 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       currentTopic: topic,
       allSessions: reconstructed,
     });
-  }, [projectId, topic, otherSessionsSignature, resolvedPillar, resolvedNarrativeMode, selectedCosyCodes]);
+  }, [
+    projectId,
+    topic,
+    otherSessionsSignature,
+    resolvedPillar,
+    resolvedNarrativeMode,
+    selectedCosyCodes,
+  ]);
   const claimMatrix = useMemo(() => buildClaimEvidenceMatrix(session), [session]);
   const hookCommentClusters = useMemo(
     () => clusterHookAndCommentGaps(session?.researchSnapshot),
@@ -925,9 +932,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       setActiveImportStage('discovery');
       await deliverPackage(pkg.fileName, pkg.content, copyOnly);
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'ساخت بسته مرحله ۱ با خطا مواجه شد.',
-      );
+      setErrorMsg(err instanceof Error ? err.message : 'ساخت بسته مرحله ۱ با خطا مواجه شد.');
     } finally {
       exportInFlightRef.current = false;
     }
@@ -982,9 +987,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       setActiveImportStage('curation');
       await deliverPackage(pkg.fileName, pkg.content, copyOnly);
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'ساخت بسته ممیزی مرحله ۳ با خطا مواجه شد.',
-      );
+      setErrorMsg(err instanceof Error ? err.message : 'ساخت بسته ممیزی مرحله ۳ با خطا مواجه شد.');
     } finally {
       exportInFlightRef.current = false;
     }
@@ -1038,9 +1041,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       setActiveImportStage('followup');
       await deliverPackage(pkg.fileName, pkg.content, copyOnly);
     } catch (err: unknown) {
-      setErrorMsg(
-        err instanceof Error ? err.message : 'ساخت بسته پیگیری با خطا مواجه شد.',
-      );
+      setErrorMsg(err instanceof Error ? err.message : 'ساخت بسته پیگیری با خطا مواجه شد.');
     } finally {
       exportInFlightRef.current = false;
     }
@@ -1055,687 +1056,691 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     importInFlightRef.current = true;
     const targetProjectId = targetProjectIdOverride ?? projectId;
     try {
-    const isTargetCurrent = () =>
-      mountedRef.current && latestProjectIdRef.current === targetProjectId;
-    const targetSession =
-      targetProjectId === projectId
-        ? session
-        : useResearch.getState().researchSessionsByProject[targetProjectId];
-    const targetRuntimeStore = usePipelineRuntime.getState();
-    const setTargetError = (val: string) => patchRuntimeFor(targetProjectId, { errorMsg: val });
-    const setTargetValidationError = (s: ImportStage, err: string | null) =>
-      targetRuntimeStore.setLastValidationError(targetProjectId, s, err);
-    const setTargetDraft = (s: ImportStage, val: string) =>
-      targetRuntimeStore.setImportDraft(targetProjectId, s, val);
-    const setTargetPickedFile = (s: ImportStage, meta: { name: string; bytes: number } | null) =>
-      targetRuntimeStore.setLastPickedFile(targetProjectId, s, meta);
-    const saveTargetSession = (next: ExternalResearchSession) => {
-      if (targetProjectId === projectId) {
-        onSaveSession(next);
-      } else {
-        useResearch.getState().setProjectResearchSession(targetProjectId, next);
-      }
-    };
-    const buildTargetSession = (
-      patch: Partial<ExternalResearchSession>,
-      options?: { resetOnFingerprintChange?: boolean },
-    ): ExternalResearchSession => {
-      if (targetProjectId === projectId) {
-        return ensureBaseSession(patch, options);
-      }
-      const base = targetSession ?? ensureBaseSession({}, options);
-      return {
-        ...base,
-        ...patch,
-        completedAt: new Date().toISOString(),
+      const isTargetCurrent = () =>
+        mountedRef.current && latestProjectIdRef.current === targetProjectId;
+      const targetSession =
+        targetProjectId === projectId
+          ? session
+          : useResearch.getState().researchSessionsByProject[targetProjectId];
+      const targetRuntimeStore = usePipelineRuntime.getState();
+      const setTargetError = (val: string) => patchRuntimeFor(targetProjectId, { errorMsg: val });
+      const setTargetValidationError = (s: ImportStage, err: string | null) =>
+        targetRuntimeStore.setLastValidationError(targetProjectId, s, err);
+      const setTargetDraft = (s: ImportStage, val: string) =>
+        targetRuntimeStore.setImportDraft(targetProjectId, s, val);
+      const setTargetPickedFile = (s: ImportStage, meta: { name: string; bytes: number } | null) =>
+        targetRuntimeStore.setLastPickedFile(targetProjectId, s, meta);
+      const saveTargetSession = (next: ExternalResearchSession) => {
+        if (targetProjectId === projectId) {
+          onSaveSession(next);
+        } else {
+          useResearch.getState().setProjectResearchSession(targetProjectId, next);
+        }
       };
-    };
-    const flashTargetNotice = (msg: string) => {
-      patchRuntimeFor(targetProjectId, { errorMsg: '', noticeMsg: msg });
-      if (isTargetCurrent()) onClearNotice?.();
-    };
+      const buildTargetSession = (
+        patch: Partial<ExternalResearchSession>,
+        options?: { resetOnFingerprintChange?: boolean },
+      ): ExternalResearchSession => {
+        if (targetProjectId === projectId) {
+          return ensureBaseSession(patch, options);
+        }
+        const base = targetSession ?? ensureBaseSession({}, options);
+        return {
+          ...base,
+          ...patch,
+          completedAt: new Date().toISOString(),
+        };
+      };
+      const flashTargetNotice = (msg: string) => {
+        patchRuntimeFor(targetProjectId, { errorMsg: '', noticeMsg: msg });
+        if (isTargetCurrent()) onClearNotice?.();
+      };
 
-    const trimmed = rawText.trim();
-    if (!trimmed) {
-      setTargetError('متن پاسخ AI خالی است.');
-      return;
-    }
-    if (stage === 'discovery') {
-      const discPkg = findLatestPackage(targetSession, 'discovery');
-      const expectedId = discPkg?.requestId ?? targetSession?.activeRequestId;
-      if (!expectedId) {
-        setTargetError('ابتدا بسته مرحله ۱ را بسازید تا requestId ثبت شود.');
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        setTargetError('متن پاسخ AI خالی است.');
         return;
       }
-      const expectedRound =
-        discPkg?.roundIndex ?? Math.max(1, (targetSession?.roundsCompleted ?? 0) + 1);
-      const acceptedRequestIds = collectAcceptedRequestIds(
-        targetSession,
-        'discovery',
-        expectedRound,
-        fingerprint,
-      );
-      const res = validateAndImportDiscoveryResponse({
-        rawText: trimmed,
-        topic,
-        expectedRequestId: expectedId,
-        acceptedRequestIds,
-        expectedProjectFingerprint: fingerprint,
-        expectedRoundIndex: expectedRound,
-      });
-      if (!res.ok || !res.plan) {
-        const joinedErr = res.errors.join(' | ');
-        setTargetValidationError('discovery', joinedErr);
-        setTargetError(`پاسخ مرحله ۱ رد شد: ${joinedErr}`);
+      if (stage === 'discovery') {
+        const discPkg = findLatestPackage(targetSession, 'discovery');
+        const expectedId = discPkg?.requestId ?? targetSession?.activeRequestId;
+        if (!expectedId) {
+          setTargetError('ابتدا بسته مرحله ۱ را بسازید تا requestId ثبت شود.');
+          return;
+        }
+        const expectedRound =
+          discPkg?.roundIndex ?? Math.max(1, (targetSession?.roundsCompleted ?? 0) + 1);
+        const acceptedRequestIds = collectAcceptedRequestIds(
+          targetSession,
+          'discovery',
+          expectedRound,
+          fingerprint,
+        );
+        const res = validateAndImportDiscoveryResponse({
+          rawText: trimmed,
+          topic,
+          expectedRequestId: expectedId,
+          acceptedRequestIds,
+          expectedProjectFingerprint: fingerprint,
+          expectedRoundIndex: expectedRound,
+        });
+        if (!res.ok || !res.plan) {
+          const joinedErr = res.errors.join(' | ');
+          setTargetValidationError('discovery', joinedErr);
+          setTargetError(`پاسخ مرحله ۱ رد شد: ${joinedErr}`);
+          return;
+        }
+        setTargetValidationError('discovery', null);
+        const boundId = res.matchedRequestId ?? expectedId;
+        const boundPlan: EngineExecutionPlan = {
+          ...res.plan,
+          source: 'external_ai_validated',
+          executionSource: 'external_ai_validated',
+          approvedRequestId: boundId,
+          approvedRoundIndex: expectedRound,
+          approvedFingerprint: fingerprint,
+          approvedResearchFingerprint: fingerprint,
+          userAdjustedFields: [],
+          followupUpdatedEngines: undefined,
+        };
+        const importRec: ResearchImportRecord = {
+          id: `disc_${boundId}`,
+          requestId: boundId,
+          stage: 'discovery',
+          roundIndex: expectedRound,
+          projectFingerprint: fingerprint,
+          researchFingerprint: fingerprint,
+          importedAt: new Date().toISOString(),
+          valid: true,
+          errors: [],
+          warnings: res.warnings,
+        };
+        const nextDraft = buildTargetSession({
+          workflowState: 'discovery_response_validated',
+          plan: boundPlan,
+          warnings: [...(targetSession?.warnings ?? []), ...res.warnings],
+          imports: [...(targetSession?.imports ?? []), importRec],
+        });
+        const discDiff = computeResearchImportDiff({
+          stage: 'discovery',
+          prevSession: targetSession,
+          nextSession: nextDraft,
+          invalidRefsRejected: 0,
+        });
+        const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: discDiff };
+        saveTargetSession(next);
+        patchRuntimeFor(targetProjectId, {
+          lastImportDiff: discDiff,
+          activeImportStage: null,
+          manualStep: null,
+          planOpen: false,
+        });
+        setTargetDraft('discovery', '');
+        setTargetPickedFile('discovery', null);
+        flashTargetNotice(
+          'پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. اکنون «اجرای ۴ موتور» را بزنید.',
+        );
         return;
       }
-      setTargetValidationError('discovery', null);
-      const boundId = res.matchedRequestId ?? expectedId;
-      const boundPlan: EngineExecutionPlan = {
-        ...res.plan,
-        source: 'external_ai_validated',
-        executionSource: 'external_ai_validated',
-        approvedRequestId: boundId,
-        approvedRoundIndex: expectedRound,
-        approvedFingerprint: fingerprint,
-        approvedResearchFingerprint: fingerprint,
-        userAdjustedFields: [],
-        followupUpdatedEngines: undefined,
-      };
-      const importRec: ResearchImportRecord = {
-        id: `disc_${boundId}`,
-        requestId: boundId,
-        stage: 'discovery',
-        roundIndex: expectedRound,
-        projectFingerprint: fingerprint,
-        researchFingerprint: fingerprint,
-        importedAt: new Date().toISOString(),
-        valid: true,
-        errors: [],
-        warnings: res.warnings,
-      };
-      const nextDraft = buildTargetSession({
-        workflowState: 'discovery_response_validated',
-        plan: boundPlan,
-        warnings: [...(targetSession?.warnings ?? []), ...res.warnings],
-        imports: [...(targetSession?.imports ?? []), importRec],
-      });
-      const discDiff = computeResearchImportDiff({
-        stage: 'discovery',
-        prevSession: targetSession,
-        nextSession: nextDraft,
-        invalidRefsRejected: 0,
-      });
-      const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: discDiff };
-      saveTargetSession(next);
-      patchRuntimeFor(targetProjectId, {
-        lastImportDiff: discDiff,
-        activeImportStage: null,
-        manualStep: null,
-        planOpen: false,
-      });
-      setTargetDraft('discovery', '');
-      setTargetPickedFile('discovery', null);
-      flashTargetNotice(
-        'پلان مرحله ۱ با موفقیت اعتبارسنجی و بارگذاری شد. اکنون «اجرای ۴ موتور» را بزنید.',
-      );
-      return;
-    }
 
-    if (stage === 'curation') {
-      const targetSnapshotLink = verifySnapshotLinkage({
+      if (stage === 'curation') {
+        const targetSnapshotLink = verifySnapshotLinkage({
+          session: targetSession,
+          currentFingerprint: fingerprint,
+        });
+        if (!targetSnapshotLink.linked) {
+          setTargetError(
+            targetSnapshotLink.reasonFa ||
+              'ابتدا مرحله ۱ و مرحله ۲ را کامل کنید تا Snapshot واقعی ساخته شود.',
+          );
+          return;
+        }
+        const expectedId =
+          findLatestPackage(targetSession, 'curation')?.requestId ?? targetSession?.activeRequestId;
+        if (!expectedId || !targetSession?.researchSnapshot) {
+          setTargetError('ابتدا بسته مرحله ۳ (Stage B) را بر پایه Snapshot واقعی بسازید.');
+          return;
+        }
+        const curationRound =
+          (targetSession.imports?.filter(
+            (imp) =>
+              imp.stage === 'curation' &&
+              imp.valid &&
+              fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
+          ).length ?? 0) + 1;
+        const acceptedRequestIds = collectAcceptedRequestIds(
+          targetSession,
+          'curation',
+          curationRound,
+          fingerprint,
+        );
+        const res = validateAndImportCurationResponse({
+          rawText: trimmed,
+          expectedRequestId: expectedId,
+          acceptedRequestIds,
+          expectedProjectFingerprint: fingerprint,
+          expectedRoundIndex: curationRound,
+          snapshot: targetSession.researchSnapshot,
+        });
+        if (!res.ok || !res.audit) {
+          const joinedErr = res.errors.join(' | ');
+          setTargetValidationError('curation', joinedErr);
+          setTargetError(`پاسخ مرحله ۲ رد شد: ${joinedErr}`);
+          return;
+        }
+        setTargetValidationError('curation', null);
+        const boundId = res.matchedRequestId ?? expectedId;
+        const isRecuration = Boolean(targetSession.pendingRecuration);
+        const seenCanonicalExternal = new Set<string>();
+        const mergedExternal = [
+          ...(isRecuration ? targetSession.externalSources : []),
+          ...res.externalSources,
+        ].filter((src) => {
+          const key = src.canonicalUrl ?? canonicalizeWebUrl(src.url);
+          if (seenCanonicalExternal.has(key)) return false;
+          seenCanonicalExternal.add(key);
+          return true;
+        });
+        const rejectedKeysOnRecuration = new Set<string>();
+        for (const r of res.audit.rejectedItems) {
+          if (r.idOrHandle?.trim()) rejectedKeysOnRecuration.add(r.idOrHandle.trim().toLowerCase());
+          if (r.label?.trim()) rejectedKeysOnRecuration.add(r.label.trim().toLowerCase());
+        }
+        const prevAcceptedVideosMap = new Map<
+          string,
+          ExternalResearchSession['audit']['acceptedVideos'][number]
+        >();
+        if (isRecuration) {
+          for (const v of targetSession.audit.acceptedVideos) {
+            if (rejectedKeysOnRecuration.has(v.videoId.toLowerCase())) continue;
+            prevAcceptedVideosMap.set(v.videoId, v);
+          }
+        }
+        for (const v of res.audit.acceptedVideos) {
+          prevAcceptedVideosMap.set(v.videoId, v);
+        }
+        const prevAcceptedChannelsMap = new Map<
+          string,
+          ExternalResearchSession['audit']['acceptedChannels'][number]
+        >();
+        if (isRecuration) {
+          for (const c of targetSession.audit.acceptedChannels) {
+            if (rejectedKeysOnRecuration.has(c.channelId.toLowerCase())) continue;
+            prevAcceptedChannelsMap.set(c.channelId, c);
+          }
+        }
+        for (const c of res.audit.acceptedChannels) {
+          prevAcceptedChannelsMap.set(c.channelId, c);
+        }
+        const prevWebFindingsMap = new Map<
+          string,
+          ExternalResearchSession['audit']['webFindings'][number]
+        >();
+        if (isRecuration) {
+          for (const w of targetSession.audit.webFindings) {
+            const canon = canonicalizeWebUrl(w.url).toLowerCase();
+            if (
+              rejectedKeysOnRecuration.has(canon) ||
+              rejectedKeysOnRecuration.has(w.url.toLowerCase())
+            )
+              continue;
+            prevWebFindingsMap.set(canon, w);
+          }
+        }
+        for (const w of res.audit.webFindings) {
+          const canon = canonicalizeWebUrl(w.url).toLowerCase();
+          prevWebFindingsMap.set(canon, w);
+        }
+        const prevRejectedMap = new Map<
+          string,
+          ExternalResearchSession['audit']['rejectedItems'][number]
+        >();
+        if (isRecuration) {
+          for (const r of targetSession.audit.rejectedItems) {
+            const rk = (r.idOrHandle || r.label).trim().toLowerCase();
+            if (rk) prevRejectedMap.set(rk, r);
+          }
+        }
+        for (const r of res.audit.rejectedItems) {
+          const rk = (r.idOrHandle || r.label).trim().toLowerCase();
+          if (rk) prevRejectedMap.set(rk, r);
+        }
+        const existingClaimKeysOnRecuration = new Set(
+          (isRecuration ? (targetSession.audit.factClaims ?? []) : []).map((fc) =>
+            fc.claim.trim().toLowerCase(),
+          ),
+        );
+        const mergedAnglesOnRecuration = (() => {
+          const seen = new Set<string>();
+          const combined: NonNullable<ExternalResearchSession['audit']['candidateAngles']> = [];
+          for (const angle of [
+            ...(res.audit.candidateAngles ?? []),
+            ...(targetSession.audit.candidateAngles ?? []),
+          ]) {
+            const key = angle.title.trim().toLowerCase();
+            if (!key || seen.has(key)) continue;
+            seen.add(key);
+            combined.push(angle);
+          }
+          return combined.length > 0 ? combined : undefined;
+        })();
+        const mergedAudit = isRecuration
+          ? {
+              ...res.audit,
+              acceptedVideos: [...prevAcceptedVideosMap.values()],
+              acceptedChannels: [...prevAcceptedChannelsMap.values()],
+              webFindings: [...prevWebFindingsMap.values()],
+              rejectedItems: [...prevRejectedMap.values()],
+              factClaims: [
+                ...(targetSession.audit.factClaims ?? []),
+                ...(res.audit.factClaims ?? []).filter(
+                  (fc) => !existingClaimKeysOnRecuration.has(fc.claim.trim().toLowerCase()),
+                ),
+              ],
+              crossEngineInsights: unionStringArrays(
+                targetSession.audit.crossEngineInsights,
+                res.audit.crossEngineInsights,
+              ),
+              channelInsights: unionStringArrays(
+                targetSession.audit.channelInsights,
+                res.audit.channelInsights,
+              ),
+              titleAndHookSignals: unionStringArrays(
+                targetSession.audit.titleAndHookSignals,
+                res.audit.titleAndHookSignals,
+              ),
+              scienceGaps: unionStringArrays(
+                targetSession.audit.scienceGaps,
+                res.audit.scienceGaps,
+              ),
+              productionResearchNeeds: unionStringArrays(
+                targetSession.audit.productionResearchNeeds,
+                res.audit.productionResearchNeeds,
+              ),
+              missingRequirements: unionStringArrays(
+                targetSession.audit.missingRequirements,
+                res.audit.missingRequirements,
+              ),
+              candidateAngles: mergedAnglesOnRecuration,
+              gapProgress: mergeGapProgress(targetSession.audit.gapProgress, res.audit.gapProgress),
+              episodeBrief: res.audit.episodeBrief ?? targetSession.audit.episodeBrief,
+            }
+          : res.audit;
+        const curationGate = evaluateLocalCompletenessGate({
+          snapshot: targetSession.researchSnapshot,
+          session: {
+            ...targetSession,
+            audit: mergedAudit,
+            externalSources: mergedExternal,
+          },
+          isAndroid,
+          hasYouTubeApiKey: hasYtKey,
+          quotaLimited: isSnapshotQuotaLimited(targetSession.researchSnapshot),
+          userOverride: targetSession.completenessOverride,
+          currentFingerprint: fingerprint,
+        });
+        const counts = computeCounts({
+          snapshot: targetSession.researchSnapshot,
+          audit: mergedAudit,
+          externalSources: mergedExternal,
+          invalidRefsRejected: res.invalidRefsRejected,
+          executionLog: targetSession.executionLog,
+        });
+        const importRec: ResearchImportRecord = {
+          id: `cur_${boundId}`,
+          requestId: boundId,
+          stage: 'curation',
+          roundIndex: curationRound,
+          projectFingerprint: fingerprint,
+          researchFingerprint: fingerprint,
+          snapshotCapturedAt: targetSession.researchSnapshot.collectedAt,
+          snapshotPlanRequestId: targetSession.researchSnapshot.planRequestId,
+          importedAt: new Date().toISOString(),
+          valid: true,
+          errors: [],
+          warnings: res.warnings,
+          invalidRefsRejected: res.invalidRefsRejected,
+        };
+        const selectedCount =
+          mergedAudit.acceptedVideos.length + mergedAudit.acceptedChannels.length;
+        const prevNegCount = targetSession.negativeConstraints?.length ?? 0;
+        const nextNegativeConstraints = buildNegativeConstraintsFromAudit(
+          mergedAudit,
+          targetSession.negativeConstraints ?? [],
+        );
+        const addedNegCount = Math.max(0, nextNegativeConstraints.length - prevNegCount);
+        const nextDraft = buildTargetSession({
+          workflowState: curationGate.sufficiencyMet
+            ? 'ready_for_prompt'
+            : 'curation_response_validated',
+          roundsCompleted: Math.max(targetSession.roundsCompleted ?? 0, curationRound),
+          audit: mergedAudit,
+          externalSources: mergedExternal,
+          negativeConstraints: nextNegativeConstraints,
+          counts,
+          sufficiencyMet: curationGate.sufficiencyMet,
+          sufficiencyStatus: curationGate.status,
+          sufficiencyReason: curationGate.summaryFa,
+          completenessGate: curationGate,
+          pendingRecuration: false,
+          pendingRecurationReasonFa: undefined,
+          warnings: Array.from(new Set([...(targetSession.warnings ?? []), ...res.warnings])),
+          imports: [...(targetSession.imports ?? []), importRec],
+        });
+        const curationDiff = computeResearchImportDiff({
+          stage: 'curation',
+          prevSession: targetSession,
+          nextSession: nextDraft,
+          invalidRefsRejected: res.invalidRefsRejected,
+          negativeConstraintsAdded: addedNegCount,
+        });
+        const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: curationDiff };
+        saveTargetSession(next);
+        patchRuntimeFor(targetProjectId, {
+          lastImportDiff: curationDiff,
+          activeImportStage: null,
+          manualStep: null,
+          auditOpen: true,
+        });
+        setTargetDraft('curation', '');
+        setTargetPickedFile('curation', null);
+        flashTargetNotice(
+          `پاسخ مرحله ۲ ثبت شد (${selectedCount} ارجاع معتبر، ${mergedExternal.length} منبع وب، ${res.invalidRefsRejected} ارجاع جعلی ردشده).`,
+        );
+        return;
+      }
+
+      // followup stage (strictly guarded by Stage 4 authorization)
+      const targetStage4Auth = verifyStage4Authorization({
         session: targetSession,
         currentFingerprint: fingerprint,
       });
-      if (!targetSnapshotLink.linked) {
+      if (!targetSession || !targetStage4Auth.authorized) {
         setTargetError(
-          targetSnapshotLink.reasonFa ||
-            'ابتدا مرحله ۱ و مرحله ۲ را کامل کنید تا Snapshot واقعی ساخته شود.',
+          targetStage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ پژوهش را کامل کنید.',
         );
         return;
       }
       const expectedId =
-        findLatestPackage(targetSession, 'curation')?.requestId ?? targetSession?.activeRequestId;
-      if (!expectedId || !targetSession?.researchSnapshot) {
-        setTargetError('ابتدا بسته مرحله ۳ (Stage B) را بر پایه Snapshot واقعی بسازید.');
+        findLatestPackage(targetSession, 'followup')?.requestId ?? targetSession?.activeRequestId;
+      if (!expectedId) {
+        setTargetError('ابتدا بسته پیگیری را بسازید.');
         return;
       }
-      const curationRound =
-        (targetSession.imports?.filter(
-          (imp) =>
-            imp.stage === 'curation' &&
-            imp.valid &&
-            fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
-        ).length ?? 0) + 1;
+      const nextRound = computeNextFollowupRoundIndex(targetSession.roundsCompleted);
       const acceptedRequestIds = collectAcceptedRequestIds(
         targetSession,
-        'curation',
-        curationRound,
+        'followup',
+        nextRound,
         fingerprint,
       );
-      const res = validateAndImportCurationResponse({
+      const res = validateAndImportFollowupResponse({
         rawText: trimmed,
         expectedRequestId: expectedId,
         acceptedRequestIds,
         expectedProjectFingerprint: fingerprint,
-        expectedRoundIndex: curationRound,
+        expectedRoundIndex: nextRound,
         snapshot: targetSession.researchSnapshot,
+        existingExternalSources: targetSession.externalSources,
       });
-      if (!res.ok || !res.audit) {
+      if (!res.ok || !res.data) {
         const joinedErr = res.errors.join(' | ');
-        setTargetValidationError('curation', joinedErr);
-        setTargetError(`پاسخ مرحله ۲ رد شد: ${joinedErr}`);
+        setTargetValidationError('followup', joinedErr);
+        setTargetError(`پاسخ پیگیری رد شد: ${joinedErr}`);
         return;
       }
-      setTargetValidationError('curation', null);
+      setTargetValidationError('followup', null);
       const boundId = res.matchedRequestId ?? expectedId;
-      const isRecuration = Boolean(targetSession.pendingRecuration);
-      const seenCanonicalExternal = new Set<string>();
-      const mergedExternal = [
-        ...(isRecuration ? targetSession.externalSources : []),
-        ...res.externalSources,
-      ].filter((src) => {
-        const key = src.canonicalUrl ?? canonicalizeWebUrl(src.url);
-        if (seenCanonicalExternal.has(key)) return false;
-        seenCanonicalExternal.add(key);
-        return true;
-      });
-      const rejectedKeysOnRecuration = new Set<string>();
-      for (const r of res.audit.rejectedItems) {
-        if (r.idOrHandle?.trim()) rejectedKeysOnRecuration.add(r.idOrHandle.trim().toLowerCase());
-        if (r.label?.trim()) rejectedKeysOnRecuration.add(r.label.trim().toLowerCase());
-      }
-      const prevAcceptedVideosMap = new Map<
-        string,
-        ExternalResearchSession['audit']['acceptedVideos'][number]
-      >();
-      if (isRecuration) {
-        for (const v of targetSession.audit.acceptedVideos) {
-          if (rejectedKeysOnRecuration.has(v.videoId.toLowerCase())) continue;
-          prevAcceptedVideosMap.set(v.videoId, v);
-        }
-      }
-      for (const v of res.audit.acceptedVideos) {
-        prevAcceptedVideosMap.set(v.videoId, v);
-      }
-      const prevAcceptedChannelsMap = new Map<
-        string,
-        ExternalResearchSession['audit']['acceptedChannels'][number]
-      >();
-      if (isRecuration) {
-        for (const c of targetSession.audit.acceptedChannels) {
-          if (rejectedKeysOnRecuration.has(c.channelId.toLowerCase())) continue;
-          prevAcceptedChannelsMap.set(c.channelId, c);
-        }
-      }
-      for (const c of res.audit.acceptedChannels) {
-        prevAcceptedChannelsMap.set(c.channelId, c);
-      }
-      const prevWebFindingsMap = new Map<
-        string,
-        ExternalResearchSession['audit']['webFindings'][number]
-      >();
-      if (isRecuration) {
-        for (const w of targetSession.audit.webFindings) {
-          const canon = canonicalizeWebUrl(w.url).toLowerCase();
-          if (
-            rejectedKeysOnRecuration.has(canon) ||
-            rejectedKeysOnRecuration.has(w.url.toLowerCase())
-          )
-            continue;
-          prevWebFindingsMap.set(canon, w);
-        }
-      }
-      for (const w of res.audit.webFindings) {
-        const canon = canonicalizeWebUrl(w.url).toLowerCase();
-        prevWebFindingsMap.set(canon, w);
-      }
-      const prevRejectedMap = new Map<
-        string,
-        ExternalResearchSession['audit']['rejectedItems'][number]
-      >();
-      if (isRecuration) {
-        for (const r of targetSession.audit.rejectedItems) {
-          const rk = (r.idOrHandle || r.label).trim().toLowerCase();
-          if (rk) prevRejectedMap.set(rk, r);
-        }
-      }
-      for (const r of res.audit.rejectedItems) {
-        const rk = (r.idOrHandle || r.label).trim().toLowerCase();
-        if (rk) prevRejectedMap.set(rk, r);
-      }
-      const existingClaimKeysOnRecuration = new Set(
-        (isRecuration ? (targetSession.audit.factClaims ?? []) : []).map((fc) =>
-          fc.claim.trim().toLowerCase(),
-        ),
+      const prevSession = targetSession;
+      const existingUrls = new Set(
+        prevSession.externalSources.map((s) => s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
       );
-      const mergedAnglesOnRecuration = (() => {
-        const seen = new Set<string>();
-        const combined: NonNullable<ExternalResearchSession['audit']['candidateAngles']> = [];
-        for (const angle of [
-          ...(res.audit.candidateAngles ?? []),
-          ...(targetSession.audit.candidateAngles ?? []),
-        ]) {
-          const key = angle.title.trim().toLowerCase();
-          if (!key || seen.has(key)) continue;
-          seen.add(key);
-          combined.push(angle);
-        }
-        return combined.length > 0 ? combined : undefined;
-      })();
-      const mergedAudit = isRecuration
-        ? {
-            ...res.audit,
-            acceptedVideos: [...prevAcceptedVideosMap.values()],
-            acceptedChannels: [...prevAcceptedChannelsMap.values()],
-            webFindings: [...prevWebFindingsMap.values()],
-            rejectedItems: [...prevRejectedMap.values()],
-            factClaims: [
-              ...(targetSession.audit.factClaims ?? []),
-              ...(res.audit.factClaims ?? []).filter(
-                (fc) => !existingClaimKeysOnRecuration.has(fc.claim.trim().toLowerCase()),
+      const addedExternal = res.externalSources.filter(
+        (s) => !existingUrls.has(s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
+      );
+      const mergedExternal = [...prevSession.externalSources, ...addedExternal];
+      const followupUpdatedEngines: EngineId[] = [];
+      const hasYtFanOut = (res.data.queryFanOut?.youtubeSearch?.length ?? 0) > 0;
+      const hasRadarFanOut = (res.data.queryFanOut?.opportunityRadar?.length ?? 0) > 0;
+      const hasPyFanOut = (res.data.queryFanOut?.pythonScout?.length ?? 0) > 0;
+      if (res.data.youtubeSearch?.query.trim() || hasYtFanOut) {
+        followupUpdatedEngines.push('youtubeSearch');
+      }
+      if (res.data.opportunityRadar?.query.trim() || hasRadarFanOut) {
+        followupUpdatedEngines.push('opportunityRadar');
+      }
+      if ((res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) || hasPyFanOut) {
+        followupUpdatedEngines.push('pythonScout');
+      }
+      if ((res.data.channelAnalyzerTargets?.length ?? 0) > 0) {
+        followupUpdatedEngines.push('channelAnalyzer');
+      }
+      const hasEngineUpdates = followupUpdatedEngines.length > 0;
+      const mergedFanOut =
+        hasYtFanOut || hasRadarFanOut || hasPyFanOut || prevSession.plan.queryFanOut
+          ? {
+              youtubeSearch: hasYtFanOut
+                ? res.data.queryFanOut?.youtubeSearch
+                : prevSession.plan.queryFanOut?.youtubeSearch,
+              opportunityRadar: hasRadarFanOut
+                ? res.data.queryFanOut?.opportunityRadar
+                : prevSession.plan.queryFanOut?.opportunityRadar,
+              pythonScout: hasPyFanOut
+                ? res.data.queryFanOut?.pythonScout
+                : prevSession.plan.queryFanOut?.pythonScout,
+            }
+          : undefined;
+      const lockedDuration = resolveTargetYouTubeDuration(
+        prefs.mode,
+        prefs.longLength,
+        prefs.shortLength,
+      );
+      const mergedPlan: EngineExecutionPlan = {
+        ...prevSession.plan,
+        approvedRequestId: prevSession.plan.approvedRequestId,
+        approvedRoundIndex: prevSession.plan.approvedRoundIndex,
+        approvedFingerprint: prevSession.plan.approvedFingerprint,
+        approvedResearchFingerprint: prevSession.plan.approvedResearchFingerprint,
+        followupUpdatedEngines: hasEngineUpdates ? followupUpdatedEngines : undefined,
+        youtubeSearch: res.data.youtubeSearch?.query.trim()
+          ? {
+              ...prevSession.plan.youtubeSearch,
+              ...res.data.youtubeSearch,
+              duration: lockedDuration,
+              days: Math.min(
+                res.data.youtubeSearch.days ?? prevSession.plan.youtubeSearch.days,
+                prevSession.plan.youtubeSearch.days,
               ),
-            ],
-            crossEngineInsights: unionStringArrays(
-              targetSession.audit.crossEngineInsights,
-              res.audit.crossEngineInsights,
+              language: prevSession.plan.youtubeSearch.language || 'en',
+              region: prevSession.plan.youtubeSearch.region,
+            }
+          : prevSession.plan.youtubeSearch,
+        opportunityRadar: res.data.opportunityRadar?.query.trim()
+          ? {
+              ...prevSession.plan.opportunityRadar,
+              ...res.data.opportunityRadar,
+              duration: lockedDuration,
+              days: Math.min(
+                res.data.opportunityRadar.days ?? prevSession.plan.opportunityRadar.days,
+                prevSession.plan.opportunityRadar.days,
+              ),
+              language: prevSession.plan.opportunityRadar.language || 'en',
+              region: prevSession.plan.opportunityRadar.region,
+            }
+          : prevSession.plan.opportunityRadar,
+        pythonScout: res.data.pythonScout?.topic.trim()
+          ? { ...prevSession.plan.pythonScout, ...res.data.pythonScout }
+          : prevSession.plan.pythonScout,
+        ...(mergedFanOut ? { queryFanOut: mergedFanOut } : {}),
+        channelAnalyzerTargets: Array.from(
+          new Set([
+            ...prevSession.plan.channelAnalyzerTargets,
+            ...(res.data.channelAnalyzerTargets ?? []).map((t) =>
+              typeof t === 'string' ? t : t.target,
             ),
-            channelInsights: unionStringArrays(
-              targetSession.audit.channelInsights,
-              res.audit.channelInsights,
-            ),
-            titleAndHookSignals: unionStringArrays(
-              targetSession.audit.titleAndHookSignals,
-              res.audit.titleAndHookSignals,
-            ),
-            scienceGaps: unionStringArrays(targetSession.audit.scienceGaps, res.audit.scienceGaps),
-            productionResearchNeeds: unionStringArrays(
-              targetSession.audit.productionResearchNeeds,
-              res.audit.productionResearchNeeds,
-            ),
-            missingRequirements: unionStringArrays(
-              targetSession.audit.missingRequirements,
-              res.audit.missingRequirements,
-            ),
-            candidateAngles: mergedAnglesOnRecuration,
-            gapProgress: mergeGapProgress(targetSession.audit.gapProgress, res.audit.gapProgress),
-            episodeBrief: res.audit.episodeBrief ?? targetSession.audit.episodeBrief,
+          ]),
+        ),
+      };
+      const existingClaimKeys = new Set(
+        (prevSession.audit.factClaims ?? []).map((fc) => fc.claim.trim().toLowerCase()),
+      );
+      const addedFactClaims = (res.validatedFactClaims ?? res.data.factClaims ?? []).filter(
+        (fc) => !existingClaimKeys.has(fc.claim.trim().toLowerCase()),
+      );
+      const existingRejectedKeys = new Set(
+        prevSession.audit.rejectedItems.map((r) => `${r.tab}:${r.idOrHandle.toLowerCase()}`),
+      );
+      const incomingRejected =
+        res.validatedRejectedRecords ??
+        (res.data.rejectedRecords ?? []).map((r) => ({
+          tab: r.engineId,
+          idOrHandle: r.recordId,
+          label: r.label ?? r.recordId,
+          reason: r.reason,
+        }));
+      const addedRejectedItems = incomingRejected.filter(
+        (r) => !existingRejectedKeys.has(`${r.tab}:${r.idOrHandle.toLowerCase()}`),
+      );
+      const mergedEpisodeBrief = res.data.episodeBrief
+        ? {
+            unfairAdvantageAngle:
+              res.data.episodeBrief.unfairAdvantageAngle ||
+              prevSession.audit.episodeBrief?.unfairAdvantageAngle ||
+              '',
+            keyPhysicalMechanisms: res.data.episodeBrief.keyPhysicalMechanisms?.length
+              ? res.data.episodeBrief.keyPhysicalMechanisms
+              : (prevSession.audit.episodeBrief?.keyPhysicalMechanisms ?? []),
+            commonMisconceptions: res.data.episodeBrief.commonMisconceptions?.length
+              ? res.data.episodeBrief.commonMisconceptions
+              : (prevSession.audit.episodeBrief?.commonMisconceptions ?? []),
+            openQuestions: res.data.episodeBrief.openQuestions?.length
+              ? res.data.episodeBrief.openQuestions
+              : (prevSession.audit.episodeBrief?.openQuestions ?? []),
+            recommendedTitles: res.data.episodeBrief.recommendedTitles?.length
+              ? res.data.episodeBrief.recommendedTitles
+              : (prevSession.audit.episodeBrief?.recommendedTitles ?? []),
+            recommendedHooks: res.data.episodeBrief.recommendedHooks?.length
+              ? res.data.episodeBrief.recommendedHooks
+              : (prevSession.audit.episodeBrief?.recommendedHooks ?? []),
+            seoPrimaryKeywords: res.data.episodeBrief.seoPrimaryKeywords?.length
+              ? res.data.episodeBrief.seoPrimaryKeywords
+              : (prevSession.audit.episodeBrief?.seoPrimaryKeywords ?? []),
+            disambiguatedSearchQueries: res.data.episodeBrief.disambiguatedSearchQueries?.length
+              ? res.data.episodeBrief.disambiguatedSearchQueries
+              : (prevSession.audit.episodeBrief?.disambiguatedSearchQueries ?? []),
+            persianSummaryFa:
+              res.data.episodeBrief.persianSummaryFa ||
+              prevSession.audit.episodeBrief?.persianSummaryFa ||
+              '',
+            executiveSummary:
+              res.data.episodeBrief.executiveSummary ||
+              prevSession.audit.episodeBrief?.executiveSummary ||
+              '',
           }
-        : res.audit;
-      const curationGate = evaluateLocalCompletenessGate({
-        snapshot: targetSession.researchSnapshot,
+        : prevSession.audit.episodeBrief;
+      const nextAudit = {
+        ...prevSession.audit,
+        factClaims: [...(prevSession.audit.factClaims ?? []), ...addedFactClaims],
+        rejectedItems: [...prevSession.audit.rejectedItems, ...addedRejectedItems],
+        ...(mergedEpisodeBrief ? { episodeBrief: mergedEpisodeBrief } : {}),
+        gapProgress: mergeGapProgress(prevSession.audit.gapProgress, res.data.gapProgress),
+        unresolvedClaimRefsCount:
+          (prevSession.audit.unresolvedClaimRefsCount ?? 0) + (res.unresolvedClaimRefsCount ?? 0),
+        completenessNoteFa:
+          res.data.completenessNoteFa ||
+          res.data.completenessNote ||
+          prevSession.audit.completenessNoteFa,
+        webFindings: [
+          ...prevSession.audit.webFindings,
+          ...addedExternal.map((s) => ({
+            title: s.title,
+            url: s.url,
+            canonicalUrl: s.canonicalUrl,
+            domain: s.domain,
+            sourceName: s.publisher ?? s.domain ?? 'External Web',
+            sourceType: s.sourceType,
+            publishedOrYear: s.publishedAt ?? s.eventDate ?? 'n/a',
+            publishedAt: s.publishedAt,
+            eventDate: s.eventDate,
+            retrievedAt: s.retrievedAt,
+            doi: s.doi,
+            arxivId: s.arxivId,
+            keyFact: s.snippet ?? s.supportsClaim ?? s.title,
+            caveats: s.caveats,
+            epistemicStatus: s.epistemicStatus ?? 'news',
+            isPreprint: s.isPreprint,
+            peerReviewed: s.peerReviewed,
+            verificationStatus: 'ai_reported_unverified' as const,
+          })),
+        ],
+      };
+      const counts = computeCounts({
+        snapshot: prevSession.researchSnapshot,
+        audit: nextAudit,
+        externalSources: mergedExternal,
+        invalidRefsRejected: prevSession.counts.invalidRefsRejected,
+        executionLog: prevSession.executionLog,
+      });
+      const followupGate = evaluateLocalCompletenessGate({
+        snapshot: prevSession.researchSnapshot,
         session: {
-          ...targetSession,
-          audit: mergedAudit,
+          ...prevSession,
+          plan: mergedPlan,
+          audit: nextAudit,
           externalSources: mergedExternal,
         },
         isAndroid,
         hasYouTubeApiKey: hasYtKey,
-        quotaLimited: isSnapshotQuotaLimited(targetSession.researchSnapshot),
-        userOverride: targetSession.completenessOverride,
+        quotaLimited: isSnapshotQuotaLimited(prevSession.researchSnapshot),
+        userOverride: prevSession.completenessOverride,
         currentFingerprint: fingerprint,
       });
-      const counts = computeCounts({
-        snapshot: targetSession.researchSnapshot,
-        audit: mergedAudit,
-        externalSources: mergedExternal,
-        invalidRefsRejected: res.invalidRefsRejected,
-        executionLog: targetSession.executionLog,
-      });
       const importRec: ResearchImportRecord = {
-        id: `cur_${boundId}`,
+        id: `fup_${boundId}`,
         requestId: boundId,
-        stage: 'curation',
-        roundIndex: curationRound,
+        stage: 'followup',
+        roundIndex: nextRound,
         projectFingerprint: fingerprint,
         researchFingerprint: fingerprint,
-        snapshotCapturedAt: targetSession.researchSnapshot.collectedAt,
-        snapshotPlanRequestId: targetSession.researchSnapshot.planRequestId,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
         warnings: res.warnings,
-        invalidRefsRejected: res.invalidRefsRejected,
       };
-      const selectedCount = mergedAudit.acceptedVideos.length + mergedAudit.acceptedChannels.length;
-      const prevNegCount = targetSession.negativeConstraints?.length ?? 0;
-      const nextNegativeConstraints = buildNegativeConstraintsFromAudit(
-        mergedAudit,
-        targetSession.negativeConstraints ?? [],
-      );
-      const addedNegCount = Math.max(0, nextNegativeConstraints.length - prevNegCount);
       const nextDraft = buildTargetSession({
-        workflowState: curationGate.sufficiencyMet
-          ? 'ready_for_prompt'
-          : 'curation_response_validated',
-        roundsCompleted: Math.max(targetSession.roundsCompleted ?? 0, curationRound),
-        audit: mergedAudit,
-        externalSources: mergedExternal,
-        negativeConstraints: nextNegativeConstraints,
-        counts,
-        sufficiencyMet: curationGate.sufficiencyMet,
-        sufficiencyStatus: curationGate.status,
-        sufficiencyReason: curationGate.summaryFa,
-        completenessGate: curationGate,
-        pendingRecuration: false,
-        pendingRecurationReasonFa: undefined,
-        warnings: Array.from(new Set([...(targetSession.warnings ?? []), ...res.warnings])),
-        imports: [...(targetSession.imports ?? []), importRec],
-      });
-      const curationDiff = computeResearchImportDiff({
-        stage: 'curation',
-        prevSession: targetSession,
-        nextSession: nextDraft,
-        invalidRefsRejected: res.invalidRefsRejected,
-        negativeConstraintsAdded: addedNegCount,
-      });
-      const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: curationDiff };
-      saveTargetSession(next);
-      patchRuntimeFor(targetProjectId, {
-        lastImportDiff: curationDiff,
-        activeImportStage: null,
-        manualStep: null,
-        auditOpen: true,
-      });
-      setTargetDraft('curation', '');
-      setTargetPickedFile('curation', null);
-      flashTargetNotice(
-        `پاسخ مرحله ۲ ثبت شد (${selectedCount} ارجاع معتبر، ${mergedExternal.length} منبع وب، ${res.invalidRefsRejected} ارجاع جعلی ردشده).`,
-      );
-      return;
-    }
-
-    // followup stage (strictly guarded by Stage 4 authorization)
-    const targetStage4Auth = verifyStage4Authorization({
-      session: targetSession,
-      currentFingerprint: fingerprint,
-    });
-    if (!targetSession || !targetStage4Auth.authorized) {
-      setTargetError(
-        targetStage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ پژوهش را کامل کنید.',
-      );
-      return;
-    }
-    const expectedId =
-      findLatestPackage(targetSession, 'followup')?.requestId ?? targetSession?.activeRequestId;
-    if (!expectedId) {
-      setTargetError('ابتدا بسته پیگیری را بسازید.');
-      return;
-    }
-    const nextRound = computeNextFollowupRoundIndex(targetSession.roundsCompleted);
-    const acceptedRequestIds = collectAcceptedRequestIds(
-      targetSession,
-      'followup',
-      nextRound,
-      fingerprint,
-    );
-    const res = validateAndImportFollowupResponse({
-      rawText: trimmed,
-      expectedRequestId: expectedId,
-      acceptedRequestIds,
-      expectedProjectFingerprint: fingerprint,
-      expectedRoundIndex: nextRound,
-      snapshot: targetSession.researchSnapshot,
-      existingExternalSources: targetSession.externalSources,
-    });
-    if (!res.ok || !res.data) {
-      const joinedErr = res.errors.join(' | ');
-      setTargetValidationError('followup', joinedErr);
-      setTargetError(`پاسخ پیگیری رد شد: ${joinedErr}`);
-      return;
-    }
-    setTargetValidationError('followup', null);
-    const boundId = res.matchedRequestId ?? expectedId;
-    const prevSession = targetSession;
-    const existingUrls = new Set(
-      prevSession.externalSources.map((s) => s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
-    );
-    const addedExternal = res.externalSources.filter(
-      (s) => !existingUrls.has(s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
-    );
-    const mergedExternal = [...prevSession.externalSources, ...addedExternal];
-    const followupUpdatedEngines: EngineId[] = [];
-    const hasYtFanOut = (res.data.queryFanOut?.youtubeSearch?.length ?? 0) > 0;
-    const hasRadarFanOut = (res.data.queryFanOut?.opportunityRadar?.length ?? 0) > 0;
-    const hasPyFanOut = (res.data.queryFanOut?.pythonScout?.length ?? 0) > 0;
-    if (res.data.youtubeSearch?.query.trim() || hasYtFanOut) {
-      followupUpdatedEngines.push('youtubeSearch');
-    }
-    if (res.data.opportunityRadar?.query.trim() || hasRadarFanOut) {
-      followupUpdatedEngines.push('opportunityRadar');
-    }
-    if ((res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) || hasPyFanOut) {
-      followupUpdatedEngines.push('pythonScout');
-    }
-    if ((res.data.channelAnalyzerTargets?.length ?? 0) > 0) {
-      followupUpdatedEngines.push('channelAnalyzer');
-    }
-    const hasEngineUpdates = followupUpdatedEngines.length > 0;
-    const mergedFanOut =
-      hasYtFanOut || hasRadarFanOut || hasPyFanOut || prevSession.plan.queryFanOut
-        ? {
-            youtubeSearch: hasYtFanOut
-              ? res.data.queryFanOut?.youtubeSearch
-              : prevSession.plan.queryFanOut?.youtubeSearch,
-            opportunityRadar: hasRadarFanOut
-              ? res.data.queryFanOut?.opportunityRadar
-              : prevSession.plan.queryFanOut?.opportunityRadar,
-            pythonScout: hasPyFanOut
-              ? res.data.queryFanOut?.pythonScout
-              : prevSession.plan.queryFanOut?.pythonScout,
-          }
-        : undefined;
-    const lockedDuration = resolveTargetYouTubeDuration(
-      prefs.mode,
-      prefs.longLength,
-      prefs.shortLength,
-    );
-    const mergedPlan: EngineExecutionPlan = {
-      ...prevSession.plan,
-      approvedRequestId: prevSession.plan.approvedRequestId,
-      approvedRoundIndex: prevSession.plan.approvedRoundIndex,
-      approvedFingerprint: prevSession.plan.approvedFingerprint,
-      approvedResearchFingerprint: prevSession.plan.approvedResearchFingerprint,
-      followupUpdatedEngines: hasEngineUpdates ? followupUpdatedEngines : undefined,
-      youtubeSearch: res.data.youtubeSearch?.query.trim()
-        ? {
-            ...prevSession.plan.youtubeSearch,
-            ...res.data.youtubeSearch,
-            duration: lockedDuration,
-            days: Math.min(
-              res.data.youtubeSearch.days ?? prevSession.plan.youtubeSearch.days,
-              prevSession.plan.youtubeSearch.days,
-            ),
-            language: prevSession.plan.youtubeSearch.language || 'en',
-            region: prevSession.plan.youtubeSearch.region,
-          }
-        : prevSession.plan.youtubeSearch,
-      opportunityRadar: res.data.opportunityRadar?.query.trim()
-        ? {
-            ...prevSession.plan.opportunityRadar,
-            ...res.data.opportunityRadar,
-            duration: lockedDuration,
-            days: Math.min(
-              res.data.opportunityRadar.days ?? prevSession.plan.opportunityRadar.days,
-              prevSession.plan.opportunityRadar.days,
-            ),
-            language: prevSession.plan.opportunityRadar.language || 'en',
-            region: prevSession.plan.opportunityRadar.region,
-          }
-        : prevSession.plan.opportunityRadar,
-      pythonScout: res.data.pythonScout?.topic.trim()
-        ? { ...prevSession.plan.pythonScout, ...res.data.pythonScout }
-        : prevSession.plan.pythonScout,
-      ...(mergedFanOut ? { queryFanOut: mergedFanOut } : {}),
-      channelAnalyzerTargets: Array.from(
-        new Set([
-          ...prevSession.plan.channelAnalyzerTargets,
-          ...(res.data.channelAnalyzerTargets ?? []).map((t) =>
-            typeof t === 'string' ? t : t.target,
-          ),
-        ]),
-      ),
-    };
-    const existingClaimKeys = new Set(
-      (prevSession.audit.factClaims ?? []).map((fc) => fc.claim.trim().toLowerCase()),
-    );
-    const addedFactClaims = (res.validatedFactClaims ?? res.data.factClaims ?? []).filter(
-      (fc) => !existingClaimKeys.has(fc.claim.trim().toLowerCase()),
-    );
-    const existingRejectedKeys = new Set(
-      prevSession.audit.rejectedItems.map((r) => `${r.tab}:${r.idOrHandle.toLowerCase()}`),
-    );
-    const incomingRejected =
-      res.validatedRejectedRecords ??
-      (res.data.rejectedRecords ?? []).map((r) => ({
-        tab: r.engineId,
-        idOrHandle: r.recordId,
-        label: r.label ?? r.recordId,
-        reason: r.reason,
-      }));
-    const addedRejectedItems = incomingRejected.filter(
-      (r) => !existingRejectedKeys.has(`${r.tab}:${r.idOrHandle.toLowerCase()}`),
-    );
-    const mergedEpisodeBrief = res.data.episodeBrief
-      ? {
-          unfairAdvantageAngle:
-            res.data.episodeBrief.unfairAdvantageAngle ||
-            prevSession.audit.episodeBrief?.unfairAdvantageAngle ||
-            '',
-          keyPhysicalMechanisms: res.data.episodeBrief.keyPhysicalMechanisms?.length
-            ? res.data.episodeBrief.keyPhysicalMechanisms
-            : (prevSession.audit.episodeBrief?.keyPhysicalMechanisms ?? []),
-          commonMisconceptions: res.data.episodeBrief.commonMisconceptions?.length
-            ? res.data.episodeBrief.commonMisconceptions
-            : (prevSession.audit.episodeBrief?.commonMisconceptions ?? []),
-          openQuestions: res.data.episodeBrief.openQuestions?.length
-            ? res.data.episodeBrief.openQuestions
-            : (prevSession.audit.episodeBrief?.openQuestions ?? []),
-          recommendedTitles: res.data.episodeBrief.recommendedTitles?.length
-            ? res.data.episodeBrief.recommendedTitles
-            : (prevSession.audit.episodeBrief?.recommendedTitles ?? []),
-          recommendedHooks: res.data.episodeBrief.recommendedHooks?.length
-            ? res.data.episodeBrief.recommendedHooks
-            : (prevSession.audit.episodeBrief?.recommendedHooks ?? []),
-          seoPrimaryKeywords: res.data.episodeBrief.seoPrimaryKeywords?.length
-            ? res.data.episodeBrief.seoPrimaryKeywords
-            : (prevSession.audit.episodeBrief?.seoPrimaryKeywords ?? []),
-          disambiguatedSearchQueries: res.data.episodeBrief.disambiguatedSearchQueries?.length
-            ? res.data.episodeBrief.disambiguatedSearchQueries
-            : (prevSession.audit.episodeBrief?.disambiguatedSearchQueries ?? []),
-          persianSummaryFa:
-            res.data.episodeBrief.persianSummaryFa ||
-            prevSession.audit.episodeBrief?.persianSummaryFa ||
-            '',
-          executiveSummary:
-            res.data.episodeBrief.executiveSummary ||
-            prevSession.audit.episodeBrief?.executiveSummary ||
-            '',
-        }
-      : prevSession.audit.episodeBrief;
-    const nextAudit = {
-      ...prevSession.audit,
-      factClaims: [...(prevSession.audit.factClaims ?? []), ...addedFactClaims],
-      rejectedItems: [...prevSession.audit.rejectedItems, ...addedRejectedItems],
-      ...(mergedEpisodeBrief ? { episodeBrief: mergedEpisodeBrief } : {}),
-      gapProgress: mergeGapProgress(prevSession.audit.gapProgress, res.data.gapProgress),
-      unresolvedClaimRefsCount:
-        (prevSession.audit.unresolvedClaimRefsCount ?? 0) + (res.unresolvedClaimRefsCount ?? 0),
-      completenessNoteFa:
-        res.data.completenessNoteFa ||
-        res.data.completenessNote ||
-        prevSession.audit.completenessNoteFa,
-      webFindings: [
-        ...prevSession.audit.webFindings,
-        ...addedExternal.map((s) => ({
-          title: s.title,
-          url: s.url,
-          canonicalUrl: s.canonicalUrl,
-          domain: s.domain,
-          sourceName: s.publisher ?? s.domain ?? 'External Web',
-          sourceType: s.sourceType,
-          publishedOrYear: s.publishedAt ?? s.eventDate ?? 'n/a',
-          publishedAt: s.publishedAt,
-          eventDate: s.eventDate,
-          retrievedAt: s.retrievedAt,
-          doi: s.doi,
-          arxivId: s.arxivId,
-          keyFact: s.snippet ?? s.supportsClaim ?? s.title,
-          caveats: s.caveats,
-          epistemicStatus: s.epistemicStatus ?? 'news',
-          isPreprint: s.isPreprint,
-          peerReviewed: s.peerReviewed,
-          verificationStatus: 'ai_reported_unverified' as const,
-        })),
-      ],
-    };
-    const counts = computeCounts({
-      snapshot: prevSession.researchSnapshot,
-      audit: nextAudit,
-      externalSources: mergedExternal,
-      invalidRefsRejected: prevSession.counts.invalidRefsRejected,
-      executionLog: prevSession.executionLog,
-    });
-    const followupGate = evaluateLocalCompletenessGate({
-      snapshot: prevSession.researchSnapshot,
-      session: {
-        ...prevSession,
+        workflowState: hasEngineUpdates
+          ? 'discovery_response_validated'
+          : followupGate.sufficiencyMet
+            ? 'ready_for_prompt'
+            : 'curation_response_validated',
+        roundsCompleted: nextRound,
         plan: mergedPlan,
         audit: nextAudit,
         externalSources: mergedExternal,
-      },
-      isAndroid,
-      hasYouTubeApiKey: hasYtKey,
-      quotaLimited: isSnapshotQuotaLimited(prevSession.researchSnapshot),
-      userOverride: prevSession.completenessOverride,
-      currentFingerprint: fingerprint,
-    });
-    const importRec: ResearchImportRecord = {
-      id: `fup_${boundId}`,
-      requestId: boundId,
-      stage: 'followup',
-      roundIndex: nextRound,
-      projectFingerprint: fingerprint,
-      researchFingerprint: fingerprint,
-      importedAt: new Date().toISOString(),
-      valid: true,
-      errors: [],
-      warnings: res.warnings,
-    };
-    const nextDraft = buildTargetSession({
-      workflowState: hasEngineUpdates
-        ? 'discovery_response_validated'
-        : followupGate.sufficiencyMet
-          ? 'ready_for_prompt'
-          : 'curation_response_validated',
-      roundsCompleted: nextRound,
-      plan: mergedPlan,
-      audit: nextAudit,
-      externalSources: mergedExternal,
-      counts,
-      sufficiencyMet: followupGate.sufficiencyMet,
-      sufficiencyStatus: followupGate.status,
-      sufficiencyReason: followupGate.summaryFa,
-      completenessGate: followupGate,
-      warnings: Array.from(new Set([...(prevSession.warnings ?? []), ...res.warnings])),
-      imports: [...(prevSession.imports ?? []), importRec],
-    });
-    const followupDiff = computeResearchImportDiff({
-      stage: 'followup',
-      prevSession,
-      nextSession: nextDraft,
-      invalidRefsRejected: 0,
-    });
-    const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: followupDiff };
-    saveTargetSession(next);
-    patchRuntimeFor(targetProjectId, {
-      lastImportDiff: followupDiff,
-      activeImportStage: null,
-      manualStep: null,
-      ...(hasEngineUpdates ? { planOpen: true } : { auditOpen: true }),
-    });
-    setTargetDraft('followup', '');
-    setTargetPickedFile('followup', null);
+        counts,
+        sufficiencyMet: followupGate.sufficiencyMet,
+        sufficiencyStatus: followupGate.status,
+        sufficiencyReason: followupGate.summaryFa,
+        completenessGate: followupGate,
+        warnings: Array.from(new Set([...(prevSession.warnings ?? []), ...res.warnings])),
+        imports: [...(prevSession.imports ?? []), importRec],
+      });
+      const followupDiff = computeResearchImportDiff({
+        stage: 'followup',
+        prevSession,
+        nextSession: nextDraft,
+        invalidRefsRejected: 0,
+      });
+      const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: followupDiff };
+      saveTargetSession(next);
+      patchRuntimeFor(targetProjectId, {
+        lastImportDiff: followupDiff,
+        activeImportStage: null,
+        manualStep: null,
+        ...(hasEngineUpdates ? { planOpen: true } : { auditOpen: true }),
+      });
+      setTargetDraft('followup', '');
+      setTargetPickedFile('followup', null);
       flashTargetNotice(
         hasEngineUpdates
           ? `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب و کوئری‌های تکمیلی آماده اجرا).`
@@ -1744,9 +1749,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     } catch (err: unknown) {
       patchRuntimeFor(targetProjectId, {
         errorMsg:
-          err instanceof Error
-            ? err.message
-            : 'پردازش و ثبت پاسخ هوش مصنوعی با خطا مواجه شد.',
+          err instanceof Error ? err.message : 'پردازش و ثبت پاسخ هوش مصنوعی با خطا مواجه شد.',
       });
     } finally {
       importInFlightRef.current = false;
@@ -1809,7 +1812,11 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       filePickInFlightRef.current = false;
     }
     if (pendingContent) {
-      await applyImportedText(stage, pendingContent, isTargetCurrent() ? undefined : targetProjectId);
+      await applyImportedText(
+        stage,
+        pendingContent,
+        isTargetCurrent() ? undefined : targetProjectId,
+      );
     }
   };
 
@@ -1840,8 +1847,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       });
     } catch (err: unknown) {
       patchRuntimeFor(targetProjectId, {
-        errorMsg:
-          err instanceof Error ? err.message : 'خواندن فایل انتخاب‌شده با خطا مواجه شد.',
+        errorMsg: err instanceof Error ? err.message : 'خواندن فایل انتخاب‌شده با خطا مواجه شد.',
       });
     } finally {
       filePickInFlightRef.current = false;
@@ -2373,8 +2379,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               strokeWidth={2}
             />
             <Text style={[styles.brainTitle, styles.faRtl]}>
-              مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ ({brainAssessment.readinessLabelFa}
-              )
+              مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ (
+              {brainAssessment.readinessLabelFa})
             </Text>
           </View>
         </View>

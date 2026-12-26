@@ -786,9 +786,15 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
     assert.equal(built.isEmpty, false);
     if (modeEntry.id === 'short') {
       assert.ok(built.prompt.includes('VIRAL SUB-TOPIC LOCK & FAST VERIFICATION (SHORTS)'));
-      assert.ok(built.prompt.includes('single sharpest paradox, anomaly, or counterintuitive visual fact'));
+      assert.ok(
+        built.prompt.includes('single sharpest paradox, anomaly, or counterintuitive visual fact'),
+      );
     } else {
-      assert.ok(built.prompt.includes('AI-OWNED VIRAL TOPIC SELECTION, DEEP RESEARCH & OUTPERFORM PROTOCOL'));
+      assert.ok(
+        built.prompt.includes(
+          'AI-OWNED VIRAL TOPIC SELECTION, DEEP RESEARCH & OUTPERFORM PROTOCOL',
+        ),
+      );
       assert.ok(built.prompt.includes('20 minutes by watching the attached reference videos'));
     }
     assert.ok(built.prompt.includes('NATURAL HUMAN-VOICE & RETENTION RULES'));

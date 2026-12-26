@@ -206,7 +206,8 @@ function makeSession(): ExternalResearchSession {
           url: 'https://arxiv.org/abs/2504.12345',
           sourceName: 'arXiv Astrophysics',
           publishedOrYear: '2025',
-          keyFact: 'Independent models test flat-line vs DMS absorption significance under 3-sigma.',
+          keyFact:
+            'Independent models test flat-line vs DMS absorption significance under 3-sigma.',
           epistemicStatus: 'hypothesis',
           isPreprint: true,
           peerReviewed: false,
@@ -225,7 +226,9 @@ function makeSession(): ExternalResearchSession {
       episodeBrief: {
         unfairAdvantageAngle: 'Show the exact 6-to-12 micron MIRI residual noise plot.',
         keyPhysicalMechanisms: ['Infrared vibrational absorption of dimethyl sulfide vs methane'],
-        commonMisconceptions: ['A 3-sigma spectral hint does not equal atmospheric life confirmation'],
+        commonMisconceptions: [
+          'A 3-sigma spectral hint does not equal atmospheric life confirmation',
+        ],
         openQuestions: ['Will stacked Cycle 4 observations lift significance past 4 sigma?'],
         recommendedTitles: ['Did Webb Really Detect Life Gas on K2-18b?'],
         recommendedHooks: ['One tiny bump at 9 microns restarted the loudest debate in astronomy.'],
@@ -327,7 +330,10 @@ void test('includePromptText:false matches metadata, audit, pillar, narrativeMod
     assert.equal(lite.charCount, 0);
     assert.equal(lite.isLarge, false);
 
-    assert.ok(full.prompt.length > 500, `Expected non-empty prompt for ${combo.workflow}/${combo.mode}`);
+    assert.ok(
+      full.prompt.length > 500,
+      `Expected non-empty prompt for ${combo.workflow}/${combo.mode}`,
+    );
     assert.deepEqual(lite.audit, full.audit);
     assert.deepEqual(lite.resolvedPillar, full.resolvedPillar);
     assert.deepEqual(lite.resolvedNarrativeMode, full.resolvedNarrativeMode);
@@ -377,7 +383,11 @@ void test('Multitasking locks, export resolution, and workflow modes (Single / P
   const ioSrc = readRepoFile('lib/scout/text-file-io.ts');
 
   // All 3 prompt workflow modes remain intact in ProjectPromptStudio
-  assert.ok(studioSrc.includes("'single'") && studioSrc.includes("'phase1'") && studioSrc.includes("'phase2'"));
+  assert.ok(
+    studioSrc.includes("'single'") &&
+      studioSrc.includes("'phase1'") &&
+      studioSrc.includes("'phase2'"),
+  );
   assert.ok(studioSrc.includes('includePromptText: shouldBuildPromptText'));
   assert.ok(studioSrc.includes('includePromptText: true'));
   assert.ok(studioSrc.includes('otherEpisodeTitlesSignature'));

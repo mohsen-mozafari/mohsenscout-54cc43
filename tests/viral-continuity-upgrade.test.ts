@@ -231,7 +231,10 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
   assert.ok(shortSingle.prompt.includes('V2.1 — COMPACT CORE'));
   assert.ok(shortSingle.prompt.includes('FOCUSED SET'));
   const shortCosyCount = (shortSingle.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length;
-  assert.ok(shortCosyCount >= 3 && shortCosyCount <= 5, `expected 3-5 codes, got ${shortCosyCount}`);
+  assert.ok(
+    shortCosyCount >= 3 && shortCosyCount <= 5,
+    `expected 3-5 codes, got ${shortCosyCount}`,
+  );
   assert.ok(
     shortSingle.prompt.length < longSingle.prompt.length - 10_000,
     `short (${shortSingle.prompt.length}) should be >10k chars leaner than long (${longSingle.prompt.length})`,
@@ -242,7 +245,10 @@ void test('Compact Short, Titles, and Phase 1 keep core DNA & policy while shrin
     ['phase1', phase1],
   ] as const) {
     assert.ok(out.prompt.includes('V2.1 — COMPACT CORE'), `${label} must use compact identity`);
-    assert.ok(out.prompt.includes('COSYVOICE 3 OPENING-CODE QUICK MAP'), `${label} must include quick map`);
+    assert.ok(
+      out.prompt.includes('COSYVOICE 3 OPENING-CODE QUICK MAP'),
+      `${label} must include quick map`,
+    );
     assert.equal(
       out.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'),
       false,
