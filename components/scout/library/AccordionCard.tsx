@@ -2,7 +2,6 @@ import { PressableFeedback } from 'heroui-native';
 import { ChevronDown, ChevronUp } from 'lucide-react-native';
 import { type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 
@@ -73,11 +72,7 @@ export function AccordionCard({
           )}
         </View>
       </PressableFeedback>
-      {expanded && (
-        <Animated.View entering={FadeIn.duration(160)} style={styles.accordionBody}>
-          {children}
-        </Animated.View>
-      )}
+      {expanded && <View style={styles.accordionBody}>{children}</View>}
     </View>
   );
 }

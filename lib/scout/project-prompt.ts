@@ -2537,16 +2537,16 @@ function buildRoleSection(
 
   const missionLine =
     workflow === 'phase1'
-      ? `MISSION (STEP 1 OF 2 — PACKAGING PICKER ONLY): For project "${projectName}", give me the 3 sharpest, trend-current, non-generic **Title + Thumbnail + 0–5s Hook** triangles so I can pick ONE winner in 10 seconds. Do NOT write the full script yet and do NOT dump essays.`
+      ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", YOU own turning this topic (even if broad, like "black holes" or "the sun") into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. This is **Part 1 of a seamless 2-prompt workflow** — hold your research, evidence, and SEO decisions in mind so **Part 2 (Phase 2)** continues immediately into the full script. Do NOT write the full script yet and do NOT dump essays.`
       : workflow === 'phase2'
-        ? `MISSION (STEP 2 OF 2 — PURE SCRIPT ONLY): Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for project "${projectName}" locked onto the chosen angle below. Spend 90%+ of your response on the script itself — zero meta-fluff.`
+        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from our Phase 1 packaging decision in this same chat (and if running fresh without Phase 1 history, every rule & data packet you need is embedded right here). Lock onto the winning angle/title/thumbnail/hook below, carry forward all verified evidence and SEO keywords, and write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for project "${projectName}". Spend 90%+ of your response on the two finished files — zero meta-fluff.`
         : mode === 'short'
-          ? `MISSION: Turn project "${projectName}" into a genuinely viral, shareable, 100% factually safe ENGLISH YouTube Short (${targetMeta.targetWords}) engineered for maximum 0–3s hook hold, average percentage viewed (>100% loop potential), and re-watchability.`
+          ? `MISSION: Turn project "${projectName}" into a genuinely viral, shareable, 100% factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). **First**, silently pick the single highest-curiosity paradox or anomaly from Section 6 metrics (never settle for a generic overview). **Then** engineer maximum 0–2s scroll-stop hook hold, >100% seamless-loop replayability, and sharp spoken rhythm.`
           : mode === 'titles'
-            ? `MISSION: Engineer the highest-ceiling viral ENGLISH YouTube packaging for project "${projectName}" — titles, hooks, thumbnail concepts, and trend-aligned angles that maximize real CTR without deceptive clickbait or demonetization risk.`
+            ? `MISSION: YOU own extracting the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for project "${projectName}" from Section 6's real breakout/outlier metrics — titles, hooks, thumbnail concepts, SEO keywords, and trend-aligned angles that maximize real CTR without deceptive clickbait or demonetization risk.`
             : mode === 'audit'
               ? `MISSION: Audit every data gap in project "${projectName}", verify the core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/unresolved mysteries, and deliver a rock-solid pre-recording blueprint for a viral English YouTube video.`
-              : `MISSION: Turn project "${projectName}" into an extraordinary, viral-caliber, 100% factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) that feels unmistakably written by a top human creator — engineered for maximum CTR, watch time, shares, and full YouTube monetization safety.`;
+              : `MISSION: Turn project "${projectName}" into an extraordinary, viral-caliber, 100% factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one complete run. **Internally execute 2 tight stages**: *(1) Viral Winner Lock* — even if the seed topic is broad, mine Section 6's metrics to compare 3 distinct sub-topic/paradox angles, reject the 2 predictable ones, and lock the single strongest Title+Thumbnail+Hook+SEO winner; *(2) Full Production Script* — write the unmistakably human 2-file script, full SEO, tags, hashtags, and Red Team pass engineered for maximum CTR, watch time, shares, and monetization safety.`;
 
   const formatLabelEn =
     workflow === 'phase1'
@@ -2600,6 +2600,14 @@ function buildRoleSection(
   ];
 
   const angleClean = selectedAngle?.trim();
+  if (workflow === 'phase1') {
+    lines.push(
+      '',
+      '**CONTINUITY CONTRACT (PART 1 -> PART 2 HANDOFF):**',
+      '- Treat this message as **Part 1 of a single continuous project session**. Read Section 6 carefully, store the best verified facts, breakout video metrics, and SEO keywords in working memory, and present 3 sharp competing packaging options.',
+      '- **End your reply with one explicit handoff line** asking the creator: *"Pick Option A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file script."*',
+    );
+  }
   if (workflow === 'phase2') {
     const handoffLines: string[] = [];
     if (angleClean) handoffLines.push(`- **Title / Angle:** ${angleClean}`);
@@ -2615,6 +2623,12 @@ function buildRoleSection(
     if (phase2Handoff?.openingCode?.trim()) {
       handoffLines.push(`- **Locked CosyVoice Opening Code:** ${phase2Handoff.openingCode.trim()}`);
     }
+    lines.push(
+      '',
+      '**PHASE 1 -> PHASE 2 CONTINUITY (SAME CONVERSATION HANDOFF):**',
+      '- If Phase 1 appears earlier in this chat, **preserve its verified research notes, competitor gaps, trend insights, and SEO keyword choices** and build straight on top of them (never waste output re-listing Phase 1 options or repeating Step 1).',
+      '- If you are starting in a fresh chat without Phase 1 history, treat Section 6 below + the locked fields below as complete self-contained instructions.',
+    );
     if (handoffLines.length > 0) {
       lines.push(
         '',
@@ -2661,16 +2675,41 @@ function buildIndependentResearchSection(
   requireWebVerification: boolean,
   hasVideos: boolean,
   isManualMode = false,
+  workflow: PromptWorkflow = 'single',
+  mode: ProjectPromptMode = 'long',
 ): string {
+  if (workflow === 'phase2') {
+    const p2Lines = [
+      '# 2. PHASE 2 CONTINUITY, VIRAL VERIFICATION & OUTPERFORM CHECK',
+      '**CONTINUE FROM PHASE 1 — DO NOT RESTART DISCOVERY:** Reuse the winning angle, live trend insights, and competitor gaps already found in Phase 1 (and Section 6). Spend your research energy strictly on **(a) verifying exact numbers, mission dates, error bars, and primary NASA/ESA/STScI/arXiv sources** for the locked angle, **(b) sharpening the second-order insight & midpoint reversal**, and **(c) checking any late-breaking YouTube retention/SEO/policy shift**.',
+      '**Live-Search Current Retention Engineering Best Practices:** Apply up-to-date 0–30s drop-off fixes, open loops, pattern interrupts, and earned ending payoff.',
+      '**Hard Rule:** Treat Section 6 as your evidence anchor — mine its audience comments, outlier titles, and verified claims so this script clearly outperforms every attached competitor video without copying a single beat.',
+      requireWebVerification
+        ? '**Live Search Honesty Rule:** Run live verification on load-bearing claims & numbers when browsing is enabled; otherwise declare `[WEB SEARCH UNAVAILABLE]` and output exact `[SEARCH QUERY: ...]` strings in the Audit Report.'
+        : '',
+    ].filter(Boolean);
+    return p2Lines.join('\n');
+  }
+  if (mode === 'short') {
+    return [
+      '# 2. VIRAL SUB-TOPIC LOCK & FAST VERIFICATION (SHORTS)',
+      '**AI-OWNED TOPIC SELECTION (EVEN FROM A BROAD SEED):** If the creator gave a broad topic (like "Black Holes" or "The Sun"), **DO NOT make a generic "3 facts" Short.** Mine Section 6 (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, `Top Comments`) to pick the **single sharpest paradox, anomaly, or counterintuitive visual fact** with proven viewer demand and zero competitor fatigue.',
+      requireWebVerification
+        ? '**Fast Live Check:** Verify the core number/mechanism against a primary source (NASA, ESA, STScI, arXiv, Nature, ApJ) and check current high-retention Shorts pacing patterns. If browsing is disabled, flag `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`.'
+        : '**Deep Verification Check:** Anchor the core mechanism strictly to verified primary science and flag any uncertain claim `[NEEDS VERIFICATION]`.',
+      '**Live-Search Current Retention Engineering Best Practices:** Optimize the first 1.5 seconds visually and verbally, insert a micro-twist near 40–60%, and close with a grammatically seamless loop back into line 1.',
+    ].join('\n');
+  }
   const lines = [
-    '# 2. INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL (ANCHORED TO CHANNEL IDENTITY)',
+    '# 2. AI-OWNED VIRAL TOPIC SELECTION, DEEP RESEARCH & OUTPERFORM PROTOCOL',
     '**PRIME ANCHOR:** Every piece of research, every trend lookup, and every packaging formula exists **SOLELY to serve Master Reference 1 (Channel Identity V2.1)** — *investigative, cinematic, curiosity-led Space Science Entertainment* — NOT dry academic lectures and NOT generic YouTube checklists.',
+    '**YOU OWN THE VIRAL SUB-TOPIC (NEVER BLAME A BROAD SEED):** If the creator gave a broad topic (e.g., *"Black Holes"*, *"The Sun"*, *"Exoplanets"*), **your #1 job is turning it into a high-CTR, breakout-caliber sub-topic** — NOT writing *"Black Holes 101"*. Explicitly compare **3 distinct candidate angles** mined directly from Section 6 metrics (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, `winningTitleWords`, descriptions, tags, and real audience comment objections) against 5 gates: **(1) Proven Breakout Demand, (2) Curiosity Paradox / Click Tension, (3) Competitor White-Space, (4) Primary Science Strength, (5) Channel Identity V2.1 Fit**. Reject predictable textbook angles immediately.',
     isManualMode
       ? '**THE NON-NEGOTIABLE STANDARD:** If a creator could produce this exact title, angle, hook, and script in 20 minutes by skimming Wikipedia or surface-level YouTube summaries, **you have failed.**'
       : '**THE NON-NEGOTIABLE STANDARD:** If a creator could produce this exact title, angle, hook, and script in 20 minutes by watching the attached reference videos, **you have failed.**',
     isManualMode
-      ? 'This is a **MANUAL TOPIC BRIEF** (no pre-attached app research engines). Conduct the full research and angle discovery independently using authoritative primary sources.'
-      : 'Treat the attached Project Data Packet as a **starting seed ONLY** — never as the ceiling of your research or creativity.',
+      ? 'This is a **MANUAL TOPIC BRIEF** (no pre-attached app research engines). Conduct the full research and winning sub-topic discovery independently using authoritative primary sources.'
+      : 'Treat the attached Project Data Packet as a **high-leverage intelligence seed** — mine every breakout signal inside it, then push deeper via live primary sources.',
     '',
     requireWebVerification
       ? '**5 Mandatory Independent Research Tracks (LIVE WEB SEARCH FIRST):**'
@@ -2879,18 +2918,21 @@ function buildEnglishOutputContract(
   const deliverables = (() => {
     if (workflow === 'phase1') {
       return [
-        '**ULTRA-CRISP OUTPUT RULE (STEP 1 OF 2):** Keep the chat reply under ~500 words so the creator can pick ONE winning direction immediately. ZERO full script yet, **NO markdown image embeds (`![...](...)`)**.',
+        '**ULTRA-CRISP OUTPUT RULE (PART 1 OF 2 — CONNECTED TO PHASE 2):** Keep the chat reply tight (~550 words max) so the creator can pick ONE winning direction immediately. ZERO full script yet, **NO markdown image embeds (`![...](...)`)**.',
         '',
         OUTPUT_DELIMITERS.packagingStart,
-        '1. **Channel-Identity Fit + Live Trend Note (3 lines max)** — grounded in live trend search + Section 6 benchmarks/gaps (or `[WEB SEARCH UNAVAILABLE]`).',
-        '2. **3 Red-Teamed Viral Packaging Triangles** (Option A, B, C — each built on a DIFFERENT curiosity paradox):',
+        '1. **Channel-Identity Fit + Breakout Data Note (3 lines max)** — cite exact top metrics from Section 6 (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, or top comment question) + live trend note (or `[WEB SEARCH UNAVAILABLE]`).',
+        '2. **3 Red-Teamed Viral Sub-Topic & Packaging Triangles** (Option A, B, C — each built on a DIFFERENT curiosity paradox extracted from the evidence; ZERO generic "101" summaries):',
         '   - **Title** (`<60` chars, primary keyword in first 3–5 words, honest CTR phrasing)',
         '   - **Thumbnail Text** (2–4 punchy words — **ZERO content-word overlap with Title**)',
         '   - **Thumbnail Visual** (1 plain-text 2D-friendly line: foreground + background tension)',
         '   - **0–5s Spoken Hook** (exact first 1–2 sentences confirming the promise + opening a fresh question)',
-        '   - **Recommended CosyVoice Opening Code** (picked by you from Master Reference 2 `A`–`Q`)',
-        '   - **Red Team Scores (1–10):** Curiosity / Clarity / Trend Fit / SEO / Fact-Safety',
+        '   - **Primary SEO Keyword + 3 Seed Tags** (disambiguation only — carried directly into Phase 2)',
+        '   - **Evidence Backing (1 line)** (why Section 6 metrics/gaps prove viewers will click this angle over competitors)',
+        '   - **Recommended CosyVoice Opening Code** (1 single code letter picked from the Quick Map `A`–`Q`)',
+        '   - **Red Team Scores (1–10):** Demand / Curiosity / Clarity / Trend Fit / SEO / Fact-Safety',
         '3. **#1 Pick + 1-Line Reason** + compact `[SEARCH QUERY: ...]` list if live search was unavailable.',
+        '4. **Required Handoff Closing Line:** End with: *"Reply with A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file production script."*',
         OUTPUT_DELIMITERS.packagingEnd,
       ].join('\n');
     }
@@ -2970,6 +3012,7 @@ function buildEnglishOutputContract(
       '',
       OUTPUT_DELIMITERS.researchSourcesStart,
       '- **Concise Audit & Suggestions Summary Report:**',
+      '  - **Internal 3-Angle Winner Lock (3 lines max):** list the 2 rejected generic/weaker angles and why #1 won based on Section 6 breakout metrics (`views`, `viewsPerDay`, `viewsPerSub`, `outlierRatio`, or audience comment questions).',
       '  - Live web-search status (or `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY]` list).',
       '  - **Red Team Final Scores (1–10 across all 10 dimensions)** + 2–3 lines on what you attacked and fixed.',
       '  - **Tight Claim–Evidence & License Table** (`Claim/Number | Source/URL or [SEARCH QUERY] | Status | License/ESA-Webb Credit | Safest Spoken Wording`).',
@@ -3703,7 +3746,13 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         `## Prior Channel Episodes (Do NOT Repeat Angle/Hook)\nDifferentiate sharply from: ${cleanPrior.map((t) => `"${t}"`).join(' | ')}.`,
       ];
     })(),
-    buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos, isManualMode),
+    buildIndependentResearchSection(
+      requireWebVerification,
+      hasBenchmarkVideos,
+      isManualMode,
+      workflow,
+      mode,
+    ),
     buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
     buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow, mode),
     buildEnglishOutputContract(

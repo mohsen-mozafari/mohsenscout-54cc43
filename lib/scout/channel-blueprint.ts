@@ -1209,6 +1209,66 @@ export function buildOptimizedCosyVoiceMasterText(): string {
   ].join('\n');
 }
 
+export function buildCompactChannelIdentityMasterText(params: {
+  pillar: ResolvedChannelPillarId;
+  narrativeMode: ResolvedNarrativeModeId;
+  productionLevel: ProductionLevelId;
+}): string {
+  const pillarMeta = getChannelPillarMeta(params.pillar);
+  const modeMeta = getNarrativeModeMeta(params.narrativeMode);
+  const levelMeta = getProductionLevelMeta(params.productionLevel);
+  return [
+    '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
+    '**HOW TO USE THIS REFERENCE:** Write **Space Science Entertainment** — investigative, cinematic, curiosity-driven, and genuinely fun to watch, backed by rigorous science. Never copy internal labels into narration or write a dry textbook.',
+    `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English general adults; NO fixed host/mascot, NO kids lessons, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
+    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality}.`,
+    `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win on case-led curiosity + visible evidence + 2D clarity.`,
+    `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh discoveries across catalog (never a rule for one video).`,
+    `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,
+    `- **Arc & Epistemic Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source hierarchy: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI > mission briefings > news context only.`,
+    `- **Visuals & Licensing:** 2D solo pipeline (Cavalry, Natron, Affinity, Filmora, Audacity; NO Blender/3D). Non-spoken overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **ESA/Webb (\`CC BY 4.0\`)** requires visible **on-screen/end-credit**; ESA general excludes commercial without permission or \`CC BY-SA 3.0 IGO\`; log every asset license.`,
+    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} One honest Title+Thumb+0–5s Hook promise. Humor: subtle earned wit only, zero planet mascots, zero humor on tragedy.`,
+  ].join('\n');
+}
+
+export function buildCompactCosyVoiceMasterText(
+  activeCodes: readonly CosyVoiceInstructionCode[],
+): string {
+  const chosen = COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code));
+  const fallback = chosen.length > 0 ? chosen : COSYVOICE_INSTRUCTIONS.slice(0, 4);
+  const chosenSet = new Set(fallback.map((e) => e.code));
+  const otherSummary = COSYVOICE_INSTRUCTIONS.filter((e) => !chosenSet.has(e.code))
+    .map((e) => `${e.code}=${e.useForEn}`)
+    .join('; ');
+  return [
+    `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FOCUSED SET)`,
+    `**HOW TO USE:** Pick the single best instruction per semantic section inside \`cosyvoice_production_script.txt\` and copy it **VERBATIM** into \`Instruction:\` (never letter alone; never concatenate two).`,
+    `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
+    `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
+    "- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Verified tokens: `[breath]`, `[laughter]` (never tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Natural contractions (`it's`, `we're`), one-breath sentences, zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), NEVER alter words.",
+    '',
+    `### Active Ready-to-Copy Instructions (${fallback.map((e) => e.code).join(', ')})`,
+    ...fallback.map((e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`),
+    '',
+    `- **Other Codes (if needed for a specific beat):** ${otherSummary}.`,
+    `- **Quick Fix (append ONE only for real audio flaw):** ${COSYVOICE_FIX_SNIPPETS.slice(0, 3)
+      .map((f) => `\`${f.id}\`: ${f.enSnippet}`)
+      .join(' | ')}`,
+  ].join('\n');
+}
+
+export function buildCompactCosyVoiceQuickMapText(
+  activeCodes: readonly CosyVoiceInstructionCode[],
+): string {
+  const recommended = activeCodes.join(', ');
+  const mapList = COSYVOICE_INSTRUCTIONS.map((e) => `${e.code} (${e.useForEn})`).join(' · ');
+  return [
+    `## COSYVOICE 3 OPENING-CODE QUICK MAP (${COSYVOICE_META.version})`,
+    `- Recommended codes for this tone/pillar: **${recommended}** | Full A–Q menu: ${mapList}.`,
+    '- Pick **ONE single code letter** per recommended opening hook (full verbatim `Instruction:` blocks are written in the script stage — do NOT paste full voice guides here).',
+  ].join('\n');
+}
+
 export function buildChannelAndCosyVoiceBlock(params: {
   mode: string;
   tone: string;
@@ -1220,7 +1280,6 @@ export function buildChannelAndCosyVoiceBlock(params: {
   workflow: string;
 }): { text: string; selectedCosyCodes: CosyVoiceInstructionCode[] } {
   const parts: string[] = [];
-  // Retained for UI badge / backward-compatibility display only; full A–Q master is ALWAYS embedded below.
   const selectedCosyCodes = selectContextCosyVoiceCodes({
     tone: params.tone,
     pillar: params.pillar,
@@ -1228,23 +1287,45 @@ export function buildChannelAndCosyVoiceBlock(params: {
     mode: params.mode,
   });
 
+  const isLongFullScript =
+    params.mode === 'long' && (params.workflow === 'single' || params.workflow === 'phase2');
+  const useCompactIdentity =
+    params.workflow === 'phase1' || params.mode === 'short' || params.mode === 'titles';
+
   if (params.includeChannelIdentity) {
-    const isLockedScriptMode =
-      params.workflow === 'phase2' ||
-      (params.workflow === 'single' && (params.mode === 'long' || params.mode === 'short'));
-    parts.push(
-      buildOptimizedChannelIdentityMasterText({
-        pillar: params.pillar,
-        narrativeMode: params.narrativeMode,
-        productionLevel: params.productionLevel,
-        includeTopicGate: !isLockedScriptMode,
-      }),
-    );
+    if (useCompactIdentity) {
+      parts.push(
+        buildCompactChannelIdentityMasterText({
+          pillar: params.pillar,
+          narrativeMode: params.narrativeMode,
+          productionLevel: params.productionLevel,
+        }),
+      );
+    } else {
+      const isLockedScriptMode = params.workflow === 'phase2' || isLongFullScript;
+      parts.push(
+        buildOptimizedChannelIdentityMasterText({
+          pillar: params.pillar,
+          narrativeMode: params.narrativeMode,
+          productionLevel: params.productionLevel,
+          includeTopicGate: !isLockedScriptMode,
+        }),
+      );
+    }
   }
 
   if (params.includeCosyVoicePlan && params.workflow !== 'phase1') {
     if (parts.length > 0) parts.push('');
-    parts.push(buildOptimizedCosyVoiceMasterText());
+    if (params.mode === 'short') {
+      parts.push(buildCompactCosyVoiceMasterText(selectedCosyCodes));
+    } else if (params.mode === 'titles' || params.mode === 'audit') {
+      parts.push(buildCompactCosyVoiceQuickMapText(selectedCosyCodes));
+    } else {
+      parts.push(buildOptimizedCosyVoiceMasterText());
+    }
+  } else if (params.includeCosyVoicePlan && params.workflow === 'phase1') {
+    if (parts.length > 0) parts.push('');
+    parts.push(buildCompactCosyVoiceQuickMapText(selectedCosyCodes));
   }
 
   return {

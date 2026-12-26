@@ -784,8 +784,13 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
       requireWebVerification: true,
     });
     assert.equal(built.isEmpty, false);
-    assert.ok(built.prompt.includes('INDEPENDENT DEEP-RESEARCH, TREND & OUTPERFORM PROTOCOL'));
-    assert.ok(built.prompt.includes('20 minutes by watching the attached reference videos'));
+    if (modeEntry.id === 'short') {
+      assert.ok(built.prompt.includes('VIRAL SUB-TOPIC LOCK & FAST VERIFICATION (SHORTS)'));
+      assert.ok(built.prompt.includes('single sharpest paradox, anomaly, or counterintuitive visual fact'));
+    } else {
+      assert.ok(built.prompt.includes('AI-OWNED VIRAL TOPIC SELECTION, DEEP RESEARCH & OUTPERFORM PROTOCOL'));
+      assert.ok(built.prompt.includes('20 minutes by watching the attached reference videos'));
+    }
     assert.ok(built.prompt.includes('NATURAL HUMAN-VOICE & RETENTION RULES'));
     assert.ok(built.prompt.includes('BANNED AI vocabulary & clichés'));
     assert.ok(built.prompt.includes('Mandatory 2-Pass Internal Rewrite'));
@@ -1976,7 +1981,7 @@ void test('Prompt Power Upgrades — noise-free matching, RSS stripping, fact di
     persianStyle: 'faithful',
     capturedAt: now,
   });
-  assert.ok(p1.prompt.includes('STEP 1 OF 2 — PACKAGING PICKER ONLY'));
+  assert.ok(p1.prompt.includes('PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY'));
   assert.ok(p1.prompt.includes('ULTRA-CRISP OUTPUT RULE'));
   assert.ok(p1.prompt.includes('CREATOR VOICE DNA'));
   assert.ok(p1.prompt.includes('You think size means weight.'));
@@ -2001,7 +2006,7 @@ void test('Prompt Power Upgrades — noise-free matching, RSS stripping, fact di
     persianStyle: 'natural',
     capturedAt: now,
   });
-  assert.ok(p2.prompt.includes('STEP 2 OF 2 — PURE SCRIPT ONLY'));
+  assert.ok(p2.prompt.includes('PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT'));
   assert.ok(p2.prompt.includes('LOCKED PHASE 1 PACKAGING HANDOFF'));
   assert.ok(p2.prompt.includes('No Bow-Tie Paragraph Closers'));
   assert.ok(p2.prompt.includes('A 2cm Object With Earth Mass Breaks Intuition'));

@@ -857,7 +857,15 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
     assert.equal(out.persianAuditPrompt.includes('cosyvoice_production_script.txt'), true);
     assert.equal(out.isLarge, false);
     assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(out.prompt), false);
-    assert.equal((out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
+    const cosyMatchCount = (out.prompt.match(/\[COSYVOICE [A-Q] —/g) ?? []).length;
+    if (cfg.mode === 'short') {
+      assert.ok(
+        cosyMatchCount >= 3 && cosyMatchCount <= 5,
+        `short mode should embed compact 3-5 CosyVoice codes, got ${cosyMatchCount}`,
+      );
+    } else {
+      assert.equal(cosyMatchCount, 17);
+    }
   }
 
   // 2) includeCosyVoicePlan=false asks for ONLY 1 clean file (zero contradiction)
