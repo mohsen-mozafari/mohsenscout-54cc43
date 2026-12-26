@@ -33,6 +33,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Action, ApiKeyStatusPill, Choices, ErrorBanner, ui } from '@/components/scout/DeskUI';
+import { SettingsGearButton } from '@/components/scout/SettingsGearButton';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import {
@@ -797,14 +798,17 @@ export default function OpportunityRadarScreen() {
             Radar
           </Text>
         </View>
-        <ApiKeyStatusPill
-          configured={configured}
-          status={connectionStatus}
-          accessibilityLabel="Configure YouTube API key in YouTube Search"
-          onPress={() =>
-            router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
-          }
-        />
+        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+          <ApiKeyStatusPill
+            configured={configured}
+            status={connectionStatus}
+            accessibilityLabel="Configure YouTube API key in YouTube Search"
+            onPress={() =>
+              router.navigate({ pathname: '/youtube-search', params: { setupKey: '1' } })
+            }
+          />
+          <SettingsGearButton />
+        </View>
       </View>
 
       {/* Glass Search Capsule + Filter + Scan */}

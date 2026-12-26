@@ -60,6 +60,7 @@ import { webbArchive } from '@/lib/scout/archive';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 import { Action, Choices, Empty, ErrorBanner, openLink, SearchBar, ui, useDeskUi } from './DeskUI';
 import { NewsCard } from './NewsCard';
+import { SettingsGearButton } from './SettingsGearButton';
 
 const PAGE_SIZE = 15;
 const defaults: Filters = { query: '', publisher: '', kind: '', days: 0, topic: '' };
@@ -1290,6 +1291,7 @@ export function NewsDesk({ desk }: { desk: Desk }) {
                 <ChevronDown size={12} color={palette.quiet} strokeWidth={2} />
               )}
             </PressableFeedback>
+            <SettingsGearButton />
           </View>
         </View>
         <DeskSyncProgressBar desk={desk} />

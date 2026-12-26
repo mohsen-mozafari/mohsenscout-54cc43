@@ -28,7 +28,7 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -40,9 +40,16 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, {
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Action, displayFaText, ErrorBanner, hasPersianScript } from '@/components/scout/DeskUI';
 import { ManualResearchPipelineCard } from '@/components/scout/ManualResearchPipelineCard';
+import { SettingsGearButton } from '@/components/scout/SettingsGearButton';
 import {
   buildChannelIdentityExportText,
   buildCosyVoiceExportText,
@@ -171,6 +178,12 @@ export function ProjectPromptStudio({
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
 
   const [studioStep, setStudioStep] = useState<StudioStepTab>('research');
+  const [visitedSteps, setVisitedSteps] = useState<Record<StudioStepTab, boolean>>({
+    research: true,
+    settings: false,
+    workspace: false,
+  });
+  const [stepBarWidth, setStepBarWidth] = useState(0);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [translatingManual, setTranslatingManual] = useState(false);
   const [manualTranslateNote, setManualTranslateNote] = useState('');
@@ -413,7 +426,10 @@ export function ProjectPromptStudio({
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cosyCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const mobileScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const researchScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const settingsScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const workspaceScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+  const stepIndicatorX = useSharedValue(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1271,10 +1287,33 @@ export function ProjectPromptStudio({
   const activeDesktopTab: 'research' | 'settings' =
     studioStep === 'workspace' ? 'settings' : studioStep;
 
-  const switchStudioStep = (next: StudioStepTab) => {
+  const stepPillWidth = stepBarWidth > 8 ? (stepBarWidth - 8) / 3 : 0;
+  const activeStepVisualIndex =
+    studioStep === 'research' ? 2 : studioStep === 'settings' ? 1 : 0;
+
+  useEffect(() => {
+    if (stepPillWidth <= 0) return;
+    stepIndicatorX.value = withSpring(activeStepVisualIndex * stepPillWidth, {
+      damping: 22,
+      stiffness: 260,
+      mass: 0.7,
+    });
+  }, [activeStepVisualIndex, stepIndicatorX, stepPillWidth]);
+
+  const stepIndicatorStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: stepIndicatorX.value }],
+  }));
+
+  const resetTabScrolls = useCallback(() => {
+    researchScrollRef.current?.scrollTo({ y: 0, animated: false });
+    settingsScrollRef.current?.scrollTo({ y: 0, animated: false });
+    workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, []);
+
+  const switchStudioStep = useCallback((next: StudioStepTab) => {
     setStudioStep(next);
-    mobileScrollRef.current?.scrollTo({ y: 0, animated: false });
-  };
+    setVisitedSteps((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+  }, []);
 
   // Single contextual primary action for the current workspace view — zero duplicate buttons
   const renderPrimaryOutputButton = () => {
@@ -1522,68 +1561,64 @@ export function ProjectPromptStudio({
         </View>
       ) : (
         <View style={{ gap: 10 }}>
-          <View
-            style={[
-              styles.brainBannerCard,
-              brainState.topicDriftDetected
-                ? { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft }
-                : promptAuth.authorized
-                  ? { borderColor: palette.liveBorder, backgroundColor: palette.liveSoft }
+          {(brainState.topicDriftDetected ||
+            brainState.matchedCacheCount > 0 ||
+            Boolean(brainState.synthesis?.titleArchetypes[0]) ||
+            Boolean(brainState.synthesis?.audienceQuestions[0])) && (
+            <View
+              style={[
+                styles.brainInsightStrip,
+                brainState.topicDriftDetected
+                  ? { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft }
                   : { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft },
-            ]}
-          >
-            <View style={styles.brainBannerHead}>
-              <View style={styles.brainBannerTitleRow}>
-                <Brain
-                  size={15}
-                  color={
-                    brainState.topicDriftDetected
-                      ? palette.amber
-                      : promptAuth.authorized
-                        ? palette.live
-                        : palette.accent
-                  }
-                  strokeWidth={2}
-                />
-                <Text style={[styles.brainBannerTitle, styles.faRtl]}>
-                  {displayFaText(
-                    `مشاور هوشمند استودیو · آمادگی ${brainState.readinessScore}٪ (${brainState.readinessLabelFa})`,
-                  )}
-                </Text>
+              ]}
+            >
+              <View style={styles.brainBannerHead}>
+                <View style={styles.brainBannerTitleRow}>
+                  <Brain
+                    size={14}
+                    color={brainState.topicDriftDetected ? palette.amber : palette.accent}
+                    strokeWidth={2}
+                  />
+                  <Text style={[styles.brainBannerTitle, styles.faRtl]}>
+                    {displayFaText(
+                      brainState.topicDriftDetected
+                        ? 'هشدار انحراف موضوع بین پروژه و نشست پژوهش'
+                        : 'تحلیل بین‌تبی استودیو',
+                    )}
+                  </Text>
+                </View>
+                {brainState.matchedCacheCount > 0 && (
+                  <Text style={[styles.brainBannerBadge, styles.faRtl]}>
+                    {displayFaText(`${brainState.matchedCacheCount} تب هم‌موضوع`)}
+                  </Text>
+                )}
               </View>
-              {brainState.matchedCacheCount > 0 && (
-                <Text style={[styles.brainBannerBadge, styles.faRtl]}>
-                  {displayFaText(`${brainState.matchedCacheCount} تب هم‌موضوع`)}
+              {brainState.topicDriftDetected && brainState.topicDriftDetailFa && (
+                <Text style={[styles.brainBannerWarnText, styles.faRtl]}>
+                  {displayFaText(brainState.topicDriftDetailFa)}
                 </Text>
               )}
+              {brainState.synthesis &&
+                (brainState.synthesis.titleArchetypes.length > 0 ||
+                  brainState.synthesis.audienceQuestions.length > 0) && (
+                  <Text style={[styles.brainBannerSubText, styles.faRtl]}>
+                    {displayFaText(
+                      [
+                        brainState.synthesis.titleArchetypes[0]
+                          ? `الگوی تیتر غالب: ${brainState.synthesis.titleArchetypes[0].pattern}`
+                          : '',
+                        brainState.synthesis.audienceQuestions[0]
+                          ? `سوال مخاطب: «${brainState.synthesis.audienceQuestions[0].slice(0, 72)}»`
+                          : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' · '),
+                    )}
+                  </Text>
+                )}
             </View>
-            <Text style={[styles.brainBannerNextText, styles.faRtl]}>
-              {displayFaText(`گام بعدی: ${brainState.nextAction.labelFa}`)}
-            </Text>
-            {brainState.topicDriftDetected && brainState.topicDriftDetailFa && (
-              <Text style={[styles.brainBannerWarnText, styles.faRtl]}>
-                {displayFaText(brainState.topicDriftDetailFa)}
-              </Text>
-            )}
-            {brainState.synthesis &&
-              (brainState.synthesis.titleArchetypes.length > 0 ||
-                brainState.synthesis.audienceQuestions.length > 0) && (
-                <Text style={[styles.brainBannerSubText, styles.faRtl]}>
-                  {displayFaText(
-                    [
-                      brainState.synthesis.titleArchetypes[0]
-                        ? `الگوی تیتر غالب: ${brainState.synthesis.titleArchetypes[0].pattern}`
-                        : '',
-                      brainState.synthesis.audienceQuestions[0]
-                        ? `سوال مخاطب: «${brainState.synthesis.audienceQuestions[0].slice(0, 72)}»`
-                        : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' · '),
-                  )}
-                </Text>
-              )}
-          </View>
+          )}
 
           <ManualResearchPipelineCard
             projectId={project.id}
@@ -1609,39 +1644,36 @@ export function ProjectPromptStudio({
   const renderSettingsStep = () => (
     <View style={styles.controlsStack}>
       {!promptAuth.authorized && (
-        <View
-          style={[
-            styles.brainBannerCard,
-            { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft },
-          ]}
-        >
-          <View style={styles.brainBannerTitleRow}>
-            <Lock size={15} color={palette.amber} strokeWidth={2} />
-            <Text style={[styles.brainBannerTitle, styles.faRtl, { color: palette.amber }]}>
+        <View style={styles.lockStrip}>
+          <View style={styles.lockStripTop}>
+            <Lock size={14} color={palette.amber} strokeWidth={2} />
+            <Text style={[styles.lockStripTitle, styles.faRtl]}>
               {displayFaText(
-                `خروجی پرامپت نهایی قفل است (مرحله ${promptAuth.missingStage ?? 1} کامل نشده)`,
+                `خروجی قفل است (مرحله ${promptAuth.missingStage ?? 1} کامل نشده) — می‌توانید تنظیمات را از الان آماده کنید.`,
               )}
             </Text>
           </View>
-          <Text style={[styles.brainBannerSubText, styles.faRtl]}>
-            {displayFaText(promptAuth.reasonFa)}
-          </Text>
-          <View style={styles.chipRow}>
-            <Action
-              title="رفتن به مرحله تحقیق"
-              primary
+          <View style={styles.lockStripActions}>
+            <PressableFeedback
+              accessibilityRole="button"
               onPress={() => switchStudioStep('research')}
-              icon={<Search size={13} color={palette.black} strokeWidth={2} />}
-            />
-            <Action
-              title="سوییچ به موضوع دستی"
+              style={styles.lockStripBtnPrimary}
+            >
+              <Search size={12} color={palette.black} strokeWidth={2.2} />
+              <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>تکمیل تحقیق</Text>
+            </PressableFeedback>
+            <PressableFeedback
+              accessibilityRole="button"
               onPress={() => {
                 setPromptSourceMode('manual');
                 persistPrefs({ promptSourceMode: 'manual' });
                 resetFeedback();
               }}
-              icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
-            />
+              style={styles.lockStripBtnGhost}
+            >
+              <PenLine size={12} color={palette.secondary} strokeWidth={2} />
+              <Text style={[styles.lockStripBtnGhostText, styles.faRtl]}>موضوع دستی</Text>
+            </PressableFeedback>
           </View>
         </View>
       )}
@@ -2811,13 +2843,15 @@ export function ProjectPromptStudio({
       ? researchSession.audit.acceptedVideos.length + researchSession.audit.acceptedChannels.length
       : 0;
 
-    // Single crisp contextual status notice at most (zero stacked notification banners)
+    // Single crisp contextual status notice at most (zero duplicate locked banners)
     const statusNotice =
       !isManualMode && !promptAuth.authorized
-        ? {
-            tone: 'amber' as const,
-            text: promptAuth.reasonFa,
-          }
+        ? previewTab === 'check'
+          ? {
+              tone: 'amber' as const,
+              text: promptAuth.reasonFa,
+            }
+          : null
         : !isManualMode && researchSession && curatedRefCount > 0
           ? {
               tone: 'live' as const,
@@ -2947,52 +2981,55 @@ export function ProjectPromptStudio({
             </View>
 
             <View style={styles.previewMetaActions}>
+              <View style={styles.desktopActionRow}>
+                {renderPrimaryOutputButton()}
+                {previewTab !== 'check' ? (
+                  <Action
+                    title="دریافت"
+                    disabled={!promptAuth.authorized}
+                    onPress={() =>
+                      void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
+                    }
+                    icon={
+                      <Download
+                        size={14}
+                        color={promptAuth.authorized ? palette.secondary : palette.quiet}
+                        strokeWidth={1.9}
+                      />
+                    }
+                  />
+                ) : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt ? (
+                  <Action
+                    title="دریافت"
+                    onPress={() => void handleDownloadTxt('fix')}
+                    icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                  />
+                ) : (
+                  <Action
+                    title="آپلود"
+                    onPress={() => void handleUploadScriptToTarget('primary')}
+                    icon={<Upload size={14} color={palette.secondary} strokeWidth={1.9} />}
+                  />
+                )}
+              </View>
               {previewTab !== 'check' ? (
                 <Text style={[styles.previewCount, styles.faRtl]}>
-                  {researchSession && !isManualMode ? 'پژوهش دستی متصل · ' : ''}
+                  {researchSession && !isManualMode ? 'پژوهش متصل · ' : ''}
                   {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
                 </Text>
               ) : (
                 <Text style={[styles.previewCount, styles.faRtl]}>
-                  بررسی آفلاین + تحلیل عمیق هوشمند
+                  آفلاین + تحلیل هوشمند
                 </Text>
-              )}
-              {isWideDesktop && (
-                <View style={styles.desktopActionRow}>
-                  {renderPrimaryOutputButton()}
-                  {previewTab !== 'check' ? (
-                    <Action
-                      title="دریافت"
-                      disabled={!promptAuth.authorized}
-                      onPress={() =>
-                        void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
-                      }
-                      icon={
-                        <Download
-                          size={14}
-                          color={promptAuth.authorized ? palette.secondary : palette.quiet}
-                          strokeWidth={1.9}
-                        />
-                      }
-                    />
-                  ) : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt ? (
-                    <Action
-                      title="دریافت"
-                      onPress={() => void handleDownloadTxt('fix')}
-                      icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
-                    />
-                  ) : (
-                    <Action
-                      title="آپلود"
-                      onPress={() => void handleUploadScriptToTarget('primary')}
-                      icon={<Upload size={14} color={palette.secondary} strokeWidth={1.9} />}
-                    />
-                  )}
-                </View>
               )}
             </View>
           </View>
 
+          <Animated.View
+            key={previewTab}
+            entering={FadeIn.duration(160)}
+            style={isWideDesktop ? styles.desktopOutputScroll : undefined}
+          >
           {previewTab === 'check' ? (
             <ScrollView
               style={isWideDesktop ? styles.desktopOutputScroll : undefined}
@@ -3753,6 +3790,7 @@ export function ProjectPromptStudio({
               </Text>
             </ScrollView>
           )}
+          </Animated.View>
         </View>
       </View>
     );
@@ -3826,6 +3864,7 @@ export function ProjectPromptStudio({
               <ChevronDown size={13} color={auditToneColor} strokeWidth={2} />
             )}
           </PressableFeedback>
+          <SettingsGearButton accessibilityLabel="تنظیمات و ابزارها" />
         </View>
       </View>
 
@@ -3847,6 +3886,7 @@ export function ProjectPromptStudio({
                     setProjectMenuOpen(false);
                     if (!selected) {
                       resetFeedback();
+                      resetTabScrolls();
                       onSelectProject(candidate.id);
                     }
                   }}
@@ -3914,21 +3954,41 @@ export function ProjectPromptStudio({
       </View>
 
       {!isWideDesktop && (
-        <View style={styles.mobileSegmentBar}>
+        <View
+          style={styles.mobileSegmentBar}
+          onLayout={(event) => {
+            const w = event.nativeEvent.layout.width;
+            if (Math.abs(w - stepBarWidth) > 1) setStepBarWidth(w);
+          }}
+        >
+          {stepPillWidth > 0 && (
+            <Animated.View
+              pointerEvents="none"
+              style={[
+                styles.mobileSegmentPill,
+                { width: stepPillWidth },
+                stepIndicatorStyle,
+              ]}
+            />
+          )}
           <PressableFeedback
             accessibilityRole="tab"
             accessibilityState={{ selected: studioStep === 'research' }}
             onPress={() => switchStudioStep('research')}
             style={[
               styles.mobileSegmentBtn,
-              studioStep === 'research' && styles.mobileSegmentBtnActive,
+              stepPillWidth === 0 && studioStep === 'research' && styles.mobileSegmentBtnActive,
             ]}
           >
-            <Search
-              size={12}
-              color={studioStep === 'research' ? palette.accent : palette.quiet}
-              strokeWidth={2}
-            />
+            {promptAuth.authorized && !isManualMode ? (
+              <CheckCircle2 size={12.5} color={palette.live} strokeWidth={2.2} />
+            ) : (
+              <Search
+                size={12.5}
+                color={studioStep === 'research' ? palette.accent : palette.quiet}
+                strokeWidth={2}
+              />
+            )}
             <Text
               numberOfLines={1}
               style={[
@@ -3946,11 +4006,11 @@ export function ProjectPromptStudio({
             onPress={() => switchStudioStep('settings')}
             style={[
               styles.mobileSegmentBtn,
-              studioStep === 'settings' && styles.mobileSegmentBtnActive,
+              stepPillWidth === 0 && studioStep === 'settings' && styles.mobileSegmentBtnActive,
             ]}
           >
             <SlidersHorizontal
-              size={12}
+              size={12.5}
               color={studioStep === 'settings' ? palette.accent : palette.quiet}
               strokeWidth={2}
             />
@@ -3971,14 +4031,18 @@ export function ProjectPromptStudio({
             onPress={() => switchStudioStep('workspace')}
             style={[
               styles.mobileSegmentBtn,
-              studioStep === 'workspace' && styles.mobileSegmentBtnActive,
+              stepPillWidth === 0 && studioStep === 'workspace' && styles.mobileSegmentBtnActive,
             ]}
           >
-            <FileText
-              size={12}
-              color={studioStep === 'workspace' ? palette.accent : palette.quiet}
-              strokeWidth={2}
-            />
+            {!promptAuth.authorized ? (
+              <Lock size={12} color={palette.quiet} strokeWidth={2} />
+            ) : (
+              <FileText
+                size={12.5}
+                color={studioStep === 'workspace' ? palette.accent : palette.quiet}
+                strokeWidth={2}
+              />
+            )}
             <Text
               numberOfLines={1}
               style={[
@@ -4072,103 +4136,71 @@ export function ProjectPromptStudio({
     );
   }
 
+  const mobileBottomPad = Math.max(insets.bottom, 16) + 20;
+
   return (
     <View style={styles.screenRoot}>
-      <ScrollView
-        ref={mobileScrollRef}
-        style={styles.mobileScroll}
-        contentContainerStyle={[
-          styles.mobileScrollContent,
-          { paddingBottom: Math.max(insets.bottom, 12) + 82 },
-        ]}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {renderTopChrome()}
-        {studioStep === 'research'
-          ? renderResearchStep()
-          : studioStep === 'settings'
-            ? renderSettingsStep()
-            : renderWorkspacePane()}
-      </ScrollView>
+      <View style={styles.mobileHeaderWrap}>{renderTopChrome()}</View>
 
-      {/* Single clean contextual sticky bar */}
-      <View style={[styles.mobileStickyBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
-        {studioStep === 'research' ? (
-          <Action
-            title="ادامه به تنظیمات پرامپت"
-            primary
-            onPress={() => switchStudioStep('settings')}
-            icon={<SlidersHorizontal size={14} color={palette.black} strokeWidth={2} />}
-          />
-        ) : studioStep === 'settings' ? (
-          <>
-            <Action
-              title={resolveWorkflowCopyLabel(workflow, copiedTarget === 'main')}
-              primary={promptAuth.authorized && copiedTarget !== 'main'}
-              tone={copiedTarget === 'main' ? 'live' : 'default'}
-              disabled={!promptAuth.authorized}
-              onPress={() => void handleCopyText('main')}
-              icon={
-                !promptAuth.authorized ? (
-                  <Lock size={14} color={palette.quiet} strokeWidth={2} />
-                ) : copiedTarget === 'main' ? (
-                  <Check size={14} color={palette.live} strokeWidth={2.2} />
-                ) : (
-                  <Copy size={14} color={palette.black} strokeWidth={2} />
-                )
-              }
-            />
-            <Action
-              title="دریافت"
-              disabled={!promptAuth.authorized}
-              onPress={() => void handleDownloadTxt('prompt')}
-              icon={
-                <Download
-                  size={14}
-                  color={promptAuth.authorized ? palette.secondary : palette.quiet}
-                  strokeWidth={1.9}
-                />
-              }
-            />
-            <Action
-              title="مشاهده خروجی و تست"
-              onPress={() => switchStudioStep('workspace')}
-              icon={<FileText size={14} color={palette.accent} strokeWidth={2} />}
-            />
-          </>
-        ) : (
-          <>
-            {renderPrimaryOutputButton()}
-            {previewTab !== 'check' ? (
-              <Action
-                title="دریافت"
-                disabled={!promptAuth.authorized}
-                onPress={() =>
-                  void handleDownloadTxt(previewTab === 'persian' ? 'persian' : 'prompt')
-                }
-                icon={
-                  <Download
-                    size={14}
-                    color={promptAuth.authorized ? palette.secondary : palette.quiet}
-                    strokeWidth={1.9}
-                  />
-                }
-              />
-            ) : filteredExternalFixPrompt || scriptAudit?.targetedFixPrompt ? (
-              <Action
-                title="دریافت"
-                onPress={() => void handleDownloadTxt('fix')}
-                icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
-              />
-            ) : (
-              <Action
-                title="آپلود"
-                onPress={() => void handleUploadScriptToTarget('primary')}
-                icon={<Upload size={14} color={palette.secondary} strokeWidth={1.9} />}
-              />
-            )}
-          </>
+      <View style={styles.mobileBodyWrap}>
+        {visitedSteps.research && (
+          <ScrollView
+            ref={researchScrollRef}
+            style={[
+              styles.mobileScroll,
+              studioStep !== 'research' && styles.hiddenPane,
+            ]}
+            contentContainerStyle={[
+              styles.mobileScrollContent,
+              { paddingBottom: mobileBottomPad },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Animated.View entering={FadeIn.duration(170)}>
+              {renderResearchStep()}
+            </Animated.View>
+          </ScrollView>
+        )}
+
+        {visitedSteps.settings && (
+          <ScrollView
+            ref={settingsScrollRef}
+            style={[
+              styles.mobileScroll,
+              studioStep !== 'settings' && styles.hiddenPane,
+            ]}
+            contentContainerStyle={[
+              styles.mobileScrollContent,
+              { paddingBottom: mobileBottomPad },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Animated.View entering={FadeIn.duration(170)}>
+              {renderSettingsStep()}
+            </Animated.View>
+          </ScrollView>
+        )}
+
+        {visitedSteps.workspace && (
+          <ScrollView
+            ref={workspaceScrollRef}
+            style={[
+              styles.mobileScroll,
+              studioStep !== 'workspace' && styles.hiddenPane,
+            ]}
+            contentContainerStyle={[
+              styles.mobileScrollContent,
+              { paddingBottom: mobileBottomPad },
+            ]}
+            keyboardShouldPersistTaps="handled"
+            showsVerticalScrollIndicator={false}
+          >
+            <Animated.View entering={FadeIn.duration(170)}>
+              {renderWorkspacePane()}
+            </Animated.View>
+          </ScrollView>
         )}
       </View>
     </View>
@@ -4230,13 +4262,29 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       minWidth: 0,
       minHeight: 0,
     },
+    mobileHeaderWrap: {
+      paddingHorizontal: 14,
+      paddingTop: 8,
+      paddingBottom: 6,
+      maxWidth: 740,
+      width: '100%',
+      alignSelf: 'center',
+      zIndex: 4,
+    },
+    mobileBodyWrap: {
+      flex: 1,
+      minHeight: 0,
+    },
+    hiddenPane: {
+      display: 'none',
+    },
     mobileScroll: {
       flex: 1,
       backgroundColor: 'transparent',
     },
     mobileScrollContent: {
       paddingHorizontal: 14,
-      paddingTop: 10,
+      paddingTop: 6,
       gap: 12,
       maxWidth: 740,
       width: '100%',
@@ -4393,23 +4441,35 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       fontVariant: ['tabular-nums'],
     },
     mobileSegmentBar: {
+      position: 'relative',
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       backgroundColor: glassSurface,
-      borderRadius: 15,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: palette.lineStrong,
       borderTopColor: palette.specular,
       padding: 4,
-      gap: 4,
+      overflow: 'hidden',
+    },
+    mobileSegmentPill: {
+      position: 'absolute',
+      top: 4,
+      bottom: 4,
+      left: 4,
+      borderRadius: 10,
+      backgroundColor: palette.accentSoft,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
     },
     mobileSegmentBtn: {
       flex: 1,
-      minHeight: 40,
+      zIndex: 1,
+      minHeight: 38,
       flexDirection: 'row',
       alignItems: 'center',
       justifyContent: 'center',
       gap: 5,
-      borderRadius: 11,
+      borderRadius: 10,
       paddingHorizontal: 6,
     },
     mobileSegmentBtnActive: {
@@ -4929,30 +4989,26 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       width: '100%',
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
-      padding: 4,
-      gap: 4,
-      borderRadius: 13,
-      borderWidth: 1,
-      borderColor: palette.line,
-      backgroundColor: glassSurface,
+      gap: 6,
+      borderBottomWidth: 1,
+      borderBottomColor: palette.line,
+      paddingBottom: 2,
     },
     previewTab: {
       minHeight: 38,
       alignItems: 'center',
       justifyContent: 'center',
       paddingHorizontal: 14,
-      paddingVertical: 7,
-      borderRadius: 9,
-      borderWidth: 1,
-      borderColor: 'transparent',
+      paddingVertical: 8,
+      borderBottomWidth: 2,
+      borderBottomColor: 'transparent',
     },
     previewTabCompact: {
       flex: 1,
       paddingHorizontal: 6,
     },
     previewTabActive: {
-      borderColor: palette.accentBorder,
-      backgroundColor: palette.accentSoft,
+      borderBottomColor: palette.accent,
     },
     previewTabText: {
       color: palette.secondary,
@@ -5134,20 +5190,68 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       fontSize: 11,
       lineHeight: 16,
     },
-    mobileStickyBar: {
-      position: 'absolute',
-      left: 0,
-      right: 0,
-      bottom: 0,
+    brainInsightStrip: {
+      borderRadius: 13,
+      borderWidth: 1,
+      paddingHorizontal: 12,
+      paddingVertical: 9,
+      gap: 4,
+    },
+    lockStrip: {
+      borderRadius: 14,
+      borderWidth: 1,
+      borderColor: palette.amberBorder,
+      backgroundColor: palette.amberSoft,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+      gap: 8,
+    },
+    lockStripTop: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+    },
+    lockStripTitle: {
+      flex: 1,
+      color: palette.amber,
+      fontSize: 12,
+      fontWeight: '700',
+      lineHeight: 17,
+    },
+    lockStripActions: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 8,
+    },
+    lockStripBtnPrimary: {
       flexDirection: 'row',
       alignItems: 'center',
-      justifyContent: 'center',
-      gap: 8,
-      paddingHorizontal: 14,
-      paddingTop: 10,
-      backgroundColor: palette.tabBarFill,
-      borderTopWidth: 1,
-      borderTopColor: palette.tabBarTopBorder,
+      gap: 5,
+      minHeight: 32,
+      paddingHorizontal: 12,
+      borderRadius: 9,
+      backgroundColor: palette.accent,
+    },
+    lockStripBtnPrimaryText: {
+      color: palette.black,
+      fontSize: 11.5,
+      fontWeight: '700',
+    },
+    lockStripBtnGhost: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      minHeight: 32,
+      paddingHorizontal: 11,
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: glassSurfaceElevated,
+    },
+    lockStripBtnGhostText: {
+      color: palette.secondary,
+      fontSize: 11.5,
+      fontWeight: '600',
     },
     enLtr: {
       writingDirection: 'ltr',

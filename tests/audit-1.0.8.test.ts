@@ -164,7 +164,7 @@ void test('1.0.8 — structural regressions: ArticleReaderModal, YouTube Search,
     readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/VideoPlayerModal.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/YouTubeEmbed.web.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/tools-settings.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/news-store.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/network.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/translation.ts', import.meta.url), 'utf8'),
@@ -1049,7 +1049,7 @@ void test('1.0.8 — tenth-pass release audit: Channel API key classification & 
     readFile(new URL('../lib/scout/storage-manager.ts', import.meta.url), 'utf8'),
     readFile(new URL('../lib/scout/python-scout.ts', import.meta.url), 'utf8'),
     readFile(new URL('../tools/youtube-scout/scripts/scout.py', import.meta.url), 'utf8'),
-    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/tools-settings.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
@@ -1176,6 +1176,7 @@ void test('project auto-save idempotency, UI feedback, concurrency guards, RTL, 
 
     const [
       librarySrc,
+      toolsSrc,
       notesHubSrc,
       projectPickerSrc,
       newsCardSrc,
@@ -1188,6 +1189,7 @@ void test('project auto-save idempotency, UI feedback, concurrency guards, RTL, 
       ytSearchSrc,
     ] = await Promise.all([
       readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+      readFile(new URL('../app/tools-settings.tsx', import.meta.url), 'utf8'),
       readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
       readFile(new URL('../components/scout/ProjectPickerModal.tsx', import.meta.url), 'utf8'),
       readFile(new URL('../components/scout/NewsCard.tsx', import.meta.url), 'utf8'),
@@ -1201,15 +1203,17 @@ void test('project auto-save idempotency, UI feedback, concurrency guards, RTL, 
     ]);
 
     assert.ok(
-      !librarySrc.includes('Alert.alert') && !notesHubSrc.includes('Alert.alert'),
-      'Library and NotesHub must use inline ErrorBanner instead of Alert.alert (no-op on Web)',
+      !librarySrc.includes('Alert.alert') &&
+        !toolsSrc.includes('Alert.alert') &&
+        !notesHubSrc.includes('Alert.alert'),
+      'Library, Tools & Settings, and NotesHub must use inline ErrorBanner instead of Alert.alert (no-op on Web)',
     );
     assert.ok(
       librarySrc.includes('packError') &&
-        librarySrc.includes('savedActionError') &&
-        librarySrc.includes('Backdrop theme') &&
-        librarySrc.includes('Obsidian (AMOLED)'),
-      'Library must separate packError from successText, surface clipboard errors, and expose themeMode toggle',
+        toolsSrc.includes('savedActionError') &&
+        toolsSrc.includes('Backdrop theme') &&
+        toolsSrc.includes('Obsidian (AMOLED)'),
+      'Library must separate packError from successText, and Tools & Settings must surface clipboard errors and expose themeMode toggle',
     );
     assert.ok(
       projectPickerSrc.includes('ensureSaved') &&

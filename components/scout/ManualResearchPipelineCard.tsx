@@ -5,6 +5,8 @@ import {
   AlertTriangle,
   Brain,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   Copy,
   Download,
@@ -27,6 +29,7 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 import { Action, displayFaText, ErrorBanner } from '@/components/scout/DeskUI';
 import {
   type CosyVoiceInstructionCode,
@@ -354,6 +357,7 @@ export function ManualResearchPipelineCard({
   );
 
   const [hasYtKey, setHasYtKey] = useState(true);
+  const [brainDetailsOpen, setBrainDetailsOpen] = useState(false);
   const runtime = usePipelineRuntime((s) => s.byProject[projectId] ?? EMPTY_PIPELINE_RUNTIME);
   const {
     busy,
@@ -1653,13 +1657,13 @@ export function ManualResearchPipelineCard({
       {/* Compact Header */}
       <View style={styles.headerRow}>
         <View style={styles.titleGroup}>
-          <Sparkles size={16} color={palette.accent} strokeWidth={2} />
+          <Sparkles size={15} color={palette.accent} strokeWidth={2} />
           <Text style={[styles.cardTitle, styles.faRtl]}>تحقیق ۴ موتوره با هوش مصنوعی خارجی</Text>
         </View>
         <PressableFeedback
           accessibilityRole="button"
           onPress={() => setShowAllSteps((prev) => !prev)}
-          style={styles.miniLinkBtn}
+          style={styles.viewToggleChip}
         >
           <Text style={[styles.miniLinkText, styles.faRtl]}>
             {showAllSteps ? 'نمای مرحله‌ای' : 'نمایش همه'}
@@ -1711,14 +1715,14 @@ export function ManualResearchPipelineCard({
             <View key={item.id} style={styles.engineStripWrap}>
               {idx > 0 && <View style={styles.engineDivider} />}
               <View style={styles.engineCell}>
-                <Text style={styles.engineVal}>{item.count}</Text>
-                <Text style={[styles.engineKey, styles.faRtl]}>{item.label}</Text>
-                <View style={styles.engineStatusRow}>
-                  <View style={[styles.statusDotSm, { backgroundColor: color }]} />
-                  <Text style={[styles.engineStatus, { color }]}>
-                    {snap ? statusBadgeLabel(st) : '—'}
-                  </Text>
+                <View style={styles.engineValRow}>
+                  {Boolean(snap) && <View style={[styles.statusDotSm, { backgroundColor: color }]} />}
+                  <Text style={styles.engineVal}>{item.count}</Text>
                 </View>
+                <Text style={[styles.engineKey, styles.faRtl]}>{item.label}</Text>
+                {Boolean(snap) && (
+                  <Text style={[styles.engineStatus, { color }]}>{statusBadgeLabel(st)}</Text>
+                )}
               </View>
             </View>
           );
@@ -1728,12 +1732,29 @@ export function ManualResearchPipelineCard({
       {/* Silent Diagnostic & AI-File Orchestrator Brain (NO Chat / NO Autonomous Queries) */}
       {(() => {
         const epistemic = evaluateEpistemicHealth(session);
+        const warningCount =
+          brainAssessment.diagnosticsFa.slice(0, 3).length +
+          epistemic.issuesFa.slice(0, 2).length +
+          crossEpisodeMemory.overlapWarningsFa.slice(0, 2).length;
+        const detailsCount =
+          warningCount +
+          brainAssessment.insightsFa.slice(0, 3).length +
+          (claimMatrix.totalClaims > 0 ? 1 : 0) +
+          (hookCommentClusters.analyzedVideosCount > 0 ? 1 : 0) +
+          ((session?.negativeConstraints?.length ?? 0) > 0 ? 1 : 0) +
+          (lastImportDiff ?? session?.lastImportDiff ? 1 : 0);
+        const showDetails = brainDetailsOpen || brainAssessment.topicDriftDetected;
+        const barColor = brainAssessment.topicDriftDetected
+          ? palette.amber
+          : brainAssessment.readinessScore >= 80
+            ? palette.live
+            : palette.accent;
         return (
           <View
             style={[
               styles.brainBox,
               brainAssessment.topicDriftDetected && {
-                borderColor: palette.amber,
+                borderColor: palette.amberBorder,
                 backgroundColor: palette.amberSoft,
               },
             ]}
@@ -1763,59 +1784,95 @@ export function ManualResearchPipelineCard({
                 )}
               </View>
             </View>
+            <View style={styles.brainProgressTrack}>
+              <View
+                style={[
+                  styles.brainProgressFill,
+                  {
+                    width: `${Math.max(0, Math.min(100, brainAssessment.readinessScore))}%`,
+                    backgroundColor: barColor,
+                  },
+                ]}
+              />
+            </View>
             <Text style={[styles.brainActionLine, styles.faRtl]}>
               {displayFaText(
                 `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
               )}
             </Text>
-            <Text style={[styles.brainInsightLine, styles.faRtl]}>
-              {displayFaText(
-                'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
+
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityState={{ expanded: showDetails }}
+              onPress={() => setBrainDetailsOpen((prev) => !prev)}
+              style={styles.brainDetailsToggle}
+            >
+              <Text style={[styles.brainToggleLabel, styles.faRtl]}>
+                {displayFaText(
+                  showDetails
+                    ? 'بستن جزئیات و پیام‌های مغز داخلی'
+                    : `جزئیات و پیام‌های مغز داخلی (${detailsCount})${warningCount > 0 ? ` · ${warningCount} هشدار` : ''}`,
+                )}
+              </Text>
+              {showDetails ? (
+                <ChevronUp size={13.5} color={palette.secondary} strokeWidth={2} />
+              ) : (
+                <ChevronDown size={13.5} color={palette.secondary} strokeWidth={2} />
               )}
-            </Text>
-            {brainAssessment.diagnosticsFa.slice(0, 3).map((diag) => (
-              <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
-                {displayFaText(`• ${diag}`)}
-              </Text>
-            ))}
-            {brainAssessment.insightsFa.slice(0, 3).map((ins) => (
-              <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
-                {displayFaText(`• ${ins}`)}
-              </Text>
-            ))}
-            {epistemic.issuesFa.slice(0, 2).map((iss) => (
-              <Text key={iss} style={[styles.warnLine, styles.faRtl]}>
-                {displayFaText(`• ${iss}`)}
-              </Text>
-            ))}
-            {claimMatrix.totalClaims > 0 && (
-              <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                {displayFaText(`• ${claimMatrix.summaryFa}`)}
-              </Text>
-            )}
-            {hookCommentClusters.analyzedVideosCount > 0 && (
-              <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                {displayFaText(`• ${hookCommentClusters.summaryFa}`)}
-              </Text>
-            )}
-            {(session?.negativeConstraints?.length ?? 0) > 0 && (
-              <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                {displayFaText(
-                  `• محدودیت‌های منفی ثبت‌شده برای دور بعد: ${session?.negativeConstraints?.length ?? 0} مورد`,
+            </PressableFeedback>
+
+            {showDetails && (
+              <Animated.View entering={FadeIn.duration(160)} style={styles.brainDetailsBody}>
+                <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                  {displayFaText(
+                    'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
+                  )}
+                </Text>
+                {brainAssessment.diagnosticsFa.slice(0, 3).map((diag) => (
+                  <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
+                    {displayFaText(`• ${diag}`)}
+                  </Text>
+                ))}
+                {brainAssessment.insightsFa.slice(0, 3).map((ins) => (
+                  <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
+                    {displayFaText(`• ${ins}`)}
+                  </Text>
+                ))}
+                {epistemic.issuesFa.slice(0, 2).map((iss) => (
+                  <Text key={iss} style={[styles.warnLine, styles.faRtl]}>
+                    {displayFaText(`• ${iss}`)}
+                  </Text>
+                ))}
+                {claimMatrix.totalClaims > 0 && (
+                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                    {displayFaText(`• ${claimMatrix.summaryFa}`)}
+                  </Text>
                 )}
-              </Text>
-            )}
-            {crossEpisodeMemory.overlapWarningsFa.slice(0, 2).map((warn) => (
-              <Text key={warn} style={[styles.warnLine, styles.faRtl]}>
-                {displayFaText(`• ${warn}`)}
-              </Text>
-            ))}
-            {(lastImportDiff ?? session?.lastImportDiff) && (
-              <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                {displayFaText(
-                  `• آخرین Import: ${(lastImportDiff ?? session?.lastImportDiff)?.summaryFa ?? ''}`,
+                {hookCommentClusters.analyzedVideosCount > 0 && (
+                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                    {displayFaText(`• ${hookCommentClusters.summaryFa}`)}
+                  </Text>
                 )}
-              </Text>
+                {(session?.negativeConstraints?.length ?? 0) > 0 && (
+                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                    {displayFaText(
+                      `• محدودیت‌های منفی ثبت‌شده برای دور بعد: ${session?.negativeConstraints?.length ?? 0} مورد`,
+                    )}
+                  </Text>
+                )}
+                {crossEpisodeMemory.overlapWarningsFa.slice(0, 2).map((warn) => (
+                  <Text key={warn} style={[styles.warnLine, styles.faRtl]}>
+                    {displayFaText(`• ${warn}`)}
+                  </Text>
+                ))}
+                {(lastImportDiff ?? session?.lastImportDiff) && (
+                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                    {displayFaText(
+                      `• آخرین Import: ${(lastImportDiff ?? session?.lastImportDiff)?.summaryFa ?? ''}`,
+                    )}
+                  </Text>
+                )}
+              </Animated.View>
             )}
           </View>
         );
@@ -1829,7 +1886,7 @@ export function ManualResearchPipelineCard({
               { step: 1 as const, label: '۱. پلان AI', done: hasStep1Done, locked: false },
               {
                 step: 2 as const,
-                label: '۲. اجرای موتورها',
+                label: '۲. موتورها',
                 done: hasStep2Done,
                 locked: !hasStep1Done,
               },
@@ -1864,21 +1921,24 @@ export function ManualResearchPipelineCard({
                   !selected && item.locked && styles.stepperNodeLocked,
                 ]}
               >
-                <Text
-                  numberOfLines={1}
-                  style={[
-                    styles.stepperLabel,
-                    styles.faRtl,
-                    selected && styles.stepperLabelActive,
-                    !selected && item.done && styles.stepperLabelDone,
-                  ]}
-                >
-                  {item.done && !selected
-                    ? `✓ ${item.label}`
-                    : item.locked
-                      ? `🔒 ${item.label}`
-                      : item.label}
-                </Text>
+                <View style={styles.stepperNodeInner}>
+                  {item.done && !selected ? (
+                    <CheckCircle2 size={11} color={palette.live} strokeWidth={2.2} />
+                  ) : item.locked ? (
+                    <Lock size={10} color={palette.quiet} strokeWidth={2} />
+                  ) : null}
+                  <Text
+                    numberOfLines={1}
+                    style={[
+                      styles.stepperLabel,
+                      styles.faRtl,
+                      selected && styles.stepperLabelActive,
+                      !selected && item.done && styles.stepperLabelDone,
+                    ]}
+                  >
+                    {item.label}
+                  </Text>
+                </View>
               </PressableFeedback>
             );
           })}
@@ -1886,20 +1946,9 @@ export function ManualResearchPipelineCard({
       )}
 
       {session?.pendingRecuration && (
-        <View
-          style={{
-            flexDirection: 'row-reverse',
-            alignItems: 'center',
-            gap: 8,
-            padding: 10,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: palette.amber,
-            backgroundColor: palette.amberSoft,
-          }}
-        >
+        <View style={styles.pendingBanner}>
           <AlertCircle size={15} color={palette.amber} strokeWidth={2} />
-          <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+          <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
             {displayFaText(
               session.pendingRecurationReasonFa ||
                 'داده‌های ۴ موتور پس از ممیزی Stage B تغییر کرده‌اند؛ برای به‌روزرسانی ارجاعات معتبر، Stage B را دوباره خروجی بگیرید و Import کنید.',
@@ -1910,7 +1959,7 @@ export function ManualResearchPipelineCard({
 
       {/* Stage 1: Discovery Package & AI Query Plan */}
       {(showAllSteps || activeStep === 1) && (
-        <View style={styles.stepSection}>
+        <Animated.View key="stage-1" entering={FadeIn.duration(170)} style={styles.stepSection}>
           <View style={styles.headerRow}>
             <Text style={[styles.stepTitle, styles.faRtl]}>
               مرحله ۱ — دریافت پلان جست‌وجو از هوش مصنوعی
@@ -1920,48 +1969,62 @@ export function ManualResearchPipelineCard({
             بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ را
             Import کنید.
           </Text>
-          <View style={styles.btnRow}>
-            <Action
-              title="کپی"
-              onPress={() => void handleExportDiscovery(true)}
-              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-            />
-            <Action
-              title="دریافت"
-              primary={autoStep === 1}
-              onPress={() => void handleExportDiscovery(false)}
-              icon={
-                <Download
-                  size={14}
-                  color={autoStep === 1 ? palette.black : palette.text}
-                  strokeWidth={2}
+          <View style={styles.pairedGroup}>
+            <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته پلان به AI</Text>
+            <View style={styles.btnGridRow}>
+              <View style={styles.btnCell}>
+                <Action
+                  title="دریافت"
+                  primary={autoStep === 1}
+                  onPress={() => void handleExportDiscovery(false)}
+                  icon={
+                    <Download
+                      size={14}
+                      color={autoStep === 1 ? palette.black : palette.text}
+                      strokeWidth={2}
+                    />
+                  }
                 />
-              }
-            />
+              </View>
+              <View style={styles.btnCell}>
+                <Action
+                  title="کپی"
+                  onPress={() => void handleExportDiscovery(true)}
+                  icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+                />
+              </View>
+            </View>
           </View>
-          <View style={styles.btnRow}>
-            <Action
-              title="چسباندن"
-              onPress={() => {
-                setActiveImportStage('discovery');
-                setErrorMsg('');
-                void handlePasteFromClipboard('discovery');
-              }}
-              icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
-            />
-            <Action
-              title="آپلود"
-              onPress={() => void handlePickFileForStage('discovery')}
-              icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
-            />
+          <View style={styles.pairedGroup}>
+            <Text style={[styles.pairedLabel, styles.faRtl]}>وارد کردن پاسخ AI</Text>
+            <View style={styles.btnGridRow}>
+              <View style={styles.btnCell}>
+                <Action
+                  title="چسباندن"
+                  onPress={() => {
+                    setActiveImportStage('discovery');
+                    setErrorMsg('');
+                    void handlePasteFromClipboard('discovery');
+                  }}
+                  icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
+                />
+              </View>
+              <View style={styles.btnCell}>
+                <Action
+                  title="آپلود"
+                  onPress={() => void handlePickFileForStage('discovery')}
+                  icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                />
+              </View>
+            </View>
           </View>
           {renderInlineImportDrawer('discovery')}
-        </View>
+        </Animated.View>
       )}
 
       {/* Stage 2: Editable Plan + Run 4 Engines */}
       {(showAllSteps || activeStep === 2) && (
-        <View style={styles.stepSection}>
+        <Animated.View key="stage-2" entering={FadeIn.duration(170)} style={styles.stepSection}>
           <View style={styles.stage2HeaderRow}>
             <Text style={[styles.stepTitle, styles.stepTitleFlex, styles.faRtl]}>
               مرحله ۲ — اجرای چهار موتور داخلی روی دستگاه
@@ -2109,12 +2172,12 @@ export function ManualResearchPipelineCard({
               </Text>
             </View>
           )}
-        </View>
+        </Animated.View>
       )}
 
       {/* Stage 3: Stage B Evidence Curation & Web Research */}
       {(showAllSteps || activeStep === 3) && (
-        <View style={styles.stepSection}>
+        <Animated.View key="stage-3" entering={FadeIn.duration(170)} style={styles.stepSection}>
           <Text style={[styles.stepTitle, styles.faRtl]}>
             مرحله ۳ — ممیزی داده‌ها و تحقیق وب علمی
           </Text>
@@ -2124,86 +2187,110 @@ export function ManualResearchPipelineCard({
               : snapshotLink.reasonFa ||
                 'ابتدا مرحله ۱ و مرحله ۲ (اجرای ۴ موتور) را کامل کنید تا داده‌های واقعی گردآوری شوند.'}
           </Text>
-          <View style={styles.btnRow}>
-            <Action
-              title="کپی"
-              disabled={!snapshotLink.linked}
-              onPress={() => void handleExportCuration(true)}
-              icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-            />
-            <Action
-              title="دریافت"
-              primary={autoStep === 3 && snapshotLink.linked}
-              disabled={!snapshotLink.linked}
-              onPress={() => void handleExportCuration(false)}
-              icon={
-                <Download
-                  size={14}
-                  color={autoStep === 3 && snapshotLink.linked ? palette.black : palette.text}
-                  strokeWidth={2}
+          <View style={styles.pairedGroup}>
+            <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته ممیزی به AI</Text>
+            <View style={styles.btnGridRow}>
+              <View style={styles.btnCell}>
+                <Action
+                  title="دریافت"
+                  primary={autoStep === 3 && snapshotLink.linked}
+                  disabled={!snapshotLink.linked}
+                  onPress={() => void handleExportCuration(false)}
+                  icon={
+                    <Download
+                      size={14}
+                      color={autoStep === 3 && snapshotLink.linked ? palette.black : palette.text}
+                      strokeWidth={2}
+                    />
+                  }
                 />
-              }
-            />
+              </View>
+              <View style={styles.btnCell}>
+                <Action
+                  title="کپی"
+                  disabled={!snapshotLink.linked}
+                  onPress={() => void handleExportCuration(true)}
+                  icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+                />
+              </View>
+            </View>
           </View>
-          <View style={styles.btnRow}>
-            <Action
-              title="چسباندن"
-              disabled={!snapshotLink.linked}
-              onPress={() => {
-                setActiveImportStage('curation');
-                setErrorMsg('');
-                void handlePasteFromClipboard('curation');
-              }}
-              icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
-            />
-            <Action
-              title="آپلود"
-              disabled={!snapshotLink.linked}
-              onPress={() => void handlePickFileForStage('curation')}
-              icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
-            />
+          <View style={styles.pairedGroup}>
+            <Text style={[styles.pairedLabel, styles.faRtl]}>وارد کردن پاسخ ممیزی</Text>
+            <View style={styles.btnGridRow}>
+              <View style={styles.btnCell}>
+                <Action
+                  title="چسباندن"
+                  disabled={!snapshotLink.linked}
+                  onPress={() => {
+                    setActiveImportStage('curation');
+                    setErrorMsg('');
+                    void handlePasteFromClipboard('curation');
+                  }}
+                  icon={<ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />}
+                />
+              </View>
+              <View style={styles.btnCell}>
+                <Action
+                  title="آپلود"
+                  disabled={!snapshotLink.linked}
+                  onPress={() => void handlePickFileForStage('curation')}
+                  icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                />
+              </View>
+            </View>
           </View>
           {renderInlineImportDrawer('curation')}
-        </View>
+        </Animated.View>
       )}
 
       {/* Stage 4: Completeness Gate, Follow-up & Audit Report (Strictly Locked until Steps 1–3 Complete) */}
       {(showAllSteps || activeStep === 4) && (
-        <View style={styles.stepSection}>
+        <Animated.View key="stage-4" entering={FadeIn.duration(170)} style={styles.stepSection}>
           <Text style={[styles.stepTitle, styles.faRtl]}>مرحله ۴ — دروازه تکمیل و گزارش ممیزی</Text>
           {!stage4Auth.authorized ? (
             <View style={styles.lockedStageBox}>
               <View style={styles.gapRow}>
                 <Lock size={15} color={palette.amber} strokeWidth={2} />
-                <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
+                <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
                   {displayFaText(stage4Auth.reasonFa)}
                 </Text>
               </View>
-              <View style={styles.btnRow}>
-                <Action
-                  title="کپی"
-                  disabled
-                  onPress={() => undefined}
-                  icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
-                />
-                <Action
-                  title="دریافت"
-                  disabled
-                  onPress={() => undefined}
-                  icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
-                />
-                <Action
-                  title="چسباندن"
-                  disabled
-                  onPress={() => undefined}
-                  icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
-                />
-                <Action
-                  title="آپلود"
-                  disabled
-                  onPress={() => undefined}
-                  icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
-                />
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="دریافت"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
+                  />
+                </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="کپی"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+              </View>
+              <View style={styles.btnGridRow}>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="چسباندن"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
+                <View style={styles.btnCell}>
+                  <Action
+                    title="آپلود"
+                    disabled
+                    onPress={() => undefined}
+                    icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
+                  />
+                </View>
               </View>
               {!showAllSteps && stage4Auth.blockedByStage && (
                 <Action
@@ -2237,44 +2324,54 @@ export function ManualResearchPipelineCard({
 
               {!gate.sufficiencyMet && (
                 <>
-                  <View style={styles.btnRow}>
-                    <Action
-                      title="کپی"
-                      onPress={() => void handleExportFollowup(true)}
-                      icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
-                    />
-                    <Action
-                      title="دریافت"
-                      primary={!session.completenessOverride?.enabled}
-                      onPress={() => void handleExportFollowup(false)}
-                      icon={
-                        <Download
-                          size={13}
-                          color={
-                            !session.completenessOverride?.enabled ? palette.black : palette.amber
-                          }
-                          strokeWidth={2}
-                        />
-                      }
-                    />
+                  <View style={styles.btnGridRow}>
+                    <View style={styles.btnCell}>
+                      <Action
+                        title="دریافت"
+                        primary={!session.completenessOverride?.enabled}
+                        onPress={() => void handleExportFollowup(false)}
+                        icon={
+                          <Download
+                            size={13}
+                            color={
+                              !session.completenessOverride?.enabled ? palette.black : palette.amber
+                            }
+                            strokeWidth={2}
+                          />
+                        }
+                      />
+                    </View>
+                    <View style={styles.btnCell}>
+                      <Action
+                        title="کپی"
+                        onPress={() => void handleExportFollowup(true)}
+                        icon={<Copy size={13} color={palette.secondary} strokeWidth={1.9} />}
+                      />
+                    </View>
+                  </View>
+                  <View style={styles.btnGridRow}>
+                    <View style={styles.btnCell}>
+                      <Action
+                        title="چسباندن"
+                        onPress={() => {
+                          setActiveImportStage('followup');
+                          setErrorMsg('');
+                          void handlePasteFromClipboard('followup');
+                        }}
+                        icon={
+                          <ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />
+                        }
+                      />
+                    </View>
+                    <View style={styles.btnCell}>
+                      <Action
+                        title="آپلود"
+                        onPress={() => void handlePickFileForStage('followup')}
+                        icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
+                      />
+                    </View>
                   </View>
                   <View style={styles.btnRow}>
-                    <Action
-                      title="چسباندن"
-                      onPress={() => {
-                        setActiveImportStage('followup');
-                        setErrorMsg('');
-                        void handlePasteFromClipboard('followup');
-                      }}
-                      icon={
-                        <ClipboardPaste size={13} color={palette.secondary} strokeWidth={1.9} />
-                      }
-                    />
-                    <Action
-                      title="آپلود"
-                      onPress={() => void handlePickFileForStage('followup')}
-                      icon={<FileUp size={13} color={palette.accent} strokeWidth={1.9} />}
-                    />
                     <PressableFeedback
                       onPress={() => setOverrideOpen((v) => !v)}
                       style={styles.miniChip}
@@ -2361,7 +2458,7 @@ export function ManualResearchPipelineCard({
               پس از تکمیل مراحل ۱ تا ۳، وضعیت کفایت داده‌ها و گزارش منابع وب اینجا نمایش داده می‌شود.
             </Text>
           )}
-        </View>
+        </Animated.View>
       )}
 
       {!activeImportStage && !!noticeMsg && (
@@ -2417,14 +2514,25 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontSize: 12,
       lineHeight: 18,
     },
+    flex1: {
+      flex: 1,
+    },
+    viewToggleChip: {
+      borderRadius: 9,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.72)',
+      paddingHorizontal: 10,
+      paddingVertical: 5,
+    },
     engineStrip: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       alignItems: 'center',
-      borderRadius: 12,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: palette.line,
-      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.65)',
-      paddingVertical: 8,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.56)',
+      paddingVertical: 10,
       paddingHorizontal: 4,
     },
     engineStripWrap: {
@@ -2435,27 +2543,27 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     engineCell: {
       flex: 1,
       alignItems: 'center',
-      gap: 2,
+      gap: 3,
+    },
+    engineValRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
     },
     engineVal: {
       color: palette.text,
-      fontSize: 15,
+      fontSize: 16,
       fontWeight: '800',
       fontVariant: ['tabular-nums'],
     },
     engineKey: {
-      color: palette.quiet,
+      color: palette.secondary,
       fontSize: 10.5,
       fontWeight: '600',
     },
-    engineStatusRow: {
-      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
-      alignItems: 'center',
-      gap: 4,
-    },
     statusDotSm: {
-      width: 5,
-      height: 5,
+      width: 6,
+      height: 6,
       borderRadius: 3,
     },
     engineStatus: {
@@ -2471,18 +2579,23 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
       gap: 4,
       padding: 4,
-      borderRadius: 12,
+      borderRadius: 13,
       borderWidth: 1,
       borderColor: palette.line,
-      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.7)',
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.68)',
     },
     stepperNode: {
       flex: 1,
-      minHeight: 34,
+      minHeight: 36,
       alignItems: 'center',
       justifyContent: 'center',
-      borderRadius: 8,
+      borderRadius: 9,
       paddingHorizontal: 4,
+    },
+    stepperNodeInner: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 4,
     },
     stepperNodeActive: {
       backgroundColor: palette.accentSoft,
@@ -2493,20 +2606,30 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       backgroundColor: palette.liveSoft,
     },
     stepperNodeLocked: {
-      opacity: 0.65,
+      opacity: 0.62,
     },
     brainBox: {
-      borderRadius: 12,
+      borderRadius: 14,
       borderWidth: 1,
       borderColor: palette.accentBorder,
-      backgroundColor: palette.accentSoft,
-      paddingHorizontal: 11,
-      paddingVertical: 9,
-      gap: 5,
+      backgroundColor: palette.isObsidian ? palette.raised : 'rgba(11, 24, 38, 0.72)',
+      paddingHorizontal: 13,
+      paddingVertical: 11,
+      gap: 8,
+    },
+    brainProgressTrack: {
+      height: 3,
+      borderRadius: 999,
+      backgroundColor: palette.isObsidian ? palette.panel : 'rgba(255,255,255,0.08)',
+      overflow: 'hidden',
+    },
+    brainProgressFill: {
+      height: '100%',
+      borderRadius: 999,
     },
     brainTitle: {
       color: palette.text,
-      fontSize: 12,
+      fontSize: 12.5,
       fontWeight: '700',
     },
     brainScoreBadge: {
@@ -2516,21 +2639,49 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     },
     brainActionLine: {
       color: palette.faText,
-      fontSize: 11.5,
-      lineHeight: 17,
+      fontSize: 12,
+      lineHeight: 19,
       fontWeight: '600',
+    },
+    brainDetailsToggle: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingTop: 7,
+      borderTopWidth: 1,
+      borderTopColor: palette.line,
+      minHeight: 28,
+    },
+    brainToggleLabel: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    brainDetailsBody: {
+      gap: 5,
+      paddingTop: 2,
     },
     brainInsightLine: {
       color: palette.live,
       fontSize: 11,
-      lineHeight: 16,
+      lineHeight: 17,
+    },
+    pendingBanner: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 8,
+      padding: 10,
+      borderRadius: 12,
+      borderWidth: 1,
+      borderColor: palette.amberBorder,
+      backgroundColor: palette.amberSoft,
     },
     lockedStageBox: {
       borderRadius: 12,
       borderWidth: 1,
-      borderColor: palette.amber,
+      borderColor: palette.amberBorder,
       backgroundColor: palette.amberSoft,
-      padding: 11,
+      padding: 12,
       gap: 9,
     },
     stepperLabel: {
@@ -2547,14 +2698,14 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
       fontWeight: '700',
     },
     stepSection: {
-      gap: 9,
-      paddingTop: 10,
+      gap: 11,
+      paddingTop: 12,
       borderTopWidth: 1,
       borderTopColor: palette.line,
     },
     stepTitle: {
       color: palette.text,
-      fontSize: 13,
+      fontSize: 13.5,
       fontWeight: '700',
     },
     stepTitleFlex: {
@@ -2572,7 +2723,24 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     stepDesc: {
       color: palette.secondary,
       fontSize: 12,
-      lineHeight: 18,
+      lineHeight: 19,
+    },
+    pairedGroup: {
+      gap: 5,
+    },
+    pairedLabel: {
+      color: palette.quiet,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    btnGridRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'stretch',
+      gap: 8,
+    },
+    btnCell: {
+      flex: 1,
+      alignItems: 'stretch',
     },
     btnRow: {
       flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',

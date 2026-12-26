@@ -527,7 +527,7 @@ void test('final audit — Cosmic/Obsidian dual-theme fidelity, background scan 
     readFile(new URL('../app/channel-analyzer.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/tools-settings.tsx', import.meta.url), 'utf8'),
     readFile(
       new URL(
         '../modules/scout-python/android/src/main/java/me/bilt/scout/python/ScoutPythonModule.kt',
@@ -665,7 +665,7 @@ void test('final tenth-pass regressions: 2000-char summary cap, reader refresh s
     readFile(new URL('../app/(tabs)/opportunity-radar.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/(tabs)/youtube-search.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/python-scout.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../app/(tabs)/library.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../app/tools-settings.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/library/NotesHub.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../app/(tabs)/_layout.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/CosmicBackdrop.tsx', import.meta.url), 'utf8'),
@@ -1388,7 +1388,7 @@ void test('final audit — clearCachedTranslations preserves protected articles/
       readFile('lib/scout/db.native.ts', 'utf8'),
       readFile('lib/scout/translation.ts', 'utf8'),
       readFile('lib/scout/feed-worker.ts', 'utf8'),
-      readFile('app/(tabs)/library.tsx', 'utf8'),
+      readFile('app/tools-settings.tsx', 'utf8'),
       readFile('components/scout/VideoPlayerModal.tsx', 'utf8'),
     ]);
 

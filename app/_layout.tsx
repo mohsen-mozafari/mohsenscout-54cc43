@@ -243,7 +243,19 @@ export default function RootLayout() {
               />
               <Stack.Screen
                 name="project-prompt"
-                options={{ title: 'Prompt Studio', headerShown: false }}
+                options={{
+                  title: 'Prompt Studio',
+                  headerShown: false,
+                  animation: Platform.OS === 'ios' ? 'default' : 'fade_from_bottom',
+                }}
+              />
+              <Stack.Screen
+                name="tools-settings"
+                options={{
+                  title: 'Tools & Settings',
+                  headerShown: false,
+                  animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
+                }}
               />
             </Stack>
             <VideoPlayerPortalHost />

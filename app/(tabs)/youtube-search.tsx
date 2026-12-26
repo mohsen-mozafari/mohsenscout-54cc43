@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Action, ApiKeyStatusPill, ErrorBanner, ui, useDeskUi } from '@/components/scout/DeskUI';
+import { SettingsGearButton } from '@/components/scout/SettingsGearButton';
 import { VideoCard } from '@/components/scout/VideoCard';
 import { VideoPlayerModal } from '@/components/scout/VideoPlayerModal';
 import { SearchFiltersPanel } from '@/components/scout/youtube/SearchFiltersPanel';
@@ -846,11 +847,14 @@ export default function YouTubeSearchScreen() {
           <Text accessibilityRole="header" style={styles.pageTitle}>
             YouTube
           </Text>
-          <ApiKeyStatusPill
-            configured={configured}
-            status={status}
-            onPress={() => setShowKeyEditor((v) => !v)}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+            <ApiKeyStatusPill
+              configured={configured}
+              status={status}
+              onPress={() => setShowKeyEditor((v) => !v)}
+            />
+            <SettingsGearButton />
+          </View>
         </View>
         {searching && (
           <View pointerEvents="none" style={styles.searchProgressTrack}>
