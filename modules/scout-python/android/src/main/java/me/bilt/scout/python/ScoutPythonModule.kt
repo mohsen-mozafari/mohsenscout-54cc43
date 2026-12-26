@@ -496,7 +496,7 @@ class ScoutPythonModule : Module() {
 
     AsyncFunction("pickTextFile") { promise: Promise ->
       val activity = appContext.currentActivity
-      if (activity == null) {
+      if (activity == null || activity.isFinishing || activity.isDestroyed) {
         promise.resolve(
           mapOf(
             "ok" to false,

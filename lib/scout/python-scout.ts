@@ -277,9 +277,14 @@ export async function pickAndroidTextFile(): Promise<{
   unsupported?: boolean;
 }> {
   if (Platform.OS !== 'android') return { ok: false, unsupported: true };
+  let mod: NativeScoutPythonModule;
   try {
-    const mod = nativeModule();
-    if (typeof mod.pickTextFile !== 'function') return { ok: false, unsupported: true };
+    mod = nativeModule();
+  } catch {
+    return { ok: false, unsupported: true };
+  }
+  if (typeof mod.pickTextFile !== 'function') return { ok: false, unsupported: true };
+  try {
     const result = await mod.pickTextFile();
     return {
       ok: result.ok,
