@@ -1512,64 +1512,81 @@ export function ProjectPromptStudio({
         </View>
       ) : (
         <View style={{ gap: 10 }}>
-          {(brainState.topicDriftDetected ||
-            brainState.matchedCacheCount > 0 ||
-            Boolean(brainState.synthesis?.titleArchetypes[0]) ||
-            Boolean(brainState.synthesis?.audienceQuestions[0])) && (
-            <View
-              style={[
-                styles.brainInsightStrip,
-                brainState.topicDriftDetected
-                  ? { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft }
-                  : { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft },
-              ]}
-            >
-              <View style={styles.brainBannerHead}>
-                <View style={styles.brainBannerTitleRow}>
-                  <Brain
-                    size={14}
-                    color={brainState.topicDriftDetected ? palette.amber : palette.accent}
-                    strokeWidth={2}
-                  />
-                  <Text style={[styles.brainBannerTitle, styles.faRtl]}>
-                    {displayFaText(
-                      brainState.topicDriftDetected
-                        ? 'هشدار انحراف موضوع بین پروژه و نشست پژوهش'
-                        : 'تحلیل بین‌تبی استودیو',
-                    )}
-                  </Text>
-                </View>
-                {brainState.matchedCacheCount > 0 && (
-                  <Text style={[styles.brainBannerBadge, styles.faRtl]}>
-                    {displayFaText(`${brainState.matchedCacheCount} تب هم‌موضوع`)}
-                  </Text>
-                )}
-              </View>
-              {brainState.topicDriftDetected && brainState.topicDriftDetailFa && (
-                <Text style={[styles.brainBannerWarnText, styles.faRtl]}>
-                  {displayFaText(brainState.topicDriftDetailFa)}
+          <View
+            style={[
+              styles.brainInsightStrip,
+              brainState.topicDriftDetected ||
+              brainState.channelIdentity.editorialWarningsFa.length > 0
+                ? { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft }
+                : { borderColor: palette.accentBorder, backgroundColor: palette.accentSoft },
+            ]}
+          >
+            <View style={styles.brainBannerHead}>
+              <View style={styles.brainBannerTitleRow}>
+                <Brain
+                  size={14}
+                  color={
+                    brainState.topicDriftDetected ||
+                    brainState.channelIdentity.editorialWarningsFa.length > 0
+                      ? palette.amber
+                      : palette.accent
+                  }
+                  strokeWidth={2}
+                />
+                <Text style={[styles.brainBannerTitle, styles.faRtl]}>
+                  {displayFaText(
+                    brainState.topicDriftDetected
+                      ? 'هشدار انحراف موضوع بین پروژه و نشست پژوهش'
+                      : 'تحلیل بین‌تبی و هویت کانال (V2.1)',
+                  )}
                 </Text>
-              )}
-              {brainState.synthesis &&
-                (brainState.synthesis.titleArchetypes.length > 0 ||
-                  brainState.synthesis.audienceQuestions.length > 0) && (
-                  <Text style={[styles.brainBannerSubText, styles.faRtl]}>
-                    {displayFaText(
-                      [
-                        brainState.synthesis.titleArchetypes[0]
-                          ? `الگوی تیتر غالب: ${brainState.synthesis.titleArchetypes[0].pattern}`
-                          : '',
-                        brainState.synthesis.audienceQuestions[0]
-                          ? `سوال مخاطب: «${brainState.synthesis.audienceQuestions[0].slice(0, 72)}»`
-                          : '',
-                      ]
-                        .filter(Boolean)
-                        .join(' · '),
-                    )}
-                  </Text>
+              </View>
+              <Text style={[styles.brainBannerBadge, styles.faRtl]}>
+                {displayFaText(
+                  brainState.matchedCacheCount > 0
+                    ? `${brainState.matchedCacheCount} تب هم‌موضوع · هویت ${brainState.channelIdentity.editorialFitScore}٪`
+                    : `هویت ${brainState.channelIdentity.editorialFitScore}٪`,
                 )}
+              </Text>
             </View>
-          )}
+            <Text
+              style={[
+                brainState.topicDriftDetected ||
+                brainState.channelIdentity.editorialWarningsFa.length > 0
+                  ? styles.brainBannerWarnText
+                  : styles.brainBannerSubText,
+                !brainState.topicDriftDetected &&
+                  brainState.channelIdentity.editorialWarningsFa.length === 0 && {
+                    color: palette.faText,
+                  },
+                styles.faRtl,
+              ]}
+              numberOfLines={2}
+            >
+              {displayFaText(
+                brainState.topicDriftDetected && brainState.topicDriftDetailFa
+                  ? brainState.topicDriftDetailFa
+                  : brainState.channelIdentity.editorialWarningsFa[0]
+                    ? `${brainState.channelIdentity.editorialWarningsFa[0]} — ${brainState.channelIdentity.crossTabSynthesisFa}`
+                    : brainState.channelIdentity.crossTabSynthesisFa,
+              )}
+            </Text>
+            <Text style={[styles.brainBannerSubText, styles.faRtl]} numberOfLines={2}>
+              {displayFaText(
+                [
+                  `${brainState.channelIdentity.pillarLabelFa} · ${brainState.channelIdentity.narrativeModeLabelFa}`,
+                  brainState.synthesis?.titleArchetypes[0]
+                    ? `تیتر غالب: ${brainState.synthesis.titleArchetypes[0].pattern}`
+                    : '',
+                  brainState.synthesis?.audienceQuestions[0]
+                    ? `سوال مخاطب: «${brainState.synthesis.audienceQuestions[0].slice(0, 64)}»`
+                    : `CosyVoice: ${brainState.channelIdentity.recommendedCosyCodes.slice(0, 4).join(', ')}`,
+                ]
+                  .filter(Boolean)
+                  .join(' · '),
+              )}
+            </Text>
+          </View>
 
           <ManualResearchPipelineCard
             projectId={project.id}

@@ -1,3 +1,15 @@
+import {
+  detectChannelPillarDetailed,
+  detectNarrativeMode,
+  getChannelPillarMeta,
+  getNarrativeModeMeta,
+  getProductionLevelMeta,
+  selectContextCosyVoiceCodes,
+  type CosyVoiceInstructionCode,
+  type ProductionLevelId,
+  type ResolvedChannelPillarId,
+  type ResolvedNarrativeModeId,
+} from './channel-blueprint';
 import type {
   EngineId,
   ExternalResearchSession,
@@ -1048,6 +1060,28 @@ export interface WorkspaceBrainNextAction {
   priority: 'blocker' | 'recommended' | 'ready';
 }
 
+export interface ChannelEditorialBrainEvaluation {
+  detectedPillarId: ResolvedChannelPillarId;
+  resolvedPillarId: ResolvedChannelPillarId;
+  pillarLabelFa: string;
+  pillarConfidence: 'high' | 'medium' | 'low';
+  pillarPinnedMismatch: boolean;
+  detectedNarrativeMode: ResolvedNarrativeModeId;
+  resolvedNarrativeMode: ResolvedNarrativeModeId;
+  narrativeModeLabelFa: string;
+  narrativeModeMismatch: boolean;
+  productionLevel: ProductionLevelId;
+  isTimelyDiscoveryTopic: boolean;
+  isSensitiveOrSpeculativeLifeTopic: boolean;
+  esaWebbAttributionNeeded: boolean;
+  recommendedCosyCodes: CosyVoiceInstructionCode[];
+  editorialFitScore: number;
+  crossTabSynthesisFa: string;
+  stageVerdictFa: string;
+  editorialWarningsFa: string[];
+  editorialInsightsFa: string[];
+}
+
 export interface WorkspaceBrainAssessment {
   mode: 'research' | 'manual';
   readinessScore: number;
@@ -1060,9 +1094,325 @@ export interface WorkspaceBrainAssessment {
   insightsFa: string[];
   nextAction: WorkspaceBrainNextAction;
   synthesis: BrainSynthesisReport | null;
+  channelIdentity: ChannelEditorialBrainEvaluation;
 }
 
 const STALE_CACHE_HOURS = 48;
+
+const TIMELY_DISCOVERY_RE =
+  /\b(202[4-9]|breaking|just announced|just discovered|new discovery|preprint|arxiv|this week|latest jwst|latest observation)\b|کشف\s*تازه|خبر\s*جدید|پری[\s‌]*پرینت/i;
+const SENSITIVE_TRAGEDY_RE =
+  /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
+const SPECULATIVE_LIFE_UAP_RE =
+  /\b(alien|extraterrestrial|uap|ufo|biosignature|technosignature|dms|k2-18b|fermi paradox|dyson|seti|wow signal)\b|حیات\s*فرازمینی|موجودات\s*فضایی|زیست[\s‌]*نشانگر|فرازمینی/i;
+const ESA_WEBB_LICENSE_RE =
+  /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
+const VISUAL_2D_EVIDENCE_RE =
+  /\b(spectrum|orbit|scale|size|layer|comparison|diagram|curve|wave|plume|horizon|disk|chart|jwst|hubble|alma|ligo|chandra|clipper)\b/i;
+
+function evaluateChannelIdentityForBrain(params: {
+  topic: string;
+  brief: string;
+  prefs?: ProjectStudioPrefs;
+  mode: 'research' | 'manual';
+  stepper: ReturnType<typeof derivePipelineStepperState>;
+  session?: ExternalResearchSession | null;
+  synthesis: BrainSynthesisReport | null;
+  engineTabMatches: EngineTabCacheMatch[];
+  tabCaches?: {
+    lastSearch?: LastSearchSession | null;
+    lastRadar?: LastRadarSession | null;
+    lastPython?: LastPythonScoutSession | null;
+    lastChannel?: LastChannelAnalysisSession | null;
+  };
+  profile: TopicSemanticProfile;
+}): ChannelEditorialBrainEvaluation {
+  const { topic, brief, prefs, mode, stepper, session, synthesis, engineTabMatches, tabCaches, profile } =
+    params;
+
+  const matchedTexts: string[] = [];
+  for (const m of engineTabMatches) {
+    if (m.status === 'matched_fresh' || m.status === 'matched_stale') {
+      matchedTexts.push(m.queryOrTarget);
+    }
+  }
+  const snapCorroborated = synthesis?.corroboratedVideos.slice(0, 4).map((v) => v.title) ?? [];
+  const externalTitles = (session?.externalSources ?? []).slice(0, 6).map((s) => `${s.title} ${s.domain ?? s.url}`);
+  const unfairAngle = session?.audit?.episodeBrief?.unfairAdvantageAngle ?? '';
+
+  const identityCorpus = [
+    topic,
+    brief,
+    ...profile.mappedConcepts,
+    ...matchedTexts,
+    ...snapCorroborated,
+    ...externalTitles,
+    unfairAngle,
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const pillarDetection = detectChannelPillarDetailed(identityCorpus);
+  const pinnedPillar = prefs?.pillar && prefs.pillar !== 'auto' ? prefs.pillar : null;
+  const resolvedPillarId: ResolvedChannelPillarId = pinnedPillar ?? pillarDetection.id;
+  const pillarPinnedMismatch = Boolean(
+    pinnedPillar &&
+      pinnedPillar !== pillarDetection.id &&
+      pillarDetection.confidence === 'high',
+  );
+  const pillarMeta = getChannelPillarMeta(resolvedPillarId);
+
+  const detectedNarrativeMode = detectNarrativeMode(identityCorpus, resolvedPillarId);
+  const pinnedNarrative =
+    prefs?.narrativeMode && prefs.narrativeMode !== 'auto' ? prefs.narrativeMode : null;
+  const resolvedNarrativeMode: ResolvedNarrativeModeId = pinnedNarrative ?? detectedNarrativeMode;
+  const narrativeModeMismatch = Boolean(
+    pinnedNarrative &&
+      pinnedNarrative !== detectedNarrativeMode &&
+      (SPECULATIVE_LIFE_UAP_RE.test(identityCorpus) ||
+        pillarDetection.confidence === 'high'),
+  );
+  const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeMode);
+
+  const isTimelyDiscoveryTopic = TIMELY_DISCOVERY_RE.test(identityCorpus);
+  const productionLevel: ProductionLevelId =
+    prefs?.productionLevel ?? (isTimelyDiscoveryTopic ? 'discovery_update' : 'standard');
+  const prodMeta = getProductionLevelMeta(productionLevel);
+
+  const isSensitiveOrSpeculativeLifeTopic =
+    SENSITIVE_TRAGEDY_RE.test(identityCorpus) || SPECULATIVE_LIFE_UAP_RE.test(identityCorpus);
+  const isTragicTopic = SENSITIVE_TRAGEDY_RE.test(identityCorpus);
+  const isLifeUapTopic = SPECULATIVE_LIFE_UAP_RE.test(identityCorpus);
+
+  const esaWebbAttributionNeeded =
+    ESA_WEBB_LICENSE_RE.test(identityCorpus) ||
+    (session?.externalSources ?? []).some((s) => ESA_WEBB_LICENSE_RE.test(`${s.url} ${s.publisher}`));
+
+  const tone = prefs?.tone ?? 'scientific';
+  const promptMode = prefs?.mode ?? 'long';
+  const recommendedCosyCodes = selectContextCosyVoiceCodes({
+    tone,
+    pillar: resolvedPillarId,
+    narrativeMode: resolvedNarrativeMode,
+    mode: promptMode,
+  });
+
+  // Cross-tab signal mining across standalone tabs + snapshot
+  const radarMatched = engineTabMatches.find(
+    (m) => m.engineId === 'opportunityRadar' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+  );
+  const searchMatched = engineTabMatches.find(
+    (m) => m.engineId === 'youtubeSearch' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+  );
+  const pythonMatched = engineTabMatches.find(
+    (m) => m.engineId === 'pythonScout' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+  );
+  const channelMatched = engineTabMatches.find(
+    (m) => m.engineId === 'channelAnalyzer' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+  );
+
+  const parseVideoViews = (v: LastRadarSession['items'][number]): number => {
+    const stat = v.stats.find((s) => /view/i.test(s.label)) ?? v.stats[0];
+    if (!stat?.count) return 0;
+    const raw = stat.count.replace(/,/g, '').trim().toUpperCase();
+    const match = raw.match(/([0-9]+(?:\.[0-9]+)?)\s*([KMB])?/);
+    if (!match) return 0;
+    const num = Number(match[1]);
+    if (!Number.isFinite(num)) return 0;
+    const mult = match[2] === 'B' ? 1e9 : match[2] === 'M' ? 1e6 : match[2] === 'K' ? 1e3 : 1;
+    return Math.round(num * mult);
+  };
+
+  const radarItems = radarMatched ? (tabCaches?.lastRadar?.items ?? []) : [];
+  const searchItems = searchMatched ? (tabCaches?.lastSearch?.items ?? []) : [];
+  const breakoutRadarCount = radarItems.filter((item) => {
+    const subs = item.channelId ? (tabCaches?.lastRadar?.subscriberCounts?.[item.channelId] ?? 0) : 0;
+    const views = parseVideoViews(item);
+    return subs > 0 && views > 0 && views / subs >= 2.5;
+  }).length;
+  const searchDurations = searchItems
+    .map((v) => parseDurationToSecondsSimple(v.duration))
+    .filter((d): d is number => d !== null && d > 0);
+  const searchShortRatioPct =
+    searchDurations.length >= 3
+      ? Math.round(
+          (searchDurations.filter((d) => d < 95).length / searchDurations.length) * 100,
+        )
+      : 0;
+  const staleTabLabels = engineTabMatches
+    .filter((m) => m.status === 'matched_stale')
+    .map((m) => m.labelFa);
+  const differentTopicTabs = engineTabMatches
+    .filter((m) => m.status === 'different_topic')
+    .map((m) => m.labelFa);
+
+  const editorialWarningsFa: string[] = [];
+  const editorialInsightsFa: string[] = [];
+
+  if (pillarPinnedMismatch) {
+    const detectedMeta = getChannelPillarMeta(pillarDetection.id);
+    editorialWarningsFa.push(
+      `ناهماهنگی ستون V2.1: موضوع بیشتر به «${detectedMeta.labelFa}» می‌خورد نه «${pillarMeta.labelFa}».`,
+    );
+  }
+  if (narrativeModeMismatch) {
+    editorialWarningsFa.push(
+      resolvedNarrativeMode === 'mechanism_scale' && isLifeUapTopic
+        ? 'برای موضوعات شواهدِ باز/حیات فرازمینی، هویت V2.1 حالت «تحقیقی» و ارزیابی فرضیه‌های رقیب را توصیه می‌کند.'
+        : `حالت روایت «${narrativeMeta.labelFa}» با الگوی شواهد موضوع ناهمخوان است؛ از ایجاد فرضیه رقیب ساختگی پرهیز کنید.`,
+    );
+  }
+  if (isTragicTopic && (tone === 'casual' || tone === 'mindblowing')) {
+    editorialWarningsFa.push(
+      'طبق هویت V2.1، در موضوعات حساس/فاجعه لحن شوخ یا هیجان‌زده ممنوع است (لحن علمی یا آرام انتخاب کنید).',
+    );
+  }
+  if (isLifeUapTopic && tone === 'mindblowing') {
+    editorialWarningsFa.push(
+      'قاعده V2.1 حیات/UAP: «ناشناخته ≠ بیگانه» — لحن Mindblowing ممکن است خطر کلیک‌بیت و خطای معرفتی بسازد.',
+    );
+  }
+  if (esaWebbAttributionNeeded) {
+    editorialWarningsFa.push(
+      'مجوز ESA/Webb (CC BY 4.0): اعتبار فقط در دیسکریپشن کافی نیست — ذکر نام روی تصویر یا تیتراژ الزامی است.',
+    );
+  }
+  if (searchShortRatioPct >= 55 && promptMode === 'long') {
+    editorialWarningsFa.push(
+      `در تب یوتیوب سرچ ${searchShortRatioPct}٪ نتایج شورتس است؛ برای سناریوی بلند به شواهد عمیق و دیاگرام ۲D نیاز دارید.`,
+    );
+  }
+  if (staleTabLabels.length > 0) {
+    editorialWarningsFa.push(
+      `داده تب ${staleTabLabels.join(' و ')} قدیمی‌تر از ۴۸ ساعت است؛ برای کشف تازه رفرش پیشنهاد می‌شود.`,
+    );
+  }
+
+  // Positive Channel Identity Insights
+  const cosyPreview = recommendedCosyCodes.slice(0, 4).join(', ');
+  editorialInsightsFa.push(
+    `هویت V2.1: «${pillarMeta.labelFa}» · ${narrativeMeta.labelFa} · سطح ${prodMeta.labelFa} · CosyVoice: ${cosyPreview}`,
+  );
+  if (unfairAngle) {
+    editorialInsightsFa.push(
+      `زاویه برنده در برابر الگوهای تکراری یوتیوب: ${unfairAngle.slice(0, 95)}`,
+    );
+  } else if (synthesis?.corroboratedVideos[0]) {
+    editorialInsightsFa.push(
+      `قاعده Show How We Know: با ابزار اندازه‌گیری واقعی از «${synthesis.corroboratedVideos[0].title.slice(0, 52)}» فراتر بروید.`,
+    );
+  }
+  if (VISUAL_2D_EVIDENCE_RE.test(identityCorpus)) {
+    editorialInsightsFa.push(
+      'ظرفیت ۲D (Cavalry/Natron): موضوع از نمودار طیف/مدار/مقیاس و برچسب بصری [OBSERVED IMAGE]/[MEASURED DATA] پشتیبانی می‌کند.',
+    );
+  }
+  if (isTimelyDiscoveryTopic && productionLevel !== 'discovery_update') {
+    editorialInsightsFa.push(
+      'اصل ۷۵/۲۵ ماندگاری V2.1: خبر تازه را به یک بینش فیزیکی پایدار گره بزنید تا ویدیو تاریخ‌مصرف نگیرد.',
+    );
+  }
+
+  // Concise Cross-Tab Synthesis Verdict (fits cleanly in 1-2 lines)
+  const matchedTabs = engineTabMatches.filter(
+    (m) => m.status === 'matched_fresh' || m.status === 'matched_stale',
+  );
+  let crossTabSynthesisFa: string;
+  if (matchedTabs.length > 0) {
+    const signalParts: string[] = [];
+    if (breakoutRadarCount > 0) {
+      signalParts.push(`${breakoutRadarCount} جهش وایرال (Views/Sub بالا) در رادار`);
+    }
+    if (pythonMatched) {
+      signalParts.push(`${pythonMatched.count} داده پایتون اسکات`);
+    }
+    if (channelMatched) {
+      signalParts.push(`الگوی کانال ${channelMatched.queryOrTarget.slice(0, 26)}`);
+    }
+    if (searchMatched && breakoutRadarCount === 0) {
+      signalParts.push(`${searchMatched.count} نتیجه سرچ با انطباق ${searchMatched.coherenceScore}٪`);
+    }
+    const offTopicNote =
+      differentTopicTabs.length > 0 && differentTopicTabs.length < 4
+        ? ` (${differentTopicTabs.slice(0, 2).join('، ')} روی موضوع دیگری است)`
+        : '';
+    const leadAngle = synthesis?.titleArchetypes[0]
+      ? `تیتر غالب رقبا «${synthesis.titleArchetypes[0].pattern}» است — برتری با ${pillarMeta.centralQuestionFa}`
+      : `مناسب ستون «${pillarMeta.enLabel}» با تمرکز بر Show How We Know`;
+    crossTabSynthesisFa = `${signalParts.join(' + ') || `${matchedTabs.length} تب هم‌موضوع`}${offTopicNote}؛ ${leadAngle}.`;
+  } else if (synthesis && synthesis.corroboratedVideos.length > 0) {
+    const topArch = synthesis.titleArchetypes[0]?.pattern ?? 'Mechanism / Discovery';
+    crossTabSynthesisFa = `هم‌ترازی ${synthesis.corroboratedVideos.length} ویدئوی ۴موتوره روی الگوی «${topArch}»؛ بهترین تمایز V2.1: «${pillarMeta.centralQuestionFa}».`;
+  } else if (differentTopicTabs.length > 0) {
+    crossTabSynthesisFa = `تب‌های باز فعلی (${differentTopicTabs.slice(0, 2).join('، ')}) مربوط به پروژه دیگری هستند؛ اسکن رادار/سرچ روی «${profile.englishTopicSeed}» دید رقابتی V2.1 را باز می‌کند.`;
+  } else {
+    crossTabSynthesisFa = `تشخیص مغز برای این موضوع: «${pillarMeta.labelFa}» با روایت «${narrativeMeta.labelFa}» — تمرکز بر شواهد ابزارمحور برای فرار از محتوای تکراری یوتیوب.`;
+  }
+
+  // Editorial Fit Score (0-100)
+  const peerCount = (session?.externalSources ?? []).filter((s) => s.peerReviewed && !s.isPreprint).length;
+  const instCount = (session?.externalSources ?? []).filter(
+    (s) => s.sourceType === 'institutional' || s.sourceType === 'primary',
+  ).length;
+  let editorialFitScore = 62;
+  if (pillarDetection.confidence === 'high') editorialFitScore += 10;
+  else if (pillarDetection.confidence === 'medium') editorialFitScore += 5;
+  if (!pillarPinnedMismatch) editorialFitScore += 5;
+  else editorialFitScore -= 12;
+  if (!narrativeModeMismatch) editorialFitScore += 5;
+  else editorialFitScore -= 10;
+  if (VISUAL_2D_EVIDENCE_RE.test(identityCorpus)) editorialFitScore += 5;
+  if (unfairAngle) editorialFitScore += 7;
+  if (peerCount > 0 || instCount > 0) editorialFitScore += 6;
+  if (matchedTabs.length > 0 || (synthesis?.corroboratedVideos.length ?? 0) > 0) editorialFitScore += 4;
+  if (isTragicTopic && (tone === 'casual' || tone === 'mindblowing')) editorialFitScore -= 18;
+  if (isLifeUapTopic && tone === 'mindblowing') editorialFitScore -= 12;
+  if (mode === 'manual' && brief.length < 20 && !topic) editorialFitScore -= 15;
+  editorialFitScore = Math.max(25, Math.min(100, editorialFitScore));
+
+  // Stage-aware editorial mentor line
+  let stageVerdictFa: string;
+  if (mode === 'manual') {
+    stageVerdictFa =
+      brief.length >= 25
+        ? `آماده تولید در چارچوب «${pillarMeta.labelFa}» (${narrativeMeta.labelFa}) با کدهای CosyVoice ${cosyPreview}.`
+        : `موضوع به ستون «${pillarMeta.labelFa}» نگاشت شد؛ افزودن ۱ جمله توضیح علمی، ریسک کلیشه‌شدن پرامپت دستی را کم می‌کند.`;
+  } else if (!stepper.hasStep1Done) {
+    stageVerdictFa = `پیشنهاد مرحله ۱: کوئری‌های AI را دقیقاً برای «${pillarMeta.enLabel}» (${narrativeMeta.enLabel}) قفل کنید تا دیتای همنام وارد نشود.`;
+  } else if (!stepper.hasStep2Done) {
+    stageVerdictFa = `آماده استخراج سیگنال‌های وایرال و پرسش‌های مخاطب برای «${pillarMeta.labelFa}».`;
+  } else if (!stepper.hasStep3Done) {
+    stageVerdictFa = isLifeUapTopic
+      ? 'در مرحله ۳ حتمأ منابع داوری‌شده متعارض و caveats خطا را ثبت کنید تا مرز «شواهد vs فرضیه» رعایت شود.'
+      : `در ممیزی Stage B زاویه غیرتکراری (فراتر از noun-swap) را برای «${pillarMeta.labelFa}» قفل کنید.`;
+  } else if (!stepper.hasStep4Done) {
+    stageVerdictFa = 'در مرحله ۴ شکاف شواهد و تعادل علم/داستان را کامل کنید تا امتیاز انسانی‌سازی پرامپت افت نکند.';
+  } else {
+    stageVerdictFa = `تأیید هویت V2.1 (${editorialFitScore}٪): آماده نگاشت «شواهد ← مکانیزم ← ابهام باز» و خروجی دوفایلی CosyVoice (${cosyPreview}).`;
+  }
+
+  return {
+    detectedPillarId: pillarDetection.id,
+    resolvedPillarId,
+    pillarLabelFa: pillarMeta.labelFa,
+    pillarConfidence: pillarDetection.confidence,
+    pillarPinnedMismatch,
+    detectedNarrativeMode,
+    resolvedNarrativeMode,
+    narrativeModeLabelFa: narrativeMeta.labelFa,
+    narrativeModeMismatch,
+    productionLevel,
+    isTimelyDiscoveryTopic,
+    isSensitiveOrSpeculativeLifeTopic,
+    esaWebbAttributionNeeded,
+    recommendedCosyCodes,
+    editorialFitScore,
+    crossTabSynthesisFa,
+    stageVerdictFa,
+    editorialWarningsFa,
+    editorialInsightsFa,
+  };
+}
 
 function evaluateTabCacheMatch(params: {
   engineId: EngineId;
@@ -1229,6 +1579,19 @@ export function assessWorkspaceBrainState(params: {
     }
   }
 
+  const channelIdentity = evaluateChannelIdentityForBrain({
+    topic,
+    brief,
+    prefs: params.prefs,
+    mode,
+    stepper,
+    session,
+    synthesis,
+    engineTabMatches,
+    tabCaches: params.tabCaches,
+    profile,
+  });
+
   const diagnosticsFa: string[] = [];
   const insightsFa: string[] = [];
 
@@ -1236,6 +1599,7 @@ export function assessWorkspaceBrainState(params: {
   if (mode === 'research' && params.hasYtKey === false) {
     diagnosticsFa.push('کلید YouTube Data API ثبت نشده است — موتورهای محلی اجرا نمی‌شوند.');
   }
+  diagnosticsFa.push(...channelIdentity.editorialWarningsFa);
   if (matchedCacheCount > 0) {
     insightsFa.push(
       `${matchedCacheCount} تب موتور مستقل از قبل داده هم‌موضوع با این پروژه دارد (${engineTabMatches
@@ -1244,6 +1608,7 @@ export function assessWorkspaceBrainState(params: {
         .join(' · ')}).`,
     );
   }
+  insightsFa.push(...channelIdentity.editorialInsightsFa);
   if (synthesis) {
     insightsFa.push(...synthesis.insightsFa);
     diagnosticsFa.push(...synthesis.warningsFa);
@@ -1278,10 +1643,11 @@ export function assessWorkspaceBrainState(params: {
       nextAction: {
         target: 'ready_manual',
         labelFa: 'پرامپت دستی آماده است',
-        detailFa: 'برای دریافت پرامپت نهایی می‌توانید به تنظیمات و خروجی بروید.',
+        detailFa: channelIdentity.stageVerdictFa,
         priority: 'ready',
       },
       synthesis: null,
+      channelIdentity,
     };
   }
 
@@ -1404,5 +1770,6 @@ export function assessWorkspaceBrainState(params: {
     insightsFa,
     nextAction,
     synthesis,
+    channelIdentity,
   };
 }

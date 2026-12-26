@@ -1901,6 +1901,9 @@ export function ManualResearchPipelineCard({
                 </Text>
               </View>
               <View style={styles.brainHeaderActions}>
+                <Text style={[styles.brainScoreBadge, styles.faRtl]}>
+                  هویت {brainAssessment.channelIdentity.editorialFitScore}٪
+                </Text>
                 {brainAssessment.synthesis && (
                   <Text style={[styles.brainScoreBadge, styles.faRtl]}>
                     انطباق {brainAssessment.synthesis.overallCoherence}٪
@@ -1924,9 +1927,9 @@ export function ManualResearchPipelineCard({
                 ]}
               />
             </View>
-            <Text style={[styles.brainActionLine, styles.faRtl]}>
+            <Text style={[styles.brainActionLine, styles.faRtl]} numberOfLines={3}>
               {displayFaText(
-                `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
+                `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa} | ${brainAssessment.channelIdentity.stageVerdictFa}`,
               )}
             </Text>
 

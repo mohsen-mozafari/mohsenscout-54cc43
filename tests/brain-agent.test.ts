@@ -448,3 +448,128 @@ void test('Coordinator executes exact external AI queries with zero offline fall
   assert.equal(res.statuses.opportunityRadar, 'empty');
   assert.equal(res.statuses.pythonScout, 'skipped');
 });
+
+void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab signals, licensing/humor guardrails, and stage coaching', () => {
+  const now = 1_760_000_000_000;
+  // 1) Biosignature / K2-18b topic with Radar breakout + Search Shorts noise + ESA/Webb + forced wrong tone/mode
+  const mismatchedBrain = assessWorkspaceBrainState({
+    project: {
+      id: 'p_k218b_v21',
+      name: 'K2-18b JWST Biosignature',
+      description: 'Evaluating DMS spectrum limits from ESA/Webb observations.',
+      storyIds: [],
+      videoIds: [],
+    },
+    prefs: {
+      pillar: 'defies_expectations', // mismatched vs worlds_beyond_earth
+      narrativeMode: 'mechanism_scale', // mismatched vs investigation on biosignature debate
+      tone: 'mindblowing', // speculative hype warning for alien/biosignature V2.1
+      mode: 'long',
+      updatedAt: now,
+    },
+    currentFingerprint: 'fp_v21_test',
+    nowMs: now,
+    tabCaches: {
+      lastRadar: {
+        query: 'K2-18b JWST DMS',
+        days: 30,
+        savedAt: now - 3_600_000,
+        subscriberCounts: { UC1: 10_000 },
+        items: [
+          {
+            id: 'r_k2',
+            title: 'Did JWST Actually Find Life on K2-18b?',
+            description: 'JWST transmission spectrum analysis of K2-18b',
+            channel: 'Space Lab',
+            channelId: 'UC1',
+            duration: '12:10',
+            stats: [{ label: 'views', count: '65K' }],
+          },
+        ],
+      },
+      lastSearch: {
+        query: 'K2-18b JWST',
+        options: {
+          order: 'relevance',
+          duration: 'any',
+          days: 0,
+          count: 10,
+        },
+        savedAt: now - 3_600_000,
+        items: [
+          {
+            id: 's1',
+            title: 'K2-18b short #1',
+            description: '',
+            channel: 'ShortsSpace',
+            channelId: 'UC2',
+            duration: '0:45',
+            stats: [{ label: 'views', count: '1K' }],
+          },
+          {
+            id: 's2',
+            title: 'K2-18b short #2',
+            description: '',
+            channel: 'ShortsSpace',
+            channelId: 'UC2',
+            duration: '0:50',
+            stats: [{ label: 'views', count: '1.2K' }],
+          },
+          {
+            id: 's3',
+            title: 'K2-18b short #3',
+            description: '',
+            channel: 'ShortsSpace',
+            channelId: 'UC2',
+            duration: '0:55',
+            stats: [{ label: 'views', count: '1.3K' }],
+          },
+        ],
+      },
+    },
+  });
+
+  const ci = mismatchedBrain.channelIdentity;
+  assert.equal(ci.detectedPillarId, 'worlds_beyond_earth');
+  assert.equal(ci.pillarPinnedMismatch, true);
+  assert.equal(ci.narrativeModeMismatch, true);
+  assert.equal(ci.esaWebbAttributionNeeded, true);
+  assert.equal(ci.isSensitiveOrSpeculativeLifeTopic, true);
+  assert.ok(ci.editorialWarningsFa.some((w) => w.includes('ناهماهنگی ستون V2.1')));
+  assert.ok(ci.editorialWarningsFa.some((w) => w.includes('ناشناخته ≠ بیگانه')));
+  assert.ok(ci.editorialWarningsFa.some((w) => w.includes('CC BY 4.0')));
+  assert.ok(ci.editorialWarningsFa.some((w) => w.includes('شورتس')));
+  assert.match(ci.crossTabSynthesisFa, /جهش وایرال/);
+
+  // 2) Well-aligned research session with V2.1 auto detection scores higher & suggests CosyVoice codes
+  const snap = makeSnapshot();
+  const alignedSession = makeSession(snap);
+  alignedSession.externalSources[0].peerReviewed = true;
+  alignedSession.externalSources[0].isPreprint = false;
+  alignedSession.externalSources[0].doi = '10.3847/2041-8213/ac1234';
+  const alignedBrain = assessWorkspaceBrainState({
+    project: {
+      id: 'p_aligned',
+      name: 'K2-18b DMS Spectroscopy',
+      description: 'Checking JWST transmission spectrum measurements and abiotic caveats.',
+      storyIds: [],
+      videoIds: [],
+    },
+    prefs: {
+      pillar: 'auto',
+      narrativeMode: 'auto',
+      tone: 'scientific',
+      mode: 'long',
+      updatedAt: now,
+    },
+    session: alignedSession,
+    currentFingerprint: 'fp_brain_1',
+    nowMs: now,
+  });
+  assert.equal(alignedBrain.channelIdentity.pillarPinnedMismatch, false);
+  assert.equal(alignedBrain.channelIdentity.narrativeModeMismatch, false);
+  assert.ok(alignedBrain.channelIdentity.editorialFitScore > mismatchedBrain.channelIdentity.editorialFitScore);
+  assert.ok(alignedBrain.channelIdentity.recommendedCosyCodes.includes('N'));
+  assert.ok(alignedBrain.channelIdentity.stageVerdictFa.includes('مرحله ۳') || alignedBrain.channelIdentity.stageVerdictFa.length > 20);
+});
+
